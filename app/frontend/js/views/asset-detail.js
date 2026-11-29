@@ -1179,8 +1179,8 @@ export function mountDetail(root, id) {
       ? ', chibi, loli, shota, child, toddler, kid, baby face, big head, oversized eyes, super deformed, Q-version, cute cartoon, doll, nendoroid, 2-head-tall, 2d, cel-shaded, lineart'
       : '';
     const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}`;
-    const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen`;
-    const negThreeView = `${negCommon}, (four views, 4 views, four figures, 4 figures, duplicate view, 2 front views:1.4), 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble`;
+    const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen, high angle, top-down view`;
+    const negThreeView = `${negCommon}, (four views, 4 views, four figures, 4 figures, duplicate view, 2 front views:1.4), 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble, high angle, top-down view, bird's eye view`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait`;
 
     const strip2DStyle = (text) => String(text || '')
@@ -1189,11 +1189,11 @@ export function mountDetail(root, id) {
       .filter((s) => s && !/\b(cel[- ]?shad(?:ed|ing)|flat colors?|lineart|clean crisp lineart|2d|anime style)\b/i.test(s)
         && !/(赛璐璐|平涂|线稿)/.test(s))
       .join(', ');
-    const matureEn = wantsYouth ? '' : 'adult, mature proportions, realistic 1:7.5 head-to-body ratio, slender realistic anatomy, sculpted facial bone structure, ';
+    const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, graceful proportions, ';
     const styleEn = tvStyle === '3d'
-      ? `masterpiece, Chinese 3D donghua CG film render, Unreal Engine 5, Octane render, ${matureEn}realistic skin texture, subsurface scattering, intricate fabric and metal PBR materials, volumetric cinematic lighting, no lineart`
+      ? `masterpiece, exquisite Chinese 3D xianxia donghua CG animation, delicate East Asian facial features, refined jawline, smooth luminous porcelain skin, ${matureEn}Unreal Engine 5 stylized 3D render, subsurface scattering, intricate silk and metal PBR materials, volumetric rim lighting, eye-level camera, no lineart`
       : (tvStyle === '25d'
-        ? `masterpiece, 2.5D semi-realistic thick-paint character illustration, ${matureEn}rich painterly brushwork, soft dimensional shading, volumetric lighting, no crisp lineart`
+        ? `masterpiece, 2.5D semi-realistic thick-paint East Asian character illustration, ${matureEn}delicate facial features, rich painterly brushwork, soft dimensional shading, volumetric lighting, eye-level camera, no crisp lineart`
         : 'masterpiece, best quality, 2D anime cel-shaded illustration, consistent anime character design');
     const styleZh = tvStyle === '3d'
       ? `高端国漫3D电影级CG渲染（凡人修仙传质感），${wantsYouth ? '' : '成年7.5头身写实比例，立体骨相五官，'}无线稿，次表面散射与体积光影，`
@@ -1218,8 +1218,8 @@ export function mountDetail(root, id) {
         purpose: '三视图',
         label: '三视图',
         prompt: buildSlotPrompt(
-          `${styleEn}, triptych, three-view character turnaround sheet, exactly three full-body figures arranged left to right: left is front view, center is side profile view, right is back view, standing pose, simple white background, clean background`,
-          `${styleZh}角色三视图设定稿（严格仅左正面、中侧面、右背面共三个全身像并排，禁止出现第四个人物或重复视角），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+          `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
+          `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
         ),
         params: isMflux
           ? { width: 768, height: 512 }
@@ -1253,8 +1253,8 @@ export function mountDetail(root, id) {
         purpose: '三视图',
         label: '三视图',
         prompt: buildSlotPrompt(
-          `${styleEn}, triptych, three-view character turnaround sheet, exactly three full-body figures arranged left to right: left is front view, center is side profile view, right is back view, standing pose, simple white background, clean background`,
-          `${styleZh}角色三视图设定稿（严格仅左正面、中侧面、右背面共三个全身像并排，禁止出现第四个人物或重复视角），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+          `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
+          `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
         ),
         params: isMflux
           ? { width: 768, height: 512 }
@@ -1301,7 +1301,7 @@ export function mountDetail(root, id) {
         ? 'Keep the exact same character, face, hair, eye accessory, and outfit from the reference image; generate a close-up upper body portrait facing viewer on a clean solid white background'
         : (sp.purpose === '背面细节'
           ? 'Keep the exact same character, hair color, outfit, and accessories from the reference image; show her full body strictly from behind, facing away from viewer, back of head visible, no face visible, clean solid white background'
-          : 'Keep the exact same character, outfit, hair, and accessories from the reference image; generate a 3-panel triptych character turnaround sheet showing exactly three full-body figures arranged left to right (left: front view, center: side profile view, right: back view) on a clean solid white background; do not draw a fourth figure or duplicate views'),
+          : 'Keep the exact same East Asian character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-panel triptych character turnaround sheet showing exactly three full-body figures arranged left to right (left: straight-on front view, center: strict 90-degree side profile view facing right, right: straight-on back view) on a clean solid white background; keep horizontal eye-level camera, do not use high-angle view and do not draw a fourth figure'),
       params: { ...tplParams, ...sp.params, ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}) },
       execution_mode: execMode,
       provider_code: providerCode,
