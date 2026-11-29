@@ -1341,6 +1341,15 @@ export function mountDetail(root, id) {
     }
 
     if (submittedList.length) {
+      if (!isNew && Array.isArray(a.ref_images) && a.ref_images.length) {
+        const targetPurposes = new Set(specs.map((s) => s.purpose));
+        const stalePaths = a.ref_images.filter((p) => targetPurposes.has(a.image_purposes?.[p]));
+        for (const oldPath of stalePaths) {
+          await api.deleteAssetImage(created.id, oldPath).catch(() => {});
+        }
+        a.ref_images = a.ref_images.filter((p) => !stalePaths.includes(p));
+        stalePaths.forEach((p) => { if (a.image_purposes) delete a.image_purposes[p]; });
+      }
       saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== created.id), ...submittedList]);
       pendingTurnaroundNotice = null;
       const actionVerb = isNew ? '创建' : '更新';
@@ -1372,9 +1381,17 @@ export function mountDetail(root, id) {
     const tryImportSlot = async (item) => {
       const imported = await api.assetImportImage(a.id, { job_id: item.jobId });
       if (!imported?.path) throw new Error('未返回导入路径');
+      const prevPaths = (a.ref_images || []).filter(
+        (p) => p !== imported.path && a.image_purposes?.[p] === item.purpose,
+      );
       await api.setAssetImagePurpose(a.id, {
         path: imported.path, variant_id: null, purpose: item.purpose,
       });
+      for (const oldPath of prevPaths) {
+        await api.deleteAssetImage(a.id, oldPath).catch(() => {});
+      }
+      a.ref_images = [...(a.ref_images || []).filter((p) => !prevPaths.includes(p) && p !== imported.path), imported.path];
+      (a.image_purposes ||= {})[imported.path] = item.purpose;
       if (item.purpose === '面部特写') {
         await api.setAssetCover(a.id, imported.path).catch(() => {});
       }
