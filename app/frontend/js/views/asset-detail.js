@@ -1287,9 +1287,12 @@ export function mountDetail(root, id) {
     const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value)
       ? Number(tvInstSel.value)
       : null;
+    const autoCkptLabel = (!chosenCheckpoint && tvCkptSel && !tvCkptWrap?.hidden)
+      ? (tvCkptSel.selectedOptions[0]?.textContent || '')
+      : '';
     const isKontext = providerCode === 'comfyui'
-      && /flux/i.test(chosenCheckpoint)
-      && /kontext/i.test(chosenCheckpoint);
+      && ((/flux/i.test(chosenCheckpoint) && /kontext/i.test(chosenCheckpoint))
+        || (/flux/i.test(autoCkptLabel) && /kontext/i.test(autoCkptLabel)));
     const submitSpecs = isKontext ? [specs[0]] : specs;
     const followupSpecs = isKontext ? specs.slice(1).map((sp) => ({
       purpose: sp.purpose,

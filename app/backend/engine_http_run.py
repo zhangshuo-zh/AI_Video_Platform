@@ -64,10 +64,27 @@ def _comfyui_checkpoints(endpoint: str, headers: dict[str, str], timeout: float)
         raise ValueError("ComfyUI checkpoint 响应缺少 ckpt_name 选项") from exc
     if not isinstance(options, list):
         raise ValueError("ComfyUI ckpt_name 选项应为列表")
-    return [name for name in options if isinstance(name, str) and name.strip()]
+    names = [name for name in options if isinstance(name, str) and name.strip()]
+    # FLUX.1-Kontext 等扩散模型在 ComfyUI 中位于 models/unet/diffusion_models，由 UNETLoader 暴露
+    try:
+        unet_url = f"{endpoint.rstrip('/')}/object_info/UNETLoader"
+        safenet.check_url(unet_url)
+        with safenet.safe_urlopen(Request(unet_url, headers=headers, method="GET"), timeout=timeout) as uresp:
+            udata = json.loads(uresp.read())
+        uopts = udata["UNETLoader"]["input"]["required"]["unet_name"][0]
+        if isinstance(uopts, list):
+            for uname in uopts:
+                if isinstance(uname, str) and uname.strip() and uname not in names:
+                    names.append(uname)
+    except Exception:
+        pass
+    return names
 
 
 def _comfyui_pick_checkpoint(names: list[str]) -> str | None:
+    for name in names:
+        if "kontext" in name.lower():
+            return name
     anime_keywords = ("animagine", "illustrious", "noobai", "pony", "anime")
     for name in names:
         if any(keyword in name.lower() for keyword in anime_keywords):

@@ -572,7 +572,31 @@ def test_ComfyUI模型列表普通用户可读(as_role, comfyui_instance, monkey
         "recommended": recommended,
         "error": "",
     }
-    assert requests_seen == [f"{comfyui_instance['endpoint']}/object_info/CheckpointLoaderSimple"]
+    assert requests_seen == [
+        f"{comfyui_instance['endpoint']}/object_info/CheckpointLoaderSimple",
+        f"{comfyui_instance['endpoint']}/object_info/UNETLoader",
+    ]
+
+
+def test_ComfyUI模型列表识别UNETLoader中的Kontext模型(as_role, comfyui_instance, monkeypatch):
+    def open_models(req, *, timeout):
+        if req.full_url.endswith("/object_info/UNETLoader"):
+            payload = {"UNETLoader": {"input": {"required": {"unet_name": [
+                ["flux1-dev-kontext_fp8_scaled.safetensors"], {},
+            ]}}}}
+        else:
+            payload = {"CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [
+                ["anime_v1.safetensors"], {},
+            ]}}}}
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_models)
+    response = as_role("editor").get("/api/engines/comfyui/checkpoints")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert "flux1-dev-kontext_fp8_scaled.safetensors" in body["checkpoints"]
+    assert body["recommended"] == "flux1-dev-kontext_fp8_scaled.safetensors"
 
 
 def test_ComfyUI模型列表无启用实例(as_role, comfyui_instance, monkeypatch):
