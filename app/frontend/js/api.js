@@ -586,8 +586,8 @@ export const api = {
   // 恒为空，而两侧都是 `catch { gens = [] }`，错误被演成"还没有记录"。
   // 需要读响应头（X-Total-Count 之类）的接口不走 get/send，自己裸 fetch；
   // 现在只有 jobs（列表面板）和 providerValidations（验证历史）这两处。
-  assetGenerations: (pid, assetId) => get(`/api/projects/${pid}/asset-generations?`
-    + new URLSearchParams({ ...(assetId ? { target_asset_id: assetId } : {}), limit: 12 })),
+  assetGenerations: (pid, assetId, limit = 50) => get(`/api/projects/${pid}/asset-generations?`
+    + new URLSearchParams({ ...(assetId ? { target_asset_id: assetId } : {}), limit })),
   assetImportImage: (id, body) => send('POST', `/api/assets/${id}/generated-images`, body),
 
   /* ---------- 项目生产工作台（0037） ---------- */
