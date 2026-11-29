@@ -247,7 +247,7 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
                 prompt_url,
                 data=payload_bytes,
                 method="POST",
-                headers={**headers, "Content-Type": "application/json"},
+                headers={**headers, "Content-Type": "application/json", "Connection": "close"},
             ),
             timeout=timeout,
             retries=1,  # 断连时 ComfyUI 可能已接单，重发会排入第二条作业。
