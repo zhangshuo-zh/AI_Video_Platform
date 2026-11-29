@@ -1172,27 +1172,32 @@ export function mountDetail(root, id) {
       .join(', ');
     const backEnCore = stripFacialTraits(enCore) || enCore;
     const backCoreDesc = stripFacialTraits(coreDesc) || coreDesc;
-    const negCommon = 'lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text';
+    const tvStyle = store.current?.art_style || '2d';
+    const isNon2D = tvStyle === '25d' || tvStyle === '3d';
+    const wantsYouth = /(幼年|童年|萝莉|正太|Q版|二头身|chibi|loli|shota|child|toddler|kid)/i.test(`${coreDesc} ${enCore}`);
+    const negAntiChibi = isNon2D && !wantsYouth
+      ? ', chibi, loli, shota, child, toddler, kid, baby face, big head, oversized eyes, super deformed, Q-version, cute cartoon, doll, nendoroid, 2-head-tall, 2d, cel-shaded, lineart'
+      : '';
+    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}`;
     const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen`;
     const negThreeView = `${negCommon}, 4 views, 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait`;
 
-    const tvStyle = store.current?.art_style || '2d';
-    const isNon2D = tvStyle === '25d' || tvStyle === '3d';
     const strip2DStyle = (text) => String(text || '')
       .split(/[,，]/)
       .map((s) => s.trim())
       .filter((s) => s && !/\b(cel[- ]?shad(?:ed|ing)|flat colors?|lineart|clean crisp lineart|2d|anime style)\b/i.test(s)
         && !/(赛璐璐|平涂|线稿)/.test(s))
       .join(', ');
+    const matureEn = wantsYouth ? '' : 'adult, mature proportions, realistic 1:7.5 head-to-body ratio, slender realistic anatomy, sculpted facial bone structure, ';
     const styleEn = tvStyle === '3d'
-      ? '3D stylized anime character render, Unreal Engine 5, Octane render, PBR materials, subsurface scattering, volumetric lighting, soft 3D shading, no lineart'
+      ? `masterpiece, Chinese 3D donghua CG film render, Unreal Engine 5, Octane render, ${matureEn}realistic skin texture, subsurface scattering, intricate fabric and metal PBR materials, volumetric cinematic lighting, no lineart`
       : (tvStyle === '25d'
-        ? '2.5D semi-realistic thick-paint anime illustration, rich brushwork, soft dimensional shading, volumetric lighting, no crisp lineart'
+        ? `masterpiece, 2.5D semi-realistic thick-paint character illustration, ${matureEn}rich painterly brushwork, soft dimensional shading, volumetric lighting, no crisp lineart`
         : 'masterpiece, best quality, 2D anime cel-shaded illustration, consistent anime character design');
     const styleZh = tvStyle === '3d'
-      ? '3D立体国漫CG渲染，无线稿，次表面散射与体积光影，'
-      : (tvStyle === '25d' ? '2.5D半写实厚涂插画，立体明暗过渡，' : '二次元日漫赛璐璐风格，');
+      ? `高端国漫3D电影级CG渲染（凡人修仙传质感），${wantsYouth ? '' : '成年7.5头身写实比例，立体骨相五官，'}无线稿，次表面散射与体积光影，`
+      : (tvStyle === '25d' ? `2.5D半写实厚涂立绘，${wantsYouth ? '' : '成年写实比例与立体明暗，'}` : '二次元日漫赛璐璐风格，');
     const anchorEnCore = isNon2D ? (strip2DStyle(enCore) || enCore) : enCore;
     const anchorCoreDesc = isNon2D ? (strip2DStyle(coreDesc) || coreDesc) : coreDesc;
     const anchorSource = isLocalImg && hasFreshEn ? anchorEnCore : anchorCoreDesc;
