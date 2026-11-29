@@ -1180,7 +1180,7 @@ export function mountDetail(root, id) {
       : '';
     const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}`;
     const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen`;
-    const negThreeView = `${negCommon}, 4 views, 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble`;
+    const negThreeView = `${negCommon}, (four views, 4 views, four figures, 4 figures, duplicate view, 2 front views:1.4), 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait`;
 
     const strip2DStyle = (text) => String(text || '')
@@ -1218,12 +1218,12 @@ export function mountDetail(root, id) {
         purpose: '三视图',
         label: '三视图',
         prompt: buildSlotPrompt(
-          `${styleEn}, character turnaround sheet, multiple views, 3views, front view, side view, back view, three full body views side by side, standing pose, simple white background, clean background`,
-          `${styleZh}角色三视图设定稿（严格仅正面、侧面、背面三个全身像并排），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+          `${styleEn}, triptych, three-view character turnaround sheet, exactly three full-body figures arranged left to right: left is front view, center is side profile view, right is back view, standing pose, simple white background, clean background`,
+          `${styleZh}角色三视图设定稿（严格仅左正面、中侧面、右背面共三个全身像并排，禁止出现第四个人物或重复视角），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
         ),
         params: isMflux
-          ? { width: 896, height: 512 }
-          : { width: 1344, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+          ? { width: 768, height: 512 }
+          : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
       },
       {
         purpose: '面部特写',
@@ -1253,12 +1253,12 @@ export function mountDetail(root, id) {
         purpose: '三视图',
         label: '三视图',
         prompt: buildSlotPrompt(
-          `${styleEn}, character turnaround sheet, multiple views, 3views, front view, side view, back view, three full body views side by side, standing pose, simple white background, clean background`,
-          `${styleZh}角色三视图设定稿（严格仅正面、侧面、背面三个全身像并排），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+          `${styleEn}, triptych, three-view character turnaround sheet, exactly three full-body figures arranged left to right: left is front view, center is side profile view, right is back view, standing pose, simple white background, clean background`,
+          `${styleZh}角色三视图设定稿（严格仅左正面、中侧面、右背面共三个全身像并排，禁止出现第四个人物或重复视角），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
         ),
         params: isMflux
-          ? { width: 896, height: 512 }
-          : { width: 1344, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+          ? { width: 768, height: 512 }
+          : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
       },
     ];
 
@@ -1298,7 +1298,7 @@ export function mountDetail(root, id) {
         ? 'Keep the exact same character, face, hair, eye accessory, and outfit from the reference image; generate a close-up upper body portrait facing viewer on a clean solid white background'
         : (sp.purpose === '背面细节'
           ? 'Keep the exact same character, hair color, outfit, and accessories from the reference image; show her full body strictly from behind, facing away from viewer, back of head visible, no face visible, clean solid white background'
-          : 'Keep the exact same character, outfit, hair, and accessories from the reference image; generate a clean character turnaround sheet with exactly 3 full-body views side by side (front view, side profile view, back view) on a clean solid white background'),
+          : 'Keep the exact same character, outfit, hair, and accessories from the reference image; generate a 3-panel triptych character turnaround sheet showing exactly three full-body figures arranged left to right (left: front view, center: side profile view, right: back view) on a clean solid white background; do not draw a fourth figure or duplicate views'),
       params: { ...tplParams, ...sp.params, ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}) },
       execution_mode: execMode,
       provider_code: providerCode,
