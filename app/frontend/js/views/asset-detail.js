@@ -286,11 +286,12 @@ export async function renderDetail(id) {
                   </div>
                   <div class="ad-random-row ad-random-actions">
                     <div class="ad-random-opts">
-                      <select class="ctl sm" id="ad-tv-style" aria-label="生成画风">
-                        <option value="25d"${(store.current?.art_style || '2d') === '25d' ? ' selected' : ''}>2.5D 半写实厚涂</option>
-                        <option value="3d"${(store.current?.art_style || '2d') === '3d' ? ' selected' : ''}>3D 国漫 CG 渲染</option>
-                        <option value="2d"${(store.current?.art_style || '2d') === '2d' ? ' selected' : ''}>2D 日漫赛璐璐</option>
-                      </select>
+                      ${(() => {
+                        const styleKey = store.current?.art_style || '2d';
+                        const styleLabel = styleKey === '3d' ? '3D 国漫 CG 渲染'
+                          : (styleKey === '25d' ? '2.5D 半写实厚涂' : '2D 日漫赛璐璐');
+                        return `<span class="chip blue" id="ad-tv-style-badge" title="画风已在项目设定中统一锁定，如需修改请前往「项目中心」">${escapeHtml(`🎨 项目画风：${styleLabel}`)}</span>`;
+                      })()}
                       <select class="ctl sm" id="ad-tv-mode" aria-label="生成模式">
                         <option value="quad">4 格设定集（封面/三视图/特写/背面）</option>
                         <option value="single">仅三视图（1 张）</option>
@@ -1176,7 +1177,7 @@ export function mountDetail(root, id) {
     const negThreeView = `${negCommon}, 4 views, 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait`;
 
-    const tvStyle = root.querySelector('#ad-tv-style')?.value || store.current?.art_style || '2d';
+    const tvStyle = store.current?.art_style || '2d';
     const isNon2D = tvStyle === '25d' || tvStyle === '3d';
     const strip2DStyle = (text) => String(text || '')
       .split(/[,，]/)
