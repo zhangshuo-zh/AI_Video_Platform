@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 
 def test_random_character_auth_guards(client, as_role, seeded):
     pid = seeded["project_id"]
@@ -41,6 +43,68 @@ def test_random_character_returns_structured_profile(as_role, seeded, monkeypatc
         assert body["aliases"] == ["澪姐", "猫耳技师"]
         assert "三视图" in body["consistency_prompt"]
         assert "silver bob hair" in body["image_prompt_en"]
+
+
+@pytest.mark.parametrize(("genre", "seed", "guidance"), [
+    ("xianxia", "云海剑宗", "禁止现代西装或赛博夹克"),
+    ("guofeng_wuxia", "江南水寨", "汉服、江湖劲装、发簪、披风"),
+    ("anime_fantasy", "浮岛魔法学院", "精致日系轮廓"),
+    ("urban_romance", "雨夜都市", "东亚都市美型骨相"),
+    ("cyberpunk", "霓虹地下街", "机械义体和带霓虹冷光的接口"),
+    ("apocalypse", "风蚀废土", "战术装备、做旧护具"),
+    ("western_fantasy", "北境石堡", "立体欧美骨相"),
+    ("cute_comedy", "社区烘焙坊", "允许偏Q萌大眼比例"),
+])
+def test_seed_hint_uses_genre_seeds_and_guidance(genre, seed, guidance, monkeypatch):
+    from services import asset_random
+
+    monkeypatch.setattr(asset_random.secrets, "choice", lambda pool: pool[0])
+    hint = asset_random._seed_hint("", ["已有角色"], art_style="3d", genre_style=genre)
+
+    assert f"创作灵感种子：{seed} · " in hint
+    assert f"本项目题材锁定为【{genre}】" in hint
+    assert guidance in hint
+    assert "3D 国漫 CG 渲染" in hint
+    assert "避免与已有角色重名：已有角色" in hint
+    assert "项目风格备注：" not in hint
+    if genre == "cute_comedy":
+        assert "默认使用成年写实头身比例" not in hint
+    else:
+        assert "默认使用成年写实头身比例" in hint
+
+
+def test_random_character_passes_saved_genre_and_notes_to_model(as_role, monkeypatch):
+    from services import asset_random
+
+    instructions = []
+
+    def fake_ollama(instruction, model, deadline):
+        instructions.append(instruction)
+        return '{"name": "青岚", "consistency_prompt": "东亚清雅骨相，灰蓝道袍，青玉发冠"}', "qwen3:8b"
+
+    monkeypatch.setattr(asset_random, "_run_ollama", fake_ollama)
+    with as_role("editor") as c:
+        created = c.post("/api/projects", json={
+            "name": "云海剑宗",
+            "art_style": "3d",
+            "genre_style": "xianxia",
+            "style_notes": "灰蓝色调，偏窄脸型",
+        })
+        assert created.status_code == 201, created.text
+        pid = created.json()["id"]
+        response = c.post(
+            f"/api/projects/{pid}/assets/random-character",
+            json={"theme": "雨夜剑客", "execution_mode": "local"},
+        )
+
+    assert response.status_code == 200, response.text
+    [hint] = instructions
+    assert "3D 国漫 CG 渲染" in hint
+    assert "本项目题材锁定为【xianxia】" in hint
+    assert "《凡人修仙传》" in hint
+    assert "东亚清雅美型骨相" in hint
+    assert "项目风格备注：灰蓝色调，偏窄脸型" in hint
+    assert "创作灵感种子：雨夜剑客" in hint
 
 
 def test_random_character_rejects_empty_required_fields(as_role, seeded, monkeypatch):
@@ -193,7 +257,6 @@ def test_random_character_retries_once_on_malformed_json(as_role, seeded, monkey
 def test_显式指定ollama模型时跨实例精确查找不回退错模(monkeypatch):
     """P1-2 回归：多 Ollama 实例时，显式指定模型应跨实例精确查找，找不到时报 422 而不回退到第一个实例的默认模型。"""
     import time
-    import pytest
     from services import asset_random
     from services.asset_vision_transport import _VisionError
 

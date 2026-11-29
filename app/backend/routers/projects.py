@@ -14,9 +14,8 @@ from access import ensure, is_manager
 from deps import actor_name, require_permission
 from models import (ProjectBatchDeleteIn, ProjectBatchIn, ProjectBatchOut, ProjectIn,
                     ProjectMemberIn, ProjectMemberOut, ProjectMembersOut, ProjectNote,
-                    ProjectOut, ProjectSkip, ProjectStatusIn, ProjectSummary,
-                    ProjectTagsIn, ProjectTransferIn,
-                    ProjectUpdateIn)
+                    ProjectOut, ProjectPatch, ProjectSkip, ProjectStatusIn, ProjectSummary,
+                    ProjectTagsIn, ProjectTransferIn)
 from ranks import row_rank, user_rank
 from repositories.projects import projects as project_repo
 from repositories.users import users as user_repo
@@ -170,7 +169,8 @@ def create_project(payload: ProjectIn,
     return ProjectOut.from_row(
         project_repo.create(name, payload.description.strip(),
                             _clean_tags(payload.tags), user["id"], members,
-                            art_style=payload.art_style))
+                            art_style=payload.art_style, genre_style=payload.genre_style,
+                            style_notes=payload.style_notes))
 
 
 @router.get("/tags", response_model=list[dict])
@@ -190,15 +190,16 @@ def set_project_tags(project_id: int, payload: ProjectTagsIn,
 
 
 @router.put("/projects/{project_id}", response_model=ProjectOut)
-def update_project(project_id: int, payload: ProjectUpdateIn,
+def update_project(project_id: int, payload: ProjectPatch,
                    user=Depends(require_permission("project:write"))) -> ProjectOut:
     ensure(user, project_id, "write")
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="项目名不能为空")
+    style_fields = payload.model_dump(include={"genre_style", "style_notes"}, exclude_unset=True)
     row = project_repo.update(project_id, name, payload.description.strip(),
                               _clean_tags(payload.tags),
-                              art_style=payload.art_style)
+                              art_style=payload.art_style, **style_fields)
     if row is None:
         raise HTTPException(status_code=404, detail="项目不存在")
     return ProjectOut.from_row(row)

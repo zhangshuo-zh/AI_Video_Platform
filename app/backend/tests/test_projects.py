@@ -40,6 +40,61 @@ def _owned_editor(app, people) -> tuple:
     return pid
 
 
+def test_project_genre_and_notes_round_trip(as_role):
+    with as_role("editor") as c:
+        created = c.post("/api/projects", json={"name": "题材测试项目"})
+        assert created.status_code == 201, created.text
+        project = created.json()
+        assert project["genre_style"] == "anime_fantasy"
+        assert project["style_notes"] == ""
+
+        notes = "青" * 200
+        url = f"/api/projects/{project['id']}"
+        updated = c.put(url, json={
+            "name": project["name"],
+            "art_style": "3d",
+            "genre_style": "xianxia",
+            "style_notes": notes,
+        })
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["genre_style"] == "xianxia"
+        assert updated.json()["style_notes"] == notes
+
+        renamed = c.put(url, json={"name": "改名后的题材测试项目", "art_style": "3d"})
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["genre_style"] == "xianxia"
+        assert renamed.json()["style_notes"] == notes
+
+        listed = next(row for row in c.get("/api/projects").json() if row["id"] == project["id"])
+        saved = prepo.get(project["id"])
+        for row in (listed, saved):
+            assert row["art_style"] == "3d"
+            assert row["genre_style"] == "xianxia"
+            assert row["style_notes"] == notes
+
+        cleared = c.put(url, json={"name": project["name"], "style_notes": ""})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["genre_style"] == "xianxia"
+        assert cleared.json()["style_notes"] == ""
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("genre_style", "unknown_genre"),
+    ("style_notes", "青" * 201),
+])
+def test_project_genre_and_notes_validation(as_role, people, field, value):
+    with as_role("editor") as c:
+        payload = {"name": "题材校验", field: value}
+        created = c.post("/api/projects", json=payload)
+        assert created.status_code == 422, created.text
+        assert created.json()["detail"].startswith(f"{field}：")
+
+        pid = prepo.create("待修改的项目", "", [], people["editor"]["id"])["id"]
+        updated = c.put(f"/api/projects/{pid}", json=payload)
+        assert updated.status_code == 422, updated.text
+        assert updated.json()["detail"].startswith(f"{field}：")
+
+
 def test_列表带文档与定妆图计数(app, as_role, seeded):
     """批量删除的清点要靠这两个数，不能再逐个打 /summary。"""
     rows = as_role("editor").get("/api/projects").json()

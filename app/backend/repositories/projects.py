@@ -127,11 +127,13 @@ class ProjectRepository:
 
     def create(self, name: str, description: str, tags: list[str],
                owner_id: int, member_ids: list[int] | None = None,
-               art_style: str = "2d") -> sqlite3.Row:
+               art_style: str = "2d", genre_style: str = "anime_fantasy",
+               style_notes: str = "") -> sqlite3.Row:
         with get_conn() as conn:
             cursor = conn.execute(
-                "INSERT INTO project (name, description, owner_id, art_style) VALUES (?, ?, ?, ?)",
-                (name, description, owner_id, art_style or "2d"),
+                """INSERT INTO project (name, description, owner_id, art_style, genre_style, style_notes)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (name, description, owner_id, art_style or "2d", genre_style or "anime_fantasy", style_notes),
             )
             project_id = cursor.lastrowid
             conn.executemany(
@@ -164,8 +166,9 @@ class ProjectRepository:
             ).fetchone()
 
     def update(self, project_id: int, name: str, description: str,
-               tags: list[str], art_style: str = "2d") -> sqlite3.Row | None:
-        """名称／介绍／画风／标签一次改完，同一个事务里做完。
+               tags: list[str], art_style: str = "2d", genre_style: str | None = None,
+               style_notes: str | None = None) -> sqlite3.Row | None:
+        """名称／介绍／画风／题材／风格备注／标签一次改完，同一个事务里做完。
 
         拆成三次写会有"名字改了标签没改"的半个状态，界面上看不出来是哪一步断的。
         """
@@ -173,8 +176,11 @@ class ProjectRepository:
             if conn.execute("SELECT 1 FROM project WHERE id = ?", (project_id,)).fetchone() is None:
                 return None
             conn.execute(
-                "UPDATE project SET name = ?, description = ?, art_style = ? WHERE id = ?",
-                (name, description, art_style or "2d", project_id),
+                """UPDATE project SET name = ?, description = ?, art_style = ?,
+                                      genre_style = COALESCE(?, genre_style),
+                                      style_notes = COALESCE(?, style_notes)
+                   WHERE id = ?""",
+                (name, description, art_style or "2d", genre_style, style_notes, project_id),
             )
             conn.execute("DELETE FROM project_tag WHERE project_id = ?", (project_id,))
             conn.executemany(

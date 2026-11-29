@@ -288,9 +288,17 @@ export async function renderDetail(id) {
                     <div class="ad-random-opts">
                       ${(() => {
                         const styleKey = store.current?.art_style || '2d';
-                        const styleLabel = styleKey === '3d' ? '3D 国漫 CG 渲染'
-                          : (styleKey === '25d' ? '2.5D 半写实厚涂' : '2D 日漫赛璐璐');
-                        return `<span class="chip blue" id="ad-tv-style-badge" title="画风已在项目设定中统一锁定，如需修改请前往「项目中心」">${escapeHtml(`🎨 项目画风：${styleLabel}`)}</span>`;
+                        const genreKey = store.current?.genre_style || 'anime_fantasy';
+                        const styleLabel = styleKey === '3d' ? '3D 国漫 CG'
+                          : (styleKey === '25d' ? '2.5D 半写实' : '2D 赛璐璐');
+                        const GENRE_LABELS = {
+                          xianxia: '东方仙侠', guofeng_wuxia: '国风武侠', anime_fantasy: '日系奇幻',
+                          urban_romance: '现代都市', cyberpunk: '赛博朋克', apocalypse: '末世废土',
+                          western_fantasy: '欧美奇幻', cute_comedy: '萌系日常',
+                        };
+                        const genreLabel = GENRE_LABELS[genreKey] || '日系奇幻';
+                        const notes = (store.current?.style_notes || '').trim();
+                        return `<span class="chip blue" id="ad-tv-style-badge" title="${escapeHtml(notes ? `画风补充：${notes}（可在「项目中心」修改）` : '渲染维度与题材画风已在项目设定中锁定，如需修改请前往「项目中心」')}">${escapeHtml(`🎨 ${styleLabel} · ${genreLabel}`)}</span>`;
                       })()}
                       <select class="ctl sm" id="ad-tv-mode" aria-label="生成模式">
                         <option value="quad">4 格设定集（封面/三视图/特写/背面）</option>
@@ -1173,8 +1181,11 @@ export function mountDetail(root, id) {
     const backEnCore = stripFacialTraits(enCore) || enCore;
     const backCoreDesc = stripFacialTraits(coreDesc) || coreDesc;
     const tvStyle = store.current?.art_style || '2d';
+    const genreKey = store.current?.genre_style || 'anime_fantasy';
+    const styleNotes = (store.current?.style_notes || '').trim();
     const isNon2D = tvStyle === '25d' || tvStyle === '3d';
-    const wantsYouth = /(幼年|童年|萝莉|正太|Q版|二头身|chibi|loli|shota|child|toddler|kid)/i.test(`${coreDesc} ${enCore}`);
+    const wantsYouth = genreKey === 'cute_comedy'
+      || /(幼年|童年|萝莉|正太|Q版|二头身|chibi|loli|shota|child|toddler|kid)/i.test(`${coreDesc} ${enCore}`);
     const negAntiChibi = isNon2D && !wantsYouth
       ? ', chibi, loli, shota, child, toddler, kid, baby face, big head, oversized eyes, super deformed, Q-version, cute cartoon, doll, nendoroid, 2-head-tall, 2d, cel-shaded, lineart'
       : '';
@@ -1183,6 +1194,28 @@ export function mountDetail(root, id) {
     const negThreeView = `${negCommon}, (four views, 4 views, four figures, 4 figures, duplicate view, 2 front views:1.4), 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble, high angle, top-down view, bird's eye view`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait`;
 
+    const GENRE_EN = {
+      xianxia: 'Chinese xianxia cultivation world, delicate East Asian facial features, graceful ancient Taoist robes and jade ornaments',
+      guofeng_wuxia: 'Chinese wuxia martial arts world, delicate East Asian facial features, traditional hanfu attire',
+      anime_fantasy: 'anime fantasy world, refined anime character aesthetics',
+      urban_romance: 'modern East Asian urban setting, refined contemporary fashion',
+      cyberpunk: 'futuristic cyberpunk sci-fi world, techwear and subtle cybernetic accents',
+      apocalypse: 'post-apocalyptic survival world, weathered tactical gear',
+      western_fantasy: 'Western high fantasy and steampunk world, sculpted European features, ornate leather armor',
+      cute_comedy: 'charming lighthearted slice-of-life comedy aesthetic, expressive eyes',
+    };
+    const GENRE_ZH = {
+      xianxia: '东方仙侠修真画风（东亚清雅美型骨相、道袍玉饰），',
+      guofeng_wuxia: '国风武侠古韵（东亚骨相、汉服劲装），',
+      anime_fantasy: '日系奇幻画风，',
+      urban_romance: '现代都市画风，',
+      cyberpunk: '赛博朋克科幻画风，',
+      apocalypse: '末世废土画风，',
+      western_fantasy: '欧美奇幻蒸汽朋克画风，',
+      cute_comedy: '萌系治愈日常画风，',
+    };
+    const genreEn = GENRE_EN[genreKey] || GENRE_EN.anime_fantasy;
+    const genreZh = GENRE_ZH[genreKey] || '';
     const strip2DStyle = (text) => String(text || '')
       .split(/[,，]/)
       .map((s) => s.trim())
@@ -1191,13 +1224,13 @@ export function mountDetail(root, id) {
       .join(', ');
     const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, graceful proportions, ';
     const styleEn = tvStyle === '3d'
-      ? `masterpiece, exquisite Chinese 3D xianxia donghua CG animation, delicate East Asian facial features, refined jawline, smooth luminous porcelain skin, ${matureEn}Unreal Engine 5 stylized 3D render, subsurface scattering, intricate silk and metal PBR materials, volumetric rim lighting, eye-level camera, no lineart`
+      ? `masterpiece, exquisite 3D donghua CG animation, ${genreEn}, ${matureEn}smooth luminous skin, Unreal Engine 5 stylized 3D render, subsurface scattering, intricate PBR materials, volumetric rim lighting, eye-level camera, no lineart`
       : (tvStyle === '25d'
-        ? `masterpiece, 2.5D semi-realistic thick-paint East Asian character illustration, ${matureEn}delicate facial features, rich painterly brushwork, soft dimensional shading, volumetric lighting, eye-level camera, no crisp lineart`
-        : 'masterpiece, best quality, 2D anime cel-shaded illustration, consistent anime character design');
-    const styleZh = tvStyle === '3d'
-      ? `高端国漫3D电影级CG渲染（凡人修仙传质感），${wantsYouth ? '' : '成年7.5头身写实比例，立体骨相五官，'}无线稿，次表面散射与体积光影，`
-      : (tvStyle === '25d' ? `2.5D半写实厚涂立绘，${wantsYouth ? '' : '成年写实比例与立体明暗，'}` : '二次元日漫赛璐璐风格，');
+        ? `masterpiece, 2.5D semi-realistic thick-paint character illustration, ${genreEn}, ${matureEn}rich painterly brushwork, soft dimensional shading, volumetric lighting, eye-level camera, no crisp lineart`
+        : `masterpiece, best quality, 2D anime cel-shaded illustration, ${genreEn}, consistent anime character design`);
+    const styleZh = `${tvStyle === '3d'
+      ? `高端3D电影级CG渲染，${wantsYouth ? '' : '成年7.5头身写实比例，'}无线稿，次表面散射与体积光影，`
+      : (tvStyle === '25d' ? `2.5D半写实厚涂立绘，${wantsYouth ? '' : '成年写实比例与立体明暗，'}` : '二次元日漫赛璐璐风格，')}${genreZh}${styleNotes ? `${styleNotes}，` : ''}`;
     const anchorEnCore = isNon2D ? (strip2DStyle(enCore) || enCore) : enCore;
     const anchorCoreDesc = isNon2D ? (strip2DStyle(coreDesc) || coreDesc) : coreDesc;
     const anchorSource = isLocalImg && hasFreshEn ? anchorEnCore : anchorCoreDesc;

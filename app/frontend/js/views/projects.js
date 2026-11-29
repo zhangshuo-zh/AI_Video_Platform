@@ -329,14 +329,35 @@ export default {
                 <span class="pf-hint-inline">1—60 字，前后空格会自动去掉</span>
               </div>
 
-              <label for="np-art-style" class="top">项目画风</label>
+              <label for="np-art-style" class="top">渲染维度</label>
               <div class="pf-ctl">
                 <select id="np-art-style" class="ctl">
                   <option value="2d">2D 日漫赛璐璐（清晰线稿 + 平涂光影）</option>
                   <option value="25d">2.5D 半写实厚涂（立体明暗 + 丰富笔触）</option>
                   <option value="3d">3D 国漫 CG 渲染（无线稿 + PBR/体积光）</option>
                 </select>
-                <span class="pf-hint-inline">决定全项目抽卡、分镜与生图的统一画风，自动规避冲突提示词</span>
+                <span class="pf-hint-inline">锁定渲染工艺（平面 / 厚涂 / 3D CG）</span>
+              </div>
+
+              <label for="np-genre-style" class="top">题材画风</label>
+              <div class="pf-ctl">
+                <select id="np-genre-style" class="ctl">
+                  <option value="xianxia">东方仙侠 / 玄幻修真（凡人修仙传风）</option>
+                  <option value="guofeng_wuxia">国风武侠 / 宫廷古韵</option>
+                  <option value="anime_fantasy" selected>日系奇幻 / 异世界</option>
+                  <option value="urban_romance">现代都市 / 悬疑日常</option>
+                  <option value="cyberpunk">赛博朋克 / 未来科幻</option>
+                  <option value="apocalypse">末世废土 / 生存冒险</option>
+                  <option value="western_fantasy">欧美奇幻 / 蒸汽朋克</option>
+                  <option value="cute_comedy">萌系日常 / 治愈搞笑</option>
+                </select>
+                <span class="pf-hint-inline">锁定人物骨相审美、服化道与随机人设池，避免画风串味</span>
+              </div>
+
+              <label for="np-style-notes" class="top">风格补充</label>
+              <div class="pf-ctl">
+                <input id="np-style-notes" maxlength="200" placeholder="选填，如：参考凡人修仙传后期电影质感，偏冷峻青灰仙雾色调">
+                <span class="pf-hint-inline">最多 200 字，会随人设与生图提示词一并生效</span>
               </div>
 
               <label for="np-tags" class="top">标签</label>
@@ -429,12 +450,25 @@ export default {
             <label class="modal-label" for="ed-desc">项目介绍</label>
             <textarea id="ed-desc" class="ctl" rows="4" maxlength="500"
                       placeholder="一两句话说清这个项目做什么、给谁看"></textarea>
-            <label class="modal-label" for="ed-art-style">项目画风</label>
+            <label class="modal-label" for="ed-art-style">渲染维度</label>
             <select id="ed-art-style" class="ctl">
               <option value="2d">2D 日漫赛璐璐（清晰线稿 + 平涂光影）</option>
               <option value="25d">2.5D 半写实厚涂（立体明暗 + 丰富笔触）</option>
               <option value="3d">3D 国漫 CG 渲染（无线稿 + PBR/体积光）</option>
             </select>
+            <label class="modal-label" for="ed-genre-style">题材画风</label>
+            <select id="ed-genre-style" class="ctl">
+              <option value="xianxia">东方仙侠 / 玄幻修真（凡人修仙传风）</option>
+              <option value="guofeng_wuxia">国风武侠 / 宫廷古韵</option>
+              <option value="anime_fantasy">日系奇幻 / 异世界</option>
+              <option value="urban_romance">现代都市 / 悬疑日常</option>
+              <option value="cyberpunk">赛博朋克 / 未来科幻</option>
+              <option value="apocalypse">末世废土 / 生存冒险</option>
+              <option value="western_fantasy">欧美奇幻 / 蒸汽朋克</option>
+              <option value="cute_comedy">萌系日常 / 治愈搞笑</option>
+            </select>
+            <label class="modal-label" for="ed-style-notes">风格补充</label>
+            <input id="ed-style-notes" class="ctl" maxlength="200" placeholder="选填，如：参考凡人修仙传后期电影质感">
             <label class="modal-label" for="ed-tags">标签</label>
             <input id="ed-tags" class="ctl" placeholder="逗号分隔，最多 10 个">
             <p class="modal-meta" id="ed-meta"></p>
@@ -1001,6 +1035,8 @@ export default {
           const created = await api.createProject({
             name, description: npDesc.value.trim(),
             art_style: root.querySelector('#np-art-style')?.value || '2d',
+            genre_style: root.querySelector('#np-genre-style')?.value || 'anime_fantasy',
+            style_notes: (root.querySelector('#np-style-notes')?.value || '').trim(),
             tags, member_ids: memberIds,
           });
           await store.load();
@@ -1052,6 +1088,10 @@ export default {
       edDesc.value = p.description || '';
       const edArtStyle = root.querySelector('#ed-art-style');
       if (edArtStyle) edArtStyle.value = p.art_style || '2d';
+      const edGenreStyle = root.querySelector('#ed-genre-style');
+      if (edGenreStyle) edGenreStyle.value = p.genre_style || 'anime_fantasy';
+      const edStyleNotes = root.querySelector('#ed-style-notes');
+      if (edStyleNotes) edStyleNotes.value = p.style_notes || '';
       edTags.value = p.tags.join(', ');
       // 只读那一行：计数与两个时间都不可改，摆在这里是为了"所有内容一次看全"
       const costText = (p.costs || []).length
@@ -1084,6 +1124,8 @@ export default {
         await api.updateProject(editingId, {
           name, description: edDesc.value.trim(),
           art_style: root.querySelector('#ed-art-style')?.value || '2d',
+          genre_style: root.querySelector('#ed-genre-style')?.value || 'anime_fantasy',
+          style_notes: (root.querySelector('#ed-style-notes')?.value || '').trim(),
           tags,
         });
         await store.load();

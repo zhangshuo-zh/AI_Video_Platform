@@ -36,18 +36,77 @@ _DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 _DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 _CREDENTIAL = re.compile(r"\b(?:authorization\s*[:=]|bearer\s+|sk-[a-z0-9_-]{12,})", re.I)
 
-_THEMES = (
-    "赛博朋克都市", "蒸汽朋克工坊", "新中式仙侠", "星际航行舰队", "现代奇幻学园",
-    "架空维多利亚侦探", "废土机械拾荒", "海洋魔导纪元", "近未来赛博偶像", "日式和风妖怪谭",
-)
-_ROLES = (
-    "外冷内热的机关师", "毒舌但护短的情报贩子", "元气满满的新手实习生", "失忆的古代剑灵",
-    "喜欢甜食的星舰领航员", "神秘的夜间咖啡店老板", "古灵精怪的炼金学徒", "冷静理性的战术分析师",
-)
-_ACCENTS = (
-    "异色双瞳与金属耳饰", "挑染长发与不对称披风", "随身怀表与护目镜", "精致发簪与刺绣袖口",
-    "荧光纹饰外套与露指手套", "双马尾与机械尾巴配饰", "围巾与左臂徽章", "渐变发色与复古背包",
-)
+# 每组依次抽取世界观场景、角色身份与视觉特征。
+_GENRE_SEEDS = {
+    "xianxia": (
+        ("云海剑宗", "灵脉秘境", "山门药谷", "古仙洞府"),
+        ("清冷剑修", "游历丹师", "落魄阵法师", "失忆剑灵"),
+        ("青玉发冠与交领道袍", "流苏玉佩与束袖", "随身丹炉与绣云腰封", "古剑匣与玄色道袍"),
+    ),
+    "guofeng_wuxia": (
+        ("江南水寨", "边关驿站", "宫廷内苑", "山城武馆"),
+        ("寡言镖师", "隐姓剑客", "机敏女官", "沉稳捕快"),
+        ("竹纹发簪与短披风", "革带与束袖劲装", "织锦汉服与银钗", "皂靴与皮质护腕"),
+    ),
+    "anime_fantasy": (
+        ("浮岛魔法学院", "异世界港城", "森林精灵王国", "日式妖怪街"),
+        ("困倦召唤师", "冒失的骑士学徒", "外冷内热的元素法师", "旅行魔药师"),
+        ("缎带领结与学院斗篷", "星纹魔杖与短靴", "水晶胸针与奇幻礼装", "褶边袖口与护符袋"),
+    ),
+    "urban_romance": (
+        ("雨夜都市", "写字楼商圈", "老街公寓", "深夜咖啡店"),
+        ("克制的律师", "敏锐的调查记者", "随和的建筑师", "独来独往的编辑"),
+        ("长风衣与细框眼镜", "利落西装与金属腕表", "针织衫与通勤包", "牛仔外套与银质耳钉"),
+    ),
+    "cyberpunk": (
+        ("霓虹地下街", "轨道空间站", "全息数据城", "义体改装工坊"),
+        ("冷静的义体技师", "叛逆的数据潜行者", "失业的仿生警探", "寡言的星舰领航员"),
+        ("荧光缝线机能服与露指手套", "碳纤维义肢与模块腰带", "目镜与合金耳饰", "夜光接口与高领机能夹克"),
+    ),
+    "apocalypse": (
+        ("风蚀废土", "废弃水库", "沙暴前哨", "迁徙车队"),
+        ("谨慎的物资搜寻员", "沉默的游医", "机警的巡路员", "稳重的车队技师"),
+        ("磨损护膝与防尘围巾", "帆布战术背心与水壶", "补缀护肩与工具包", "滤尘面罩与旧皮手套"),
+    ),
+    "western_fantasy": (
+        ("北境石堡", "维多利亚齿轮城", "山地炼金工坊", "雾港飞艇码头"),
+        ("守信的游侠", "顽固的钟表匠", "古怪的炼金学徒", "敏锐的飞艇领航员"),
+        ("雕花皮甲与斗篷扣", "齿轮怀表与呢料马甲", "铜框护目镜与皮手套", "束腰长外套与铜饰腰带"),
+    ),
+    "cute_comedy": (
+        ("社区烘焙坊", "公寓屋顶菜园", "街角杂货店", "放学后的社团教室"),
+        ("冒失的烘焙学徒", "较真的小园丁", "爱讲冷笑话的店员", "害羞的手工社成员"),
+        ("圆领毛衣与动物发夹", "口袋围裙与果冻色发绳", "软绒开衫与圆框眼镜", "彩色背带裤与毛毡徽章"),
+    ),
+}
+
+_GENRE_GUIDANCE = {
+    "xianxia": (
+        "东方仙侠/玄幻修真。参考《凡人修仙传》的人物审美，采用东亚清雅美型骨相、清晰柔和的面部轮廓与含蓄眉眼；"
+        "服饰与配饰可用道袍、发冠、玉佩、法宝，禁止现代西装或赛博夹克。"
+    ),
+    "guofeng_wuxia": (
+        "国风武侠/宫廷古韵。采用东亚骨相与清俊眉眼，服饰与配饰可用汉服、江湖劲装、发簪、披风。"
+    ),
+    "anime_fantasy": (
+        "日系奇幻/异世界。采用精致日系轮廓与富有表现力的眉眼，服饰可用学院制服或分层的奇幻礼装。"
+    ),
+    "urban_romance": (
+        "现代都市/悬疑日常。采用东亚都市美型骨相与自然眉眼，服饰可用风衣、西装或其他现代通勤服。"
+    ),
+    "cyberpunk": (
+        "赛博朋克/未来科幻。突出锐利的面部轮廓，服饰与配饰可用机能服、机械义体和带霓虹冷光的接口。"
+    ),
+    "apocalypse": (
+        "末世废土/生存冒险。采用经风霜磨砺的鲜明骨相，服饰与配饰可用战术装备、做旧护具和补缀织物。"
+    ),
+    "western_fantasy": (
+        "欧美奇幻/蒸汽朋克。采用立体欧美骨相与深邃眉眼，服饰与配饰可用皮甲、维多利亚剪裁和黄铜齿轮。"
+    ),
+    "cute_comedy": (
+        "萌系日常/治愈搞笑。采用圆润亲和的脸型，允许偏Q萌大眼比例，搭配柔软的日常服装和趣味小配饰。"
+    ),
+}
 
 
 _ART_STYLE_GUIDANCE = {
@@ -56,36 +115,49 @@ _ART_STYLE_GUIDANCE = {
         "严禁出现 3D渲染、Unreal Engine、Blender、Octane render、PBR材质、次表面散射、写实摄影等 3D/真人词。"
     ),
     "25d": (
-        "本项目全局画风锁定为【2.5D 半写实厚涂】：使用立体明暗过渡、丰富材质笔触的 2.5D 半写实厚涂立绘风格，"
-        "默认采用成年写实头身比例（7-7.5 头身、立体骨相与写实眉眼）；"
-        "严禁出现 cel-shaded、flat colors、crisp lineart、2D平涂、赛璐璐、黑色描边线稿 等纯 2D 词，"
-        "除非灵感词明确要求，严禁 Q版、二头身、幼态、大头萌系。"
+        "本项目全局画风锁定为【2.5D 半写实厚涂】：使用立体明暗过渡、丰富材质笔触的 2.5D 半写实厚涂立绘风格；"
+        "严禁出现 cel-shaded、flat colors、crisp lineart、2D平涂、赛璐璐、黑色描边线稿 等纯 2D 词。"
     ),
     "3d": (
-        "本项目全局画风锁定为【3D 国漫 CG 渲染】：采用《凡人修仙传》式高端国漫电影级 UE5 / Octane 3D 写实向 CG 渲染，"
-        "默认塑造成年成熟体型与写实比例（7.5 头身修长身形、立体骨相五官、写实皮肤质感与眼神、精细丝绸刺绣/甲胄材质、次表面散射与体积光影），完全无线稿；"
-        "严禁出现 cel-shaded、flat colors、lineart、2D、赛璐璐、平涂、线稿，以及 chibi、Q版、二头身、幼态大头萌系词。"
+        "本项目全局画风锁定为【3D 国漫 CG 渲染】：采用电影级 UE5 / Octane 3D 写实向 CG 渲染，"
+        "使用细腻皮肤与服装材质、次表面散射与体积光影，完全无线稿；"
+        "严禁出现 cel-shaded、flat colors、lineart、2D、赛璐璐、平涂、线稿。"
     ),
 }
 
 
-def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d") -> str:
+def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
+               genre_style: str = "anime_fantasy", style_notes: str = "") -> str:
+    if genre_style not in _GENRE_SEEDS:
+        genre_style = "anime_fantasy"
     clean = theme.strip()
-    base = clean if clean else f"{secrets.choice(_THEMES)} · {secrets.choice(_ROLES)} · {secrets.choice(_ACCENTS)}"
+    base = clean or " · ".join(secrets.choice(pool) for pool in _GENRE_SEEDS[genre_style])
     avoid = "、".join(existing_names[:20])
     avoid_line = f"\n避免与已有角色重名：{avoid}" if avoid else ""
     style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
+    notes = style_notes.strip()
+    notes_line = f"项目风格备注：{notes}\n" if notes else ""
+    proportions = (
+        "头身比例可采用圆润的Q萌比例，保留项目画风要求的材质和渲染。"
+        if genre_style == "cute_comedy"
+        else "默认使用成年写实头身比例（7–7.5 头身），少年或幼年角色采用符合年龄的比例。"
+    )
     return (
         "你是一位专业动漫角色设定师。请根据灵感随机创作一位辨识度极高的原创角色，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
         f"{style_rule}\n"
+        f"本项目题材锁定为【{genre_style}】：{_GENRE_GUIDANCE[genre_style]}\n"
+        "世界观、姓名、脸型骨相与五官、服饰、配饰和标签必须符合项目题材。"
+        "用灵感词确定角色主题，用风格备注细化中英文生图提示词，发生冲突时以项目题材与画风为准。\n"
+        f"{proportions}\n"
+        f"{notes_line}"
         "JSON 字段要求：\n"
         '- "name": 简短好记的角色名（2-12 字）\n'
         '- "summary": 一两句话概括性格、身份与故事感（40-180 字）\n'
-        '- "tags": 3-5 个简短标签数组（每个 2-6 字，如 ["赛博朋克", "异瞳", "黑客"]）\n'
+        '- "tags": 3-5 个符合项目题材的简短标签数组（每个 2-6 字）\n'
         '- "aliases": 1-2 个外号或简称数组\n'
         '- "consistency_prompt": 用于 AI 绘图的跨镜头角色一致性提示词（120-320 字，中文），'
-        "必须按顺序包含：符合本项目画风的质感描述、年龄段与成年写实头身比例（除非灵感词明确指定少年/幼年）、脸型骨相与瞳色、发型与发色、全身服装层次与配色材质、标志性配饰，以及正面/侧面/背面一致的全身比例特征，不要包含一次性动作或背景。\n"
-        '- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词（50-140 词，英文逗号分隔短语，供 FLUX/SDXL 等英文生图模型使用，必须严格遵守本项目画风并包含成年体型比例（如 adult, mature proportions, realistic 7.5-head-to-body ratio, sculpted facial features，除非灵感词要求少年/幼年）、发色发型、瞳色五官、服装配色材质与配饰，不要包含中文或背景）。\n'
+        "必须按顺序包含：符合本项目画风的质感描述、年龄段与符合题材的头身比例、脸型骨相与瞳色、发型与发色、全身服装层次与配色材质、标志性配饰，以及正面/侧面/背面一致的全身比例特征，不要包含一次性动作或背景。\n"
+        '- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词（50-140 词，英文逗号分隔短语，供 FLUX/SDXL 等英文生图模型使用，必须严格遵守本项目画风与题材，包含相同的年龄段与头身比例、发色发型、骨相五官与瞳色、服装配色材质与配饰，不要包含中文或背景）。\n'
         f"创作灵感种子：{base}{avoid_line}"
     )
 
@@ -344,9 +416,14 @@ def random_character(project_id: int, user_id: int,
         existing = [str(r["name"]) for r in assets.list_visible(project_id, kind="character")
                     if r["name"]]
         from repositories.projects import projects as project_repo
-        proj = project_repo.get(project_id)
-        art_style = str(proj["art_style"]) if proj is not None and "art_style" in proj.keys() and proj["art_style"] else "2d"
-        instruction = _seed_hint(payload.theme, existing, art_style=art_style)
+        row = project_repo.get(project_id)
+        project = dict(row) if row is not None else {}
+        instruction = _seed_hint(
+            payload.theme, existing,
+            art_style=project.get("art_style") or "2d",
+            genre_style=project.get("genre_style") or "anime_fantasy",
+            style_notes=project.get("style_notes") or "",
+        )
         mode = payload.execution_mode
         provider = (payload.provider_code or "").strip().lower()
         model = (payload.model_code or "").strip() or None

@@ -8,12 +8,18 @@ from .tokens import provider_slot_version
 
 
 ArtStyle = Literal["2d", "25d", "3d"]
+GenreStyle = Literal[
+    "xianxia", "guofeng_wuxia", "anime_fantasy", "urban_romance",
+    "cyberpunk", "apocalypse", "western_fantasy", "cute_comedy",
+]
 
 
 class ProjectIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     description: str = Field(default="", max_length=500)
     art_style: ArtStyle = "2d"
+    genre_style: GenreStyle = "anime_fantasy"
+    style_notes: str = Field(default="", max_length=200)
     tags: list[str] = []
     # 建项目时一并指定协作人：弹窗里一次填完，免去"建完再去加人"两步
     member_ids: list[int] = []
@@ -84,16 +90,17 @@ class ProjectTagsIn(BaseModel):
 
 
 class ProjectUpdateIn(BaseModel):
-    """「修改」弹窗一次提交整张表单。
-
-    不做部分更新（缺哪个字段就保留原值）：弹窗里三项都摆出来了，
-    三样一起提交才是所见即所得；拆成"只传改了的"反而会出现
-    界面上显示 A、库里存 B 的错位。
-    """
+    """「修改」弹窗提交整张表单。兼容尚未发送题材与风格备注的客户端。"""
     name: str = Field(min_length=1, max_length=60)
     description: str = Field(default="", max_length=500)
     art_style: ArtStyle = "2d"
+    genre_style: GenreStyle = "anime_fantasy"
+    style_notes: str = Field(default="", max_length=200)
     tags: list[str] = []
+
+
+# 沿用现有 PUT 的表单与 OpenAPI 模型名。
+ProjectPatch = ProjectUpdateIn
 
 
 
@@ -114,6 +121,8 @@ class ProjectOut(BaseModel):
     status: str
     description: str = ""
     art_style: str = "2d"
+    genre_style: GenreStyle = "anime_fantasy"
+    style_notes: str = Field(default="", max_length=200)
     owner_id: int
     owner_name: str = ""
     created_at: str
@@ -149,6 +158,9 @@ class ProjectOut(BaseModel):
         return cls(id=row["id"], name=row["name"], status=row["status"],
                    description=row["description"],
                    art_style=(row["art_style"] if "art_style" in keys and row["art_style"] else "2d"),
+                   genre_style=(row["genre_style"] if "genre_style" in keys and row["genre_style"]
+                                else "anime_fantasy"),
+                   style_notes=(row["style_notes"] or "") if "style_notes" in keys else "",
                    owner_id=row["owner_id"],
                    owner_name=row["owner_name"] if "owner_name" in keys else "",
                    created_at=row["created_at"], updated_at=row["updated_at"],
