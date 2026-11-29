@@ -163,12 +163,6 @@ def list_scenes(_=Depends(require_user)) -> dict:
 def resolve(scene_key: str, _=Depends(require_user)) -> dict:
     return _model_call(model_operations.resolve, scene_key)
 
-
-
-def _tier_problem(capability: str, provider: str, model_code: str) -> str:
-    return model_configuration._tier_problem(capability, provider, model_code)
-
-
 # ================= 引擎实例（W-B／CR-001） =================
 # 这一族接口管的是"这一档引擎在哪个端点"，不是"这台机器上跑了什么模型"。
 # 三条边界与 0040 表头、`repositories/engine_instances.py` 的头一致：

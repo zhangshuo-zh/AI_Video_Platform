@@ -233,13 +233,16 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
                 headers={**headers, "Content-Type": "application/json"},
             ),
             timeout=timeout,
+            retries=1,  # 断连时 ComfyUI 可能已接单，重发会排入第二条作业。
         )
         submitted = json.loads(raw.decode("utf-8", "replace"))
+        if not isinstance(submitted, dict):
+            raise ValueError("ComfyUI /prompt 应答必须是 JSON 对象")
     except HTTPError as exc:
         detail = ""
         try:
-            detail = exc.read().decode("utf-8", "replace")[:400]
-        except Exception:
+            detail = exc.read(1600).decode("utf-8", "replace")[:400]
+        except (OSError, HTTPException, ValueError):
             pass
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
                        message=f"提交 ComfyUI /prompt 失败：{exc}" + (f"（{detail}）" if detail else ""),

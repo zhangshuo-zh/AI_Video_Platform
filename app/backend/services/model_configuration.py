@@ -333,16 +333,19 @@ def save_policies(payload: list[ModelPolicyIn], user_id: int) -> dict[str, Any]:
     for item in payload:
         previous = known.get(item.scene_key, {})
         updates = {}
-        for mode, provider, model in (
+        for mode_field, provider_field, model_field in (
             ("suggested_mode", "slot_provider", "slot_model"),
             ("fallback_mode", "fallback_provider", "fallback_model"),
         ):
-            value = getattr(item, mode)
-            if mode not in item.model_fields_set:
-                same_route = (item.capability, getattr(item, provider), getattr(item, model)) == (
-                    previous.get("capability"), previous.get(provider), previous.get(model))
-                value = previous.get(mode) if same_route else None
-            updates[mode] = (value or "").strip()
+            value = getattr(item, mode_field)
+            if mode_field not in item.model_fields_set:
+                same_route = (
+                    item.capability, getattr(item, provider_field), getattr(item, model_field)
+                ) == (
+                    previous.get("capability"), previous.get(provider_field), previous.get(model_field)
+                )
+                value = previous.get(mode_field) if same_route else None
+            updates[mode_field] = (value or "").strip()
         normalized.append(item.model_copy(update=updates))
     payload = normalized
     producible = {cap: mc.producible_tags(cap) for cap in CAPABILITIES}
@@ -384,8 +387,8 @@ def save_policies(payload: list[ModelPolicyIn], user_id: int) -> dict[str, Any]:
         if item.slot_provider and (item.slot_provider, item.slot_model) == (
             item.fallback_provider, item.fallback_model
         ):
-            suggested = _policy_adapter(item.capability, item.slot_provider, item.suggested_mode)
-            fallback = _policy_adapter(item.capability, item.fallback_provider, item.fallback_mode)
+            suggested = _policy_adapter(item.capability, item.slot_provider, item.suggested_mode or "")
+            fallback = _policy_adapter(item.capability, item.fallback_provider, item.fallback_mode or "")
             if item.suggested_mode == item.fallback_mode or (
                 suggested is not None and fallback is not None and suggested.backend == fallback.backend
             ):

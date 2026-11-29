@@ -1,6 +1,6 @@
 """作业服务 admission 域。"""
 from ..errors import JobInvalid, NoRoute
-from ..providers import resolve_provider
+from ..providers import _ProviderRoute, resolve_provider
 from db import get_conn
 from repositories.content import shots
 from repositories.engine_instances import EngineInstanceError
@@ -57,6 +57,7 @@ def resolve_job_route(capability: str, mode: str | None, provider: str = "",
                       engine_instance_id: int | None = None) -> dict:
     """解析默认槽位或完整显式路线，并校验登记与实例绑定。"""
     explicit = bool(provider or model)
+    route: _ProviderRoute
     if explicit:
         if not (mode and provider and model):
             raise JobInvalid("执行方式、供应商、模型要么都不传（走默认轨），要么三件一起给")
@@ -69,16 +70,16 @@ def resolve_job_route(capability: str, mode: str | None, provider: str = "",
         row = {"capability": capability, "backend": mode, "provider": provider, "model": model}
         if slot is not None and slot["provider"] == provider:
             row["key_env"] = slot["key_env"]
-        route = {"row": row, "adapter": adapter, "backend": mode,
-                 "provider": provider, "model": model}
+        route = {"row": row, "adapter": adapter, "capability": capability, "backend": mode,
+                 "provider": provider, "model": model, "explicit": True}
     else:
         try:
             route = resolve_provider(capability, mode, confirmed_cloud=confirmed_cloud)
         except NoRoute as exc:
             raise JobInvalid(str(exc)) from exc
-        mode, provider, model = route["backend"], route["provider"], route["model"]
-        adapter = route["adapter"]
 
+    mode, provider, model = route["backend"], route["provider"], route["model"]
+    adapter = route["adapter"]
     is_comfyui = (capability, mode, adapter.code, model) == COMFYUI_ROUTE
     registration = registration_repo.find_registration(capability, mode, provider, model)
     if registration is None and adapter.code != provider:

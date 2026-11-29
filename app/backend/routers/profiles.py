@@ -180,7 +180,7 @@ def update_profile(profile_id: int, payload: GenerationProfileUpdateIn,
     if mode is None:
         mode = row["execution_mode"] or ""
     _check_route(row["capability"], row["provider_code"], row["model_code"],
-                 payload.params, mode)
+                 payload.params, mode or "")
     if profiles.name_taken(row["project_id"], row["capability"], name,
                            exclude_id=profile_id):
         raise HTTPException(status_code=409, detail="这个范围里已经有同名模板")

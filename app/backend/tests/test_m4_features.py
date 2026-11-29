@@ -332,6 +332,30 @@ def test_m4_comfyui_rejects_prompt_node_errors_before_polling(tmp_path, monkeypa
     assert not out_path.exists()
 
 
+@pytest.mark.parametrize("reply", ["disconnect", "invalid-shape"])
+def test_m4_comfyui_submit_failure_does_not_requeue(tmp_path, monkeypatch, reply):
+    from http.client import RemoteDisconnected
+
+    requests_seen = []
+
+    def open_comfyui(req, *, timeout):
+        requests_seen.append((req.get_method(), urllib.parse.urlparse(req.full_url).path))
+        if reply == "disconnect":
+            raise RemoteDisconnected("提交后连接断开")
+        return io.BytesIO(b"[]")
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_comfyui)
+    receipt_path = tmp_path / "receipt.json"
+    code = engine_http_run._run_comfyui(
+        {"workflow": {"1": {"class_type": "SaveImage"}}},
+        "http://127.0.0.1:8188", tmp_path / "image.png", receipt_path,
+    )
+
+    assert code == 1
+    assert requests_seen == [("POST", "/prompt")]
+    assert json.loads(receipt_path.read_text())["error"] == "comfyui_submit_failed"
+
+
 @pytest.mark.parametrize(("case", "error"), [
     ("at-limit", ""),
     ("over-limit", "comfyui_image_too_large"),

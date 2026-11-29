@@ -1,3 +1,6 @@
+import sqlite3
+from typing import TypedDict
+
 import adapters
 
 from models import CAPABILITIES
@@ -6,8 +9,18 @@ from repositories.providers import providers as provider_repo
 from .errors import NoRoute
 
 
+class _ProviderRoute(TypedDict):
+    row: sqlite3.Row | dict[str, str]
+    adapter: adapters.Adapter
+    capability: str
+    backend: str
+    provider: str
+    model: str
+    explicit: bool
+
+
 def resolve_provider(capability: str, execution_mode: str | None = None,
-                     *, confirmed_cloud: bool = False) -> dict:
+                     *, confirmed_cloud: bool = False) -> _ProviderRoute:
     """按能力解析执行方案：默认轨，或调用方显式指定的那一轨。
 
     三条不肯让步的规则：

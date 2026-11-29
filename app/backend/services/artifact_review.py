@@ -1,4 +1,5 @@
 import hashlib
+import sqlite3
 import jobfiles
 import json
 import reviewgate
@@ -39,10 +40,9 @@ def artifact_version_of_manifest(manifest: list[dict]) -> str:
 
 
 
-def _artifact_anchors(job) -> list[str]:
+def _artifact_anchors(manifest: list[dict]) -> list[str]:
     """可签的锚点：整条作业，或某一件产物。下标越界的锚点一律拒。"""
-    count = len(jobfiles.artifacts(job["result_paths_json"]))
-    return [ARTIFACT_ANCHOR] + [f"{ARTIFACT_ANCHOR}:{i}" for i in range(count)]
+    return [ARTIFACT_ANCHOR] + [f"{ARTIFACT_ANCHOR}:{i}" for i in range(len(manifest))]
 
 
 
@@ -57,19 +57,20 @@ def _job_id_of(job) -> int:
 
 
 
-def _job_reviewable(job) -> tuple[bool, str]:
+def _job_reviewable(job, manifest: list[dict]) -> tuple[bool, str]:
     """只有"已成功且有产物"的作业能审。原因要能说出口，不是简单的真假。"""
     if job["status"] != "succeeded":
         return False, (f"这条作业的状态是「{JOB_STATUSES.get(job['status'], job['status'])}」；"
                        f"只有已成功的作业才有产物可审")
-    if not jobfiles.artifacts(job["result_paths_json"]):
+    if not manifest:
         return False, "这条作业没有登记任何产物，没有可审的对象"
     return True, ""
 
 
 
 
-def job_review_state(job, can_sign: bool = False) -> dict:
+def job_review_state(job, can_sign: bool = False, *,
+                     signatures: list[sqlite3.Row] | None = None) -> dict:
     """一条作业的审核面：产物清单、版本摘要、当前版的签字与计数、是否失配。
 
     `shot_seq`／`episode_title` 这些是队列 SQL 顺手带出来的；单条详情走
@@ -78,10 +79,15 @@ def job_review_state(job, can_sign: bool = False) -> dict:
     """
     job_id = _job_id_of(job)
     keys = job.keys()          # 队列 SQL 多带的那两列，详情那条没有
-    reviewable, reason = _job_reviewable(job)
-    version = artifact_version(job) if reviewable else ""
-    all_signs = reviews.signs(reviews.JOB, job_id) if reviewable else []
-    signs = [row for row in all_signs if row["base_version"] == version]
+    manifest = jobfiles.artifacts(job["result_paths_json"])
+    reviewable, reason = _job_reviewable(job, manifest)
+    version = artifact_version_of_manifest(manifest) if reviewable else ""
+    if signatures is None:
+        signatures = reviews.signs(reviews.JOB, job_id) if reviewable else []
+    signs = [row for row in signatures if row["base_version"] == version]
+    counts = {"approved": 0, "rejected": 0, "returned": 0}
+    for row in signs:
+        counts[row["decision"]] += 1
     return {
         "job_id": job_id, "project_id": job["project_id"],
         "capability": job["capability"],
@@ -95,14 +101,14 @@ def job_review_state(job, can_sign: bool = False) -> dict:
         "status": job["status"],
         "status_label": JOB_STATUSES.get(job["status"], job["status"]),
         "finished_at": job["finished_at"] or "",
-        "artifacts": jobfiles.artifacts(job["result_paths_json"]),
+        "artifacts": manifest,
         "base_version": version,
         "reviewable": reviewable, "reason": reason,
         # 有签字落在别的版本上＝产物换过了，那些签字不能再算到这一版头上
-        "stale": len(all_signs) != len(signs),
-        "counts": reviews.counts(reviews.JOB, job_id, version),
+        "stale": len(signatures) != len(signs),
+        "counts": counts,
         "signatures": [_review_signature_view(row) for row in signs],
-        "anchors": _artifact_anchors(job) if reviewable else [],
+        "anchors": _artifact_anchors(manifest) if reviewable else [],
         "can_sign": bool(can_sign and reviewable),
     }
 
@@ -113,21 +119,10 @@ def job_review_queue(project_id: int) -> list[dict]:
     """项目里的产物审核队列。签字批量取一次，不为每条作业各查一趟。"""
     rows = reviews.job_queue(project_id)
     signs = reviews.signs_for_jobs(project_id, [r["job_id"] for r in rows])
-    by_job: dict[int, list] = {}
+    by_job: dict[int, list[sqlite3.Row]] = {}
     for row in signs:
         by_job.setdefault(row["target_id"], []).append(row)
-    out = []
-    for row in rows:
-        state = job_review_state(row)
-        mine = by_job.get(row["job_id"], [])
-        # 队列里的 job 一定是 succeeded 且有产物（SQL 已经筛过），
-        # 所以这里的 stale 只看"签字绑的是不是当前这版产物"
-        state["stale"] = any(s["base_version"] != state["base_version"] for s in mine)
-        state["signatures"] = [_review_signature_view(s) for s in mine
-                               if s["base_version"] == state["base_version"]]
-        state["counts"] = reviews.counts(reviews.JOB, row["job_id"], state["base_version"])
-        out.append(state)
-    return out
+    return [job_review_state(row, signatures=by_job.get(row["job_id"], [])) for row in rows]
 
 
 
@@ -166,7 +161,8 @@ def job_checklist_save(job, payload, user) -> dict:
     import reviewkit
     from repositories.review_checks import review_checks
 
-    reviewable, reason = _job_reviewable(job)
+    manifest = jobfiles.artifacts(job["result_paths_json"])
+    reviewable, reason = _job_reviewable(job, manifest)
     if not reviewable:
         raise ReviewNotReviewable(reason)
     codes = [i.code for i in payload.items]
@@ -174,7 +170,7 @@ def job_checklist_save(job, payload, user) -> dict:
     if bad:
         raise reviewgate.ReviewInvalid(
             f"这些项不在 {job['capability']} 的清单里：" + "、".join(bad))
-    version = artifact_version(job)
+    version = artifact_version_of_manifest(manifest)
     for item in payload.items:
         review_checks.upsert(
             project_id=int(job["project_id"]), target_kind=review_checks.TARGET_KIND,
@@ -284,7 +280,8 @@ def job_review_sign(job, payload, user) -> dict:
     """
     import reviewkit
 
-    reviewable, reason = _job_reviewable(job)
+    manifest = jobfiles.artifacts(job["result_paths_json"])
+    reviewable, reason = _job_reviewable(job, manifest)
     if not reviewable:
         raise ReviewNotReviewable(reason)
     # 清单要求默认只在批量与界面（见 `reviewkit.ENFORCE_CHECKLIST_ON_SINGLE_SIGN`）。
@@ -296,8 +293,8 @@ def job_review_sign(job, payload, user) -> dict:
         if not checklist["can_approve"]:
             raise reviewgate.ReviewInvalid(
                 f"人工清单还没看完，不能签通过：{checklist['hint']}")
-    version = artifact_version(job)
-    if payload.anchor not in _artifact_anchors(job):
+    version = artifact_version_of_manifest(manifest)
+    if payload.anchor not in _artifact_anchors(manifest):
         raise reviewgate.ReviewInvalid("这个锚点不在本次产物清单里")
     reviews.upsert_sign(
         project_id=job["project_id"], target_kind=reviews.JOB,

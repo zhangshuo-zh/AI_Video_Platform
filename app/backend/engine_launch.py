@@ -21,9 +21,6 @@
 """
 from __future__ import annotations
 
-from log import get_logger as _get_logger
-
-
 import os
 import shutil
 import signal
@@ -33,6 +30,8 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
+import engines
+from log import get_logger as _get_logger
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -44,8 +43,6 @@ def is_local_endpoint(endpoint: str) -> bool:
     except ValueError:
         return False
     return host in _LOCAL_HOSTS
-
-import engines
 
 _audit_log = _get_logger(__name__)
 

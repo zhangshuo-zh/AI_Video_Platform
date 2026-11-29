@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .content import AssetOut, _image_purposes_of
 from .enums import AssetGenOperation, VARIANT_KINDS, VariantType
 from .jobs import JobEstimateIn
 
@@ -19,16 +20,6 @@ class AssetImagePurposeIn(BaseModel):
     path: str = Field(min_length=1, max_length=500)
     variant_id: int | None = Field(default=None, gt=0)
     purpose: str = Field(default="", max_length=30)
-
-
-def _image_purposes_of(row, images: list[str]) -> dict[str, str]:
-    if "image_purposes" not in row.keys():
-        return {}
-    purposes = json.loads(row["image_purposes"])
-    return {path: purposes[path] for path in images if path in purposes}
-
-
-from .content import AssetOut
 
 
 class AssetImageUpscaleOut(BaseModel):

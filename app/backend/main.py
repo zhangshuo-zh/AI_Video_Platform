@@ -209,7 +209,8 @@ def create_app() -> FastAPI:
                         "SELECT COUNT(*) FROM job WHERE status IN ('queued', 'starting', 'running', 'cancel_requested')"
                     ).fetchone()
                     return int(row[0]) if row else 0
-            except Exception:
+            except sqlite3.Error as exc:
+                logger.warning("worker_auto_start_queue_check_failed err=%s", type(exc).__name__)
                 return -1
 
         def _auto_start_worker() -> None:

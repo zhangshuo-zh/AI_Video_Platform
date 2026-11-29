@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import random
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -233,7 +234,7 @@ def _apply_project_art_style(prompt_text: str, negative: str, job) -> tuple[str,
             proj = project_repo.get(int(pid))
             if proj is not None and "art_style" in proj.keys() and proj["art_style"]:
                 art_style = str(proj["art_style"])
-        except Exception:
+        except (sqlite3.Error, TypeError, ValueError):
             pass
     if art_style in ("25d", "3d"):
         banned = ("cel-shaded", "cel shaded", "flat colors", "flat color", "clean crisp lineart", "lineart", "2d")

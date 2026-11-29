@@ -224,7 +224,6 @@ def test_导出工程沿用叠化时间码且缺件拦截(stage):
     from composition.exporter import _build_fcpxml, _build_jianying_draft, build_export_bundle_zip
     from composition import service as composition_service
     from repositories.compositions import compositions
-    import jobfiles
 
     shots = [
         {"seq": 1, "duration_ms": 4000, "transition": "cut", "video": {"path": "missing/v1.mp4"}},

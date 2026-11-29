@@ -3,9 +3,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .assets import _image_purposes_of
 from .enums import ASSET_KINDS, AssetKind, EpisodeStatus, ShotTransition
 from .tokens import asset_version
+
+
+def _image_purposes_of(row, images: list[str]) -> dict[str, str]:
+    if "image_purposes" not in row.keys():
+        return {}
+    purposes = json.loads(row["image_purposes"])
+    return {path: purposes[path] for path in images if path in purposes}
 
 
 class EpisodeIn(BaseModel):

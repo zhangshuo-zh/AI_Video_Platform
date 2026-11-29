@@ -1313,18 +1313,17 @@ export default {
       const merged = values !== undefined ? values : (pendingPrefillParams || {});
       root.querySelector('#jm-params').innerHTML = paramFields(model, merged || {}, option);
       if (option?.provider === 'comfyui') {
-        void upgradeComfyCheckpointField(merged?.checkpoint || '');
+        void upgradeComfyCheckpointField();
       }
       renderReferencePreview();
     }
 
-    async function upgradeComfyCheckpointField(currentValue = '') {
+    async function upgradeComfyCheckpointField() {
       const paramsHost = root.querySelector('#jm-params');
       const input = paramsHost?.querySelector('[data-param="checkpoint"]');
       if (!paramsHost || !input) return;
-      const picked = String(currentValue || input.value || '').trim();
       const instances = await loadComfyInstances();
-      if (!paramsHost.isConnected) return;
+      if (!input.isConnected) return;
       let instSel = paramsHost.querySelector('#jm-comfy-instance');
       if (instances.length > 1 && !instSel) {
         const wrap = document.createElement('label');
@@ -1332,31 +1331,28 @@ export default {
         wrap.innerHTML = `<span>节点实例</span><select class="ctl" id="jm-comfy-instance">${instanceOptionsMarkup(instances, rememberedInstanceId())}</select>`;
         paramsHost.querySelector('.param-grid')?.prepend(wrap);
         instSel = wrap.querySelector('#jm-comfy-instance');
-        instSel?.addEventListener('change', async () => {
-          rememberInstanceId(instSel.value);
-          const curCkpt = paramsHost.querySelector('[data-param="checkpoint"]')?.value || '';
-          const nextData = await loadComfyCheckpoints({ instanceId: Number(instSel.value) || null });
-          const ckptEl = paramsHost.querySelector('[data-param="checkpoint"]');
-          if (ckptEl && ckptEl.tagName === 'SELECT') {
-            ckptEl.innerHTML = checkpointOptionsMarkup(nextData, curCkpt);
-          }
-        });
       }
-      const instId = instSel?.value ? Number(instSel.value) : (instances[0]?.id || null);
-      const data = await loadComfyCheckpoints({ instanceId: instId });
-      const target = paramsHost.querySelector('[data-param="checkpoint"]');
-      if (!target || !target.isConnected) return;
+      const currentInstance = () => Number(instSel?.value) || instances[0]?.id || null;
       const select = document.createElement('select');
       select.className = 'ctl';
       select.dataset.param = 'checkpoint';
       select.dataset.type = 'str';
-      select.innerHTML = checkpointOptionsMarkup(data, picked);
-      select.title = data.ok
-        ? `节点：${data.display_name || data.endpoint}`
-        : (data.error || '未能拉取 ComfyUI 模型列表');
-      target.replaceWith(select);
+      select.innerHTML = checkpointOptionsMarkup(null, input.value);
+      input.replaceWith(select);
 
+      let checkpointRequest = 0;
+      const syncCheckpoints = async () => {
+        const request = ++checkpointRequest;
+        const data = await loadComfyCheckpoints({ instanceId: currentInstance() });
+        if (!select.isConnected || request !== checkpointRequest) return;
+        select.innerHTML = checkpointOptionsMarkup(data, select.value);
+        select.title = data.ok ? `节点：${data.display_name || data.endpoint}`
+          : (data.error || '未能拉取 ComfyUI 模型列表');
+      };
+
+      let preflightRequest = 0;
       const runComfyPreflight = async () => {
+        const request = ++preflightRequest;
         const wfInput = paramsHost.querySelector('[data-param="workflow_json"]');
         const rawWf = wfInput?.value?.trim() || '';
         let badge = paramsHost.querySelector('#jm-comfy-preflight');
@@ -1374,14 +1370,12 @@ export default {
         badge.className = 'hint';
         badge.textContent = '正在预检 ComfyUI 工作流节点与模型依赖…';
         try {
-          const curInstId = instSel?.value ? Number(instSel.value) : instId;
-          const curCkpt = paramsHost.querySelector('[data-param="checkpoint"]')?.value || '';
           const pf = await api.comfyuiPreflight({
             workflow_json: rawWf,
-            instance_id: curInstId || null,
-            checkpoint: curCkpt,
+            instance_id: currentInstance(),
+            checkpoint: select.value,
           });
-          if (!badge.isConnected) return;
+          if (!badge.isConnected || request !== preflightRequest || wfInput.value.trim() !== rawWf) return;
           if (pf.ok) {
             const ph = (pf.placeholders || []).length ? ` · 可配占位符：${pf.placeholders.join(', ')}` : '';
             badge.className = 'bar ok';
@@ -1395,14 +1389,19 @@ export default {
             badge.textContent = `⚠️ ComfyUI 依赖预检提示：${parts.join('；') || '请检查工作流配置'}`;
           }
         } catch (err) {
-          if (!badge.isConnected) return;
+          if (!badge.isConnected || request !== preflightRequest || wfInput.value.trim() !== rawWf) return;
           badge.className = 'bar warn';
           badge.textContent = `⚠️ 预检请求失败：${err.message || err}`;
         }
       };
       paramsHost.querySelector('[data-param="workflow_json"]')?.addEventListener('change', () => { void runComfyPreflight(); });
-      instSel?.addEventListener('change', () => { void runComfyPreflight(); });
+      instSel?.addEventListener('change', () => {
+        rememberInstanceId(instSel.value);
+        void syncCheckpoints();
+        void runComfyPreflight();
+      });
       select.addEventListener('change', () => { void runComfyPreflight(); });
+      void syncCheckpoints();
       void runComfyPreflight();
     }
 
@@ -2200,12 +2199,12 @@ export default {
         const current = JSON.parse(box.value.trim() || '{}');
         if (!current || typeof current !== 'object' || Array.isArray(current)) {
           errEl.textContent = '当前参数框不是合法 JSON 对象，请先修正后再联动写入。';
-          return;
+          return false;
         }
         obj = current;
       } catch {
         errEl.textContent = '当前参数框不是合法 JSON 对象，请先修正后再联动写入。';
-        return;
+        return false;
       }
       errEl.textContent = '';
       for (const [k, v] of Object.entries(patch)) {
@@ -2213,6 +2212,7 @@ export default {
         else obj[k] = v;
       }
       box.value = JSON.stringify(obj, null, 2);
+      return true;
     }
 
     function resetProfileForm() {
@@ -2643,8 +2643,7 @@ export default {
           return;
         }
         const wfStr = JSON.stringify(parsed);
-        mergeProfileParamJson({ workflow_json: wfStr });
-        errEl.textContent = '';
+        if (!mergeProfileParamJson({ workflow_json: wfStr })) return;
         try {
           const pf = await api.comfyuiPreflight({
             workflow_json: wfStr,

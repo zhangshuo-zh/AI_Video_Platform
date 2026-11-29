@@ -245,10 +245,12 @@ def test_文档签字与产物签字互不串档(as_role, clean_queue, fresh_pro
     assert reviews.signs(reviews.JOB, jid) == []
 
 
-def test_审核队列超过200条时仍保留较早待签作业(as_role, fresh_project, clean_queue):
+def test_审核队列超过200条时仍保留较早待签作业(as_role, fresh_project, clean_queue, monkeypatch):
     import json
-    from db import get_conn
-    from repositories.jobs import jobs as job_repo
+    from unittest.mock import Mock
+
+    import jobfiles
+
     c = as_role("editor")
     pid = fresh_project("editor")
     created_ids = []
@@ -263,6 +265,13 @@ def test_审核队列超过200条时仍保留较早待签作业(as_role, fresh_p
             "UPDATE job SET status = 'succeeded', result_paths_json = ? WHERE id = ?",
             [(json.dumps([f"mock/{jid}.png"]), jid) for jid in created_ids],
         )
+    manifest_read = Mock(wraps=jobfiles.artifacts)
+    single_sign_query = Mock(side_effect=AssertionError("队列应走批量签字读取"))
+    monkeypatch.setattr(jobfiles, "artifacts", manifest_read)
+    monkeypatch.setattr(reviews, "signs", single_sign_query)
+    monkeypatch.setattr(reviews, "counts", single_sign_query)
     queue = c.get(f"/api/projects/{pid}/job-reviews").json()
     assert len(queue) == 202
     assert created_ids[0] in {item["job_id"] for item in queue}
+    assert manifest_read.call_count == len(queue)
+    single_sign_query.assert_not_called()
