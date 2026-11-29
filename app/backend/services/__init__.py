@@ -92,7 +92,7 @@ from .errors import (
 
 from .extract_candidates import (
     _extract_run_materialize, _extraction_content, extraction_submit, _STATUS_LABELS,
-    _ITEM_LABELS, extraction_view, extraction_item_view, extraction_items,
+    _ITEM_LABELS, extraction_view, extraction_views, extraction_item_view, extraction_items,
     _load_extract_item, _candidate_fields, extraction_accept, extraction_merge,
     extraction_reject, extraction_import_shots
 )
@@ -310,6 +310,7 @@ __all__ = [
     "extraction_reject",
     "extraction_submit",
     "extraction_view",
+    "extraction_views",
     "issue_view",
     "job_checklist",
     "job_checklist_save",

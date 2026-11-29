@@ -22,7 +22,7 @@ _SELECT = """
 
 class AudioRepository:
     def list(self, project_id: int, kind: str | None = None,
-             episode_id: int | None = None) -> list[sqlite3.Row]:
+             episode_id: int | None = None, *, shot_id: int | None = None) -> list[sqlite3.Row]:
         clauses = ["a.project_id = ?"]
         args: list = [project_id]
         if kind:
@@ -31,6 +31,9 @@ class AudioRepository:
         if episode_id:
             clauses.append("a.episode_id = ?")
             args.append(episode_id)
+        if shot_id is not None:
+            clauses.append("a.shot_id = ?")
+            args.append(shot_id)
         with get_conn() as conn:
             return conn.execute(
                 _SELECT + " WHERE " + " AND ".join(clauses) +

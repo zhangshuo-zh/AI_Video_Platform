@@ -14,7 +14,7 @@ from .errors import ReviewMissing, ReviewStale, WHOLE_DOC_ANCHOR
 _audit_log = _get_logger(__name__)
 
 
-_REVIEW_STATUS = {"passed": "通过", "failed": "未通过"}
+_REVIEW_STATUS = {"passed": "通过", "failed": "未通过", "none": "未校验", "stale": "已失配"}
 
 
 _DECISION_LABELS = {"approved": "通过", "rejected": "驳回", "returned": "退回"}
@@ -118,47 +118,42 @@ def review_queue(project_id: int) -> list[dict]:
     """项目里的文档审核队列。只读聚合：最新报告 + 当前版本是否失配。"""
     from models import DOC_KINDS
 
-    out = []
-    for doc in docs.list_by_project(project_id):
+    documents = docs.list_by_project(project_id)
+    versions = {}
+    for doc in documents:
         try:
-            data = read_content(doc)
+            versions[doc["id"]] = read_content(doc)["version"]
         except (OSError, UnicodeError, PathError) as exc:
             _audit_log.debug("review_queue_fallback error=%s", type(exc).__name__)
+
+    summaries = reviews.document_queue_summaries(versions)
+    out = []
+    for doc in documents:
+        if doc["id"] not in versions:
             continue
-        gate = reviews.latest_gate(doc["id"])
-        counts = reviews.counts(reviews.DOCUMENT, doc["id"], data["version"])
-        if gate is None:
-            out.append({
-                "doc_id": doc["id"], "doc_title": doc["title"],
-                "doc_kind": doc["kind"], "kind_label": DOC_KINDS.get(doc["kind"], doc["kind"]),
-                "episode_id": doc["episode_id"], "episode_title": doc["episode_title"],
-                "doc_status": doc["status"], "current_version": data["version"],
-                "gate_status": "none", "gate_status_label": "未校验",
-                "gate_at": "", "findings": 0, "errors": 0, "warnings": 0,
-                "signed": sum(counts.values()), "approved": counts["approved"],
-                "rejected": counts["rejected"], "returned": counts["returned"],
-                "stale": False,
-            })
-            continue
+        version = versions[doc["id"]]
+        gate = summaries[doc["id"]]
         try:
             summary = json.loads(gate["summary_json"] or "{}")
         except ValueError:
             summary = {}
-        stale = data["version"] != gate["base_version"]
+        status = gate["status"] or "none"
+        stale = status != "none" and version != gate["base_version"]
+        if stale:
+            status = "stale"
         out.append({
             "doc_id": doc["id"], "doc_title": doc["title"],
             "doc_kind": doc["kind"], "kind_label": DOC_KINDS.get(doc["kind"], doc["kind"]),
             "episode_id": doc["episode_id"], "episode_title": doc["episode_title"],
-            "doc_status": doc["status"], "current_version": data["version"],
-            "gate_status": gate["status"] if not stale else "stale",
-            "gate_status_label": ("已失配" if stale else
-                                  _REVIEW_STATUS.get(gate["status"], gate["status"])),
-            "gate_at": gate["created_at"],
+            "doc_status": doc["status"], "current_version": version,
+            "gate_status": status, "gate_status_label": _REVIEW_STATUS.get(status, status),
+            "gate_at": gate["created_at"] or "",
             "findings": int(summary.get("errors", 0)) + int(summary.get("warnings", 0)),
             "errors": summary.get("errors", 0),
             "warnings": summary.get("warnings", 0),
-            "signed": sum(counts.values()), "approved": counts["approved"],
-            "rejected": counts["rejected"], "returned": counts["returned"],
+            "signed": gate["approved"] + gate["rejected"] + gate["returned"],
+            "approved": gate["approved"],
+            "rejected": gate["rejected"], "returned": gate["returned"],
             "stale": stale,
         })
     return out

@@ -95,8 +95,8 @@ def list_extractions(project_id: int, limit: int = Query(30, ge=1),
                      user=Depends(require_permission("doc:read"))) -> list[ExtractRunOut]:
     access.ensure(user, project_id, "read")
     limit = max(1, min(int(limit), 100))
-    return [ExtractRunOut(**services.extraction_view(row))
-            for row in extraction_runs.list_runs(project_id, limit)]
+    runs = extraction_runs.list_runs(project_id, limit)
+    return [ExtractRunOut(**row) for row in services.extraction_views(runs)]
 
 
 @router.get("/extract/runs/{run_id}", response_model=ExtractRunOut)

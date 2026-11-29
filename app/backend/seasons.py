@@ -343,10 +343,14 @@ def view(season_id: int) -> dict:
     rows = seasons.items_for(season_id)
     costs = seasons.costs_by_item(season_id)
     counts_by_run = seasons.run_counts(season_id)
+    finished_runs = [int(row["pipeline_run_id"]) for row in rows
+                     if row["run_finished_at"] and not row["run_cancelled"]]
+    retried = pipeline_repo.retried_run_ids(finished_runs)
     items = []
     for row in rows:
-        item = _item_view(row, counts_by_run.get(int(row["pipeline_run_id"] or 0), {}),
-                          costs.get(int(row["id"]), {}))
+        run_id = int(row["pipeline_run_id"] or 0)
+        item = _item_view(row, counts_by_run.get(run_id, {}),
+                          costs.get(int(row["id"]), {}), retried=run_id in retried)
         items.append(item)
     done = sum(1 for i in items if i["status"] in (COMPLETED, COMPLETED_WITH_ERRORS))
     failed = sum(1 for i in items if i["status"] in ("failed", CANCELLED))
@@ -406,7 +410,7 @@ def _cost_view(cost: dict) -> dict:
             "jobs": int(cost.get("jobs", 0))}
 
 
-def _item_view(row, counts: dict, cost: dict) -> dict:
+def _item_view(row, counts: dict, cost: dict, *, retried: bool) -> dict:
     run_id = row["pipeline_run_id"]
     if not run_id:
         status = FAILED if row["error_message"] else PENDING
@@ -427,7 +431,7 @@ def _item_view(row, counts: dict, cost: dict) -> dict:
         "cancelled": row["run_cancelled"],
         "paused": row["run_paused"],
         "finished_at": row["run_finished_at"],
-    }, full)
+    }, full, retried=retried)
     total = sum(full.values())
     done = full[pipeline.NODE_DONE] + full[pipeline.NODE_SKIPPED]
     return {

@@ -7,6 +7,7 @@ import adapters
 import extraction
 import jobfiles
 import json
+from collections import defaultdict
 
 from db import transaction
 from models import JobEstimateIn
@@ -24,7 +25,7 @@ from .jobs import _cost_of
 _audit_log = _get_logger(__name__)
 
 
-def _extract_run_materialize(run) -> None:
+def _extract_run_materialize(run, source: dict | Exception | None = None) -> bool:
     """Job 成功后把模型输出落成候选。只在第一次调用时写。
 
     为什么不放到 worker 里：worker 只认识"跑命令、落文件"，抽取的 JSON 形状
@@ -32,7 +33,7 @@ def _extract_run_materialize(run) -> None:
     这里做也没关系——GET 是幂等的，materialized_at 一写就不会重复。
     """
     if run["status"] != "pending":
-        return
+        return False
     if run["job_status"] != "succeeded":
         # 只认**已经停下来**的终态。queued/starting/running/cancel_requested
         # 那几档要原样 return——作业还在飞，抽取页显示"抽取中"是对的。
@@ -49,37 +50,39 @@ def _extract_run_materialize(run) -> None:
                 run["id"], "failed",
                 "作业停在「待核对」：产物在，但还没人签。抽取候选只在作业成功结束时落，"
                 "先去那一格核对完，再重新发起一次抽取。")
-        return
+        else:
+            return False
+        return True
     job = job_repo.get(run["job_id"])
     if job is None:
         extraction_runs.set_status(run["id"], "failed", "找不到对应的作业")
-        return
+        return True
     try:
         path = jobfiles.artifact_at(job["result_paths_json"], 0)
         if path is None:
             raise extraction.ExtractInvalid("作业成功了，但没有可读的结果文件")
         raw = path.read_text(encoding="utf-8")
-        items, note = extraction.parse_output(_extraction_content(run), raw)
+        items, note = extraction.parse_output(_extraction_content(run, source), raw)
     except (OSError, UnicodeError, extraction.ExtractInvalid) as exc:
         extraction_runs.set_status(run["id"], "parse_failed", str(exc)[:500])
-        return
+        return True
     extraction_runs.insert_items(run["id"], items)
     extraction_runs.set_status(run["id"], "done", note, materialized=True)
+    return True
 
 
 
 
-def _extraction_content(run) -> str:
+def _extraction_content(run, source: dict | Exception | None = None) -> str:
     """物化解析要做原文证据校验，所以必须把抽的那一版正文读回来。
 
     文档删了就无法校验证据，按 parse_failed 处理；不拿"标题相同"的别份正文顶替。
     """
-    if run["doc_id"] is None:
-        raise extraction.ExtractInvalid("原文档已删除，无法校验候选证据")
-    doc = docs.get(run["doc_id"])
-    if doc is None:
-        raise extraction.ExtractInvalid("原文档已删除，无法校验候选证据")
-    data = read_content(doc)
+    if source is None:
+        source = _read_extraction_source(run if run["rel_path"] is not None else None)
+    if isinstance(source, Exception):
+        raise source
+    data = source
     if data["version"] != run["base_version"]:
         raise extraction.ExtractInvalid(
             "文档在抽取之后被改过，旧证据无法逐字核对；请重新抽取")
@@ -173,25 +176,42 @@ _ITEM_LABELS = {"pending": "待处理", "accepted": "已入库",
 
 
 
+def _read_extraction_source(doc) -> dict | Exception:
+    if doc is None:
+        return extraction.ExtractInvalid("原文档已删除，无法校验候选证据")
+    try:
+        return read_content(doc)
+    except (OSError, UnicodeError, PathError) as exc:
+        _audit_log.debug("extraction_view_fallback error=%s", type(exc).__name__)
+        # 物化路径需要具体原因；历史摘要仍可在缺失正文时显示。
+        return exc
+
+
+def extraction_views(runs, doc=None) -> list[dict]:
+    """同一份正文在本次请求内只读取一次，处理完该文档全部运行即可释放正文。"""
+    groups = defaultdict(list)
+    for run in runs:
+        groups[run["doc_id"]].append(run)
+    versions = {}
+    changed = []
+    for doc_id, group in groups.items():
+        source_doc = doc if doc is not None else group[0]
+        source = _read_extraction_source(source_doc if source_doc["rel_path"] is not None else None)
+        versions[doc_id] = source["version"] if isinstance(source, dict) else ""
+        for run in group:
+            if _extract_run_materialize(run, source):
+                changed.append(run["id"])
+    updated = extraction_runs.get_many(changed)
+    counts = extraction_runs.counts_many([run["id"] for run in runs])
+    return [_extraction_summary(updated.get(run["id"], run), versions[run["doc_id"]], counts[run["id"]])
+            for run in runs]
+
+
 def extraction_view(run, doc=None) -> dict:
-    """运行摘要。`stale` 让界面一眼看出证据对的是旧正文。"""
-    _extract_run_materialize(run)
-    run = extraction_runs.get_run(run["id"]) or run
-    current = ""
-    if doc is not None:
-        try:
-            current = read_content(doc)["version"]
-        except (OSError, UnicodeError, PathError) as exc:
-            _audit_log.debug("extraction_view_fallback error=%s", type(exc).__name__)
-            current = ""
-    elif run["doc_id"] is not None:
-        d = docs.get(run["doc_id"])
-        if d is not None:
-            try:
-                current = read_content(d)["version"]
-            except (OSError, UnicodeError, PathError) as exc:
-                _audit_log.debug("extraction_view_fallback error=%s", type(exc).__name__)
-                current = ""
+    return extraction_views([run], doc)[0]
+
+
+def _extraction_summary(run, current: str, counts: dict) -> dict:
     return {
         "id": run["id"], "project_id": run["project_id"], "doc_id": run["doc_id"],
         "doc_title": run["doc_title"], "job_id": run["job_id"],
@@ -200,7 +220,7 @@ def extraction_view(run, doc=None) -> dict:
         "base_version": run["base_version"], "current_version": current,
         "stale": bool(current and current != run["base_version"]),
         "note": run["note"],
-        "counts": extraction_runs.counts(run["id"]),
+        "counts": counts,
         "cost_micros": run["cost_micros"], "currency": run["currency"],
         "billable_status": run["billable_status"] or "",
         "error_code": run["error_code"], "error_message": run["error_message"],

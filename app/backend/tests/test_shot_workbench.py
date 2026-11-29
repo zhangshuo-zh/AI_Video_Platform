@@ -366,6 +366,70 @@ def test_workbench_rework_submission_keeps_source_on_same_shot(as_role, clean_qu
     assert {item["job_id"]: item["rework_of_job_id"] for item in versions}[new_id] == source["id"]
 
 
+def test_workbench_loads_older_rework_sources_together(as_role, monkeypatch):
+    from db import transaction
+    from repositories.jobs import jobs
+
+    c = as_role("editor")
+    pid, eid, (sid, other) = _setup(c, n_shots=2)
+
+    def make_job(shot_id, source=None):
+        return jobs.create({"project_id": pid, "episode_id": eid, "shot_id": shot_id,
+                            "capability": "video", "kind": "video_local", "execution_mode": "local",
+                            "provider_code": "mock", "model_code": "mock-1",
+                            "rework_of_job_id": source})["id"]
+
+    with transaction() as conn:
+        first, second, foreign = make_job(sid), make_job(sid), make_job(other)
+        for source in [first, second, first, foreign] + [None] * 46:
+            make_job(sid, source)
+        conn.execute("UPDATE job SET status='cancelled' WHERE project_id=?", (pid,))
+
+    batches = []
+    original = jobs.get_many
+
+    def record_batch(ids, **kwargs):
+        batches.append(set(ids))
+        return original(ids, **kwargs)
+
+    monkeypatch.setattr(jobs, "get_many", record_batch)
+    resp = c.get(f"/api/shots/{sid}/workbench")
+    assert resp.status_code == 200, resp.text
+    versions = [row["job_id"] for row in resp.json()["videos"]["jobs"]]
+    assert len(versions) == 52 and versions[-2:] == [second, first]
+    assert foreign not in versions
+    assert batches.count({first, second, foreign}) == 1
+
+
+def test_workbench_and_checklist_fetch_only_current_shot_audio(as_role, monkeypatch, clean_queue):
+    from repositories.audio import clips
+
+    c = as_role("editor")
+    pid, eid, (sid, other) = _setup(c, n_shots=2)
+    job = _video_job(pid, eid, sid, c)
+    for shot_id in [sid, other, None]:
+        clips.create(project_id=pid, episode_id=eid, shot_id=shot_id, kind="dialogue",
+                     speaker="角色", text="对白", created_by=None)
+
+    reads = []
+    original = clips.list
+
+    def record_rows(*args, **kwargs):
+        rows = original(*args, **kwargs)
+        reads.append([row["shot_id"] for row in rows])
+        return rows
+
+    monkeypatch.setattr(clips, "list", record_rows)
+    workbench = c.get(f"/api/shots/{sid}/workbench")
+    assert workbench.status_code == 200, workbench.text
+    assert len(workbench.json()["audio"]["clips"]) == 1
+    checklist = c.get(f"/api/jobs/{job['id']}/review-checklist")
+    assert checklist.status_code == 200, checklist.text
+    audio = next(item for item in checklist.json()["auto"] if item["code"] == "audio.ready")
+    assert audio["level"] == "warn" and audio["detail"].startswith("1 条")
+    assert reads == [[sid], [sid]]
+
+
 def test_episode_shot_tasks_follow_latest_video_and_current_decision(as_role, clean_queue):
     from repositories.jobs import jobs as job_repo
 

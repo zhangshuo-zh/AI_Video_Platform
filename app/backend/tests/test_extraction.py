@@ -393,3 +393,76 @@ def test_accept_candidate_as_one_variant_of_an_existing_character(as_role, text_
     assert client.post(url, json=payload).status_code == 409
     rows = client.get(f"/api/assets/{existing['id']}/variants").json()
     assert [row["name"] for row in rows] == ["雨夜外套"]
+
+
+def test_history_reads_each_source_once_and_groups_counts(as_role, fresh_project, monkeypatch):
+    import db
+    import jobfiles
+    from repositories.extraction import runs
+    from services import extract_candidates
+
+    doc, data, pid = _make_doc(fresh_project)
+    other = services.create_document(pid, None, "novel", "缺失的稿件", CONTENT, "测试账号")["row"]
+    path = f"/api/projects/{pid}/extract/runs"
+    client = as_role("editor")
+    ids = []
+    for idx in range(30):
+        source = other if idx == 0 else doc
+        base = "历史版本" if idx == 1 else data["version"]
+        job = job_repo.create({"project_id": pid, "capability": "text", "kind": "text",
+                               "execution_mode": "local", "provider_code": "mock", "model_code": "mock"})
+        run = runs.create_run(project_id=pid, doc_id=source["id"], job_id=job["id"],
+                              doc_title=source["title"], base_version=base, content_hash=base,
+                              model_code="mock", prompt_version="1", created_by=None)
+        ids.append(run["id"])
+        if idx in (0, 1, 2):
+            _, out = jobfiles.ensure_dirs(job["id"])
+            reply = out / "result.json"
+            reply.write_text(json.dumps(REPLY, ensure_ascii=False), encoding="utf-8")
+            with get_conn() as conn:
+                conn.execute("UPDATE job SET status='succeeded', result_paths_json=? WHERE id=?",
+                             (json.dumps([jobfiles.relative(reply)]), job["id"]))
+        else:
+            runs.set_status(run["id"], "done", materialized=True)
+    runs.insert_items(ids[-1], [{"kind": "scene", "payload": {}}])
+    item = runs.items(ids[-1])[0]
+    assert runs.decide(item["id"], "rejected", None)
+
+    reads = []
+    statements = []
+    original_read = extract_candidates.read_content
+    original_connect = db._connect
+
+    def read(doc_row):
+        reads.append(doc_row["rel_path"])
+        if doc_row["rel_path"] == other["rel_path"]:
+            raise FileNotFoundError("测试缺失的稿件")
+        return original_read(doc_row)
+
+    def connect():
+        conn = original_connect()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(extract_candidates, "read_content", read)
+    monkeypatch.setattr(db, "_connect", connect)
+    listed = client.get(path)
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert [row["id"] for row in body] == ids[::-1]
+    assert sorted(reads) == sorted([doc["rel_path"], other["rel_path"]])
+    by_id = {row["id"]: row for row in body}
+    assert by_id[ids[0]]["status"] == "parse_failed" and by_id[ids[0]]["current_version"] == ""
+    assert by_id[ids[1]]["status"] == "parse_failed" and by_id[ids[1]]["stale"]
+    assert by_id[ids[2]]["status"] == "done" and by_id[ids[2]]["counts"]["pending"] == 4
+    assert by_id[ids[-1]]["counts"] == {"pending": 0, "accepted": 0, "merged": 0, "rejected": 1}
+    assert sum(by_id[ids[-2]]["counts"].values()) == 0
+
+    statements.clear()
+    reads.clear()
+    assert client.get(path).json() == body
+    summary_selects = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")
+                       and any(table in sql.lower() for table in ("extraction_run", "extraction_item", "from document"))]
+    assert len(summary_selects) == 2, summary_selects
+    assert sorted(reads) == sorted([doc["rel_path"], other["rel_path"]])
+    assert client.get(f"/api/extract/runs/{ids[2]}").json() == by_id[ids[2]]

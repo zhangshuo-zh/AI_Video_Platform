@@ -8,9 +8,10 @@ from db import get_conn
 
 _RUN_SELECT = """
     SELECT r.*, j.status AS job_status, j.error_code, j.error_message,
-           j.cost_micros, j.currency, j.billable_status
+           j.cost_micros, j.currency, j.billable_status, d.rel_path
       FROM extraction_run r
       JOIN job j ON j.id = r.job_id
+      LEFT JOIN document d ON d.id = r.doc_id
 """
 
 
@@ -34,6 +35,14 @@ class ExtractionRepository:
     def get_run(self, run_id: int) -> sqlite3.Row | None:
         with get_conn() as conn:
             return conn.execute(f"{_RUN_SELECT} WHERE r.id = ?", (run_id,)).fetchone()
+
+    def get_many(self, run_ids: list[int]) -> dict[int, sqlite3.Row]:
+        if not run_ids:
+            return {}
+        marks = ",".join("?" for _ in run_ids)
+        with get_conn() as conn:
+            rows = conn.execute(f"{_RUN_SELECT} WHERE r.id IN ({marks})", run_ids)
+            return {row["id"]: row for row in rows}
 
     def list_runs(self, project_id: int, limit: int = 30) -> list[sqlite3.Row]:
         with get_conn() as conn:
@@ -67,13 +76,20 @@ class ExtractionRepository:
                              (status, note, run_id))
 
     def counts(self, run_id: int) -> dict:
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT status, COUNT(*) AS n FROM extraction_item
-                    WHERE run_id = ? GROUP BY status""", (run_id,)).fetchall()
-        out = {"pending": 0, "accepted": 0, "merged": 0, "rejected": 0}
-        out.update({row["status"]: row["n"] for row in rows})
-        return out
+        return self.counts_many([run_id])[run_id]
+
+    def counts_many(self, run_ids: list[int]) -> dict[int, dict[str, int]]:
+        counts = {rid: {"pending": 0, "accepted": 0, "merged": 0, "rejected": 0}
+                  for rid in run_ids}
+        if run_ids:
+            marks = ",".join("?" for _ in run_ids)
+            with get_conn() as conn:
+                rows = conn.execute(
+                    f"""SELECT run_id, status, COUNT(*) AS n FROM extraction_item
+                        WHERE run_id IN ({marks}) GROUP BY run_id, status""", run_ids)
+                for row in rows:
+                    counts[row["run_id"]][row["status"]] = row["n"]
+        return counts
 
     def items(self, run_id: int, kind: str | None = None,
               status: str | None = None) -> list[sqlite3.Row]:
@@ -115,7 +131,7 @@ class ExtractionRepository:
                 [(run_id, item["kind"],
                   json.dumps(item["payload"], ensure_ascii=False),
                   item.get("confidence"),
-                  json.dumps(item["evidence"], ensure_ascii=False))
+                  json.dumps(item.get("evidence", {}), ensure_ascii=False))
                  for item in items])
             return len(items)
 

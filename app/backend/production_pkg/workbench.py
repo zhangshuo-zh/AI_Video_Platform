@@ -86,8 +86,10 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
     visible_ids = {int(job["id"]) for jobs in by_capability.values() for job in jobs}
     sources = {int(job["rework_of_job_id"]) for jobs in by_capability.values() for job in jobs
                if job["rework_of_job_id"] is not None}
-    for source_id in sorted(sources - visible_ids, reverse=True):
-        include_job(job_repo.get(source_id))
+    missing_sources = sorted(sources - visible_ids, reverse=True)
+    source_rows = job_repo.get_many(missing_sources, with_derived=False)
+    for source_id in missing_sources:
+        include_job(source_rows.get(source_id))
     job_ids = [int(j["id"]) for j in list(image_jobs) + list(video_jobs)]
     sign_rows = reviews.signs_for_jobs(project_id, job_ids) if job_ids and project_id is not None else []
     # 同一作业可能有多条改判记录：`upsert_sign` 保证同锚点只有一行，
@@ -145,8 +147,8 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
                         if int(v["asset_id"]) in loaded_assets else "")
         if v["asset_id"] else ""} for v in loaded_variants.values()]
 
-    clips = [c for c in (audio_repo.list(project_id, episode_id=int(shot["episode_id"]))
-                         if project_id else []) if int(c["shot_id"] or 0) == shot_id]
+    clips = (audio_repo.list(project_id, episode_id=int(shot["episode_id"]), shot_id=shot_id)
+             if project_id else [])
     audio_wired = _audio_wired()
 
     check = precheck.shot_precheck(shot_id)

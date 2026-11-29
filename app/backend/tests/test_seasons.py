@@ -71,7 +71,7 @@ def _pump(run_id: int, rounds: int = 12) -> dict:
     return pipeline.run_view(run_id)
 
 
-def test_按上限逐集推进并在签字后收口(mock_route, people, clean_queue):
+def test_按上限逐集推进并在签字后收口(mock_route, people, clean_queue, monkeypatch):
     setup = _project(people, n_episodes=3)
     tid = _template(GATE)
     body = seasons.create(setup["project_id"], tid, setup["user_id"],
@@ -113,7 +113,13 @@ def test_按上限逐集推进并在签字后收口(mock_route, people, clean_qu
     _sign(setup["project_id"], setup["episodes"][2]["document"], people)
     _pump(third["run_id"])
     seasons.tick()
+    from pipeline_pkg import views
+    from unittest.mock import Mock
+
+    single_retry_lookup = Mock(wraps=views._has_retry)
+    monkeypatch.setattr(views, "_has_retry", single_retry_lookup)
     body = seasons.view(body["id"])
+    single_retry_lookup.assert_not_called()
     assert body["status"] == "completed", body["status_label"]
     assert body["finished"] is True
     assert body["progress"]["percent"] == 100.0

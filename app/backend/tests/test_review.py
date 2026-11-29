@@ -135,3 +135,53 @@ def test_文档签字未携带所见版本不能默认签最新(as_role, fresh_p
         "anchor": "document", "decision": "approved"})
     assert result.status_code == 409, result.text
     assert reviews.signs(reviews.DOCUMENT, doc["id"], gate["base_version"]) == []
+
+
+def test_文档审核队列批读最新报告与当前版本签字(fresh_project, people, monkeypatch):
+    import db
+
+    pid = fresh_project("editor")
+    documents = [
+        services.create_document(pid, None, "novel", title, BAD, "测试账号")["row"]
+        for title in ("甲稿", "乙稿", "丙稿", "丁稿")
+    ]
+    current, stale, untouched, missing = documents
+    for doc in (current, stale):
+        version = services.read_content(doc)["version"]
+        reviews.create_gate(project_id=pid, doc_id=doc["id"], base_version="older",
+                            status="failed", findings=[], summary={"errors": 4}, created_by=None)
+        gate = reviews.create_gate(project_id=pid, doc_id=doc["id"], base_version=version,
+                                   status="passed", findings=[], summary={}, created_by=None)
+        reviews.upsert_sign(project_id=pid, target_kind="document", target_id=doc["id"],
+                            gate_id=gate["id"], base_version=version, anchor="document",
+                            decision="approved", note="", user_id=people["editor"]["id"])
+    services.save_content(stale, "新版正文。", services.read_content(stale)["version"],
+                          "测试账号", people["editor"]["id"])
+    from services import review as review_service
+    read_content = review_service.read_content
+
+    def read_existing(doc):
+        if doc["id"] == missing["id"]:
+            raise FileNotFoundError(doc["rel_path"])
+        return read_content(doc)
+
+    monkeypatch.setattr(review_service, "read_content", read_existing)
+    statements = []
+    connections = []
+    original = db._connect
+
+    def traced_connect():
+        conn = original()
+        connections.append(conn)
+        conn.set_trace_callback(lambda sql: statements.append(sql)
+                                if sql.lstrip().upper().startswith(("SELECT", "WITH")) else None)
+        return conn
+
+    monkeypatch.setattr(db, "_connect", traced_connect)
+    result = services.review_queue(pid)
+    assert [row["doc_title"] for row in result] == sorted(doc["title"] for doc in documents[:3])
+    by_id = {row["doc_id"]: row for row in result}
+    assert (by_id[current["id"]]["gate_status"], by_id[current["id"]]["approved"]) == ("passed", 1)
+    assert (by_id[stale["id"]]["gate_status"], by_id[stale["id"]]["signed"]) == ("stale", 0)
+    assert by_id[untouched["id"]]["gate_status"] == "none"
+    assert (len(statements), len(connections)) == (2, 2)
