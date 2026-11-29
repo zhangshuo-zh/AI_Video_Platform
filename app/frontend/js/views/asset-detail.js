@@ -285,7 +285,7 @@ export async function renderDetail(id) {
                     </label>
                     <label class="ad-tv-label" id="ad-tv-lora-wrap" hidden>风格 LoRA
                       <select class="ctl sm" id="ad-tv-lora" aria-label="FLUX 风格 LoRA">
-                        <option value="auto">自动匹配风格 LoRA（3D/动漫美型）</option>
+                        <option value="auto">自动匹配（3D/动漫美型）</option>
                         <option value="FLUX-dev-lora-live_3D.safetensors">Live-3D 国漫精致 CG</option>
                         <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors">AestheticAnime 精致立绘</option>
                         <option value="">不使用 LoRA（裸底模）</option>
