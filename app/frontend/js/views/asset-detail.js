@@ -1222,12 +1222,26 @@ export function mountDetail(root, id) {
       .filter((s) => s && !/\b(cel[- ]?shad(?:ed|ing)|flat colors?|lineart|clean crisp lineart|2d|anime style)\b/i.test(s)
         && !/(赛璐璐|平涂|线稿)/.test(s))
       .join(', ');
+    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden)
+      ? tvCkptSel.value.trim()
+      : '';
+    const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value)
+      ? Number(tvInstSel.value)
+      : null;
+    const autoCkptLabel = (!chosenCheckpoint && tvCkptSel && !tvCkptWrap?.hidden)
+      ? (tvCkptSel.selectedOptions[0]?.textContent || '')
+      : '';
+    const isKontext = providerCode === 'comfyui'
+      && ((/flux/i.test(chosenCheckpoint) && /kontext/i.test(chosenCheckpoint))
+        || (/flux/i.test(autoCkptLabel) && /kontext/i.test(autoCkptLabel)));
     const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, graceful proportions, ';
-    const styleEn = tvStyle === '3d'
-      ? `masterpiece, exquisite 3D donghua CG animation, ${genreEn}, ${matureEn}smooth luminous skin, Unreal Engine 5 stylized 3D render, subsurface scattering, intricate PBR materials, volumetric rim lighting, eye-level camera, no lineart`
-      : (tvStyle === '25d'
-        ? `masterpiece, 2.5D semi-realistic thick-paint character illustration, ${genreEn}, ${matureEn}rich painterly brushwork, soft dimensional shading, volumetric lighting, eye-level camera, no crisp lineart`
-        : `masterpiece, best quality, 2D anime cel-shaded illustration, ${genreEn}, consistent anime character design`);
+    const styleEn = isKontext && isNon2D
+      ? `masterpiece, modern 2025 high-aesthetic digital character art, ${genreEn}, ${matureEn}luminous translucent porcelain skin, delicate glossy eyes, airy ultra-fine hair strands, soft studio beauty rim lighting, smooth atmospheric gradients, refined modern character design, eye-level camera, no lineart`
+      : (tvStyle === '3d'
+        ? `masterpiece, exquisite 3D donghua CG animation, ${genreEn}, ${matureEn}smooth luminous skin, Unreal Engine 5 stylized 3D render, subsurface scattering, intricate PBR materials, volumetric rim lighting, eye-level camera, no lineart`
+        : (tvStyle === '25d'
+          ? `masterpiece, 2.5D semi-realistic thick-paint character illustration, ${genreEn}, ${matureEn}rich painterly brushwork, soft dimensional shading, volumetric lighting, eye-level camera, no crisp lineart`
+          : `masterpiece, best quality, 2D anime cel-shaded illustration, ${genreEn}, consistent anime character design`));
     const styleZh = `${tvStyle === '3d'
       ? `高端3D电影级CG渲染，${wantsYouth ? '' : '成年7.5头身写实比例，'}无线稿，次表面散射与体积光影，`
       : (tvStyle === '25d' ? `2.5D半写实厚涂立绘，${wantsYouth ? '' : '成年写实比例与立体明暗，'}` : '二次元日漫赛璐璐风格，')}${genreZh}${styleNotes ? `${styleNotes}，` : ''}`;
@@ -1314,18 +1328,6 @@ export function mountDetail(root, id) {
       ? cachedImgProfiles.find((p) => String(p.id) === tvTplSel.value)
       : null;
     const tplParams = (chosenTpl?.params && typeof chosenTpl.params === 'object') ? chosenTpl.params : {};
-    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden)
-      ? tvCkptSel.value.trim()
-      : '';
-    const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value)
-      ? Number(tvInstSel.value)
-      : null;
-    const autoCkptLabel = (!chosenCheckpoint && tvCkptSel && !tvCkptWrap?.hidden)
-      ? (tvCkptSel.selectedOptions[0]?.textContent || '')
-      : '';
-    const isKontext = providerCode === 'comfyui'
-      && ((/flux/i.test(chosenCheckpoint) && /kontext/i.test(chosenCheckpoint))
-        || (/flux/i.test(autoCkptLabel) && /kontext/i.test(autoCkptLabel)));
     const submitSpecs = isKontext ? [specs[0]] : specs;
     const followupSpecs = isKontext ? specs.slice(1).map((sp) => ({
       purpose: sp.purpose,
