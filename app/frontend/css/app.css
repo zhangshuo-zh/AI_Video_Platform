@@ -1015,7 +1015,7 @@ html:not([data-theme-mode])[data-theme="night"] [data-theme-toggle] .i-moon{disp
 .ad-random-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .ad-random-title{display:grid;gap:2px;font-size:12.5px}
 .ad-random-controls{display:flex;align-items:center;gap:8px;flex:1 1 320px;min-width:260px;justify-content:flex-end;flex-wrap:wrap}
-.ad-random-controls input.ctl{flex:1 1 220px;min-width:160px;max-width:none;height:32px}
+.ad-random-controls input.ctl,.ad-random-controls input.ctl.sm{flex:1 1 220px;min-width:160px;max-width:none;width:auto;height:32px}
 .ad-random-tv{padding-top:10px;border-top:1px solid var(--line);justify-content:flex-start}
 .ad-random-actions{padding-top:10px;border-top:1px dashed var(--line);justify-content:space-between}
 .ad-random-opts,.ad-random-btns{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
