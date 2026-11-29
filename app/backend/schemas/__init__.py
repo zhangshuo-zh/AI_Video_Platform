@@ -145,8 +145,8 @@ from .production import (
 )
 
 from .projects import (
-    ArtStyle, ProjectIn, ProjectStatusIn, ProjectBatchIn, ProjectBatchDeleteIn, ProjectSkip,
-    ProjectNote, ProjectBatchOut, ProjectTagsIn, ProjectUpdateIn, ProjectCostOut,
+    ArtStyle, GenreStyle, ProjectIn, ProjectStatusIn, ProjectBatchIn, ProjectBatchDeleteIn, ProjectSkip,
+    ProjectNote, ProjectBatchOut, ProjectTagsIn, ProjectUpdateIn, ProjectPatch, ProjectCostOut,
     ProjectOut, ProjectSummary, ProviderOut, ProviderUpdate, ProviderOptionOut,
     CurrentProviderOut
 )
@@ -349,7 +349,9 @@ __all__ = [
     "ProjectMembersOut",
     "ProjectNote",
     "ArtStyle",
+    "GenreStyle",
     "ProjectOut",
+    "ProjectPatch",
     "ProjectProductionOut",
     "ProjectSkip",
     "ProjectStatus",
