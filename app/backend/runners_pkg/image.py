@@ -156,10 +156,23 @@ def _comfyui_workflow_payload(
             wf_kontext["8"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["7", 0], "vae": ["3", 0]}}
             wf_kontext["9"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["6", 0], "latent": ["8", 0]}}
             positive_ref = ["9", 0]
+        lora_name = str(params.get("lora") or "").strip()
+        model_ref = ["1", 0]
+        if lora_name:
+            lora_strength = float(0.75 if params.get("lora_strength") is None else params["lora_strength"])
+            wf_kontext["14"] = {
+                "class_type": "LoraLoaderModelOnly",
+                "inputs": {
+                    "model": ["1", 0],
+                    "lora_name": lora_name,
+                    "strength_model": lora_strength,
+                },
+            }
+            model_ref = ["14", 0]
         wf_kontext["11"] = {
             "class_type": "KSampler",
             "inputs": {
-                "model": ["1", 0],
+                "model": model_ref,
                 "positive": positive_ref,
                 "negative": ["5", 0],
                 "latent_image": ["10", 0],

@@ -231,6 +231,8 @@ def test_m4_comfyui_workflow_http_e2e(tmp_path, monkeypatch, checkpoint, install
             payload = {"CheckpointLoaderSimple": {
                 "input": {"required": {"ckpt_name": [installed]}},
             }}
+        elif url.path == "/object_info/UNETLoader":
+            payload = {"UNETLoader": {"input": {"required": {"unet_name": [[]]}}}}
         elif url.path == "/upload/image":
             assert b"init.png" in req.data
             payload = {"name": "uploaded_init.png", "subfolder": "", "type": "input"}
@@ -281,6 +283,7 @@ def test_m4_comfyui_workflow_http_e2e(tmp_path, monkeypatch, checkpoint, install
     expected_requests = [("GET", "/system_stats")]
     if not checkpoint:
         expected_requests.append(("GET", "/object_info/CheckpointLoaderSimple"))
+        expected_requests.append(("GET", "/object_info/UNETLoader"))
     if selected is None:
         assert code == 1
         assert receipt["ok"] is False

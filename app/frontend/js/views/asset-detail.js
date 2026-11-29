@@ -283,6 +283,14 @@ export async function renderDetail(id) {
                         <option value="">自动匹配（加载中…）</option>
                       </select>
                     </label>
+                    <label class="ad-tv-label" id="ad-tv-lora-wrap" hidden>风格 LoRA
+                      <select class="ctl sm" id="ad-tv-lora" aria-label="FLUX 风格 LoRA">
+                        <option value="auto">自动匹配风格 LoRA（3D/动漫美型）</option>
+                        <option value="FLUX-dev-lora-live_3D.safetensors">Live-3D 国漫精致 CG</option>
+                        <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors">AestheticAnime 精致立绘</option>
+                        <option value="">不使用 LoRA（裸底模）</option>
+                      </select>
+                    </label>
                   </div>
                   <div class="ad-random-row ad-random-actions">
                     <div class="ad-random-opts">
@@ -1057,6 +1065,8 @@ export function mountDetail(root, id) {
   const tvInstSel = root.querySelector('#ad-tv-instance');
   const tvCkptWrap = root.querySelector('#ad-tv-ckpt-wrap');
   const tvCkptSel = root.querySelector('#ad-tv-checkpoint');
+  const tvLoraWrap = root.querySelector('#ad-tv-lora-wrap');
+  const tvLoraSel = root.querySelector('#ad-tv-lora');
   let cachedImgProfiles = [];
   const syncTvTemplates = async () => {
     if (!tvTplWrap || !tvTplSel || !tvModelSel) return;
@@ -1090,6 +1100,7 @@ export function mountDetail(root, id) {
     if (!tvModelSel || !tvCkptWrap || !tvCkptSel) return;
     const isComfy = tvModelSel.value === 'local|comfyui|comfyui-workflow';
     tvCkptWrap.hidden = !isComfy;
+    if (tvLoraWrap) tvLoraWrap.hidden = !isComfy;
     if (tvInstWrap) tvInstWrap.hidden = !isComfy;
     void syncTvTemplates();
     if (!isComfy) return;
@@ -1328,6 +1339,10 @@ export function mountDetail(root, id) {
       ? cachedImgProfiles.find((p) => String(p.id) === tvTplSel.value)
       : null;
     const tplParams = (chosenTpl?.params && typeof chosenTpl.params === 'object') ? chosenTpl.params : {};
+    const rawLora = (isKontext && tvLoraSel && !tvLoraWrap?.hidden) ? tvLoraSel.value : '';
+    const chosenLora = rawLora === 'auto'
+      ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
+      : rawLora;
     const submitSpecs = isKontext ? [specs[0]] : specs;
     const followupSpecs = isKontext ? specs.slice(1).map((sp) => ({
       purpose: sp.purpose,
@@ -1337,7 +1352,12 @@ export function mountDetail(root, id) {
         : (sp.purpose === '背面细节'
           ? 'Keep the exact same character, hair color, outfit, and accessories from the reference image; show her full body strictly from behind, facing away from viewer, back of head visible, no face visible, clean solid white background'
           : 'Keep the exact same East Asian character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-panel triptych character turnaround sheet showing exactly three full-body figures arranged left to right (left: straight-on front view, center: strict 90-degree side profile view facing right, right: straight-on back view) on a clean solid white background; keep horizontal eye-level camera, do not use high-angle view and do not draw a fourth figure'),
-      params: { ...tplParams, ...sp.params, ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}) },
+      params: {
+        ...tplParams,
+        ...sp.params,
+        ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+        ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
+      },
       execution_mode: execMode,
       provider_code: providerCode,
       model_code: modelCode,
@@ -1352,6 +1372,7 @@ export function mountDetail(root, id) {
         ...tplParams,
         ...spec.params,
         ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+        ...(chosenLora ? { lora: chosenLora, lora_strength: 0.75 } : {}),
       };
       try {
         const submitted = await api.assetGenerationSubmit(store.currentId, {
