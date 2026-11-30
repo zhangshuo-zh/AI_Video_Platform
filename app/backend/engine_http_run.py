@@ -76,7 +76,8 @@ def _comfyui_checkpoints(endpoint: str, headers: dict[str, str], timeout: float)
             for uname in uopts:
                 if isinstance(uname, str) and uname.strip() and uname not in names:
                     names.append(uname)
-    except Exception:
+    except (OSError, HTTPException, ValueError, RecursionError, KeyError, IndexError, TypeError):
+        # UNETLoader 可选，旧实例仍可使用已经读到的 CheckpointLoaderSimple 模型。
         pass
     return names
 

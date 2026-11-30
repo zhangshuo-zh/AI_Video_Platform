@@ -424,7 +424,7 @@ def test_history_reads_each_source_once_and_groups_counts(as_role, fresh_project
                              (json.dumps([jobfiles.relative(reply)]), job["id"]))
         else:
             runs.set_status(run["id"], "done", materialized=True)
-    runs.insert_items(ids[-1], [{"kind": "scene", "payload": {}}])
+    runs.insert_items(ids[-1], [{"kind": "scene", "payload": {}, "evidence": {}}])
     item = runs.items(ids[-1])[0]
     assert runs.decide(item["id"], "rejected", None)
 

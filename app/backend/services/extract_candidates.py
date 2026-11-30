@@ -63,7 +63,7 @@ def _extract_run_materialize(run, source: dict | Exception | None = None) -> boo
             raise extraction.ExtractInvalid("作业成功了，但没有可读的结果文件")
         raw = path.read_text(encoding="utf-8")
         items, note = extraction.parse_output(_extraction_content(run, source), raw)
-    except (OSError, UnicodeError, extraction.ExtractInvalid) as exc:
+    except (OSError, UnicodeError, PathError, extraction.ExtractInvalid) as exc:
         extraction_runs.set_status(run["id"], "parse_failed", str(exc)[:500])
         return True
     extraction_runs.insert_items(run["id"], items)

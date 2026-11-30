@@ -330,13 +330,19 @@ def comfyui_preflight(workflow_json: str, instance_id: int | None = None,
                     missing_models.add(name)
 
     if checkpoints:
-        try:
-            names = _comfyui_checkpoints(endpoint, headers, timeout=_TIMEOUT_SECONDS)
-        except (OSError, HTTPException, ValueError) as exc:
-            reason = str(exc) or type(exc).__name__
-            return {**result, "missing_models": sorted(missing_models),
-                    "error": f"查询 ComfyUI 已安装模型失败：{reason}"}
-        missing_models.update(checkpoints.difference(names))
+        names = _comfyui_model_options(object_info.get("CheckpointLoaderSimple", {}), "ckpt_name")
+        unet_names = _comfyui_model_options(object_info.get("UNETLoader", {}), "unet_name")
+        if names is None or ("UNETLoader" in object_info and unet_names is None):
+            # 仍兼容只在单节点接口返回选项的实例。
+            try:
+                names = _comfyui_checkpoints(endpoint, headers, timeout=_TIMEOUT_SECONDS)
+            except (OSError, HTTPException, ValueError) as exc:
+                reason = str(exc) or type(exc).__name__
+                return {**result, "missing_models": sorted(missing_models),
+                        "error": f"查询 ComfyUI 已安装模型失败：{reason}"}
+        else:
+            names = names + (unet_names or [])
+        missing_models.update(checkpoints.difference(name for name in names if isinstance(name, str)))
 
     result["missing_models"] = sorted(missing_models)
     result["ok"] = not result["missing_nodes"] and not missing_models

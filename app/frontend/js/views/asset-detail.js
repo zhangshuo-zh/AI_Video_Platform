@@ -106,6 +106,136 @@ async function load(id) {
            gens, gensError, impact, textOptions, imageOptions };
 }
 
+function renderCharacterTools(data, isNew, hidden) {
+  const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
+  const textOpts = data.textOptions || [];
+  const textPref = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
+    || textOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
+    || textOpts.find((o) => !isBadHealth(o))
+    || textOpts[0];
+  const textOptHtml = textOpts.map((o, idx) => {
+    const val = `${o.backend}|${o.provider}|${o.model}`;
+    const sel = textPref && o === textPref ? ' selected' : (!textPref && idx === 0 ? ' selected' : '');
+    const tag = o.backend === 'cloud' ? '云端' : '本地';
+    const warn = isBadHealth(o)
+      ? (o.backend === 'local' && o.provider === 'ollama' ? '（未启动，将自动拉起）' : `（${HEALTH_LABEL[o.health_state] || '不可用'}）`)
+      : (o.validation_state === 'ok' ? '（已验证）' : '');
+    return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
+  }).join('');
+  const imgOpts = data.imageOptions || [];
+  const imgPref = imgOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
+    || imgOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
+    || imgOpts.find((o) => !isBadHealth(o))
+    || imgOpts[0];
+  const imgOptHtml = imgOpts.map((o, idx) => {
+    const val = `${o.backend}|${o.provider}|${o.model}`;
+    const sel = imgPref && o === imgPref ? ' selected' : (!imgPref && idx === 0 ? ' selected' : '');
+    const tag = o.backend === 'cloud' ? '云端' : '本地';
+    const warn = isBadHealth(o) ? `（${HEALTH_LABEL[o.health_state] || '不可用'}）`
+      : (o.validation_state === 'ok' ? '（已验证）' : '');
+    return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
+  }).join('');
+  const styleKey = store.current?.art_style || '2d';
+  const genreKey = store.current?.genre_style || 'anime_fantasy';
+  const styleLabel = styleKey === '3d' ? '3D 国漫 CG'
+    : (styleKey === '25d' ? '2.5D 半写实' : '2D 赛璐璐');
+  const GENRE_LABELS = {
+    xianxia: '东方仙侠', guofeng_wuxia: '国风武侠', anime_fantasy: '日系奇幻',
+    urban_romance: '现代都市', cyberpunk: '赛博朋克', apocalypse: '末世废土',
+    western_fantasy: '欧美奇幻', cute_comedy: '萌系日常',
+  };
+  const genreLabel = GENRE_LABELS[genreKey] || '日系奇幻';
+  const notes = (store.current?.style_notes || '').trim();
+  const styleTitle = notes || '可在项目中心修改项目画风';
+  const hasReferenceSlots = !isNew && data.asset.ref_images.some((path) =>
+    slotsForKind('character').some(({ key }) => key === data.asset.image_purposes?.[path]));
+  return {
+    persona: `<section class="ad-character-tools ad-persona-tools" id="ad-random-card"
+                     aria-labelledby="ad-persona-title"${hidden ? ' hidden' : ''}>
+      <h3 id="ad-persona-title">角色人设</h3>
+      <div class="ad-persona-grid">
+        <div class="ad-persona-row">
+          <label class="ad-character-field" for="ad-rand-theme">
+            <span>灵感词 <small>选填</small></span>
+            <input id="ad-rand-theme" class="ctl" maxlength="100" placeholder="例如：白发剑客、异色瞳">
+          </label>
+          <button type="button" class="btn" id="ad-rand-btn">随机生成人设</button>
+          <button type="button" class="btn" id="ad-rand-cancel" hidden>取消</button>
+        </div>
+        <div class="ad-character-field ad-persona-model-field">
+          <span>人设模型</span>
+          <select class="ctl" id="ad-rand-model" aria-label="人设文本模型">
+            ${textOptHtml || '<option value="">暂无可用文本模型</option>'}
+          </select>
+        </div>
+      </div>
+      <p class="ad-character-status" id="ad-rand-status" role="status"></p>
+    </section>`,
+    images: `<section class="ad-character-tools ad-image-tools" id="ad-tv-card"
+                     aria-labelledby="ad-tv-title"${hidden ? ' hidden' : ''}>
+      <div class="ad-image-head">
+        <h3 id="ad-tv-title">生成设定图</h3>
+        <span class="ad-project-style" title="${escapeHtml(styleTitle)}">项目画风 · ${escapeHtml(`${styleLabel} / ${genreLabel}`)}</span>
+      </div>
+      <div class="ad-generation-fields" id="ad-tv-settings">
+        <label class="ad-character-field" for="ad-tv-mode">
+          <span>生成内容</span>
+          <select class="ctl" id="ad-tv-mode" aria-label="生成内容">
+            <option value="quad">四格设定集（封面、三视图、特写、背面）</option>
+            <option value="single">仅三视图（1 张）</option>
+          </select>
+        </label>
+        <div class="ad-character-field">
+          <span>生图引擎与模型</span>
+          <select class="ctl" id="ad-tv-model" aria-label="生图模型">
+            ${imgOptHtml || '<option value="">暂无可用生图模型（请先到模型中心配置）</option>'}
+          </select>
+        </div>
+        <label class="ad-character-field" id="ad-tv-tpl-wrap" hidden><span>工作流模板</span>
+          <select class="ctl" id="ad-tv-template" aria-label="生图参数模板">
+            <option value="">默认参数（不套模板）</option>
+          </select>
+        </label>
+        <label class="ad-character-field" id="ad-tv-inst-wrap" hidden><span>节点实例</span>
+          <select class="ctl" id="ad-tv-instance" aria-label="ComfyUI 节点实例">
+            <option value="">默认启用实例</option>
+          </select>
+        </label>
+        <label class="ad-character-field" id="ad-tv-ckpt-wrap" hidden><span>Checkpoint</span>
+          <select class="ctl" id="ad-tv-checkpoint" aria-label="ComfyUI Checkpoint">
+            <option value="">自动匹配（加载中…）</option>
+          </select>
+        </label>
+        <label class="ad-character-field" id="ad-tv-lora-wrap" hidden><span>风格 LoRA</span>
+          <select class="ctl" id="ad-tv-lora" aria-label="FLUX 风格 LoRA">
+            <option value="auto">自动匹配（3D/动漫美型）</option>
+            <option value="FLUX-dev-lora-live_3D.safetensors">Live-3D 国漫精致 CG</option>
+            <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors">AestheticAnime 精致立绘</option>
+            <option value="">不使用 LoRA（裸底模）</option>
+          </select>
+        </label>
+      </div>
+      <div class="ad-checkpoint-feedback" id="ad-tv-checkpoint-feedback" hidden>
+        <div class="ad-checkpoint-message">
+          <span id="ad-tv-checkpoint-status" role="status"></span>
+          <button class="btn xs" type="button" id="ad-tv-checkpoint-retry" hidden>重试</button>
+        </div>
+        <details id="ad-tv-checkpoint-error" hidden>
+          <summary>技术详情</summary>
+          <p id="ad-tv-checkpoint-error-text"></p>
+        </details>
+      </div>
+      ${hasReferenceSlots ? '<p class="ad-character-note">任务入队后，若对应槽位已有图，会清除旧图。</p>' : ''}
+      <p class="ad-character-status" id="ad-tv-status" role="status">${imgOpts.length ? '' : '请在模型中心配置生图模型。'}</p>
+      <div class="ad-image-actions">
+        <button type="button" class="btn primary" id="ad-save-tv"${imgOpts.length ? '' : ' disabled'}>${isNew ? '保存并生成设定集' : '为当前角色重生成设定集'}</button>
+        ${isNew ? '<button type="button" class="btn" id="ad-save-only">仅保存</button>' : ''}
+        <button type="button" class="btn ghost" id="ad-copy-gpt">复制 GPT 4 图提示词</button>
+      </div>
+    </section>`,
+  };
+}
+
 export async function renderDetail(id) {
   const isNew = id === 'new';
   const requestedSection = nextSection;
@@ -183,17 +313,21 @@ export async function renderDetail(id) {
       { key: 'usage', label: '生成与引用', count: usageCount },
     ];
 
+  const canDraw = (isNew || a.kind === 'character') && canEdit && store.can('job:submit') && store.currentId;
+  const drawHidden = isNew ? a.kind !== 'character' : keepDrawCardAssetId !== a.id;
+  const characterTools = canDraw ? renderCharacterTools(data, isNew, drawHidden) : { persona: '', images: '' };
+
   return `
     <section class="view on">
       <div class="page-head ad-page-head">
         <h1><button class="crumb" data-back>资产中心</button>
           <span class="crumb-sep">›</span> ${isNew ? '新建资产' : escapeHtml(a.name)}</h1>
         <p>${isNew
-          ? '填写基本信息并可预先挑选参考图，点击右上角「保存」创建资产'
+          ? '填写基本信息，也可在「参考图」预选图片'
           : `${a.kind_label} · ${isGlobal ? '全局资产池（各项目共享引用，不属于单个项目）'
              : '本项目资产'} · ${a.ref_images.length} 张参考图 · 被 ${a.ref_shot_count} 条镜头引用`}</p>
         <div class="right">
-          ${!isNew && a.kind === 'character' && canEdit ? '<button type="button" class="btn" id="ad-new-draw" title="保留当前角色，直接开启一张新角色抽卡">✨ 再抽新角色</button>' : ''}
+          ${!isNew && a.kind === 'character' && canEdit ? '<button type="button" class="btn" id="ad-new-draw" title="保留当前角色，直接开启一张新角色抽卡">另建一个角色</button>' : ''}
           ${!isNew && canEdit ? '<button class="btn danger" id="ad-del">删除</button>' : ''}
           ${canEdit ? `<button class="btn primary" id="ad-save">${isNew ? '保存并创建' : '保存'}</button>` : ''}
         </div>
@@ -208,120 +342,11 @@ export async function renderDetail(id) {
             <div class="card-head"><h2>基本信息</h2>
               <span class="sub">名称在同一范围、同一类型里唯一</span>
               ${!isNew && a.kind === 'character' && canEdit && store.can('job:submit') && store.currentId
-                ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${keepDrawCardAssetId === a.id ? '收起抽卡面板' : '🎲 抽卡 / 重生设定集'}</button></div>`
+                ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${keepDrawCardAssetId === a.id ? '收起角色生成' : '角色人设与设定图'}</button></div>`
                 : ''}
             </div>
             <div class="card-body">
-              ${(isNew || a.kind === 'character') && canEdit && store.can('job:submit') && store.currentId ? (() => {
-                const drawCardHidden = isNew ? (a.kind !== 'character') : (keepDrawCardAssetId !== a.id);
-                const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
-                const textOpts = data.textOptions || [];
-                const textPref = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                  || textOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                  || textOpts.find((o) => !isBadHealth(o))
-                  || textOpts[0];
-                const textOptHtml = textOpts.map((o, idx) => {
-                  const val = `${o.backend}|${o.provider}|${o.model}`;
-                  const sel = textPref && o === textPref ? ' selected' : (!textPref && idx === 0 ? ' selected' : '');
-                  const tag = o.backend === 'cloud' ? '云端' : '本地';
-                  const warn = isBadHealth(o)
-                    ? (o.backend === 'local' && o.provider === 'ollama' ? '（未启动，将自动拉起）' : `（${HEALTH_LABEL[o.health_state] || '不可用'}）`)
-                    : (o.validation_state === 'ok' ? '（已验证）' : '');
-                  return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
-                }).join('');
-                const imgOpts = data.imageOptions || [];
-                const imgPref = imgOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                  || imgOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                  || imgOpts.find((o) => !isBadHealth(o))
-                  || imgOpts[0];
-                const imgOptHtml = imgOpts.map((o, idx) => {
-                  const val = `${o.backend}|${o.provider}|${o.model}`;
-                  const sel = imgPref && o === imgPref ? ' selected' : (!imgPref && idx === 0 ? ' selected' : '');
-                  const tag = o.backend === 'cloud' ? '云端' : '本地';
-                  const warn = isBadHealth(o) ? `（${HEALTH_LABEL[o.health_state] || '不可用'}）`
-                    : (o.validation_state === 'ok' ? '（已验证）' : '');
-                  return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
-                }).join('');
-                return `<div class="ad-random-card" id="ad-random-card"${drawCardHidden ? ' hidden' : ''}>
-                  <div class="ad-random-row">
-                    <div class="ad-random-title"><b>${isNew ? '🎲 随机角色抽卡（两步确认流）' : '🎲 角色抽卡与重抽（可继续微调或重新生成）'}</b>
-                      <span class="t-dim">${isNew
-                        ? '第一步选模型随机生成完整人设，可反复重抽微调；第二步保存角色并异步生成三视图'
-                        : '可重骰人设或调整画风/模型后重新生成设定集，也可直接点击「再抽一个新角色」'}</span></div>
-                  </div>
-                  <div class="ad-random-row">
-                    <label class="ad-tv-label">人设文本模型
-                      <select class="ctl sm" id="ad-rand-model" aria-label="人设文本模型">
-                        ${textOptHtml || '<option value="">暂无可用文本模型（请先到模型中心配置）</option>'}
-                      </select>
-                    </label>
-                    <div class="ad-random-controls">
-                      <input class="ctl sm" id="ad-rand-theme" maxlength="100"
-                        placeholder="灵感词（选填，留空纯随机，如：赛博猫娘、白发异瞳）">
-                      <button type="button" class="btn sm" id="ad-rand-btn">🎲 随机生成人设</button>
-                      <button type="button" class="btn sm" id="ad-rand-cancel" hidden>取消</button>
-                    </div>
-                  </div>
-                  <div class="ad-random-row ad-random-tv">
-                    <label class="ad-tv-label">生图模型
-                      <select class="ctl sm" id="ad-tv-model" aria-label="生图模型">
-                        ${imgOptHtml || '<option value="">暂无可用生图模型（请先到模型中心配置）</option>'}
-                      </select>
-                    </label>
-                    <label class="ad-tv-label" id="ad-tv-tpl-wrap" hidden>工作流模板
-                      <select class="ctl sm" id="ad-tv-template" aria-label="生图参数模板">
-                        <option value="">默认参数（不套模板）</option>
-                      </select>
-                    </label>
-                    <label class="ad-tv-label" id="ad-tv-inst-wrap" hidden>节点实例
-                      <select class="ctl sm" id="ad-tv-instance" aria-label="ComfyUI 节点实例">
-                        <option value="">默认启用实例</option>
-                      </select>
-                    </label>
-                    <label class="ad-tv-label" id="ad-tv-ckpt-wrap" hidden>Checkpoint
-                      <select class="ctl sm" id="ad-tv-checkpoint" aria-label="ComfyUI Checkpoint">
-                        <option value="">自动匹配（加载中…）</option>
-                      </select>
-                    </label>
-                    <label class="ad-tv-label" id="ad-tv-lora-wrap" hidden>风格 LoRA
-                      <select class="ctl sm" id="ad-tv-lora" aria-label="FLUX 风格 LoRA">
-                        <option value="auto">自动匹配（3D/动漫美型）</option>
-                        <option value="FLUX-dev-lora-live_3D.safetensors">Live-3D 国漫精致 CG</option>
-                        <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors">AestheticAnime 精致立绘</option>
-                        <option value="">不使用 LoRA（裸底模）</option>
-                      </select>
-                    </label>
-                  </div>
-                  <div class="ad-random-row ad-random-actions">
-                    <div class="ad-random-opts">
-                      ${(() => {
-                        const styleKey = store.current?.art_style || '2d';
-                        const genreKey = store.current?.genre_style || 'anime_fantasy';
-                        const styleLabel = styleKey === '3d' ? '3D 国漫 CG'
-                          : (styleKey === '25d' ? '2.5D 半写实' : '2D 赛璐璐');
-                        const GENRE_LABELS = {
-                          xianxia: '东方仙侠', guofeng_wuxia: '国风武侠', anime_fantasy: '日系奇幻',
-                          urban_romance: '现代都市', cyberpunk: '赛博朋克', apocalypse: '末世废土',
-                          western_fantasy: '欧美奇幻', cute_comedy: '萌系日常',
-                        };
-                        const genreLabel = GENRE_LABELS[genreKey] || '日系奇幻';
-                        const notes = (store.current?.style_notes || '').trim();
-                        return `<span class="chip blue" id="ad-tv-style-badge" title="${escapeHtml(notes ? `画风补充：${notes}（可在「项目中心」修改）` : '渲染维度与题材画风已在项目设定中锁定，如需修改请前往「项目中心」')}">${escapeHtml(`🎨 ${styleLabel} · ${genreLabel}`)}</span>`;
-                      })()}
-                      <select class="ctl sm" id="ad-tv-mode" aria-label="生成模式">
-                        <option value="quad">4 格设定集（封面/三视图/特写/背面）</option>
-                        <option value="single">仅三视图（1 张）</option>
-                      </select>
-                    </div>
-                    <div class="ad-random-btns">
-                      <button type="button" class="btn primary sm" id="ad-save-tv"${imgOpts.length ? '' : ' disabled'}>${isNew ? '🎨 保存并生成设定集' : '🎨 保存并重新生成设定集'}</button>
-                      ${!isNew ? '<button type="button" class="btn sm" id="ad-draw-another" title="保留当前角色，直接新建下一张角色抽卡">✨ 再抽一个新角色</button>' : ''}
-                      <button type="button" class="btn sm" id="ad-copy-gpt" title="复制适合直接导入平台 4 个标准槽位的 GPT 生图指令">📋 复制 GPT 4图提示词</button>
-                    </div>
-                  </div>
-                  <p class="t-dim ad-random-status" id="ad-rand-status" role="status"></p>
-                </div>`;
-              })() : ''}
+              ${characterTools.persona}
               <div class="ad-basic-form">
                 <div class="ad-field">
                   <label for="ad-kind">资产类型</label>
@@ -422,7 +447,8 @@ export async function renderDetail(id) {
                         : '<span class="t-dim">本项目资产（全局资产只有管理员能建）</span>')}
                 </div>
               </div>
-              ${isNew ? '<p class="modal-meta">同一范围、同一类型里名称唯一；重名说明该合并，不是新建。</p>'
+              ${characterTools.images}
+              ${isNew ? ''
                 : `<p class="modal-meta">创建于 ${a.created_at}　最后修改 ${a.updated_at}${canEdit ? '' : '　· 你对此资产只读'}</p>`}
               ${a.ref_shot_count ? `<p class="note" style="margin-top:8px">当前被 <b>${a.ref_shot_count}</b> 条镜头引用${signedCount ? `（含 <b>${signedCount}</b> 条已签字正式产物）` : ''}${impactCounts?.stale ? `，其中 <b>${impactCounts.stale}</b> 镜源已过期` : ''}；修改一致性提示词或更换封面后，相关镜头产物将标记为源已变。</p>` : ''}
             </div>
@@ -465,7 +491,7 @@ export async function renderDetail(id) {
                       : (j.status === 'failed' || j.status === 'cancelled' ? '✗' : '生成中');
                     return `${j.label} ${tag}`;
                   }).join(' · ');
-                  return `<div class="bar info ad-tv-watch" id="ad-tv-watch" role="status">🎨 正在生成角色设定图（已完成 ${doneCount}/${activeJobs.length}）：${escapeHtml(summaryText)} <a href="#generate/0">去生成中心查看</a>${canEdit ? ' <button type="button" class="btn sm" data-goto-draw>🎲 返回抽卡重抽</button> <button type="button" class="btn sm" data-new-draw>✨ 再抽新角色</button>' : ''}</div>`;
+                  return `<div class="bar info ad-tv-watch" id="ad-tv-watch" role="status">🎨 正在生成角色设定图（已完成 ${doneCount}/${activeJobs.length}）：${escapeHtml(summaryText)} <a href="#generate/0">去生成中心查看</a>${canEdit ? ' <button type="button" class="btn sm" data-goto-draw>🎲 返回抽卡重抽</button> <button type="button" class="btn sm" data-new-draw>另建一个角色</button>' : ''}</div>`;
                 }
                 if (!isNew && pendingTurnaroundNotice && pendingTurnaroundNotice.assetId === a.id) {
                   const notice = pendingTurnaroundNotice;
@@ -675,6 +701,26 @@ export function mountDetail(root, id) {
   if (!cache || cache.error) return;
   const isNew = Boolean(cache.isNew);
   const a = cache.asset;
+  const kindSel = root.querySelector('#ad-kind');
+  const randomCard = root.querySelector('#ad-random-card');
+  const imageCard = root.querySelector('#ad-tv-card');
+  const saveBtn = root.querySelector('#ad-save');
+  const saveOnlyBtn = root.querySelector('#ad-save-only');
+  const saveTvBtn = root.querySelector('#ad-save-tv');
+  const tvStatus = root.querySelector('#ad-tv-status');
+  let savingAsset = false;
+  const setSavingAsset = (busy) => {
+    savingAsset = busy;
+    for (const button of [saveBtn, saveOnlyBtn, saveTvBtn]) {
+      if (button) button.disabled = busy || (button === saveTvBtn && !cache.imageOptions?.length);
+    }
+  };
+  const syncTopSave = () => {
+    if (isNew && saveBtn) {
+      saveBtn.hidden = activeSection === 'basic' && imageCard?.hidden === false;
+      saveBtn.textContent = kindSel?.value === 'character' && imageCard ? '仅保存' : '保存并创建';
+    }
+  };
 
   const applySection = (sec) => {
     activeSection = sec;
@@ -686,6 +732,7 @@ export function mountDetail(root, id) {
     root.querySelectorAll('[data-ad-panel]').forEach((panel) => {
       panel.hidden = panel.dataset.adPanel !== sec;
     });
+    syncTopSave();
   };
   root.querySelectorAll('[data-ad-tab]').forEach((btn) => {
     btn.addEventListener('click', () => applySection(btn.dataset.adTab));
@@ -696,7 +743,7 @@ export function mountDetail(root, id) {
   applySection(activeSection);
 
   if (isNew) {
-    root.querySelector('#ad-name')?.focus();
+    root.querySelector('#ad-name')?.focus({ preventScroll: true });
   } else {
     bindReferenceActions(root, a);
   }
@@ -779,62 +826,61 @@ export function mountDetail(root, id) {
     return created;
   };
 
-  const saveBtn = root.querySelector('#ad-save');
-  saveBtn?.addEventListener('click', async () => {
+  const saveAsset = async (event) => {
+    if (savingAsset) return;
     const payload = buildAssetPayload();
     if (!payload) return;
-    if (isNew) {
-      const created = await createNewAsset(payload, saveBtn);
-      if (created) openDetail('assets', created.id);
-      return;
+    const btn = event.currentTarget;
+    setSavingAsset(true);
+    try {
+      if (isNew) {
+        const created = await createNewAsset(payload, btn);
+        if (created) openDetail('assets', created.id);
+      } else {
+        const ok = await run('保存', () => api.updateAsset(id, {
+          ...payload,
+          seen_version: a.version || '',
+        }), { btn });
+        if (ok) refresh();
+      }
+    } finally {
+      setSavingAsset(false);
     }
-    const ok = await run('保存', () => api.updateAsset(id, {
-      ...payload,
-      seen_version: a.version || '',
-    }), { btn: saveBtn });
-    if (ok) refresh();
-  });
+  };
+  saveBtn?.addEventListener('click', saveAsset);
+  saveOnlyBtn?.addEventListener('click', saveAsset);
 
-  const randomCard = root.querySelector('#ad-random-card');
   const toggleDrawBtn = root.querySelector('#ad-toggle-draw');
+  const setDrawVisible = (visible) => {
+    if (!randomCard || !imageCard) return;
+    randomCard.hidden = imageCard.hidden = !visible;
+    if (!isNew) keepDrawCardAssetId = visible ? a.id : null;
+    if (toggleDrawBtn) toggleDrawBtn.textContent = visible ? '收起角色生成' : '角色人设与设定图';
+    syncTopSave();
+    if (visible) void syncComfyCheckpoint();
+  };
   const openNewCharacterDraw = () => {
     setNewAssetKind('character');
     openDetail('assets', 'new');
   };
   root.querySelector('#ad-new-draw')?.addEventListener('click', openNewCharacterDraw);
-  root.querySelector('#ad-draw-another')?.addEventListener('click', openNewCharacterDraw);
   root.querySelectorAll('[data-new-draw]').forEach((btn) => {
     btn.addEventListener('click', openNewCharacterDraw);
   });
   toggleDrawBtn?.addEventListener('click', () => {
-    if (!randomCard) return;
-    randomCard.hidden = !randomCard.hidden;
-    keepDrawCardAssetId = randomCard.hidden ? null : a.id;
-    toggleDrawBtn.textContent = randomCard.hidden ? '🎲 抽卡 / 重生设定集' : '收起抽卡面板';
+    setDrawVisible(Boolean(randomCard?.hidden));
   });
   root.querySelectorAll('[data-goto-draw]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      keepDrawCardAssetId = a.id;
-      activeSection = 'basic';
-      root.querySelectorAll('.ad-sec-tab').forEach((t) => {
-        const on = t.dataset.adTab === 'basic';
-        t.classList.toggle('on', on);
-        t.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-      root.querySelectorAll('.ad-panel').forEach((p) => {
-        p.hidden = p.dataset.adPanel !== 'basic';
-      });
-      if (randomCard) {
-        randomCard.hidden = false;
-        randomCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-      if (toggleDrawBtn) toggleDrawBtn.textContent = '收起抽卡面板';
+      applySection('basic');
+      setDrawVisible(true);
+      randomCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
   });
-  const kindSel = root.querySelector('#ad-kind');
   if (isNew && randomCard && kindSel) {
     kindSel.addEventListener('change', () => {
-      randomCard.hidden = kindSel.value !== 'character';
+      setDrawVisible(kindSel.value === 'character');
+      if (kindSel.value !== 'character') randAbort?.abort();
     });
   }
 
@@ -916,11 +962,11 @@ export function mountDetail(root, id) {
       root.querySelector('#ad-prompt').value = out.consistency_prompt || '';
       randImagePromptEn = (out.image_prompt_en || '').trim();
       randPromptZhSnapshot = (out.consistency_prompt || '').trim();
-      randBtn.textContent = '🎲 换一个人设';
+      randBtn.textContent = '换一个人设';
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
       const startedHint = out.ollama_auto_started ? '已自动拉起本地 Ollama 并' : '已';
       if (randStatus) {
-        randStatus.textContent = `${startedHint}通过 ${out.provider} / ${out.model} 生成「${out.name}」（耗时 ${elapsed}s），可继续微调或重抽，满意后点「保存并生成三视图」`;
+        randStatus.textContent = `${startedHint}通过 ${out.provider} / ${out.model} 生成「${out.name}」（耗时 ${elapsed}s）。可在下方继续编辑人设。`;
       }
     } catch (err) {
       if (!randStatus || !randBtn.isConnected) return;
@@ -993,17 +1039,16 @@ export function mountDetail(root, id) {
     }
   });
 
-  const saveTvBtn = root.querySelector('#ad-save-tv');
   const copyGptBtn = root.querySelector('#ad-copy-gpt');
   const copyQuadSavedBtn = root.querySelector('[data-copy-quad-prompt]');
   const tvModeSel = root.querySelector('#ad-tv-mode');
-  const handleCopyQuadPrompt = async () => {
+  const handleCopyQuadPrompt = async (event) => {
     const name = root.querySelector('#ad-name')?.value.trim() || a.name || '未命名角色';
     const summary = root.querySelector('#ad-summary')?.value.trim() || a.summary || '';
     const prompt = root.querySelector('#ad-prompt')?.value.trim() || a.consistency_prompt || '';
     const core = prompt || summary;
     if (!core) {
-      if (randStatus) randStatus.textContent = '请先随机生成人设或填写一致性提示词后再复制';
+      if (event.currentTarget === copyGptBtn && tvStatus) tvStatus.textContent = '请先填写简介或一致性提示词。';
       else {
         window.dispatchEvent(new CustomEvent('app:toast', {
           detail: { text: '请先在「基本信息」填写一致性提示词后再复制', kind: 'warn' },
@@ -1027,17 +1072,13 @@ export function mountDetail(root, id) {
     ].filter((line) => line !== '').join('\n');
     try {
       await copyToClipboard(gptPrompt);
-      if (randStatus) randStatus.textContent = '已复制 4 图设定集提示词，可贴给 ChatGPT / Nano Banana 逐张出图并导入 4 个槽位';
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: '已复制 4 图设定提示词（适配 ChatGPT / Nano Banana）', kind: 'ok' },
       }));
     } catch (err) {
-      if (randStatus) randStatus.textContent = `复制失败：${err.message || err}`;
-      else {
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { text: `复制失败：${err.message || err}`, kind: 'err' },
-        }));
-      }
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: `复制失败：${err.message || err}`, kind: 'err' },
+      }));
     }
   };
   copyGptBtn?.addEventListener('click', handleCopyQuadPrompt);
@@ -1067,46 +1108,136 @@ export function mountDetail(root, id) {
   const tvCkptSel = root.querySelector('#ad-tv-checkpoint');
   const tvLoraWrap = root.querySelector('#ad-tv-lora-wrap');
   const tvLoraSel = root.querySelector('#ad-tv-lora');
+  const feedback = root.querySelector('#ad-tv-checkpoint-feedback');
+  const checkpointStatus = root.querySelector('#ad-tv-checkpoint-status');
+  const checkpointRetry = root.querySelector('#ad-tv-checkpoint-retry');
+  const checkpointError = root.querySelector('#ad-tv-checkpoint-error');
+  const checkpointErrorText = root.querySelector('#ad-tv-checkpoint-error-text');
+  const textModelSel = root.querySelector('#ad-rand-model');
+  const personaSummary = root.querySelector('#ad-rand-model-summary');
+  const imageSummary = root.querySelector('#ad-tv-model-summary');
+  const isComfySelected = () => tvModelSel?.value === 'local|comfyui|comfyui-workflow';
+  const modelSummary = (select) => {
+    const [track, , model] = (select?.value || '').split('|');
+    return model ? `${track === 'local' ? '本地' : '云端'} · ${model}` : '暂无可用模型';
+  };
+  const syncPersonaSummary = () => {
+    if (personaSummary) personaSummary.textContent = modelSummary(textModelSel);
+  };
+  textModelSel?.addEventListener('change', syncPersonaSummary);
+  syncPersonaSummary();
+
+  let checkpointData = null;
+  const syncImageSummary = () => {
+    if (!imageSummary) return;
+    const parts = [modelSummary(tvModelSel)];
+    if (isComfySelected()) {
+      const checkpoint = tvCkptSel?.value || checkpointData?.recommended || '';
+      const label = /^flux1-dev-kontext_fp8/i.test(checkpoint)
+        ? 'FLUX Kontext FP8' : checkpoint.replace(/\.(safetensors|ckpt|pt|pth)$/i, '');
+      parts[0] = '本地 · ComfyUI';
+      parts.push(label || '底模自动匹配');
+      if (/flux.*kontext/i.test(checkpoint) && tvLoraSel) {
+        parts.push(tvLoraSel.value === 'auto' ? 'LoRA 自动匹配' : tvLoraSel.selectedOptions[0].textContent.trim());
+      }
+    }
+    if (tvTplSel?.value) parts.push(tvTplSel.selectedOptions[0].textContent.trim());
+    imageSummary.textContent = parts.join(' · ');
+    imageSummary.title = imageSummary.textContent;
+  };
+
   let cachedImgProfiles = [];
+  let templateRequest = 0;
   const syncTvTemplates = async () => {
     if (!tvTplWrap || !tvTplSel || !tvModelSel) return;
+    const request = ++templateRequest;
     const picked = tvModelSel.value ? tvModelSel.value.split('|') : [];
     const provider = picked[1] || '';
     if (!provider || !store.currentId) { tvTplWrap.hidden = true; return; }
     try {
       const list = await api.generationProfiles(store.currentId);
-      if (!tvTplSel.isConnected) return;
+      if (!tvTplSel.isConnected || request !== templateRequest) return;
       cachedImgProfiles = (Array.isArray(list) ? list : []).filter(
         (p) => p.capability === 'image' && (!p.provider_code || p.provider_code === provider),
       );
+      const previous = tvTplSel.value;
       tvTplWrap.hidden = cachedImgProfiles.length === 0;
       tvTplSel.innerHTML = '<option value="">默认参数（不套模板）</option>'
         + cachedImgProfiles.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+      if (cachedImgProfiles.some((p) => String(p.id) === previous)) tvTplSel.value = previous;
     } catch {
+      if (!tvTplSel.isConnected || request !== templateRequest) return;
+      cachedImgProfiles = [];
+      tvTplSel.value = '';
       tvTplWrap.hidden = true;
     }
+    syncImageSummary();
   };
-  const syncComfyCheckpointsOnly = async () => {
+
+  const paintCheckpointStatus = () => {
+    if (!feedback || !checkpointData) return;
+    const data = checkpointData;
+    const unknown = tvCkptSel.value && !data.checkpoints.includes(tvCkptSel.value);
+    const message = data.ok
+      ? (unknown ? '所选底模不在该实例的列表中，当前选择未核验。' : '')
+      : (unknown ? '无法读取 ComfyUI 模型列表，当前选择未核验。' : '无法读取 ComfyUI 模型列表。');
+    if (checkpointRetry === document.activeElement && !message) {
+      root.querySelector('#ad-tv-model')?.focus();
+    }
+    checkpointStatus.textContent = message;
+    checkpointRetry.hidden = !message;
+    checkpointRetry.disabled = false;
+    checkpointErrorText.textContent = data.error;
+    checkpointError.hidden = data.ok || !data.error;
+    feedback.toggleAttribute('data-warning', Boolean(message));
+    feedback.hidden = !message;
+  };
+
+  let checkpointRequest = 0;
+  const syncComfyCheckpointsOnly = async ({ force = false } = {}) => {
     if (!tvCkptSel) return;
+    const request = ++checkpointRequest;
     const instId = tvInstSel?.value ? Number(tvInstSel.value) : null;
-    const data = await loadComfyCheckpoints({ instanceId: instId });
-    if (!tvCkptSel.isConnected) return;
-    tvCkptSel.innerHTML = checkpointOptionsMarkup(data, rememberedCheckpoint());
-    tvCkptSel.title = data.ok
-      ? `节点：${data.display_name || data.endpoint}`
-      : (data.error || '未能拉取 ComfyUI 模型列表');
+    feedback.hidden = false;
+    checkpointError.hidden = true;
+    checkpointError.open = false;
+    checkpointRetry.disabled = true;
+    checkpointStatus.textContent = '正在读取 ComfyUI 模型列表…';
+    feedback.removeAttribute('data-warning');
+    checkpointData = null;
+    const data = await loadComfyCheckpoints({ instanceId: instId, force });
+    if (!tvCkptSel.isConnected || request !== checkpointRequest || !isComfySelected()) return;
+    checkpointData = data;
+    const remembered = rememberedCheckpoint();
+    tvCkptSel.innerHTML = checkpointOptionsMarkup(data, remembered);
+    if (!data.ok) tvCkptSel.options[0].textContent = '自动匹配（未核验）';
+    for (const option of tvCkptSel.options) {
+      if (option.value && !data.checkpoints.includes(option.value)) {
+        option.textContent = `${option.value}${option.value === remembered ? '（上次选择 · 未核验）' : '（未核验）'}`;
+      }
+    }
+    paintCheckpointStatus();
+    syncImageSummary();
   };
+
+  let instanceRequest = 0;
   const syncComfyCheckpoint = async () => {
     if (!tvModelSel || !tvCkptWrap || !tvCkptSel) return;
-    const isComfy = tvModelSel.value === 'local|comfyui|comfyui-workflow';
+    const request = ++instanceRequest;
+    const isComfy = isComfySelected();
+    ++checkpointRequest;
     tvCkptWrap.hidden = !isComfy;
     if (tvLoraWrap) tvLoraWrap.hidden = !isComfy;
-    if (tvInstWrap) tvInstWrap.hidden = !isComfy;
+    if (!isComfy) {
+      tvInstWrap.hidden = true;
+      feedback.hidden = true;
+    }
     void syncTvTemplates();
+    syncImageSummary();
     if (!isComfy) return;
     if (tvInstSel) {
       const instances = await loadComfyInstances();
-      if (!tvInstSel.isConnected) return;
+      if (!tvInstSel.isConnected || request !== instanceRequest) return;
       tvInstSel.innerHTML = instanceOptionsMarkup(instances, rememberedInstanceId());
       if (tvInstWrap) tvInstWrap.hidden = instances.length <= 1;
     }
@@ -1117,23 +1248,31 @@ export function mountDetail(root, id) {
     rememberInstanceId(tvInstSel.value);
     void syncComfyCheckpointsOnly();
   });
-  tvCkptSel?.addEventListener('change', () => { rememberCheckpoint(tvCkptSel.value); });
-  void syncComfyCheckpoint();
+  checkpointRetry?.addEventListener('click', () => { void syncComfyCheckpointsOnly({ force: true }); });
+  tvTplSel?.addEventListener('change', syncImageSummary);
+  tvLoraSel?.addEventListener('change', syncImageSummary);
+  tvCkptSel?.addEventListener('change', () => {
+    rememberCheckpoint(tvCkptSel.value);
+    paintCheckpointStatus();
+    syncImageSummary();
+  });
+  if (imageCard && !imageCard.hidden) void syncComfyCheckpoint();
   tvModeSel?.addEventListener('change', () => {
-    if (!saveTvBtn) return;
+    if (!saveTvBtn || savingAsset) return;
     if (tvModeSel.value === 'single') {
-      saveTvBtn.textContent = isNew ? '🎨 保存并生成三视图' : '🎨 保存并重新生成三视图';
+      saveTvBtn.textContent = isNew ? '保存并生成三视图' : '为当前角色重生成三视图';
     } else {
-      saveTvBtn.textContent = isNew ? '🎨 保存并生成设定集' : '🎨 保存并重新生成设定集';
+      saveTvBtn.textContent = isNew ? '保存并生成设定集' : '为当前角色重生成设定集';
     }
   });
   saveTvBtn?.addEventListener('click', async () => {
+    if (savingAsset) return;
     const payload = buildAssetPayload();
     if (!payload) return;
     const tvSel = root.querySelector('#ad-tv-model');
     const picked = tvSel?.value ? tvSel.value.split('|') : null;
     if (!picked || picked.length !== 3) {
-      if (randStatus) randStatus.textContent = '暂无可用生图模型，请先到「模型中心」配置图像通道';
+      if (tvStatus) tvStatus.textContent = '请在模型中心配置生图模型。';
       return;
     }
     const [execMode, providerCode, modelCode] = picked;
@@ -1148,11 +1287,10 @@ export function mountDetail(root, id) {
         okText: isNew ? '确认创建并生图' : '确认保存并生图',
         body: `<p>将先${isNew ? '创建' : '保存'}角色「<b>${escapeHtml(payload.name)}</b>」，并提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b>（按模型中心口径计费）。</p>`,
       });
-      if (!go || !saveTvBtn.isConnected) return;
+      if (!go || !saveTvBtn.isConnected || savingAsset) return;
     }
-    saveTvBtn.disabled = true;
-    if (saveBtn) saveBtn.disabled = true;
-    if (randStatus) randStatus.textContent = `正在${isNew ? '创建' : '保存'}角色并提交 ${jobCount} 条生图任务…`;
+    setSavingAsset(true);
+    if (tvStatus) tvStatus.textContent = `正在${isNew ? '创建' : '保存'}角色并提交 ${jobCount} 条生图任务…`;
     let targetAsset = null;
     if (isNew) {
       targetAsset = await createNewAsset(payload, saveTvBtn);
@@ -1164,10 +1302,11 @@ export function mountDetail(root, id) {
       if (updated) targetAsset = typeof updated === 'object' && updated.id ? updated : { id: a.id };
     }
     if (!targetAsset) {
-      if (saveTvBtn.isConnected) saveTvBtn.disabled = false;
-      if (saveBtn?.isConnected) saveBtn.disabled = false;
+      setSavingAsset(false);
+      if (tvStatus) tvStatus.textContent = '保存角色失败，未提交生图任务。';
       return;
     }
+    saveTvBtn.disabled = true;
     const created = targetAsset;
     keepDrawCardAssetId = created.id;
     const coreDesc = payload.consistency_prompt || payload.summary || payload.name;
@@ -1417,8 +1556,8 @@ export function mountDetail(root, id) {
       saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== created.id), ...submittedList]);
       pendingTurnaroundNotice = null;
       const actionVerb = isNew ? '创建' : '更新';
-      const msg = isKontext
-        ? `已${actionVerb}角色「${payload.name}」，正在生成第 1 张正面定妆照，完成后将自动生成其余 3 张`
+      const msg = followupSpecs.length
+        ? `已${actionVerb}角色「${payload.name}」，正在生成第 1 张正面定妆照，完成后将自动生成其余 ${followupSpecs.length} 张`
         : (submittedList.length === submitSpecs.length
           ? `已${actionVerb}角色「${payload.name}」并排队 ${submittedList.length} 张设定图，完成后将自动填入对应槽位`
           : `已${actionVerb}角色「${payload.name}」，已排队 ${submittedList.length}/${submitSpecs.length} 张（部分失败：${firstErr?.message || firstErr}）`);

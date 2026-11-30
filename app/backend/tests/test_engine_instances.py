@@ -712,6 +712,38 @@ def test_comfyui_preflight_reports_missing_nodes_and_models(comfyui_instance, mo
     checkpoints.assert_called_once()
 
 
+@pytest.mark.parametrize(("options", "unets", "missing"), [
+    ([["selected.safetensors"]], None, []),
+    (["COMBO", {"options": [None, {}, "selected.safetensors"]}], None, []),
+    ([[]], None, ["selected.safetensors"]),
+    ([[]], ["selected.safetensors"], []),
+])
+def test_comfyui_preflight_reuses_checkpoint_options(as_role, comfyui_instance, monkeypatch,
+                                                    options, unets, missing):
+    endpoint = comfyui_instance["endpoint"]
+    requests = []
+
+    def open_comfyui(req, *, timeout):
+        requests.append(req.full_url)
+        payload = {
+            "CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": options}}},
+        }
+        if unets is not None:
+            payload["UNETLoader"] = {"input": {"required": {"unet_name": [unets]}}}
+        return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_comfyui)
+    response = as_role("editor").post("/api/engines/comfyui/preflight", json={
+        "instance_id": comfyui_instance["id"],
+        "workflow_json": '{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"old"}}}',
+        "checkpoint": "selected.safetensors",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["ok"] is (not missing)
+    assert response.json()["missing_models"] == missing
+    assert requests == [f"{endpoint}/object_info"]
+
+
 def test_comfyui_preflight_skips_templated_models(comfyui_instance, monkeypatch):
     monkeypatch.setattr(engines, "_fetch_json", Mock(return_value={
         "CheckpointLoaderSimple": {},
