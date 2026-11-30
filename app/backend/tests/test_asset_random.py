@@ -342,3 +342,73 @@ def test_项目画风锁定与互斥提示词规避(as_role):
     assert updated.status_code == 200 and updated.json()["art_style"] == "25d"
 
 
+def test_random_character_parses_appearance_attrs_and_composes_fallback(as_role, seeded, monkeypatch):
+    from services import asset_random
+
+    pid = seeded["project_id"]
+    sample = {
+        "name": "沈清秋",
+        "summary": "冷面剑修",
+        "appearance_attrs": {
+            "vibe_render": "3D 国漫 CG 渲染",
+            "face_shape": "剑眉星目，轮廓分明",
+            "hair_accessory": "青玉莲冠",
+            "ignored": "无效键",
+        },
+    }
+    monkeypatch.setattr(
+        asset_random, "_run_ollama",
+        lambda instruction, model, deadline: (json.dumps(sample, ensure_ascii=False), "qwen3:8b"),
+    )
+    with as_role("editor") as c:
+        r = c.post(f"/api/projects/{pid}/assets/random-character", json={})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["appearance_attrs"] == {
+            "vibe_render": "3D 国漫 CG 渲染",
+            "face_shape": "剑眉星目，轮廓分明",
+            "hair_accessory": "青玉莲冠",
+        }
+        assert "3D 国漫 CG 渲染" in body["consistency_prompt"]
+        assert "青玉莲冠" in body["consistency_prompt"]
+
+
+def test_reroll_character_attribute_guards_and_context(client, as_role, seeded, monkeypatch):
+    from services import asset_random
+
+    pid = seeded["project_id"]
+    assert client.post(
+        f"/api/projects/{pid}/assets/reroll-attribute",
+        json={"field": "hair_accessory"},
+    ).status_code == 401
+
+    captured = []
+
+    def fake_ollama(instruction, model, deadline):
+        captured.append(instruction)
+        return json.dumps({"value": "赤金流苏步摇"}, ensure_ascii=False), "qwen3:8b"
+
+    monkeypatch.setattr(asset_random, "_run_ollama", fake_ollama)
+    with as_role("editor") as c:
+        bad = c.post(f"/api/projects/{pid}/assets/reroll-attribute", json={"field": "not_a_field"})
+        assert bad.status_code == 422
+
+        ok = c.post(f"/api/projects/{pid}/assets/reroll-attribute", json={
+            "field": "hair_accessory",
+            "name": "云烬岚",
+            "current_attrs": {
+                "face_shape": "鹅蛋脸",
+                "hair_accessory": "素银小莲冠",
+            },
+            "execution_mode": "local",
+        })
+        assert ok.status_code == 200, ok.text
+        body = ok.json()
+        assert body["field"] == "hair_accessory"
+        assert body["value"] == "赤金流苏步摇"
+        assert body["provider"] == "ollama"
+        assert "鹅蛋脸" in captured[0]
+        assert "素银小莲冠" in captured[0]
+
+
+

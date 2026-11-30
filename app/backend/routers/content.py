@@ -9,7 +9,14 @@ from fastapi import (APIRouter, Depends, File, HTTPException, Query, Request, Up
                      status as http_status)
 
 from services import asset_candidates, content_operations, content_units, asset_media, asset_random, asset_vision, asset_upscale
-from schemas.assets import AssetRandomCharacterIn, AssetRandomCharacterOut, AssetImageUpscaleIn, AssetImageUpscaleOut
+from schemas.assets import (
+    AssetImageUpscaleIn,
+    AssetImageUpscaleOut,
+    AssetRandomCharacterIn,
+    AssetRandomCharacterOut,
+    AssetRerollAttrIn,
+    AssetRerollAttrOut,
+)
 
 import asset_studio
 import asset_import_recovery
@@ -244,6 +251,20 @@ def random_character_asset(project_id: int, payload: AssetRandomCharacterIn,
     allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
     return _content_call(
         asset_random.random_character, project_id, int(user["id"]), payload,
+        allow_auto_start=allow_auto_start,
+    )
+
+
+@router.post("/projects/{project_id}/assets/reroll-attribute",
+             response_model=AssetRerollAttrOut)
+def reroll_character_attribute_asset(project_id: int, payload: AssetRerollAttrIn,
+                                     request: Request,
+                                     user=Depends(require_permission("asset:write"))) -> AssetRerollAttrOut:
+    ensure(user, project_id, "write")
+    client = request.client.host if request.client else ""
+    allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
+    return _content_call(
+        asset_random.reroll_character_attribute, project_id, int(user["id"]), payload,
         allow_auto_start=allow_auto_start,
     )
 

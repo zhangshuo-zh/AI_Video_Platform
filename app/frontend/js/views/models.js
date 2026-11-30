@@ -33,7 +33,7 @@ import {
 } from './models/shared.js';
 import { pageRepo, mountRepo, openForm } from './models/repo.js';
 import { pageEngines, mountEngines, mountEngineInstances,
-  openProbeResults } from './models/engines.js';
+  openProbeResults, probeAllConnections } from './models/engines.js';
 import { pagePolicies, mountPolicies } from './models/policies.js';
 import { pageMonitor, mountMonitor } from './models/monitor.js';
 
@@ -248,17 +248,12 @@ export default {
       const handle = openProbeResults(null, null);
 
       try {
-        // 两条出网请求**并发**发出（原来是串行瀑布 T1 + T2，现在 max(T1, T2)）：
-        //   · probeModels(true)：现查服务型引擎 + 云端网关
-        //   · engines()：引擎实例列表，逐台按自己的端点探活
-        const [probeRes, engineList] = await Promise.all([
-          api.probeModels(true),
-          api.engines(),
-        ]);
+        // 并发探活：模型/云端网关探测 + 所有已启用引擎实例逐台现查，再取回最新实例状态
+        const { engineList, cloudRows } = await probeAllConnections();
 
         // 弹窗就地平滑替换为真实数据（骨架 → 结果，不闪不抖）
         if (handle.isAlive()) {
-          handle.update(engineList, probeRes?.cloud || []);
+          handle.update(engineList, cloudRows);
         }
 
         // 十条能力轨的环境检查留痕**全并发在后台跑**，绝不阻塞用户读弹窗。

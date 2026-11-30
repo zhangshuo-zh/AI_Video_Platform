@@ -106,6 +106,56 @@ async function load(id) {
            gens, gensError, impact, textOptions, imageOptions };
 }
 
+const APPEARANCE_ATTR_FIELDS = [
+  { key: 'vibe_render', label: '画风质感与体态', placeholder: '例：电影级 UE5 3D 国漫 CG 渲染，清冷克制' },
+  { key: 'body_age', label: '年龄段与体型', placeholder: '例：成年女性，约 7.5 头身清瘦修长' },
+  { key: 'face_shape', label: '脸型与骨相', placeholder: '例：东亚清雅美型骨相，鹅蛋脸，下颌收敛' },
+  { key: 'eyes_makeup', label: '眉眼与眼妆', placeholder: '例：眼型狭长微垂，淡霜灰蓝瞳，眼尾淡绯' },
+  { key: 'hair_style', label: '发型与发色', placeholder: '例：银灰近白长发，中分垂顺及腰，额前碎发' },
+  { key: 'hair_accessory', label: '发饰与头饰', placeholder: '例：头顶素银小莲冠，白绢松系' },
+  { key: 'outfit', label: '主服饰与材质', placeholder: '例：月白窄袖道袍，外罩半透霜青长披' },
+  { key: 'accessories', label: '随身配饰与器物', placeholder: '例：左腰青铜小丹炉，右腰素鞘长剑' },
+];
+
+function renderAppearanceAttrsCard(attrs, { kind, canEdit, canAi }) {
+  const safeAttrs = attrs && typeof attrs === 'object' ? attrs : {};
+  const hidden = kind !== 'character' ? ' hidden' : '';
+  const items = APPEARANCE_ATTR_FIELDS.map(({ key, label, placeholder }) => {
+    const val = escapeHtml(safeAttrs[key] || '');
+    const rerollBtn = canEdit && canAi
+      ? `<button type="button" class="btn xs ad-attr-reroll" data-reroll-attr="${key}" title="保留其他属性，仅重骰「${label}」">🎲 重骰</button>`
+      : '';
+    return `
+      <div class="ad-attr-field">
+        <div class="ad-attr-label-row">
+          <label for="ad-attr-${key}">${label}</label>
+          ${rerollBtn}
+        </div>
+        <input id="ad-attr-${key}" class="ctl" data-attr-key="${key}" maxlength="200"
+               value="${val}" placeholder="${placeholder}"${canEdit ? '' : ' disabled'}>
+      </div>`;
+  }).join('');
+  return `
+    <div class="ad-field ad-field-full ad-attrs-card" id="ad-attrs-card"${hidden}>
+      <div class="ad-attrs-head">
+        <div>
+          <span class="ad-attrs-title">外貌属性拆解</span>
+          <span class="ad-attrs-sub">抽卡自动填充，可单独微调或重骰某一项</span>
+        </div>
+        ${canEdit ? `
+          <div class="ad-attrs-acts">
+            <label class="chk ad-attrs-sync-chk">
+              <input type="checkbox" id="ad-attrs-auto-sync" checked>
+              <span>变动时同步提示词</span>
+            </label>
+            <button type="button" class="btn xs" id="ad-attrs-compose">拼入一致性提示词</button>
+          </div>` : ''}
+      </div>
+      <div class="ad-attrs-grid">${items}</div>
+      <p class="ad-character-status" id="ad-attrs-status" role="status"></p>
+    </div>`;
+}
+
 function renderCharacterTools(data, isNew, hidden) {
   const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
   const textOpts = data.textOptions || [];
@@ -255,7 +305,7 @@ export async function renderDetail(id) {
       id: null, project_id: store.currentId, kind: newAssetKind,
       kind_label: ASSET_KIND_LABELS[newAssetKind] || '角色',
       name: '', summary: '', consistency_prompt: '', tags: [], aliases: [],
-      ref_images: [], ref_shot_count: 0, image_purposes: {}, version: '',
+      appearance_attrs: {}, ref_images: [], ref_shot_count: 0, image_purposes: {}, version: '',
       created_at: '', updated_at: '',
     },
     shots: [], refsError: '', profile: null, profileError: '',
@@ -376,6 +426,12 @@ export async function renderDetail(id) {
                   <textarea id="ad-summary" class="ctl" rows="2" maxlength="500"
                             ${canEdit ? '' : 'disabled'}>${escapeHtml(a.summary)}</textarea>
                 </div>
+
+                ${renderAppearanceAttrsCard(a.appearance_attrs, {
+                  kind: a.kind,
+                  canEdit,
+                  canAi: Boolean(store.can('job:submit') && store.currentId),
+                })}
 
                 <div class="ad-field ad-field-full">
                   <label for="ad-prompt">一致性提示词</label>
@@ -786,18 +842,41 @@ export function mountDetail(root, id) {
     });
   });
 
+  const collectAppearanceAttrs = () => {
+    const out = {};
+    root.querySelectorAll('[data-attr-key]').forEach((el) => {
+      const val = el.value.trim();
+      if (val) out[el.dataset.attrKey] = val;
+    });
+    return out;
+  };
+  const fillAppearanceAttrs = (attrs) => {
+    const safe = attrs && typeof attrs === 'object' ? attrs : {};
+    root.querySelectorAll('[data-attr-key]').forEach((el) => {
+      el.value = safe[el.dataset.attrKey] || '';
+    });
+  };
+  const composePromptFromAttrs = () => {
+    const attrs = collectAppearanceAttrs();
+    const parts = APPEARANCE_ATTR_FIELDS.map(({ key }) => attrs[key]).filter(Boolean);
+    if (!parts.length) return '';
+    return `${parts.join('；')}；正面、侧面、背面比例一致。`.slice(0, 1000);
+  };
+
   const buildAssetPayload = () => {
     const nameEl = root.querySelector('#ad-name');
     const name = nameEl.value.trim();
     if (!name) { nameEl.focus(); return null; }
     const globalEl = root.querySelector('#ad-global');
+    const kind = root.querySelector('#ad-kind').value;
     return {
-      kind: root.querySelector('#ad-kind').value,
+      kind,
       name,
       summary: root.querySelector('#ad-summary').value.trim(),
       consistency_prompt: root.querySelector('#ad-prompt').value.trim(),
       tags: split(root.querySelector('#ad-tags').value),
       aliases: split(root.querySelector('#ad-aliases').value),
+      appearance_attrs: kind === 'character' ? collectAppearanceAttrs() : {},
       scope: globalEl?.checked ? 'global' : 'project',
     };
   };
@@ -877,12 +956,39 @@ export function mountDetail(root, id) {
       randomCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
   });
-  if (isNew && randomCard && kindSel) {
-    kindSel.addEventListener('change', () => {
-      setDrawVisible(kindSel.value === 'character');
-      if (kindSel.value !== 'character') randAbort?.abort();
-    });
-  }
+  const attrsCard = root.querySelector('#ad-attrs-card');
+  const attrsAutoSync = root.querySelector('#ad-attrs-auto-sync');
+  const attrsStatus = root.querySelector('#ad-attrs-status');
+  const syncPromptFromAttrs = () => {
+    const composed = composePromptFromAttrs();
+    if (!composed) return;
+    const promptEl = root.querySelector('#ad-prompt');
+    if (promptEl) promptEl.value = composed;
+    randImagePromptEn = '';
+    randPromptZhSnapshot = '';
+  };
+  root.querySelector('#ad-attrs-compose')?.addEventListener('click', () => {
+    const composed = composePromptFromAttrs();
+    if (!composed) {
+      if (attrsStatus) attrsStatus.textContent = '请先填写至少一项外貌属性，再拼入一致性提示词。';
+      return;
+    }
+    syncPromptFromAttrs();
+    if (attrsStatus) attrsStatus.textContent = '已将外貌属性拼入一致性提示词。';
+  });
+  attrsCard?.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-attr-key]')) return;
+    if (attrsAutoSync?.checked) syncPromptFromAttrs();
+  });
+
+  kindSel?.addEventListener('change', () => {
+    const isChar = kindSel.value === 'character';
+    if (attrsCard) attrsCard.hidden = !isChar;
+    if (isNew && randomCard) {
+      setDrawVisible(isChar);
+      if (!isChar) randAbort?.abort();
+    }
+  });
 
   const randBtn = root.querySelector('#ad-rand-btn');
   const randCancelBtn = root.querySelector('#ad-rand-cancel');
@@ -959,7 +1065,9 @@ export function mountDetail(root, id) {
       root.querySelector('#ad-summary').value = out.summary || '';
       root.querySelector('#ad-tags').value = (out.tags || []).join(', ');
       root.querySelector('#ad-aliases').value = (out.aliases || []).join(', ');
+      fillAppearanceAttrs(out.appearance_attrs || {});
       root.querySelector('#ad-prompt').value = out.consistency_prompt || '';
+      if (attrsStatus) attrsStatus.textContent = '';
       randImagePromptEn = (out.image_prompt_en || '').trim();
       randPromptZhSnapshot = (out.consistency_prompt || '').trim();
       randBtn.textContent = '换一个人设';
@@ -984,6 +1092,60 @@ export function mountDetail(root, id) {
       if (randBtn.isConnected) randBtn.disabled = false;
       if (randCancelBtn?.isConnected) randCancelBtn.hidden = true;
     }
+  });
+
+  root.querySelectorAll('[data-reroll-attr]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const field = btn.dataset.rerollAttr;
+      const spec = APPEARANCE_ATTR_FIELDS.find((f) => f.key === field);
+      const label = spec ? spec.label : field;
+      const modelSel = root.querySelector('#ad-rand-model') || root.querySelector('#ad-ai-model');
+      const picked = modelSel?.value ? modelSel.value.split('|') : null;
+      const mode = picked && picked.length === 3 ? picked[0] : 'auto';
+      const providerCode = picked && picked.length === 3 ? picked[1] : null;
+      const modelCode = picked && picked.length === 3 ? picked[2] : null;
+      if (mode === 'cloud') {
+        const go = await confirmDanger({
+          title: `使用云端文本模型重骰「${label}」`,
+          danger: false,
+          okText: '确认重骰',
+          body: `<p>当前将使用云端文本模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 单独重设「${escapeHtml(label)}」，可能产生少量云端调用费用。</p>`,
+        });
+        if (!go || !btn.isConnected) return;
+      }
+      const prevText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '重骰中…';
+      if (attrsStatus) attrsStatus.textContent = `正在单独重骰「${label}」…`;
+      try {
+        const out = await api.assetRerollAttribute(store.currentId, {
+          field,
+          current_attrs: collectAppearanceAttrs(),
+          name: root.querySelector('#ad-name')?.value.trim() || '',
+          summary: root.querySelector('#ad-summary')?.value.trim() || '',
+          theme: randThemeInput?.value.trim() || '',
+          execution_mode: mode,
+          provider_code: providerCode,
+          model_code: modelCode,
+        });
+        if (!btn.isConnected) return;
+        const input = root.querySelector(`#ad-attr-${field}`);
+        if (input) input.value = out.value || '';
+        if (attrsAutoSync?.checked) syncPromptFromAttrs();
+        if (attrsStatus) {
+          attrsStatus.textContent = `已通过 ${out.provider} / ${out.model} 更新「${label}」。`;
+        }
+      } catch (err) {
+        if (attrsStatus && btn.isConnected) {
+          attrsStatus.textContent = `重骰「${label}」失败：${err.message || err}`;
+        }
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = prevText;
+        }
+      }
+    });
   });
 
   const copyToClipboard = async (text) => {
@@ -1336,13 +1498,23 @@ export function mountDetail(root, id) {
     const isNon2D = tvStyle === '25d' || tvStyle === '3d';
     const wantsYouth = genreKey === 'cute_comedy'
       || /(幼年|童年|萝莉|正太|Q版|二头身|chibi|loli|shota|child|toddler|kid)/i.test(`${coreDesc} ${enCore}`);
+    const genderText = `${coreDesc} ${enCore} ${payload.summary || ''}`;
+    const isFemale = /(女性|女子|女修|少女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderText)
+      && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderText);
+    const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderText);
+    const genderAnchorEn = isMale ? '1boy, male focus, masculine jawline, flat chest, ' : (isFemale ? '1girl, female focus, ' : '');
+    const genderPronoun = isMale ? 'his' : (isFemale ? 'her' : 'their');
+    const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
+    const negGender = isMale
+      ? ', 1girl, female, woman, girl, feminine face, breasts, cleavage, skirt, lipstick, heavy eyelashes'
+      : (isFemale ? ', 1boy, male, man, beard, mustache' : '');
     const negAntiChibi = isNon2D && !wantsYouth
       ? ', chibi, loli, shota, child, toddler, kid, baby face, big head, oversized eyes, super deformed, Q-version, cute cartoon, doll, nendoroid, 2-head-tall, 2d, cel-shaded, lineart'
       : '';
-    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}`;
+    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}${negGender}`;
     const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen, high angle, top-down view`;
     const negThreeView = `${negCommon}, (four views, 4 views, four figures, 4 figures, duplicate view, 2 front views:1.4), 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble, high angle, top-down view, bird's eye view`;
-    const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait`;
+    const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait, palms facing viewer, front-facing hands, front torso, front collar`;
 
     const GENRE_EN = {
       xianxia: 'Chinese xianxia cultivation world, delicate East Asian facial features, graceful ancient Taoist robes and jade ornaments',
@@ -1384,14 +1556,14 @@ export function mountDetail(root, id) {
     const isKontext = providerCode === 'comfyui'
       && ((/flux/i.test(chosenCheckpoint) && /kontext/i.test(chosenCheckpoint))
         || (/flux/i.test(autoCkptLabel) && /kontext/i.test(autoCkptLabel)));
-    const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, graceful proportions, ';
+    const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, ';
     const styleEn = isKontext && isNon2D
-      ? `masterpiece, modern 2025 high-aesthetic digital character art, ${genreEn}, ${matureEn}luminous translucent porcelain skin, delicate glossy eyes, airy ultra-fine hair strands, soft studio beauty rim lighting, smooth atmospheric gradients, refined modern character design, eye-level camera, no lineart`
+      ? `${genderAnchorEn}masterpiece, modern 3D digital character art, ${genreEn}, ${matureEn}subsurface scattering, soft rim lighting, eye-level camera, no lineart`
       : (tvStyle === '3d'
-        ? `masterpiece, exquisite 3D donghua CG animation, ${genreEn}, ${matureEn}smooth luminous skin, Unreal Engine 5 stylized 3D render, subsurface scattering, intricate PBR materials, volumetric rim lighting, eye-level camera, no lineart`
+        ? `${genderAnchorEn}masterpiece, 3D donghua CG render, ${genreEn}, ${matureEn}Unreal Engine 5, subsurface scattering, volumetric rim lighting, eye-level camera, no lineart`
         : (tvStyle === '25d'
-          ? `masterpiece, 2.5D semi-realistic thick-paint character illustration, ${genreEn}, ${matureEn}rich painterly brushwork, soft dimensional shading, volumetric lighting, eye-level camera, no crisp lineart`
-          : `masterpiece, best quality, 2D anime cel-shaded illustration, ${genreEn}, consistent anime character design`));
+          ? `${genderAnchorEn}masterpiece, 2.5D semi-realistic thick-paint illustration, ${genreEn}, ${matureEn}soft dimensional shading, eye-level camera, no crisp lineart`
+          : `${genderAnchorEn}masterpiece, best quality, 2D anime cel-shaded illustration, ${genreEn}, consistent anime character design`));
     const styleZh = `${tvStyle === '3d'
       ? `高端3D电影级CG渲染，${wantsYouth ? '' : '成年7.5头身写实比例，'}无线稿，次表面散射与体积光影，`
       : (tvStyle === '25d' ? `2.5D半写实厚涂立绘，${wantsYouth ? '' : '成年写实比例与立体明暗，'}` : '二次元日漫赛璐璐风格，')}${genreZh}${styleNotes ? `${styleNotes}，` : ''}`;
@@ -1487,10 +1659,10 @@ export function mountDetail(root, id) {
       purpose: sp.purpose,
       label: sp.label,
       prompt: sp.purpose === '面部特写'
-        ? 'Keep the exact same character, face, hair, eye accessory, and outfit from the reference image; generate a close-up upper body portrait facing viewer on a clean solid white background'
+        ? `Keep the exact same ${genderWord}character, face, hair, eye accessory, and outfit from the reference image; generate a close-up upper body portrait facing viewer on a clean solid white background`
         : (sp.purpose === '背面细节'
-          ? 'Keep the exact same character, hair color, outfit, and accessories from the reference image; show her full body strictly from behind, facing away from viewer, back of head visible, no face visible, clean solid white background'
-          : 'Keep the exact same East Asian character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-panel triptych character turnaround sheet showing exactly three full-body figures arranged left to right (left: straight-on front view, center: strict 90-degree side profile view facing right, right: straight-on back view) on a clean solid white background; keep horizontal eye-level camera, do not use high-angle view and do not draw a fourth figure'),
+          ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; show ${genderPronoun} full body strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
+          : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-panel triptych character turnaround sheet showing exactly three full-body figures arranged left to right (left: straight-on front view, center: strict 90-degree side profile view facing right, right: straight-on back view facing away with back of head and back of hands facing viewer and thumbs inward) on a clean solid white background; keep horizontal eye-level camera, do not use high-angle view and do not draw a fourth figure`),
       params: {
         ...tplParams,
         ...sp.params,

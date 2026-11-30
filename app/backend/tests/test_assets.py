@@ -438,3 +438,45 @@ def test_不可见项目引用全局资产时删除仍被409拦截且不泄露�
     assert secret_project_name not in exc_info.value.detail
     assert c.get(f"/api/assets/{aid}").status_code == 200
 
+
+def test_character_appearance_attrs_persist_and_clean(as_role, seeded):
+    pid = seeded["project_id"]
+    with as_role("editor") as c:
+        created = c.post(f"/api/projects/{pid}/assets", json={
+            "kind": "character",
+            "name": "云烬岚",
+            "consistency_prompt": "鹅蛋脸；素银小莲冠",
+            "appearance_attrs": {
+                "face_shape": "  鹅蛋脸，下颌收敛  ",
+                "hair_accessory": "素银小莲冠",
+                "unknown_key": "应被过滤",
+                "outfit": "   ",
+            },
+        })
+        assert created.status_code == 201, created.text
+        asset = created.json()
+        assert asset["appearance_attrs"] == {
+            "face_shape": "鹅蛋脸，下颌收敛",
+            "hair_accessory": "素银小莲冠",
+        }
+
+        fetched = c.get(f"/api/assets/{asset['id']}")
+        assert fetched.status_code == 200
+        assert fetched.json()["appearance_attrs"] == asset["appearance_attrs"]
+
+        updated = c.put(f"/api/assets/{asset['id']}", json={
+            "kind": "character",
+            "name": "云烬岚",
+            "consistency_prompt": "鹅蛋脸；金丝玉步摇",
+            "appearance_attrs": {
+                "face_shape": "鹅蛋脸",
+                "hair_accessory": "金丝玉步摇",
+            },
+        })
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["appearance_attrs"] == {
+            "face_shape": "鹅蛋脸",
+            "hair_accessory": "金丝玉步摇",
+        }
+
+

@@ -21,7 +21,13 @@ from repositories.content import assets
 from repositories.engine_instances import engine_instances
 from repositories.model_center import model_center
 from repositories.providers import providers as provider_repo
-from schemas.assets import AssetRandomCharacterIn, AssetRandomCharacterOut
+from schemas.assets import (
+    AssetRandomCharacterIn,
+    AssetRandomCharacterOut,
+    AssetRerollAttrIn,
+    AssetRerollAttrOut,
+)
+from schemas.content import APPEARANCE_ATTR_KEYS, clean_appearance_attrs
 
 from .asset_vision_transport import _VisionError, _request
 from .content_operations import ContentOperationError
@@ -126,6 +132,28 @@ _ART_STYLE_GUIDANCE = {
 }
 
 
+APPEARANCE_ATTR_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("vibe_render", "画风质感与体态", "符合本项目画风的质感与气质，如：电影级 UE5 写实向 3D 国漫 CG 渲染，清冷克制"),
+    ("body_age", "年龄段与体型", "年龄段、头身比例与体型，如：成年女性，约 7.5 头身清瘦修长"),
+    ("face_shape", "脸型与骨相", "骨相与面部轮廓，如：东亚清雅美型骨相，鹅蛋脸，下颌线清晰收敛"),
+    ("eyes_makeup", "眉眼与眼妆", "眉眼轮廓、瞳色与眼妆，如：眼型狭长微垂，淡霜灰蓝瞳，眼尾淡绯晕染"),
+    ("hair_style", "发型与发色", "发色、长度与发型细节，如：银灰近白长发，中分垂顺及腰，额前碎发微散"),
+    ("hair_accessory", "发饰与头饰", "发冠、发簪或头饰，若无特色发饰可简写无发饰，如：头顶素银小莲冠，白绢松系"),
+    ("outfit", "主服饰与材质", "全身服装层次、配色与材质，如：月白窄袖道袍，外罩半透霜青长披，束绣云腰封"),
+    ("accessories", "随身配饰与器物", "腰饰、佩剑或手持器物，如：左腰青铜小丹炉，右腰素鞘长剑"),
+)
+_ATTR_LABEL = {key: label for key, label, _ in APPEARANCE_ATTR_SPECS}
+
+
+def compose_consistency_prompt(attrs: dict[str, str]) -> str:
+    """按视觉权重顺序将结构化外貌属性拼装为一致性提示词。"""
+    cleaned = clean_appearance_attrs(attrs)
+    parts = [cleaned[key] for key in APPEARANCE_ATTR_KEYS if cleaned.get(key)]
+    if not parts:
+        return ""
+    return "；".join(parts) + "；正面、侧面、背面比例一致。"
+
+
 def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
                genre_style: str = "anime_fantasy", style_notes: str = "") -> str:
     if genre_style not in _GENRE_SEEDS:
@@ -142,6 +170,9 @@ def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
         if genre_style == "cute_comedy"
         else "默认使用成年写实头身比例（7–7.5 头身），少年或幼年角色采用符合年龄的比例。"
     )
+    attr_lines = "\n".join(
+        f'  - "{key}": {label}（{hint}）' for key, label, hint in APPEARANCE_ATTR_SPECS
+    )
     return (
         "你是一位专业动漫角色设定师。请根据灵感随机创作一位辨识度极高的原创角色，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
         f"{style_rule}\n"
@@ -155,8 +186,10 @@ def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
         '- "summary": 一两句话概括性格、身份与故事感（40-180 字）\n'
         '- "tags": 3-5 个符合项目题材的简短标签数组（每个 2-6 字）\n'
         '- "aliases": 1-2 个外号或简称数组\n'
+        '- "appearance_attrs": 包含以下 8 个中文外貌属性键的对象（每项 6-45 字，严禁出现一次性动作或背景）：\n'
+        f"{attr_lines}\n"
         '- "consistency_prompt": 用于 AI 绘图的跨镜头角色一致性提示词（120-320 字，中文），'
-        "必须按顺序包含：符合本项目画风的质感描述、年龄段与符合题材的头身比例、脸型骨相与瞳色、发型与发色、全身服装层次与配色材质、标志性配饰，以及正面/侧面/背面一致的全身比例特征，不要包含一次性动作或背景。\n"
+        "必须与 appearance_attrs 保持一致并按顺序串联上述 8 项，补齐正面/侧面/背面一致的全身比例特征，不要包含一次性动作或背景。\n"
         '- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词（50-140 词，英文逗号分隔短语，供 FLUX/SDXL 等英文生图模型使用，必须严格遵守本项目画风与题材，包含相同的年龄段与头身比例、发色发型、骨相五官与瞳色、服装配色材质与配饰，不要包含中文或背景）。\n'
         f"创作灵感种子：{base}{avoid_line}"
     )
@@ -357,7 +390,7 @@ def _run_chatgpt(user_id: int, project_id: int, instruction: str,
         )
 
 
-def _parse_character_json(raw: str) -> dict:
+def _decode_json_object(raw: str) -> dict:
     cleaned = re.sub(r"\A\s*```[\w-]*\s*|\s*```\s*\Z", "", (raw or "").strip())
     if not cleaned:
         raise _VisionError(502, "模型返回内容为空，请重试")
@@ -375,9 +408,17 @@ def _parse_character_json(raw: str) -> dict:
             raise _VisionError(502, "模型返回的角色 JSON 无法解析，请重试") from None
     if not isinstance(obj, dict):
         raise _VisionError(502, "模型返回格式无效，请重试")
+    return obj
+
+
+def _parse_character_json(raw: str) -> dict:
+    obj = _decode_json_object(raw)
     name = str(obj.get("name") or "").strip()[:60]
     summary = str(obj.get("summary") or "").strip()[:500]
+    attrs = clean_appearance_attrs(obj.get("appearance_attrs"))
     prompt = str(obj.get("consistency_prompt") or "").strip()[:1000]
+    if not prompt and attrs:
+        prompt = compose_consistency_prompt(attrs)[:1000]
     prompt_en = str(obj.get("image_prompt_en") or "").strip()[:1000]
     maybe_tags = obj.get("tags")
     raw_tags: list = maybe_tags if isinstance(maybe_tags, list) else []
@@ -389,9 +430,17 @@ def _parse_character_json(raw: str) -> dict:
         raise _VisionError(502, "模型生成的角色名称或提示词为空，请点击再试一次")
     return {
         "name": name, "summary": summary, "tags": tags,
-        "aliases": aliases, "consistency_prompt": prompt,
-        "image_prompt_en": prompt_en,
+        "aliases": aliases, "appearance_attrs": attrs,
+        "consistency_prompt": prompt, "image_prompt_en": prompt_en,
     }
+
+
+def _parse_reroll_attr_json(raw: str, field: str) -> str:
+    obj = _decode_json_object(raw)
+    val = str(obj.get("value") or obj.get(field) or "").strip()[:200]
+    if not val:
+        raise _VisionError(502, "模型未生成有效的属性描述，请再试一次")
+    return val
 
 
 def _pick_cloud_provider() -> tuple[str, str | None]:
@@ -404,40 +453,27 @@ def _pick_cloud_provider() -> tuple[str, str | None]:
     return "", None
 
 
-def random_character(project_id: int, user_id: int,
-                     payload: AssetRandomCharacterIn,
-                     *, allow_auto_start: bool = False) -> AssetRandomCharacterOut:
+def _execute_text_json(project_id: int, user_id: int, instruction: str,
+                       *, execution_mode: str, provider_code: str | None,
+                       model_code: str | None, allow_auto_start: bool,
+                       parser):
+    """统一的四通道文本 JSON 执行与重试入口（供随机角色与单项属性重骰共用）。"""
     if not _MAX_REQUESTS.acquire(blocking=False):
         raise ContentOperationError(503, "当前 AI 生成请求较多，请稍后重试")
     allow_tok = _ALLOW_AUTO_START.set(allow_auto_start)
     started_tok = _OLLAMA_STARTED.set(False)
     try:
         deadline = time.monotonic() + _TOTAL_SECONDS
-        existing = [str(r["name"]) for r in assets.list_visible(project_id, kind="character")
-                    if r["name"]]
-        from repositories.projects import projects as project_repo
-        row = project_repo.get(project_id)
-        project = dict(row) if row is not None else {}
-        instruction = _seed_hint(
-            payload.theme, existing,
-            art_style=project.get("art_style") or "2d",
-            genre_style=project.get("genre_style") or "anime_fantasy",
-            style_notes=project.get("style_notes") or "",
-        )
-        mode = payload.execution_mode
-        provider = (payload.provider_code or "").strip().lower()
-        model = (payload.model_code or "").strip() or None
+        provider = (provider_code or "").strip().lower()
+        model = (model_code or "").strip() or None
 
-        def finish(runner, used_provider: str) -> AssetRandomCharacterOut:
+        def finish(runner, used_provider: str):
             last_err: _VisionError | None = None
             for attempt in range(2):
                 raw, used_model = runner()
                 try:
-                    parsed = _parse_character_json(raw)
-                    return AssetRandomCharacterOut(
-                        provider=used_provider, model=used_model,
-                        ollama_auto_started=(used_provider == "ollama" and _OLLAMA_STARTED.get()),
-                        **parsed,
+                    return parser(raw), used_provider, used_model, (
+                        used_provider == "ollama" and _OLLAMA_STARTED.get()
                     )
                 except _VisionError as exc:
                     if exc.status_code != 502 or attempt == 1 or (deadline - time.monotonic()) < 15:
@@ -446,10 +482,10 @@ def random_character(project_id: int, user_id: int,
             assert last_err is not None
             raise last_err
 
-        if mode == "local" or provider == "ollama":
+        if execution_mode == "local" or provider == "ollama":
             return finish(lambda: _run_ollama(instruction, model, deadline), "ollama")
 
-        if mode == "cloud":
+        if execution_mode == "cloud":
             default_p, default_m = _pick_cloud_provider()
             target_p = provider or default_p
             target_m = model or (default_m if target_p == default_p else None)
@@ -492,3 +528,96 @@ def random_character(project_id: int, user_id: int,
         _ALLOW_AUTO_START.reset(allow_tok)
         _OLLAMA_STARTED.reset(started_tok)
         _MAX_REQUESTS.release()
+
+
+def _project_style(project_id: int) -> tuple[str, str, str]:
+    from repositories.projects import projects as project_repo
+    row = project_repo.get(project_id)
+    project = dict(row) if row is not None else {}
+    return (
+        project.get("art_style") or "2d",
+        project.get("genre_style") or "anime_fantasy",
+        project.get("style_notes") or "",
+    )
+
+
+def random_character(project_id: int, user_id: int,
+                     payload: AssetRandomCharacterIn,
+                     *, allow_auto_start: bool = False) -> AssetRandomCharacterOut:
+    existing = [str(r["name"]) for r in assets.list_visible(project_id, kind="character")
+                if r["name"]]
+    art_style, genre_style, style_notes = _project_style(project_id)
+    instruction = _seed_hint(
+        payload.theme, existing,
+        art_style=art_style, genre_style=genre_style, style_notes=style_notes,
+    )
+    parsed, used_provider, used_model, auto_started = _execute_text_json(
+        project_id, user_id, instruction,
+        execution_mode=payload.execution_mode,
+        provider_code=payload.provider_code,
+        model_code=payload.model_code,
+        allow_auto_start=allow_auto_start,
+        parser=_parse_character_json,
+    )
+    return AssetRandomCharacterOut(
+        provider=used_provider, model=used_model,
+        ollama_auto_started=auto_started, **parsed,
+    )
+
+
+def _reroll_hint(payload: AssetRerollAttrIn, *, art_style: str,
+                 genre_style: str, style_notes: str) -> str:
+    if genre_style not in _GENRE_GUIDANCE:
+        genre_style = "anime_fantasy"
+    style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
+    cleaned = clean_appearance_attrs(payload.current_attrs)
+    current_val = cleaned.get(payload.field, "")
+    context_lines = [
+        f"- {_ATTR_LABEL[k]}：{cleaned[k]}"
+        for k in APPEARANCE_ATTR_KEYS if k != payload.field and cleaned.get(k)
+    ]
+    context_block = "\n".join(context_lines) if context_lines else "（暂无其他已填属性）"
+    notes = style_notes.strip()
+    notes_line = f"项目风格备注：{notes}\n" if notes else ""
+    char_name = payload.name.strip() or "未命名角色"
+    char_summary = payload.summary.strip()
+    summary_line = f"角色简介：{char_summary}\n" if char_summary else ""
+    old_line = f"当前「{_ATTR_LABEL[payload.field]}」为：「{current_val}」，请给出明显不同、更有新意的新方案。\n" if current_val else ""
+    theme_line = f"灵感关键词：{payload.theme.strip()}\n" if payload.theme.strip() else ""
+    hint = next((h for k, _, h in APPEARANCE_ATTR_SPECS if k == payload.field), "")
+    return (
+        "你是一位专业动漫角色设定师。请仅重设角色的单个外貌属性，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
+        f"{style_rule}\n"
+        f"本项目题材锁定为【{genre_style}】：{_GENRE_GUIDANCE[genre_style]}\n"
+        f"{notes_line}"
+        f"角色名：{char_name}\n"
+        f"{summary_line}"
+        f"{theme_line}"
+        "已固定的其他外貌属性（新结果必须与它们风格协调、不冲突）：\n"
+        f"{context_block}\n"
+        f"{old_line}"
+        f"需要重设的唯一字段为「{_ATTR_LABEL[payload.field]}」（写作要求：{hint}）。\n"
+        '请只输出 JSON：{"value": "6-45字中文纯视觉描述，不要包含动作、背景或字段名标签"}'
+    )
+
+
+def reroll_character_attribute(project_id: int, user_id: int,
+                               payload: AssetRerollAttrIn,
+                               *, allow_auto_start: bool = False) -> AssetRerollAttrOut:
+    art_style, genre_style, style_notes = _project_style(project_id)
+    instruction = _reroll_hint(
+        payload, art_style=art_style, genre_style=genre_style, style_notes=style_notes,
+    )
+    value, used_provider, used_model, auto_started = _execute_text_json(
+        project_id, user_id, instruction,
+        execution_mode=payload.execution_mode,
+        provider_code=payload.provider_code,
+        model_code=payload.model_code,
+        allow_auto_start=allow_auto_start,
+        parser=lambda raw: _parse_reroll_attr_json(raw, payload.field),
+    )
+    return AssetRerollAttrOut(
+        field=payload.field, value=value,
+        provider=used_provider, model=used_model,
+        ollama_auto_started=auto_started,
+    )

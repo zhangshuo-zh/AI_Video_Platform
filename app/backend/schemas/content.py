@@ -14,6 +14,56 @@ def _image_purposes_of(row, images: list[str]) -> dict[str, str]:
     return {path: purposes[path] for path in images if path in purposes}
 
 
+APPEARANCE_ATTR_KEYS = (
+    "vibe_render",
+    "body_age",
+    "face_shape",
+    "eyes_makeup",
+    "hair_style",
+    "hair_accessory",
+    "outfit",
+    "accessories",
+)
+AppearanceAttrKey = Literal[
+    "vibe_render",
+    "body_age",
+    "face_shape",
+    "eyes_makeup",
+    "hair_style",
+    "hair_accessory",
+    "outfit",
+    "accessories",
+]
+
+
+def clean_appearance_attrs(raw: object) -> dict[str, str]:
+    """仅保留白名单外貌属性键并裁剪空白与长度，未知键与空值不落库。"""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key in APPEARANCE_ATTR_KEYS:
+        val = raw.get(key)
+        if val is None:
+            continue
+        text = str(val).strip()[:200]
+        if text:
+            out[key] = text
+    return out
+
+
+def _appearance_attrs_of(row) -> dict[str, str]:
+    if "appearance_attrs" not in row.keys():
+        return {}
+    raw = row["appearance_attrs"]
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return clean_appearance_attrs(parsed)
+
+
 class EpisodeIn(BaseModel):
     title: str = Field(min_length=1, max_length=60)
 
@@ -196,6 +246,7 @@ class AssetIn(BaseModel):
     consistency_prompt: str = Field(default="", max_length=1000)
     aliases: list[str] = []
     tags: list[str] = []
+    appearance_attrs: dict[str, str] = Field(default_factory=dict)
     # 归属范围：project = 当前项目，global = 全局资产池。
     # 写全局要管理员（routers/content.py 里判），读不要——指令 §5.3「能查看不等于能修改」。
     scope: Literal["project", "global"] = "project"
@@ -220,6 +271,7 @@ class AssetOut(BaseModel):
     consistency_prompt: str
     aliases: list[str] = []
     tags: list[str] = []
+    appearance_attrs: dict[str, str] = {}
     ref_images: list[str]
     image_purposes: dict[str, str] = {}
     # 这里没有 status：资产那一列（0004 带来的 `draft|ready`）从来没有写入方，
@@ -246,6 +298,7 @@ class AssetOut(BaseModel):
                    consistency_prompt=row["consistency_prompt"],
                    aliases=json.loads(row["aliases"] or "[]") if "aliases" in keys else [],
                    tags=json.loads(row["tags"] or "[]") if "tags" in keys else [],
+                   appearance_attrs=_appearance_attrs_of(row),
                    ref_images=images, image_purposes=_image_purposes_of(row, images),
                    created_at=row["created_at"], updated_at=row["updated_at"],
                    ref_shot_count=(row["ref_shot_count"] or 0)

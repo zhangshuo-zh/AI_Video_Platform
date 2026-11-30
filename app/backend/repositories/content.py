@@ -331,14 +331,16 @@ class AssetRepository:
 
     def create(self, project_id: int | None, kind: str, name: str, summary: str,
                consistency_prompt: str, aliases: list[str] | None = None,
-               tags: list[str] | None = None) -> sqlite3.Row:
+               tags: list[str] | None = None,
+               appearance_attrs: dict[str, str] | None = None) -> sqlite3.Row:
         with get_conn() as conn:
             cursor = conn.execute(
                 """INSERT INTO asset
-                   (project_id, kind, name, aliases, summary, consistency_prompt)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+                   (project_id, kind, name, aliases, summary, consistency_prompt, appearance_attrs)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (project_id, kind, name, json.dumps(aliases or [], ensure_ascii=False),
-                 summary, consistency_prompt),
+                 summary, consistency_prompt,
+                 json.dumps(appearance_attrs or {}, ensure_ascii=False)),
             )
             asset_id = cursor.lastrowid
             conn.executemany("INSERT OR IGNORE INTO asset_tag (asset_id, tag) VALUES (?, ?)",
@@ -350,22 +352,34 @@ class AssetRepository:
 
     def update(self, asset_id: int, *, kind: str, name: str, summary: str,
                consistency_prompt: str, aliases: list[str], tags: list[str],
-               project_id: int | None) -> sqlite3.Row | None:
-        """整体提交：名称／类型／简介／提示词／别名／标签／归属范围一次改完。
+               project_id: int | None,
+               appearance_attrs: dict[str, str] | None = None) -> sqlite3.Row | None:
+        """整体提交：名称／类型／简介／提示词／别名／标签／外貌属性／归属范围一次改完。
 
         同一个字段不留两个入口（指令 §4.1），所以这里也不接受部分更新。
         """
         with get_conn() as conn:
             if conn.execute("SELECT 1 FROM asset WHERE id = ?", (asset_id,)).fetchone() is None:
                 return None
-            conn.execute(
-                """UPDATE asset SET kind = ?, name = ?, summary = ?, consistency_prompt = ?,
-                          aliases = ?, project_id = ?,
-                          updated_at = datetime('now','localtime')
-                   WHERE id = ?""",
-                (kind, name, summary, consistency_prompt,
-                 json.dumps(aliases, ensure_ascii=False), project_id, asset_id),
-            )
+            if appearance_attrs is None:
+                conn.execute(
+                    """UPDATE asset SET kind = ?, name = ?, summary = ?, consistency_prompt = ?,
+                              aliases = ?, project_id = ?,
+                              updated_at = datetime('now','localtime')
+                       WHERE id = ?""",
+                    (kind, name, summary, consistency_prompt,
+                     json.dumps(aliases, ensure_ascii=False), project_id, asset_id),
+                )
+            else:
+                conn.execute(
+                    """UPDATE asset SET kind = ?, name = ?, summary = ?, consistency_prompt = ?,
+                              aliases = ?, appearance_attrs = ?, project_id = ?,
+                              updated_at = datetime('now','localtime')
+                       WHERE id = ?""",
+                    (kind, name, summary, consistency_prompt,
+                     json.dumps(aliases, ensure_ascii=False),
+                     json.dumps(appearance_attrs, ensure_ascii=False), project_id, asset_id),
+                )
             conn.execute("DELETE FROM asset_tag WHERE asset_id = ?", (asset_id,))
             conn.executemany("INSERT OR IGNORE INTO asset_tag (asset_id, tag) VALUES (?, ?)",
                              [(asset_id, tag) for tag in tags])

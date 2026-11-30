@@ -621,6 +621,17 @@ export function openProbeHistory(data) {
  * 问题，所以各说各话、不合并成一句总数——把"云端 2 家"混进"现查 N 台"里
  * 会让人以为本机有台机器没连上。
  */
+export async function probeAllConnections() {
+  const initial = await api.engines();
+  const targets = (initial?.items || []).filter((it) => it.enabled && !it.probe_unsupported);
+  const [probeRes] = await Promise.all([
+    api.probeModels(true),
+    ...targets.map((it) => api.probeEngine(it.id).catch(() => null)),
+  ]);
+  const engineList = await api.engines();
+  return { engineList, cloudRows: probeRes?.cloud || [] };
+}
+
 export function openProbeResults(payload, cloudRows) {
   // ---- 即时开窗优化（2026-11-14）----
   // 支持两种调用姿势：
@@ -675,6 +686,8 @@ export function openProbeResults(payload, cloudRows) {
             <span class="act-icon">🚀</span><span>拉起进程</span>
           </button>`;
         }
+      } else if (!it.probe_unsupported) {
+        actBtn = `<button type="button" class="btn sm" data-probe-single="${it.id}" title="立即探测该远程/外部实例连通性并同步状态">🔍 探测</button>`;
       }
       return `<tr>
         <td class="probe-col-name">
@@ -722,6 +735,7 @@ export function openProbeResults(payload, cloudRows) {
             ` : `
               <span class="stat-pill pill-green-soft">全部就绪</span>
             `}
+            ${skipped > 0 ? `<span class="stat-pill pill-gray">${skipped} 项已暂停</span>` : ''}
           </div>
         </div>
         <div class="summary-divider"></div>
@@ -733,10 +747,6 @@ export function openProbeResults(payload, cloudRows) {
             </span>
           </div>
         </div>
-      </div>
-      <div class="summary-footer-tip">
-        <span class="tip-icon">ℹ</span>
-        <span>${skipped ? `另有 ${skipped} 项已暂停调度未予探测。` : ''}连接成功仅表示服务监听端点已响应，不代表模型进入生产可用。</span>
       </div>
     </div>`;
 
@@ -901,6 +911,7 @@ export function openProbeResults(payload, cloudRows) {
     });
     bindLaunch();
     bindProbing();
+    bindSingleProbe();
     bindStop();
   };
   const paint = () => paintWith(payload, cloudRows);
@@ -926,16 +937,56 @@ export function openProbeResults(payload, cloudRows) {
     const status = host.querySelector('[data-probe-status]');
     btn.disabled = true; status.textContent = '正在检查…';
     try {
-      // 并发化（2026-11-14）：两条出网请求同时发，总耗时 = max(T1, T2) 而非 T1 + T2
-      const [result, fresh] = await Promise.all([
-        api.probeModels(true),
-        api.engines(),
-      ]);
-      payload = fresh; cloudRows = result?.cloud;
-      if (host.isConnected) { paint(); status.textContent = '检查已更新'; }
+      const { engineList, cloudRows: nextCloud } = await probeAllConnections();
+      payload = engineList; cloudRows = nextCloud;
+      if (host.isConnected) {
+        paint();
+        status.textContent = '检查已更新';
+        window.dispatchEvent(new CustomEvent('app:refresh'));
+      }
     } catch (err) { status.textContent = `检查失败：${err.message}`; }
     finally { btn.disabled = false; }
   });
+
+  function bindSingleProbe() {
+    for (const btn of host.querySelectorAll('[data-probe-single]')) {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.probeSingle;
+        const status = host.querySelector('[data-probe-status]');
+        const prev = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '探测中…';
+        try {
+          const probe = await api.probeEngine(id);
+          const fresh = await api.engines();
+          if (!host.isConnected) return;
+          const updatedItem = (fresh?.items || []).find((x) => String(x.id) === String(id));
+          if (payload?.items && updatedItem) {
+            payload = {
+              ...payload,
+              items: payload.items.map((x) => (String(x.id) === String(id) ? updatedItem : x)),
+            };
+          } else {
+            payload = fresh;
+          }
+          paintWith(payload);
+          if (status) {
+            status.textContent = probe?.state === 'ok'
+              ? `探测完成：已连通（${probe.latency_ms ?? 0} ms）`
+              : `探测完成：${probe?.detail || '暂未连通'}`;
+          }
+          window.dispatchEvent(new CustomEvent('app:refresh'));
+        } catch (err) {
+          if (status) status.textContent = `探测失败：${err.message}`;
+        } finally {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.textContent = prev;
+          }
+        }
+      });
+    }
+  }
 
   async function bindProbing() {
     for (const btn of host.querySelectorAll('[data-probe-probing]')) {

@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .content import AssetOut, _image_purposes_of
+from .content import AppearanceAttrKey, AssetOut, _image_purposes_of
 from .enums import AssetGenOperation, VARIANT_KINDS, VariantType
 from .jobs import JobEstimateIn
 
@@ -284,8 +284,29 @@ class AssetRandomCharacterOut(BaseModel):
     summary: str
     tags: list[str] = []
     aliases: list[str] = []
+    appearance_attrs: dict[str, str] = {}
     consistency_prompt: str
     image_prompt_en: str = ""
+    provider: str
+    model: str
+    ollama_auto_started: bool = False
+
+
+class AssetRerollAttrIn(BaseModel):
+    """单项重骰角色外貌属性请求参数。"""
+    field: AppearanceAttrKey
+    current_attrs: dict[str, str] = Field(default_factory=dict)
+    name: str = Field(default="", max_length=60)
+    summary: str = Field(default="", max_length=500)
+    theme: str = Field(default="", max_length=200)
+    execution_mode: Literal["auto", "local", "cloud"] = "auto"
+    provider_code: str | None = Field(default=None, max_length=60)
+    model_code: str | None = Field(default=None, max_length=120)
+
+
+class AssetRerollAttrOut(BaseModel):
+    field: AppearanceAttrKey
+    value: str
     provider: str
     model: str
     ollama_auto_started: bool = False
