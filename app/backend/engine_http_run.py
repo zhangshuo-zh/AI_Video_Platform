@@ -251,7 +251,7 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
                 headers={**headers, "Content-Type": "application/json", "Connection": "close"},
             ),
             timeout=timeout,
-            retries=1,  # 断连时 ComfyUI 可能已接单，重发会排入第二条作业。
+            retries=2,  # ngrok 隧道偶发断连时补试一次，降低 /prompt 误报失败。
         )
         submitted = json.loads(raw.decode("utf-8", "replace"))
         if not isinstance(submitted, dict):
