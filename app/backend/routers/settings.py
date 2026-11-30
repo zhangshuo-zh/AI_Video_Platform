@@ -198,25 +198,25 @@ def available_providers(
             ))
     if include_unregistered:
         seen_keys = {(o.capability, o.backend, o.provider, o.model) for o in out}
-        # 1) 已配置密钥的云端文本适配器（如 Google Gemini、DeepSeek），把适配器核验过的模型全部暴露出来。
-        for code in ("deepseek", "gemini"):
-            adapter = adapters.find("text", "cloud", code)
+        # 1) 已配置密钥的云端适配器（如 Google Gemini 文本/Nano Banana 图像、DeepSeek），把适配器核验过的模型全部暴露出来。
+        for cap, code in (("text", "deepseek"), ("text", "gemini"), ("image", "gemini")):
+            adapter = adapters.find(cap, "cloud", code)
             if adapter is None or not adapter.key_env or not has_key(
                 {"backend": "cloud"}, adapter.key_env
             ):
                 continue
             for spec in adapter.models:
-                key = ("text", "cloud", adapter.code, spec.code)
+                key = (cap, "cloud", adapter.code, spec.code)
                 if key in seen_keys:
                     continue
                 seen_keys.add(key)
                 out.append(ProviderOptionOut(
-                    capability="text", capability_label=CAPABILITIES["text"],
+                    capability=cap, capability_label=CAPABILITIES[cap],
                     backend="cloud", backend_label=BACKENDS["cloud"],
                     provider=adapter.code, model=spec.code,
                     adapter_label=adapter.label,
                     health_state="ok",
-                    health_detail=f"已检测到 {adapter.key_env}，可直接用于文本推理",
+                    health_detail=f"已检测到 {adapter.key_env}，可直接用于{'图像生成' if cap == 'image' else '文本推理'}",
                     models=[spec.as_dict()],
                 ))
         # 2) 当前登录用户已连接的 ChatGPT Plus 套餐（本地 OAuth 态检查，零网络延迟）。
