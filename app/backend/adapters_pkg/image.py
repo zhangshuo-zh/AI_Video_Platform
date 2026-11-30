@@ -1,6 +1,6 @@
 """适配器规格。修改规格时在对应能力模块维护。"""
 from __future__ import annotations
-from .types import Adapter, ModelSpec, Param
+from .types import Adapter, ModelSpec, Param, Price
 
 
 # ---------- 图像：本地 ----------
@@ -177,16 +177,46 @@ _GEMINI_IMAGE = Adapter(
             code="gemini-3.1-flash-image",
             label="Nano Banana 2（Gemini 3.1 Flash Image）",
             params=_GEMINI_IMAGE_PARAMS,
+            prices=(
+                Price(
+                    label="标准出图（每张）",
+                    unit="image",
+                    currency="USD",
+                    amount_micros=67_000,
+                    default_quantity=1,
+                    source="Google Gemini API 官方定价参考：Gemini 3.1 Flash Image ~$0.067/image",
+                ),
+            ),
         ),
         ModelSpec(
             code="gemini-2.5-flash-image",
             label="Nano Banana（Gemini 2.5 Flash Image）",
             params=_GEMINI_IMAGE_PARAMS,
+            prices=(
+                Price(
+                    label="标准出图（每张）",
+                    unit="image",
+                    currency="USD",
+                    amount_micros=39_000,
+                    default_quantity=1,
+                    source="Google Gemini API 官方定价参考：Gemini 2.5 Flash Image ~$0.039/image",
+                ),
+            ),
         ),
         ModelSpec(
             code="gemini-nano-banana-2.1",
             label="Nano Banana 2.1",
             params=_GEMINI_IMAGE_PARAMS,
+            prices=(
+                Price(
+                    label="标准出图（每张）",
+                    unit="image",
+                    currency="USD",
+                    amount_micros=67_000,
+                    default_quantity=1,
+                    source="Google Gemini API 官方定价参考：Nano Banana 2.1 ~$0.067/image",
+                ),
+            ),
         ),
     ),
 )

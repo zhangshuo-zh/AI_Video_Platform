@@ -1660,7 +1660,8 @@ export function mountDetail(root, id) {
       const opt = (cache.imageOptions || []).find(
         (o) => o.backend === mode && o.provider === prov && o.model === mod,
       );
-      const p = (opt?.prices || [])[0] || null;
+      const modelPrices = opt?.models?.find((m) => m.code === mod)?.prices || opt?.models?.[0]?.prices || [];
+      const p = (opt?.prices || modelPrices)[0] || null;
       return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
     };
     const estimate = estimateFor(execMode, providerCode, modelCode);
