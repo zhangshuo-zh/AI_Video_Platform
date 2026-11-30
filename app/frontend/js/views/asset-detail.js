@@ -1709,7 +1709,10 @@ export function mountDetail(root, id) {
       const runEst = useLead ? leadEstimate : estimate;
       const runInst = runProv === 'comfyui' ? chosenInstanceId : null;
       const submitParams = useLead && runProv !== 'comfyui'
-        ? { ...spec.params }
+        ? (() => {
+          const { negative_prompt: _dropNeg, ...rest } = spec.params || {};
+          return runProv === 'draw_things' ? { ...spec.params } : rest;
+        })()
         : {
           ...tplParams,
           ...spec.params,
