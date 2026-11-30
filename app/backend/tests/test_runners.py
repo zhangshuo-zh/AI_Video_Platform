@@ -335,3 +335,17 @@ def test_别的项目的产物不能拿来当输入图(tmp_path, monkeypatch):
     with pytest.raises(runners.RunnerUnavailable):
         runners.build(_job(provider_code="mlx-video", model_code="wan2.2-i2v-a14b"),
                       {"image": str(art)}, outputs)
+
+
+def test_comfyui_qwen_image_workflow():
+    from runners_pkg.image import _comfyui_workflow_payload
+
+    wf = _comfyui_workflow_payload("角色定妆", {"checkpoint": "qwen_image_fp8_e4m3fn.safetensors", "seed": 42})
+    assert wf["1"]["inputs"]["unet_name"] == "qwen_image_fp8_e4m3fn.safetensors"
+    assert wf["2"]["class_type"] == "CLIPLoader"
+    assert wf["2"]["inputs"]["type"] == "qwen_image"
+    assert wf["3"]["inputs"]["vae_name"] == "qwen_image_vae.safetensors"
+    assert wf["6"]["class_type"] == "ModelSamplingAuraFlow"
+    assert wf["8"]["inputs"]["steps"] == 30
+    assert wf["8"]["inputs"]["cfg"] == 4.0
+    assert wf["4"]["inputs"]["text"] == "角色定妆"

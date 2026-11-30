@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -133,6 +134,19 @@ def _comfyui_workflow_payload(
         return injected
 
     ckpt_name = checkpoint or "__AUTO_CHECKPOINT__"
+    if not init_filename and re.search(r"qwen[-_]?image", ckpt_name, re.I):
+        return {
+            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": ckpt_name, "weight_dtype": "default"}},
+            "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "type": "qwen_image", "device": "default"}},
+            "3": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_text, "clip": ["2", 0]}},
+            "5": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["2", 0]}},
+            "6": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 3.1}},
+            "7": {"class_type": "EmptySD3LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+            "8": {"class_type": "KSampler", "inputs": {"model": ["6", 0], "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["7", 0], "seed": seed, "steps": int(params.get("steps", 30)), "cfg": float(params.get("cfg", 4.0)), "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+            "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
+            "10": {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": f"job_{seed}"}},
+        }
     if "flux" in ckpt_name.lower() and "kontext" in ckpt_name.lower():
         flux_steps = int(params.get("steps", 20) or 20)
         wf_kontext: dict[str, dict] = {

@@ -255,6 +255,11 @@ function renderCharacterTools(data, isNew, hidden) {
             ${leadOptHtml}
           </select>
         </label>
+        <label class="ad-character-field" id="ad-tv-lead-ckpt-wrap" hidden><span>首图 Checkpoint</span>
+          <select class="ctl" id="ad-tv-lead-ckpt" aria-label="首图 ComfyUI Checkpoint">
+            <option value="">自动匹配（加载中…）</option>
+          </select>
+        </label>
         <label class="ad-character-field" id="ad-tv-tpl-wrap" hidden><span>工作流模板</span>
           <select class="ctl" id="ad-tv-template" aria-label="生图参数模板">
             <option value="">默认参数（不套模板）</option>
@@ -1280,6 +1285,9 @@ export function mountDetail(root, id) {
   const tvTplSel = root.querySelector('#ad-tv-template');
   const tvInstWrap = root.querySelector('#ad-tv-inst-wrap');
   const tvInstSel = root.querySelector('#ad-tv-instance');
+  const leadSel = root.querySelector('#ad-tv-lead-model');
+  const leadCkptWrap = root.querySelector('#ad-tv-lead-ckpt-wrap');
+  const leadCkptSel = root.querySelector('#ad-tv-lead-ckpt');
   const tvCkptWrap = root.querySelector('#ad-tv-ckpt-wrap');
   const tvCkptSel = root.querySelector('#ad-tv-checkpoint');
   const tvLoraWrap = root.querySelector('#ad-tv-lora-wrap');
@@ -1369,6 +1377,21 @@ export function mountDetail(root, id) {
     feedback.hidden = !message;
   };
 
+  let leadCheckpointRequest = 0;
+  const syncLeadCheckpoint = async () => {
+    const show = tvModeSel?.value !== 'single' && leadSel?.value.split('|')[1] === 'comfyui';
+    leadCkptWrap.hidden = !show;
+    const request = ++leadCheckpointRequest;
+    if (!show) return;
+    const data = await loadComfyCheckpoints({ instanceId: isComfySelected() && tvInstSel?.value ? Number(tvInstSel.value) : null });
+    if (request !== leadCheckpointRequest || !leadCkptSel.isConnected) return;
+    const previous = leadCkptSel.value;
+    const qwen = data.checkpoints.find((name) => /qwen[-_]?image/i.test(name)) || '';
+    leadCkptSel.innerHTML = checkpointOptionsMarkup(data, previous || qwen);
+    if (previous && data.checkpoints.includes(previous)) leadCkptSel.value = previous;
+    else if (qwen) leadCkptSel.value = qwen;
+  };
+  leadSel?.addEventListener('change', () => { void syncLeadCheckpoint(); });
   let checkpointRequest = 0;
   const syncComfyCheckpointsOnly = async ({ force = false } = {}) => {
     if (!tvCkptSel) return;
@@ -1418,11 +1441,13 @@ export function mountDetail(root, id) {
       if (tvInstWrap) tvInstWrap.hidden = instances.length <= 1;
     }
     await syncComfyCheckpointsOnly();
+    void syncLeadCheckpoint();
   };
   tvModelSel?.addEventListener('change', () => { void syncComfyCheckpoint(); });
   tvInstSel?.addEventListener('change', () => {
     rememberInstanceId(tvInstSel.value);
     void syncComfyCheckpointsOnly();
+    void syncLeadCheckpoint();
   });
   checkpointRetry?.addEventListener('click', () => { void syncComfyCheckpointsOnly({ force: true }); });
   tvTplSel?.addEventListener('change', syncImageSummary);
@@ -1436,6 +1461,7 @@ export function mountDetail(root, id) {
   tvModeSel?.addEventListener('change', () => {
     const leadWrap = root.querySelector('#ad-tv-lead-wrap');
     if (leadWrap) leadWrap.hidden = tvModeSel.value === 'single';
+    void syncLeadCheckpoint();
     if (!saveTvBtn || savingAsset) return;
     if (tvModeSel.value === 'single') {
       saveTvBtn.textContent = isNew ? '保存并生成三视图' : '为当前角色重生成三视图';
@@ -1455,11 +1481,14 @@ export function mountDetail(root, id) {
     }
     const [execMode, providerCode, modelCode] = picked;
     const isQuad = (tvModeSel?.value || 'quad') === 'quad';
-    const leadSel = root.querySelector('#ad-tv-lead-model');
     const leadWrap = root.querySelector('#ad-tv-lead-wrap');
     const leadPicked = (isQuad && leadSel && !leadWrap?.hidden && leadSel.value) ? leadSel.value.split('|') : null;
-    const isHybrid = Boolean(leadPicked && leadPicked.length === 3 && leadSel.value !== tvSel.value);
-    const [leadExecMode, leadProviderCode, leadModelCode] = isHybrid ? leadPicked : [execMode, providerCode, modelCode];
+    const [leadExecMode, leadProviderCode, leadModelCode] = leadPicked?.length === 3 ? leadPicked : [execMode, providerCode, modelCode];
+    const leadCkpt = leadCkptSel?.value.trim() || '';
+    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden)
+      ? tvCkptSel.value.trim() : '';
+    const isHybrid = Boolean(leadPicked?.length === 3 && (leadSel.value !== tvSel.value
+      || (leadProviderCode === 'comfyui' && leadCkpt && leadCkpt !== chosenCheckpoint)));
     const jobCount = isQuad ? 4 : 1;
     if (execMode === 'cloud' || leadExecMode === 'cloud') {
       const desc = isHybrid
@@ -1568,9 +1597,6 @@ export function mountDetail(root, id) {
       .filter((s) => s && !/\b(cel[- ]?shad(?:ed|ing)|flat colors?|lineart|clean crisp lineart|2d|anime style)\b/i.test(s)
         && !/(赛璐璐|平涂|线稿)/.test(s))
       .join(', ');
-    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden)
-      ? tvCkptSel.value.trim()
-      : '';
     const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value)
       ? Number(tvInstSel.value)
       : null;
@@ -1655,6 +1681,10 @@ export function mountDetail(root, id) {
       },
     ];
 
+    if (isHybrid && leadProviderCode === 'comfyui' && /qwen[-_]?image/i.test(leadCkpt)) {
+      specs[0].prompt = `${styleZh}角色正面全身定妆照，单人居中站立，面向镜头，完整展示五官、发型、服装、配饰和配色，干净纯白背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 1000);
+    }
+
     const estimateFor = (mode, prov, mod) => {
       if (mode !== 'cloud' || prov === 'mock') return null;
       const opt = (cache.imageOptions || []).find(
@@ -1716,9 +1746,13 @@ export function mountDetail(root, id) {
         : {
           ...tplParams,
           ...spec.params,
-          ...(runProv === 'comfyui' && chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
-          ...(runProv === 'comfyui' && chosenLora ? { lora: chosenLora, lora_strength: 0.75 } : {}),
+          ...(runProv === 'comfyui' && (useLead ? leadCkpt : chosenCheckpoint) ? { checkpoint: useLead ? leadCkpt : chosenCheckpoint } : {}),
+          ...(runProv === 'comfyui' && chosenLora && !(useLead && /qwen[-_]?image/i.test(leadCkpt)) ? { lora: chosenLora, lora_strength: 0.75 } : {}),
         };
+      if (useLead && runProv === 'comfyui' && /qwen[-_]?image/i.test(leadCkpt)) {
+        delete submitParams.lora;
+        delete submitParams.lora_strength;
+      }
       try {
         const submitted = await api.assetGenerationSubmit(store.currentId, {
           operation: 'asset_image',
