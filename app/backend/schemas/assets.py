@@ -191,6 +191,10 @@ class AssetGenOut(BaseModel):
     billable_status: str
     target_asset_id: int | None = None
     target_variant_id: int | None = None
+    created_at: str = ""
+    finished_at: str = ""
+    checkpoint: str = ""
+    lora: str = ""
     note: str = ""
 
 

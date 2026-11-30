@@ -691,19 +691,27 @@ export async function renderDetail(id) {
             <details class="ad-fold" open>
               <summary class="ad-fold-sum">${(data.gens || []).length ? `共 ${(data.gens || []).length} 条生成记录` : '暂无生成记录（产物需在「资产创作」显式存入）'}</summary>
               <div class="ad-fold-body">
-                ${(data.gens || []).length ? (data.gens || []).map((j) => `
+                ${(data.gens || []).length ? (data.gens || []).map((j) => {
+                  const when = j.finished_at || j.created_at || '';
+                  const metaParts = [
+                    `作业 #${j.job_id}`,
+                    `${j.execution_mode === 'cloud' ? '云端' : '本地'} ${j.provider_code || ''}/${j.model_code || ''}`,
+                    j.checkpoint ? `权重 ${j.checkpoint}` : '',
+                    j.lora ? `风格 ${j.lora}` : '',
+                    when ? `时间 ${when}` : '',
+                    j.cost_micros ? `预计 ${formatMoney(j.cost_micros, j.currency)}` : '',
+                    j.target_variant_id ? `形态 #${j.target_variant_id}` : '',
+                  ].filter(Boolean);
+                  return `
                   <div class="ad-ref">
                     <div>
                       <div class="t-strong">${escapeHtml(j.operation_label || j.operation)}
                         <span class="chip ${jobTone(j.status)}" title="${escapeHtml(j.status_label || j.status)}">${escapeHtml(publicStatus(j.status))}</span></div>
-                      <p class="t-dim">作业 #${j.job_id} · ${escapeHtml(
-                        (j.execution_mode === 'cloud' ? '云端' : '本地'))}
-                        ${escapeHtml(j.provider_code || '')}/${escapeHtml(j.model_code || '')}
-                        ${j.cost_micros ? `· 预计 ${escapeHtml(formatMoney(j.cost_micros, j.currency))}` : ''}
-                        ${j.target_variant_id ? `· 形态 #${j.target_variant_id}` : ''}</p>
+                      <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
                     </div>
                     <a class="btn xs" href="#generate/0">查看</a>
-                  </div>`).join('')
+                  </div>`;
+                }).join('')
                   : '<p class="t-dim">暂无记录。图像生成成功后需预览并显式存入资产。</p>'}
               </div>
             </details>

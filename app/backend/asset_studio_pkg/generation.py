@@ -68,6 +68,16 @@ def generation_summary(job, ref: AssetGenerationRefs | None = None) -> dict:
     不传就自己解一次——省的是同一行 `json.loads` 两遍。
     """
     ref = ref if ref is not None else parse_refs(job)
+    keys = job.keys() if hasattr(job, "keys") else ()
+    raw_params = job["params_json"] if "params_json" in keys else ""
+    params: dict = {}
+    if raw_params:
+        try:
+            parsed = json.loads(raw_params)
+            if isinstance(parsed, dict):
+                params = parsed
+        except (ValueError, TypeError):
+            params = {}
     return {
         "job_id": job["id"], "status": job["status"],
         "status_label": _status_label(job["status"]),
@@ -81,6 +91,10 @@ def generation_summary(job, ref: AssetGenerationRefs | None = None) -> dict:
         "cost_micros": job["cost_micros"] or 0, "currency": job["currency"] or "",
         "billable_status": job["billable_status"],
         "target_asset_id": ref["asset_id"], "target_variant_id": ref["variant_id"],
+        "created_at": (job["created_at"] or "") if "created_at" in keys else "",
+        "finished_at": (job["finished_at"] or "") if "finished_at" in keys else "",
+        "checkpoint": str(params.get("checkpoint") or "").strip(),
+        "lora": str(params.get("lora") or "").strip(),
         "note": "",
     }
 
