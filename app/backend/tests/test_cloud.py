@@ -747,3 +747,60 @@ def test_cloud_run_脱敏回执与响应上限及取消结构化错误码(monkey
     assert status == 400
     assert extra["code"] == "UnsupportedOperation"
 
+
+def test_gemini_image_runner_and_adapter(tmp_path, monkeypatch):
+    import base64
+    import adapters
+    import cloud_run
+    import runners
+
+    adapter = adapters.find("image", "cloud", "gemini")
+    assert adapter is not None
+    assert any(m.code == "gemini-3.1-flash-image" for m in adapter.models)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    job = {
+        "id": 901,
+        "capability": "image",
+        "execution_mode": "cloud",
+        "provider_code": "gemini",
+        "model_code": "gemini-3.1-flash-image",
+        "prompt_snapshot": "1boy, xianxia sword cultivator",
+    }
+    spec = runners.build(job, {"width": 768, "height": 1024}, tmp_path)
+    assert spec.media == "image"
+    assert spec.expected[0].name == "901-gemini.png"
+    req_data = json.loads((tmp_path / "901-cloud-request.json").read_text(encoding="utf-8"))
+    assert req_data["capability"] == "image"
+
+    fake_png = b"\x89PNG\r\n\x1a\nfake-image"
+    captured = {}
+
+    def fake_post(url, body, headers, timeout):
+        captured["url"] = url
+        captured["body"] = body
+        return 200, {}, {
+            "responseId": "resp-img-1",
+            "modelVersion": "gemini-3.1-flash-image",
+            "candidates": [{
+                "finishReason": "STOP",
+                "content": {
+                    "parts": [{
+                        "inlineData": {
+                            "mimeType": "image/png",
+                            "data": base64.b64encode(fake_png).decode("ascii"),
+                        }
+                    }]
+                },
+            }],
+        }
+
+    monkeypatch.setattr(cloud_run, "_post_json", fake_post)
+    result = {}
+    code = cloud_run._gemini_image(req_data, result)
+    assert code == 0
+    assert (tmp_path / "901-gemini.png").read_bytes() == fake_png
+    assert captured["body"]["generationConfig"]["responseModalities"] == ["IMAGE"]
+    assert captured["body"]["generationConfig"]["imageConfig"]["aspectRatio"] == "3:4"
+
+

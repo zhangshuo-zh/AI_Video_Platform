@@ -27,7 +27,8 @@ import sqlite3
 
 from .types import Param as Param, Price as Price, ModelSpec as ModelSpec, Adapter as Adapter
 from .video import _FASTMETAL as _FASTMETAL, _MLX_VIDEO as _MLX_VIDEO, _WAN as _WAN, _VIDEO_CLOUD as _VIDEO_CLOUD
-from .image import _MFLUX as _MFLUX, _DRAW_THINGS as _DRAW_THINGS, _COMFYUI as _COMFYUI
+from .image import (_MFLUX as _MFLUX, _DRAW_THINGS as _DRAW_THINGS,
+                    _COMFYUI as _COMFYUI, _GEMINI_IMAGE as _GEMINI_IMAGE)
 from .text import _OLLAMA as _OLLAMA, _DEEPSEEK as _DEEPSEEK, _TEXT_CLOUD as _TEXT_CLOUD
 from .audio import _VOXCPM as _VOXCPM, _ACE_STEP as _ACE_STEP
 from .cloud_other import _CLOUD_OTHER as _CLOUD_OTHER
@@ -41,8 +42,8 @@ import runtime
 _audit_log = _get_logger(__name__)
 
 ADAPTERS: tuple[Adapter, ...] = (
-    _FASTMETAL, _MLX_VIDEO, _MFLUX, _DRAW_THINGS, _COMFYUI, _OLLAMA, _VOXCPM,
-    _ACE_STEP, *_TEXT_CLOUD, *_VIDEO_CLOUD, *_CLOUD_OTHER,
+    _FASTMETAL, _MLX_VIDEO, _MFLUX, _DRAW_THINGS, _COMFYUI, _GEMINI_IMAGE,
+    _OLLAMA, _VOXCPM, _ACE_STEP, *_TEXT_CLOUD, *_VIDEO_CLOUD, *_CLOUD_OTHER,
 )
 
 # 清单的版本号：Job 建单时冻结它，将来改清单能看出这条作业是按哪一版参数放行的。

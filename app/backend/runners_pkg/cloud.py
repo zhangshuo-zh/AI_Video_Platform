@@ -49,6 +49,8 @@ def _cloud(job, params: dict, outputs: Path, adapter) -> RunSpec:
     capability = job["capability"]
     if capability == "text":
         ext, media = "md", "text"
+    elif capability == "image":
+        ext, media = "png", "image"
     elif capability == "video":
         ext, media = "mp4", "video"
     else:

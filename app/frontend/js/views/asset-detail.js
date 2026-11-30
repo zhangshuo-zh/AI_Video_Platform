@@ -185,6 +185,13 @@ function renderCharacterTools(data, isNew, hidden) {
       : (o.validation_state === 'ok' ? '（已验证）' : '');
     return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
   }).join('');
+  const leadOptHtml = imgOpts.map((o) => {
+    const val = `${o.backend}|${o.provider}|${o.model}`;
+    const tag = o.backend === 'cloud' ? '云端' : '本地';
+    const warn = isBadHealth(o) ? `（${HEALTH_LABEL[o.health_state] || '不可用'}）`
+      : (o.validation_state === 'ok' ? '（已验证）' : '');
+    return `<option value="${escapeHtml(val)}">${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
+  }).join('');
   const styleKey = store.current?.art_style || '2d';
   const genreKey = store.current?.genre_style || 'anime_fantasy';
   const styleLabel = styleKey === '3d' ? '3D 国漫 CG'
@@ -241,6 +248,13 @@ function renderCharacterTools(data, isNew, hidden) {
             ${imgOptHtml || '<option value="">暂无可用生图模型（请先到模型中心配置）</option>'}
           </select>
         </div>
+        <label class="ad-character-field" id="ad-tv-lead-wrap">
+          <span>首图接力引擎 <small>可选 · 定妆后交由主引擎转视图</small></span>
+          <select class="ctl" id="ad-tv-lead-model" aria-label="首图接力模型">
+            <option value="">同「生图引擎与模型」（不接力）</option>
+            ${leadOptHtml}
+          </select>
+        </label>
         <label class="ad-character-field" id="ad-tv-tpl-wrap" hidden><span>工作流模板</span>
           <select class="ctl" id="ad-tv-template" aria-label="生图参数模板">
             <option value="">默认参数（不套模板）</option>
@@ -1420,6 +1434,8 @@ export function mountDetail(root, id) {
   });
   if (imageCard && !imageCard.hidden) void syncComfyCheckpoint();
   tvModeSel?.addEventListener('change', () => {
+    const leadWrap = root.querySelector('#ad-tv-lead-wrap');
+    if (leadWrap) leadWrap.hidden = tvModeSel.value === 'single';
     if (!saveTvBtn || savingAsset) return;
     if (tvModeSel.value === 'single') {
       saveTvBtn.textContent = isNew ? '保存并生成三视图' : '为当前角色重生成三视图';
@@ -1439,15 +1455,23 @@ export function mountDetail(root, id) {
     }
     const [execMode, providerCode, modelCode] = picked;
     const isQuad = (tvModeSel?.value || 'quad') === 'quad';
+    const leadSel = root.querySelector('#ad-tv-lead-model');
+    const leadWrap = root.querySelector('#ad-tv-lead-wrap');
+    const leadPicked = (isQuad && leadSel && !leadWrap?.hidden && leadSel.value) ? leadSel.value.split('|') : null;
+    const isHybrid = Boolean(leadPicked && leadPicked.length === 3 && leadSel.value !== tvSel.value);
+    const [leadExecMode, leadProviderCode, leadModelCode] = isHybrid ? leadPicked : [execMode, providerCode, modelCode];
     const jobCount = isQuad ? 4 : 1;
-    if (execMode === 'cloud') {
+    if (execMode === 'cloud' || leadExecMode === 'cloud') {
+      const desc = isHybrid
+        ? `首图（正面定妆照）将提交至 <b>${escapeHtml(leadProviderCode)} / ${escapeHtml(leadModelCode)}</b>，完成后自动由 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 接力生成其余 3 张转视图。`
+        : `将提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b>（按模型中心口径计费）。`;
       const go = await confirmDanger({
         title: isNew
-          ? (isQuad ? '创建角色并提交云端 4 格设定集生成' : '创建角色并提交云端三视图生成')
-          : (isQuad ? '更新角色并重新提交云端 4 格设定集生成' : '更新角色并重新提交云端三视图生成'),
+          ? (isQuad ? '创建角色并提交设定集生成' : '创建角色并提交云端三视图生成')
+          : (isQuad ? '更新角色并重新提交设定集生成' : '更新角色并重新提交云端三视图生成'),
         danger: false,
         okText: isNew ? '确认创建并生图' : '确认保存并生图',
-        body: `<p>将先${isNew ? '创建' : '保存'}角色「<b>${escapeHtml(payload.name)}</b>」，并提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b>（按模型中心口径计费）。</p>`,
+        body: `<p>将先${isNew ? '创建' : '保存'}角色「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
       });
       if (!go || !saveTvBtn.isConnected || savingAsset) return;
     }
@@ -1631,19 +1655,16 @@ export function mountDetail(root, id) {
       },
     ];
 
-    const chosenImgOpt = (cache.imageOptions || []).find(
-      (o) => o.backend === execMode && o.provider === providerCode && o.model === modelCode,
-    );
-    const firstPrice = execMode === 'cloud' && providerCode !== 'mock'
-      ? (chosenImgOpt?.prices || [])[0] || null
-      : null;
-    const estimate = firstPrice ? {
-      quantity: 1,
-      unit: firstPrice.unit,
-      unit_price_micros: firstPrice.amount_micros,
-      currency: firstPrice.currency,
-      source: firstPrice.source,
-    } : null;
+    const estimateFor = (mode, prov, mod) => {
+      if (mode !== 'cloud' || prov === 'mock') return null;
+      const opt = (cache.imageOptions || []).find(
+        (o) => o.backend === mode && o.provider === prov && o.model === mod,
+      );
+      const p = (opt?.prices || [])[0] || null;
+      return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
+    };
+    const estimate = estimateFor(execMode, providerCode, modelCode);
+    const leadEstimate = isHybrid ? estimateFor(leadExecMode, leadProviderCode, leadModelCode) : estimate;
 
     const batchStamp = Date.now();
     const chosenTpl = tvTplSel?.value
@@ -1654,8 +1675,9 @@ export function mountDetail(root, id) {
     const chosenLora = rawLora === 'auto'
       ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
       : rawLora;
-    const submitSpecs = isKontext ? [specs[0]] : specs;
-    const followupSpecs = isKontext ? specs.slice(1).map((sp) => ({
+    const useTwoStage = isQuad && (isKontext || isHybrid);
+    const submitSpecs = useTwoStage ? [specs[0]] : specs;
+    const followupSpecs = useTwoStage ? specs.slice(1).map((sp) => ({
       purpose: sp.purpose,
       label: sp.label,
       prompt: sp.purpose === '面部特写'
@@ -1679,24 +1701,32 @@ export function mountDetail(root, id) {
     let firstErr = null;
     for (let idx = 0; idx < submitSpecs.length; idx += 1) {
       const spec = submitSpecs[idx];
-      const submitParams = {
-        ...tplParams,
-        ...spec.params,
-        ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
-        ...(chosenLora ? { lora: chosenLora, lora_strength: 0.75 } : {}),
-      };
+      const useLead = isHybrid && idx === 0;
+      const runMode = useLead ? leadExecMode : execMode;
+      const runProv = useLead ? leadProviderCode : providerCode;
+      const runMod = useLead ? leadModelCode : modelCode;
+      const runEst = useLead ? leadEstimate : estimate;
+      const runInst = runProv === 'comfyui' ? chosenInstanceId : null;
+      const submitParams = useLead && runProv !== 'comfyui'
+        ? { ...spec.params }
+        : {
+          ...tplParams,
+          ...spec.params,
+          ...(runProv === 'comfyui' && chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+          ...(runProv === 'comfyui' && chosenLora ? { lora: chosenLora, lora_strength: 0.75 } : {}),
+        };
       try {
         const submitted = await api.assetGenerationSubmit(store.currentId, {
           operation: 'asset_image',
           target_asset_id: created.id,
           image_prompt: spec.prompt,
-          execution_mode: execMode,
-          provider_code: providerCode,
-          model_code: modelCode,
-          ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
+          execution_mode: runMode,
+          provider_code: runProv,
+          model_code: runMod,
+          ...(runInst ? { engine_instance_id: runInst } : {}),
           params: submitParams,
-          estimate,
-          user_confirmed_cloud: execMode === 'cloud',
+          estimate: runEst,
+          user_confirmed_cloud: runMode === 'cloud',
           idempotency_key: `ad-tv-${created.id}-${idx}-${batchStamp}`,
         });
         submittedList.push({

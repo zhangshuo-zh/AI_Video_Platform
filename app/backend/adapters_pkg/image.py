@@ -152,3 +152,41 @@ _COMFYUI = Adapter(
         ),
     ),
 )
+
+
+# ---------- 图像：云端 Google Gemini (Nano Banana) ----------
+_GEMINI_IMAGE_PARAMS: tuple[Param, ...] = (
+    Param("width", "int", 768, 256, 4096, required=False, note="用于推算画面纵横比"),
+    Param("height", "int", 1024, 256, 4096, required=False, note="用于推算画面纵横比"),
+    Param("aspect_ratio", "str", "", required=False,
+          note="可选显式比例（1:1 / 3:4 / 4:3 / 9:16 / 16:9）"),
+)
+
+_GEMINI_IMAGE = Adapter(
+    code="gemini",
+    label="Google Gemini（Nano Banana 图像）",
+    capability="image",
+    backend="cloud",
+    aliases=("google-gemini", "gemini-api", "nano-banana"),
+    key_env="GEMINI_API_KEY",
+    source="Google Gemini API 文档（Nano Banana 图像生成 generateContent）：https://ai.google.dev/gemini-api/docs/image-generation",
+    params_source="generateContent responseModalities=[IMAGE] + imageConfig.aspectRatio",
+    note="使用 GEMINI_API_KEY 调用 Nano Banana 系列原生图像模型，适合作为高精度首图定妆引擎。",
+    models=(
+        ModelSpec(
+            code="gemini-3.1-flash-image",
+            label="Nano Banana 2（Gemini 3.1 Flash Image）",
+            params=_GEMINI_IMAGE_PARAMS,
+        ),
+        ModelSpec(
+            code="gemini-2.5-flash-image",
+            label="Nano Banana（Gemini 2.5 Flash Image）",
+            params=_GEMINI_IMAGE_PARAMS,
+        ),
+        ModelSpec(
+            code="gemini-nano-banana-2.1",
+            label="Nano Banana 2.1",
+            params=_GEMINI_IMAGE_PARAMS,
+        ),
+    ),
+)

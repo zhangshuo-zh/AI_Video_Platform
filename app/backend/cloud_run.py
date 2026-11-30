@@ -19,6 +19,7 @@ worker 用 `subprocess.Popen([python, cloud_run.py, request.json])` 起它，
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -367,6 +368,89 @@ def gemini_extract_text(data: object) -> tuple[str, str | None, str | None]:
     return text, reason, returned_model
 
 
+def _gemini_aspect_ratio(params: dict) -> str:
+    explicit = str(params.get("aspect_ratio") or "").strip()
+    if explicit in {"1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"}:
+        return explicit
+    try:
+        w = float(params.get("width") or 0)
+        h = float(params.get("height") or 0)
+    except (TypeError, ValueError):
+        return "3:4"
+    if w <= 0 or h <= 0:
+        return "3:4"
+    ratio = w / h
+    candidates = (("1:1", 1.0), ("3:4", 0.75), ("4:3", 4 / 3), ("2:3", 2 / 3),
+                  ("3:2", 1.5), ("9:16", 9 / 16), ("16:9", 16 / 9))
+    return min(candidates, key=lambda item: abs(item[1] - ratio))[0]
+
+
+def _gemini_extract_image(data: object) -> tuple[bytes, str, str | None, str | None]:
+    if not isinstance(data, dict):
+        return b"", "", None, None
+    cands = data.get("candidates")
+    if not isinstance(cands, list) or not cands:
+        return b"", "", None, data.get("modelVersion")
+    first = cands[0] if isinstance(cands[0], dict) else {}
+    reason = first.get("finishReason")
+    parts = ((first.get("content") or {}).get("parts")) if isinstance(first.get("content"), dict) else None
+    if isinstance(parts, list):
+        for p in parts:
+            if not isinstance(p, dict):
+                continue
+            inline = p.get("inlineData") or p.get("inline_data")
+            if isinstance(inline, dict) and inline.get("data"):
+                raw = base64.b64decode(str(inline["data"]))
+                mime = str(inline.get("mimeType") or inline.get("mime_type") or "image/png")
+                return raw, mime, reason, data.get("modelVersion")
+    return b"", "", reason, data.get("modelVersion")
+
+
+def _gemini_image(request: dict, result: dict) -> int:
+    """图像：调用 Google Gemini (Nano Banana) generateContent 生成图片并写入 output。"""
+    model = str(request.get("model") or "")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", model):
+        raise _ProviderError("invalid_request", f"Gemini 图像模型名称格式无效：{model}")
+    params = request.get("params") or {}
+    base = (os.environ.get("GEMINI_BASE_URL") or DEFAULT_GEMINI_BASE).rstrip("/")
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": request["prompt"]}]}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": {"aspectRatio": _gemini_aspect_ratio(params)},
+        },
+    }
+    secret = os.environ.get(request.get("key_env") or "", "")
+    headers = {"x-goog-api-key": secret}
+    started = _now_ms()
+    status, _raw_headers, data = _post_json(
+        f"{base}/v1beta/models/{model}:generateContent",
+        body,
+        headers,
+        float(request.get("http_timeout") or 120),
+    )
+    result["http_status"] = status
+    result["latency_ms"] = _now_ms() - started
+    result["request_id"] = str(data.get("responseId") or "")
+    img_bytes, mime, reason, returned_model = _gemini_extract_image(data)
+    if not img_bytes:
+        raise _ProviderError(
+            _error_code(status) if reason in _GEMINI_BLOCKED_REASONS else "empty_response",
+            f"Gemini 图像接口未返回图片（{reason or '无 inlineData'}）",
+        )
+    out = Path(request["output"])
+    tmp = out.with_suffix(out.suffix + ".tmp")
+    tmp.write_bytes(img_bytes)
+    tmp.replace(out)
+    result["bytes"] = len(img_bytes)
+    result["mime_type"] = mime
+    result["response_meta"] = {
+        "finish_reason": reason,
+        "returned_model": returned_model or model,
+    }
+    return 0
+
+
 def _gemini(request: dict, result: dict) -> int:
     """文本：调用 Google Gemini generateContent，把正文写进 output。"""
     model = str(request.get("model") or "")
@@ -632,7 +716,10 @@ def run(request_path: Path) -> int:
         if provider == "deepseek":
             code = _deepseek(request, result)
         elif provider == "gemini":
-            code = _gemini(request, result)
+            if request.get("capability") == "image":
+                code = _gemini_image(request, result)
+            else:
+                code = _gemini(request, result)
         elif provider == "wan":
             code = _wan(request, result)
         else:
