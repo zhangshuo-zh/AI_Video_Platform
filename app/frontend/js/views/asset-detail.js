@@ -1749,18 +1749,19 @@ export function mountDetail(root, id) {
     const anchorEnCore = isNon2D ? (strip2DStyle(enCore) || enCore) : enCore;
     const anchorCoreDesc = isNon2D ? (strip2DStyle(coreDesc) || coreDesc) : coreDesc;
     const anchorSource = isLocalImg && hasFreshEn ? anchorEnCore : anchorCoreDesc;
+    const negFullBody = `${negSingle}, cropped, half-body, upper body, waist-up, thigh-up, cowboy shot, cut off feet, cut off shoes, out of frame`;
     const specs = isQuad ? [
       {
         purpose: '封面定妆',
         label: '封面定妆',
         prompt: buildSlotPrompt(
-          `${styleEn}, solo, full body, front view, straight-on, standing pose, looking at viewer, simple white background, clean background`,
-          `${styleZh}角色正面全身定妆照（封面基准），单人居中，站姿清晰，面向镜头，干净纯白背景，保持五官发型服装配色完全一致：`,
+          `${styleEn}, solo, wide full-length shot, head-to-toe full body from crown to footwear, standing feet and traditional boots/shoes clearly visible, front view, straight-on, standing pose, looking at viewer, pure solid white background, do not crop at waist or thighs`,
+          `${styleZh}角色正面全身立绘（从头顶发饰到双脚鞋履必须100%完整入镜，完整露出脚部与古风靴履/绣鞋，严禁半身或到大腿裁切），单人居中，站姿清晰，面向镜头，干净纯白无杂色背景，保持五官发型服装配色完全一致：`,
           anchorSource,
         ),
         params: isMflux
           ? { width: 576, height: 768 }
-          : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negSingle } : {}) },
+          : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negFullBody } : {}) },
       },
       {
         purpose: '三视图',
@@ -1811,7 +1812,7 @@ export function mountDetail(root, id) {
     ];
 
     if (isHybrid && leadProviderCode === 'comfyui' && /qwen[-_]?image/i.test(leadCkpt)) {
-      specs[0].prompt = `${styleZh}角色正面全身定妆照，单人居中站立，面向镜头，完整展示五官、发型、服装、配饰和配色，干净纯白背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 1000);
+      specs[0].prompt = `${styleZh}角色正面全身立绘，远景完整构图，从头顶发饰到双脚鞋履必须100%完整入镜，脚踏纯白地面、严禁半身或到大腿裁切，单人居中站立面向镜头，清晰展示东亚面容、指定发色发型、服装、古风靴履与配饰，纯白无杂色背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 1000);
     }
 
     const estimateFor = (mode, prov, mod) => {
