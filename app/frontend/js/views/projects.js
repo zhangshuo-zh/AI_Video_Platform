@@ -342,7 +342,7 @@ export default {
               <label for="np-genre-style" class="top">题材画风</label>
               <div class="pf-ctl">
                 <select id="np-genre-style" class="ctl">
-                  <option value="xianxia">东方仙侠 / 玄幻修真（凡人修仙传风）</option>
+                  <option value="xianxia">东方仙侠 / 玄幻修真</option>
                   <option value="guofeng_wuxia">国风武侠 / 宫廷古韵</option>
                   <option value="anime_fantasy" selected>日系奇幻 / 异世界</option>
                   <option value="urban_romance">现代都市 / 悬疑日常</option>
@@ -356,7 +356,7 @@ export default {
 
               <label for="np-style-notes" class="top">风格补充</label>
               <div class="pf-ctl">
-                <input id="np-style-notes" maxlength="200" placeholder="选填，如：参考凡人修仙传后期电影质感，偏冷峻青灰仙雾色调">
+                <input id="np-style-notes" maxlength="200" placeholder="选填，如：冷峻青灰仙雾色调，衣袂飘逸电影质感">
                 <span class="pf-hint-inline">最多 200 字，会随人设与生图提示词一并生效</span>
               </div>
 
@@ -468,7 +468,7 @@ export default {
               <option value="cute_comedy">萌系日常 / 治愈搞笑</option>
             </select>
             <label class="modal-label" for="ed-style-notes">风格补充</label>
-            <input id="ed-style-notes" class="ctl" maxlength="200" placeholder="选填，如：参考凡人修仙传后期电影质感">
+            <input id="ed-style-notes" class="ctl" maxlength="200" placeholder="选填，如：冷峻青灰仙雾色调，电影级光影质感">
             <label class="modal-label" for="ed-tags">标签</label>
             <input id="ed-tags" class="ctl" placeholder="逗号分隔，最多 10 个">
             <p class="modal-meta" id="ed-meta"></p>

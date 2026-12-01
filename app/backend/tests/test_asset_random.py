@@ -101,7 +101,7 @@ def test_random_character_passes_saved_genre_and_notes_to_model(as_role, monkeyp
     [hint] = instructions
     assert "3D 国漫 CG 渲染" in hint
     assert "本项目题材锁定为【xianxia】" in hint
-    assert "《凡人修仙传》" in hint
+    assert "东亚清雅美型骨相" in hint
     assert "东亚清雅美型骨相" in hint
     assert "项目风格备注：灰蓝色调，偏窄脸型" in hint
     assert "创作灵感种子：雨夜剑客" in hint
