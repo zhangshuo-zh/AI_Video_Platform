@@ -19,6 +19,7 @@ import {
 } from './shared.js';
 
 /* ================= 工作区 0 · 模型仓库 ================= */
+const savedFilters = { q: '', cap: '', source: '', statusFilter: '' };
 export function tagChips(tags) {
   if (!tags || !tags.length) return '<span class="hint">没有能力标签</span>';
   return tags.map((t) => {
@@ -174,8 +175,20 @@ export function mountRepo(root) {
      挂上去就要回答"为什么刷新后还在"。 */
   // 切回这一屏时若有待筛意图（在别的子页点的数），消费一次就清掉——
   // 它是一次性的"跳转带过去的筛选"，不该在刷新后还阴魂不散地筛着。
-  let statusFilter = pendingFilter;
+  let statusFilter = pendingFilter || savedFilters.statusFilter;
+  if (pendingFilter) {
+    savedFilters.q = '';
+    savedFilters.cap = '';
+    savedFilters.source = '';
+  }
+  savedFilters.statusFilter = statusFilter;
   setPendingFilter('');
+  const searchEl = root.querySelector('#repo-search');
+  const capEl = root.querySelector('#repo-cap');
+  const sourceEl = root.querySelector('#repo-source');
+  if (searchEl) searchEl.value = savedFilters.q;
+  if (capEl) capEl.value = savedFilters.cap;
+  if (sourceEl) sourceEl.value = savedFilters.source;
   // 三种临时视图，各自判据与后端 stats() 的取法逐字对应：
   //   registered＝已登记全部　available＝已登记∧可用　attention＝已登记∧没到可用
   const matchFilter = (tr) => statusFilter === 'attention'
@@ -205,6 +218,10 @@ export function mountRepo(root) {
       id === 'repo-search' ? 'input' : 'change', () => {
         // 人一旦自己动筛选，概览点进来的那个临时视图就交还给搜索框。
         statusFilter = '';
+        savedFilters.statusFilter = '';
+        savedFilters.q = searchEl?.value || '';
+        savedFilters.cap = capEl?.value || '';
+        savedFilters.source = sourceEl?.value || '';
         apply();
       });
   });
@@ -212,9 +229,13 @@ export function mountRepo(root) {
   // （stats 吃的就是这批行，两处同一把尺子）。
   const jumpFilter = (kind) => () => {
     statusFilter = kind;
-    root.querySelector('#repo-search').value = '';
-    root.querySelector('#repo-cap').value = '';
-    root.querySelector('#repo-source').value = '';
+    savedFilters.statusFilter = kind;
+    savedFilters.q = '';
+    savedFilters.cap = '';
+    savedFilters.source = '';
+    if (searchEl) searchEl.value = '';
+    if (capEl) capEl.value = '';
+    if (sourceEl) sourceEl.value = '';
     apply();
     root.querySelector('#repo-rows')?.scrollIntoView({ block: 'nearest' });
   };
