@@ -220,3 +220,33 @@ _GEMINI_IMAGE = Adapter(
         ),
     ),
 )
+
+
+_OPENAI_IMAGE_PARAMS = (
+    Param("width", "int", 1024, 256, 4096, required=False),
+    Param("height", "int", 1024, 256, 4096, required=False),
+    Param("aspect_ratio", "str", "", required=False, note="显式比例优先于宽高"),
+    Param("quality", "str", "medium", choices=("low", "medium", "high", "auto")),
+    Param("image", "image", None, required=False, note="可选参考底图"),
+)
+
+_OPENAI_IMAGE = Adapter(
+    code="openai", label="OpenAI（GPT Image 图像）", capability="image", backend="cloud",
+    aliases=("gpt-image", "chatgpt-image", "gpt"), key_env="OPENAI_API_KEY",
+    source="https://developers.openai.com/api/docs/guides/image-generation",
+    params_source="OpenAI Images API generations / edits",
+    models=tuple(
+        ModelSpec(code=code, label=label, params=_OPENAI_IMAGE_PARAMS, prices=(
+            Price(label="中等质量方图输出（每张）", unit="image", currency="USD",
+                  amount_micros=amount, default_quantity=1,
+                  source="https://developers.openai.com/api/docs/guides/image-generation",
+                  note="历史输出价格估计；输入 token 和其他尺寸、质量另计。"),
+        ))
+        for code, label, amount in (
+            ("gpt-image-2", "GPT Image 2", 40_000),
+            ("gpt-image-1.5", "GPT Image 1.5", 34_000),
+            ("gpt-image-1", "GPT Image 1", 42_000),
+            ("gpt-image-1-mini", "GPT Image 1 Mini", 11_000),
+        )
+    ),
+)

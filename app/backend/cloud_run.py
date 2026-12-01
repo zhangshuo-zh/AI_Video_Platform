@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import base64
 import json
+import mimetypes
+import uuid
 import os
 import re
 import sys
@@ -406,6 +408,73 @@ def _gemini_extract_image(data: object) -> tuple[bytes, str, str | None, str | N
     return b"", "", reason, data.get("modelVersion")
 
 
+def _openai_image_size(params: dict) -> str:
+    ratio = str(params.get("aspect_ratio") or "").strip()
+    try:
+        if ratio:
+            w, h = (float(part) for part in ratio.split(":"))
+        else:
+            w, h = float(params.get("width") or 1024), float(params.get("height") or 1024)
+        if w <= 0 or h <= 0:
+            raise ValueError("invalid dimensions")
+    except (TypeError, ValueError):
+        w, h = 1024, 1024
+    return "1024x1536" if w < h else "1536x1024" if w > h else "1024x1024"
+
+
+def _openai_image(request: dict, result: dict) -> int:
+    params = request.get("params") or {}
+    base = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com").rstrip("/")
+    secret = os.environ.get(request.get("key_env") or "", "")
+    headers = {"Authorization": f"Bearer {secret}"}
+    body = {"model": request["model"], "prompt": request["prompt"],
+            "size": _openai_image_size(params), "quality": params.get("quality") or "medium"}
+    timeout = float(request.get("http_timeout") or 120)
+    reference = Path(request["reference_image"]) if request.get("reference_image") else None
+    started = _now_ms()
+    if reference is not None and reference.is_file():
+        boundary = "----codex-" + uuid.uuid4().hex
+        chunks = []
+        for key, value in body.items():
+            chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode("utf-8"))
+        mime = mimetypes.guess_type(reference.name)[0] or "application/octet-stream"
+        chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="image"\r\nContent-Type: {mime}\r\n\r\n'.encode("utf-8"))
+        chunks.extend((reference.read_bytes(), f"\r\n--{boundary}--\r\n".encode()))
+        url = f"{base}/v1/images/edits"
+        _guard_url(url)
+        req = urllib.request.Request(url, data=b"".join(chunks), method="POST")
+        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+        req.add_header("Authorization", headers["Authorization"])
+        with safenet.safe_urlopen(req, timeout=timeout) as resp:
+            status = resp.status
+            data = json.loads(_read_bounded(resp, _MAX_JSON_BYTES).decode("utf-8"))
+    else:
+        status, _, data = _post_json(f"{base}/v1/images/generations", {**body, "n": 1}, headers, timeout)
+    result["http_status"] = status
+    result["latency_ms"] = _now_ms() - started
+    images = data.get("data") if isinstance(data, dict) else None
+    item = images[0] if isinstance(images, list) and images and isinstance(images[0], dict) else {}
+    out = Path(request["output"])
+    if item.get("b64_json"):
+        image = base64.b64decode(item["b64_json"], validate=True)
+        if not image:
+            raise _ProviderError("empty_response", "OpenAI 图像接口返回空图片")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+        try:
+            tmp.write_bytes(image)
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
+        size = len(image)
+    elif item.get("url"):
+        size = _download(str(item["url"]), out, timeout)
+    else:
+        raise _ProviderError("empty_response", "OpenAI 图像接口未返回图片")
+    result.update(bytes=size, mime_type="image/png", response_meta={"created": data.get("created"), "size": body["size"], "quality": body["quality"]})
+    return 0
+
+
 def _gemini_image(request: dict, result: dict) -> int:
     """图像：调用 Google Gemini (Nano Banana) generateContent 生成图片并写入 output。"""
     model = str(request.get("model") or "")
@@ -720,6 +789,8 @@ def run(request_path: Path) -> int:
                 code = _gemini_image(request, result)
             else:
                 code = _gemini(request, result)
+        elif provider == "openai" and request.get("capability") == "image":
+            code = _openai_image(request, result)
         elif provider == "wan":
             code = _wan(request, result)
         else:

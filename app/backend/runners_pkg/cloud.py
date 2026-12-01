@@ -28,7 +28,7 @@ def _secret_envs(request: dict) -> tuple[str, ...]:
         if name and name not in names:
             names.append(name)
     # 基址覆盖也是子进程要用的非密钥配置（`cloud_run` 里读）
-    for key in ("DEEPSEEK_BASE_URL", "GEMINI_BASE_URL", "ALIYUN_WAN_BASE_URL"):
+    for key in ("DEEPSEEK_BASE_URL", "GEMINI_BASE_URL", "ALIYUN_WAN_BASE_URL", "OPENAI_BASE_URL"):
         if os.environ.get(key):
             names.append(key)
     return tuple(names)
@@ -69,6 +69,10 @@ def _cloud(job, params: dict, outputs: Path, adapter) -> RunSpec:
         "output": str(out),
         "result": str(result_path),
     }
+    if capability == "image" and str(params.get("image") or "").strip():
+        from .image import _resolve_input_image
+        request["reference_image"] = str(_resolve_input_image(
+            str(params["image"]).strip(), job, label="参考底图"))
     if adapter.code == "wan":
         if not (os.environ.get("ALIYUN_WAN_BASE_URL") or "").strip():
             raise RunnerUnavailable(

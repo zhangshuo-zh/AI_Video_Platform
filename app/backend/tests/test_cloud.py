@@ -804,3 +804,68 @@ def test_gemini_image_runner_and_adapter(tmp_path, monkeypatch):
     assert captured["body"]["generationConfig"]["imageConfig"]["aspectRatio"] == "3:4"
 
 
+
+
+def test_openai_image_adapter_specs():
+    adapter = adapters.find("image", "cloud", "gpt-image")
+    assert adapter.code == "openai" and adapter.key_env == "OPENAI_API_KEY"
+    assert [m.code for m in adapter.models] == ["gpt-image-2", "gpt-image-1.5", "gpt-image-1", "gpt-image-1-mini"]
+    for model in adapter.models:
+        assert {p.name for p in model.params} == {"width", "height", "aspect_ratio", "quality", "image"}
+        assert model.prices and model.prices[0].currency == "USD"
+
+
+@pytest.mark.parametrize("params,size", [
+    ({"aspect_ratio": "3:4", "width": 1024, "height": 1024}, "1024x1536"),
+    ({"aspect_ratio": "16:9"}, "1536x1024"),
+    ({"width": 768, "height": 1024}, "1024x1536"),
+    ({"width": 1152, "height": 768}, "1536x1024"),
+    ({"width": 1024, "height": 1024}, "1024x1024"),
+])
+def test_openai_image_generation(monkeypatch, tmp_path, params, size):
+    import base64
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/")
+    calls = []
+    def post(url, body, headers, timeout):
+        calls.append((url, body, headers))
+        return 200, {}, {"created": 123, "data": [{"b64_json": base64.b64encode(b"png-data").decode()}]}
+    monkeypatch.setattr(cloud_run, "_post_json", post)
+    out = tmp_path / "out.png"
+    result = {}
+    assert cloud_run._openai_image({"model": "gpt-image-1", "prompt": "cat", "params": params,
+                                    "key_env": "OPENAI_API_KEY", "output": str(out)}, result) == 0
+    assert calls == [("https://example.com/v1/images/generations", {"model": "gpt-image-1", "prompt": "cat", "size": size, "quality": "medium", "n": 1}, {"Authorization": f"Bearer {SECRET}"})]
+    assert out.read_bytes() == b"png-data"
+    assert result["bytes"] == 8 and result["mime_type"] == "image/png" and result["http_status"] == 200
+
+
+def test_openai_image_edit_multipart(monkeypatch, tmp_path):
+    import base64
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com")
+    monkeypatch.setattr(cloud_run, "_guard_url", lambda url: None)
+    calls = []
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, size):
+            return json.dumps({"data": [{"b64_json": base64.b64encode(b"edited").decode()}]}).encode()
+    def open_mock(req, timeout):
+        calls.append(req)
+        return Response()
+    monkeypatch.setattr(cloud_run.safenet, "safe_urlopen", open_mock)
+    reference = tmp_path / "ref.png"
+    reference.write_bytes(b"reference-image")
+    out = tmp_path / "out.png"
+    result = {}
+    assert cloud_run._openai_image({"model": "gpt-image-1.5", "prompt": "edit cat", "params": {"quality": "high"},
+                                    "reference_image": str(reference), "key_env": "OPENAI_API_KEY", "output": str(out)}, result) == 0
+    req = calls[0]
+    assert req.full_url == "https://example.com/v1/images/edits"
+    assert req.get_header("Authorization") == f"Bearer {SECRET}"
+    assert req.get_header("Content-type").startswith("multipart/form-data; boundary=")
+    for part in (b'name="image"', b'reference-image', b'name="model"', b'gpt-image-1.5', b'edit cat', b'1024x1024', b'high'):
+        assert part in req.data
+    assert out.read_bytes() == b"edited"
