@@ -1863,7 +1863,8 @@ export function mountDetail(root, id) {
       ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
       estimate,
     }));
-    const useTwoStage = isQuad && (isKontext || isHybrid);
+    const supportsRefFollowup = isKontext || providerCode === 'volcengine' || providerCode === 'openai';
+    const useTwoStage = isQuad && (supportsRefFollowup || isHybrid);
     const submitSpecs = useTwoStage ? [specs[0]] : specs;
     const followupSpecs = useTwoStage ? buildFollowupList(specs.slice(1)) : [];
     const submittedList = [];
