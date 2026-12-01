@@ -997,17 +997,17 @@ export default {
 
     async function openComfyGraphModal(job) {
       const host = document.createElement('div');
-      host.className = 'modal-mask cg-modal-mask';
+      host.className = 'modal cg-modal-mask';
       host.innerHTML = `
-        <div class="modal cg-modal" role="dialog" aria-modal="true" aria-label="ComfyUI 工作流节点图">
-          <div class="modal-head">
+        <div class="modal-box cg-modal-box" role="dialog" aria-modal="true" aria-label="ComfyUI 工作流节点图">
+          <div class="cg-modal-head">
             <div>
               <h2 style="margin:0;font-size:16px">作业 #${job.id} · ComfyUI 工作流节点图</h2>
               <p class="t-dim" style="margin:2px 0 0;font-size:12px">点击任意节点可微调参数，支持保存为模板或直接回传 ComfyUI 重跑</p>
             </div>
-            <button type="button" class="btn xs" data-cg-close>关闭</button>
+            <button type="button" class="btn sm" data-cg-close>关闭</button>
           </div>
-          <div class="modal-body" data-cg-modal-body>
+          <div class="cg-modal-body" data-cg-modal-body>
             <p class="t-dim">正在读取工作流节点快照…</p>
           </div>
         </div>`;
