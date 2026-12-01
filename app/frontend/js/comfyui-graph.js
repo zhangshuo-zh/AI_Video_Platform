@@ -34,31 +34,65 @@ function linkColor(inputName) {
   return '#64748b';
 }
 
+const NODE_CATEGORIES = [
+  { key: 'output', label: '输出', color: '#10b981', re: /(SaveImage|PreviewImage|SaveVideo|VHS_VideoCombine|Output)/i },
+  { key: 'sampler', label: '采样', color: '#8b5cf6', re: /(KSampler|Sampler|Scheduler|Noise|Guider)/i },
+  { key: 'cond', label: '条件/提示词', color: '#f59e0b', re: /(CLIPTextEncode|Conditioning|FluxGuidance|ReferenceLatent|ControlNetApply|Prompt)/i },
+  { key: 'latent', label: '潜空间/VAE', color: '#ec4899', re: /(Latent|VAEEncode|VAEDecode|InpaintModelConditioning)/i },
+  { key: 'loader', label: '加载/素材', color: '#3b82f6', re: /(Loader|LoadImage|LoadVideo|Checkpoint|UNET|CLIP|ControlNet|Lora)/i },
+  { key: 'other', label: '其他', color: '#64748b', re: /.*/ },
+];
+
+function nodeCategory(classType) {
+  const s = String(classType || '');
+  return NODE_CATEGORIES.find((c) => c.re.test(s)) || NODE_CATEGORIES[NODE_CATEGORIES.length - 1];
+}
+
 function layoutWorkflow(workflow) {
   const ids = Object.keys(workflow || {});
+  const parents = new Map(ids.map((id) => [id, []]));
+  const children = new Map(ids.map((id) => [id, []]));
+  ids.forEach((id) => {
+    const inputs = (workflow[id]?.inputs && typeof workflow[id].inputs === 'object') ? workflow[id].inputs : {};
+    for (const val of Object.values(inputs)) {
+      if (isLink(val)) {
+        const src = String(val[0]);
+        if (workflow[src]) {
+          parents.get(id).push(src);
+          children.get(src).push(id);
+        }
+      }
+    }
+  });
+
+  // 1) ASAP 拓扑层级
   const depth = new Map();
   const visiting = new Set();
-
   const calcDepth = (id) => {
     if (depth.has(id)) return depth.get(id);
     if (visiting.has(id)) return 0;
     visiting.add(id);
-    const node = workflow[id];
     let maxParent = -1;
-    const inputs = (node && typeof node.inputs === 'object' && node.inputs) ? node.inputs : {};
-    for (const val of Object.values(inputs)) {
-      if (isLink(val)) {
-        const src = String(val[0]);
-        if (workflow[src]) maxParent = Math.max(maxParent, calcDepth(src));
-      }
+    for (const src of parents.get(id) || []) {
+      maxParent = Math.max(maxParent, calcDepth(src));
     }
     visiting.delete(id);
     const d = maxParent + 1;
     depth.set(id, d);
     return d;
   };
-
   ids.forEach((id) => calcDepth(id));
+
+  // 2) ALAP 向右靠拢：把孤立在最左列的加载器/Latent 拉到紧邻下游消费者，提升画布利用率并缩短跨列连线
+  const byDepthDesc = [...ids].sort((a, b) => (depth.get(b) || 0) - (depth.get(a) || 0));
+  byDepthDesc.forEach((id) => {
+    const ch = children.get(id) || [];
+    if (!ch.length) return;
+    const minChild = Math.min(...ch.map((c) => depth.get(c) || 0));
+    const cur = depth.get(id) || 0;
+    if (minChild - 1 > cur) depth.set(id, minChild - 1);
+  });
+
   const cols = new Map();
   ids.forEach((id) => {
     const col = depth.get(id) || 0;
@@ -66,55 +100,89 @@ function layoutWorkflow(workflow) {
     cols.get(col).push(id);
   });
 
-  const NODE_W = 224;
-  const COL_GAP = 72;
-  const ROW_GAP = 22;
-  const PAD_X = 28;
-  const PAD_Y = 24;
+  const NODE_W = 212;
+  const COL_GAP = 54;
+  const ROW_GAP = 16;
+  const PAD_X = 20;
+  const PAD_Y = 20;
+
+  // 先预估每个节点尺寸，再按列总高做垂直居中与上游重心排序
+  const nodeMeta = new Map();
+  ids.forEach((id) => {
+    const node = workflow[id] || {};
+    const inputs = (node.inputs && typeof node.inputs === 'object') ? node.inputs : {};
+    const linkEntries = Object.entries(inputs).filter(([, v]) => isLink(v));
+    const scalarEntries = Object.entries(inputs).filter(([, v]) => !isLink(v));
+    const headerH = 34;
+    const slotsH = Math.max(1, linkEntries.length) * 20;
+    const previewH = Math.min(3, scalarEntries.length) * 18 + (scalarEntries.length ? 8 : 0);
+    const h = headerH + slotsH + previewH + 10;
+    const classType = String(node.class_type || 'Unknown');
+    nodeMeta.set(id, {
+      id,
+      classType,
+      category: nodeCategory(classType),
+      inputs,
+      linkEntries,
+      scalarEntries,
+      headerH,
+      h,
+    });
+  });
+
+  const sortedCols = [...cols.keys()].sort((a, b) => a - b);
+  const colHeights = new Map();
+  let maxColH = 240;
+  sortedCols.forEach((colIdx) => {
+    const colIds = cols.get(colIdx);
+    const totalH = colIds.reduce((sum, id) => sum + nodeMeta.get(id).h, 0) + Math.max(0, colIds.length - 1) * ROW_GAP;
+    colHeights.set(colIdx, totalH);
+    maxColH = Math.max(maxColH, totalH);
+  });
 
   const nodes = new Map();
   const edges = [];
   let maxX = 480;
-  let maxY = 280;
+  let maxY = maxColH + PAD_Y * 2;
+  const yCenterMap = new Map();
 
-  const sortedCols = [...cols.keys()].sort((a, b) => a - b);
-  sortedCols.forEach((colIdx) => {
-    let curY = PAD_Y;
+  sortedCols.forEach((colIdx, visualCol) => {
     const colIds = cols.get(colIdx);
+    // 依据已排好左侧上游节点的 Y 中心排序，减少连线交叉
+    colIds.sort((a, b) => {
+      const avgY = (id) => {
+        const ps = (parents.get(id) || []).filter((p) => yCenterMap.has(p));
+        if (!ps.length) return Number.MAX_SAFE_INTEGER;
+        return ps.reduce((s, p) => s + yCenterMap.get(p), 0) / ps.length;
+      };
+      return avgY(a) - avgY(b);
+    });
+
+    const colH = colHeights.get(colIdx) || 0;
+    let curY = PAD_Y + Math.max(0, Math.round((maxColH - colH) / 2));
     colIds.forEach((id) => {
-      const node = workflow[id] || {};
-      const inputs = (node.inputs && typeof node.inputs === 'object') ? node.inputs : {};
-      const linkEntries = Object.entries(inputs).filter(([, v]) => isLink(v));
-      const scalarEntries = Object.entries(inputs).filter(([, v]) => !isLink(v));
-      const headerH = 34;
-      const slotsH = Math.max(1, linkEntries.length) * 20;
-      const previewH = Math.min(3, scalarEntries.length) * 18 + (scalarEntries.length ? 8 : 0);
-      const h = headerH + slotsH + previewH + 10;
-      const x = PAD_X + colIdx * (NODE_W + COL_GAP);
+      const meta = nodeMeta.get(id);
+      const x = PAD_X + visualCol * (NODE_W + COL_GAP);
       const y = curY;
 
       const inputAnchors = {};
-      linkEntries.forEach(([key], idx) => {
-        inputAnchors[key] = { x, y: y + headerH + 10 + idx * 20 };
+      meta.linkEntries.forEach(([key], idx) => {
+        inputAnchors[key] = { x, y: y + meta.headerH + 10 + idx * 20 };
       });
-      const outputAnchor = { x: x + NODE_W, y: y + headerH + 10 };
+      const outputAnchor = { x: x + NODE_W, y: y + meta.headerH + 10 };
 
       nodes.set(id, {
-        id,
-        classType: String(node.class_type || 'Unknown'),
-        inputs,
-        linkEntries,
-        scalarEntries,
+        ...meta,
         x,
         y,
         w: NODE_W,
-        h,
         inputAnchors,
         outputAnchor,
       });
-      curY += h + ROW_GAP;
+      yCenterMap.set(id, y + meta.h / 2);
+      curY += meta.h + ROW_GAP;
       maxX = Math.max(maxX, x + NODE_W + PAD_X);
-      maxY = Math.max(maxY, y + h + PAD_Y);
+      maxY = Math.max(maxY, y + meta.h + PAD_Y);
     });
   });
 
@@ -173,12 +241,20 @@ export function mountComfyGraphEditor(container, {
   let panY = 0;
   let dirty = false;
 
+  const usedCategories = NODE_CATEGORIES.filter((cat) =>
+    nodeIds.some((id) => nodeCategory(working[id]?.class_type).key === cat.key),
+  );
+  const legendHtml = usedCategories.map((c) =>
+    `<span class="cg-leg"><i style="background:${c.color}"></i>${c.label}</span>`,
+  ).join('');
+
   container.innerHTML = `
     <div class="cg-wrap">
       <div class="cg-toolbar">
         <div class="cg-meta">
           <span class="chip ${hasLiveFile ? 'ok' : ''}">${hasLiveFile ? '实发节点快照' : '参数还原快照'}</span>
           <span class="t-dim">${nodeIds.length} 个节点${endpoint ? ` · ${escapeHtml(endpoint)}` : ''}</span>
+          <span class="cg-legend">${legendHtml}</span>
           <span class="cg-dirty" data-cg-dirty hidden>● 参数已修改</span>
         </div>
         <div class="cg-tools">
@@ -325,7 +401,8 @@ export function mountComfyGraphEditor(container, {
         <div class="cg-param-line"><span>${escapeHtml(k)}</span><b>${escapeHtml(previewScalar(v))}</b></div>`).join('');
       return `
         <button type="button" class="cg-node${isSel ? ' on' : ''}" data-cg-node="${escapeHtml(n.id)}"
-                style="left:${n.x}px;top:${n.y}px;width:${n.w}px;min-height:${n.h}px">
+                data-cg-cat="${n.category.key}"
+                style="--cg-cat:${n.category.color};left:${n.x}px;top:${n.y}px;width:${n.w}px;min-height:${n.h}px">
           <div class="cg-node-head">
             <span class="cg-node-id">#${escapeHtml(n.id)}</span>
             <span class="cg-node-title">${escapeHtml(n.classType)}</span>
@@ -355,9 +432,9 @@ export function mountComfyGraphEditor(container, {
     const layout = layoutWorkflow(working);
     const vw = viewport.clientWidth || 640;
     const vh = viewport.clientHeight || 360;
-    scale = Math.max(0.45, Math.min(1.05, Math.min((vw - 24) / layout.width, (vh - 24) / layout.height)));
-    panX = 8;
-    panY = 8;
+    scale = Math.max(0.35, Math.min(1.15, Math.min((vw - 24) / layout.width, (vh - 24) / layout.height)));
+    panX = Math.max(12, Math.round((vw - layout.width * scale) / 2));
+    panY = Math.max(12, Math.round((vh - layout.height * scale) / 2));
     applyTransform();
   };
 

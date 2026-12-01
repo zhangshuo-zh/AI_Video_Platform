@@ -4682,10 +4682,13 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .cg-viewport:active { cursor: grabbing; }
 .cg-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .cg-svg { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
-.cg-node { position: absolute; text-align: left; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 0; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); transition: border-color var(--fast), box-shadow var(--fast); }
-.cg-node:hover { border-color: var(--accent-line, var(--accent)); }
-.cg-node.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-tint); }
-.cg-node-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--hover-soft); border-radius: 8px 8px 0 0; font-size: 12px; font-weight: 600; }
+.cg-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-2); }
+.cg-leg { display: inline-flex; align-items: center; gap: 4px; }
+.cg-leg i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+.cg-node { position: absolute; text-align: left; border: 1px solid color-mix(in srgb, var(--cg-cat, #64748b) 38%, var(--line-strong)); border-top: 3px solid var(--cg-cat, #64748b); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 0; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); transition: border-color var(--fast), box-shadow var(--fast); }
+.cg-node:hover { border-color: var(--cg-cat, var(--accent)); }
+.cg-node.on { border-color: var(--cg-cat, var(--accent)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--cg-cat, var(--accent)) 28%, transparent); }
+.cg-node-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid color-mix(in srgb, var(--cg-cat, #64748b) 20%, var(--line)); background: color-mix(in srgb, var(--cg-cat, #64748b) 13%, var(--hover-soft)); border-radius: 5px 5px 0 0; font-size: 12px; font-weight: 600; }
 .cg-node-id { font-size: 11px; color: var(--ink-3); font-family: var(--mono); }
 .cg-node-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cg-node-body { padding: 6px 10px 8px; display: grid; gap: 4px; font-size: 11.5px; }
