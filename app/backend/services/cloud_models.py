@@ -32,7 +32,10 @@ _RETIRED_BY_PROVIDER = {"gemini": {"gemini-4-argon"},
 _GEMINI_PROVIDERS = {"gemini", "google-gemini", "gemini-api", "nano-banana"}
 _CACHE_SECONDS = 3600
 _MODEL_CODE = re.compile(r"[A-Za-z0-9._-]{1,80}")
-_EXCLUDED_MARKERS = ("tts", "live", "transcribe", "computer-use", "embedding", "aqa")
+_EXCLUDED_MARKERS = (
+    "tts", "live", "transcribe", "computer-use", "embedding", "aqa",
+    "lyria", "robotics", "antigravity", "deep-research", "gemini-omni", "gemma-",
+)
 _MAX_RESPONSE_BYTES = 2_000_000
 _MAX_PAGES = 20
 _SYNC_SECONDS = 12.0
