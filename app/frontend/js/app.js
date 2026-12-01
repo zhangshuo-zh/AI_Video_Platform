@@ -139,6 +139,20 @@ async function goView(id) {
   syncChrome();
 }
 
+function resolveHashView(fallback = 'overview') {
+  const [rawView, rawSub, rawDeep] = (location.hash.replace('#', '') || fallback).split('/');
+  const entry = MODULES.find((m) => m.id === rawView);
+  const view = (entry && !allowed(entry)) ? 'overview' : rawView;
+  if (rawSub !== undefined && rawSub !== '') setSub(view, Number(rawSub));
+  // a57 这种写法：只有数字部分认，别的都当没给（粘错地址不该渲染出一个空详情壳）
+  if (view === rawView && (/^a\d+$/.test(rawDeep || '') || (view === 'assets' && rawDeep === 'anew'))) {
+    setParam(view, rawDeep === 'anew' ? 'new' : Number(rawDeep.slice(1)));
+  } else if (!rawDeep) {
+    setParam(view, undefined);
+  }
+  return view;
+}
+
 function bindNav() {
   document.getElementById('nav').addEventListener('click', (e) => {
     const sub = e.target.closest('.sub');
@@ -1127,17 +1141,7 @@ async function startApp() {
   await store.loadContext();
   buildNav();
   syncChrome();
-  // 地址有三段：#projects（模块）、#assets/1（模块＋二级标签）、
-  // #assets/1/a57（再带一个详情参数＝看第 57 号资产）。
-  // 直接粘一个没权限的模块地址时退回首页，别渲染出一个满屏 403 的页面
-  const [startView, startSub, startDeep] = (location.hash.replace('#', '') || (store.can('project:read') ? 'production' : 'overview')).split('/');
-  const entry = MODULES.find((m) => m.id === startView);
-  const view = (entry && !allowed(entry)) ? 'overview' : startView;
-  if (startSub !== undefined && startSub !== '') setSub(view, Number(startSub));
-  // a57 这种写法：只有数字部分认，别的都当没给（粘错地址不该渲染出一个空详情壳）
-  if (view === startView && (/^a\d+$/.test(startDeep || '') || (view === 'assets' && startDeep === 'anew'))) {
-    setParam(view, startDeep === 'anew' ? 'new' : Number(startDeep.slice(1)));
-  }
+  const view = resolveHashView(store.can('project:read') ? 'production' : 'overview');
   await renderView(view);
 }
 
@@ -1161,6 +1165,10 @@ async function boot() {
   // 就退回在产第一个）。所以渲染完要再同步一次顶栏——先同步的那次拿的是旧状态，
   // 会出现"列表里已经没有这个项目、顶栏还写着它"。
   window.addEventListener('app:go', (e) => goView(e.detail));
+  window.addEventListener('hashchange', () => {
+    if (!appStarted) return;
+    void goView(resolveHashView(store.can('project:read') ? 'production' : 'overview'));
+  });
   // 轻提示的统一出口：视图只派事件，不各自攒一个浮层
   window.addEventListener('app:toast', (e) => toast(e.detail?.text || '', e.detail?.kind || 'info'));
   let refreshTimer = 0;

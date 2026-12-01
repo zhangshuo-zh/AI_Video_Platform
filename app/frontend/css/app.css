@@ -1811,6 +1811,8 @@ td.mono{font-family:var(--mono);font-size:11.5px}
 .ad-rev-preview{width:100%;min-height:110px;resize:vertical}
 .ad-upload{display:inline-flex;margin-top:10px}
 .ad-ref{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+.ad-ref>div{min-width:0;flex:1 1 auto}
+.ad-ref>.btn{flex:0 0 auto;white-space:nowrap}
 .ad-ref:last-child{border-bottom:0}
 .ad-ref p{margin:2px 0 0;font-size:11.5px}
 /* 面包屑那一段：返回是动词，做成看不出边框的按钮，hover 才给颜色 */

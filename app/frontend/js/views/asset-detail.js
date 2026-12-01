@@ -9,7 +9,9 @@ import {
   loadComfyInstances, rememberCheckpoint, rememberInstanceId, rememberedCheckpoint,
   rememberedInstanceId,
 } from '../comfyui.js';
-import { bindModalDismiss, confirmDanger, escapeHtml, formatMoney, run, safeOpenUrl } from '../util.js';
+import { bindModalDismiss, confirmDanger, errorBox, escapeHtml, formatMoney, run, safeOpenUrl, skeleton } from '../util.js';
+import { diagnosisHtml } from './diagnosis.js';
+import { openComfyGraphModal } from '../comfyui-graph.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import { HEALTH_LABEL, jobTone, publicStatus } from '../validation.js';
 import { setParam, setSub } from '../navstate.js';
@@ -709,7 +711,7 @@ export async function renderDetail(id) {
                         <span class="chip ${jobTone(j.status)}" title="${escapeHtml(j.status_label || j.status)}">${escapeHtml(publicStatus(j.status))}</span></div>
                       <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
                     </div>
-                    <a class="btn xs" href="#generate/0/a${j.job_id}">查看</a>
+                    <button type="button" class="btn xs" data-ad-job-open="${j.job_id}">查看</button>
                   </div>`;
                 }).join('')
                   : '<p class="t-dim">暂无记录。图像生成成功后需预览并显式存入资产。</p>'}
@@ -773,6 +775,15 @@ export async function renderDetail(id) {
           </div>
         </div>
       </div>
+      <div class="drawer" id="ad-job-drawer" hidden tabindex="-1">
+        <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="ad-job-drawer-title">
+          <div class="drawer-head">
+            <div><h2 id="ad-job-drawer-title">作业</h2><div id="ad-job-drawer-sub"></div></div>
+            <button type="button" class="btn ghost" id="ad-job-drawer-close" aria-label="关闭">关闭</button>
+          </div>
+          <div class="drawer-body" id="ad-job-drawer-body"></div>
+        </div>
+      </div>
     </section>`;
 }
 
@@ -833,6 +844,116 @@ export function mountDetail(root, id) {
   root.querySelectorAll('[data-appearance-open]').forEach((btn) => {
     btn.addEventListener('click', () => openCharacterAppearances(a, cache.variants || []));
   });
+
+  const jobDrawer = root.querySelector('#ad-job-drawer');
+  const jobDrawerBody = root.querySelector('#ad-job-drawer-body');
+  const jobDrawerTitle = root.querySelector('#ad-job-drawer-title');
+  const jobDrawerSub = root.querySelector('#ad-job-drawer-sub');
+  const kv = (label, value) => `<div class="kv"><span>${label}</span><b>${value}</b></div>`;
+  const duration = (ms) => {
+    if (ms == null) return '—';
+    if (ms < 1000) return `${ms} ms`;
+    const s = ms / 1000;
+    if (s < 60) return `${s.toFixed(1)} s`;
+    return `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒`;
+  };
+  let openAdJobId = null;
+  const closeAdJobDrawer = () => {
+    openAdJobId = null;
+    if (jobDrawer) jobDrawer.hidden = true;
+  };
+  const renderAdJobArtifacts = (jobId, arts) => (arts || []).length ? arts.map((art, i) => {
+    const name = art.path.split('/').pop() || art.path;
+    const url = api.jobArtifactUrl(jobId, i);
+    const ext = name.split('.').pop().toLowerCase();
+    let preview = '';
+    if (art.exists && /^(mp4|webm|mov|m4v)$/.test(ext)) {
+      preview = `<video class="artifact-video" controls preload="metadata" src="${url}"></video>`;
+    } else if (art.exists && /^(png|jpg|jpeg|webp|gif)$/.test(ext)) {
+      preview = `<img class="artifact-image" src="${url}" alt="${escapeHtml(name)}" loading="lazy">`;
+    } else if (art.exists && /^(mp3|wav|m4a|flac|ogg)$/.test(ext)) {
+      preview = `<audio class="artifact-audio" controls preload="metadata" src="${url}"></audio>`;
+    }
+    return `<div class="artifact-item">
+      <a class="artifact" href="${url}" target="_blank" rel="noopener">
+        <span>${escapeHtml(name)}</span>
+        <i>${art.exists ? `${(art.size / 1024).toFixed(1)} KB` : '文件已不在'}</i>
+      </a>
+      ${preview}
+    </div>`;
+  }).join('') : '<p class="hint">还没有产物。</p>';
+
+  const openAdJobDrawer = async (jobId) => {
+    if (!jobDrawer || !jobDrawerBody) return;
+    openAdJobId = jobId;
+    jobDrawer.hidden = false;
+    jobDrawer.focus();
+    if (jobDrawerTitle) jobDrawerTitle.textContent = `作业 #${jobId}`;
+    if (jobDrawerSub) jobDrawerSub.innerHTML = '';
+    jobDrawerBody.innerHTML = skeleton(3, 'text');
+    try {
+      const [job, artsRes, diag] = await Promise.all([
+        api.job(jobId),
+        api.jobArtifacts(jobId).catch(() => ({ items: [] })),
+        api.jobDiagnosis(jobId).catch(() => null),
+      ]);
+      if (openAdJobId !== jobId || !jobDrawer.isConnected) return;
+      const arts = artsRes?.items || [];
+      if (jobDrawerSub) {
+        jobDrawerSub.innerHTML = `
+          <span class="chip ${jobTone(job.status)}">${escapeHtml(publicStatus(job.status))}</span>
+          <span class="t-dim">${escapeHtml(job.capability || '')} · ${escapeHtml(job.provider_code || '')}/${escapeHtml(job.model_code || '')}</span>`;
+      }
+      const params = job.params || {};
+      const errHtml = job.error_code ? `<div class="drawer-err">
+        <b>${escapeHtml(job.error_label || job.error_code)}</b>
+        <span class="t-dim">${escapeHtml(job.error_code)}</span>
+        ${job.error_message ? `<p>${escapeHtml(job.error_message)}</p>` : ''}
+      </div>` : '';
+      const actions = [];
+      if (job.provider_code === 'comfyui') {
+        actions.push(`<button type="button" class="btn sm" data-ad-open-comfy-graph>🧩 工作流节点图</button>`);
+      }
+      actions.push(`<a class="btn sm" href="#generate/0/a${job.id}">去生成中心查看完整队列</a>`);
+      jobDrawerBody.innerHTML = `
+        <div class="drawer-actions">${actions.join('')}</div>
+        ${diag ? diagnosisHtml(diag) : ''}
+        <div class="kv-grid">
+          ${kv('状态', `<span class="chip ${jobTone(job.status)}">${escapeHtml(publicStatus(job.status))}</span>`)}
+          ${kv('执行', `${job.execution_mode === 'cloud' ? '云端' : '本地'} · ${escapeHtml(job.provider_code || '')} / ${escapeHtml(job.model_code || '')}`)}
+          ${params.checkpoint ? kv('权重', escapeHtml(String(params.checkpoint))) : ''}
+          ${params.lora ? kv('风格', escapeHtml(String(params.lora))) : ''}
+          ${kv('入队', escapeHtml(String(job.created_at || '—').slice(0, 16).replace('T', ' ')))}
+          ${kv('开始', escapeHtml(job.started_at ? String(job.started_at).slice(0, 16).replace('T', ' ') : '—'))}
+          ${kv('结束', escapeHtml(job.finished_at ? String(job.finished_at).slice(0, 16).replace('T', ' ') : '—'))}
+          ${kv('耗时', job.elapsed_ms == null ? '—' : duration(job.elapsed_ms))}
+          ${kv('成本', job.execution_mode === 'cloud'
+            ? (job.cost_micros == null ? '待补价' : formatMoney(job.cost_micros, job.currency))
+            : '本地作业不计费（记 0 元）')}
+        </div>
+        ${errHtml}
+        <h3 class="drawer-h">产物（${arts.length}）</h3>
+        ${renderAdJobArtifacts(job.id, arts)}
+        ${job.prompt_snapshot ? `<h3 class="drawer-h">提示词快照</h3><pre class="code-block">${escapeHtml(job.prompt_snapshot)}</pre>` : ''}`;
+      jobDrawerBody.querySelector('[data-ad-open-comfy-graph]')?.addEventListener('click', () => {
+        void openComfyGraphModal(job, {
+          onRerunCreated: async (created) => {
+            if (created?.id) void openAdJobDrawer(created.id);
+          },
+        });
+      });
+    } catch (err) {
+      if (openAdJobId === jobId && jobDrawer.isConnected) {
+        jobDrawerBody.innerHTML = errorBox('作业详情', err, false);
+      }
+    }
+  };
+  root.querySelectorAll('[data-ad-job-open]').forEach((btn) => {
+    btn.addEventListener('click', () => void openAdJobDrawer(Number(btn.dataset.adJobOpen)));
+  });
+  root.querySelector('#ad-job-drawer-close')?.addEventListener('click', closeAdJobDrawer);
+  jobDrawer?.addEventListener('click', (e) => { if (e.target === jobDrawer) closeAdJobDrawer(); });
+  jobDrawer?.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAdJobDrawer(); });
   root.querySelector('[data-reference-usage-open]')?.addEventListener('click', () => openReferenceUsage(a));
 
   root.querySelectorAll('[data-preview]').forEach((img) => {
