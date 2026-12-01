@@ -2798,6 +2798,8 @@ export default {
     const linkedJobId = Number(getParam('generate'));
     if (linkedJobId > 0) openDrawer(linkedJobId);
     (async () => {
+      await refresh({ quiet: true });
+      if (!alive()) return;
       try {
         const [options, current, scenes] = await Promise.all([
           api.providerOptions(), api.currentProviders(),
@@ -2811,8 +2813,7 @@ export default {
         state.optionsError = err.message;
       }
       if (!alive()) return;
-      await refresh({ quiet: true });
-      if (!alive()) return;
+      paint();
       // 从分镜点「生成」过来：打开提交框并预填。只消费一次，
       // 刷新页面不会再弹；参数仍走服务端白名单与默认轨。
       const prefill = takeJobPrefill();
