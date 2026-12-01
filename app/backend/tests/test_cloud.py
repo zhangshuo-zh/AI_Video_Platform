@@ -877,9 +877,7 @@ def test_volc_image_adapter_specs():
         assert adapter.code == "volcengine" and adapter.key_env == "FV_KEY_VOLC"
     assert [(m.code, m.prices[0].amount_micros) for m in adapter.models] == [
         ("doubao-seedream-5-5-261028", 28_000), ("doubao-seedream-5-0-pro-260628", 25_000),
-        ("doubao-seedream-5-0-flash-260915", 15_000), ("doubao-seedream-5-0-lite-260128", 18_000),
-        ("doubao-seedream-5-0-260128", 25_000), ("doubao-seedream-4-5-251128", 25_000),
-        ("doubao-seedream-4-0-250828", 20_000), ("doubao-seedream-3-0-t2i-250415", 20_000),
+        ("doubao-seedream-5-0-flash-260915", 15_000), ("doubao-seedream-4-0-20260415", 20_000),
     ]
     for model in adapter.models:
         params = {p.name: p for p in model.params}
