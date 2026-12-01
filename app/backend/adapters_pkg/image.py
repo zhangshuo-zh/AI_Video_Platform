@@ -250,3 +250,32 @@ _OPENAI_IMAGE = Adapter(
         )
     ),
 )
+
+
+_VOLC_IMAGE_PARAMS = (
+    Param("width", "int", 2048, 1024, 4096, required=False),
+    Param("height", "int", 2048, 1024, 4096, required=False),
+    Param("aspect_ratio", "str", "", required=False),
+    Param("watermark", "bool", False, required=False),
+    Param("image", "image", None, required=False, note="可选参考底图"),
+)
+
+_VOLC_IMAGE = Adapter(
+    code="volcengine", label="火山方舟（豆包 Seedream 图像）",
+    capability="image", backend="cloud", aliases=("volc", "ark", "seedream", "doubao"),
+    key_env="FV_KEY_VOLC", source="https://www.volcengine.com/docs/82379/1541523",
+    params_source="Volcengine Ark /api/v3/images/generations (Seedream)",
+    models=tuple(
+        ModelSpec(code=code, label=label, params=_VOLC_IMAGE_PARAMS, prices=(
+            Price(label="标准出图（每张）", unit="image", currency="CNY",
+                  amount_micros=amount, default_quantity=1,
+                  source="https://www.volcengine.com/docs/82379/1541523"),
+        ))
+        for code, label, amount in (
+            ("doubao-seedream-5-0-260128", "豆包 Seedream 5.0", 25_000),
+            ("doubao-seedream-4-5-251128", "豆包 Seedream 4.5", 25_000),
+            ("doubao-seedream-4-0-250828", "豆包 Seedream 4.0", 20_000),
+            ("doubao-seedream-3-0-t2i-250415", "豆包 Seedream 3.0", 20_000),
+        )
+    ),
+)

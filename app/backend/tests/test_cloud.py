@@ -869,3 +869,68 @@ def test_openai_image_edit_multipart(monkeypatch, tmp_path):
     for part in (b'name="image"', b'reference-image', b'name="model"', b'gpt-image-1.5', b'edit cat', b'1024x1024', b'high'):
         assert part in req.data
     assert out.read_bytes() == b"edited"
+
+
+def test_volc_image_adapter_specs():
+    for alias in ("volcengine", "volc", "ark", "seedream", "doubao"):
+        adapter = adapters.find("image", "cloud", alias)
+        assert adapter.code == "volcengine" and adapter.key_env == "FV_KEY_VOLC"
+    assert [(m.code, m.prices[0].amount_micros) for m in adapter.models] == [
+        ("doubao-seedream-5-0-260128", 25_000), ("doubao-seedream-4-5-251128", 25_000),
+        ("doubao-seedream-4-0-250828", 20_000), ("doubao-seedream-3-0-t2i-250415", 20_000),
+    ]
+    for model in adapter.models:
+        params = {p.name: p for p in model.params}
+        assert set(params) == {"width", "height", "aspect_ratio", "watermark", "image"}
+        assert (params["width"].default, params["width"].minimum, params["width"].maximum) == (2048, 1024, 4096)
+        assert params["watermark"].default is False and not params["image"].required
+
+
+@pytest.mark.parametrize("params,size", [
+    ({"aspect_ratio": "3:4", "width": 4096, "height": 1024}, "1728x2304"),
+    ({"aspect_ratio": "16:9"}, "2560x1440"), ({"aspect_ratio": "9:16"}, "1440x2560"),
+    ({"aspect_ratio": "4:3"}, "2304x1728"), ({"width": 1024, "height": 2048}, "1728x2304"),
+    ({}, "2048x2048"),
+])
+def test_volc_image_generation(monkeypatch, tmp_path, params, size):
+    import base64
+    monkeypatch.setenv("FV_KEY_VOLC", SECRET)
+    monkeypatch.setenv("VOLC_BASE_URL", "https://example.com/api/v3/")
+    calls = []
+    def post(url, body, headers, timeout):
+        calls.append((url, body, headers))
+        return 200, {}, {"created": 123, "data": [{"b64_json": base64.b64encode(b"png-data").decode()}]}
+    monkeypatch.setattr(cloud_run, "_post_json", post)
+    out = tmp_path / "out.png"
+    result = {}
+    assert cloud_run._volc_image({"model": "seedream", "prompt": "cat", "params": params,
+                                  "key_env": "FV_KEY_VOLC", "output": str(out)}, result) == 0
+    assert calls == [("https://example.com/api/v3/images/generations",
+                      {"model": "seedream", "prompt": "cat", "size": size,
+                       "response_format": "b64_json", "watermark": False},
+                      {"Authorization": f"Bearer {SECRET}"})]
+    assert out.read_bytes() == b"png-data"
+    assert result["bytes"] == 8 and result["mime_type"] == "image/png" and result["http_status"] == 200
+    assert result["response_meta"]["size"] == size and result["latency_ms"] >= 0
+
+
+def test_volc_image_reference(monkeypatch, tmp_path):
+    import base64
+    monkeypatch.setenv("FV_KEY_VOLC", SECRET)
+    monkeypatch.delenv("VOLC_BASE_URL", raising=False)
+    monkeypatch.setenv("ARK_BASE_URL", "https://example.com/ark/")
+    calls = []
+    def post(url, body, headers, timeout):
+        calls.append((url, body))
+        return 200, {}, {"data": [{"b64_json": base64.b64encode(b"edited").decode()}]}
+    monkeypatch.setattr(cloud_run, "_post_json", post)
+    reference = tmp_path / "reference.jpg"
+    reference.write_bytes(b"reference")
+    out = tmp_path / "out.png"
+    assert cloud_run._volc_image({"model": "seedream", "prompt": "edit", "params": {"watermark": True},
+                                  "reference_image": str(reference), "key_env": "FV_KEY_VOLC",
+                                  "output": str(out)}, {}) == 0
+    assert calls[0][0] == "https://example.com/ark/images/generations"
+    assert calls[0][1]["image"] == "data:image/jpeg;base64," + base64.b64encode(b"reference").decode()
+    assert calls[0][1]["watermark"] is True
+    assert out.read_bytes() == b"edited"

@@ -475,6 +475,58 @@ def _openai_image(request: dict, result: dict) -> int:
     return 0
 
 
+
+def _volc_image(request: dict, result: dict) -> int:
+    params = request.get("params") or {}
+    ratio = str(params.get("aspect_ratio") or "").strip()
+    if ratio in ("3:4", "9:16", "2:3"):
+        size = "1440x2560" if ratio == "9:16" else "1728x2304"
+    elif ratio in ("16:9", "4:3", "3:2"):
+        size = "2304x1728" if ratio == "4:3" else "2560x1440"
+    elif ratio == "1:1":
+        size = "2048x2048"
+    else:
+        width, height = float(params.get("width") or 2048), float(params.get("height") or 2048)
+        size = "1728x2304" if height > width else "2560x1440" if width > height else "2048x2048"
+    base = (os.environ.get("VOLC_BASE_URL") or os.environ.get("ARK_BASE_URL")
+            or "https://ark.cn-beijing.volces.com/api/v3").rstrip("/")
+    secret = os.environ.get(request.get("key_env") or "", "")
+    body = {"model": request["model"], "prompt": request["prompt"], "size": size,
+            "response_format": "b64_json", "watermark": bool(params.get("watermark", False))}
+    reference = Path(request["reference_image"]) if request.get("reference_image") else None
+    if reference is not None and reference.is_file():
+        mime = mimetypes.guess_type(reference.name)[0] or "application/octet-stream"
+        encoded = base64.b64encode(reference.read_bytes()).decode("ascii")
+        body["image"] = f"data:{mime};base64,{encoded}"
+    timeout = float(request.get("http_timeout") or 120)
+    started = _now_ms()
+    status, _, data = _post_json(f"{base}/images/generations", body,
+                                  {"Authorization": f"Bearer {secret}"}, timeout)
+    result.update(http_status=status, latency_ms=_now_ms() - started)
+    images = data.get("data") if isinstance(data, dict) else None
+    item = images[0] if isinstance(images, list) and images and isinstance(images[0], dict) else {}
+    out = Path(request["output"])
+    if item.get("b64_json"):
+        image = base64.b64decode(item["b64_json"], validate=True)
+        if not image:
+            raise _ProviderError("empty_response", "火山方舟图像接口返回空图片")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+        try:
+            tmp.write_bytes(image)
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
+        count = len(image)
+    elif item.get("url"):
+        count = _download(str(item["url"]), out, timeout)
+    else:
+        raise _ProviderError("empty_response", "火山方舟图像接口未返回图片")
+    result.update(bytes=count, mime_type="image/png",
+                  response_meta={"created": data.get("created"), "size": size})
+    return 0
+
+
 def _gemini_image(request: dict, result: dict) -> int:
     """图像：调用 Google Gemini (Nano Banana) generateContent 生成图片并写入 output。"""
     model = str(request.get("model") or "")
@@ -791,6 +843,8 @@ def run(request_path: Path) -> int:
                 code = _gemini(request, result)
         elif provider == "openai" and request.get("capability") == "image":
             code = _openai_image(request, result)
+        elif provider == "volcengine" and request.get("capability") == "image":
+            code = _volc_image(request, result)
         elif provider == "wan":
             code = _wan(request, result)
         else:
