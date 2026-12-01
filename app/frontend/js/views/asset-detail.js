@@ -1993,7 +1993,14 @@ export function mountDetail(root, id) {
     const isNon2D = tvStyle === '25d' || tvStyle === '3d';
     const negGender = isMale ? ', 1girl, female, woman, girl, breasts, skirt, lipstick' : (isFemale ? ', 1boy, male, man, beard' : '');
     const negAntiChibi = isNon2D && !wantsYouth ? ', chibi, loli, shota, child, 2d, cel-shaded, lineart' : '';
-    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, jpeg artifacts, watermark, text${negAntiChibi}${negGender}`;
+    const isAncient = genreKey === 'xianxia' || genreKey === 'guofeng_wuxia';
+    const negModernFootwear = isAncient
+      ? ', striped socks, socks, stockings, modern shoes, leather shoes, oxfords, sneakers, sandals, flip-flops, bare feet, cropped pants, shorts, capri pants, exposed ankles, modern clothing'
+      : '';
+    const ancientLowerEn = isAncient
+      ? ', wearing floor-length flowing traditional Chinese hanfu robes extending down to the ankles and traditional Chinese cloth boots matching the upper outfit'
+      : '';
+    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, jpeg artifacts, watermark, text${negAntiChibi}${negGender}${negModernFootwear}`;
     const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, high angle, top-down view`;
     const negThreeView = `${negCommon}, (four views, 4 views, four figures, duplicate view, 2 front views:1.4), high angle, top-down view`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, over shoulder, profile, side view, palms facing viewer`;
@@ -2062,10 +2069,16 @@ export function mountDetail(root, id) {
       return;
     }
 
-    const followSpecs = [
+    const coverPurpose = (targetAsset.image_purposes?.[coverRefPath] || a.image_purposes?.[coverRefPath] || '').trim();
+    const allViewSpecs = [
+      {
+        purpose: '封面定妆', label: '封面定妆',
+        prompt: `Keep the exact same East Asian ${genderWord}character, face, hair, hairpin, outfit fabric, and accessories from the reference image; show ${genderPronoun} head-to-toe full body front view standing straight facing viewer${ancientLowerEn}, traditional boots clearly visible, clean solid white background`,
+        params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, cropped, half-body, waist-up, thigh-up` } : {}) },
+      },
       {
         purpose: '三视图', label: '三视图',
-        prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-panel character turnaround sheet with exactly three distinct full-body views side by side: LEFT panel is straight-on front view facing camera; CENTER panel is a strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible, NOT facing camera); RIGHT panel is straight-on back view facing away with back of head and back of hands facing viewer and thumbs inward; clean solid white background, do not use high-angle view, no duplicate front views, do not draw a fourth figure`,
+        prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image${ancientLowerEn}; generate an eye-level orthographic 3-panel character turnaround sheet with exactly three distinct full-body views side by side: LEFT panel is straight-on front view facing camera; CENTER panel is a strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible, NOT facing camera); RIGHT panel is straight-on back view facing away with back of head and back of hands facing viewer and thumbs inward; clean solid white background, do not use high-angle view, no duplicate front views, do not draw a fourth figure`,
         params: isMflux ? { width: 768, height: 512 } : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
       },
       {
@@ -2075,10 +2088,12 @@ export function mountDetail(root, id) {
       },
       {
         purpose: '背面细节', label: '背面细节',
-        prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; show ${genderPronoun} full body strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`,
+        prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image${ancientLowerEn}; show ${genderPronoun} full body strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of long robe visible, clean solid white background`,
         params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
       },
     ];
+    const skippedPurpose = allViewSpecs.some((s) => s.purpose === coverPurpose) ? coverPurpose : '封面定妆';
+    const followSpecs = allViewSpecs.filter((s) => s.purpose !== skippedPurpose);
 
     btn.textContent = '提交中…';
     const stamp = Date.now();
@@ -2122,7 +2137,7 @@ export function mountDetail(root, id) {
     }
     setSavingAsset(false);
     if (submittedList.length) {
-      const targetPurposes = new Set(['三视图', '面部特写', '背面细节']);
+      const targetPurposes = new Set(followSpecs.map((s) => s.purpose));
       const stalePaths = (targetAsset.ref_images || []).filter((p) => p !== coverRefPath && targetPurposes.has(targetAsset.image_purposes?.[p]));
       for (const oldPath of stalePaths) {
         await api.deleteAssetImage(targetAsset.id, oldPath).catch(() => {});
