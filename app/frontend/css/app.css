@@ -4676,7 +4676,7 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .cg-save-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--hover-soft); flex: 0 0 auto; }
 .cg-save-bar .ctl { flex: 1 1 240px; min-width: 180px; }
 .cg-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; }
-.cg-viewport { position: relative; overflow: hidden; height: 100%; min-height: 360px; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); background: var(--field); background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 18px 18px; cursor: grab; user-select: none; }
+.cg-viewport { position: relative; overflow: hidden; height: 100%; min-height: 360px; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); background: var(--field); background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 18px 18px; cursor: grab; user-select: none; touch-action: none; }
 .cg-viewport:active { cursor: grabbing; }
 .cg-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .cg-svg { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }

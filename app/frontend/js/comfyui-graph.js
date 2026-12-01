@@ -211,9 +211,26 @@ export function mountComfyGraphEditor(container, {
   const saveBar = container.querySelector('[data-cg-save-bar]');
   const tplNameInput = container.querySelector('[data-cg-tpl-name]');
 
+  const MIN_SCALE = 0.25;
+  const MAX_SCALE = 2.2;
+  const clampScale = (v) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, v));
+
   const applyTransform = () => {
     stage.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
     if (zoomLabel) zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+  };
+
+  const zoomAt = (nextScale, clientX, clientY) => {
+    const clamped = clampScale(nextScale);
+    const rect = viewport.getBoundingClientRect();
+    const vx = (clientX ?? (rect.left + rect.width / 2)) - rect.left;
+    const vy = (clientY ?? (rect.top + rect.height / 2)) - rect.top;
+    const sx = (vx - panX) / scale;
+    const sy = (vy - panY) / scale;
+    scale = clamped;
+    panX = vx - sx * scale;
+    panY = vy - sy * scale;
+    applyTransform();
   };
 
   const renderInspector = () => {
@@ -344,28 +361,98 @@ export function mountComfyGraphEditor(container, {
 
   container.querySelectorAll('[data-cg-zoom]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      scale = Math.max(0.4, Math.min(1.6, scale + Number(btn.dataset.cgZoom)));
-      applyTransform();
+      zoomAt(scale + Number(btn.dataset.cgZoom));
     });
   });
   container.querySelector('[data-cg-fit]')?.addEventListener('click', fitToViewport);
 
-  let dragging = false;
-  let dragStart = { x: 0, y: 0, panX: 0, panY: 0 };
+  // 触控板双指捏合（ctrlKey wheel / Safari gesture）与双指滑动平移
+  viewport.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      const factor = Math.exp(-e.deltaY * 0.01);
+      zoomAt(scale * factor, e.clientX, e.clientY);
+      return;
+    }
+    panX -= e.deltaX;
+    panY -= e.deltaY;
+    applyTransform();
+  }, { passive: false });
+
+  let gestureStartScale = scale;
+  viewport.addEventListener('gesturestart', (e) => {
+    e.preventDefault();
+    gestureStartScale = scale;
+  });
+  viewport.addEventListener('gesturechange', (e) => {
+    e.preventDefault();
+    if (typeof e.scale === 'number' && e.scale > 0) {
+      zoomAt(gestureStartScale * e.scale, e.clientX, e.clientY);
+    }
+  });
+  viewport.addEventListener('gestureend', (e) => {
+    e.preventDefault();
+  });
+
+  // 单指/鼠标拖拽平移 + 触屏双指捏合缩放
+  const activePointers = new Map();
+  let dragAnchor = null;
+  let pinchAnchor = null;
+  const getPinchState = () => {
+    const pts = [...activePointers.values()];
+    if (pts.length < 2) return null;
+    const [a, b] = pts;
+    return {
+      dist: Math.hypot(b.x - a.x, b.y - a.y) || 1,
+      midX: (a.x + b.x) / 2,
+      midY: (a.y + b.y) / 2,
+    };
+  };
+
   viewport.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('[data-cg-node]')) return;
-    dragging = true;
-    dragStart = { x: e.clientX, y: e.clientY, panX, panY };
+    if (activePointers.size === 0 && e.target.closest('[data-cg-node]')) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     viewport.setPointerCapture?.(e.pointerId);
+    if (activePointers.size === 1) {
+      pinchAnchor = null;
+      dragAnchor = { x: e.clientX, y: e.clientY, panX, panY };
+    } else if (activePointers.size === 2) {
+      dragAnchor = null;
+      pinchAnchor = getPinchState();
+    }
   });
   viewport.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    panX = dragStart.panX + (e.clientX - dragStart.x);
-    panY = dragStart.panY + (e.clientY - dragStart.y);
-    applyTransform();
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size >= 2) {
+      const next = getPinchState();
+      if (next && pinchAnchor) {
+        panX += next.midX - pinchAnchor.midX;
+        panY += next.midY - pinchAnchor.midY;
+        zoomAt(scale * (next.dist / pinchAnchor.dist), next.midX, next.midY);
+        pinchAnchor = next;
+      }
+      return;
+    }
+    if (dragAnchor) {
+      panX = dragAnchor.panX + (e.clientX - dragAnchor.x);
+      panY = dragAnchor.panY + (e.clientY - dragAnchor.y);
+      applyTransform();
+    }
   });
-  viewport.addEventListener('pointerup', () => { dragging = false; });
-  viewport.addEventListener('pointercancel', () => { dragging = false; });
+  const endPointer = (e) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 1) {
+      const [rem] = activePointers.values();
+      dragAnchor = { x: rem.x, y: rem.y, panX, panY };
+      pinchAnchor = null;
+    } else if (activePointers.size === 0) {
+      dragAnchor = null;
+      pinchAnchor = null;
+    }
+  };
+  viewport.addEventListener('pointerup', endPointer);
+  viewport.addEventListener('pointercancel', endPointer);
 
   container.querySelector('[data-cg-save-tpl]')?.addEventListener('click', () => {
     if (!saveBar) return;
