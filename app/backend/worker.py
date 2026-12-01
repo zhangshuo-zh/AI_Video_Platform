@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 
 import adapters
@@ -127,8 +128,9 @@ STOP = False
 
 
 def _pump(proc: subprocess.Popen[bytes], log, job, wid: str, deadline: float | None = None,
-          private_values: tuple[str, ...] = ()) -> None:
-    """把子进程输出边跑边写进日志；每 0.2 秒续租并看一次取消。
+          private_values: tuple[str, ...] = (),
+          capture: Callable[[bytes], None] | None = None) -> None:
+    """流式记日志，按时钟检查取消与续租，直至子进程退出。
 
     用 os.read + select 而不是 readline：模型输出里有 tqdm 的 \r 进度条，
     readline 会一直等换行，日志看起来像"卡住了"。
@@ -139,7 +141,8 @@ def _pump(proc: subprocess.Popen[bytes], log, job, wid: str, deadline: float | N
     stdout = proc.stdout
     if stdout is None:
         raise JobFailure("adapter_start_failed", "执行器没有提供标准输出流")
-    fd = stdout.fileno()
+    fd: int | None = stdout.fileno()
+    next_check = 0.0
     last_beat = 0.0
     db = _db_guard(log)
     output = OutputLog(log, private_output_values(job) + private_values)
@@ -148,35 +151,70 @@ def _pump(proc: subprocess.Popen[bytes], log, job, wid: str, deadline: float | N
             if STOP:
                 _terminate(proc)
                 raise JobFailure("worker_stopped", "worker 收到停止信号，作业未完成；可以重试")
-            if deadline is not None and time.monotonic() > deadline:
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
                 _terminate(proc)
                 raise JobFailure("run_timeout",
                                  f"执行超过上限 {WORKER_MAX_RUNTIME_SECONDS} 秒，已终止；"
                                  "先看日志再决定是否重试")
-            status = db(jobs.status_of, job["id"], label="查取消状态")
-            if status == "cancel_requested":
-                _terminate(proc)
-                raise Cancelled("收到取消请求")
+            if now >= next_check:
+                next_check = now + 0.2
+                status = db(jobs.status_of, job["id"], label="查取消状态")
+                if status == "cancel_requested":
+                    _terminate(proc)
+                    raise Cancelled("收到取消请求")
+                if db(jobs.renew, job["id"], wid, WORKER_LEASE_SECONDS, label="续租") is False:
+                    _terminate(proc)
+                    raise JobOwnershipLost(job["id"], wid, "execution")
+                if now - last_beat >= 2:
+                    db(jobs.heartbeat, wid, os.getpid(), job["id"],
+                       adapters.MANIFEST_VERSION, label="心跳")
+                    last_beat = now
+            if fd is None:
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+                continue
             ready, _, _ = select.select([fd], [], [], 0.2)
             if ready:
                 chunk = os.read(fd, 8192)
                 if not chunk:
-                    break
-                output.write(chunk)
-            # 续租与心跳不能挂在"没输出"上：模型连续刷进度条时管道一直 ready，
-            # 如果只在 else 分支续租，租约到期就会被恢复逻辑误判成 worker 死了。
-            db(jobs.renew, job["id"], wid, WORKER_LEASE_SECONDS, label="续租")
-            if time.monotonic() - last_beat >= 2:
-                db(jobs.heartbeat, wid, os.getpid(), job["id"],
-                   adapters.MANIFEST_VERSION, label="心跳")
-                last_beat = time.monotonic()
-            if proc.poll() is not None:
+                    fd = None
+                else:
+                    output.write(chunk)
+                    if capture is not None:
+                        capture(chunk)
+            if fd is not None and proc.poll() is not None:
                 # 进程已退出，但管道里可能还有尾巴；再读一轮由 select 处理
                 ready, _, _ = select.select([fd], [], [], 0.05)
                 if not ready:
                     break
     finally:
         output.finish()
+
+
+def _run_postprocess(argv: list[str], label: str, log, job, wid: str, deadline: float) -> str:
+    tail = bytearray()
+
+    def capture(chunk: bytes) -> None:
+        tail.extend(chunk)
+        if len(tail) > 128 * 1024:
+            del tail[:-128 * 1024]
+
+    try:
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, start_new_session=True,
+                              env=_child_env(None)) as proc:
+            try:
+                _pump(proc, log, job, wid, deadline=deadline, capture=capture)
+            finally:
+                if proc.poll() is None:
+                    _terminate(proc)
+    except OSError as exc:
+        raise interpolate.InterpolateUnavailable(f"{label}执行失败：{type(exc).__name__}") from exc
+    if proc.returncode != 0:
+        raise interpolate.InterpolateUnavailable(f"{label}退出码 {proc.returncode}，请查看作业日志")
+    return tail.decode("utf-8", errors="replace")
 
 
 def _run_spec(job, spec: runners.RunSpec, log, wid: str,
@@ -187,6 +225,7 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
     回执文件；本地作业没有这个东西，第三项就是 None。
     """
     started = time.monotonic()
+    deadline = started + WORKER_MAX_RUNTIME_SECONDS
     child_rss_kb = 0
     _write(log, "命令：" + json.dumps(_argv_for_record(spec.argv),
                                       ensure_ascii=False))
@@ -204,7 +243,7 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
                          f"起不了子进程：{exc.strerror or exc}") from exc
     watch = _RssWatch(proc.pid).start()
     try:
-        _pump(proc, log, job, wid, deadline=started + WORKER_MAX_RUNTIME_SECONDS,
+        _pump(proc, log, job, wid, deadline=deadline,
               private_values=tuple(env.get(key, "") for key in spec.pass_env))
         return_code = proc.wait()
     except JobFailure as exc:
@@ -229,7 +268,6 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
         except OSError:
             pass
 
-    elapsed = int((time.monotonic() - started) * 1000)
     extra["command"] = _argv_for_record(spec.argv)
     extra["runner"] = spec.runner
     extra.update({k: v for k, v in spec.meta.items()
@@ -286,8 +324,9 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
             try:
                 metrics = interpolate.interpolate(
                     spec.expected[0], spec.cwd, int(job["id"]),
-                    float(plan["to_fps"]), log=log)
-            except (interpolate.InterpolateUnavailable,
+                    float(plan["to_fps"]), log=log,
+                    execute=lambda argv, label: _run_postprocess(argv, label, log, job, wid, deadline))
+            except (interpolate.InterpolateUnavailable, MediaInvalid,
                     runners.RunnerUnavailable) as exc:
                 raise JobFailure("interpolate_failed",
                                  getattr(exc, "message", None) or str(exc),
@@ -302,7 +341,7 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
         except MediaInvalid as exc:
             raise JobFailure("invalid_output", exc.message, return_code) from exc
     _write(log, "产物：" + "、".join(jobfiles.relative(p) for p in paths))
-    return [jobfiles.relative(p) for p in paths], elapsed, request_id
+    return [jobfiles.relative(p) for p in paths], int((time.monotonic() - started) * 1000), request_id
 
 
 def process(job, wid: str, limits: dict | None = None) -> None:
@@ -366,7 +405,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                 extra["provider"] = receipt
             cancel_request_id = receipt.get("request_id")
             supplier_cancel: dict = {}
-            if cancel_request_id and spec is not None:
+            if cancel_request_id and spec is not None and job["execution_mode"] == "cloud":
                 _key_envs = [e for e in (spec.pass_env or ())
                              if e.endswith(("_API_KEY", "_KEY", "_TOKEN"))]
                 supplier_cancel = cloud_run.cancel_task(

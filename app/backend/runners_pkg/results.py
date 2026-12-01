@@ -73,6 +73,8 @@ def provider_receipt(spec: RunSpec) -> dict:
                 "bytes", "usage", "response_meta", "error", "checkpoint", "checkpoints"):
         if key in raw:
             keep[key] = raw[key]
+    if spec.runner == "comfyui" and isinstance(raw.get("prompt_id"), str) and raw["prompt_id"]:
+        keep["prompt_id"] = keep["request_id"] = raw["prompt_id"]
     return keep
 
 

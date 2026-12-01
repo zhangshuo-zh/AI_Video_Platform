@@ -51,6 +51,28 @@ def _table_names() -> set[str]:
             "SELECT name FROM sqlite_master WHERE type='table'")}
 
 
+def test_外键检查失败回滚本次迁移的表和版本(tmp_path, monkeypatch):
+    import sqlite3
+
+    path = tmp_path / "upgrade.db"
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    (migrations / "9001_parent.sql").write_text("CREATE TABLE parent(id INTEGER PRIMARY KEY);")
+    invalid = migrations / "9002_children.sql"
+    invalid.write_text("CREATE TABLE child(pid INTEGER REFERENCES parent(id)); INSERT INTO child VALUES (9);")
+    monkeypatch.setattr(migrate, "DB_PATH", path)
+    monkeypatch.setattr(migrate, "MIGRATIONS_DIR", migrations)
+
+    with pytest.raises(RuntimeError, match="9002_children.sql 外键校验不通过"):
+        migrate.migrate(verbose=False)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT version FROM schema_version").fetchall() == [(9001,)]
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name='child'").fetchone() is None
+    invalid.write_text("CREATE TABLE child(pid INTEGER REFERENCES parent(id)); INSERT INTO child VALUES (NULL);")
+    assert migrate.migrate(verbose=False) == 1
+    assert migrate.migrate(verbose=False) == 0
+
+
 # ---------------------------------------------------------------- 备份
 def test_备份只留最近五份且带走_sidecar(tmp_path, monkeypatch):
     """老代码用 glob('.bak-*') 数份数，把 -wal/-shm 也当成独立备份：

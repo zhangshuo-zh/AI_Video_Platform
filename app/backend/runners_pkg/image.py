@@ -8,6 +8,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import jobfiles
 import runtime
 
 from .cloud import _secret_envs
@@ -277,6 +278,61 @@ def _apply_project_art_style(prompt_text: str, negative: str, job) -> tuple[str,
     return prompt_text, negative
 
 
+def _comfyui_retry_record(job_id: int, suffix: str, *, max_bytes: int) -> dict:
+    rel = f"{job_id}/outputs/{job_id}-comfyui-{suffix}.json"
+    try:
+        path = jobfiles._resolve(rel)
+        if path != jobfiles.JOBS_DIR.resolve() / rel:
+            raise ValueError("redirected job file")
+        with path.open("rb") as source:
+            data = source.read(max_bytes + 1)
+        if len(data) <= max_bytes:
+            value = json.loads(data)
+            if isinstance(value, dict):
+                return value
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError, RuntimeError, jobfiles.JobPathError):
+        pass
+    raise RunnerUnavailable("原 ComfyUI 作业记录无法读取，请先核对引擎队列")
+
+
+def _comfyui_resume(job, endpoint: str) -> dict:
+    parent_id = job["retry_of_job_id"] if "retry_of_job_id" in job.keys() else None
+    if parent_id is None:
+        return {}
+    from repositories.jobs import jobs
+
+    child_id = job["id"]
+    while parent_id is not None:
+        original = jobs.get(parent_id)
+        if (original is None or parent_id >= child_id
+                or original["project_id"] != job["project_id"]
+                or original["provider_code"] != job["provider_code"]
+                or original["engine_instance_id"] != job["engine_instance_id"]):
+            raise RunnerUnavailable("无法确认原 ComfyUI 作业归属，请先核对引擎队列")
+        receipt = _comfyui_retry_record(parent_id, "receipt", max_bytes=65536)
+        error = receipt.get("error")
+        if error == "comfyui_exec_error":
+            # 引擎已明确结束这条任务，允许重新提交。
+            return {}
+        prompt_id = receipt.get("prompt_id") or original["provider_request_id"]
+        if prompt_id:
+            request = _comfyui_retry_record(parent_id, "request", max_bytes=2_000_000)
+            if request.get("engine") != "comfyui" or request.get("endpoint") != endpoint:
+                raise RunnerUnavailable("原 ComfyUI 任务的引擎端点无法匹配，请先核对原引擎")
+            checkpoints = receipt.get("checkpoints")
+            return {"resume_prompt_id": prompt_id,
+                    "resume_checkpoints": checkpoints if isinstance(checkpoints, list) else []}
+        if (receipt.get("submission_uncertain", error in
+                       ("comfyui_submit_unconfirmed", "comfyui_no_prompt_id", "comfyui_submit_failed"))
+                or (not receipt and original["error_code"] in
+                    ("provider_comfyui_submit_failed", "provider_comfyui_no_prompt_id"))):
+            raise RunnerUnavailable("原 ComfyUI 提交未确认，请先在引擎队列核对")
+        child_id, parent_id = parent_id, original["retry_of_job_id"]
+    return {}
+
+
 def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
     """ComfyUI：把参数注入 API Workflow JSON，经由 engine_http_run 跑 /prompt→/history→/view。"""
     _, endpoint, secret_env = _probe_job_engine(job, "comfyui", "ComfyUI")
@@ -284,22 +340,25 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
     receipt = outputs / f"{job['id']}-comfyui-receipt.json"
     request_path = outputs / f"{job['id']}-comfyui-request.json"
 
-    init_image = str(params.get("image") or "").strip()
+    resume = _comfyui_resume(job, endpoint)
+    workflow: dict = {}
     init_target: Path | None = None
-    if init_image:
-        init_target = _resolve_input_image(init_image, job, label="参考底图")
-    raw_wf = str(params.get("workflow_json") or "").strip()
-    prompt_text = str(job["prompt_snapshot"] or "")
-    eff_params = dict(params)
-    if not raw_wf:
-        prompt_text, neg = _apply_project_art_style(prompt_text, str(eff_params.get("negative_prompt") or "").strip(), job)
-        if neg:
-            eff_params["negative_prompt"] = neg
-    workflow = _comfyui_workflow_payload(
-        prompt_text,
-        eff_params,
-        init_filename="__UPLOADED_IMAGE__" if init_target is not None else None,
-    )
+    if not resume:
+        init_image = str(params.get("image") or "").strip()
+        if init_image:
+            init_target = _resolve_input_image(init_image, job, label="参考底图")
+        raw_wf = str(params.get("workflow_json") or "").strip()
+        prompt_text = str(job["prompt_snapshot"] or "")
+        eff_params = dict(params)
+        if not raw_wf:
+            prompt_text, neg = _apply_project_art_style(prompt_text, str(eff_params.get("negative_prompt") or "").strip(), job)
+            if neg:
+                eff_params["negative_prompt"] = neg
+        workflow = _comfyui_workflow_payload(
+            prompt_text,
+            eff_params,
+            init_filename="__UPLOADED_IMAGE__" if init_target is not None else None,
+        )
     request: dict = {
         "engine": "comfyui",
         "endpoint": endpoint,
@@ -310,6 +369,7 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
         "receipt": str(receipt),
         "poll_interval": 0.8,
         "poll_timeout": 300,
+        **resume,
     }
     if secret_env:
         request["secret_env"] = secret_env

@@ -218,6 +218,32 @@ class TestService:
         worker_limit.forget()
         return worker_limit
 
+    def test_评估在写锁外且重新合并并发局部设置(self, tmp_path, monkeypatch):
+        wl = self._prepare(tmp_path, monkeypatch)
+        import concurrency_plan as cp
+        import db
+        from models import WorkerLimitIn
+        from services.jobs_pkg import monitor
+
+        assess = cp.assess
+        assessed = []
+
+        def raced(*args, **kwargs):
+            assert db._HELD.get() is None
+            assessed.append(kwargs["limits"])
+            if len(assessed) == 1:
+                wl.save(global_max=None, per={"video": 3})
+            return assess(*args, **kwargs)
+
+        monkeypatch.setattr(cp, "assess", raced)
+        try:
+            out = monitor.set_concurrency(WorkerLimitIn(global_max=2, acknowledge_risk=True))
+            assert out["global_max"] == 2 and out["per"] == {"video": 3}
+            assert assessed[-1] == {"global": 2, "per": {"video": 3}}
+            assert len(assessed) == 2
+        finally:
+            wl.forget()
+
     def test_危险档不勾确认要被拒(self, tmp_path, monkeypatch):
         """`claim_next` 只认数字——存进去下一轮真会去领那么多条。
         所以这里必须在写库之前拦住，而不是存下再提醒。"""

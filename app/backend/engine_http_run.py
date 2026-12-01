@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -162,24 +163,12 @@ def _comfyui_first_image(history_entry: dict) -> dict | None:
     return None
 
 
-def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Path) -> int:
-    started = time.monotonic()
-    secret_env = (request.get("secret_env") or "").strip()
-    timeout = int(request.get("timeout") or 120)
-    poll_timeout = float(request.get("poll_timeout") or 300)
-    poll_interval = max(0.02, float(request.get("poll_interval") or 0.8))
-    if not endpoint:
-        return _finish(receipt_path, ok=False, code="endpoint_missing",
-                       message="没有可用的 ComfyUI 端点（实例没登记或已停用）")
-    workflow = request.get("workflow")
-    if not isinstance(workflow, dict) or not workflow:
-        return _finish(receipt_path, ok=False, code="workflow_missing",
-                       message="ComfyUI workflow 定义为空")
-    try:
-        headers = _comfyui_headers(secret_env)
-    except ValueError as exc:
-        return _finish(receipt_path, ok=False, code="secret_env_missing", message=str(exc))
+def _valid_prompt_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is not None
 
+
+def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
+                    receipt_path: Path, headers: dict[str, str], timeout: int) -> tuple[str, list[str]] | int:
     checkpoint = None
     used_checkpoints: list[str] = []
     for node in workflow.values():
@@ -242,6 +231,8 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
         {"prompt": workflow, "client_id": request.get("client_id") or "fastvideo"},
         ensure_ascii=False,
     ).encode("utf-8")
+    _write_receipt(receipt_path, {"ok": False, "error": "comfyui_submit_unconfirmed",
+                                  "submission_uncertain": True})
     try:
         raw = _safe_read_with_retry(
             lambda: Request(
@@ -263,22 +254,60 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
         except (OSError, HTTPException, ValueError):
             pass
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
-                       message=f"提交 ComfyUI /prompt 失败：{exc}" + (f"（{detail}）" if detail else ""),
-                       endpoint=endpoint)
+                       message=f"提交 ComfyUI /prompt 失败：HTTP {exc.code}" + (f"（{detail}）" if detail else ""),
+                       endpoint=endpoint, submission_uncertain=exc.code >= 500 or exc.code == 408)
     except (URLError, OSError, HTTPException, ValueError):
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
                        message="未收到有效的 ComfyUI 提交回执，请先核对引擎队列，再决定是否重试。",
-                       endpoint=endpoint)
+                       endpoint=endpoint, submission_uncertain=True)
 
+    prompt_id = submitted.get("prompt_id")
+    if not _valid_prompt_id(prompt_id):
+        prompt_id = ""
     node_errors = submitted.get("node_errors")
     if node_errors:
         return _finish(receipt_path, ok=False, code="comfyui_node_error",
-                       message=f"ComfyUI 工作流节点出错：{node_errors}", endpoint=endpoint)
-    prompt_id = str(submitted.get("prompt_id") or "").strip()
+                       message=f"ComfyUI 工作流节点出错：{node_errors}", endpoint=endpoint,
+                       prompt_id=prompt_id, checkpoints=used_checkpoints)
     if not prompt_id:
         return _finish(receipt_path, ok=False, code="comfyui_no_prompt_id",
-                       message="ComfyUI /prompt 未返回 prompt_id", endpoint=endpoint)
+                       message="ComfyUI /prompt 未返回有效任务 ID，请先核对引擎队列",
+                       endpoint=endpoint, submission_uncertain=True)
+    return prompt_id, used_checkpoints
 
+
+def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Path) -> int:
+    started = time.monotonic()
+    secret_env = (request.get("secret_env") or "").strip()
+    timeout = int(request.get("timeout") or 120)
+    poll_timeout = float(request.get("poll_timeout") or 300)
+    poll_interval = max(0.02, float(request.get("poll_interval") or 0.8))
+    if not endpoint:
+        return _finish(receipt_path, ok=False, code="endpoint_missing",
+                       message="没有可用的 ComfyUI 端点（实例没登记或已停用）")
+    try:
+        headers = _comfyui_headers(secret_env)
+    except ValueError as exc:
+        return _finish(receipt_path, ok=False, code="secret_env_missing", message=str(exc))
+
+    if "resume_prompt_id" in request:
+        prompt_id = request["resume_prompt_id"]
+        if not _valid_prompt_id(prompt_id):
+            return _finish(receipt_path, ok=False, code="comfyui_invalid_resume",
+                           message="原 ComfyUI 任务 ID 无效，请核对引擎队列")
+        used_checkpoints = request.get("resume_checkpoints") or []
+    else:
+        workflow = request.get("workflow")
+        if not isinstance(workflow, dict) or not workflow:
+            return _finish(receipt_path, ok=False, code="workflow_missing",
+                           message="ComfyUI workflow 定义为空")
+        submitted = _submit_comfyui(request, workflow, endpoint, receipt_path, headers, timeout)
+        if isinstance(submitted, int):
+            return submitted
+        prompt_id, used_checkpoints = submitted
+
+    _write_receipt(receipt_path, {"ok": False, "error": "", "prompt_id": prompt_id,
+                                 "engine": "comfyui", "checkpoints": used_checkpoints})
     history_url = f"{endpoint}/history/{prompt_id}"
     try:
         safenet.check_url(history_url)
@@ -313,7 +342,8 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
 
     if image_meta is None:
         return _finish(receipt_path, ok=False, code="comfyui_timeout",
-                       message="等待 ComfyUI 出图超时", prompt_id=prompt_id)
+                       message="等待 ComfyUI 出图超时，可重试继续查询原任务", prompt_id=prompt_id,
+                       checkpoints=used_checkpoints)
 
     view_qs = urlencode({
         "filename": str(image_meta.get("filename") or ""),
@@ -490,13 +520,18 @@ def main() -> int:
                    response_keys=sorted(data.keys()))
 
 
+
+def _write_receipt(path: Path, receipt: dict) -> None:
+    tmp = path.with_suffix(".json.part")
+    tmp.write_text(json.dumps(receipt, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 def _finish(receipt_path: Path, *, ok: bool, code: str, message: str,
             **extra) -> int:
     receipt = {"ok": ok, "error": ("" if ok else code),
                "message": message, **extra}
-    tmp = receipt_path.with_suffix(".json.part")
-    tmp.write_text(json.dumps(receipt, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(receipt_path)
+    _write_receipt(receipt_path, receipt)
     print(("ok" if ok else f"error {code}") + f" {message}"[:400], flush=True)
     return 0 if ok else 1
 

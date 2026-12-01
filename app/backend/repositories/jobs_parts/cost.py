@@ -2,9 +2,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from db import get_conn
+from db import read_snapshot
 
 from .common import BILLABLE_WHERE
+
+
+def _resource_number(path: str) -> str:
+    """Guard legacy JSON before extraction and retain bounded numeric metrics only."""
+    value = f"json_extract(resources_json, '$.{path}')"
+    return (f"CASE WHEN json_valid(resources_json) THEN CASE "
+            f"WHEN typeof({value}) IN ('integer','real') AND {value} BETWEEN 0 AND 1e15 "
+            f"THEN {value} END END")
 
 
 class JobsCostMixin:
@@ -14,7 +22,7 @@ class JobsCostMixin:
     def cost_summary(self, project_ids: list[int] | None) -> dict:
         """按币种 × 能力汇总。金额口径见 `BILLABLE_WHERE`，项目看板共用那一条。"""
         where, args = self._scope(project_ids)
-        with get_conn() as conn:
+        with read_snapshot() as conn:
             rows = conn.execute(
                 f"""SELECT currency, capability, billable_status,
                            SUM(cost_micros) AS total, COUNT(*) AS n
@@ -38,19 +46,17 @@ class JobsCostMixin:
             agg = conn.execute(
                 f"""SELECT COUNT(*) AS jobs,
                            SUM(COALESCE(elapsed_ms,
-                                        json_extract(resources_json, '$.wall_ms'), 0)) AS elapsed_ms,
-                           SUM(COALESCE(json_extract(resources_json, '$.cpu_ms'), 0)) AS cpu_ms,
-                           MAX(COALESCE(json_extract(resources_json, '$.max_rss_kb'), 0)) AS max_rss_kb
+                                        {_resource_number("wall_ms")}, 0)) AS elapsed_ms,
+                           SUM(COALESCE({_resource_number("cpu_ms")}, 0)) AS cpu_ms,
+                           MAX(COALESCE({_resource_number("max_rss_kb")}, 0)) AS max_rss_kb
                       FROM job
                      WHERE {where} AND execution_mode = 'local'""", args).fetchone()
             # 冷热提示词：只取那一个数，没有它的行直接跳过（SQL 侧就过滤掉）
             encodes = conn.execute(
-                f"""SELECT json_extract(resources_json,
-                                       '$.adapter_metrics.prompt_encode_s') AS encode_s
+                f"""SELECT {_resource_number("adapter_metrics.prompt_encode_s")} AS encode_s
                       FROM job
                      WHERE {where} AND execution_mode = 'local'
-                       AND json_extract(resources_json,
-                                        '$.adapter_metrics.prompt_encode_s') IS NOT NULL""",
+                       AND encode_s IS NOT NULL""",
                 args).fetchall()
         local_agg = {
             "jobs": int(agg["jobs"] or 0),
@@ -81,7 +87,7 @@ class JobsCostMixin:
         只读、单条聚合，不 JOIN 产物表：这条接口挂在工作台上，每次打开都跑。
         """
         where, args = self._scope(project_ids)
-        with get_conn() as conn:
+        with read_snapshot() as conn:
             by_group = conn.execute(
                 f"""SELECT status, capability,
                            COUNT(*) AS n,
@@ -106,13 +112,11 @@ class JobsCostMixin:
             # 每条能力各自的**采样**峰值。`child_peak_rss_sampled_kb` 是 worker
             # 里 `_RssWatch` 按秒采的这棵子进程树峰值；老的行没有这一栏，`json_extract`
             # 给 NULL，于是那一档显示「没读数」而不是拿 `child_max_rss_kb`（生命周期值）冒充。
+            sample = _resource_number("child_peak_rss_sampled_kb")
             peaks = conn.execute(
                 f"""SELECT capability,
-                           MAX(json_extract(resources_json,
-                                '$.child_peak_rss_sampled_kb')) AS peak_kb,
-                           SUM(CASE WHEN json_extract(resources_json,
-                                '$.child_peak_rss_sampled_kb') IS NOT NULL
-                                THEN 1 ELSE 0 END) AS n
+                           MAX({sample}) AS peak_kb,
+                           COUNT({sample}) AS n
                       FROM job
                      WHERE {where} AND status = 'succeeded'
                        AND execution_mode = 'local' AND json_valid(resources_json)

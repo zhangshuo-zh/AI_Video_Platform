@@ -14,11 +14,72 @@ import sqlite3
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 import worker
 from db import get_conn
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_补帧续租覆盖主进程结束之后(tmp_path, fresh_project, clean_queue, monkeypatch, cancel):
+    from types import SimpleNamespace
+
+    jobs = worker.jobs
+    job = jobs.create({"project_id": fresh_project(), "capability": "video", "kind": "video_local",
+                       "execution_mode": "local", "provider_code": "ffmpeg", "model_code": "test"})
+    wid = "test-interpolate"
+    claimed = jobs.claim_next(wid, 2)
+    assert claimed is not None and claimed["id"] == job["id"]
+    jobs.set_running(job["id"], wid)
+    monkeypatch.setattr(worker, "WORKER_LEASE_SECONDS", 2)
+    video = tmp_path / "movie.mp4"
+    video.write_bytes(b"original")
+    ready = tmp_path / "interpolating"
+    script = tmp_path / "interpolate.py"
+    script.write_text(
+        f"from pathlib import Path\nimport time\nPath({str(ready)!r}).touch()\n"
+        'time.sleep(3.3)\nprint(\'RESULT {"ok":true,"skipped":"test"}\')\n'
+    )
+    monkeypatch.setattr(worker.interpolate.runtime, "probe_rife", lambda: SimpleNamespace(
+        state="ok", values={"python": sys.executable, "script": str(script)}))
+    monkeypatch.setattr(worker.interpolate.validators, "probe_fps", lambda path, **kw: (16, 60))
+    monkeypatch.setattr(worker.runners, "verify", lambda spec: [video])
+    monkeypatch.setattr(worker.ffmpeg_runner, "post_check", lambda spec: None)
+    monkeypatch.setattr(worker.jobfiles, "relative", lambda path: path.name)
+    spec = worker.runners.RunSpec("ffmpeg", [sys.executable, "-c", "pass"], tmp_path, [video],
+                                  "video", {"interp": {"to_fps": 24}})
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(worker._run_spec, claimed, spec, io.StringIO(), wid, {})
+        deadline = time.monotonic() + 5
+        while not ready.exists() and not future.done() and time.monotonic() < deadline:
+            time.sleep(0.025)
+        assert ready.exists()
+        if cancel:
+            jobs.request_cancel(job["id"])
+            with pytest.raises(worker.Cancelled):
+                future.result(timeout=2)
+            jobs.cancelled(job["id"], wid)
+        else:
+            time.sleep(2.8)
+            assert jobs.recover_stale() == {"failed": 0, "cancelled": 0, "needs_attention": 0}
+            assert jobs.status_of(job["id"]) == "running"
+            paths, elapsed, _ = future.result(timeout=3)
+            assert paths == [video.name] and elapsed >= 3000
+            jobs.fail(job["id"], wid, "test_done", "", None, None, 1)
+    assert video.read_bytes() == b"original"
+
+
+def test_关闭输出的子进程仍受整单超时监督(monkeypatch):
+    monkeypatch.setattr(worker.jobs, "status_of", lambda *_: "running")
+    monkeypatch.setattr(worker.jobs, "renew", lambda *_: True)
+    monkeypatch.setattr(worker.jobs, "heartbeat", lambda *_: None)
+    with pytest.raises(worker.JobFailure) as error:
+        worker._run_postprocess(
+            [sys.executable, "-c", "import os,time; os.close(1); os.close(2); time.sleep(6)"],
+            "test", io.StringIO(), {"id": 1}, "test", time.monotonic() + 0.4)
+    assert error.value.code == "run_timeout"
 
 
 def test_锁冲突只跳过这一拍不抛异常():

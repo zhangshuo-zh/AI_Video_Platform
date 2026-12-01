@@ -99,3 +99,27 @@ def test_没有作业样本时不给数字(as_role, fresh_project):
     assert out["samples"] == 0
     assert out["video_avg_sec"] is None
     assert out["per_minute_sec"] is None
+
+
+def test_产能排除重试云端模拟转码及未绑定镜头的视频(as_role, clean_queue):
+    pid, eid, (shot_id,) = _project_with_shot(as_role("editor"), duration=5)
+    original = _video_job(pid, eid, shot_id, elapsed_ms=10_000)
+    with get_conn() as conn:
+        for mode, provider, capability, shot, retry in (
+            ("local", "fastmetal", "video", shot_id, original["id"]),
+            ("cloud", "wan", "video", shot_id, None),
+            ("local", "mock", "image", None, None),
+            ("local", "ffmpeg", "video", shot_id, None),
+            ("local", "fastmetal", "video", None, None),
+            ("local", "mflux", "image", None, None),
+        ):
+            kind = "image" if capability == "image" else ("video_cloud" if mode == "cloud" else "video_local")
+            conn.execute(
+                """INSERT INTO job (project_id, capability, kind, execution_mode, provider_code, model_code,
+                       status, elapsed_ms, shot_id, retry_of_job_id)
+                   VALUES (?, ?, ?, ?, ?, 'test', 'succeeded', 1000, ?, ?)""",
+                (pid, capability, kind, mode, provider, shot, retry))
+    found = services._throughput_for([pid])
+    assert found["samples"] == 2
+    assert found["video_avg_sec"] == 10.0 and found["image_avg_sec"] == 1.0
+    assert found["per_minute_sec"] == 30.0

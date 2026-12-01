@@ -27,6 +27,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import config
@@ -87,7 +88,7 @@ def enabled(source_fps: float | None, target_fps: float) -> bool:
 
 
 def interpolate(video: Path, outputs: Path, job_id: int, target_fps: float,
-                log=None) -> dict:
+                log=None, *, execute: Callable[[list[str], str], str] | None = None) -> dict:
     """原地把 `video` 补到 `target_fps`，返回可进 resources 的度量。
 
     失败一律抛 `InterpolateUnavailable`／`RunnerUnavailable`，由 worker 归一成
@@ -106,7 +107,9 @@ def interpolate(video: Path, outputs: Path, job_id: int, target_fps: float,
             % probe.detail)
     v = probe.values
 
-    source_fps, source_frames = validators.probe_fps(video)
+    probe_fps = validators.probe_fps if execute is None else (
+        lambda path: validators.probe_fps(path, execute=execute))
+    source_fps, source_frames = probe_fps(video)
     if not source_fps:
         raise InterpolateUnavailable(
             f"读不出 {video.name} 的平均帧率，补帧不做")
@@ -131,7 +134,8 @@ def interpolate(video: Path, outputs: Path, job_id: int, target_fps: float,
         # 于是一条本来能跑的补帧作业直接失败。不走网络，这个雷就不在路径上。
         argv_pass += ["--weights-dir", str(v["weights"])]
     try:
-        result = _run(argv_pass, "补帧", log)
+        result = _run(argv_pass, "补帧", log) if execute is None else _parse_result(
+            execute(argv_pass, "补帧"), "补帧")
         if result.get("skipped"):
             # 源与目标帧数算下来一样（例如 fps 只差一点点）：把原文件放回，不动。
             os.replace(pre, video)
@@ -140,10 +144,13 @@ def interpolate(video: Path, outputs: Path, job_id: int, target_fps: float,
                     "source_frames": result.get("source_frames"),
                     "target_frames": result.get("target_frames")}
         encode = _encode(frames_dir, pre, final, target_fps)
-        _run_argv(encode, "补帧后编码", log)
+        if execute is None:
+            _run_argv(encode, "补帧后编码", log)
+        else:
+            execute(encode, "补帧后编码")
         if not final.is_file() or final.stat().st_size <= 0:
             raise InterpolateUnavailable("补帧后编码没有产出文件")
-        got_fps, got_frames = validators.probe_fps(final)
+        got_fps, got_frames = probe_fps(final)
         if not got_fps or abs(got_fps - target_fps) > 0.5:
             raise InterpolateUnavailable(
                 "补帧结果的实际帧率是 %s，要求 %s" % (got_fps, target_fps))
@@ -200,7 +207,10 @@ def _encode(frames_dir: Path, audio_source: Path, out: Path, target_fps: float) 
 
 def _run(argv: list[str], label: str, log=None) -> dict:
     """跑补帧脚本，把它最后一行 `RESULT {...}` 解析出来。"""
-    out = _run_argv(argv, label, log)
+    return _parse_result(_run_argv(argv, label, log), label)
+
+
+def _parse_result(out: str, label: str) -> dict:
     for line in reversed((out or "").splitlines()):
         if line.startswith("RESULT "):
             try:

@@ -129,9 +129,10 @@ def _throughput_for(project_ids: list[int]) -> dict:
     `shot_sec` 用的是镜头设定时长——成片实际时长要看 `composition.duration_ms`，
     但那个只对出过成片的集有值，做不出"单镜"口径，所以这里标明折算方式。
     """
+    caliber = "仅统计本机首轮成功的镜头视频与图像生成；按镜头设定时长折算产能"
     empty = {"samples": 0, "video_avg_sec": None, "image_avg_sec": None,
              "per_minute_sec": None,
-             "caliber": "本机已成功作业；排队与重试不计；样本为 0 时不给数"}
+             "caliber": caliber}
     if not project_ids:
         return empty
     marks = ",".join("?" * len(project_ids))
@@ -143,6 +144,10 @@ def _throughput_for(project_ids: list[int]) -> dict:
                        SUM(COALESCE(s.duration, 0)) AS shot_sec
                   FROM job j LEFT JOIN shot s ON s.id = j.shot_id
                  WHERE j.status = 'succeeded'
+                   AND j.execution_mode = 'local'
+                   AND j.retry_of_job_id IS NULL AND j.attempt = 1
+                   AND j.provider_code NOT IN ('mock', 'ffmpeg')
+                   AND (j.capability = 'image' OR (j.capability = 'video' AND s.id IS NOT NULL))
                    AND j.elapsed_ms IS NOT NULL AND j.elapsed_ms > 0
                    AND j.project_id IN ({marks})
                  GROUP BY j.capability""",
@@ -163,7 +168,7 @@ def _throughput_for(project_ids: list[int]) -> dict:
         "image_avg_sec": (round(float(image["total_ms"]) / int(image["n"]) / 1000, 1)
                           if image.get("total_ms") else None),
         "per_minute_sec": per_minute,
-        "caliber": "本机已成功作业的机时；成片秒数按镜头设定时长折算；不含排队与重试",
+        "caliber": caliber,
     }
 
 

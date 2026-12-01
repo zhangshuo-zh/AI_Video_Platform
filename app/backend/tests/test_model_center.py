@@ -142,9 +142,9 @@ def test_清单里有但没登记的档必须出现在目录里(as_admin, clean_
 
 
 def test_sync_cloud_requires_permission_and_updates_catalog_and_options(
-    client, as_role, as_admin, clean_registrations, monkeypatch,
+    client, as_role, as_admin, clean_registrations, monkeypatch, tmp_path,
 ):
-    monkeypatch.setattr(cloud_models, "_cache", None)
+    monkeypatch.setattr(cloud_models, "_snapshot_path", lambda: tmp_path / "gemini.json")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     monkeypatch.setenv("GEMINI_BASE_URL", "http://127.0.0.1:8080")
     monkeypatch.setattr("routers.settings.engine_instances.instances", lambda: [])

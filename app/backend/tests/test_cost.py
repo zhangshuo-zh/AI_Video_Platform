@@ -9,7 +9,27 @@
 比让 worker 假装调云端更接近要验的东西。
 """
 import worker
+from db import get_conn
 from repositories.jobs import jobs
+
+
+def test_损坏的资源字段只缺失该行资源样本(as_role, fresh_project):
+    project = fresh_project()
+    with get_conn() as conn:
+        for elapsed, raw in (
+            (300, "{bad"),
+            (None, '{"wall_ms":250,"cpu_ms":50,"max_rss_kb":100,"adapter_metrics":{"prompt_encode_s":0.25}}'),
+            (100, '{"cpu_ms":{},"max_rss_kb":"bad","adapter_metrics":{"prompt_encode_s":"invalid"}}'),
+        ):
+            conn.execute(
+                """INSERT INTO job (project_id, capability, kind, execution_mode, provider_code, model_code,
+                                     status, elapsed_ms, resources_json)
+                   VALUES (?, 'image', 'image', 'local', 'mflux', 'test', 'succeeded', ?, ?)""",
+                (project, elapsed, raw))
+    response = as_role("admin").get("/api/jobs/costs", params={"project_id": project})
+    assert response.status_code == 200, response.text
+    assert response.json()["local"] == {"jobs": 3, "elapsed_ms": 650, "cpu_ms": 50, "max_rss_kb": 100}
+    assert jobs.cost_summary([project])["local_encodes"] == [0.25]
 
 
 def _put_video(c, local=None, cloud=None):

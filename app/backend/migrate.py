@@ -30,7 +30,8 @@ MAX_BACKUPS = 5
 
 def _has_tables(conn) -> bool:
     return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+        "AND name <> 'schema_version' LIMIT 1"
     ).fetchone() is not None
 
 
@@ -176,7 +177,7 @@ def migrate(*, verbose: bool = True) -> int:
         # 直接记成已应用，避免重跑 0001 撞 "table already exists"。
         if not applied and _table_exists(conn, "project"):
             conn.execute(
-                "INSERT INTO schema_version (version, name) VALUES (1, '0001_init.sql')"
+                "INSERT OR IGNORE INTO schema_version (version, name) VALUES (1, '0001_init.sql')"
             )
             applied = {1}
             if verbose:
@@ -217,6 +218,7 @@ def migrate(*, verbose: bool = True) -> int:
                     continue
                 for statement in _split_statements(path.read_text(encoding="utf-8")):
                     conn.execute(statement)
+                _check_foreign_keys(conn, path.name)
                 conn.execute(
                     "INSERT INTO schema_version (version, name) VALUES (?, ?)",
                     (version, path.name),
@@ -233,12 +235,18 @@ def migrate(*, verbose: bool = True) -> int:
                 print(f"应用 {path.name}")
 
         conn.execute("PRAGMA foreign_keys=ON")
-        broken = conn.execute("PRAGMA foreign_key_check").fetchall()
-        if broken:
-            raise RuntimeError(f"迁移后外键校验不通过：{broken}")
+        if not applied_now:
+            _check_foreign_keys(conn, "当前数据库")
     finally:
         conn.close()
     return applied_now
+
+
+def _check_foreign_keys(conn: sqlite3.Connection, stage: str) -> None:
+    broken = conn.execute("PRAGMA foreign_key_check").fetchone()
+    if broken is not None:
+        table, rowid, parent, _ = broken
+        raise RuntimeError(f"{stage} 外键校验不通过：{table} 行 {rowid} 引用了缺失的 {parent} 记录")
 
 
 def status() -> None:

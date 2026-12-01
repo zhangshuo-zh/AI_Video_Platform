@@ -1,18 +1,25 @@
 """按需同步 Gemini 模型目录，供模型中心与适配器读取。"""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import re
+import sqlite3
+import tempfile
 import time
-from dataclasses import dataclass, replace
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace
 from http.client import HTTPException
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
 
 import adapters
+import config
 import safenet
 import secret_store
 from cloud_run import DEFAULT_GEMINI_BASE
@@ -24,6 +31,7 @@ _MODEL_CODE = re.compile(r"[A-Za-z0-9._-]{1,80}")
 _EXCLUDED_MARKERS = ("tts", "live", "transcribe", "computer-use", "embedding", "aqa")
 _MAX_RESPONSE_BYTES = 2_000_000
 _MAX_PAGES = 20
+_SYNC_SECONDS = 12.0
 
 
 class CloudModelSyncError(Exception):
@@ -41,13 +49,78 @@ class GeminiCloudModel:
 
 @dataclass(frozen=True)
 class _GeminiCatalog:
-    identity: tuple[str, bytes]
+    identity: str
     fetched_at: float
     models: tuple[GeminiCloudModel, ...]
     removed_retired: int
 
 
-_cache: _GeminiCatalog | None = None
+def _snapshot_path() -> Path:
+    db = config.DB_PATH
+    return db.with_name(f".{db.name}.gemini-models.json")
+
+
+def _credentials() -> tuple[str, str, str]:
+    key, _ = secret_store.resolve("GEMINI_API_KEY")
+    base = (os.environ.get("GEMINI_BASE_URL") or DEFAULT_GEMINI_BASE).strip().rstrip("/")
+    identity = hashlib.sha256(f"{base}\0{key}".encode()).hexdigest()
+    return base, key, identity
+
+
+def _load_snapshot(path: Path) -> _GeminiCatalog | None:
+    try:
+        with path.open("rb") as source:
+            raw = source.read(_MAX_RESPONSE_BYTES + 1)
+        if len(raw) > _MAX_RESPONSE_BYTES:
+            return None
+        value = json.loads(raw)
+        models = tuple(GeminiCloudModel(**row) for row in value["models"])
+        if not all(_MODEL_CODE.fullmatch(model.code) and isinstance(model.label, str)
+                   and model.capability in ("image", "text")
+                   and model.code.lower() not in RETIRED_CLOUD_MODELS for model in models):
+            return None
+        return _GeminiCatalog(value["identity"], float(value["fetched_at"]),
+                              models, int(value["removed_retired"]))
+    except (OSError, KeyError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _save_snapshot(path: Path, catalog: _GeminiCatalog) -> None:
+    raw = json.dumps(asdict(catalog), ensure_ascii=False).encode()
+    if len(raw) > _MAX_RESPONSE_BYTES:
+        raise ValueError("Gemini snapshot exceeds its size budget")
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+            temp = Path(output.name)
+            output.write(raw)
+        os.replace(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def _time_left(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    return left
+
+
+@contextmanager
+def _sync_lock(path: Path, deadline: float) -> Iterator[None]:
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        while True:
+            left = _time_left(deadline)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(min(left, 0.05))
+        yield
+    finally:
+        os.close(fd)
 
 
 def is_retired_cloud_model(backend: str, provider: str, code: str) -> bool:
@@ -57,8 +130,14 @@ def is_retired_cloud_model(backend: str, provider: str, code: str) -> bool:
 
 def cached_gemini_cloud_models() -> tuple[GeminiCloudModel, ...]:
     """读取上一份成功同步的快照，刷新失败时继续使用该快照。"""
-    cache = _cache
-    return cache.models if cache is not None else ()
+    cache = _load_snapshot(_snapshot_path())
+    if cache is None:
+        return ()
+    try:
+        _, key, identity = _credentials()
+    except (sqlite3.Error, secret_store.SecretStoreUnavailable, secret_store.InvalidTag, ValueError, TypeError):
+        return ()
+    return cache.models if key and cache.identity == identity else ()
 
 
 def with_gemini_cloud_models(adapter: adapters.Adapter,
@@ -86,7 +165,7 @@ def _summary(source: str, models: tuple[GeminiCloudModel, ...] = (), *,
     }
 
 
-def _fetch_models(base: str, key: str) -> tuple[tuple[GeminiCloudModel, ...], int]:
+def _fetch_models(base: str, key: str, deadline: float) -> tuple[tuple[GeminiCloudModel, ...], int]:
     endpoint = f"{base}/v1beta/models"
     safenet.check_url(endpoint)
     models: dict[str, GeminiCloudModel] = {}
@@ -97,8 +176,15 @@ def _fetch_models(base: str, key: str) -> tuple[tuple[GeminiCloudModel, ...], in
     for _ in range(_MAX_PAGES):
         request = Request(f"{endpoint}?{urlencode(query)}", method="GET",
                           headers={"Accept": "application/json", "x-goog-api-key": key})
-        with safenet.safe_urlopen(request, timeout=10) as response:
-            raw = response.read(_MAX_RESPONSE_BYTES + 1)
+        raw = bytearray()
+        with safenet.safe_urlopen(request, timeout=min(10, _time_left(deadline))) as response:
+            while len(raw) <= _MAX_RESPONSE_BYTES:
+                _time_left(deadline)
+                chunk = response.read1(min(65536, _MAX_RESPONSE_BYTES + 1 - len(raw)))
+                if not chunk:
+                    break
+                raw.extend(chunk)
+        _time_left(deadline)
         if len(raw) > _MAX_RESPONSE_BYTES:
             raise ValueError("Gemini model list is too large")
         data = json.loads(raw)
@@ -139,25 +225,46 @@ def _fetch_models(base: str, key: str) -> tuple[tuple[GeminiCloudModel, ...], in
     raise ValueError("Gemini model list has too many pages")
 
 
-def sync_gemini_cloud_models(*, force: bool = False) -> dict:
-    """从 Gemini 拿模型目录，同一端点和密钥一小时内复用结果。"""
-    global _cache
+def _sync_credentials() -> tuple[str, str, str]:
     try:
-        key, _ = secret_store.resolve("GEMINI_API_KEY")
-    except (secret_store.SecretStoreUnavailable, secret_store.InvalidTag, ValueError, TypeError):
+        return _credentials()
+    except (sqlite3.Error, secret_store.SecretStoreUnavailable, secret_store.InvalidTag, ValueError, TypeError):
         raise CloudModelSyncError(424, "GEMINI_API_KEY 无法读取，请检查供应商密钥配置") from None
+
+
+def sync_gemini_cloud_models(*, force: bool = False) -> dict:
+    """跨 API 进程和 Worker 发布成功快照，同一身份的并发刷新复用结果。"""
+    deadline = time.monotonic() + _SYNC_SECONDS
+    path = _snapshot_path()
+    _, key, identity = _sync_credentials()
     if not key:
         return _summary("no_key")
-
-    base = (os.environ.get("GEMINI_BASE_URL") or DEFAULT_GEMINI_BASE).strip().rstrip("/")
-    identity = (base, hashlib.sha256(key.encode()).digest())
-    cache = _cache
-    if (not force and cache is not None and cache.identity == identity
-            and time.monotonic() - cache.fetched_at < _CACHE_SECONDS):
-        return _summary("cache", cache.models, removed_retired=cache.removed_retired)
+    observed = _load_snapshot(path)
+    if not force and observed and observed.identity == identity and _is_fresh(observed):
+        return _summary("cache", observed.models, removed_retired=observed.removed_retired)
 
     try:
-        models, retired = _fetch_models(base, key)
+        with _sync_lock(path.with_suffix(".lock"), deadline):
+            base, key, identity = _sync_credentials()
+            if not key:
+                return _summary("no_key")
+            current = _load_snapshot(path)
+            if (current and current.identity == identity and _is_fresh(current)
+                    and (not force or current != observed)):
+                return _summary("cache", current.models, removed_retired=current.removed_retired)
+            models, retired = _fetch_models(base, key, deadline)
+            _, _, current_identity = _sync_credentials()
+            if current_identity != identity:
+                raise CloudModelSyncError(409, "Gemini 配置已变化，请重新同步目录")
+            known = {(adapter.capability, spec.code) for adapter in adapters.ADAPTERS
+                     if adapter.backend == "cloud" and adapter.code == "gemini"
+                     for spec in adapter.models}
+            if current and current.identity == identity:
+                known.update((model.capability, model.code) for model in current.models)
+            _time_left(deadline)
+            _save_snapshot(path, _GeminiCatalog(identity, time.time(), models, retired))
+            added = sum((model.capability, model.code) not in known for model in models)
+            return _summary("gemini", models, added=added, removed_retired=retired)
     except HTTPError as exc:
         exc.close()
         if exc.code in (401, 403):
@@ -171,10 +278,7 @@ def sync_gemini_cloud_models(*, force: bool = False) -> dict:
     except (OSError, HTTPException, ValueError, RecursionError):
         raise CloudModelSyncError(502, "无法读取 Gemini 模型目录，请检查端点与网络") from None
 
-    known = {(adapter.capability, spec.code) for adapter in adapters.ADAPTERS
-             if adapter.backend == "cloud" and adapter.code == "gemini"
-             for spec in adapter.models}
-    known.update((model.capability, model.code) for model in cached_gemini_cloud_models())
-    _cache = _GeminiCatalog(identity, time.monotonic(), models, retired)
-    added = sum((model.capability, model.code) not in known for model in models)
-    return _summary("gemini", models, added=added, removed_retired=retired)
+
+
+def _is_fresh(catalog: _GeminiCatalog) -> bool:
+    return 0 <= time.time() - catalog.fetched_at < _CACHE_SECONDS

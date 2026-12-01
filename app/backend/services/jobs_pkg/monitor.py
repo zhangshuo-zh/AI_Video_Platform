@@ -57,48 +57,52 @@ def concurrency_now(*, running_by_resource: dict[str, int] | None = None) -> dic
     # 库里没有值＝没人设过，报 None 而不是 1：这两件事在界面上要有区别。
     global_max = (saved or {}).get("global")
     per = (saved or {}).get("per") or {}
-    if global_max is not None or per:
-        source = "web"
-        effective = {"global": global_max if global_max is not None else config.WORKER_MAX_GLOBAL,
-                     "per": per}
-    else:
-        source = "default"
-        effective = {"global": config.WORKER_MAX_GLOBAL, "per": {}}
+    effective = {"global": global_max if global_max is not None else config.WORKER_MAX_GLOBAL, "per": per}
+    assessment = concurrency_plan.assess(
+        limits=effective, rows=_concurrency_samples(),
+        running_now=running_by_resource if running_by_resource is not None else _running_resources())
+    return _concurrency_out(saved, assessment)
 
-    # 样本取最近成功的真作业（mock 与 ffmpeg 由 concurrency_plan 自己排除）。
-    rows: list[dict] = []
+
+def _concurrency_samples() -> list[dict]:
+    import concurrency_plan
     try:
         with get_conn() as conn:
-            rows = [dict(r) for r in conn.execute(
-                """SELECT capability, provider_code, resources_json
-                     FROM job
+            return [dict(row) for row in conn.execute(
+                """SELECT capability, provider_code, resources_json FROM job
                     WHERE status = 'succeeded'
                       AND resources_json IS NOT NULL
                       AND resources_json NOT IN ('{}', '')
-                    ORDER BY id DESC
-                    LIMIT ?""",
-                (concurrency_plan.SAMPLE_LIMIT * len(config.RESOURCE_CLASSES),)
-            ).fetchall()]
+                    ORDER BY id DESC LIMIT ?""",
+                (concurrency_plan.SAMPLE_LIMIT * len(config.RESOURCE_CLASSES),)).fetchall()]
     except sqlite3.Error:
-        rows = []
+        return []
 
+
+def _running_resources() -> dict[str, int]:
     # 正在跑的各算一类，让评估能顺带回答"现在已经在跑几条"。
-    running_now = running_by_resource if running_by_resource is not None else {}
-    if running_by_resource is None:
-        try:
-            with get_conn() as conn:
-                from repositories.jobs_parts.common import RESOURCE_CLASS_SQL
-                for row in conn.execute(
-                    f"""SELECT {RESOURCE_CLASS_SQL} AS cls, COUNT(*) AS n
-                          FROM job
-                         WHERE status IN ('starting','running','cancel_requested')
-                         GROUP BY cls""").fetchall():
-                    running_now[str(row["cls"])] = int(row["n"])
-        except sqlite3.Error:
-            running_now = {}
+    running_now: dict[str, int] = {}
+    try:
+        with get_conn() as conn:
+            from repositories.jobs_parts.common import RESOURCE_CLASS_SQL
+            for row in conn.execute(
+                f"""SELECT {RESOURCE_CLASS_SQL} AS cls, COUNT(*) AS n
+                      FROM job
+                     WHERE status IN ('starting','running','cancel_requested')
+                     GROUP BY cls""").fetchall():
+                running_now[str(row["cls"])] = int(row["n"])
+    except sqlite3.Error:
+        running_now = {}
 
-    assessment = concurrency_plan.assess(
-        limits=effective, rows=rows, running_now=running_now)
+    return running_now
+
+
+def _concurrency_out(saved: dict | None, assessment: dict) -> dict:
+    import concurrency_plan
+    global_max = (saved or {}).get("global")
+    per = (saved or {}).get("per") or {}
+    source = "web" if global_max is not None or per else "default"
+    effective = {"global": global_max if global_max is not None else config.WORKER_MAX_GLOBAL, "per": per}
     return {
         "global_max": global_max,
         "per": {str(k): int(v) for k, v in per.items()},
@@ -114,26 +118,34 @@ def concurrency_now(*, running_by_resource: dict[str, int] | None = None) -> dic
 
 
 def set_concurrency(payload, user=None) -> dict:
-    # 合并局部配置、风险评估与保存共享事务，两个管理员的局部修改不会互相重置。
-    with transaction():
-        return _set_concurrency(payload, user)
-
-
-def _set_concurrency(payload, user=None) -> dict:
-    """保存网页上设的并发上限。危险档不勾 `acknowledge_risk` 直接拒。
-
-    拒绝用 400 而不是静默存下：`claim_next` 只认数字，存进去下一轮真的会去领
-    那么多条——OOM 起来是整台机器的事，不是一条作业失败。
-    """
     from repositories import worker_limit
     import concurrency_plan
 
-    existing = worker_limit.get() or {}
+    rows = _concurrency_samples()
+    for _ in range(3):
+        observed = worker_limit.get()
+        trial, note, assessment = _concurrency_change(payload, observed or {}, rows)
+        with transaction():
+            # Re-merge and reassess if another administrator saved during the read phase.
+            if worker_limit.get() != observed:
+                continue
+            if concurrency_plan.needs_acknowledge(assessment) and not payload.acknowledge_risk:
+                raise JobInvalid(
+                    f"{assessment['sentence']}。确认要这样设，"
+                    "请勾选「我知道有内存溢出风险」再保存")
+            saved = _save_concurrency(trial, note, assessment, user)
+        assessment["running_now"] = _running_resources()
+        return _concurrency_out(saved, assessment)
+    raise JobInvalid("并发设置正在被其他人更新，请刷新后重试")
+
+
+def _concurrency_change(payload, existing: dict, rows: list[dict]) -> tuple[dict, str, dict]:
+    import concurrency_plan
+
     fields = payload.model_fields_set
     global_max = payload.global_max if "global_max" in fields else existing.get("global")
     per_in = (payload.per or {}) if "per" in fields else existing.get("per", {})
     note = payload.note if "note" in fields else existing.get("note", "")
-    user_id = user["id"] if user is not None else None
     if per_in is not None:
         unknown = sorted(set(per_in) - set(config.RESOURCE_CLASSES))
         if unknown:
@@ -150,32 +162,14 @@ def _set_concurrency(payload, user=None) -> dict:
     trial = {"global": (int(global_max) if global_max is not None
                         else config.WORKER_MAX_GLOBAL),
              "per": {k: int(v) for k, v in (per_in or {}).items()}}
-    rows: list[dict] = []
-    try:
-        with get_conn() as conn:
-            rows = [dict(r) for r in conn.execute(
-                """SELECT capability, provider_code, resources_json
-                     FROM job
-                    WHERE status = 'succeeded'
-                      AND resources_json IS NOT NULL
-                      AND resources_json NOT IN ('{}', '')
-                    ORDER BY id DESC LIMIT ?""",
-                (concurrency_plan.SAMPLE_LIMIT * len(config.RESOURCE_CLASSES),)
-            ).fetchall()]
-    except sqlite3.Error:
-        rows = []
-    assessment = concurrency_plan.assess(limits=trial, rows=rows)
-    if concurrency_plan.needs_acknowledge(assessment) and not payload.acknowledge_risk:
-        raise JobInvalid(
-            f"{assessment['sentence']}。确认要这样设，"
-            f"请勾选「我知道有内存溢出风险」再保存")
+    return {"global": global_max, "per": trial["per"]}, note or "", concurrency_plan.assess(limits=trial, rows=rows)
 
-    saved = worker_limit.save(
-        global_max=(int(global_max) if global_max is not None else None),
-        per=({k: int(v) for k, v in per_in.items()} if per_in is not None else {}),
-        updated_by=user_id,
-        note=note or "")
 
+def _save_concurrency(trial: dict, note: str, assessment: dict, user) -> dict:
+    from repositories import worker_limit
+
+    user_id = user["id"] if user is not None else None
+    saved = worker_limit.save(global_max=trial["global"], per=trial["per"], updated_by=user_id, note=note)
     # 变更痕：与选路配置同一张表、同一套纪律（0044）。失败不炸主流程。
     try:
         from repositories.config_log import record as _record
@@ -187,8 +181,7 @@ def _set_concurrency(payload, user=None) -> dict:
                 created_by=user_id)
     except (sqlite3.Error, OSError, ValueError) as exc:
         _audit_log.debug("set_concurrency_fallback error=%s", type(exc).__name__)
-        pass
-    return concurrency_now()
+    return saved
 
 
 

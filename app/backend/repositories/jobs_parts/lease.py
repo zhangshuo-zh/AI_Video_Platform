@@ -96,16 +96,16 @@ class JobsLeaseMixin:
             return conn.execute("SELECT * FROM job WHERE id = ?", (row["id"],)).fetchone()
 
 
-    def renew(self, job_id: int, worker_id: str, lease_seconds: int) -> None:
-        """续租 + 心跳。只续还在执行中的那条，结束了的不会复活。"""
+    def renew(self, job_id: int, worker_id: str, lease_seconds: int) -> bool:
+        """续租并报告是否仍持有在途作业。"""
         with get_conn() as conn:
-            conn.execute(
+            return conn.execute(
                 """UPDATE job SET lease_until = datetime('now','localtime', ?),
                           updated_at = datetime('now','localtime')
                     WHERE id = ? AND worker_id = ?
                       AND status IN ('starting','running','cancel_requested')""",
                 (f"+{int(lease_seconds)} seconds", job_id, worker_id),
-            )
+            ).rowcount == 1
 
 
     def set_running(self, job_id: int, worker_id: str) -> None:

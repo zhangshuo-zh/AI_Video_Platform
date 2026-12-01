@@ -46,9 +46,9 @@ MUTATIONS.update(MUTATIONS_56)
 
 
 def main() -> int:
-    M.prepare_env()
+    M.prepare_env(copy_live=False)
     token = M.mint_admin_session()
-    M.seed_db()
+    M.seed_db(f"http://127.0.0.1:{M.H.free_port()}")
     front = M.TMP / 'frontend'
     shutil.copytree(M.H.FRONTEND, front)
     monitor = front / 'js/views/models/monitor.js'

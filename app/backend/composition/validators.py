@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 from config import FFMPEG_BIN, FFPROBE_BIN
@@ -174,7 +175,8 @@ def verify_output(path: Path, expected: dict) -> dict:
     return info
 
 
-def probe_fps(path: Path) -> tuple[float | None, int | None]:
+def probe_fps(path: Path, *, execute: Callable[[list[str], str], str] | None = None
+              ) -> tuple[float | None, int | None]:
     """现读一个文件的**帧率与帧数**，给补帧那一道用。
 
     为什么不塞进 `inspect()`：那个函数的返回形状被合成前后两处断言共用，
@@ -186,20 +188,23 @@ def probe_fps(path: Path) -> tuple[float | None, int | None]:
     """
     if not path.is_file():
         raise MediaInvalid(f"文件不存在：{path.name}")
+    argv = [FFPROBE_BIN, "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=avg_frame_rate,nb_frames",
+            "-print_format", "json", str(path)]
+    if execute is not None:
+        stdout = execute(argv, "补帧帧率检查")
+    else:
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=30, shell=False)
+        except FileNotFoundError as exc:
+            raise MediaInvalid(f"找不到 ffprobe（{FFPROBE_BIN}）") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise MediaInvalid(f"ffprobe 读取 {path.name} 的帧率超时") from exc
+        if proc.returncode != 0:
+            raise MediaInvalid(f"{path.name} 读不出帧率")
+        stdout = proc.stdout
     try:
-        proc = subprocess.run(
-            [FFPROBE_BIN, "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=avg_frame_rate,nb_frames",
-             "-print_format", "json", str(path)],
-            capture_output=True, text=True, timeout=30, shell=False)
-    except FileNotFoundError as exc:
-        raise MediaInvalid(f"找不到 ffprobe（{FFPROBE_BIN}）") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise MediaInvalid(f"ffprobe 读取 {path.name} 的帧率超时") from exc
-    if proc.returncode != 0:
-        raise MediaInvalid(f"{path.name} 读不出帧率")
-    try:
-        streams = (json.loads(proc.stdout or "{}")).get("streams") or []
+        streams = (json.loads(stdout or "{}")).get("streams") or []
     except ValueError as exc:
         raise MediaInvalid(f"{path.name} 的帧率信息读不出来") from exc
     if not streams:

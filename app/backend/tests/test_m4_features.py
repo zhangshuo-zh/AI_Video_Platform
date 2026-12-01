@@ -34,6 +34,7 @@ from repositories.pipeline import pipeline_repo
 from repositories.projects import projects as project_repo
 from repositories.reviews import reviews
 from runners_pkg import inputs as runner_inputs
+from runners_pkg import image as runner_image
 from services import asset_upscale
 
 
@@ -357,6 +358,71 @@ def test_m4_comfyui_submit_failure_does_not_requeue(tmp_path, monkeypatch, reply
     assert code == 1
     assert requests_seen == [("POST", "/prompt")]
     assert json.loads(receipt_path.read_text())["error"] == "comfyui_submit_failed"
+
+
+def test_comfyui_重试恢复原任务并复核原端点(tmp_path, monkeypatch, fresh_project, clean_queue):
+    monkeypatch.setattr(jobfiles, "JOBS_DIR", tmp_path / "jobs")
+    endpoint = "http://127.0.0.1:8188"
+    selected = [endpoint]
+    monkeypatch.setattr(runner_image, "_probe_job_engine", lambda *args: (None, selected[0], ""))
+    original = job_repo.create({
+        "project_id": fresh_project(), "capability": "image", "kind": "image",
+        "execution_mode": "local", "provider_code": "comfyui", "model_code": "test",
+    })
+    claimed = job_repo.claim_next("test-comfy-resume", 60)
+    assert claimed is not None and claimed["id"] == original["id"]
+    original_spec = runner_image._comfyui(
+        claimed, {"workflow_json": '{"1":{"class_type":"SaveImage"}}'},
+        jobfiles.ensure_dirs(original["id"])[1], "test")
+    original_request = json.loads(Path(original_spec.meta["request_path"]).read_text())
+    original_receipt = Path(original_spec.meta["result_path"])
+    prompt_id = "original-engine-request"
+    image = _write_test_png(tmp_path / "image.png").read_bytes()
+    calls = []
+
+    class Interrupted(Exception):
+        pass
+
+    def fake_open(req, *, timeout):
+        path = urllib.parse.urlparse(req.full_url).path
+        calls.append((req.get_method(), path))
+        if path == "/prompt":
+            return io.BytesIO(json.dumps({"prompt_id": prompt_id}).encode())
+        if len(calls) == 2:
+            assert json.loads(original_receipt.read_text())["prompt_id"] == prompt_id
+            raise Interrupted
+        if path == f"/history/{prompt_id}":
+            return io.BytesIO(json.dumps({prompt_id: {
+                "outputs": {"1": {"images": [{"filename": "test.png"}]}}
+            }}).encode())
+        assert path == "/view"
+        return io.BytesIO(image)
+
+    monkeypatch.setattr(safenet, "safe_urlopen", fake_open)
+    with pytest.raises(Interrupted):
+        engine_http_run._run_comfyui(original_request, endpoint, original_spec.expected[0], original_receipt)
+    job_repo.fail(original["id"], "test-comfy-resume", "worker_lost", "", None, None, 1)
+    retry = job_repo.retry(job_repo.get(original["id"]), None)
+    outputs = jobfiles.ensure_dirs(retry["id"])[1]
+    try:
+        selected[0] = "http://127.0.0.1:8199"
+        with pytest.raises(runners.RunnerUnavailable, match="端点无法匹配"):
+            runner_image._comfyui(retry, {}, outputs, "test")
+        selected[0] = endpoint
+        spec = runner_image._comfyui(retry, {"image": "expired-input.png"}, outputs, "test")
+        request = json.loads(Path(spec.meta["request_path"]).read_text())
+        assert request["resume_prompt_id"] == prompt_id
+        assert engine_http_run._run_comfyui(
+            request, endpoint, spec.expected[0], Path(spec.meta["result_path"])) == 0
+        assert spec.expected[0].read_bytes() == image
+        assert runners.provider_receipt(spec)["request_id"] == prompt_id
+        assert calls == [("POST", "/prompt"), ("GET", f"/history/{prompt_id}"),
+                         ("GET", f"/history/{prompt_id}"), ("GET", "/view")]
+        original_receipt.write_text('{"submission_uncertain":true}')
+        with pytest.raises(runners.RunnerUnavailable, match="提交未确认"):
+            runner_image._comfyui(retry, {}, outputs, "test")
+    finally:
+        job_repo.request_cancel(retry["id"])
 
 
 @pytest.mark.parametrize(("case", "error"), [
