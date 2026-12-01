@@ -5,7 +5,7 @@ from log import get_logger as _get_logger
 from ..errors import JobInvalid
 from config import LOG_SILENCE_SECONDS, QUEUE_STALL_SECONDS, WORKER_MAX_RUNTIME_SECONDS, WORKER_ONLINE_SECONDS
 from datetime import datetime
-from db import get_conn, transaction
+from db import get_conn, read_snapshot, transaction
 from repositories.jobs import jobs as job_repo
 import config
 import sqlite3
@@ -192,7 +192,7 @@ def _set_concurrency(payload, user=None) -> dict:
 
 
 
-def worker_status(user=None, *, overview: bool = False) -> dict:
+def worker_status(user=None, *, overview: bool = False, can_read_jobs: bool = True) -> dict:
     """worker 状态 + 队列健康。
 
     这里刻意**不**把"超时"写成 failed：判定与处置分开。
@@ -202,35 +202,26 @@ def worker_status(user=None, *, overview: bool = False) -> dict:
     每人都在拉的，别人项目的 job id／供应商／模型不该顺着它漏出去。
     计数（队列长度、待核对数）不裁——那是共享机器的客观状态，不是项目内容。
     """
-    if overview:
-        # Keep heartbeat rows and their compatibility mirror on one WAL snapshot.
-        with get_conn() as conn:
-            if not conn.in_transaction:
-                conn.execute("BEGIN")
-            state = job_repo.worker_state(conn=conn)
-            nodes = job_repo.workers(WORKER_ONLINE_SECONDS, conn=conn)
-    else:
-        state = job_repo.worker_state()
-        nodes = job_repo.workers(WORKER_ONLINE_SECONDS)
-    health = job_repo.queue_health(WORKER_MAX_RUNTIME_SECONDS)
-    by_resource = job_repo.queue_by_resource()
-    if user is not None:
-        # **一次读出可见项目集，不再逐行判权限**（2026-11-09 外部审查第 10 条）。
-        #
-        # 原来是 `for row: ensure(user, row["project_id"], "read")`，每行一次
-        # （或两次）回库。这是顶栏小圆点接口，几秒一次；实测 16 条 running
-        # 时 10.67 ms，其中 8.43 ms 全花在这串逐行查询上——而判据只有
-        # "自己拥有的 ∪ 作为成员加入的"一条，一次就能读完。
-        #
-        # 无主作业（`project_id IS NULL`，0039 之后删项目会留下）按 `ensure`
-        # 的同一套纪律处理：只有管理员看得见，别人连"它存在"都不说。
-        from access import visible_project_ids as _visible
-        allowed = _visible(user)
-        if allowed is not None:
-            health = {**health, "running_jobs": [
-                row for row in health["running_jobs"]
-                if row["project_id"] in allowed]}
-        # allowed is None ＝ 管理员，全放行，health 原样保留
+    with read_snapshot() as conn:
+        state = job_repo.worker_state(conn=conn)
+        nodes = job_repo.workers(WORKER_ONLINE_SECONDS, conn=conn)
+    health = job_repo.queue_health(WORKER_MAX_RUNTIME_SECONDS, include_resources=True)
+    by_resource = health["by_resource"]
+
+    allowed: set[int] | None = None
+    if not can_read_jobs:
+        allowed = set()
+    elif user is not None:
+        from access import visible_project_ids
+        allowed = visible_project_ids(user)
+
+    visible_jobs: set[int] | None = None
+    if allowed is not None:
+        health["running_jobs"] = [row for row in health["running_jobs"]
+                                  if row["project_id"] in allowed]
+        visible_jobs = {row["id"] for row in health["running_jobs"]}
+        nodes = [{**node, "current_job_id": node.get("current_job_id")
+                  if node.get("current_job_id") in visible_jobs else None} for node in nodes]
     age = None
     online = False
     heartbeat = ""
@@ -249,12 +240,8 @@ def worker_status(user=None, *, overview: bool = False) -> dict:
         online = age is not None and age <= WORKER_ONLINE_SECONDS
         current_job_id = state["current_job_id"] if online else None
 
-    if overview and user is not None and allowed is not None:
-        visible_jobs = {row["id"] for row in health["running_jobs"]}
-        nodes = [{**node, "current_job_id": node["current_job_id"]
-                  if node.get("current_job_id") in visible_jobs else None} for node in nodes]
-        if current_job_id not in visible_jobs:
-            current_job_id = None
+    if visible_jobs is not None and current_job_id not in visible_jobs:
+        current_job_id = None
 
     alerts: list[dict] = []
     if health["queued"] > 0 and not online:
@@ -288,9 +275,9 @@ def worker_status(user=None, *, overview: bool = False) -> dict:
     # 并发设置与它的风险评估（0047）。读不到就报空，不影响其余状态——
     # 顶栏小圆点不该因为"这行配置读不出来"而整个 500。
     try:
-        concurrency = (concurrency_now(running_by_resource={key: value["running"]
-                                                            for key, value in by_resource.items()})
-                       if overview else concurrency_now())
+        running_by_resource = {key: value["running"] for key, value in by_resource.items()
+                               if overview or value["running"]}
+        concurrency = concurrency_now(running_by_resource=running_by_resource)
     except (sqlite3.Error, OSError, ValueError) as exc:
         _audit_log.debug("worker_status_fallback error=%s", type(exc).__name__)
         concurrency = {}

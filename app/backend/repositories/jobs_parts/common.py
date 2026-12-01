@@ -26,6 +26,9 @@ RESOURCE_CLASS_SQL = (
     "WHEN capability IN ('tts','music','audio') THEN 'audio' "
     "ELSE capability END")
 
+# A live slot is released by recovery only after its lease has expired.
+EXPIRED_LEASE_SQL = "(lease_until IS NULL OR lease_until < datetime('now','localtime'))"
+
 
 
 

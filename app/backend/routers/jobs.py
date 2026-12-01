@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status as http_status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status as http_status
 from fastapi.responses import FileResponse
 
 import access
@@ -303,14 +303,15 @@ def job_artifact_file(job_id: int, index: int,
 
 
 @router.get("/worker/status", response_model=WorkerStatusOut)
-def worker_status(user=Depends(require_user)) -> WorkerStatusOut:
+def worker_status(request: Request, user=Depends(require_user)) -> WorkerStatusOut:
     """顶栏那个小圆点用的。任何登录者都能看在线状态与队列长度；
     作业内容仍要 job:read + 项目归属。
 
     P0 起这里还回 alerts：队列停滞、租约过期、运行超时、待核对——
     这些都不改任何作业状态，只是把"没人干活"和"刚入队"分开说。
     """
-    return WorkerStatusOut(**services.worker_status(user))
+    can_read_jobs = "job:read" in request.state.permissions
+    return WorkerStatusOut(**services.worker_status(user, can_read_jobs=can_read_jobs))
 
 
 @router.get("/worker/concurrency", response_model=WorkerLimitOut)
@@ -392,7 +393,7 @@ class WorkerOverviewOut(BaseModel):
 
 
 @router.get("/worker/overview", response_model=WorkerOverviewOut)
-def worker_overview(include_log: bool = False,
+def worker_overview(request: Request, include_log: bool = False,
                     user=Depends(require_permission("system:config"))) -> WorkerOverviewOut:
     import worker_daemon
     import worker_supervisor as sup
@@ -400,7 +401,8 @@ def worker_overview(include_log: bool = False,
 
     log = get_logger(__name__)
     try:
-        status = monitor.worker_status(user, overview=True)
+        can_read_jobs = "job:read" in request.state.permissions
+        status = monitor.worker_status(user, overview=True, can_read_jobs=can_read_jobs)
     except sqlite3.Error as exc:
         log.warning("worker_overview_status_failed err=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="队列或心跳暂时无法读取") from exc

@@ -143,3 +143,29 @@ def test_非数字游标被拒而不是静默忽略(as_role):
     实际一直在取第一页——那是"翻页按了没反应"的经典来源。"""
     c = as_role("admin")
     assert c.get("/api/jobs?before_id=abc").status_code == 422
+
+
+def test_并发取消后分页仍返回同一快照的筛选总数(as_role, fresh_project, monkeypatch):
+    from services.jobs_pkg.views import job_repo as jobs
+
+    client = as_role("admin")
+    project_id = fresh_project()
+    first = _submit(client, project_id)
+    second = _submit(client, project_id)
+    list_jobs = jobs.list
+
+    def list_then_cancel(*args, **kwargs):
+        rows = list_jobs(*args, **kwargs)
+        jobs.request_cancel(first)
+        return rows
+
+    params = {"project_id": project_id, "status": "queued", "limit": 1}
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "list", list_then_cancel)
+        before = client.get("/api/jobs", params=params)
+    assert before.status_code == 200
+    assert [row["id"] for row in before.json()] == [second]
+    assert before.headers["X-Total-Count"] == "2"
+    after = client.get("/api/jobs", params=params)
+    assert [row["id"] for row in after.json()] == [second]
+    assert after.headers["X-Total-Count"] == "1"

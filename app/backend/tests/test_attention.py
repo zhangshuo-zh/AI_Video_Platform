@@ -324,7 +324,7 @@ def test_worker_告警_待核对计数(fresh_project, clean_queue):
     assert job_repo.get(job["id"])["status"] == "needs_attention"
 
 
-def test_worker_告警_离线还有排队(monkeypatch, fresh_project, clean_queue):
+def test_worker_告警_离线还有排队(fresh_project, clean_queue):
     pid = fresh_project("editor")
     job_repo.create({
         "project_id": pid, "capability": "video", "kind": "video_local",
@@ -332,7 +332,8 @@ def test_worker_告警_离线还有排队(monkeypatch, fresh_project, clean_queu
         "adapter_version": "t", "prompt_snapshot": "排队", "params": {}, "input_refs": [],
     })
     # 没有心跳＝离线
-    monkeypatch.setattr(services.job_repo, "worker_state", lambda: None)
+    with get_conn() as conn:
+        conn.execute("DELETE FROM worker_state WHERE id = 1")
     status = services.worker_status()
     assert status["online"] is False
     assert any(a["code"] == "worker_offline" and a["level"] == "bad"

@@ -3,10 +3,9 @@ from __future__ import annotations
 import sqlite3
 
 from asset_generation_refs import parse_refs
-from config import RESOURCE_CLASSES
 from db import get_conn
 
-from .common import RESOURCE_CLASS_SQL, clamp_limit
+from .common import clamp_limit
 
 
 class JobsQueryMixin:
@@ -179,23 +178,3 @@ class JobsQueryMixin:
         于是同一个镜头在这两个页面上一个说"卡住"、一个说"没事"。
         """
         return self._latest_by_shot(episode_id, capability)
-
-
-    def queue_by_resource(self) -> dict:
-        """按全库在途作业分桶，含无主作业，与 queue_health 的 queued/running 同口径。"""
-        with get_conn() as conn:
-            rows = conn.execute(
-                f"""SELECT {RESOURCE_CLASS_SQL} AS cls, status, COUNT(*) AS n
-                      FROM job
-                     WHERE status IN ('queued','starting','running',
-                                      'cancel_requested')
-                     GROUP BY cls, status"""
-            ).fetchall()
-        out = {name: {"queued": 0, "running": 0} for name in RESOURCE_CLASSES}
-        for row in rows:
-            bucket = out.setdefault(row["cls"], {"queued": 0, "running": 0})
-            if row["status"] == "queued":
-                bucket["queued"] += int(row["n"])
-            else:
-                bucket["running"] += int(row["n"])
-        return out

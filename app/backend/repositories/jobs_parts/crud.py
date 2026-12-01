@@ -3,10 +3,52 @@ from __future__ import annotations
 import builtins
 import json
 import sqlite3
+from contextlib import nullcontext
 
 from db import get_conn
 
 from .common import _like_escape, clamp_limit
+
+
+def _listing_where(project_ids: list[int] | None, status: str | None,
+                   capability: str | None, statuses: list[str] | None,
+                   execution_mode: str | None, keyword: str | None,
+                   episode_id: int | None, shot_id: int | None,
+                   refs_prefix: str | None) -> tuple[str, list[int | str]]:
+    conds: list[str] = []
+    args: list[int | str] = []
+    if project_ids is not None:
+        marks = ",".join("?" for _ in project_ids)
+        conds.append(f"project_id IN ({marks})")
+        args += list(project_ids)
+    wanted = list(statuses or ([] if not status else [status]))
+    if wanted:
+        marks = ",".join("?" for _ in wanted)
+        conds.append(f"status IN ({marks})")
+        args += wanted
+    if capability:
+        conds.append("capability = ?")
+        args.append(capability)
+    if execution_mode:
+        conds.append("execution_mode = ?")
+        args.append(execution_mode)
+    if episode_id is not None:
+        conds.append("episode_id = ?")
+        args.append(episode_id)
+    if shot_id is not None:
+        conds.append("shot_id = ?")
+        args.append(shot_id)
+    if refs_prefix:
+        # 前缀里出现 LIKE 的通配符要转义掉：`%` 混进来会让过滤悄悄变宽，
+        # 而那正好是这条存在的理由（宁可少给）的反面
+        conds.append("""input_refs_json LIKE ? ESCAPE '\\'""")
+        args.append(_like_escape(refs_prefix) + "%")
+    if keyword:
+        # 只搜 id 与提示词：日志/产物正文不在这张表里，不能假装搜得到。
+        # keyword 与 refs_prefix 守同一条纪律：通配符一律转义后再进 LIKE。
+        conds.append("""(CAST(id AS TEXT) = ? OR prompt_snapshot LIKE ? ESCAPE '\\')""")
+        args += [keyword, f"%{_like_escape(keyword)}%"]
+    return " AND ".join(conds) or "1", args
 
 
 class JobsCrudMixin:
@@ -92,7 +134,8 @@ class JobsCrudMixin:
              keyword: str | None = None, episode_id: int | None = None,
              shot_id: int | None = None,
              refs_prefix: str | None = None,
-             before_id: int | None = None) -> list[sqlite3.Row]:
+             before_id: int | None = None, *,
+             conn: sqlite3.Connection | None = None) -> list[sqlite3.Row]:
         """project_ids=None 表示管理员看全部；空列表表示一个都看不见。
 
         status 与 statuses 是同一件事的两种写法：前者给旧调用方与深链，
@@ -115,48 +158,13 @@ class JobsCrudMixin:
         """
         if project_ids is not None and not project_ids:
             return []
-        conds: list[str] = []
-        args: list = []
-        if project_ids is not None:
-            marks = ",".join("?" for _ in project_ids)
-            conds.append(f"project_id IN ({marks})")
-            args += list(project_ids)
-        wanted = list(statuses or ([] if not status else [status]))
-        if wanted:
-            marks = ",".join("?" for _ in wanted)
-            conds.append(f"status IN ({marks})")
-            args += wanted
-        if capability:
-            conds.append("capability = ?")
-            args.append(capability)
-        if execution_mode:
-            conds.append("execution_mode = ?")
-            args.append(execution_mode)
-        if episode_id is not None:
-            conds.append("episode_id = ?")
-            args.append(episode_id)
-        if shot_id is not None:
-            conds.append("shot_id = ?")
-            args.append(shot_id)
-        if refs_prefix:
-            # 前缀里出现 LIKE 的通配符要转义掉：`%` 混进来会让过滤悄悄变宽，
-            # 而那正好是这条存在的理由（宁可少给）的反面
-            conds.append("""input_refs_json LIKE ? ESCAPE '\\'""")
-            args.append(_like_escape(refs_prefix) + "%")
-        if keyword:
-            # 只搜 id 与提示词：日志/产物正文不在这张表里，不能假装搜得到。
-            # keyword 与 refs_prefix 守同一条纪律：通配符一律转义后再进 LIKE。
-            conds.append("""(CAST(id AS TEXT) = ? OR prompt_snapshot LIKE ? ESCAPE '\\')""")
-            args += [keyword, f"%{_like_escape(keyword)}%"]
+        where, args = _listing_where(project_ids, status, capability, statuses,
+                                     execution_mode, keyword, episode_id, shot_id, refs_prefix)
         if before_id is not None:
-            # 严格小于：游标本身就是上一页最后一行，不能再回它
-            conds.append("id < ?")
-            args.append(int(before_id))
+            where += " AND id < ?"
+            args.append(before_id)
         args.append(clamp_limit(limit))
-        # 管理员看全部、又没加任何筛选时 conds 是空的；直接拼会得到
-        # "WHERE  ORDER BY" 这种语法错误（W08 真浏览器第一轮就打出来了）
-        where = " AND ".join(conds) or "1"
-        with get_conn() as conn:
+        with get_conn() if conn is None else nullcontext(conn) as conn:
             # retry_count / reconciled_by_name 是列表要直接显示的派生值。
             # 用相关子查询一次带出，而不是前端拿到 200 行后再逐行问"你被重试过几次"。
             return conn.execute(
@@ -174,52 +182,14 @@ class JobsCrudMixin:
                      statuses: builtins.list[str] | None = None, execution_mode: str | None = None,
                      keyword: str | None = None, episode_id: int | None = None,
                      shot_id: int | None = None,
-                     refs_prefix: str | None = None) -> int:
-        """`list` 的**同口径**总数，给队列翻页当分母。
-
-        为什么不复用 `cost_summary` 的 `total_jobs`：那个数只按项目范围过滤，
-        不知道 q／status／capability／mode。加了筛选之后两者就不是一回事——
-        界面上会出现「筛选出 3 条／共 412」这种把两套口径并列给人看的假分母。
-        （`generate.js` 早先那段注释已经点到这件事，当时的处理是「拿不准就不显示」，
-        现在有了同口径计数，可以真的显示。）
-
-        条件拼装与 `list` 保持逐条对应：这一段重复是刻意的——把 where 抽成共享
-        函数会让 `list` 的语义与计数耦合，而 `list` 有 12 个调用方。这里只读地
-        复制同一套判据，任何一边加筛选时另一边的测试会立刻红（见 test_jobs_count.py）。
-        """
+                     refs_prefix: str | None = None, *,
+                     conn: sqlite3.Connection | None = None) -> int:
+        """与列表同口径的总数，覆盖当前筛选的全部页。"""
         if project_ids is not None and not project_ids:
             return 0
-        conds: list[str] = []
-        args: list = []
-        if project_ids is not None:
-            marks = ",".join("?" for _ in project_ids)
-            conds.append(f"project_id IN ({marks})")
-            args += list(project_ids)
-        wanted = list(statuses or ([] if not status else [status]))
-        if wanted:
-            marks = ",".join("?" for _ in wanted)
-            conds.append(f"status IN ({marks})")
-            args += wanted
-        if capability:
-            conds.append("capability = ?")
-            args.append(capability)
-        if execution_mode:
-            conds.append("execution_mode = ?")
-            args.append(execution_mode)
-        if episode_id is not None:
-            conds.append("episode_id = ?")
-            args.append(episode_id)
-        if shot_id is not None:
-            conds.append("shot_id = ?")
-            args.append(shot_id)
-        if refs_prefix:
-            conds.append("""input_refs_json LIKE ? ESCAPE '\\'""")
-            args.append(_like_escape(refs_prefix) + "%")
-        if keyword:
-            conds.append("""(CAST(id AS TEXT) = ? OR prompt_snapshot LIKE ? ESCAPE '\\')""")
-            args += [keyword, f"%{_like_escape(keyword)}%"]
-        where = " AND ".join(conds) or "1"
-        with get_conn() as conn:
+        where, args = _listing_where(project_ids, status, capability, statuses,
+                                     execution_mode, keyword, episode_id, shot_id, refs_prefix)
+        with get_conn() if conn is None else nullcontext(conn) as conn:
             return int(conn.execute(
                 f"SELECT COUNT(*) FROM job WHERE {where}", args).fetchone()[0])
 

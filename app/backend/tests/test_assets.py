@@ -439,8 +439,8 @@ def test_不可见项目引用全局资产时删除仍被409拦截且不泄露�
     assert c.get(f"/api/assets/{aid}").status_code == 200
 
 
-def test_character_appearance_attrs_persist_and_clean(as_role, seeded):
-    pid = seeded["project_id"]
+def test_character_appearance_attrs_persist_and_clean(as_role, fresh_project):
+    pid = fresh_project("editor")
     with as_role("editor") as c:
         created = c.post(f"/api/projects/{pid}/assets", json={
             "kind": "character",

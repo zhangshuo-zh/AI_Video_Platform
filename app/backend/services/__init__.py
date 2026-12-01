@@ -168,8 +168,14 @@ from .asset_media import (
 from .asset_candidates import asset_candidate_review, update_asset_candidate_review, import_asset_candidates
 
 from .asset_vision import reverse_prompt
-from .asset_random import random_character
+from .asset_random import (
+    APPEARANCE_ATTR_SPECS, compose_consistency_prompt, random_character, reroll_character_attribute,
+)
 from .asset_upscale import upscale_asset_image
+from .cloud_models import (
+    RETIRED_CLOUD_MODELS, CloudModelSyncError, GeminiCloudModel, cached_gemini_cloud_models,
+    is_retired_cloud_model, sync_gemini_cloud_models, with_gemini_cloud_models,
+)
 
 __all__ = [
     'create_model',
@@ -231,6 +237,16 @@ __all__ = [
     'set_image_purpose',
     'reverse_prompt',
     'random_character',
+    'APPEARANCE_ATTR_SPECS',
+    'compose_consistency_prompt',
+    'reroll_character_attribute',
+    'RETIRED_CLOUD_MODELS',
+    'CloudModelSyncError',
+    'GeminiCloudModel',
+    'cached_gemini_cloud_models',
+    'is_retired_cloud_model',
+    'sync_gemini_cloud_models',
+    'with_gemini_cloud_models',
     "prepare_job", "PreparedJob",
     "ContentOperationError", "MAX_ALIASES", "MAX_ALIAS_LEN", "MAX_SHOT_ASSETS",
     "extract_shot_frame", "ModelPolicyInvalid", "catalog_payload", "policies_payload",

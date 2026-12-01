@@ -40,6 +40,7 @@ from .assets import (
     AssetGenOut, AssetGenPreviewOut, AssetImageImportIn, AssetImageImportOut, AssetImagePurposeIn,
     AssetImageBatchIn, AssetCandidateReviewIn, AssetReversePromptIn, AssetReversePromptOut,
     AssetRandomCharacterIn, AssetRandomCharacterOut, AssetImageUpscaleIn, AssetImageUpscaleOut,
+    AssetRerollAttrIn, AssetRerollAttrOut,
 )
 
 from .audio import (
@@ -55,7 +56,8 @@ from .content import (
     EpisodeAssetPresetIn, ShotReferenceChangeIn, AssetReferenceReplacementIn, ShotReferenceRequirement,
     EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ContextIn, ShotOut, AssetIn,
     AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
-    ShotExtractFrameIn, ShotExtractFrameOut
+    ShotExtractFrameIn, ShotExtractFrameOut, APPEARANCE_ATTR_KEYS, AppearanceAttrKey,
+    clean_appearance_attrs
 )
 
 from .costs import (
@@ -94,7 +96,7 @@ from .extraction import (
 )
 
 from .jobs import (
-    JobEstimateIn, JobSubmitIn, JobOut, JobDetailOut, JobLogOut, JobArtifactOut,
+    JobEstimateIn, JobSubmitIn, JobOut, JobDetailOut, JobComfyWorkflowOut, JobLogOut, JobArtifactOut,
     WorkerStatusOut, WorkerLimitIn, WorkerLimitOut,
     WorkerProcessOut, WorkerStartIn, WorkerStopIn,
     WorkerDaemonIn, WorkerDaemonOut,
@@ -121,7 +123,7 @@ from .model_center import (
     RuntimePathIn, RuntimePathItem, RuntimePathsOut,
     SecretItem, SecretProbeOut, SecretsOut,
     SecretValueIn, SecretValueOut, SecretValuesOut,
-    ModelCatalogOut, ModelStatsOut, ModelProbeOut, ModelMutationOut, CloudModelSyncOut,
+    ModelCatalogOut, ModelStatsOut, ModelProbeOut, ModelMutationOut, CloudModelSyncOut, GeminiCloudModelOut,
     ModelPoliciesOut, ModelPoliciesSaveOut, ConfigChangesOut, ModelScenesOut, ModelResolveOut,
     ComfyUICheckpointsOut, ComfyUIInstanceOut, ComfyUIPreflightIn, ComfyUIPreflightOut,
     EngineListOut, EngineMutationOut, EngineProbesOut, EngineProbeOut, EngineActionOut,
@@ -430,16 +432,18 @@ __all__ = [
     "AgentPlanOptionsOut", "AgentRunCreateOut", "AgentRunDetailOut", "AgentRunListOut",
     "AgentStepReviewOut", "AgentToolsOut", "AssetImpactOut", "AssetReversePromptIn",
     "AssetReversePromptOut", "AssetRandomCharacterIn", "AssetRandomCharacterOut",
+    "APPEARANCE_ATTR_KEYS", "AppearanceAttrKey", "clean_appearance_attrs",
+    "AssetRerollAttrIn", "AssetRerollAttrOut",
     "AudioCapabilitiesOut",
     "AuthProfileOut", "ChatGPTAcceptOut", "ChatGPTConnectionOut", "ChatGPTDraftOut",
     "ChatGPTModelsOut", "ChatGPTUsageOut", "ComfyUICheckpointsOut", "ComfyUIInstanceOut",
     "ComfyUIPreflightIn", "ComfyUIPreflightOut", "ConfigChangesOut", "ContextOut",
     "EngineActionOut", "EngineListOut", "EngineMutationOut", "EngineProbeOut",
     "EngineProbesOut", "ExtractionDecisionOut", "ExtractionOptionsOut",
-    "JobChecklistOut", "JobRetryBatchOut", "JobReviewBatchOut",
+    "JobChecklistOut", "JobComfyWorkflowOut", "JobRetryBatchOut", "JobReviewBatchOut",
     "ModelCatalogOut", "ModelMutationOut", "ModelPoliciesOut", "ModelPoliciesSaveOut",
     "ModelProbeOut", "ModelResolveOut", "ModelScenesOut", "ModelStatsOut",
-    "CloudModelSyncOut",
+    "CloudModelSyncOut", "GeminiCloudModelOut",
     "OkOut", "PasswordChangeOut", "PipelinePreflightOut", "PrecheckOut",
     "ProviderManifestOut", "ShotWorkbenchOut",
     "CacheInfoOut", "CpuInfoOut", "DiskInfoOut", "MemInfoOut", "SystemResourcesOut",

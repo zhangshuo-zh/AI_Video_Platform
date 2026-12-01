@@ -575,7 +575,7 @@ def test_PID离线只更新本机新鲜行与兼容镜像(sup, monkeypatch):
         assert jobs.worker_state()["current_job_id"] is None
         from services.jobs_pkg import monitor
         # 门面重载测试可重建 jobs 单例，隔离应直接作用在状态服务的引用上。
-        monkeypatch.setattr(monitor.job_repo, "workers", lambda _window: [])
+        monkeypatch.setattr(monitor.job_repo, "workers", lambda _window, *, conn: [])
         assert not monitor.worker_status()["online"]
         assert jobs.get(job_id)["status"] == "queued"
     finally:

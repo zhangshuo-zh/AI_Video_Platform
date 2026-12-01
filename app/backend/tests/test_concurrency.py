@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import db
 import worker
 from db import get_conn
 from repositories.jobs import jobs as job_repo, resource_class
@@ -185,3 +186,122 @@ def test_重型作业取消请求未收尾时其他worker不能提前领取(queu
     job_repo.cancelled(first["id"], "cancel-owner")
     assert job_repo.claim_next("after-cancel", 60)["id"] == second["id"]
     _finish(second["id"], "after-cancel")
+
+
+def test_空队列和有效租约轮询不争写锁(queue, monkeypatch):
+    job = _job(queue["pid"], queue["uid"])
+    assert job_repo.claim_next("poll-owner", 60)["id"] == job["id"]
+    connect = db._connect
+
+    def no_wait_connect():
+        conn = connect()
+        conn.execute("PRAGMA busy_timeout=0")
+        return conn
+
+    with get_conn() as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        monkeypatch.setattr(db, "_connect", no_wait_connect)
+        assert job_repo.claim_next("poll-other", 60) is None
+        assert job_repo.recover_stale() == {"failed": 0, "cancelled": 0, "needs_attention": 0}
+        # 新增的过期租约在提交后仍必须被下一轮恢复。
+        writer.execute("UPDATE job SET lease_until = NULL WHERE id = ?", (job["id"],))
+    assert job_repo.recover_stale() == {"failed": 1, "cancelled": 0, "needs_attention": 0}
+    assert job_repo.get(job["id"])["error_code"] == "worker_lost"
+
+
+def test_续租心跳保留上次资源并支持显式更新(queue):
+    job = _job(queue["pid"], queue["uid"])
+    worker_id = "poll-test:2345:heartbeat"
+    job_repo.heartbeat(worker_id, 2345, None, "v1",
+                       limits={"global": 2, "per": {"text": 1}},
+                       resources={"cores": 8, "rss_peak_mb": 512})
+    try:
+        job_repo.heartbeat(worker_id, 2345, job["id"], "v1")
+        node = job_repo.workers(20)[0]
+        assert node["current_job_id"] == job["id"]
+        assert node["limits"] == {"global": 2, "per": {"text": 1}}
+        assert node["resources"] == {"cores": 8, "rss_peak_mb": 512}
+
+        job_repo.heartbeat(worker_id, 2345, None, "v1", limits={"global": 3}, resources={})
+        node = job_repo.workers(20)[0]
+        assert node["current_job_id"] is None
+        assert node["limits"] == {"global": 3} and node["resources"] == {}
+    finally:
+        job_repo.mark_offline(worker_id=worker_id)
+        job_repo.request_cancel(job["id"])
+
+
+def test_worker_status_共享计数与作业明细分别鉴权(queue, as_role, fresh_project, monkeypatch):
+    from repositories.users import users
+
+    owned = _job(queue["pid"], queue["uid"], capability="text")
+    hidden = _job(fresh_project("admin"), as_role.id("admin"), capability="image")
+    limits = {"global": 2}
+    assert job_repo.claim_next("poll-owned", 60, limits)["id"] == owned["id"]
+    assert job_repo.claim_next("poll-hidden", 60, limits)["id"] == hidden["id"]
+    for job, wid, pid in ((owned, "poll-owned", 8761), (hidden, "poll-hidden", 8762)):
+        job_repo.heartbeat(wid, pid, job["id"], "test")
+
+    try:
+        path = "/api/worker/status"
+        editor = as_role("editor").get(path).json()
+        assert editor["queue"]["running"] == 2
+        assert editor["current_job_id"] == owned["id"]
+        assert [row["id"] for row in editor["running_jobs"]] == [owned["id"]]
+        assert {node["worker_id"]: node["current_job_id"] for node in editor["workers"]} == {
+            "poll-owned": owned["id"], "poll-hidden": None,
+        }
+
+        admin_client = as_role("admin")
+        admin = admin_client.get(path).json()
+        assert {row["id"] for row in admin["running_jobs"]} == {owned["id"], hidden["id"]}
+        assert admin["current_job_id"] == hidden["id"]
+
+        permissions_for = users.permissions_for
+        monkeypatch.setattr(users, "permissions_for", lambda user: permissions_for(user) - {"job:read"})
+        restricted = admin_client.get(path).json()
+        assert restricted["online"] and restricted["queue"]["running"] == 2
+        assert restricted["running_jobs"] == [] and restricted["current_job_id"] is None
+        assert all(node["current_job_id"] is None for node in restricted["workers"])
+    finally:
+        for job, wid in ((owned, "poll-owned"), (hidden, "poll-hidden")):
+            _finish(job["id"], wid)
+            job_repo.mark_offline(worker_id=wid)
+
+
+def test_worker_status_资源分桶与总数取自同一快照(queue, as_role, monkeypatch):
+    job = _job(queue["pid"], queue["uid"])
+    get_resources = job_repo.queue_by_resource
+
+    def after_cancel(*args, **kwargs):
+        # 在读完总数后，从另一条连接提交取消。
+        job_repo.request_cancel(job["id"])
+        return get_resources(*args, **kwargs)
+
+    client = as_role("admin")
+    with monkeypatch.context() as patch:
+        patch.setattr(job_repo, "queue_by_resource", after_cancel)
+        before = client.get("/api/worker/status").json()
+    assert before["queue"]["queued"] == before["queue"]["by_resource"]["text"]["queued"] == 1
+    after = client.get("/api/worker/status").json()
+    assert after["queue"]["queued"] == after["queue"]["by_resource"]["text"]["queued"] == 0
+
+
+def test_模型目录只读取在途计数且包含无主作业(queue, as_role, monkeypatch):
+    running = _job(queue["pid"], queue["uid"])
+    orphan = _job(queue["pid"], queue["uid"], capability="image")
+    assert job_repo.claim_next("catalog-count", 60)["id"] == running["id"]
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET project_id = NULL WHERE id = ?", (orphan["id"],))
+
+    def full_health(*args, **kwargs):
+        pytest.fail("目录计数不应读取历史汇总、租约和日志")
+
+    try:
+        monkeypatch.setattr(job_repo, "queue_health", full_health)
+        response = as_role("admin").get("/api/models/stats")
+        assert response.status_code == 200
+        assert (response.json()["queued"], response.json()["running"]) == (1, 1)
+    finally:
+        _finish(running["id"], "catalog-count")
+        job_repo.request_cancel(orphan["id"])

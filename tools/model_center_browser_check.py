@@ -4,17 +4,9 @@
 为什么不用 :8000 上那个实例：
   1. 那个进程还是改动前起来的，没有 /api/models，也没有 0035 的两张表；
   2. 更要紧的是不能替你把迁移跑到真正的开发库上——那该由你自己启动时决定。
-所以这里用 **库副本 + 独立端口 + 临时工作区**：
-  - 库副本 /tmp/mcdata/platform.db（0035 已在上面跑过）；
-  - FASTVIDEO_WORKSPACE / JOBS / FILES 全指临时目录，
-    不然测试文档会被 git 提交进你真正的稿子目录（conftest 里就写了这条教训）。
-
-接着要给这份副本**铺一份"用过一阵"的痕迹**（`seed_db()`）：本机跑时
-prepare_backend_db 会复制现役库，那些登记与心跳是人一点点点的；CI 的 runner
-没有现役库，只能从迁移起一个空库。空库是合法输入，验收该自己把数据摆出来——
-否则一次跑下来二十条红全是"库里本来就没有"，红得与页面无关。
-
-会话是直接在副本库里铸的，不碰任何口令。
+本脚本从迁移建立测试库，以 `seed_db()` 登记固定的模型、引擎和心跳。
+数据库、工作区、Job 和文件均在临时目录，显式探测使用本机假网关。
+会话直接在测试库里铸造。
 
 用法：python3 tools/model_center_browser_check.py
 （当前解释器缺后端依赖时，脚本会用 `app/backend/.venv` 的解释器重执行自己）
@@ -68,7 +60,7 @@ PORT = H.free_port()
 BASE = f"http://127.0.0.1:{PORT}"
 
 
-def prepare_env():
+def prepare_env(*, copy_live: bool = True):
     """必须在 import 后端模块之前设好：config.py 在导入时就把环境变量读成常量。"""
     # TMP 每次随机新建，不需要先 rmtree；上一轮的库不会撞进来。
     TMP.mkdir(parents=True, exist_ok=True)
@@ -78,8 +70,7 @@ def prepare_env():
     os.environ["FASTVIDEO_FILES"] = str(TMP / "files")
     os.environ["FASTVIDEO_JOBS"] = str(TMP / "jobs")
     os.environ["FASTVIDEO_WORKSPACE"] = str(TMP / "workspace")
-    # 有现役库就复制副本；没有（CI 的干净 runner）就从迁移起一个并建 admin。
-    H.prepare_backend_db(TMP / "platform.db")
+    H.prepare_backend_db(TMP / "platform.db", copy_live=copy_live)
 
 
 def _admin_id() -> int:
@@ -99,19 +90,8 @@ def _admin_id() -> int:
     return int(row["id"])
 
 
-def seed_db() -> None:
-    """给副本库铺一份"用过一阵"的痕迹：登记、引擎实例、验证留痕、worker 心跳。
-
-    为什么必须有这一步：这套验收原来默认"库副本是现役库的拷贝"，登记与留痕
-    都是人点出来的。CI 的 runner 没有现役库（prepare_backend_db 会从迁移起空库），
-    于是「已登记/可用/需要看一眼」三格、引擎实例表、验证翻页、引擎连接结果窗、
-    worker 表全红在"库里本来就没有"——2026-11-09 那次 60/81 就是这么来的。
-
-    这里直插仓储、不走 HTTP：服务还没起，而且这些是"库里的历史"，不是要验的
-    写路径（写路径由脚本自己在页面上再走一遍）。本地跑时库副本已经带着现役
-    数据，所以登记与实例只补缺的；文本档只在不是 deepseek 时才改——它是一次性
-    副本，改动不会回流到现役库。
-    """
+def seed_db(engine_endpoint: str) -> None:
+    """在服务启动前准备模型登记、引擎实例、验证留痕和 Worker 心跳。"""
     if str(BACKEND) not in sys.path:
         sys.path.insert(0, str(BACKEND))
 
@@ -187,19 +167,12 @@ def seed_db() -> None:
             "created_by": admin,
         })
 
-    # 引擎实例：结果窗按实例逐台列（draw_things 与 ollama 各一台）。
-    # CI 上这两个端口多半没人听——那正是要验的"连不上也要如实列出来"。
-    for code, endpoint, name in (
-        ("draw_things", "http://127.0.0.1:7860", "Draw Things（本机画图应用）"),
-        ("ollama", "http://127.0.0.1:11434", "Ollama（本机文本服务）"),
+    # 结果窗同时验证一台响应正常、一台不可用的本地实例。
+    for code, name in (
+        ("draw_things", "Draw Things（本机画图应用）"),
+        ("ollama", "Ollama（本机文本服务）"),
     ):
-        with get_conn() as conn:
-            dup = conn.execute(
-                "SELECT 1 FROM engine_instance WHERE engine_code = ? AND endpoint = ?",
-                (code, endpoint)).fetchone()
-        if dup is not None:
-            continue
-        inst_repo.create({"engine_code": code, "endpoint": endpoint,
+        inst_repo.create({"engine_code": code, "endpoint": engine_endpoint,
                           "display_name": name, "enabled": True,
                           "note": "浏览器验收种子", "created_by": admin})
 
@@ -253,13 +226,7 @@ def mint_admin_session() -> str:
 
 
 def start_mock_gateway():
-    """本地假网关：替云端探测当一次"供应商"，CI 全程不碰真网络。
-
-    照真实鉴权行为写（2026-11-08 实测）：钥匙不对先回 401（应答体里带打码
-    尾巴），钥匙对了才给内容。deepseek 指到这里，wan 的 base 环境变量**不配**
-    ——这样弹窗里同时有"路通钥匙对"和"无可探端点"两种诚实的云端结论。
-    """
-    import json
+    """提供固定的本机引擎探测与 DeepSeek 鉴权响应。"""
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -268,13 +235,18 @@ def start_mock_gateway():
             return
 
         def do_GET(self):
-            auth = self.headers.get("Authorization") or ""
-            body = json.dumps({"data": [{"id": "deepseek-flash"}]}).encode()
-            status = 200 if auth == f"Bearer {MOCK_SECRET}" else 401
-            if status == 401:
-                body = json.dumps({"error": {
-                    "message": f"Authentication Fails, Your api key: ****{MOCK_SECRET[-4:]} invalid",
-                    "code": "invalid_api_key"}}).encode()
+            if self.path == "/api/tags":
+                status, data = 200, {"models": [{"name": "qwen3:8b"}]}
+            elif self.path == "/sdapi/v1/options":
+                status, data = 503, {"error": "fixture unavailable"}
+            elif self.path == "/models":
+                if self.headers.get("Authorization") == f"Bearer {MOCK_SECRET}":
+                    status, data = 200, {"data": [{"id": "deepseek-flash"}]}
+                else:
+                    status, data = 401, {"error": {"code": "invalid_api_key"}}
+            else:
+                status, data = 404, {}
+            body = json.dumps(data).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -290,13 +262,14 @@ MOCK_SECRET = "sk-mockgateway-0000"
 
 
 def main():
-    prepare_env()
+    prepare_env(copy_live=False)
     token = mint_admin_session()
 
     gateway = start_mock_gateway()
     # 云端探测的 base 与密钥走环境变量（与执行链同一出处）：deepseek 指到假网关，
     # wan 故意不配 ALIYUN_WAN_BASE_URL——"无可探端点"那一档也要在界面上过一遍。
-    os.environ["DEEPSEEK_BASE_URL"] = f"http://127.0.0.1:{gateway.server_address[1]}"
+    gateway_url = f"http://127.0.0.1:{gateway.server_address[1]}"
+    os.environ["DEEPSEEK_BASE_URL"] = gateway_url
     os.environ["DEEPSEEK_API_KEY"] = MOCK_SECRET
     # 密钥密文存储（0052）需要 KEK 才可用：给一次性的随机 32 字节。
     # **不能用固定值**——它是这套加密的根，写死在脚本里等于宣布"测试环境的密钥
@@ -308,7 +281,7 @@ def main():
     os.environ.pop("ALIYUN_WAN_BASE_URL", None)
 
     # 数据摆在起服务之前：直插仓储要的是"库里的历史"，不是 HTTP 写路径。
-    seed_db()
+    seed_db(gateway_url)
 
     proc = subprocess.Popen(
         [str(H.backend_python()), "-m", "uvicorn", "main:app",
@@ -525,6 +498,7 @@ def main():
           const localModel = model.hidden ? '' : [...model.options].map(o => o.value).join(',');
           set('#mf-be', 'cloud');
           const cloud = [...prov.options].map(o => o.value).join(',');
+          set('#mf-prov', 'jimeng');
           const hand = free.hidden ? '下拉' : ('手填·' + document.querySelector('#mf-model-note').textContent);
           set('#mf-be', 'local'); set('#mf-cap', 'text');
           const none = prov.options[prov.selectedIndex].text + (prov.disabled ? '·禁用' : '·可选');
@@ -883,8 +857,13 @@ def main():
               total and online and int(total[1]) >= 2
               and int(total[1]) == int(online[1]) + (int(offline[1]) if offline else 0)
               and (offline or '全部就绪' in txt), txt[:120])
+        ollama_row = P.eval_js(cdp, """(() => {
+          const rows = [...document.querySelectorAll('.probe-results tr')];
+          return rows.find(row => row.querySelector('.probe-engine-name')?.textContent.startsWith('Ollama'))?.innerText || '';
+        })()""") or ""
         check("结果窗写明连接成功只证明端点响应",
-              '端点已响应' in txt and '不代表模型进入生产可用' in txt, txt[:220])
+              all(token in ollama_row for token in ('连接成功', '端点已响应', '模型可用性需另行验证')),
+              ollama_row[:140])
         check("结果窗提供详情与引擎管理入口",
               bool(P.eval_js(cdp, "!!(document.querySelector('.probe-results .probe-details summary') && document.querySelector('.probe-results [data-manage-engines]'))")),
               "技术详情可展开，管理入口可达")
@@ -1458,6 +1437,8 @@ def main():
         proc.terminate()
         if worker is not None:
             worker.terminate()
+        gateway.shutdown()
+        gateway.server_close()
         try:
             chrome.terminate()
         except NameError:
@@ -1507,6 +1488,12 @@ MUTATIONS = {
 
     "后端没返回 <code>cloud</code> 段 → 云端检查完成":
         "后端没回 cloud 段时，结果窗必须明说「没查」而不是沉默",
+
+    "成功的本机实例省略模型可用性说明":
+        "结果窗写明连接成功只证明端点响应",
+
+    "隐藏仅登记供应商时的手填输入":
+        "只登记了名字的档（图像×云端）模型 ID 退回手填并写明原因",
 }
 
 if __name__ == "__main__":

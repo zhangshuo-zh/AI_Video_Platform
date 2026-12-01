@@ -302,12 +302,10 @@ def stats(rows: list[dict] | None = None) -> dict:
     registered = [r for r in rows if r["registered"]]
     available = [r for r in registered if r["status"] == "available"]
     engines = {r["engine_code"] for r in rows if r["engine_code"]}
-    # 队列那两个数走唯一出口：queue_health() 与生成中心、预检看的是同一份，
-    # 超时口径也必须用同一个 WORKER_MAX_RUNTIME_SECONDS，不然"跑超了没"两边会给出两个答案
-    from config import WORKER_MAX_RUNTIME_SECONDS
+    # 目录只展示在途计数，复用运行监控的资源桶即可。
     from repositories.jobs import jobs as job_repo
 
-    q = job_repo.queue_health(WORKER_MAX_RUNTIME_SECONDS)
+    queue = job_repo.queue_by_resource()
     by_cap: dict[str, int] = {}
     for r in registered:
         by_cap[r["capability"]] = by_cap.get(r["capability"], 0) + 1
@@ -320,7 +318,8 @@ def stats(rows: list[dict] | None = None) -> dict:
         "engine_params_known": len({r["engine_code"] for r in rows
                                     if r.get("params_known") and r["engine_code"]}),
         "unintegrated_engines": [dict(e) for e in UNINTEGRATED_ENGINES],
-        "queued": q["queued"], "running": q["running"],
+        "queued": sum(bucket["queued"] for bucket in queue.values()),
+        "running": sum(bucket["running"] for bucket in queue.values()),
         "caliber": {
             "registered_total": "model_registration 的行数（一台机器上的实例登记），"
                                 "不含清单里有但没登记的档",
@@ -328,7 +327,7 @@ def stats(rows: list[dict] | None = None) -> dict:
             "needs_attention": "已登记但没到 available 的行数（含未验证、缺依赖、连接失败、已禁用）",
             "engine_total": "清单里出现过的 adapter code 去重数；"
                             "未接入的本机应用单列，不计入这个数",
-            "queued": "repositories/jobs.queue_health().queued，与生成中心同一个口径",
-            "running": "repositories/jobs.queue_health().running，同上",
+            "queued": "全库排队作业数，与生成中心同一个口径",
+            "running": "全库正在启动、运行或取消中的作业数",
         },
     }

@@ -8,7 +8,7 @@ import time
 from config import RESOURCE_CLASSES, WORKER_MAX_GLOBAL, WORKER_MAX_PER_RESOURCE, WORKER_ONLINE_SECONDS
 from db import get_conn
 
-from .common import RESOURCE_CLASS_SQL, _loads
+from .common import EXPIRED_LEASE_SQL, RESOURCE_CLASS_SQL, _loads
 
 
 class JobsLeaseMixin:
@@ -28,9 +28,14 @@ class JobsLeaseMixin:
         """
         limits = limits or {}
         max_global = max(0, int(limits.get("global", WORKER_MAX_GLOBAL)))
+        if max_global == 0:
+            return None
         per = {**WORKER_MAX_PER_RESOURCE, **(limits.get("per") or {})}
         lease = f"+{int(lease_seconds)} seconds"
         with get_conn() as conn:
+            # 空队列只读。探测后新来的作业由下轮领取；命中后在写锁内重查名额和候选。
+            if conn.execute("SELECT 1 FROM job WHERE status = 'queued' LIMIT 1").fetchone() is None:
+                return None
             conn.execute("BEGIN IMMEDIATE")
             # 这里**不看租约是否过期**：租约过期只说明"上一个 worker 大概没了"，
             # 不等于这条作业已经收尾。先让 recover_stale 把它收成 failed(worker_lost)，
@@ -123,8 +128,17 @@ class JobsLeaseMixin:
         而那正好可能造成第二次调用。这里把它挂成 needs_attention，交给人核对。
         """
         with get_conn() as conn:
+            # 每个 worker 都会轮询。只有存在过期在途作业时才进入写事务，
+            # 后续 UPDATE 继续检查租约：探测后被续租或收尾的行不会被改写。
+            if conn.execute(
+                f"""SELECT 1 FROM job
+                     WHERE status IN ('starting','running','cancel_requested')
+                       AND {EXPIRED_LEASE_SQL}
+                     LIMIT 1"""
+            ).fetchone() is None:
+                return {"failed": 0, "cancelled": 0, "needs_attention": 0}
             attention = conn.execute(
-                """UPDATE job SET status = 'needs_attention',
+                f"""UPDATE job SET status = 'needs_attention',
                           error_code = 'worker_lost',
                           error_message = 'worker 退出时这条云端作业还在执行，且供应商任务可能已建立；请先核对账单。',
                           attention_reason = 'worker 中断，云端调用结果未知',
@@ -134,23 +148,21 @@ class JobsLeaseMixin:
                     WHERE status IN ('starting','running')
                       AND execution_mode = 'cloud'
                       AND (provider_request_id IS NOT NULL OR status = 'running')
-                      AND (lease_until IS NULL
-                           OR lease_until < datetime('now','localtime'))"""
+                      AND {EXPIRED_LEASE_SQL}"""
             ).rowcount
             failed = conn.execute(
-                """UPDATE job SET status = 'failed', error_code = 'worker_lost',
+                f"""UPDATE job SET status = 'failed', error_code = 'worker_lost',
                           error_message = 'worker 退出时这条作业还在执行；可以重试。',
                           finished_at = datetime('now','localtime'),
                           lease_until = NULL, worker_id = NULL,
                           updated_at = datetime('now','localtime')
                     WHERE status IN ('starting','running')
-                      AND (lease_until IS NULL
-                           OR lease_until < datetime('now','localtime'))"""
+                      AND {EXPIRED_LEASE_SQL}"""
             ).rowcount
             # 取消意愿不能证明供应商未受理；此状态也不保留取消前是
             # starting 还是 running。租约失效后，即使请求 ID 缺失也先核对。
             attention_cancelled = conn.execute(
-                """UPDATE job SET status = 'needs_attention',
+                f"""UPDATE job SET status = 'needs_attention',
                           error_code = 'worker_lost',
                           error_message = '取消请求还没生效、worker 就退出了，且供应商任务可能已建立；请先核对账单。',
                           attention_reason = 'worker 中断，云端调用结果未知',
@@ -159,18 +171,16 @@ class JobsLeaseMixin:
                           updated_at = datetime('now','localtime')
                     WHERE status = 'cancel_requested'
                       AND execution_mode = 'cloud'
-                      AND (lease_until IS NULL
-                           OR lease_until < datetime('now','localtime'))"""
+                      AND {EXPIRED_LEASE_SQL}"""
             ).rowcount
             cancelled = conn.execute(
-                """UPDATE job SET status = 'cancelled', error_code = 'cancelled',
+                f"""UPDATE job SET status = 'cancelled', error_code = 'cancelled',
                           error_message = '取消请求时 worker 已退出',
                           finished_at = datetime('now','localtime'),
                           lease_until = NULL, worker_id = NULL,
                           updated_at = datetime('now','localtime')
                     WHERE status = 'cancel_requested'
-                      AND (lease_until IS NULL
-                           OR lease_until < datetime('now','localtime'))"""
+                      AND {EXPIRED_LEASE_SQL}"""
             ).rowcount
         return {"failed": failed, "cancelled": cancelled,
                 "needs_attention": attention + attention_cancelled}
@@ -201,20 +211,18 @@ class JobsLeaseMixin:
                 """INSERT INTO worker_node
                        (worker_id, pid, host, started_at, heartbeat_at,
                         current_job_id, version, limits_json, resources_json)
-                   VALUES (?, ?, ?, datetime('now','localtime'),
-                           datetime('now','localtime'), ?, ?, COALESCE(?, '{}'),
-                           COALESCE(?, '{}'))
+                   VALUES (:worker_id, :pid, :host, datetime('now','localtime'),
+                           datetime('now','localtime'), :current_job_id, :version,
+                           COALESCE(:limits_json, '{}'), COALESCE(:resources_json, '{}'))
                    ON CONFLICT(worker_id) DO UPDATE SET
                        pid = excluded.pid,
                        heartbeat_at = excluded.heartbeat_at,
                        current_job_id = excluded.current_job_id,
                        version = excluded.version,
-                       limits_json = COALESCE(excluded.limits_json,
-                                              worker_node.limits_json),
-                       resources_json = COALESCE(excluded.resources_json,
-                                                 worker_node.resources_json)""",
-                (worker_id, pid, host, current_job_id, version,
-                 limits_json, resources_json),
+                       limits_json = COALESCE(:limits_json, worker_node.limits_json),
+                       resources_json = COALESCE(:resources_json, worker_node.resources_json)""",
+                {"worker_id": worker_id, "pid": pid, "host": host, "current_job_id": current_job_id,
+                 "version": version, "limits_json": limits_json, "resources_json": resources_json},
             )
             # 面板只关心近几天的进程；删除久未心跳的行，不让表无限长。
             #

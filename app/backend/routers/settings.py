@@ -30,7 +30,7 @@ import engines
 import validations
 from config import ALLOW_MOCK
 from deps import require_permission, require_user
-from db import get_conn
+from db import read_snapshot
 from models import (BACKENDS, CAPABILITIES, CurrentProviderOut, ProviderManifestOut,
                     ProviderOptionOut, ProviderOut, ProviderUpdate, ValidationIn,
                     ValidationOut, provider_slot_version)
@@ -368,10 +368,7 @@ def list_validations(response: Response, limit: int = Query(50, ge=1),
         raise HTTPException(status_code=422, detail="开始日期不能晚于结束日期")
     start = date_from.isoformat() if date_from else None
     end = date_to.isoformat() if date_to else None
-    # Deferred read transaction pins one WAL snapshot without reserving the writer.
-    with get_conn() as conn:
-        if not conn.in_transaction:
-            conn.execute("BEGIN")
+    with read_snapshot() as conn:
         rows = validation_repo.list_recent(
             limit, before_id, kind=kind, state=state, only_bad=only_bad,
             provider=provider, model=model, date_from=start, date_to=end, conn=conn)

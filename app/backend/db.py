@@ -8,6 +8,7 @@
 """
 import contextvars
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 
 from log import get_logger
@@ -97,6 +98,15 @@ def get_conn():
         raise
     finally:
         conn.close()
+
+
+@contextmanager
+def read_snapshot() -> Iterator[sqlite3.Connection]:
+    """Share one SQLite snapshot across related reads without reserving the writer."""
+    with get_conn() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
+        yield conn
 
 
 @contextmanager

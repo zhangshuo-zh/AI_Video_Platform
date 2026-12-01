@@ -1,20 +1,25 @@
 from __future__ import annotations
 
-import jobfiles
-
+import sqlite3
+from contextlib import nullcontext
 from datetime import datetime
-from db import get_conn
+
+import jobfiles
+from config import RESOURCE_CLASSES
+from db import get_conn, read_snapshot
+
+from .common import EXPIRED_LEASE_SQL, RESOURCE_CLASS_SQL
 
 
 class JobsHealthMixin:
 
-    def queue_health(self, max_runtime_seconds: int) -> dict:
+    def queue_health(self, max_runtime_seconds: int, *, include_resources: bool = False) -> dict:
         """队列健康：把"没人干活"和"刚入队 0.5 秒"分开。
 
         这些数字只用于提示，**不改任何 Job 状态**——状态真相仍然只在 `status` 一列。
         运行超时只报"超过上限还在跑"，杀进程是 worker 的事（见 `worker.py` 的 deadline）。
         """
-        with get_conn() as conn:
+        with read_snapshot() as conn:
             # 队列深度与执行中必须按全表算，真实反映 worker 槽位占用；
             # 历史累计（by_status）排除已删除项目的无主作业（project_id IS NULL），
             # 避免已删项目的历史记录长期挂在运行监控面板上干扰判断（账与文件仍在库里，
@@ -32,8 +37,9 @@ class JobsHealthMixin:
             # 把 `log_path` 也取出来：`silent_seconds` 必须按**日志文件的 mtime**
             # 算，不能按 `updated_at`（见下面 running_rows 里的注释）。
             running = conn.execute(
-                """SELECT id, status, project_id, started_at, updated_at, lease_until,
-                          capability, provider_code, model_code, execution_mode, log_path, worker_id
+                f"""SELECT id, status, project_id, started_at, updated_at,
+                           capability, provider_code, model_code, execution_mode, log_path, worker_id,
+                           {EXPIRED_LEASE_SQL} AS lease_expired
                      FROM job
                     WHERE status IN ('starting','running','cancel_requested')
                     ORDER BY id"""
@@ -43,10 +49,7 @@ class JobsHealthMixin:
             # pending_reconciliation、终态也不改它，旧口径把这一档 OR 进来，
             # 结果是每条云端成功作业都让面板 +1，人点进去又被 reconcile 的
             # status 闸挡回 409——数字和能做的事对不上。
-            attention = conn.execute(
-                """SELECT COUNT(*) AS n FROM job
-                    WHERE status = 'needs_attention'"""
-            ).fetchone()["n"]
+            attention = all_status.get("needs_attention", 0)
             # 账单没核清是另一件事，单独给一个读数，界面文案要说明是账单。
             unreconciled = conn.execute(
                 """SELECT COUNT(*) AS n FROM job
@@ -54,12 +57,7 @@ class JobsHealthMixin:
                       AND billable_status = 'pending_reconciliation'
                       AND status IN ('succeeded','failed','cancelled')"""
             ).fetchone()["n"]
-            expired = conn.execute(
-                """SELECT COUNT(*) AS n FROM job
-                    WHERE status IN ('starting','running','cancel_requested')
-                      AND (lease_until IS NULL
-                           OR lease_until < datetime('now','localtime'))"""
-            ).fetchone()["n"]
+            resources = self.queue_by_resource(conn=conn) if include_resources else None
         now = datetime.now()
 
         def age(text: str | None) -> int | None:
@@ -92,19 +90,37 @@ class JobsHealthMixin:
                 # 日志还没建出来（领取后极早期）时退回 `updated_at`：
                 # 那一刻"多久没动静"确实只能看行更新时间。
                 "silent_seconds": log["silent_seconds"] if log else age(r["updated_at"]),
-                "lease_expired": (r["lease_until"] is None
-                                  or age(r["lease_until"]) is None
-                                  or r["lease_until"] < now.strftime("%Y-%m-%d %H:%M:%S")),
+                "lease_expired": bool(r["lease_expired"]),
                 "over_runtime": started is not None and started > max_runtime_seconds,
             })
-        return {
+        health = {
             "by_status": by_status,
             "queued": all_status.get("queued", 0),
             "running": sum(all_status.get(s, 0) for s in
                            ("starting", "running", "cancel_requested")),
             "oldest_queued_seconds": age(oldest),
             "running_jobs": running_rows,
-            "expired_leases": int(expired or 0),
-            "needs_attention": int(attention or 0),
+            "expired_leases": sum(row["lease_expired"] for row in running_rows),
+            "needs_attention": attention,
             "unreconciled_cloud": int(unreconciled or 0),
         }
+        if resources is not None:
+            health["by_resource"] = resources
+        return health
+
+
+    def queue_by_resource(self, *, conn: sqlite3.Connection | None = None) -> dict:
+        """按全库在途作业分桶，含无主作业。"""
+        with (get_conn() if conn is None else nullcontext(conn)) as db:
+            rows = db.execute(
+                f"""SELECT {RESOURCE_CLASS_SQL} AS cls, status, COUNT(*) AS n
+                      FROM job
+                     WHERE status IN ('queued','starting','running','cancel_requested')
+                     GROUP BY cls, status"""
+            ).fetchall()
+        out = {name: {"queued": 0, "running": 0} for name in RESOURCE_CLASSES}
+        for row in rows:
+            bucket = out.setdefault(row["cls"], {"queued": 0, "running": 0})
+            key = "queued" if row["status"] == "queued" else "running"
+            bucket[key] += int(row["n"])
+        return out

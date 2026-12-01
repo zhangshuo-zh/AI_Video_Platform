@@ -251,7 +251,7 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
                 headers={**headers, "Content-Type": "application/json", "Connection": "close"},
             ),
             timeout=timeout,
-            retries=2,  # ngrok 隧道偶发断连时补试一次，降低 /prompt 误报失败。
+            retries=1,  # 断连时 ComfyUI 可能已接单，提交只发一次。
         )
         submitted = json.loads(raw.decode("utf-8", "replace"))
         if not isinstance(submitted, dict):
@@ -265,9 +265,10 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
                        message=f"提交 ComfyUI /prompt 失败：{exc}" + (f"（{detail}）" if detail else ""),
                        endpoint=endpoint)
-    except (URLError, OSError, HTTPException, ValueError) as exc:
+    except (URLError, OSError, HTTPException, ValueError):
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
-                       message=f"提交 ComfyUI /prompt 失败：{exc}", endpoint=endpoint)
+                       message="未收到有效的 ComfyUI 提交回执，请先核对引擎队列，再决定是否重试。",
+                       endpoint=endpoint)
 
     node_errors = submitted.get("node_errors")
     if node_errors:

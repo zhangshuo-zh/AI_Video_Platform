@@ -254,15 +254,16 @@ def start_service(port: int, python: Path | None = None,
         cwd=str(backend), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
-def prepare_backend_db(dst: Path, backend: Path = BACKEND) -> None:
-    """准备一份可用的测试库：有现役库就复制，没有就从迁移起一个并建 admin。
+def prepare_backend_db(dst: Path, backend: Path = BACKEND, *, copy_live: bool = True) -> None:
+    """准备测试库，`copy_live=False` 时始终从迁移和 admin 种子开始。
 
     这一步是"浏览器验收能不能进 CI"的关键：原来无条件复制
     `backend/data/platform.db`，干净 runner 上根本没有这个文件。
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
     live = backend / "data" / "platform.db"
-    if live.exists():
+    use_live = copy_live and live.exists()
+    if use_live:
         shutil.copy(live, dst)
         for suffix in ("-wal", "-shm"):
             src = backend / "data" / f"platform.db{suffix}"
@@ -272,7 +273,7 @@ def prepare_backend_db(dst: Path, backend: Path = BACKEND) -> None:
         sys.path.insert(0, str(backend))
     from migrate import migrate
     migrate(verbose=False)
-    if not live.exists():
+    if not use_live:
         from bootstrap import ensure_admin
         ensure_admin(verbose=False)
 
