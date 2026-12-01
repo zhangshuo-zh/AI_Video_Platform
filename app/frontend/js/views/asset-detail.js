@@ -550,9 +550,14 @@ export async function renderDetail(id) {
               <div class="right">
                 ${!isNew && a.kind === 'character' && store.currentId && store.can('job:read') && (a.project_id == null || a.project_id === store.currentId)
                   ? '<button class="btn sm" data-appearance-open>角色出镜对照</button>' : ''}
-                ${!isNew && a.kind === 'character' && canEdit && (a.ref_images.find((p) => a.image_purposes?.[p] === '封面定妆') || a.cover_path || a.ref_images[0])
-                  ? '<button type="button" class="btn sm primary" data-complete-from-cover title="直接以当前第1张封面定妆图作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">✨ 按封面图补全其余3视角</button>' : ''}
-                ${!isNew && a.kind === 'character'
+                ${canEdit && a.kind === 'character'
+                  ? (() => {
+                    const hasCover = isNew
+                      ? pendingImages.length > 0
+                      : Boolean(a.ref_images.find((p) => a.image_purposes?.[p] === '封面定妆') || a.cover_path || a.ref_images[0]);
+                    return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="直接以当前第1张封面定妆图作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">${isNew ? '✨ 保存并按封面图补全其余3视角' : '✨ 按封面图补全其余3视角'}</button>`;
+                  })() : ''}
+                ${a.kind === 'character'
                   ? '<button type="button" class="btn sm" data-copy-quad-prompt title="复制 4 格角色设定图提示词（可直接粘贴到 ChatGPT Plus GPT Image 或 Google AI Pro Nano Banana 出图）">📋 4图设定提示词</button><button type="button" class="btn sm" data-copy-expr-prompt title="为主角复制 6 种情绪表情差分提示词（建议附上面部特写图发给 GPT / Nano Banana 出图，再导入补充参考图）">🎭 表情差分提示词</button>' : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
                   <input type="file" id="ad-upload" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -1949,12 +1954,17 @@ export function mountDetail(root, id) {
   });
 
   root.querySelector('[data-complete-from-cover]')?.addEventListener('click', async (ev) => {
-    if (isNew || savingAsset) return;
+    if (savingAsset) return;
     const btn = ev.currentTarget;
-    const coverRefPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
-      || a.cover_path || (a.ref_images || [])[0] || '';
-    if (!coverRefPath) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在第 1 格「封面定妆」导入一张正视图。', kind: 'err' } }));
+    if (!isNew) {
+      const preCheckPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
+        || a.cover_path || (a.ref_images || [])[0] || '';
+      if (!preCheckPath) {
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在第 1 格「封面定妆」导入一张正视图。', kind: 'err' } }));
+        return;
+      }
+    } else if (!pendingImages.length) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先预选一张正视图作为封面。', kind: 'err' } }));
       return;
     }
     const tvSel = root.querySelector('#ad-tv-model');
@@ -1966,13 +1976,18 @@ export function mountDetail(root, id) {
       return;
     }
     const [execMode, providerCode, modelCode] = picked;
+    let payload = null;
+    if (isNew) {
+      payload = buildAssetPayload();
+      if (!payload) return;
+    }
+    const coreText = payload ? `${payload.consistency_prompt || ''} ${payload.summary || ''}` : `${a.consistency_prompt || ''} ${a.summary || ''}`;
     const tvStyle = store.current?.art_style || '2d';
     const genreKey = store.current?.genre_style || 'anime_fantasy';
-    const wantsYouth = genreKey === 'cute_comedy' || /(幼年|童年|萝莉|正太|Q版|chibi)/i.test(`${a.consistency_prompt || ''} ${a.summary || ''}`);
-    const genderText = `${a.consistency_prompt || ''} ${a.summary || ''}`;
-    const isFemale = /(女性|女子|女修|少女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderText)
-      && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderText);
-    const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderText);
+    const wantsYouth = genreKey === 'cute_comedy' || /(幼年|童年|萝莉|正太|Q版|chibi)/i.test(coreText);
+    const isFemale = /(女性|女子|女修|少女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(coreText)
+      && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(coreText);
+    const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(coreText);
     const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
     const genderPronoun = isMale ? 'his' : (isFemale ? 'her' : 'their');
     const isNon2D = tvStyle === '25d' || tvStyle === '3d';
@@ -1982,12 +1997,6 @@ export function mountDetail(root, id) {
     const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, high angle, top-down view`;
     const negThreeView = `${negCommon}, (four views, 4 views, four figures, duplicate view, 2 front views:1.4), high angle, top-down view`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, over shoulder, profile, side view, palms facing viewer`;
-    const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value) ? Number(tvInstSel.value) : null;
-    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden) ? tvCkptSel.value.trim() : '';
-    const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraWrap?.hidden) ? tvLoraSel.value : '';
-    const chosenLora = rawLora === 'auto'
-      ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
-      : rawLora;
     const isMflux = providerCode === 'mflux';
     const tplOpt = (tvTplSel?.value && cache.imageTemplates?.length)
       ? cache.imageTemplates.find((t) => String(t.id) === String(tvTplSel.value)) : null;
@@ -1999,12 +2008,58 @@ export function mountDetail(root, id) {
 
     if (execMode === 'cloud') {
       const go = await confirmDanger({
-        title: '以当前封面图补全其余 3 个视角',
+        title: isNew ? '创建角色并补全其余 3 个视角' : '以当前封面图补全其余 3 个视角',
         danger: false,
-        okText: '确认提交 3 条任务',
+        okText: isNew ? '确认创建并提交 3 条任务' : '确认提交 3 条任务',
         body: `<p>将以当前第 1 张封面图作为参考，向云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 提交 <b>三视图、面部特写、背面细节</b> 共 3 条任务。</p>`,
       });
       if (!go || !btn.isConnected) return;
+    }
+
+    btn.disabled = true;
+    const oldText = btn.textContent;
+    btn.textContent = '准备中…';
+
+    // 未刷新本地 ComfyUI 时自动探测一次，确保实例与权重就绪
+    if (providerCode === 'comfyui' && (!checkpointData?.ok || !tvCkptSel?.value || !tvInstSel?.value)) {
+      await syncComfyCheckpoint();
+      if (!checkpointData?.ok) await syncComfyCheckpointsOnly({ force: true });
+    }
+    const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value) ? Number(tvInstSel.value) : null;
+    let chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden) ? tvCkptSel.value.trim() : '';
+    if (providerCode === 'comfyui' && !chosenCheckpoint && checkpointData?.checkpoints?.length) {
+      chosenCheckpoint = checkpointData.checkpoints.find((c) => /flux.*kontext/i.test(c)) || checkpointData.checkpoints[0];
+    }
+    const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraWrap?.hidden) ? tvLoraSel.value : '';
+    const chosenLora = rawLora === 'auto'
+      ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
+      : rawLora;
+
+    let targetAsset = a;
+    let coverRefPath = !isNew
+      ? ((a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆') || a.cover_path || (a.ref_images || [])[0] || '')
+      : '';
+    if (isNew) {
+      setSavingAsset(true);
+      const created = await createNewAsset(payload, btn);
+      if (!created) {
+        setSavingAsset(false);
+        btn.disabled = false;
+        btn.textContent = oldText;
+        return;
+      }
+      const fresh = await api.asset(created.id).catch(() => created);
+      targetAsset = fresh || created;
+      coverRefPath = (targetAsset.ref_images || []).find((p) => targetAsset.image_purposes?.[p] === '封面定妆')
+        || targetAsset.cover_path || (targetAsset.ref_images || [])[0] || '';
+    }
+    if (!coverRefPath) {
+      setSavingAsset(false);
+      btn.disabled = false;
+      btn.textContent = oldText;
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '未找到可用的封面参考图路径，请重新上传后再试。', kind: 'err' } }));
+      if (isNew && targetAsset?.id) openDetail('assets', targetAsset.id);
+      return;
     }
 
     const followSpecs = [
@@ -2025,8 +2080,6 @@ export function mountDetail(root, id) {
       },
     ];
 
-    btn.disabled = true;
-    const oldText = btn.textContent;
     btn.textContent = '提交中…';
     const stamp = Date.now();
     const submittedList = [];
@@ -2036,7 +2089,7 @@ export function mountDetail(root, id) {
       try {
         const sub = await api.assetGenerationSubmit(store.currentId, {
           operation: 'asset_image',
-          target_asset_id: a.id,
+          target_asset_id: targetAsset.id,
           image_prompt: sp.prompt,
           execution_mode: execMode,
           provider_code: providerCode,
@@ -2051,10 +2104,10 @@ export function mountDetail(root, id) {
           },
           estimate,
           user_confirmed_cloud: execMode === 'cloud',
-          idempotency_key: `ad-cover-fu-${a.id}-${i}-${stamp}`,
+          idempotency_key: `ad-cover-fu-${targetAsset.id}-${i}-${stamp}`,
         });
         submittedList.push({
-          assetId: a.id,
+          assetId: targetAsset.id,
           jobId: sub.job_id,
           purpose: sp.purpose,
           label: sp.label,
@@ -2067,25 +2120,25 @@ export function mountDetail(root, id) {
         if (!firstErr) firstErr = err;
       }
     }
+    setSavingAsset(false);
     if (submittedList.length) {
       const targetPurposes = new Set(['三视图', '面部特写', '背面细节']);
-      const stalePaths = (a.ref_images || []).filter((p) => p !== coverRefPath && targetPurposes.has(a.image_purposes?.[p]));
+      const stalePaths = (targetAsset.ref_images || []).filter((p) => p !== coverRefPath && targetPurposes.has(targetAsset.image_purposes?.[p]));
       for (const oldPath of stalePaths) {
-        await api.deleteAssetImage(a.id, oldPath).catch(() => {});
+        await api.deleteAssetImage(targetAsset.id, oldPath).catch(() => {});
       }
-      a.ref_images = (a.ref_images || []).filter((p) => !stalePaths.includes(p));
-      stalePaths.forEach((p) => { if (a.image_purposes) delete a.image_purposes[p]; });
-      saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id), ...submittedList]);
+      saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== targetAsset.id), ...submittedList]);
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: `已按封面图提交其余 ${submittedList.length} 个视角，完成后将自动填入对应槽位`, kind: 'ok' },
       }));
-      openDetail('assets', a.id);
+      openDetail('assets', targetAsset.id);
     } else {
       btn.disabled = false;
       btn.textContent = oldText;
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: `补全视角提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
       }));
+      if (isNew && targetAsset?.id) openDetail('assets', targetAsset.id);
     }
   });
 
@@ -2540,6 +2593,8 @@ export function mountDetail(root, id) {
     if (!host || !slotsHost) return;
     const cntBadge = root.querySelector('[data-ad-tab="refs"] .ad-sec-cnt');
     if (cntBadge) cntBadge.textContent = String(pendingImages.length);
+    const completeBtn = root.querySelector('[data-complete-from-cover]');
+    if (completeBtn) completeBtn.hidden = pendingImages.length === 0;
     const curKind = root.querySelector('#ad-kind')?.value || a.kind;
     const slots = slotsForKind(curKind);
     const byKey = new Map();
