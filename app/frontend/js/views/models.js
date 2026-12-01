@@ -241,7 +241,9 @@ export default {
       btn.textContent = '同步中…';
       try {
         const res = await api.syncCloudModels(true);
-        const msg = `云端模型已同步：共 ${res.total ?? 0} 个可用（新增发现 ${res.added ?? 0} 个，已过滤下线 ${res.removed_retired ?? 0} 个）`;
+        const regN = res.registered ?? res.added ?? 0;
+        const delN = res.deleted ?? res.removed_retired ?? 0;
+        const msg = `云端模型同步完成（${res.source || 'cloud'}）：自动登记并启用 ${regN} 个，清理过时模型 ${delN} 个，当前共 ${res.total ?? 0} 个`;
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: 'ok' } }));
         window.dispatchEvent(new CustomEvent('app:refresh'));
       } catch (err) {

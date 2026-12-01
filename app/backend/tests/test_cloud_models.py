@@ -173,3 +173,61 @@ def test_concurrent_forced_sync_shares_one_refresh(gemini_sync, monkeypatch):
         assert first.result(timeout=5)["source"] == "gemini"
         assert second.result(timeout=5)["source"] == "cache"
     assert len(calls) == 1
+
+
+def test_sync_all_registers_and_removes_retired(gemini_sync, monkeypatch, people):
+    from repositories.model_center import model_center
+
+    monkeypatch.setenv("FV_KEY_VOLC", "volc-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    monkeypatch.setenv("VOLC_BASE_URL", "https://ark.example/api/v3")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai.example")
+    calls = []
+
+    def fake_open(req, *, timeout):
+        calls.append(req.full_url)
+        assert timeout == 10
+        if "v1beta" in req.full_url:
+            return io.BytesIO(json.dumps({"models": [_model("gemini-new-text", "generateContent"),
+                                                     _model("gemini-4-argon", "generateContent")]}).encode())
+        assert req.get_header("Authorization") in ("Bearer volc-key", "Bearer openai-key")
+        ids = (["doubao-seedream-new", "doubao-seedream-5-0-260128"] if "ark.example" in req.full_url
+               else ["gpt-image-new", "gpt-4"])
+        return io.BytesIO(json.dumps({"data": [{"id": code} for code in ids]}).encode())
+
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", fake_open)
+    for provider, code in (("gemini", "gemini-4-argon"), ("volcengine", "doubao-seedream-5-0-260128")):
+        model_center.create({"capability": "image", "backend": "cloud", "provider": provider, "model_code": code})
+    disabled = model_center.find_registration("image", "cloud", "openai", "gpt-image-1")
+    if disabled is None:
+        disabled = model_center.create({"capability": "image", "backend": "cloud", "provider": "openai",
+                                        "model_code": "gpt-image-1", "enabled": False})
+    else:
+        model_center.update(disabled["id"], {"enabled": False})
+
+    result = cloud_models.sync_all_cloud_models(people["superadmin"]["id"], force=True)
+    assert result["source"] == "gemini,volcengine,openai"
+    assert result["deleted"] == 2
+    assert result["removed_retired"] == 4
+    assert result["registered"] > 0
+    assert result["total"] == len(result["models"])
+    for provider, capability, code in (("gemini", "image", "gemini-3.1-flash-image"),
+                                       ("gemini", "text", "gemini-new-text"),
+                                       ("volcengine", "image", "doubao-seedream-new"),
+                                       ("openai", "image", "gpt-image-new")):
+        row = model_center.find_registration(capability, "cloud", provider, code)
+        assert row and row["enabled"] == 1 and row["source"] == "cloud"
+        assert row["engine_code"] == provider and row["created_by"] == people["superadmin"]["id"]
+    assert model_center.registration(disabled["id"])["enabled"] == 0
+    assert model_center.find_registration("image", "cloud", "gemini", "gemini-4-argon") is None
+    assert model_center.find_registration("image", "cloud", "volcengine", "doubao-seedream-5-0-260128") is None
+    assert "https://ark.example/api/v3/models" in calls
+    assert "https://openai.example/v1/models" in calls
+
+
+def test_sync_all_probe_failure_still_registers_curated(monkeypatch):
+    monkeypatch.setattr(cloud_models.secret_store, "resolve", lambda name: ("key" if name == "FV_KEY_VOLC" else "", "env"))
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", lambda *a, **kw: (_ for _ in ()).throw(OSError("offline")))
+    result = cloud_models.sync_all_cloud_models()
+    assert result["source"] == "volcengine"
+    assert any(model["code"] == "doubao-seedream-5-5-261028" for model in result["models"])

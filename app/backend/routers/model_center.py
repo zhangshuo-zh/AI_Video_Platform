@@ -113,9 +113,9 @@ def probe_models(fresh: int = 0,
 
 @router.post("/models/sync-cloud", response_model=CloudModelSyncOut)
 def sync_cloud_models(force: bool = False,
-                      _=Depends(require_permission("system:config"))) -> dict:
+                      user=Depends(require_permission("system:config"))) -> dict:
     try:
-        return cloud_models.sync_gemini_cloud_models(force=force)
+        return cloud_models.sync_all_cloud_models(user["id"], force=force)
     except cloud_models.CloudModelSyncError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 

@@ -293,7 +293,9 @@ class CloudModelSyncOut(BaseModel):
     added: int
     removed_retired: int
     total: int
-    source: Literal["gemini", "cache", "no_key"]
+    source: str
+    registered: int = 0
+    deleted: int = 0
     models: list[GeminiCloudModelOut]
 
 

@@ -23,8 +23,12 @@ import config
 import safenet
 import secret_store
 from cloud_run import DEFAULT_GEMINI_BASE
+from repositories.model_center import model_center, RegistrationError
+from repositories.model_center import model_center, RegistrationError
 
-RETIRED_CLOUD_MODELS = {"gemini-4-argon"}
+RETIRED_CLOUD_MODELS = {"gemini-4-argon", "doubao-seedream-5-0-260128"}
+_RETIRED_BY_PROVIDER = {"gemini": {"gemini-4-argon"},
+                        "volcengine": {"doubao-seedream-5-0-260128"}}
 _GEMINI_PROVIDERS = {"gemini", "google-gemini", "gemini-api", "nano-banana"}
 _CACHE_SECONDS = 3600
 _MODEL_CODE = re.compile(r"[A-Za-z0-9._-]{1,80}")
@@ -124,8 +128,11 @@ def _sync_lock(path: Path, deadline: float) -> Iterator[None]:
 
 
 def is_retired_cloud_model(backend: str, provider: str, code: str) -> bool:
-    return (backend == "cloud" and provider.strip().lower() in _GEMINI_PROVIDERS
-            and code.strip().lower() in RETIRED_CLOUD_MODELS)
+    provider = provider.strip().lower()
+    if provider in _GEMINI_PROVIDERS:
+        provider = "gemini"
+    return (backend == "cloud" and code.strip().lower()
+            in _RETIRED_BY_PROVIDER.get(provider, set()))
 
 
 def cached_gemini_cloud_models() -> tuple[GeminiCloudModel, ...]:
@@ -282,3 +289,90 @@ def sync_gemini_cloud_models(*, force: bool = False) -> dict:
 
 def _is_fresh(catalog: _GeminiCatalog) -> bool:
     return 0 <= time.time() - catalog.fetched_at < _CACHE_SECONDS
+
+
+def _probe_image_models(provider: str, key: str) -> tuple[list[dict], int]:
+    if provider == "volcengine":
+        base = os.environ.get("VOLC_BASE_URL") or os.environ.get("ARK_BASE_URL") or "https://ark.cn-beijing.volces.com/api/v3"
+        endpoint = f"{base.strip().rstrip('/')}/models"
+        prefix = "doubao-seedream-"
+    else:
+        base = os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com"
+        endpoint = f"{base.strip().rstrip('/')}/v1/models"
+        prefix = "gpt-image-"
+    try:
+        request = Request(endpoint, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+        with safenet.safe_urlopen(request, timeout=10) as response:
+            raw = response.read(_MAX_RESPONSE_BYTES + 1)
+        if len(raw) > _MAX_RESPONSE_BYTES:
+            return [], 0
+        data = json.loads(raw)
+        entries = data.get("data", []) if isinstance(data, dict) else []
+        if not isinstance(entries, list):
+            return [], 0
+        models, retired = {}, set()
+        for entry in entries:
+            code = entry.get("id") if isinstance(entry, dict) else None
+            if not isinstance(code, str) or not _MODEL_CODE.fullmatch(code) or not code.lower().startswith(prefix):
+                continue
+            if is_retired_cloud_model("cloud", provider, code):
+                retired.add(code.lower())
+            else:
+                models[code] = {"code": code, "label": code, "capability": "image"}
+        return list(models.values()), len(retired)
+    except (OSError, HTTPException, ValueError, TypeError, RecursionError):
+        return [], 0
+
+
+def sync_all_cloud_models(user_id: int | None = None, *, force: bool = False) -> dict:
+    keys = {provider: secret_store.resolve(name)[0] for provider, name in (
+        ("gemini", "GEMINI_API_KEY"), ("volcengine", "FV_KEY_VOLC"),
+        ("openai", "OPENAI_API_KEY"))}
+    configured = [provider for provider, key in keys.items() if key]
+    models = {}
+    discovered = retired = 0
+    for provider in configured:
+        for adapter in adapters.ADAPTERS:
+            if (adapter.backend == "cloud" and adapter.code == provider
+                    and adapter.capability in ("image", "text")
+                    and (provider == "gemini" or adapter.capability == "image")):
+                for spec in adapter.models:
+                    if not is_retired_cloud_model("cloud", provider, spec.code):
+                        models[(provider, adapter.capability, spec.code)] = {
+                            "code": spec.code, "label": spec.label, "capability": adapter.capability}
+        if provider == "gemini":
+            result = sync_gemini_cloud_models(force=force)
+            live, filtered = result["models"], result["removed_retired"]
+            discovered += result["added"]
+        else:
+            live, filtered = _probe_image_models(provider, keys[provider])
+        retired += filtered
+        for model in live:
+            identity = (provider, model["capability"], model["code"])
+            if identity not in models and provider != "gemini":
+                discovered += 1
+            models.setdefault(identity, model)
+
+    deleted = 0
+    for row in model_center.registrations():
+        provider = row["provider"].strip().lower()
+        canonical = "gemini" if provider in _GEMINI_PROVIDERS else provider
+        if canonical in configured and is_retired_cloud_model(row["backend"], provider, row["model_code"]):
+            deleted += int(model_center.delete(row["id"]))
+    registered = 0
+    for (provider, capability, code), model in models.items():
+        if model_center.find_registration(capability, "cloud", provider, code) is not None:
+            continue
+        try:
+            model_center.create({"capability": capability, "backend": "cloud", "provider": provider,
+                                 "model_code": code, "display_name": model["label"],
+                                 "source": "cloud", "engine_code": provider,
+                                 "enabled": True, "created_by": user_id})
+            registered += 1
+        except RegistrationError:
+            # Another sync may have registered the same model after the lookup.
+            if model_center.find_registration(capability, "cloud", provider, code) is None:
+                raise
+    return {"added": discovered + registered, "removed_retired": retired + deleted,
+            "registered": registered, "deleted": deleted, "total": len(models),
+            "source": ",".join(configured) or "no_key", "models": list(models.values())}
