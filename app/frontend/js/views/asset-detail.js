@@ -709,7 +709,7 @@ export async function renderDetail(id) {
                         <span class="chip ${jobTone(j.status)}" title="${escapeHtml(j.status_label || j.status)}">${escapeHtml(publicStatus(j.status))}</span></div>
                       <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
                     </div>
-                    <a class="btn xs" href="#generate/${j.job_id}">查看</a>
+                    <a class="btn xs" href="#generate/0/a${j.job_id}">查看</a>
                   </div>`;
                 }).join('')
                   : '<p class="t-dim">暂无记录。图像生成成功后需预览并显式存入资产。</p>'}
