@@ -99,7 +99,7 @@ export function pageRepo() {
         // 一行只留一个入口。检查／编辑／撤登记收进详情面板底部：
         // 那里有完整上下文（状态、健康、验证出处都在），做决定比在一排小按钮里点靠谱，
         // 而撤登记这种破坏性操作多走一层本来就是对的。
-        ? `<button class="btn xs" data-detail="${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}">详情</button>`
+        ? `<button class="btn xs${it.enabled ? '' : ' primary'}" data-toggle-enabled="${it.registration_id}" data-next-enabled="${it.enabled ? '0' : '1'}">${it.enabled ? '停用' : '启用'}</button> <button class="btn xs" data-detail="${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}">详情</button>`
         : `<button class="btn xs" data-register="${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}">登记</button>`}</td>
     </tr>`;
   }).join('');
@@ -231,6 +231,13 @@ export function mountRepo(root) {
     },
   });
 
+  root.querySelectorAll('[data-toggle-enabled]').forEach((b) => b.addEventListener('click', async () => {
+    const id = Number(b.dataset.toggleEnabled);
+    const next = b.dataset.nextEnabled === '1';
+    if (await run(next ? '启用模型' : '停用模型', () => api.patchModel(id, { enabled: next }), { btn: b })) {
+      window.dispatchEvent(new CustomEvent('app:refresh'));
+    }
+  }));
   root.querySelectorAll('[data-detail]').forEach((b) => b.addEventListener('click', () => {
     const it = findItem(b.dataset.detail);
     if (!it) return;
@@ -285,12 +292,21 @@ export function openDetail(root, it, val) {
     acts.innerHTML = `<button class="btn" data-act-register="${escapeHtml(`${it.provider}/${it.model_code}`)}">登记这一档</button>`;
   } else {
     acts.innerHTML = `
+      <button class="btn${it.enabled ? '' : ' primary'}" data-act-toggle="${it.registration_id}" data-next-enabled="${it.enabled ? '0' : '1'}">${it.enabled ? '停用' : '启用'}</button>
       <button class="btn" data-act-check="${it.registration_id}">环境检查</button>
       <button class="btn" data-act-val>验证记录</button>
       <button class="btn" data-act-edit="${it.registration_id}">编辑登记</button>
       <button class="btn danger" data-act-remove="${it.registration_id}">撤登记…</button>`;
   }
   const close = () => { root.querySelector('#mc-detail').hidden = true; };
+  acts.querySelector('[data-act-toggle]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const next = btn.dataset.nextEnabled === '1';
+    if (await run(next ? '启用模型' : '停用模型', () => api.patchModel(Number(btn.dataset.actToggle), { enabled: next }), { btn })) {
+      close();
+      window.dispatchEvent(new CustomEvent('app:refresh'));
+    }
+  });
   acts.querySelector('[data-act-check]')?.addEventListener('click', async (e) => {
   const ok = await run('检查', () => api.checkModel(Number(e.target.dataset.actCheck)), { btn: e.target });
     if (ok) { close(); window.dispatchEvent(new CustomEvent('app:refresh')); }
