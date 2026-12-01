@@ -15,10 +15,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 import engine_launch
 import engines
 import model_center as mc
-from services import model_configuration, model_operations, model_environment
+from services import cloud_models, model_configuration, model_operations, model_environment
 from deps import require_permission, require_user
 from repositories.engine_instances import engine_instances
-from models import (ComfyUICheckpointsOut, ComfyUIInstanceOut, ComfyUIPreflightIn,
+from models import (CloudModelSyncOut, ComfyUICheckpointsOut, ComfyUIInstanceOut, ComfyUIPreflightIn,
                     ComfyUIPreflightOut, ConfigChangesOut,
                     EngineActionOut, EngineInstanceIn, EngineInstancePatch,
                     EngineListOut, EngineMutationOut, EngineProbeOut,
@@ -109,6 +109,15 @@ def probe_models(fresh: int = 0,
     "那一档模型可用"。实现与纪律见 `cloud_probe.py` 模块头。
     """
     return mc.probe_all(fresh=bool(fresh))
+
+
+@router.post("/models/sync-cloud", response_model=CloudModelSyncOut)
+def sync_cloud_models(force: bool = False,
+                      _=Depends(require_permission("system:config"))) -> dict:
+    try:
+        return cloud_models.sync_gemini_cloud_models(force=force)
+    except cloud_models.CloudModelSyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.post("/models", response_model=ModelMutationOut, status_code=201)

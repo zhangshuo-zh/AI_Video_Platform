@@ -315,6 +315,7 @@ ROUTES = [
     # 现查那一条同样要 system:config：它会真的去连本机服务，
     # 不是"打开页面顺带读一下"那种只读接口。
     ("POST", "/api/models/probe", None, 403),
+    ("POST", "/api/models/sync-cloud", None, 403),
     ("POST", "/api/models",
      {"capability": "video", "backend": "local", "provider": "fastmetal",
       "model_code": "fastmetal-5b-qad"}, 403),

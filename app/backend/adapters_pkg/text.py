@@ -112,7 +112,7 @@ _GEMINI_PARAMS = (
     Param("temperature", "float", None, 0, 2,
           note="不填＝供应商默认"),
     Param("thinking", "bool", False,
-          note="对 Gemini 4：关＝low、开＝high；对 Gemini 3：关＝minimal、开＝high"),
+          note="Gemini 4、3.8、3.1 Pro：关＝low、开＝high；其他 Gemini 3：关＝minimal、开＝high"),
 )
 
 _GEMINI_PRICES = (
@@ -148,24 +148,6 @@ _GEMINI = Adapter(
             note="实测支持免费层 Key 与多模态看图；支持 thinkingLevel=low/medium/high。",
         ),
         ModelSpec(
-            code="gemini-4-neon",
-            label="Gemini 4 Neon（均衡旗舰）",
-            structured_output=True,
-            vision_inputs=True,
-            params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
-            note="Gemini 4 均衡旗舰档；免费层可能报 429 额度受限，需高配额或付费计划。",
-        ),
-        ModelSpec(
-            code="gemini-4-argon",
-            label="Gemini 4 Argon（高推理档）",
-            structured_output=True,
-            vision_inputs=True,
-            params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
-            note="Gemini 4 强推理档；免费层可能报 429 额度受限，需高配额或付费计划。",
-        ),
-        ModelSpec(
             code="gemini-4-carbon",
             label="Gemini 4 Carbon（轻量高并发）",
             structured_output=True,
@@ -175,6 +157,24 @@ _GEMINI = Adapter(
             note="Gemini 4 轻量高并发档；免费层可能报 429 额度受限，需高配额或付费计划。",
         ),
         ModelSpec(
+            code="gemini-4-neon",
+            label="Gemini 4 Neon（均衡旗舰）",
+            structured_output=True,
+            vision_inputs=True,
+            params=_GEMINI_PARAMS,
+            prices=_GEMINI_PRICES,
+            note="Gemini 4 均衡旗舰档，推理延迟较高；免费层可能报 429 额度受限。",
+        ),
+        ModelSpec(
+            code="gemini-3.8-flash",
+            label="Gemini 3.8 Flash（低延迟）",
+            structured_output=True,
+            vision_inputs=True,
+            params=_GEMINI_PARAMS,
+            prices=_GEMINI_PRICES,
+            note="支持 thinkingLevel=low/high。",
+        ),
+        ModelSpec(
             code="gemini-3-flash-preview",
             label="Gemini 3 Flash Preview（快响稳定兜底）",
             structured_output=True,
@@ -182,6 +182,14 @@ _GEMINI = Adapter(
             params=_GEMINI_PARAMS,
             prices=_GEMINI_PRICES,
             note="实测免费层高可用、低延迟，作为 4 系列高负载或额度受限时的默认稳定兜底。",
+        ),
+        ModelSpec(
+            code="gemini-2.5-flash",
+            label="Gemini 2.5 Flash",
+            structured_output=True,
+            vision_inputs=True,
+            params=_GEMINI_PARAMS,
+            prices=_GEMINI_PRICES,
         ),
     ),
 )

@@ -181,6 +181,7 @@ export default {
           ${subChipRow(SUBS, sub)}
           <!-- 「查看运行异常」原来在这儿，做的事只是 setSub(3)，等于一颗跳转链接。
                跳转不该占页头一等位置，已挂到概览卡「任务」那格的可点数字上。 -->
+          <button class="btn" id="mc-sync-cloud">🔄 同步云端模型</button>
           <button class="btn" id="mc-check-all">检查引擎连接</button>
           <button class="btn primary" id="mc-add">登记模型</button>
         </div>
@@ -232,6 +233,26 @@ export default {
 
     /* ---------- 页头三个入口 ---------- */
     root.querySelector('#mc-add')?.addEventListener('click', () => openForm(null));
+    root.querySelector('#mc-sync-cloud')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#mc-sync-cloud');
+      if (!btn) return;
+      btn.disabled = true;
+      const oldText = btn.textContent;
+      btn.textContent = '同步中…';
+      try {
+        const res = await api.syncCloudModels(true);
+        const msg = `云端模型已同步：共 ${res.total ?? 0} 个可用（新增发现 ${res.added ?? 0} 个，已过滤下线 ${res.removed_retired ?? 0} 个）`;
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: 'ok' } }));
+        window.dispatchEvent(new CustomEvent('app:refresh'));
+      } catch (err) {
+        alertNotify(`同步云端模型失败：${err.message || err}`, 'err');
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = oldText;
+        }
+      }
+    });
     root.querySelector('#mc-goto-monitor')?.addEventListener('click', () => {
       setSub('models', 3); window.dispatchEvent(new CustomEvent('app:refresh'));
     });

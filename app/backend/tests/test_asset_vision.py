@@ -521,12 +521,12 @@ def test_gemini_picks_registered_model_from_model_center(as_role, fresh_project,
         mc_repo.delete(rid)
 
 
-def test_gemini_4_uses_low_thinking_level_instead_of_minimal(as_role, fresh_project, monkeypatch):
-    import model_center
-
+@pytest.mark.parametrize("model", ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.1-pro-preview"])
+def test_gemini_uses_low_thinking_level_for_models_that_reject_minimal(as_role, fresh_project, monkeypatch, model):
     client = as_role("admin")
     aid = _create_asset_with_images(client, fresh_project())
     monkeypatch.setenv("GEMINI_API_KEY", "AIza-gem4-key")
+    monkeypatch.setenv("GEMINI_BASE_URL", "http://127.0.0.1:8080")
     captured = {}
 
     def open_response(req, *, timeout):
@@ -540,10 +540,18 @@ def test_gemini_4_uses_low_thinking_level_instead_of_minimal(as_role, fresh_proj
     monkeypatch.setattr(transport.safenet, "safe_urlopen", open_response)
     resp = client.post(
         f"/api/assets/{aid}/reverse-prompt",
-        json={"provider": "gemini", "model": "gemini-4-hydrogen", "language": "zh"},
+        json={"provider": "gemini", "model": model, "language": "zh"},
     )
     assert resp.status_code == 200
     assert resp.json()["prompt"] == "Gemini4测试角色"
     assert captured["body"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
-    gem4_codes = {r["model_code"] for r in model_center.catalog() if r["provider"] == "gemini" and r["model_code"].startswith("gemini-4-")}
-    assert gem4_codes == {"gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-4-carbon"}
+
+
+def test_gemini_text_manifest_model_order():
+    import adapters
+
+    adapter = adapters.find("text", "cloud", "gemini")
+    assert [spec.code for spec in adapter.models] == [
+        "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon",
+        "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash",
+    ]

@@ -341,7 +341,7 @@ _GEMINI_BLOCKED_REASONS = ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "MAX_TO
 
 def gemini_thinking_config(model: str, *, thinking: bool = False) -> dict | None:
     """按 Gemini 代际返回合法的 thinkingConfig；不认的型号不强传。"""
-    if model.startswith("gemini-4"):
+    if model.startswith(("gemini-4", "gemini-3.8", "gemini-3.1-pro")):
         return {"thinkingLevel": "high" if thinking else "low"}
     if model.startswith("gemini-3"):
         return {"thinkingLevel": "high" if thinking else "minimal"}

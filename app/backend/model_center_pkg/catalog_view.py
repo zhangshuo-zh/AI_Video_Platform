@@ -55,7 +55,10 @@ def catalog(verification: dict[tuple[Any, ...], Any] | None = None, *, probe: bo
                 for row in providers.all()}
     token = _SLOT_MODELS.set(snapshot)
     try:
-        regs = [dict(r) for r in model_center.registrations()]
+        from services.cloud_models import is_retired_cloud_model
+
+        regs = [dict(r) for r in model_center.registrations()
+                if not is_retired_cloud_model(r["backend"], r["provider"], r["model_code"])]
         # 登记按**折回后的轴**进索引：remote 那几行要能认领清单里同 provider 同模型的档，
         # 否则按界面正常登记的远程自建一进列表就变成"清单未登记"。
         reg_index = {(r["capability"], _manifest_axis(r["backend"]), r["provider"],
@@ -75,7 +78,10 @@ def catalog(verification: dict[tuple[Any, ...], Any] | None = None, *, probe: bo
         used: set[int] = set()
         rows: list[dict] = []
 
-        for adapter in adapters.ADAPTERS:
+        manifest = adapters.manifest_adapters()
+        by_key = {(adapter.capability, adapter.backend, provider): adapter
+                  for adapter in manifest for provider in (adapter.code, *adapter.aliases)}
+        for adapter in manifest:
             spec_by_code = {m.code: m.as_dict() for m in adapter.models}
             if not spec_by_code:
                 # 只登记了名字的壳（volc/kling/…）：没有档可列，但引擎页要看得见它
@@ -97,13 +103,14 @@ def catalog(verification: dict[tuple[Any, ...], Any] | None = None, *, probe: bo
             # 同一 provider／同一模型档既有本地登记又有远程自建登记时，索引只能留一个。
             # 这种情况仍然是"清单认得这一档"，只是另开了第二条运行位置，得照常列出来；
             # 只有清单里真的没有这一档（`_find_adapter` 空或模型码不在参数表里）才算孤儿。
-            adapter = _find_adapter(reg["capability"], reg["backend"], reg["provider"])
+            reg_adapter = by_key.get((reg["capability"], _manifest_axis(reg["backend"]),
+                                      reg["provider"].strip().lower()))
             orphan_spec: dict | None = None
-            if adapter is not None:
-                orphan_spec = next((m.as_dict() for m in adapter.models
+            if reg_adapter is not None:
+                orphan_spec = next((m.as_dict() for m in reg_adapter.models
                                     if m.code == reg["model_code"]), None)
             if orphan_spec is not None:
-                rows.append(_registered_row(adapter, orphan_spec, reg, index, probe=probe))
+                rows.append(_registered_row(reg_adapter, orphan_spec, reg, index, probe=probe))
             else:
                 rows.append(_orphan_row(reg, probe=probe, verification=index))
         return rows
@@ -160,7 +167,7 @@ def _base_spec_fields(adapter, spec) -> dict:
         "provider": adapter.code, "provider_label": adapter.label,
         "engine_code": adapter.code, "engine_label": adapter.label,
         "model_code": spec["code"], "model_label": spec["label"],
-        "in_manifest": True, "params_known": bool(adapter.params_source),
+        "in_manifest": True, "params_known": bool(adapter.params_source and spec["params"]),
         "prices": spec.get("prices", []), "home_env": adapter.home_env,
         "key_env_hint": adapter.key_env, "manifest_note": spec.get("note", ""),
         "image_inputs": spec.get("image_inputs", []),

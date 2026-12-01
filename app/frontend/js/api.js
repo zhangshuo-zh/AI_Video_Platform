@@ -290,6 +290,7 @@ export const api = {
   // 现查服务型引擎：`GET /api/models` 不出网（打开页面不该被一台卡住的服务拖住），
   // 所以"这一档到底连不连得上"有一个显式入口。fresh=1 绕过 15 秒缓存。
   probeModels: (fresh) => send('POST', `/api/models/probe?fresh=${fresh ? 1 : 0}`),
+  syncCloudModels: (force = true) => send('POST', `/api/models/sync-cloud?force=${force ? 1 : 0}`),
   createModel: (body) => send('POST', '/api/models', body),
   patchModel: (id, body) => send('PATCH', `/api/models/${id}`, body),
   // 撤登记必须带 confirm=1：这一步只删登记行，权重文件与历史作业都不动。

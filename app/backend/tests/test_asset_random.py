@@ -141,7 +141,44 @@ def test_random_character_timeout_message_is_contextual(as_role, seeded, monkeyp
         assert r.status_code == 504
         detail = r.json()["detail"]
         assert "生成角色人设超时" in detail
+        assert "本地模型首次加载可能较慢" in detail
         assert "参考图" not in detail
+
+
+@pytest.mark.parametrize("provider", ["gemini", "deepseek", "chatgpt"])
+def test_random_character_cloud_timeout_suggests_faster_models(as_role, seeded, monkeypatch, provider):
+    from urllib.error import HTTPError, URLError
+
+    from services import asset_random
+    from services.asset_vision_transport import safenet
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+    monkeypatch.setattr(asset_random.chatgpt_plan, "access_token", lambda *args, **kwargs: "test-token")
+    monkeypatch.setattr(safenet, "check_url", lambda url: url)
+
+    def slow_provider(req, *, timeout):
+        if provider == "gemini":
+            assert timeout == 75
+            body = json.loads(req.data)
+            assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
+            raise HTTPError(req.full_url, 504, "Gateway Timeout", {}, None)
+        raise URLError(TimeoutError())
+
+    monkeypatch.setattr(safenet, "safe_urlopen", slow_provider)
+    payload = {"execution_mode": "cloud", "provider_code": provider}
+    if provider == "gemini":
+        payload["model_code"] = "gemini-3.8-flash"
+    pid = seeded["project_id"]
+    with as_role("editor") as c:
+        response = c.post(f"/api/projects/{pid}/assets/random-character", json=payload)
+
+    assert response.status_code == 504
+    detail = response.json()["detail"]
+    assert "云端模型" in detail and provider in detail
+    assert "本地模型首次加载可能较慢" not in detail
+    assert "参考图" not in detail
+    assert all(model in detail for model in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3-flash-preview"))
 
 
 def test_random_character_auto_starts_local_ollama_for_loopback_manager(as_role, seeded, monkeypatch):

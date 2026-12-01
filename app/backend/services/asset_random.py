@@ -356,7 +356,7 @@ def _run_gemini(instruction: str, model: str | None, deadline: float) -> tuple[s
         gen_config["thinkingConfig"] = tcfg
     result = _request(
         f"{base}/v1beta/models/{chosen}:generateContent",
-        label="Gemini", deadline=deadline, idle=60,
+        label="Gemini", deadline=deadline, idle=75,
         extra_headers={"x-goog-api-key": key},
         body={"contents": [{"role": "user", "parts": [{"text": instruction}]}], "generationConfig": gen_config},
     )
@@ -470,7 +470,17 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
         def finish(runner, used_provider: str):
             last_err: _VisionError | None = None
             for attempt in range(2):
-                raw, used_model = runner()
+                try:
+                    raw, used_model = runner()
+                except _VisionError as exc:
+                    if exc.status_code != 504:
+                        raise
+                    if used_provider == "ollama":
+                        detail = "生成角色人设超时，本地模型首次加载可能较慢，请稍后重试或切换其他文本模型"
+                    else:
+                        detail = (f"云端模型（{used_provider}）生成角色人设超时，请稍后重试或切换较快的模型，"
+                                  "例如 gemini-4-hydrogen、gemini-3.8-flash 或 gemini-3-flash-preview")
+                    raise ContentOperationError(504, detail) from None
                 try:
                     return parser(raw), used_provider, used_model, (
                         used_provider == "ollama" and _OLLAMA_STARTED.get()
@@ -518,12 +528,6 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
             if not exc.unavailable:
                 raise
         raise _VisionError(503, "暂无可用的文本模型通道，请先在「模型中心」配置 Ollama 或云端文本模型")
-    except _VisionError as exc:
-        if exc.status_code == 504 and ("看图" in exc.detail or "参考图" in exc.detail):
-            raise ContentOperationError(
-                504, "生成角色人设超时，本地模型首次加载可能较慢，请稍后重试或切换其他文本模型",
-            ) from None
-        raise
     finally:
         _ALLOW_AUTO_START.reset(allow_tok)
         _OLLAMA_STARTED.reset(started_tok)

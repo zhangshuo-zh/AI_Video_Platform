@@ -15,8 +15,10 @@
 指到一个自己搭的假目录树（解释器/入口脚本/权重五件套齐），
 验的是 `runtime.probe` 真的按文件说话，不是按模型名说话。
 """
+import io
 import json
 from pathlib import Path
+from urllib.error import URLError
 import uuid
 
 import pytest
@@ -24,6 +26,7 @@ import pytest
 import adapters
 import jobfiles
 import validations
+from services import cloud_models
 from repositories.jobs import jobs as job_repo
 from repositories.model_center import RegistrationError, model_center
 from repositories.providers import providers as provider_repo
@@ -136,6 +139,93 @@ def test_清单里有但没登记的档必须出现在目录里(as_admin, clean_
     assert expected >= 9, "清单至少要有的档数明显不对，先看 adapters.py 是不是被改坏"
     assert len(unregistered) == expected, "清单里有但没登记的档必须全部出现在目录里"
     assert all(not i["registered"] for i in unregistered)
+
+
+def test_sync_cloud_requires_permission_and_updates_catalog_and_options(
+    client, as_role, as_admin, clean_registrations, monkeypatch,
+):
+    monkeypatch.setattr(cloud_models, "_cache", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEMINI_BASE_URL", "http://127.0.0.1:8080")
+    monkeypatch.setattr("routers.settings.engine_instances.instances", lambda: [])
+    calls = []
+
+    def fake_open(req, *, timeout):
+        calls.append(req.full_url)
+        return io.BytesIO(json.dumps({"models": [
+            {"name": "models/gemini-test-text", "displayName": "Synced Text",
+             "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-test-image", "displayName": "Synced Image",
+             "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-4-argon", "supportedGenerationMethods": ["generateContent"]},
+        ]}).encode())
+
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", fake_open)
+    retired = model_center.create({
+        "capability": "text", "backend": "cloud", "provider": "gemini",
+        "model_code": "gemini-4-argon",
+    })
+    path = "/api/models/sync-cloud"
+    assert client.post(path).status_code == 401
+    editor = as_role("editor")
+    assert editor.post(path).status_code == 403
+    before = as_admin.get("/api/models").json()["items"]
+    assert not {"gemini-test-text", "gemini-test-image", "gemini-4-argon"}.intersection(
+        item["model_code"] for item in before
+    )
+    assert calls == []
+
+    synced = as_admin.post(path)
+    assert synced.status_code == 200, synced.text
+    assert synced.json() == {
+        "added": 2, "removed_retired": 1, "total": 2, "source": "gemini",
+        "models": [
+            {"code": "gemini-test-text", "label": "Synced Text", "capability": "text"},
+            {"code": "gemini-test-image", "label": "Synced Image", "capability": "image"},
+        ],
+    }
+    assert as_admin.post(path).json()["source"] == "cache"
+    assert len(calls) == 1
+
+    def offline(req, *, timeout):
+        raise URLError("offline")
+
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", offline)
+    assert as_admin.post(path, params={"force": "true"}).status_code == 502
+
+    options = editor.get("/api/providers/available", params={"include_unregistered": "true"}).json()
+    choices = {(item["capability"], item["model"]) for item in options if item["provider"] == "gemini"}
+    assert {("text", "gemini-test-text"), ("image", "gemini-test-image")} <= choices
+    assert ("text", "gemini-4-argon") not in choices
+
+    after = as_admin.get("/api/models").json()["items"]
+    image = _item_of(after, "gemini", "gemini-test-image")
+    assert image["capability"] == "image"
+    assert image["status"] == "manifest_only"
+    assert image["params_known"] is False
+    assert all(item["model_code"] != "gemini-4-argon" for item in after)
+    assert model_center.registration(retired["id"]) is not None
+
+    registration = as_admin.post("/api/models", json={
+        "capability": "text", "backend": "cloud", "provider": "gemini", "model_code": "gemini-test-text",
+    })
+    assert registration.status_code == 201, registration.text
+    assert registration.json()["item"]["model_label"] == "Synced Text"
+    assert registration.json()["item"]["in_manifest"] is True
+
+
+def test_sync_cloud_without_key_returns_empty_summary_without_network(as_admin, monkeypatch):
+    monkeypatch.setattr(cloud_models.secret_store, "resolve", lambda _name: ("", "none"))
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("Gemini sync must skip requests when the API key is missing")
+
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", unexpected_request)
+    response = as_admin.post("/api/models/sync-cloud")
+    assert response.status_code == 200
+    assert response.json() == {
+        "added": 0, "removed_retired": 0, "total": 0, "source": "no_key", "models": [],
+    }
 
 
 def test_新增登记后目录里那一行变成已登记(as_admin, clean_registrations):

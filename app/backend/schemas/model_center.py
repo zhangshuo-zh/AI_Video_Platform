@@ -283,6 +283,20 @@ class ModelProbeOut(BaseModel):
     items: list[Any] = Field(default_factory=list)
 
 
+class GeminiCloudModelOut(BaseModel):
+    code: str
+    label: str
+    capability: Literal["text", "image"]
+
+
+class CloudModelSyncOut(BaseModel):
+    added: int
+    removed_retired: int
+    total: int
+    source: Literal["gemini", "cache", "no_key"]
+    models: list[GeminiCloudModelOut]
+
+
 class ModelMutationOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 

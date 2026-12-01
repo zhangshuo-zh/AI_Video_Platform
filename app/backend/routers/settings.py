@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
+from services.cloud_models import is_retired_cloud_model
 from services.errors import JobInvalid
 from services.jobs_pkg.admission import COMFYUI_ROUTE, resolve_job_route
 
@@ -132,7 +133,7 @@ def available_providers(
         if not row["enabled"] or not row["provider"].strip() or not row["model"].strip():
             continue
         key = _slot_model_key(row)
-        if key in disabled_keys or key == COMFYUI_ROUTE:
+        if key in disabled_keys or key == COMFYUI_ROUTE or is_retired_cloud_model(*key[1:]):
             continue
         adapter = adapters.find(row["capability"], row["backend"], row["provider"])
         # 提交弹窗要读这一份，所以同样用列表档超时：一个端点不通不该让弹窗卡住。
@@ -167,7 +168,8 @@ def available_providers(
     extra: list[dict] = []
     for reg in registrations:
         key = (reg["capability"], reg["backend"], reg["provider"], reg["model_code"])
-        if not reg["enabled"] or key == COMFYUI_ROUTE or key in slot_keys:
+        if (not reg["enabled"] or key == COMFYUI_ROUTE or key in slot_keys
+                or is_retired_cloud_model(*key[1:])):
             continue
         adapter = adapters.find(reg["capability"], reg["backend"], reg["provider"])
         if adapter is None:
@@ -198,7 +200,7 @@ def available_providers(
             ))
     if include_unregistered:
         seen_keys = {(o.capability, o.backend, o.provider, o.model) for o in out}
-        # 1) 已配置密钥的云端适配器（如 Google Gemini 文本/Nano Banana 图像、DeepSeek），把适配器核验过的模型全部暴露出来。
+        # 1) 已配置密钥的云端适配器，含已同步的 Gemini 文本与图像模型。
         for cap, code in (("text", "deepseek"), ("text", "gemini"), ("image", "gemini")):
             adapter = adapters.find(cap, "cloud", code)
             if adapter is None or not adapter.key_env or not has_key(

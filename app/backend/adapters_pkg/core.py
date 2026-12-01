@@ -88,7 +88,20 @@ for _a in ADAPTERS:
 def find(capability: str, backend: str, provider: str) -> Adapter | None:
     """按"能力 + 后端 + provider 标识"找登记项；找不到就是没登记，不猜。"""
     key = (capability, backend, (provider or "").strip().lower())
-    return _INDEX.get(key)
+    adapter = _INDEX.get(key)
+    if adapter is not None and adapter.backend == "cloud" and adapter.code == "gemini":
+        from services.cloud_models import cached_gemini_cloud_models, with_gemini_cloud_models
+
+        return with_gemini_cloud_models(adapter, cached_gemini_cloud_models())
+    return adapter
+
+
+def manifest_adapters() -> tuple[Adapter, ...]:
+    """合并已同步的云端目录，整次读取共用一份内存快照。"""
+    from services.cloud_models import cached_gemini_cloud_models, with_gemini_cloud_models
+
+    cloud_models = cached_gemini_cloud_models()
+    return tuple(with_gemini_cloud_models(adapter, cloud_models) for adapter in ADAPTERS)
 
 
 def effective_key_env(provider: str, configured: str = "",
@@ -435,7 +448,7 @@ def manifest_payload() -> dict:
     return {
         "policy": POLICY,
         "axis": MANIFEST_AXIS,
-        "adapters": [a.as_dict() for a in ADAPTERS],
+        "adapters": [a.as_dict() for a in manifest_adapters()],
     }
 
 __all__ = [
@@ -484,6 +497,7 @@ __all__ = [
     'manifest_axis',
     'POLICY',
     'manifest_payload',
+    'manifest_adapters',
     '_a',
     '_name',
 ]
