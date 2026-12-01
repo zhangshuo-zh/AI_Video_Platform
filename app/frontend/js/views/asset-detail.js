@@ -550,6 +550,8 @@ export async function renderDetail(id) {
               <div class="right">
                 ${!isNew && a.kind === 'character' && store.currentId && store.can('job:read') && (a.project_id == null || a.project_id === store.currentId)
                   ? '<button class="btn sm" data-appearance-open>角色出镜对照</button>' : ''}
+                ${!isNew && a.kind === 'character' && canEdit && (a.ref_images.find((p) => a.image_purposes?.[p] === '封面定妆') || a.cover_path || a.ref_images[0])
+                  ? '<button type="button" class="btn sm primary" data-complete-from-cover title="直接以当前第1张封面定妆图作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">✨ 按封面图补全其余3视角</button>' : ''}
                 ${!isNew && a.kind === 'character'
                   ? '<button type="button" class="btn sm" data-copy-quad-prompt title="复制 4 格角色设定图提示词（可直接粘贴到 ChatGPT Plus GPT Image 或 Google AI Pro Nano Banana 出图）">📋 4图设定提示词</button><button type="button" class="btn sm" data-copy-expr-prompt title="为主角复制 6 种情绪表情差分提示词（建议附上面部特写图发给 GPT / Nano Banana 出图，再导入补充参考图）">🎭 表情差分提示词</button>' : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
@@ -1836,9 +1838,7 @@ export function mountDetail(root, id) {
     const chosenLora = rawLora === 'auto'
       ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
       : rawLora;
-    const useTwoStage = isQuad && (isKontext || isHybrid);
-    const submitSpecs = useTwoStage ? [specs[0]] : specs;
-    const followupSpecs = useTwoStage ? specs.slice(1).map((sp) => ({
+    const buildFollowupList = (extraSpecs) => extraSpecs.map((sp) => ({
       purpose: sp.purpose,
       label: sp.label,
       prompt: sp.purpose === '面部特写'
@@ -1857,7 +1857,10 @@ export function mountDetail(root, id) {
       model_code: modelCode,
       ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
       estimate,
-    })) : [];
+    }));
+    const useTwoStage = isQuad && (isKontext || isHybrid);
+    const submitSpecs = useTwoStage ? [specs[0]] : specs;
+    const followupSpecs = useTwoStage ? buildFollowupList(specs.slice(1)) : [];
     const submittedList = [];
     let firstErr = null;
     for (let idx = 0; idx < submitSpecs.length; idx += 1) {
@@ -1943,6 +1946,147 @@ export function mountDetail(root, id) {
       }));
     }
     openDetail('assets', created.id);
+  });
+
+  root.querySelector('[data-complete-from-cover]')?.addEventListener('click', async (ev) => {
+    if (isNew || savingAsset) return;
+    const btn = ev.currentTarget;
+    const coverRefPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
+      || a.cover_path || (a.ref_images || [])[0] || '';
+    if (!coverRefPath) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在第 1 格「封面定妆」导入一张正视图。', kind: 'err' } }));
+      return;
+    }
+    const tvSel = root.querySelector('#ad-tv-model');
+    const rawPick = tvSel?.value || (cache.imageOptions?.[0]
+      ? `${cache.imageOptions[0].backend}|${cache.imageOptions[0].provider}|${cache.imageOptions[0].model}` : '');
+    const picked = rawPick ? rawPick.split('|') : null;
+    if (!picked || picked.length !== 3) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请在模型中心配置生图模型。', kind: 'err' } }));
+      return;
+    }
+    const [execMode, providerCode, modelCode] = picked;
+    const tvStyle = store.current?.art_style || '2d';
+    const genreKey = store.current?.genre_style || 'anime_fantasy';
+    const wantsYouth = genreKey === 'cute_comedy' || /(幼年|童年|萝莉|正太|Q版|chibi)/i.test(`${a.consistency_prompt || ''} ${a.summary || ''}`);
+    const genderText = `${a.consistency_prompt || ''} ${a.summary || ''}`;
+    const isFemale = /(女性|女子|女修|少女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderText)
+      && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderText);
+    const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderText);
+    const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
+    const genderPronoun = isMale ? 'his' : (isFemale ? 'her' : 'their');
+    const isNon2D = tvStyle === '25d' || tvStyle === '3d';
+    const negGender = isMale ? ', 1girl, female, woman, girl, breasts, skirt, lipstick' : (isFemale ? ', 1boy, male, man, beard' : '');
+    const negAntiChibi = isNon2D && !wantsYouth ? ', chibi, loli, shota, child, 2d, cel-shaded, lineart' : '';
+    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, jpeg artifacts, watermark, text${negAntiChibi}${negGender}`;
+    const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, high angle, top-down view`;
+    const negThreeView = `${negCommon}, (four views, 4 views, four figures, duplicate view, 2 front views:1.4), high angle, top-down view`;
+    const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, over shoulder, profile, side view, palms facing viewer`;
+    const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value) ? Number(tvInstSel.value) : null;
+    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden) ? tvCkptSel.value.trim() : '';
+    const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraWrap?.hidden) ? tvLoraSel.value : '';
+    const chosenLora = rawLora === 'auto'
+      ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
+      : rawLora;
+    const isMflux = providerCode === 'mflux';
+    const tplOpt = (tvTplSel?.value && cache.imageTemplates?.length)
+      ? cache.imageTemplates.find((t) => String(t.id) === String(tvTplSel.value)) : null;
+    const tplParams = (tplOpt && typeof tplOpt.params === 'object' && tplOpt.params) ? tplOpt.params : {};
+    const opt = (cache.imageOptions || []).find((o) => o.backend === execMode && o.provider === providerCode && o.model === modelCode);
+    const estimate = (execMode === 'cloud' && providerCode !== 'mock' && opt?.unit_price_micros != null)
+      ? { amount_micros: Number(opt.unit_price_micros), currency: opt.currency || 'USD', unit: opt.unit || 'image', source: opt.pricing_source || 'adapter_spec' }
+      : null;
+
+    if (execMode === 'cloud') {
+      const go = await confirmDanger({
+        title: '以当前封面图补全其余 3 个视角',
+        danger: false,
+        okText: '确认提交 3 条任务',
+        body: `<p>将以当前第 1 张封面图作为参考，向云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 提交 <b>三视图、面部特写、背面细节</b> 共 3 条任务。</p>`,
+      });
+      if (!go || !btn.isConnected) return;
+    }
+
+    const followSpecs = [
+      {
+        purpose: '三视图', label: '三视图',
+        prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-panel character turnaround sheet with exactly three distinct full-body views side by side: LEFT panel is straight-on front view facing camera; CENTER panel is a strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible, NOT facing camera); RIGHT panel is straight-on back view facing away with back of head and back of hands facing viewer and thumbs inward; clean solid white background, do not use high-angle view, no duplicate front views, do not draw a fourth figure`,
+        params: isMflux ? { width: 768, height: 512 } : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+      },
+      {
+        purpose: '面部特写', label: '面部特写',
+        prompt: `Keep the exact same ${genderWord}character, face, hair, eye accessory, and outfit from the reference image; generate a close-up upper body portrait facing viewer on a clean solid white background`,
+        params: isMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
+      },
+      {
+        purpose: '背面细节', label: '背面细节',
+        prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; show ${genderPronoun} full body strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`,
+        params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
+      },
+    ];
+
+    btn.disabled = true;
+    const oldText = btn.textContent;
+    btn.textContent = '提交中…';
+    const stamp = Date.now();
+    const submittedList = [];
+    let firstErr = null;
+    for (let i = 0; i < followSpecs.length; i += 1) {
+      const sp = followSpecs[i];
+      try {
+        const sub = await api.assetGenerationSubmit(store.currentId, {
+          operation: 'asset_image',
+          target_asset_id: a.id,
+          image_prompt: sp.prompt,
+          execution_mode: execMode,
+          provider_code: providerCode,
+          model_code: modelCode,
+          ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
+          params: {
+            ...tplParams,
+            ...sp.params,
+            image: coverRefPath,
+            ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+            ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
+          },
+          estimate,
+          user_confirmed_cloud: execMode === 'cloud',
+          idempotency_key: `ad-cover-fu-${a.id}-${i}-${stamp}`,
+        });
+        submittedList.push({
+          assetId: a.id,
+          jobId: sub.job_id,
+          purpose: sp.purpose,
+          label: sp.label,
+          status: sub.status || 'queued',
+          imported: false,
+          importError: '',
+          error: '',
+        });
+      } catch (err) {
+        if (!firstErr) firstErr = err;
+      }
+    }
+    if (submittedList.length) {
+      const targetPurposes = new Set(['三视图', '面部特写', '背面细节']);
+      const stalePaths = (a.ref_images || []).filter((p) => p !== coverRefPath && targetPurposes.has(a.image_purposes?.[p]));
+      for (const oldPath of stalePaths) {
+        await api.deleteAssetImage(a.id, oldPath).catch(() => {});
+      }
+      a.ref_images = (a.ref_images || []).filter((p) => !stalePaths.includes(p));
+      stalePaths.forEach((p) => { if (a.image_purposes) delete a.image_purposes[p]; });
+      saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id), ...submittedList]);
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: `已按封面图提交其余 ${submittedList.length} 个视角，完成后将自动填入对应槽位`, kind: 'ok' },
+      }));
+      openDetail('assets', a.id);
+    } else {
+      btn.disabled = false;
+      btn.textContent = oldText;
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: `补全视角提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
+      }));
+    }
   });
 
   const activeWatchJobs = !isNew && store.currentId
