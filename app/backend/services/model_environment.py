@@ -110,9 +110,13 @@ def _cloud_key_items() -> list[dict]:
         env_name = adapters.resolved_key_env(adapter.code, adapter.capability, "cloud")
         out.append({"env_name": env_name or "", "provider": adapter.code,
                     "label": adapter.label})
-    if all(it["env_name"] != "GEMINI_API_KEY" for it in out):
-        out.append({"env_name": "GEMINI_API_KEY", "provider": "gemini",
-                    "label": "Google Gemini（看图反推）"})
+    for env_name, provider, label in (
+        ("GEMINI_API_KEY", "gemini", "Google Gemini（看图反推 / 生图）"),
+        ("OPENAI_API_KEY", "openai", "OpenAI / GPT（GPT Image / 文本）"),
+        ("FV_KEY_VOLC", "volcengine", "火山引擎 Volcengine（豆包 Seedream / 文本）"),
+    ):
+        if all(it["env_name"] != env_name for it in out):
+            out.append({"env_name": env_name, "provider": provider, "label": label})
     return out
 
 
