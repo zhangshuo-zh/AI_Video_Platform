@@ -552,10 +552,14 @@ export async function renderDetail(id) {
                   ? '<button class="btn sm" data-appearance-open>角色出镜对照</button>' : ''}
                 ${canEdit && a.kind === 'character'
                   ? (() => {
+                    const hasFront = !isNew && Boolean(a.ref_images.find((p) => a.image_purposes?.[p] === '封面定妆'));
                     const hasCover = isNew
                       ? pendingImages.length > 0
-                      : Boolean(a.ref_images.find((p) => a.image_purposes?.[p] === '封面定妆') || a.cover_path || a.ref_images[0]);
-                    return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="直接以当前第1张封面定妆图作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">${isNew ? '✨ 保存并按封面图补全其余3视角' : '✨ 按封面图补全其余3视角'}</button>`;
+                      : Boolean(hasFront || a.cover_path || a.ref_images[0]);
+                    const btnText = isNew
+                      ? '✨ 保存并按正视图补全3视角'
+                      : (hasFront ? '✨ 按正面定妆照补全3视角' : '✨ 按当前主图补全3视角');
+                    return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">${btnText}</button>`;
                   })() : ''}
                 ${a.kind === 'character'
                   ? '<button type="button" class="btn sm" data-copy-quad-prompt title="复制 4 格角色设定图提示词（可直接粘贴到 ChatGPT Plus GPT Image 或 Google AI Pro Nano Banana 出图）">📋 4图设定提示词</button><button type="button" class="btn sm" data-copy-expr-prompt title="为主角复制 6 种情绪表情差分提示词（建议附上面部特写图发给 GPT / Nano Banana 出图，再导入补充参考图）">🎭 表情差分提示词</button>' : ''}
