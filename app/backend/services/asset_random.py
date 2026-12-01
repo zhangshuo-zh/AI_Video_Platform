@@ -160,6 +160,15 @@ def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
         genre_style = "anime_fantasy"
     clean = theme.strip()
     base = clean or " · ".join(secrets.choice(pool) for pool in _GENRE_SEEDS[genre_style])
+    has_explicit_gender = bool(re.search(
+        r"(男|女|少女|少男|少年|师妹|师姐|师兄|师弟|姑娘|公子|大叔|御姐|萝莉|正太|1girl|1boy|\bfemale\b|\bmale\b|\bwoman\b|\bman\b|\bgirl\b|\bboy\b)",
+        clean,
+        re.I,
+    ))
+    gender_line = ""
+    if not has_explicit_gender:
+        picked_gender = secrets.choice(("女性", "男性"))
+        gender_line = f"本次随机性别锁定为【{picked_gender}】，姓名、体态特征、面容、发饰与服饰必须完全契合{picked_gender}设定。\n"
     avoid = "、".join(existing_names[:20])
     avoid_line = f"\n避免与已有角色重名：{avoid}" if avoid else ""
     style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
@@ -180,6 +189,7 @@ def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
         "世界观、姓名、脸型骨相与五官、服饰、配饰和标签必须符合项目题材。"
         "用灵感词确定角色主题，用风格备注细化中英文生图提示词，发生冲突时以项目题材与画风为准。\n"
         f"{proportions}\n"
+        f"{gender_line}"
         f"{notes_line}"
         "JSON 字段要求：\n"
         '- "name": 简短好记的角色名（2-12 字）\n'
