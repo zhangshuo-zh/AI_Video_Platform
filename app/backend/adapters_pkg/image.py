@@ -253,8 +253,8 @@ _OPENAI_IMAGE = Adapter(
 
 
 _VOLC_IMAGE_PARAMS = (
-    Param("width", "int", 2048, 1024, 4096, required=False),
-    Param("height", "int", 2048, 1024, 4096, required=False),
+    Param("width", "int", 2048, 256, 4096, required=False),
+    Param("height", "int", 2048, 256, 4096, required=False),
     Param("aspect_ratio", "str", "", required=False),
     Param("watermark", "bool", False, required=False),
     Param("image", "image", None, required=False, note="可选参考底图"),

@@ -882,7 +882,7 @@ def test_volc_image_adapter_specs():
     for model in adapter.models:
         params = {p.name: p for p in model.params}
         assert set(params) == {"width", "height", "aspect_ratio", "watermark", "image"}
-        assert (params["width"].default, params["width"].minimum, params["width"].maximum) == (2048, 1024, 4096)
+        assert (params["width"].default, params["width"].minimum, params["width"].maximum) == (2048, 256, 4096)
         assert params["watermark"].default is False and not params["image"].required
 
 
