@@ -7,11 +7,37 @@ from models import JOB_STATUSES
 from repositories.jobs import jobs as job_repo
 import jobfiles
 import json
+import config
+from fastapi import HTTPException
 from .errors import JobMissing
 from .monitor import _seconds_since
 
 
 
+
+
+def job_comfyui_workflow(job) -> dict:
+    if job["provider_code"] not in ("comfyui", "comfy", "comfy-desktop"):
+        raise HTTPException(status_code=422, detail="该作业不是 ComfyUI 引擎任务")
+
+    jobs_dir = config.JOBS_DIR.resolve()
+    try:
+        path = (jobs_dir / str(job["id"]) / "outputs" /
+                f"{job['id']}-comfyui-request.json").resolve()
+        if path.is_relative_to(jobs_dir):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("workflow"), dict):
+                return {"job_id": job["id"], "has_live_file": True,
+                        "endpoint": str(data.get("endpoint") or ""),
+                        "workflow": data["workflow"]}
+    except (OSError, ValueError, UnicodeError, RuntimeError):
+        pass
+
+    from runners_pkg.image import _comfyui_workflow_payload
+    workflow = _comfyui_workflow_payload(job["prompt_snapshot"] or "",
+                                         json_loads_dict(job["params_json"]))
+    return {"job_id": job["id"], "has_live_file": False,
+            "endpoint": "", "workflow": workflow}
 
 
 def job_detail_view(job) -> dict:

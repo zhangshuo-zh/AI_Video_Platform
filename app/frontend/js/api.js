@@ -210,6 +210,7 @@ export const api = {
     return { items, total: Number(res.headers.get('X-Total-Count') || 0) };
   },
   job: (id) => get(`/api/jobs/${id}`),
+  jobComfyWorkflow: (id) => get(`/api/jobs/${id}/comfyui-workflow`),
   submitJob: (body) => send('POST', '/api/jobs', body),
   cancelJob: (id) => send('POST', `/api/jobs/${id}/cancel`),
   retryJob: (id) => send('POST', `/api/jobs/${id}/retry`),

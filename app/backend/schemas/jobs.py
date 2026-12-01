@@ -229,6 +229,13 @@ class JobDetailOut(JobOut):
 
 
 
+class JobComfyWorkflowOut(BaseModel):
+    job_id: int
+    has_live_file: bool = False
+    endpoint: str = ''
+    workflow: dict[str, dict] = Field(default_factory=dict)
+
+
 class JobLogOut(BaseModel):
     """日志尾部。`path` 是相对 Job 目录的路径，不是绝对磁盘路径。
 

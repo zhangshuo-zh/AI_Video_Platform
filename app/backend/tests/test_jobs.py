@@ -8,6 +8,7 @@
 """
 import threading
 import time
+import json
 
 import pytest
 
@@ -529,6 +530,50 @@ def test_权限与归属(as_role, clean_queue, seeded):
     outsider = as_role("outsider")
     assert outsider.get(f"/api/jobs/{seeded['job_id']}").status_code == 404
     assert outsider.get("/api/jobs").json() == []
+
+
+@pytest.mark.parametrize("provider", ["comfyui", "comfy", "comfy-desktop"])
+def test_comfyui_workflow_endpoint(client, as_role, clean_queue, seeded, monkeypatch,
+                                   tmp_path, provider):
+    editor = as_role("editor")
+    job_id = _submit(editor, seeded["project_id"], prompt="a test prompt").json()["id"]
+    url = f"/api/jobs/{job_id}/comfyui-workflow"
+    assert client.get(url).status_code == 401
+    assert as_role("outsider").get(url).status_code == 404
+    response = editor.get(url)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "该作业不是 ComfyUI 引擎任务"
+
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET provider_code = ?, params_json = ? WHERE id = ?",
+                     (provider, json.dumps({"seed": 123, "width": 512}), job_id))
+    monkeypatch.setattr("config.JOBS_DIR", tmp_path / "jobs")
+    path = tmp_path / "jobs" / str(job_id) / "outputs" / f"{job_id}-comfyui-request.json"
+    path.parent.mkdir(parents=True)
+    live_workflow = {"42": {"class_type": "Test", "inputs": {}}}
+    path.write_text(json.dumps({"endpoint": "http://localhost:8188", "workflow": live_workflow}))
+    assert editor.get(url).json() == {"job_id": job_id, "has_live_file": True,
+                                      "endpoint": "http://localhost:8188",
+                                      "workflow": live_workflow}
+
+    path.unlink()
+    response = editor.get(url)
+    assert response.status_code == 200, response.text
+    fallback = response.json()
+    assert fallback["job_id"] == job_id and fallback["has_live_file"] is False
+    assert fallback["endpoint"] == ""
+    assert any(node.get("inputs", {}).get("text") == "a test prompt"
+               for node in fallback["workflow"].values())
+    assert any(node.get("inputs", {}).get("seed") == 123
+               for node in fallback["workflow"].values())
+
+    path.write_text("{invalid")
+    assert editor.get(url).json() == fallback
+    path.unlink()
+    outside = tmp_path.parent / f"outside-comfy-{job_id}.json"
+    outside.write_text(json.dumps({"workflow": live_workflow}))
+    path.symlink_to(outside)
+    assert editor.get(url).json() == fallback
 
 
 def test_worker_心跳决定在线(as_role):

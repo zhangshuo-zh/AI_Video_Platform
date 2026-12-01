@@ -13,6 +13,7 @@ const jobSubmission = submissionIdentity();
  */
 import { store } from '../store.js';
 import { api } from '../api.js';
+import { mountComfyGraphEditor } from '../comfyui-graph.js';
 import {
   checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
   loadComfyInstances, rememberInstanceId, rememberedInstanceId,
@@ -899,6 +900,8 @@ export default {
 
       return `
         <div class="drawer-actions">${actions || `<span class="hint">${actionsHint}</span>`}
+          ${job.provider_code === 'comfyui'
+            ? `<button type="button" class="btn" data-open-comfy-graph="${job.id}">🧩 工作流节点图</button>` : ''}
           ${job.rework_of_job_id && job.capability === 'video' && job.shot_id
             && job.project_id === store.currentId && job.status === 'succeeded'
             ? `<button type="button" class="btn" data-compare-rework="${job.id}"
@@ -981,11 +984,93 @@ export default {
             if (again[i]) again[i].open = true;
           }
         }
+        drawerBody.querySelector('[data-open-comfy-graph]')?.addEventListener('click', () => {
+          void openComfyGraphModal(job);
+        });
         if (keepScroll) drawerBody.scrollTop = scroll;
       } catch (err) {
         if (openJobId === id) drawerBody.innerHTML = errorBox('作业详情', err, false);
       } finally {
         drawerBusy = false;
+      }
+    }
+
+    async function openComfyGraphModal(job) {
+      const host = document.createElement('div');
+      host.className = 'modal-mask cg-modal-mask';
+      host.innerHTML = `
+        <div class="modal cg-modal" role="dialog" aria-modal="true" aria-label="ComfyUI 工作流节点图">
+          <div class="modal-head">
+            <div>
+              <h2 style="margin:0;font-size:16px">作业 #${job.id} · ComfyUI 工作流节点图</h2>
+              <p class="t-dim" style="margin:2px 0 0;font-size:12px">点击任意节点可微调参数，支持保存为模板或直接回传 ComfyUI 重跑</p>
+            </div>
+            <button type="button" class="btn xs" data-cg-close>关闭</button>
+          </div>
+          <div class="modal-body" data-cg-modal-body>
+            <p class="t-dim">正在读取工作流节点快照…</p>
+          </div>
+        </div>`;
+      document.body.appendChild(host);
+      const closeModal = () => host.remove();
+      host.addEventListener('click', (e) => {
+        if (e.target === host || e.target.closest('[data-cg-close]')) closeModal();
+      });
+      const onKey = (e) => {
+        if (e.key === 'Escape') {
+          window.removeEventListener('keydown', onKey);
+          closeModal();
+        }
+      };
+      window.addEventListener('keydown', onKey);
+
+      const modalBody = host.querySelector('[data-cg-modal-body]');
+      try {
+        const res = await api.jobComfyWorkflow(job.id);
+        if (!host.isConnected) return;
+        const canAct = store.can('job:submit');
+        mountComfyGraphEditor(modalBody, {
+          workflow: res.workflow || {},
+          endpoint: res.endpoint || '',
+          hasLiveFile: Boolean(res.has_live_file),
+          canEdit: canAct,
+          onSaveTemplate: async (name, editedWorkflow) => {
+            await api.createGenerationProfile({
+              project_id: job.project_id || store.currentId || null,
+              name,
+              capability: 'image',
+              provider_code: 'comfyui',
+              model_code: job.model_code || 'comfyui-workflow',
+              execution_mode: 'local',
+              params: { workflow_json: JSON.stringify(editedWorkflow) },
+              is_default: false,
+            });
+          },
+          onRerun: async (editedWorkflow) => {
+            const baseParams = { ...(job.params || {}) };
+            delete baseParams.workflow_json;
+            const created = await api.submitJob({
+              project_id: job.project_id || store.currentId,
+              capability: 'image',
+              execution_mode: 'local',
+              provider_code: 'comfyui',
+              model_code: job.model_code || 'comfyui-workflow',
+              prompt: job.prompt_snapshot || '(ComfyUI custom workflow)',
+              params: { ...baseParams, workflow_json: JSON.stringify(editedWorkflow) },
+              ...(job.engine_instance_id ? { engine_instance_id: job.engine_instance_id } : {}),
+            });
+            closeModal();
+            window.dispatchEvent(new CustomEvent('app:toast', {
+              detail: { text: `已用修改后的工作流提交新作业 #${created.id}`, kind: 'ok' },
+            }));
+            await loadAll();
+            if (created?.id) void openDrawer(created.id);
+          },
+        });
+      } catch (err) {
+        if (host.isConnected) {
+          modalBody.innerHTML = errorBox('读取 ComfyUI 工作流失败', err, false);
+        }
       }
     }
 

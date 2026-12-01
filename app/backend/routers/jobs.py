@@ -36,6 +36,8 @@ from repositories.jobs import jobs, retry_reason
 from repositories.projects import projects as project_repo
 
 from services.jobs_pkg.views import JobFilters as JobFilters
+from services.jobs_pkg import views
+from schemas.jobs import JobComfyWorkflowOut
 
 
 router = APIRouter(prefix="/api", tags=["jobs"])
@@ -169,6 +171,12 @@ def job_costs(project_id: int | None = None,
 @router.get("/jobs/{job_id}", response_model=JobDetailOut)
 def job_detail(job_id: int, user=Depends(require_permission("job:read"))) -> JobDetailOut:
     return JobDetailOut(**services.job_detail_view(_load(job_id, user)))
+
+
+@router.get("/jobs/{job_id}/comfyui-workflow", response_model=JobComfyWorkflowOut)
+def get_job_comfyui_workflow(job_id: int,
+                             user=Depends(require_permission("job:read"))) -> dict:
+    return views.job_comfyui_workflow(_load(job_id, user, "read"))
 
 
 @router.get("/jobs/{job_id}/diagnosis", response_model=JobDiagnosisOut)

@@ -4663,6 +4663,45 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .gen-frame img { width: 112px; max-width: 100%; border-radius: var(--r-ctl); }
 .cp-timed-segment > span { display: block; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- ComfyUI 工作流节点图（V1） ---------- */
+.cg-modal { width: min(1240px, 95vw); max-width: 95vw; }
+.cg-wrap { display: grid; gap: 10px; }
+.cg-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.cg-meta, .cg-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cg-dirty { font-size: 12px; font-weight: 600; color: var(--accent); }
+.cg-zoom-val { font-size: 12px; color: var(--ink-2); min-width: 38px; text-align: center; }
+.cg-save-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--hover-soft); }
+.cg-save-bar .ctl { flex: 1 1 240px; min-width: 180px; }
+.cg-main { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 12px; min-height: 430px; }
+.cg-viewport { position: relative; overflow: hidden; height: 460px; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); background: var(--field); background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 18px 18px; cursor: grab; user-select: none; }
+.cg-viewport:active { cursor: grabbing; }
+.cg-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.cg-svg { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
+.cg-node { position: absolute; text-align: left; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 0; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); transition: border-color var(--fast), box-shadow var(--fast); }
+.cg-node:hover { border-color: var(--accent-line, var(--accent)); }
+.cg-node.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-tint); }
+.cg-node-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--hover-soft); border-radius: 8px 8px 0 0; font-size: 12px; font-weight: 600; }
+.cg-node-id { font-size: 11px; color: var(--ink-3); font-family: var(--mono); }
+.cg-node-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cg-node-body { padding: 6px 10px 8px; display: grid; gap: 4px; font-size: 11.5px; }
+.cg-slots { display: grid; gap: 4px; }
+.cg-slot { display: flex; align-items: center; gap: 6px; color: var(--ink-2); height: 16px; }
+.cg-port { width: 8px; height: 8px; border-radius: 999px; flex: 0 0 auto; }
+.cg-params { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); display: grid; gap: 2px; }
+.cg-param-line { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ink-2); }
+.cg-param-line b { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
+.cg-inspector { border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow: auto; }
+.cg-ins-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.cg-fields { display: grid; gap: 8px; }
+.cg-field { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.cg-field-chk { grid-template-columns: 1fr auto; align-items: center; }
+.cg-links-box { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.cg-sub-h { font-size: 11.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 2px; }
+.cg-link-row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-2); }
+.cg-dot { width: 7px; height: 7px; border-radius: 999px; flex: 0 0 auto; }
+.cg-status { margin: 0; font-size: 12px; color: var(--ink-2); min-height: 16px; }
+@media (max-width: 860px) { .cg-main { grid-template-columns: minmax(0, 1fr); } .cg-viewport { height: 320px; } }
+
 .pb-shot-task-group {
   margin-top: 10px;
   border: 1px solid var(--line);
