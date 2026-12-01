@@ -209,7 +209,7 @@ def available_providers(
                 continue
             for spec in adapter.models:
                 key = (cap, "cloud", adapter.code, spec.code)
-                if key in seen_keys:
+                if key in seen_keys or key in disabled_keys or is_retired_cloud_model("cloud", adapter.code, spec.code):
                     continue
                 seen_keys.add(key)
                 out.append(ProviderOptionOut(
