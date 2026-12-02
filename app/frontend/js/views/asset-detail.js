@@ -751,13 +751,29 @@ export async function renderDetail(id) {
         <div class="card">
           <div class="card-head"><h2>命名形态</h2>
             <span class="sub">${variants.length} 个 · 图跟着形态走</span>
-            <div class="right"><button class="btn sm" data-goto-studio>加形态</button></div></div>
+            <div class="right" style="display:flex;gap:8px;align-items:center">
+              ${canEdit ? '<button type="button" class="btn sm primary" data-quick-variant>+ 新建换装/形态</button>' : ''}
+              <button class="btn sm" data-goto-studio>去资产创作</button>
+            </div></div>
           <div class="card-body">
+            ${(() => {
+              const variantJobs = !isNew ? pendingTurnaroundJobs.filter((j) => j.assetId === a.id && j.variantId) : [];
+              if (!variantJobs.length) return '';
+              const doneCount = variantJobs.filter((j) => j.status === 'succeeded').length;
+              const summaryText = variantJobs.map((j) => {
+                const tag = j.status === 'succeeded' ? '✓' : (j.status === 'failed' || j.status === 'cancelled' ? '✗' : '生成中');
+                return `${j.label} ${tag}`;
+              }).join(' · ');
+              return `<div class="bar info ad-tv-watch" data-ad-variant-watch role="status" style="margin-bottom:12px">🎨 形态生图进度（已完成 ${doneCount}/${variantJobs.length}）：${escapeHtml(summaryText)} <a href="#generate/0">去生成中心查看</a></div>`;
+            })()}
             ${variants.length ? variants.map((v) => `
               <div class="as-variant">
                 <div class="as-variant-head"><b>${escapeHtml(v.name)}</b>
                   <span class="chip plain">${escapeHtml(v.variant_type_label)}</span>
-                  <span class="t-dim">${v.image_count} 图${v.source_job_id ? ` · 来源作业 #${v.source_job_id}` : ''}</span></div>
+                  <span class="t-dim">${v.image_count} 图${v.source_job_id ? ` · 来源作业 #${v.source_job_id}` : ''}</span>
+                  ${canEdit && store.can('job:submit') && store.currentId && a.ref_images.length
+                    ? `<button type="button" class="btn xs primary" style="margin-left:auto" data-gen-variant="${v.id}" title="以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档">✨ 保脸生图</button>`
+                    : ''}</div>
                 ${v.prompt ? `<p class="t-desc">${escapeHtml(v.prompt)}</p>` : ''}
                 ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((ip) => `
                   <figure class="ad-img"><img src="${escapeHtml(`/files/${ip}`)}" alt="${escapeHtml(v.name)} 的图"
@@ -2268,6 +2284,166 @@ export function mountDetail(root, id) {
     if (saveTvBtn.isConnected) openDetail('assets', created.id);
   });
 
+  root.querySelector('[data-quick-variant]')?.addEventListener('click', () => {
+    const typeChoices = a.kind === 'character'
+      ? [['outfit', '服饰（换装 / 战损 / 礼服）'], ['other', '备选方案']]
+      : (a.kind === 'scene'
+        ? [['scene_view', '视角（机位 / 时段变体）'], ['other', '备选方案']]
+        : [['prop_form', '形态（展开 / 损毁 / 发光）'], ['other', '备选方案']]);
+    const dialog = referenceDialog('新建命名形态', `
+      <label style="display:grid;gap:5px">形态名称 <input class="ctl" data-qv-name maxlength="40" placeholder="例如：战损服、夜行斗篷、大婚红衣"></label>
+      <label style="display:grid;gap:5px">形态类型 <select class="ctl" data-qv-type>${typeChoices.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join('')}</select></label>
+      <label style="display:grid;gap:5px">服饰 / 形态视觉描述 <textarea class="ctl" rows="3" data-qv-prompt maxlength="600" placeholder="描述需要替换的服装、材质、配色或形态变化（无需重复写人脸五官）"></textarea></label>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button class="btn" type="button" data-qv-cancel>取消</button>
+        <button class="btn primary" type="button" data-qv-save>保存形态</button>
+      </div>`);
+    const nameEl = dialog.querySelector('[data-qv-name]');
+    const typeEl = dialog.querySelector('[data-qv-type]');
+    const promptEl = dialog.querySelector('[data-qv-prompt]');
+    const saveEl = dialog.querySelector('[data-qv-save]');
+    dialog.querySelector('[data-qv-cancel]')?.addEventListener('click', () => dialog.close());
+    saveEl?.addEventListener('click', async () => {
+      const name = nameEl?.value.trim() || '';
+      if (!name) { nameEl?.focus(); return; }
+      saveEl.disabled = true;
+      const created = await run('新建形态', () => api.createAssetVariant(a.id, {
+        variant_type: typeEl?.value || typeChoices[0][0],
+        name,
+        prompt: promptEl?.value.trim() || '',
+      }), { btn: saveEl });
+      if (!created) return;
+      dialog.close();
+      nextSection = 'profile';
+      refresh();
+    });
+  });
+
+  root.querySelectorAll('[data-gen-variant]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const vid = Number(btn.dataset.genVariant);
+      const v = (cache.variants || []).find((x) => x.id === vid);
+      const imgOpts = cache.imageOptions || [];
+      if (!v || !imgOpts.length) {
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在模型中心配置生图模型。', kind: 'err' } }));
+        return;
+      }
+      const refPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
+        || (a.ref_images || []).find((p) => a.image_purposes?.[p] === '面部特写')
+        || a.cover_path || (a.ref_images || [])[0] || '';
+      if (!refPath) {
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先为角色本体上传「封面定妆」或「面部特写」作为锁脸参考底图。', kind: 'err' } }));
+        return;
+      }
+      const refLabel = a.image_purposes?.[refPath] || '当前主图';
+      const currentTvVal = root.querySelector('#ad-tv-model')?.value || '';
+      const defaultOpt = imgOpts.find((o) => `${o.backend}|${o.provider}|${o.model}` === currentTvVal)
+        || imgOpts.find((o) => o.backend === 'cloud') || imgOpts[0];
+      const optHtml = imgOpts.map((o) => {
+        const val = `${o.backend}|${o.provider}|${o.model}`;
+        const tag = o.backend === 'cloud' ? '云端' : '本地';
+        const sel = defaultOpt && o === defaultOpt ? ' selected' : '';
+        return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+      }).join('');
+      const genderCorp = [a.name, a.summary, a.consistency_prompt].filter(Boolean).join(' ');
+      const isFemale = /(女性|女子|女修|少女|成年女|青年女|御姐|萝莉|淑女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderCorp)
+        && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderCorp);
+      const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderCorp);
+      const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
+      const variantDesc = (v.prompt || v.name).trim();
+      const defaultPrompt = a.kind === 'character'
+        ? `Keep the exact same ${genderWord}character's face, eyes, hairstyle, hair color, and body proportions from the reference image; generate a head-to-toe full-body front view standing straight facing viewer on a clean solid white background, replacing ONLY the outfit/appearance with: ${variantDesc}`
+        : `Keep the core identity and art style from the reference image; generate a clean full view showing variant "${v.name}": ${variantDesc}`;
+      const dialog = referenceDialog(`为形态「${v.name}」保脸生图`, `
+        <p class="hint">锁脸参考底图：<b>${escapeHtml(refLabel)}</b>（自动保持角色本体五官、发型与身形一致，出图后直接存入当前形态，不会混入基础参考图）。</p>
+        <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-gv-model>${optHtml}</select></label>
+        <label style="display:grid;gap:5px">保脸换装提示词（提交前可微调） <textarea class="ctl" rows="4" data-gv-prompt>${escapeHtml(defaultPrompt)}</textarea></label>
+        <p class="hint" data-gv-estimate></p>
+        <div class="row" style="justify-content:flex-end;gap:8px">
+          <button class="btn" type="button" data-gv-cancel>取消</button>
+          <button class="btn primary" type="button" data-gv-submit>提交生成并归档到该形态</button>
+        </div>`);
+      const modelSel = dialog.querySelector('[data-gv-model]');
+      const promptEl = dialog.querySelector('[data-gv-prompt]');
+      const estEl = dialog.querySelector('[data-gv-estimate]');
+      const submitBtn = dialog.querySelector('[data-gv-submit]');
+      const updateEstimate = () => {
+        const [mode, prov, mod] = (modelSel?.value || '').split('|');
+        const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+        if (mode !== 'cloud') estEl.textContent = '预计提交 1 条本地生图任务 · 无云端计费';
+        else if (est?.unit_price_micros != null) estEl.textContent = `预计提交 1 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros, est.currency)}`;
+        else estEl.textContent = `预计提交 1 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
+      };
+      modelSel?.addEventListener('change', updateEstimate);
+      updateEstimate();
+      dialog.querySelector('[data-gv-cancel]')?.addEventListener('click', () => dialog.close());
+      submitBtn?.addEventListener('click', async () => {
+        const picked = (modelSel?.value || '').split('|');
+        const finalPrompt = promptEl?.value.trim() || defaultPrompt;
+        if (picked.length !== 3 || !finalPrompt) return;
+        const [execMode, providerCode, modelCode] = picked;
+        const estimate = estimateForImage(execMode, providerCode, modelCode);
+        const isComfy = execMode === 'local' && providerCode === 'comfyui';
+        const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
+        const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
+        const tvStyle = store.current?.art_style || '2d';
+        const chosenLora = rawLora === 'auto'
+          ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
+          : rawLora;
+        submitBtn.disabled = true;
+        submitBtn.textContent = '正在提交…';
+        try {
+          const sub = await api.assetGenerationSubmit(store.currentId, {
+            operation: 'asset_image',
+            target_asset_id: a.id,
+            target_variant_id: v.id,
+            image_prompt: finalPrompt,
+            execution_mode: execMode,
+            provider_code: providerCode,
+            model_code: modelCode,
+            params: {
+              image: refPath,
+              width: 768,
+              height: 1024,
+              ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+              ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
+            },
+            estimate,
+            user_confirmed_cloud: execMode === 'cloud',
+            idempotency_key: `ad-var-${a.id}-${v.id}-${Date.now()}`,
+          });
+          dialog.close();
+          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId !== v.id), {
+            assetId: a.id,
+            variantId: v.id,
+            jobId: sub.job_id,
+            purpose: '封面定妆',
+            label: v.name,
+            status: sub.status || 'queued',
+            imported: false,
+            importError: '',
+            error: '',
+          }]);
+          pendingTurnaroundNotice = null;
+          nextSection = 'profile';
+          window.dispatchEvent(new CustomEvent('app:toast', {
+            detail: { text: `已提交形态「${v.name}」保脸生图任务，完成后将自动归档到该形态`, kind: 'ok' },
+          }));
+          openDetail('assets', a.id);
+        } catch (err) {
+          window.dispatchEvent(new CustomEvent('app:toast', {
+            detail: { text: `提交失败：${err.message || err}`, kind: 'err' },
+          }));
+        } finally {
+          if (submitBtn.isConnected) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = '提交生成并归档到该形态';
+          }
+        }
+      });
+    });
+  });
+
   root.querySelector('[data-gen-exprs]')?.addEventListener('click', () => {
     const imgOpts = cache.imageOptions || [];
     if (!imgOpts.length) {
@@ -2641,8 +2817,19 @@ export function mountDetail(root, id) {
     const watchBar = root.querySelector('#ad-tv-watch');
     const batchIds = new Set(activeWatchJobs.map((j) => j.jobId));
     const tryImportSlot = async (item) => {
-      const imported = await api.assetImportImage(a.id, { job_id: item.jobId });
+      const imported = await api.assetImportImage(a.id, {
+        job_id: item.jobId,
+        ...(item.variantId ? { variant_id: item.variantId } : {}),
+      });
       if (!imported?.path) throw new Error('未返回导入路径');
+      if (item.variantId) {
+        await api.setAssetImagePurpose(a.id, {
+          path: imported.path, variant_id: item.variantId, purpose: item.purpose,
+        });
+        item.imported = true;
+        item.importError = '';
+        return;
+      }
       const prevPaths = (a.ref_images || []).filter(
         (p) => p !== imported.path && a.image_purposes?.[p] === item.purpose,
       );
