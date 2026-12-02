@@ -1760,6 +1760,10 @@ export function mountDetail(root, id) {
     const anchorEnCore = isNon2D ? (strip2DStyle(enCore) || enCore) : enCore;
     const anchorCoreDesc = isNon2D ? (strip2DStyle(coreDesc) || coreDesc) : coreDesc;
     const anchorSource = isLocalImg && hasFreshEn ? anchorEnCore : anchorCoreDesc;
+    const stripMultiViewHint = (text) => String(text || '')
+      .replace(/[；;，,]?\s*(?:正面[、,，]?侧面[、,，]?背面|三视图)[^。；;]*[。；;]?/g, '')
+      .trim();
+    const singleAnchorSource = stripMultiViewHint(anchorSource) || anchorSource;
     const negFullBody = `${negSingle}, cropped, half-body, upper body, waist-up, thigh-up, cowboy shot, cut off feet, cut off shoes, out of frame`;
     const specs = isQuad ? [
       {
@@ -1767,8 +1771,8 @@ export function mountDetail(root, id) {
         label: '封面定妆',
         prompt: buildSlotPrompt(
           `${styleEn}, solo, wide full-length shot, head-to-toe full body from crown to footwear, standing feet and traditional boots/shoes clearly visible, front view, straight-on, standing pose, looking at viewer, pure solid white background, do not crop at waist or thighs`,
-          `${styleZh}角色正面全身立绘（从头顶发饰到双脚鞋履必须100%完整入镜，完整露出脚部与古风靴履/绣鞋，严禁半身或到大腿裁切），单人居中，站姿清晰，面向镜头，干净纯白无杂色背景，保持五官发型服装配色完全一致：`,
-          anchorSource,
+          `${styleZh}【严格单人全身照，画面中只能出现1个人物，严禁多视角拼图或分格】角色正面全身立绘（从头顶发饰到双脚鞋履必须100%完整入镜，完整露出脚部与古风靴履/绣鞋，严禁半身或到大腿裁切），单人居中，站姿清晰，面向镜头，干净纯白无杂色背景，保持五官发型服装配色完全一致：`,
+          singleAnchorSource,
         ),
         params: isMflux
           ? { width: 576, height: 768 }
@@ -1790,7 +1794,8 @@ export function mountDetail(root, id) {
         label: '面部特写',
         prompt: buildSlotPrompt(
           `${styleEn}, solo, close-up portrait, upper body, facing viewer, detailed face and eyes, simple white background, clean background`,
-          `${styleZh}角色面部与半身特写，单人居中，清晰展现五官、眼神、发饰与表情细节，干净纯白背景，保持设定完全一致：`,
+          `${styleZh}【严格单人近景特写，画面中绝对只能出现1个人物，严禁出现三视图、多角度并排或分格拼图】仅画胸部以上面部与半身特写，单人居中面向镜头，清晰展现五官、眼神、发饰与表情细节，干净纯白背景：`,
+          singleAnchorSource,
         ),
         params: isMflux
           ? { width: 512, height: 512 }
@@ -1801,8 +1806,8 @@ export function mountDetail(root, id) {
         label: '背面细节',
         prompt: buildSlotPrompt(
           `${styleEn}, (from behind:1.4), (back view:1.4), solo, full body, facing away from viewer, looking away, back of head, showing back of hair and outfit, standing pose, simple white background, clean background`,
-          `${styleZh}角色纯背面全身设定图，完全背对镜头不露脸，清晰展现后脑勺发型、背部服装剪裁与随身配饰细节，干净纯白背景：`,
-          isLocalImg && hasFreshEn ? backEnCore : backCoreDesc,
+          `${styleZh}【严格单人纯背面全身图，画面中绝对只能出现1个人物，严禁出现多个人物、多张并排或九宫格】完全背对镜头不露脸，仅此1个全身背影居中站立，清晰展现后脑勺发型、背部服装剪裁与随身配饰细节，干净纯白背景：`,
+          stripMultiViewHint(isLocalImg && hasFreshEn ? backEnCore : backCoreDesc) || (isLocalImg && hasFreshEn ? backEnCore : backCoreDesc),
         ),
         params: isMflux
           ? { width: 576, height: 768 }
@@ -1851,9 +1856,9 @@ export function mountDetail(root, id) {
       purpose: sp.purpose,
       label: sp.label,
       prompt: sp.purpose === '面部特写'
-        ? `Keep the exact same ${genderWord}character, face, hair, eye accessory, and outfit from the reference image; generate a close-up upper body portrait facing viewer on a clean solid white background`
+        ? `Keep the exact same ${genderWord}character, face, hair, eye accessory, and outfit from the reference image; generate ONLY ONE single close-up upper body portrait (chest-up, strictly 1 person, NOT a turnaround sheet, NOT multiple views) facing viewer on a clean solid white background`
         : (sp.purpose === '背面细节'
-          ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; show ${genderPronoun} full body strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
+          ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
           : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-panel character turnaround sheet with exactly three distinct full-body views side by side: LEFT panel is straight-on front view facing camera; CENTER panel is a strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible, NOT facing camera); RIGHT panel is straight-on back view facing away with back of head and back of hands facing viewer and thumbs inward; clean solid white background, do not use high-angle view, no duplicate front views, do not draw a fourth figure`),
       params: {
         ...tplParams,
@@ -1867,7 +1872,7 @@ export function mountDetail(root, id) {
       ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
       estimate,
     }));
-    const supportsRefFollowup = isKontext || providerCode === 'volcengine' || providerCode === 'openai';
+    const supportsRefFollowup = isKontext || providerCode === 'volcengine' || providerCode === 'openai' || providerCode === 'gemini';
     const useTwoStage = isQuad && (supportsRefFollowup || isHybrid);
     const submitSpecs = useTwoStage ? [specs[0]] : specs;
     const followupSpecs = useTwoStage ? buildFollowupList(specs.slice(1)) : [];
@@ -2088,12 +2093,12 @@ export function mountDetail(root, id) {
       },
       {
         purpose: '面部特写', label: '面部特写',
-        prompt: `Keep the exact same ${genderWord}character, face, hair, eye accessory, and outfit from the reference image; generate a close-up upper body portrait facing viewer on a clean solid white background`,
+        prompt: `Keep the exact same ${genderWord}character, face, hair, eye accessory, and outfit from the reference image; generate ONLY ONE single close-up upper body portrait (chest-up, strictly 1 person, NOT a turnaround sheet, NOT multiple views) facing viewer on a clean solid white background`,
         params: isMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
       },
       {
         purpose: '背面细节', label: '背面细节',
-        prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image${ancientLowerEn}; show ${genderPronoun} full body strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of long robe visible, clean solid white background`,
+        prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image${ancientLowerEn}; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of long robe visible, clean solid white background`,
         params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
       },
     ];

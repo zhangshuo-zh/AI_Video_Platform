@@ -422,6 +422,20 @@ def _openai_image_size(params: dict) -> str:
     return "1024x1536" if w < h else "1536x1024" if w > h else "1024x1024"
 
 
+def _image_reference(request: dict) -> tuple[str, bytes] | None:
+    path = request.get("reference_image")
+    if not path:
+        return None
+    reference = Path(path)
+    try:
+        data = reference.read_bytes()
+    except OSError:
+        raise _ProviderError("reference_image_unavailable", "参考图不存在或无法读取，请重新选图后提交") from None
+    if not data:
+        raise _ProviderError("reference_image_unavailable", "参考图为空，请重新选图后提交")
+    return mimetypes.guess_type(reference.name)[0] or "application/octet-stream", data
+
+
 def _openai_image(request: dict, result: dict) -> int:
     params = request.get("params") or {}
     base = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com").rstrip("/")
@@ -430,16 +444,16 @@ def _openai_image(request: dict, result: dict) -> int:
     body = {"model": request["model"], "prompt": request["prompt"],
             "size": _openai_image_size(params), "quality": params.get("quality") or "medium"}
     timeout = float(request.get("http_timeout") or 120)
-    reference = Path(request["reference_image"]) if request.get("reference_image") else None
+    reference = _image_reference(request)
     started = _now_ms()
-    if reference is not None and reference.is_file():
+    if reference is not None:
+        mime, image_bytes = reference
         boundary = "----codex-" + uuid.uuid4().hex
         chunks = []
         for key, value in body.items():
             chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode("utf-8"))
-        mime = mimetypes.guess_type(reference.name)[0] or "application/octet-stream"
         chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="image"\r\nContent-Type: {mime}\r\n\r\n'.encode("utf-8"))
-        chunks.extend((reference.read_bytes(), f"\r\n--{boundary}--\r\n".encode()))
+        chunks.extend((image_bytes, f"\r\n--{boundary}--\r\n".encode()))
         url = f"{base}/v1/images/edits"
         _guard_url(url)
         req = urllib.request.Request(url, data=b"".join(chunks), method="POST")
@@ -493,10 +507,10 @@ def _volc_image(request: dict, result: dict) -> int:
     secret = os.environ.get(request.get("key_env") or "", "")
     body = {"model": request["model"], "prompt": request["prompt"], "size": size,
             "response_format": "b64_json", "watermark": bool(params.get("watermark", False))}
-    reference = Path(request["reference_image"]) if request.get("reference_image") else None
-    if reference is not None and reference.is_file():
-        mime = mimetypes.guess_type(reference.name)[0] or "application/octet-stream"
-        encoded = base64.b64encode(reference.read_bytes()).decode("ascii")
+    reference = _image_reference(request)
+    if reference is not None:
+        mime, image_bytes = reference
+        encoded = base64.b64encode(image_bytes).decode("ascii")
         body["image"] = f"data:{mime};base64,{encoded}"
     timeout = float(request.get("http_timeout") or 120)
     started = _now_ms()
@@ -534,8 +548,15 @@ def _gemini_image(request: dict, result: dict) -> int:
         raise _ProviderError("invalid_request", f"Gemini 图像模型名称格式无效：{model}")
     params = request.get("params") or {}
     base = (os.environ.get("GEMINI_BASE_URL") or DEFAULT_GEMINI_BASE).rstrip("/")
+    parts: list[dict] = []
+    ref_path = str(request.get("reference_image") or "").strip()
+    if ref_path and Path(ref_path).is_file():
+        raw_ref = Path(ref_path).read_bytes()
+        mime_ref = mimetypes.guess_type(ref_path)[0] or "image/png"
+        parts.append({"inlineData": {"mimeType": mime_ref, "data": base64.b64encode(raw_ref).decode("ascii")}})
+    parts.append({"text": request["prompt"]})
     body = {
-        "contents": [{"role": "user", "parts": [{"text": request["prompt"]}]}],
+        "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseModalities": ["IMAGE"],
             "imageConfig": {"aspectRatio": _gemini_aspect_ratio(params)},
