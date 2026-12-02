@@ -936,6 +936,12 @@ export function mountDetail(root, id) {
     basicDraft = null;
     setDirty(false);
   };
+  const finishAssetSave = (assetId, payload, submittedFields) => {
+    savedAssetId = assetId;
+    savedFields = submittedFields || readBasicFields();
+    syncBasicDirty(assetId);
+    savePromptSnapshot(assetId, payload?.consistency_prompt);
+  };
   if (saveBtn) {
     const sub = getSub('assets');
     setEditSession({
