@@ -139,8 +139,9 @@ export function enhanceSelect(sel) {
   btn.setAttribute('aria-controls', list.id);
   list.setAttribute('role', 'listbox');
   list.hidden = true;
-  // 挂载到 body：彻底免疫任何祖先容器设置 backdrop-filter/transform/contain 导致的定位基准错乱
-  document.body.appendChild(list);
+  // 挂载到所属 dialog（若在原生 top-layer 弹窗内）或 body，避免被 showModal() 遮罩压在下方或受 transform 影响
+  const host = sel.closest('dialog') || document.body;
+  host.appendChild(list);
   wrap._fvList = list;
 
   const paint = () => {
