@@ -297,10 +297,10 @@ _VOLC_IMAGE = Adapter(
                   source="https://www.volcengine.com/docs/82379/1541523"),
         ))
         for code, label, amount in (
-            ("doubao-seedream-5-5-261028", "豆包 Seedream 5.5", 28_000),
-            ("doubao-seedream-5-0-pro-260628", "豆包 Seedream 5.0 Pro", 25_000),
-            ("doubao-seedream-5-0-flash-260915", "豆包 Seedream 5.0 Flash", 15_000),
-            ("doubao-seedream-4-0-20260415", "豆包 Seedream 4.0", 20_000),
+            ("doubao-seedream-5-5-261028", "豆包 Seedream 5.5", 230_000),
+            ("doubao-seedream-5-0-pro-260628", "豆包 Seedream 5.0 Pro", 250_000),
+            ("doubao-seedream-5-0-flash-260915", "豆包 Seedream 5.0 Flash", 150_000),
+            ("doubao-seedream-4-0-20260415", "豆包 Seedream 4.0", 200_000),
         )
     ),
 )
