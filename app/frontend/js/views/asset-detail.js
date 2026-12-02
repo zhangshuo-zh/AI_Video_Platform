@@ -936,11 +936,37 @@ export function mountDetail(root, id) {
     basicDraft = null;
     setDirty(false);
   };
+  const promptHistoryDetails = root.querySelector('#ad-prompt-history');
+  const promptHistoryList = promptHistoryDetails?.querySelector('.ad-prompt-history-list');
+  const renderPromptHistoryList = (assetId = id) => {
+    if (!promptHistoryList || isNew) return;
+    const history = readPromptHistory(assetId);
+    promptHistoryList.innerHTML = history.map((item, index) => {
+      const time = new Date(item.savedAt).toLocaleString('zh-CN', { hour12: false });
+      const snippet = item.prompt.length > 56 ? `${item.prompt.slice(0, 56)}…` : item.prompt;
+      return `<button type="button" class="btn xs ghost" data-restore-history="${index}">
+        <span class="t-dim">${escapeHtml(time)}</span> · ${escapeHtml(snippet || '（空提示词）')}
+      </button>`;
+    }).join('');
+  };
+  promptHistoryList?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-restore-history]');
+    if (!btn) return;
+    const idx = Number(btn.dataset.restoreHistory);
+    const item = readPromptHistory(id)[idx];
+    const promptEl = root.querySelector('#ad-prompt');
+    if (!item || !promptEl) return;
+    promptEl.value = item.prompt;
+    promptEl.dispatchEvent(new Event('input', { bubbles: true }));
+    if (promptHistoryDetails) promptHistoryDetails.open = false;
+  });
+  renderPromptHistoryList();
   const finishAssetSave = (assetId, payload, submittedFields) => {
     savedAssetId = assetId;
     savedFields = submittedFields || readBasicFields();
     syncBasicDirty(assetId);
     savePromptSnapshot(assetId, payload?.consistency_prompt);
+    renderPromptHistoryList(assetId);
   };
   if (saveBtn) {
     const sub = getSub('assets');
