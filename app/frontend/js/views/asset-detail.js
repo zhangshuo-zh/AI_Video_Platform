@@ -63,6 +63,44 @@ let basicDraft = null;
 
 const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt';
 const PROMPT_HISTORY_LIMIT = 8;
+const VARIANT_CHANGE_DIMS = [
+  { key: 'outfit', label: '服饰', en: 'outfit and clothing', lockEn: 'outfit', defaultOn: true },
+  { key: 'hair', label: '发饰/发型', en: 'hairstyle and hair accessories', lockEn: 'hairstyle, hair color, and hairpins', defaultOn: false },
+  { key: 'accessory', label: '配饰/器物', en: 'accessories and handheld props', lockEn: 'accessories', defaultOn: false },
+  { key: 'form', label: '容貌/形态变化', en: 'facial expression/marks, eyes, and form transformation', lockEn: 'face, eyes, and body proportions', defaultOn: false },
+];
+
+function readVariantDims(variantId) {
+  try {
+    const arr = JSON.parse(window.localStorage.getItem(`fv.variant_dims.${variantId}`) || 'null');
+    if (Array.isArray(arr) && arr.length) return new Set(arr);
+  } catch { /* ignore */ }
+  return new Set(VARIANT_CHANGE_DIMS.filter((d) => d.defaultOn).map((d) => d.key));
+}
+
+function saveVariantDims(variantId, keys) {
+  try {
+    window.localStorage.setItem(`fv.variant_dims.${variantId}`, JSON.stringify([...keys]));
+  } catch { /* ignore */ }
+}
+
+function renderVariantDimChecks(selectedSet, attrName) {
+  return `<div style="display:flex;flex-wrap:wrap;gap:8px 14px">${VARIANT_CHANGE_DIMS.map((d) => `
+    <label class="chk" style="min-width:110px">
+      <input type="checkbox" ${attrName}="${d.key}"${selectedSet.has(d.key) ? ' checked' : ''}>
+      <span>${escapeHtml(d.label)}</span>
+    </label>`).join('')}</div>`;
+}
+
+function buildVariantLockPrompt(selectedSet, genderWord, variantDesc) {
+  const locked = VARIANT_CHANGE_DIMS.filter((d) => !selectedSet.has(d.key)).map((d) => d.lockEn);
+  const changed = VARIANT_CHANGE_DIMS.filter((d) => selectedSet.has(d.key)).map((d) => d.en);
+  const keepClause = locked.length
+    ? `Keep the exact same ${genderWord}character's ${locked.join(', ')} 100% unchanged from the reference image`
+    : `Keep the core facial identity, bone structure, and art style of the ${genderWord}character from the reference image`;
+  const changeClause = changed.length ? `modifying ONLY the ${changed.join(' and ')}` : 'updating the character form';
+  return `${keepClause}; generate a head-to-toe full-body front view standing straight facing viewer on a clean solid white background, ${changeClause} according to: ${variantDesc}`;
+}
 const EXPRESSION_PRESETS = [
   { key: 'smile', label: '自然微笑', zh: '唇角轻扬的温柔浅笑（抿唇不露齿），眼神柔和放松', en: 'gentle, subtle closed-mouth smile (lips softly closed, no teeth showing), soft warm relaxed eyes, serene demeanor' },
   { key: 'calm', label: '平静', zh: '日常放松的平静神态，嘴角自然微抿', en: 'calm, relaxed everyday expression with softly closed lips' },
@@ -2304,10 +2342,16 @@ export function mountDetail(root, id) {
       return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
     }).join('');
     const canAiText = Boolean(store.can('job:submit') && store.currentId && textOpts.length);
+    const defaultDims = new Set(VARIANT_CHANGE_DIMS.filter((d) => d.defaultOn).map((d) => d.key));
     const dialog = referenceDialog('新建命名形态', `
       <label style="display:grid;gap:5px">形态名称 <input class="ctl" data-qv-name maxlength="40" placeholder="例如：战损服、夜行斗篷、大婚红衣"></label>
       <label style="display:grid;gap:5px">形态类型 <select class="ctl" data-qv-type>${typeChoices.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join('')}</select></label>
-      <label style="display:grid;gap:5px">服饰 / 形态视觉描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="描述需要替换的服装、材质、配色或形态变化（无需重复写人脸五官）；也可只填形态名称后点下方「AI 补全描述」"></textarea></label>
+      ${a.kind === 'character' ? `
+        <div style="display:grid;gap:6px">
+          <span style="font-size:12px;color:var(--ink-2)">重点变化部位（多选，未选部位生图时将严格锁定不变）</span>
+          ${renderVariantDimChecks(defaultDims, 'data-qv-dim')}
+        </div>` : ''}
+      <label style="display:grid;gap:5px">服饰 / 形态视觉描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="描述需要替换的服装、材质、配色或形态变化（无需重复写不变的部位）；也可只填形态名称后点下方「AI 补全描述」"></textarea></label>
       ${canAiText ? `
         <div style="display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--hover-soft)">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -2341,9 +2385,13 @@ export function mountDetail(root, id) {
       const [execMode, providerCode, modelCode] = picked;
       const vType = typeEl?.value || typeChoices[0][0];
       const vTypeLabel = typeEl?.selectedOptions?.[0]?.textContent?.trim() || vType;
+      const checkedDims = VARIANT_CHANGE_DIMS
+        .filter((d) => dialog.querySelector(`[data-qv-dim="${d.key}"]`)?.checked)
+        .map((d) => d.label);
       const operation = a.kind === 'scene' ? 'scene_setting' : a.kind === 'prop' ? 'prop_setting' : 'character_profile';
-      const instr = a.kind === 'character' && vType === 'outfit'
-        ? '请结合角色背景与形态名称，扩写为一段用于角色换装生图的纯视觉服饰/造型描述（60～180字中文）：重点写清服装款式、层次、配色、材质纹理与配饰变化；不要重复描写人脸五官，不要包含动作或背景。'
+      const dimNote = checkedDims.length ? `本次重点变化部位为【${checkedDims.join('、')}】，请重点围绕这些部位展开描述，未勾选的部位不要改动。` : '';
+      const instr = a.kind === 'character'
+        ? `请结合角色背景与形态名称，扩写为一段用于角色形态生图的纯视觉描述（60～180字中文）。${dimNote}突出款式、材质纹理、配色或视觉变化细节，不要包含动作或背景。`
         : '请结合资产背景与形态名称，扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或光影差异，不要包含动作或多余解释。';
       aiBtnEl.disabled = true;
       if (aiStatusEl) aiStatusEl.textContent = `正在用 ${providerCode} / ${modelCode} 补全描述…`;
@@ -2405,6 +2453,12 @@ export function mountDetail(root, id) {
         prompt: promptEl?.value.trim() || '',
       }), { btn: saveEl });
       if (!saved) return;
+      if (a.kind === 'character' && saved.id) {
+        const chosenKeys = VARIANT_CHANGE_DIMS
+          .filter((d) => dialog.querySelector(`[data-qv-dim="${d.key}"]`)?.checked)
+          .map((d) => d.key);
+        if (chosenKeys.length) saveVariantDims(saved.id, chosenKeys);
+      }
       dialog.close();
       nextSection = 'profile';
       refresh();
@@ -2443,11 +2497,18 @@ export function mountDetail(root, id) {
       const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderCorp);
       const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
       const variantDesc = (v.prompt || v.name).trim();
-      const defaultPrompt = a.kind === 'character'
-        ? `Keep the exact same ${genderWord}character's face, eyes, hairstyle, hair color, and body proportions from the reference image; generate a head-to-toe full-body front view standing straight facing viewer on a clean solid white background, replacing ONLY the outfit/appearance with: ${variantDesc}`
-        : `Keep the core identity and art style from the reference image; generate a clean full view showing variant "${v.name}": ${variantDesc}`;
+      const savedDims = readVariantDims(v.id);
+      const buildCurPrompt = (dims) => (a.kind === 'character'
+        ? buildVariantLockPrompt(dims, genderWord, variantDesc)
+        : `Keep the core identity and art style from the reference image; generate a clean full view showing variant "${v.name}": ${variantDesc}`);
+      const defaultPrompt = buildCurPrompt(savedDims);
       const dialog = referenceDialog(`为形态「${v.name}」保脸生图`, `
-        <p class="hint">锁脸参考底图：<b>${escapeHtml(refLabel)}</b>（自动保持角色本体五官、发型与身形一致，出图后直接存入当前形态，不会混入基础参考图）。</p>
+        <p class="hint">锁脸参考底图：<b>${escapeHtml(refLabel)}</b>（未勾选的部位将严格锁定与底图一致，出图后直接存入当前形态）。</p>
+        ${a.kind === 'character' ? `
+          <div style="display:grid;gap:6px">
+            <span style="font-size:12px;color:var(--ink-2)">重点变化部位（勾选后下方提示词会自动放行对应部位）</span>
+            ${renderVariantDimChecks(savedDims, 'data-gv-dim')}
+          </div>` : ''}
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-gv-model>${optHtml}</select></label>
         <label style="display:grid;gap:5px">保脸换装提示词（提交前可微调） <textarea class="ctl" rows="4" data-gv-prompt>${escapeHtml(defaultPrompt)}</textarea></label>
         <p class="hint" data-gv-estimate></p>
@@ -2457,6 +2518,15 @@ export function mountDetail(root, id) {
         </div>`);
       const modelSel = dialog.querySelector('[data-gv-model]');
       const promptEl = dialog.querySelector('[data-gv-prompt]');
+      dialog.querySelectorAll('[data-gv-dim]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const curDims = new Set(VARIANT_CHANGE_DIMS
+            .filter((d) => dialog.querySelector(`[data-gv-dim="${d.key}"]`)?.checked)
+            .map((d) => d.key));
+          saveVariantDims(v.id, curDims);
+          if (promptEl) promptEl.value = buildCurPrompt(curDims);
+        });
+      });
       const estEl = dialog.querySelector('[data-gv-estimate]');
       const submitBtn = dialog.querySelector('[data-gv-submit]');
       const updateEstimate = () => {
