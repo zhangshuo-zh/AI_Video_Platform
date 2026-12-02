@@ -22,6 +22,24 @@ class AssetImagePurposeIn(BaseModel):
     purpose: str = Field(default="", max_length=30)
 
 
+class AssetInboxImageOut(BaseModel):
+    asset_id: int
+    asset_name: str
+    slot: Literal["front", "turnaround", "closeup", "back", "extra"] | None
+    path: str
+
+
+class AssetInboxSkippedOut(BaseModel):
+    file: str
+    reason: str
+
+
+class AssetInboxImportOut(BaseModel):
+    inbox_dir: str
+    imported: list[AssetInboxImageOut]
+    skipped: list[AssetInboxSkippedOut]
+
+
 class AssetImageUpscaleOut(BaseModel):
     asset: AssetOut
     old_path: str

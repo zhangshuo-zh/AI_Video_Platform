@@ -1,14 +1,21 @@
 """资产图片上传与删除业务；不依赖 HTTP 上传对象。"""
 
+import fcntl
 import json
-
-import jobfiles
+import os
+import re
+import sqlite3
+import stat
 import uuid
 from pathlib import Path
+from typing import BinaryIO
+
 import asset_studio
+import jobfiles
 from config import FILES_DIR
 from db import transaction
 from imagetypes import ALLOWED_TYPES, MAX_IMAGE_BYTES, is_heic, looks_like
+from log import get_logger
 from models import AssetImagePurposeIn, AssetReferenceReplacementIn, AssetOut, VariantOut
 from paths import listdir_empty, resolve_within
 from repositories.content import _images_of, assets, shots
@@ -17,9 +24,23 @@ from repositories.jobs import jobs as job_repo
 from repositories.reviews import reviews
 from repositories.production import production
 
-from .content_operations import (ContentOperationError)
+from .content_operations import ContentOperationError
 from .jobs import shot_variant_ids
-from typing import BinaryIO
+
+INBOX_DIR = FILES_DIR.parent / "inbox"
+_INBOX_FILENAME = re.compile(r"([0-9]+)(?:_(front|turnaround|closeup|back|extra))?\.(png|jpe?g|webp)",
+                             re.IGNORECASE)
+_INBOX_PURPOSES = {
+    "front": "封面定妆",
+    "turnaround": "三视图",
+    "closeup": "面部特写",
+    "back": "背面细节",
+}
+_INBOX_TYPES = {ext: mime for mime, ext in ALLOWED_TYPES.items()}
+_INBOX_TYPES["jpeg"] = "image/jpeg"
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_logger = get_logger(__name__)
+
 
 def delete_asset(asset_id: int, refs) -> None:
     """删资产并清掉它登记过的图。被镜头引用就不给删。
@@ -59,10 +80,7 @@ def delete_asset(asset_id: int, refs) -> None:
         folder.rmdir()
 
 
-def upload_asset_image(asset_id: int, stream: BinaryIO, content_type: str | None) -> AssetOut:
-    if content_type not in ALLOWED_TYPES:
-        raise ContentOperationError(status_code=415, detail="只收 PNG / JPEG / WebP")
-
+def _read_asset_image(stream: BinaryIO, content_type: str) -> bytes:
     data = stream.read(MAX_IMAGE_BYTES + 1)
     if len(data) > MAX_IMAGE_BYTES:
         raise ContentOperationError(status_code=413, detail="图片不能超过 20MB")
@@ -71,6 +89,13 @@ def upload_asset_image(asset_id: int, stream: BinaryIO, content_type: str | None
                             detail="iPhone 的 HEIC 浏览器显示不了，先转成 JPG 或 PNG 再传")
     if not looks_like(content_type, data[:12]):
         raise ContentOperationError(status_code=415, detail="文件内容和类型对不上")
+    return data
+
+
+def upload_asset_image(asset_id: int, stream: BinaryIO, content_type: str | None) -> AssetOut:
+    if content_type is None or content_type not in ALLOWED_TYPES:
+        raise ContentOperationError(status_code=415, detail="只收 PNG / JPEG / WebP")
+    data = _read_asset_image(stream, content_type)
 
     # 每个资产一个子目录，文件名用随机串：避免覆盖，也不用处理原始文件名里的怪字符
     target_dir = FILES_DIR / str(asset_id)
@@ -84,6 +109,130 @@ def upload_asset_image(asset_id: int, stream: BinaryIO, content_type: str | None
         (target_dir / filename).unlink(missing_ok=True)
         raise ContentOperationError(status_code=404, detail="资产不存在")
     return AssetOut.from_row(row)
+
+
+def _inbox_asset(asset_id: int, project_id: int, is_manager: bool) -> sqlite3.Row:
+    row = assets.get(asset_id)
+    if row is None:
+        raise ContentOperationError(404, "资产不存在")
+    owner = row["project_id"]
+    if owner != project_id and not (owner is None and is_manager):
+        raise ContentOperationError(403, "无权写入该资产")
+    return row
+
+
+def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
+                       data: bytes, ext: str, purpose: str | None) -> tuple[str, str]:
+    folder = FILES_DIR / str(asset_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.{ext}"
+    relative_path = f"{asset_id}/{name}"
+    folder_fd = os.open(folder, _DIRECTORY_FLAGS)
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        output_fd = os.open(name, flags, 0o644, dir_fd=folder_fd)
+        try:
+            with os.fdopen(output_fd, "wb") as output:
+                output.write(data)
+            with transaction() as conn:
+                # 资产归属可能在文件准备期间变更，登记前持写锁复查。
+                asset = _inbox_asset(asset_id, project_id, is_manager)
+                row = assets.add_image(asset_id, relative_path)
+                if row is None:
+                    raise ContentOperationError(404, "资产不存在")
+                if purpose:
+                    purposes = {path: label for path, label in json.loads(row["image_purposes"]).items()
+                                if label != purpose}
+                    purposes[relative_path] = purpose
+                    conn.execute("UPDATE asset SET image_purposes = ? WHERE id = ?",
+                                 (json.dumps(purposes, ensure_ascii=False), asset_id))
+        except Exception:
+            os.unlink(name, dir_fd=folder_fd)
+            raise
+    finally:
+        os.close(folder_fd)
+    return relative_path, asset["name"]
+
+
+def _same_inbox_file(inbox_fd: int, filename: str, original: os.stat_result) -> bool:
+    current = os.stat(filename, dir_fd=inbox_fd, follow_symlinks=False)
+    return (os.path.samestat(original, current) and original.st_size == current.st_size
+            and original.st_mtime_ns == current.st_mtime_ns)
+
+
+def _import_inbox_file(inbox_fd: int, filename: str, asset_id: int, slot: str | None,
+                       content_type: str, project_id: int, is_manager: bool) -> tuple[dict, str | None]:
+    _inbox_asset(asset_id, project_id, is_manager)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(filename, flags, dir_fd=inbox_fd), "rb") as source:
+        original = os.fstat(source.fileno())
+        if not stat.S_ISREG(original.st_mode):
+            raise ContentOperationError(415, "只收普通图片文件")
+        try:
+            # 文件锁持有到源文件清理结束，避免并发扫描重复登记。
+            fcntl.flock(source.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ContentOperationError(409, "文件正在入库，请稍后再扫描") from None
+        data = _read_asset_image(source, content_type)
+        if not _same_inbox_file(inbox_fd, filename, original):
+            raise ContentOperationError(409, "文件已变化，请保存完整后再扫描")
+        path, asset_name = _store_inbox_image(asset_id, project_id, is_manager, data,
+                                              ALLOWED_TYPES[content_type], _INBOX_PURPOSES.get(slot or ""))
+        item = {"asset_id": asset_id, "asset_name": asset_name, "slot": slot, "path": path}
+        try:
+            if not _same_inbox_file(inbox_fd, filename, original):
+                return item, "已入库，收件箱中的文件已变化，仍保留"
+            os.unlink(filename, dir_fd=inbox_fd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return item, "已入库，源文件清理失败，请先移出收件箱再扫描"
+        return item, None
+
+
+def import_inbox_images(project_id: int, user_id: int, is_manager: bool) -> dict:
+    try:
+        INBOX_DIR.mkdir(parents=True, exist_ok=True)
+        inbox_fd = os.open(INBOX_DIR, _DIRECTORY_FLAGS)
+    except OSError as exc:
+        raise ContentOperationError(500, "无法打开 Codex 收件箱，请检查目录权限") from exc
+
+    imported = []
+    skipped = []
+    try:
+        try:
+            with os.scandir(inbox_fd) as entries:
+                files = sorted((entry for entry in entries if not entry.name.startswith(".")
+                                and not entry.is_dir(follow_symlinks=False)), key=lambda entry: entry.name)
+        except OSError as exc:
+            raise ContentOperationError(500, "无法读取 Codex 收件箱，请检查目录权限") from exc
+        for file in files:
+            filename = file.name
+            match = _INBOX_FILENAME.fullmatch(filename)
+            reason = None
+            if not match:
+                reason = "文件名不符合收件箱命名规则"
+            elif int(match[1]) > 2**63 - 1:
+                reason = "资产不存在"
+            elif not file.is_file(follow_symlinks=False):
+                reason = "只收普通图片文件"
+            else:
+                slot = match[2].lower() if match[2] else None
+                try:
+                    item, reason = _import_inbox_file(inbox_fd, filename, int(match[1]), slot,
+                                                      _INBOX_TYPES[match[3].lower()], project_id, is_manager)
+                    imported.append(item)
+                except ContentOperationError as exc:
+                    reason = exc.detail
+                except (OSError, sqlite3.Error) as exc:
+                    _logger.warning("inbox_image_failed user=%s project=%s asset=%s error=%s",
+                                    user_id, project_id, match[1], type(exc).__name__)
+                    reason = "图片入库失败，源文件仍保留"
+            if reason:
+                skipped.append({"file": filename.encode("utf-8", "replace").decode(), "reason": reason})
+    finally:
+        os.close(inbox_fd)
+    return {"inbox_dir": str(INBOX_DIR), "imported": imported, "skipped": skipped}
 
 
 def delete_asset_image(asset_id: int, path: str) -> AssetOut:

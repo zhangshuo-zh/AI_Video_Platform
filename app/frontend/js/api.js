@@ -535,6 +535,7 @@ export const api = {
   assets: (pid, kind, scope) => get(`/api/projects/${pid}/assets?` + new URLSearchParams(
       { ...(kind ? { kind } : {}), ...(scope && scope !== 'all' ? { scope } : {}) })),
   createAsset: (pid, body) => send('POST', `/api/projects/${pid}/assets`, body),
+  assetImportInbox: (pid) => send('POST', `/api/projects/${pid}/assets/import-inbox`),
   asset: (id) => get(`/api/assets/${id}`),
   // 整体提交：名称／类型／简介／提示词／别名／标签／范围一次改完。
   // 同一个字段不留第二个编辑入口，所以没有"只改标签"这种半截接口

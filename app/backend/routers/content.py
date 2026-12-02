@@ -12,6 +12,7 @@ from services import asset_candidates, content_operations, content_units, asset_
 from schemas.assets import (
     AssetImageUpscaleIn,
     AssetImageUpscaleOut,
+    AssetInboxImportOut,
     AssetRandomCharacterIn,
     AssetRandomCharacterOut,
     AssetRerollAttrIn,
@@ -239,6 +240,12 @@ def create_asset(project_id: int, payload: AssetIn,
     if payload.scope == "global" and not is_manager(user):
         raise HTTPException(status_code=403, detail="全局资产只有管理员能新建")
     return _content_call(content_units.create_asset, project_id, payload)
+
+
+@router.post("/projects/{project_id}/assets/import-inbox", response_model=AssetInboxImportOut)
+def import_asset_inbox(project_id: int, user=Depends(require_permission("asset:write"))) -> dict:
+    ensure(user, project_id, "write")
+    return _content_call(asset_media.import_inbox_images, project_id, int(user["id"]), is_manager(user))
 
 
 @router.post("/projects/{project_id}/assets/random-character",

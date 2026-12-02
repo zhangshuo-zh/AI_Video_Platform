@@ -480,3 +480,46 @@ def test_character_appearance_attrs_persist_and_clean(as_role, fresh_project):
         }
 
 
+def test_import_inbox_images(client, as_role, fresh_project, tmp_path, monkeypatch):
+    from services import asset_media
+
+    inbox = tmp_path / "inbox"
+    monkeypatch.setattr(asset_media, "INBOX_DIR", inbox)
+
+    pid = fresh_project("editor")
+    other_pid = fresh_project("admin")
+    assert client.post(f"/api/projects/{pid}/assets/import-inbox").status_code == 401
+    with as_role("viewer") as v:
+        assert v.post(f"/api/projects/{pid}/assets/import-inbox").status_code == 403
+
+    with as_role("editor") as ed:
+        aid = _mk_asset(ed, pid, name="苏怀瑾")["id"]
+    with as_role("admin") as adm:
+        other_aid = _mk_asset(adm, other_pid, name="外项目角色")["id"]
+
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / f"{aid}_front.png").write_bytes(_png())
+    (inbox / f"{aid}_turnaround.png").write_bytes(_png())
+    (inbox / f"{other_aid}_front.png").write_bytes(_png())
+    (inbox / "bad_name.png").write_bytes(_png())
+
+    with as_role("editor") as ed:
+        res = ed.post(f"/api/projects/{pid}/assets/import-inbox")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert len(data["imported"]) == 2
+        assert {item["slot"] for item in data["imported"]} == {"front", "turnaround"}
+        skipped_files = {item["file"] for item in data["skipped"]}
+        assert skipped_files == {f"{other_aid}_front.png", "bad_name.png"}
+
+        # 导入成功的文件已从收件箱移除，跳过的文件保留在原位
+        assert not (inbox / f"{aid}_front.png").exists()
+        assert not (inbox / f"{aid}_turnaround.png").exists()
+        assert (inbox / f"{other_aid}_front.png").exists()
+        assert (inbox / "bad_name.png").exists()
+
+        asset_out = ed.get(f"/api/assets/{aid}").json()
+        assert len(asset_out["ref_images"]) == 2
+        assert set(asset_out["image_purposes"].values()) == {"封面定妆", "三视图"}
+
+

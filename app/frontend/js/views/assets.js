@@ -1,11 +1,11 @@
 import { openAssetPreparation } from './asset-preparation.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindModalDismiss, escapeHtml, run } from '../util.js';
+import { bindSubChips, escapeHtml, subChipRow } from '../util.js';
 import { getParam } from '../navstate.js';
-import { openDetail } from '../router.js';
-import { bindSubChips, subChipRow } from '../util.js';
+import { currentViewId, openDetail, renderView } from '../router.js';
 import { renderDetail, mountDetail, setNewAssetKind } from './asset-detail.js';
+import { referenceDialog } from './asset-reference-actions.js';
 import studio from './asset-studio.js';
 import triage from './asset-triage.js';
 import { WS_LABELS, setStudioTarget, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
@@ -37,6 +37,9 @@ const COMPLETE_LABELS = {
   used_incomplete: '被引用待完善',
   noimg: '缺参考图',
   noprompt: '缺一致性提示词',
+};
+const INBOX_SLOTS = {
+  front: '封面定妆', turnaround: '三视图', closeup: '面部特写', back: '背面细节',
 };
 
 // 筛选状态放模块级：切分类不清空搜索词（指令 §3.1-B 明写"保留搜索词与其他条件"），
@@ -205,6 +208,99 @@ function sortShown(list) {
     : (y.updated_at || '').localeCompare(x.updated_at || '')));
 }
 
+function openCodexBatch() {
+  const projectId = store.currentId;
+  const title = 'Codex 批图';
+  let inboxDir = 'app/backend/data/inbox/';
+  const dialog = referenceDialog(title, `
+    <div>
+      <p>收件箱 <code data-inbox-dir>${inboxDir}</code></p>
+      <p class="hint">命名规则 ${Object.keys(INBOX_SLOTS).map((slot) =>
+        `<code>&lt;资产ID&gt;_${slot}.png</code>`).join('、')}</p>
+    </div>
+    <label>导出范围 <select class="ctl" data-export-scope>
+      <option value="missing">仅导出缺封面/待补图资产</option>
+      <option value="all">全部当前筛选资产</option>
+    </select></label>
+    <textarea class="ctl" rows="9" aria-label="Codex 提示词清单" readonly></textarea>
+    <div class="row">
+      <button class="btn" type="button" data-copy-inbox>复制清单给 Codex</button>
+      <span class="hint" role="status" data-copy-status></span>
+    </div>
+    <div>
+      <p class="hint">扫描会处理收件箱内所有可写的项目资产图片。同一槽位以新图为准，旧图仍保留在参考图中。</p>
+      <button class="btn primary" type="button" data-scan-inbox>扫描收件箱并批量入库</button>
+    </div>
+    <div aria-live="polite" data-inbox-result></div>`);
+  dialog.setAttribute('aria-label', title);
+  const mode = dialog.querySelector('[data-export-scope]');
+  const prompt = dialog.querySelector('textarea');
+  const copy = dialog.querySelector('[data-copy-inbox]');
+  const copyStatus = dialog.querySelector('[data-copy-status]');
+  const scan = dialog.querySelector('[data-scan-inbox]');
+  const result = dialog.querySelector('[data-inbox-result]');
+  const onAssetList = () => projectId === store.currentId && currentViewId() === 'assets'
+    && !getParam('assets') && wsIndex() === 0;
+
+  function paintPrompt() {
+    const tasks = sortShown(lastList).flatMap((asset) => {
+      if (asset.project_id !== projectId && !(asset.project_id === null && store.isManager)) return [];
+      const filled = new Set(asset.ref_images.map((path) => asset.image_purposes[path]));
+      const files = Object.entries(INBOX_SLOTS)
+        .filter(([, purpose]) => mode.value === 'all' || !filled.has(purpose))
+        .map(([slot, purpose]) => `${asset.id}_${slot}.png（${purpose}）`);
+      if (!files.length) return [];
+      return [`资产 ID ${asset.id} · ${asset.name}（${asset.kind_label}）`,
+        `目标文件：${files.join('、')}`,
+        `一致性提示词：${asset.consistency_prompt || '（未填写）'}`].join('\n');
+    });
+    prompt.value = tasks.length
+      ? [`请按下列资产的一致性提示词逐张生成参考图。每个目标文件单独保存为 PNG，按指定名称放到 ${inboxDir}。`, ...tasks].join('\n\n')
+      : '当前筛选范围内没有待导出的可写资产。';
+    copy.disabled = !tasks.length;
+    copyStatus.textContent = '';
+  }
+
+  mode.addEventListener('change', paintPrompt);
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(prompt.value);
+      copyStatus.textContent = '已复制';
+    } catch {
+      prompt.select();
+      copyStatus.textContent = document.execCommand('copy') ? '已复制' : '清单已选中，请手动复制';
+    }
+  });
+  scan.addEventListener('click', async () => {
+    if (projectId !== store.currentId) {
+      result.textContent = '项目已切换，请重新打开 Codex 批图。';
+      return;
+    }
+    scan.disabled = true;
+    result.textContent = '正在扫描收件箱…';
+    try {
+      const { inbox_dir: resolvedDir, imported, skipped } = await api.assetImportInbox(projectId);
+      inboxDir = resolvedDir;
+      dialog.querySelector('[data-inbox-dir]').textContent = inboxDir;
+      result.innerHTML = `<p>已入库 ${imported.length} 张 · 跳过 ${skipped.length} 个文件</p>
+        ${imported.length ? `<ul>${imported.map((item) => `<li>#${item.asset_id} ${escapeHtml(item.asset_name)}
+          · ${INBOX_SLOTS[item.slot] || '附加参考图'} · <code>${escapeHtml(item.path)}</code></li>`).join('')}</ul>` : ''}
+        ${skipped.length ? `<ul>${skipped.map((item) => `<li><code>${escapeHtml(item.file)}</code>
+          · ${escapeHtml(item.reason)}</li>`).join('')}</ul>` : ''}`;
+      if (imported.length && onAssetList()) await renderView('assets');
+      if (dialog.open && onAssetList()) paintPrompt();
+    } catch (error) {
+      result.textContent = `入库失败：${error.message}`;
+    } finally {
+      scan.disabled = false;
+    }
+  });
+  dialog.addEventListener('close', () => {
+    if (onAssetList()) document.getElementById('asset-codex-batch')?.focus({ preventScroll: true });
+  }, { once: true });
+  paintPrompt();
+}
+
 /** 卡片点开的绑定。网格重画后要再来一次，所以单独一条。 */
 function bindCards(root) {
   root.querySelectorAll('[data-studio]').forEach((btn) => {
@@ -303,6 +399,7 @@ export default {
           <div class="right asset-head-tools">
             <input id="asset-search" class="ctl sm" placeholder="搜名称、标签、别名、提示词"
                    value="${escapeHtml(keyword)}">
+            ${canWrite ? '<button type="button" class="btn sm" id="asset-codex-batch">Codex 批图</button>' : ''}
             ${store.currentEpisodeId && store.can('doc:read')
               ? '<button class="btn sm" id="asset-preparation">本场待备素材</button>' : ''}
           </div>
@@ -344,6 +441,7 @@ export default {
     if (detailId || !store.current) return;
 
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
+    root.querySelector('#asset-codex-batch')?.addEventListener('click', openCodexBatch);
     root.querySelector('#asset-preparation')?.addEventListener('click', openAssetPreparation);
     const searchEl = root.querySelector('#asset-search');
     const filters = root.querySelector('#asset-filters');
