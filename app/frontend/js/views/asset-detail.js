@@ -410,137 +410,149 @@ export async function renderDetail(id) {
 
       <div class="ad-panel" data-ad-panel="basic"${activeSection === 'basic' ? '' : ' hidden'}>
         <div class="card">
-            <div class="card-head"><h2>基本信息</h2>
-              <span class="sub">名称在同一范围、同一类型里唯一</span>
-              ${!isNew && a.kind === 'character' && canEdit && store.can('job:submit') && store.currentId
-                ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${keepDrawCardAssetId === a.id ? '收起角色生成' : '角色人设与设定图'}</button></div>`
-                : ''}
-            </div>
-            <div class="card-body">
-              ${characterTools.persona}
-              <div class="ad-basic-form">
-                <div class="ad-field">
-                  <label for="ad-kind">资产类型</label>
-                  <select id="ad-kind" class="ctl"${canEdit ? '' : ' disabled'}>${kindOptions}</select>
-                </div>
-
-                <div class="ad-field">
-                  <label for="ad-name">名称</label>
-                  <input id="ad-name" class="ctl" maxlength="60" value="${escapeHtml(a.name)}"
-                         autocomplete="off"${canEdit ? '' : ' disabled'}>
-                </div>
-
-                <div class="ad-field">
-                  <label for="ad-tags">标签</label>
-                  <input id="ad-tags" class="ctl" value="${escapeHtml((a.tags || []).join(', '))}"
-                         placeholder="逗号分隔，最多 10 个"${canEdit ? '' : ' disabled'}>
-                </div>
-
-                <div class="ad-field">
-                  <label for="ad-aliases">别名</label>
-                  <input id="ad-aliases" class="ctl" value="${escapeHtml((a.aliases || []).join(', '))}"
-                         placeholder="逗号分隔"${canEdit ? '' : ' disabled'}>
-                </div>
-
-                <div class="ad-field ad-field-full">
-                  <label for="ad-summary">简介</label>
-                  <textarea id="ad-summary" class="ctl" rows="2" maxlength="500"
-                            ${canEdit ? '' : 'disabled'}>${escapeHtml(a.summary)}</textarea>
-                </div>
-
-                ${renderAppearanceAttrsCard(a.appearance_attrs, {
-                  kind: a.kind,
-                  canEdit,
-                  canAi: Boolean(store.can('job:submit') && store.currentId),
-                })}
-
-                <div class="ad-field ad-field-full">
-                  <label for="ad-prompt">一致性提示词</label>
-                  <div class="ad-prompt-col">
-                    <textarea id="ad-prompt" class="ctl" rows="6" maxlength="1000"
-                              placeholder="可先写几个关键特征词，再点下方「AI 完善提示词」扩写润色"${canEdit ? '' : ' disabled'}
-                        >${escapeHtml(a.consistency_prompt)}</textarea>
-                    ${canEdit && store.can('job:submit') && store.currentId ? (() => {
-                      const textOpts = data.textOptions || [];
-                      const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
-                      const preferred = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                        || textOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                        || textOpts.find((o) => !isBadHealth(o))
-                        || textOpts[0];
-                      const optHtml = textOpts.map((o, idx) => {
-                        const val = `${o.backend}|${o.provider}|${o.model}`;
-                        const sel = preferred && o === preferred ? ' selected' : (!preferred && idx === 0 ? ' selected' : '');
-                        const tag = o.backend === 'cloud' ? '云端' : '本地';
-                        const warn = isBadHealth(o) ? `（${HEALTH_LABEL[o.health_state] || '不可用'}）`
-                          : (o.validation_state === 'ok' ? '（已验证）' : '');
-                        return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
-                      }).join('');
-                      return `
-                      <div class="ad-ai-bar">
-                        <div class="ad-ai-group ad-ai-group-grow">
-                          <select class="ctl sm ad-ai-model" id="ad-ai-model" aria-label="选择文本模型">
-                            ${optHtml || '<option value="">暂无可用文本模型</option>'}
-                          </select>
-                          <button type="button" class="btn sm" id="ad-ai-refine">✨ AI 完善提示词</button>
-                        </div>
-                        <div class="ad-ai-group">
-                          <select class="ctl sm ad-vision-provider" id="ad-vision-provider" aria-label="看图反推通道">
-                            <option value="auto">自动通道（本地优先）</option>
-                            <option value="ollama">本地 Ollama</option>
-                            <option value="chatgpt">ChatGPT 套餐</option>
-                            <option value="gemini">Google Gemini</option>
-                            <option value="dashscope">通义千问 VL</option>
-                          </select>
-                          <select class="ctl sm ad-vision-lang" id="ad-vision-lang" aria-label="看图反推语言">
-                            <option value="zh">中文提示词</option>
-                            <option value="en">英文 Tag</option>
-                            <option value="bilingual">中英双语</option>
-                          </select>
-                          <button type="button" class="btn sm" id="ad-ai-reverse"${isNew || !a.ref_images.length ? ' disabled' : ''} title="${isNew ? '请先保存资产并上传参考图' : (!a.ref_images.length ? '请先在「参考图」板块上传参考图' : '综合封面与三视图反向生成一致性提示词')}">📷 看图反推</button>
-                        </div>
-                      </div>
-                      <div class="ad-ai-feedback">
-                        <span class="t-dim" id="ad-ai-status" role="status"></span>
-                        <button type="button" class="btn xs ghost" id="ad-ai-cancel" hidden>取消反推</button>
-                        <button type="button" class="btn xs ghost" id="ad-ai-undo" hidden>撤销还原</button>
-                      </div>`;
-                    })() : ''}
-                    <p class="ad-prompt-tip">写作要点：${a.kind === 'character'
-                      ? '面部与识别特征、发型、服装、体型与总体风格、必须保持不变的细节。'
-                      : a.kind === 'scene'
-                        ? '空间结构、建筑风格、环境与光照氛围、需要保持一致的固定元素。'
-                        : '形状、材质、颜色、尺寸与比例、独特标记。'}喂给生成模型的稳定描述，最终由你定稿。</p>
-                  </div>
-                </div>
-
-                <div class="ad-field ad-field-full">
-                  <span class="ad-field-label">归属</span>
-                  ${isGlobal
-                    ? '<span class="t-dim">全局资产池 —— 已属于所有项目，不能收回成单个项目资产'
-                      + '（可能正被多个项目的镜头引用，收回会让引用悬空）</span>'
-                    : (store.isManager
-                        ? `<label class="chk"><input type="checkbox" id="ad-global">
-                             <span>${isNew ? '放进全局资产池（各项目都能引用，不属于当前项目）' : '升为全局资产（id 不变，现有引用照旧有效）'}</span></label>`
-                        : '<span class="t-dim">本项目资产（全局资产只有管理员能建）</span>')}
-                </div>
+          <div class="card-head"><h2>基本档案</h2>
+            <span class="sub">名称在同一范围、同一类型里唯一</span>
+            ${!isNew && a.kind === 'character' && canEdit && store.can('job:submit') && store.currentId
+              ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${keepDrawCardAssetId === a.id ? '收起角色生成' : '角色人设与设定图'}</button></div>`
+              : ''}
+          </div>
+          <div class="card-body">
+            <div class="ad-basic-meta-grid">
+              <div class="ad-field">
+                <label for="ad-kind">资产类型</label>
+                <select id="ad-kind" class="ctl"${canEdit ? '' : ' disabled'}>${kindOptions}</select>
               </div>
-              ${characterTools.images}
-              ${isNew ? ''
-                : `<p class="modal-meta">创建于 ${a.created_at}　最后修改 ${a.updated_at}${canEdit ? '' : '　· 你对此资产只读'}</p>`}
-              ${a.ref_shot_count ? `<p class="note" style="margin-top:8px">当前被 <b>${a.ref_shot_count}</b> 条镜头引用${signedCount ? `（含 <b>${signedCount}</b> 条已签字正式产物）` : ''}${impactCounts?.stale ? `，其中 <b>${impactCounts.stale}</b> 镜源已过期` : ''}；修改一致性提示词或更换封面后，相关镜头产物将标记为源已变。</p>` : ''}
+              <div class="ad-field">
+                <label for="ad-name">名称</label>
+                <input id="ad-name" class="ctl" maxlength="60" value="${escapeHtml(a.name)}"
+                       autocomplete="off"${canEdit ? '' : ' disabled'}>
+              </div>
+              <div class="ad-field">
+                <label for="ad-tags">标签</label>
+                <input id="ad-tags" class="ctl" value="${escapeHtml((a.tags || []).join(', '))}"
+                       placeholder="逗号分隔，最多 10 个"${canEdit ? '' : ' disabled'}>
+              </div>
+              <div class="ad-field">
+                <label for="ad-aliases">别名</label>
+                <input id="ad-aliases" class="ctl" value="${escapeHtml((a.aliases || []).join(', '))}"
+                       placeholder="逗号分隔"${canEdit ? '' : ' disabled'}>
+              </div>
+            </div>
+            <div class="ad-basic-form">
+              <div class="ad-field ad-field-full">
+                <label for="ad-summary">简介</label>
+                <textarea id="ad-summary" class="ctl" rows="2" maxlength="500"
+                          ${canEdit ? '' : 'disabled'}>${escapeHtml(a.summary)}</textarea>
+              </div>
+              <div class="ad-field ad-field-full">
+                <span class="ad-field-label">归属</span>
+                ${isGlobal
+                  ? '<span class="t-dim">全局资产池 —— 已属于所有项目，不能收回成单个项目资产'
+                    + '（可能正被多个项目的镜头引用，收回会让引用悬空）</span>'
+                  : (store.isManager
+                      ? `<label class="chk"><input type="checkbox" id="ad-global">
+                           <span>${isNew ? '放进全局资产池（各项目都能引用，不属于当前项目）' : '升为全局资产（id 不变，现有引用照旧有效）'}</span></label>`
+                      : '<span class="t-dim">本项目资产（全局资产只有管理员能建）</span>')}
+              </div>
+            </div>
+            ${isNew ? ''
+              : `<p class="modal-meta">创建于 ${a.created_at}　最后修改 ${a.updated_at}${canEdit ? '' : '　· 你对此资产只读'}</p>`}
+            ${a.ref_shot_count ? `<p class="note" style="margin-top:8px">当前被 <b>${a.ref_shot_count}</b> 条镜头引用${signedCount ? `（含 <b>${signedCount}</b> 条已签字正式产物）` : ''}${impactCounts?.stale ? `，其中 <b>${impactCounts.stale}</b> 镜源已过期` : ''}；修改一致性提示词或更换封面后，相关镜头产物将标记为源已变。</p>` : ''}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>外貌属性与一致性提示词</h2>
+            <span class="sub">${a.kind === 'character' ? '8 项外貌拆解与跨镜头稳定描述' : '跨镜头稳定描述与 AI 扩写'}</span>
+          </div>
+          <div class="card-body ad-studio-body">
+            ${renderAppearanceAttrsCard(a.appearance_attrs, {
+              kind: a.kind,
+              canEdit,
+              canAi: Boolean(store.can('job:submit') && store.currentId),
+            })}
+            <div class="ad-field ad-field-full">
+              <label for="ad-prompt">一致性提示词</label>
+              <div class="ad-prompt-col">
+                <textarea id="ad-prompt" class="ctl" rows="5" maxlength="1000"
+                          placeholder="可先写几个关键特征词，再点下方「AI 完善提示词」扩写润色"${canEdit ? '' : ' disabled'}
+                    >${escapeHtml(a.consistency_prompt)}</textarea>
+                ${canEdit && store.can('job:submit') && store.currentId ? (() => {
+                  const textOpts = data.textOptions || [];
+                  const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
+                  const preferred = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
+                    || textOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
+                    || textOpts.find((o) => !isBadHealth(o))
+                    || textOpts[0];
+                  const optHtml = textOpts.map((o, idx) => {
+                    const val = `${o.backend}|${o.provider}|${o.model}`;
+                    const sel = preferred && o === preferred ? ' selected' : (!preferred && idx === 0 ? ' selected' : '');
+                    const tag = o.backend === 'cloud' ? '云端' : '本地';
+                    const warn = isBadHealth(o) ? `（${HEALTH_LABEL[o.health_state] || '不可用'}）`
+                      : (o.validation_state === 'ok' ? '（已验证）' : '');
+                    return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
+                  }).join('');
+                  return `
+                  <div class="ad-ai-bar">
+                    <div class="ad-ai-group ad-ai-group-grow">
+                      <select class="ctl sm ad-ai-model" id="ad-ai-model" aria-label="选择文本模型">
+                        ${optHtml || '<option value="">暂无可用文本模型</option>'}
+                      </select>
+                      <button type="button" class="btn sm" id="ad-ai-refine">✨ AI 完善提示词</button>
+                    </div>
+                    <div class="ad-ai-group">
+                      <select class="ctl sm ad-vision-provider" id="ad-vision-provider" aria-label="看图反推通道">
+                        <option value="auto">自动通道（本地优先）</option>
+                        <option value="ollama">本地 Ollama</option>
+                        <option value="chatgpt">ChatGPT 套餐</option>
+                        <option value="gemini">Google Gemini</option>
+                        <option value="dashscope">通义千问 VL</option>
+                      </select>
+                      <select class="ctl sm ad-vision-lang" id="ad-vision-lang" aria-label="看图反推语言">
+                        <option value="zh">中文提示词</option>
+                        <option value="en">英文 Tag</option>
+                        <option value="bilingual">中英双语</option>
+                      </select>
+                      <button type="button" class="btn sm" id="ad-ai-reverse"${isNew || !a.ref_images.length ? ' disabled' : ''} title="${isNew ? '请先保存资产并上传参考图' : (!a.ref_images.length ? '请先在「参考图」板块上传参考图' : '综合封面与三视图反向生成一致性提示词')}">📷 看图反推</button>
+                    </div>
+                  </div>
+                  <div class="ad-ai-feedback">
+                    <span class="t-dim" id="ad-ai-status" role="status"></span>
+                    <button type="button" class="btn xs ghost" id="ad-ai-cancel" hidden>取消反推</button>
+                    <button type="button" class="btn xs ghost" id="ad-ai-undo" hidden>撤销还原</button>
+                  </div>`;
+                })() : ''}
+                <p class="ad-prompt-tip">写作要点：${a.kind === 'character'
+                  ? '面部与识别特征、发型、服装、体型与总体风格、必须保持不变的细节。'
+                  : a.kind === 'scene'
+                    ? '空间结构、建筑风格、环境与光照氛围、需要保持一致的固定元素。'
+                    : '形状、材质、颜色、尺寸与比例、独特标记。'}喂给生成模型的稳定描述，最终由你定稿。</p>
+              </div>
             </div>
           </div>
+        </div>
 
-          ${isNew ? '' : (() => {
-            const miss = missingOf(a, data.profile, variants);
-            return `<div class="ad-miss-bar">
-              <span class="ad-miss-label">资料完整度</span>
-              ${miss.length
-                ? `<div class="ad-miss-list">${miss.map((m) => `<span class="chip amber">缺 · ${escapeHtml(m)}</span>`).join('')}</div>
-                   <button class="btn sm" data-goto-studio>去资产创作补齐</button>`
-                : '<span class="t-dim">基础资料已齐备（实际效果以生成画面为准）</span>'}
-            </div>`;
-          })()}
+        ${(characterTools.persona || characterTools.images) ? `
+        <div class="card" id="ad-gen-studio-card"${drawHidden ? ' hidden' : ''}>
+          <div class="card-head"><h2>AI 角色生成台</h2>
+            <span class="sub">随机人设抽卡与设定图生成</span>
+          </div>
+          <div class="card-body ad-studio-body">
+            ${characterTools.persona}
+            ${characterTools.images}
+          </div>
+        </div>` : ''}
+
+        ${isNew ? '' : (() => {
+          const miss = missingOf(a, data.profile, variants);
+          return `<div class="ad-miss-bar">
+            <span class="ad-miss-label">资料完整度</span>
+            ${miss.length
+              ? `<div class="ad-miss-list">${miss.map((m) => `<span class="chip amber">缺 · ${escapeHtml(m)}</span>`).join('')}</div>
+                 <button class="btn sm" data-goto-studio>去资产创作补齐</button>`
+              : '<span class="t-dim">基础资料已齐备（实际效果以生成画面为准）</span>'}
+          </div>`;
+        })()}
       </div>
 
       <div class="ad-panel" data-ad-panel="refs"${activeSection === 'refs' ? '' : ' hidden'}>
@@ -1089,9 +1101,11 @@ export function mountDetail(root, id) {
   saveOnlyBtn?.addEventListener('click', saveAsset);
 
   const toggleDrawBtn = root.querySelector('#ad-toggle-draw');
+  const genStudioCard = root.querySelector('#ad-gen-studio-card');
   const setDrawVisible = (visible) => {
     if (!randomCard || !imageCard) return;
     randomCard.hidden = imageCard.hidden = !visible;
+    if (genStudioCard) genStudioCard.hidden = !visible;
     if (!isNew) keepDrawCardAssetId = visible ? a.id : null;
     if (toggleDrawBtn) toggleDrawBtn.textContent = visible ? '收起角色生成' : '角色人设与设定图';
     syncTopSave();
