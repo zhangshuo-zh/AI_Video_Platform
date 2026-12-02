@@ -1,7 +1,7 @@
 import { openCharacterAppearances } from './asset-appearances.js';
 import { openReferenceUsage } from './asset-reference-usage.js';
 import { referenceActions, bindReferenceActions } from './asset-reference-actions.js';
-import { askFixReferenceImage, askReversePromptApply, assignReferenceSlots, evaluateReferenceImage, prepareSlotUpload, slotsForKind } from './asset-reference-slots.js';
+import { askFixReferenceImage, assignReferenceSlots, evaluateReferenceImage, prepareSlotUpload, slotsForKind } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import {
@@ -16,7 +16,7 @@ import { attachEngineFilter } from '../engine-model-picker.js';
 import { HEALTH_LABEL, jobTone, publicStatus } from '../validation.js';
 import { setParam, setSub } from '../navstate.js';
 import { closeDetail, openDetail } from '../router.js';
-import { setStudioTarget, missingOf } from './asset-workspaces.js';
+import { setStudioTarget } from './asset-workspaces.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 
 /**
@@ -150,7 +150,6 @@ function renderAppearanceAttrsCard(attrs, { kind, canEdit, canAi }) {
               <input type="checkbox" id="ad-attrs-auto-sync" checked>
               <span>变动时同步提示词</span>
             </label>
-            <button type="button" class="btn xs" id="ad-attrs-compose">拼入一致性提示词</button>
           </div>` : ''}
       </div>
       <div class="ad-attrs-grid">${items}</div>
@@ -300,7 +299,6 @@ function renderCharacterTools(data, isNew, hidden) {
       <p class="ad-character-status" id="ad-tv-status" role="status">${imgOpts.length ? '' : '请在模型中心配置生图模型。'}</p>
       <div class="ad-image-actions">
         <button type="button" class="btn primary" id="ad-save-tv"${imgOpts.length ? '' : ' disabled'}>${isNew ? '保存并生成设定集' : '为当前角色重生成设定集'}</button>
-        ${isNew ? '<button type="button" class="btn" id="ad-save-only">仅保存</button>' : ''}
         <button type="button" class="btn ghost" id="ad-copy-gpt">复制 GPT 4 图提示词</button>
       </div>
     </section>`,
@@ -500,25 +498,9 @@ export async function renderDetail(id) {
                       </select>
                       <button type="button" class="btn sm" id="ad-ai-refine">✨ AI 完善提示词</button>
                     </div>
-                    <div class="ad-ai-group">
-                      <select class="ctl sm ad-vision-provider" id="ad-vision-provider" aria-label="看图反推通道">
-                        <option value="auto">自动通道（本地优先）</option>
-                        <option value="ollama">本地 Ollama</option>
-                        <option value="chatgpt">ChatGPT 套餐</option>
-                        <option value="gemini">Google Gemini</option>
-                        <option value="dashscope">通义千问 VL</option>
-                      </select>
-                      <select class="ctl sm ad-vision-lang" id="ad-vision-lang" aria-label="看图反推语言">
-                        <option value="zh">中文提示词</option>
-                        <option value="en">英文 Tag</option>
-                        <option value="bilingual">中英双语</option>
-                      </select>
-                      <button type="button" class="btn sm" id="ad-ai-reverse"${isNew || !a.ref_images.length ? ' disabled' : ''} title="${isNew ? '请先保存资产并上传参考图' : (!a.ref_images.length ? '请先在「参考图」板块上传参考图' : '综合封面与三视图反向生成一致性提示词')}">📷 看图反推</button>
-                    </div>
                   </div>
                   <div class="ad-ai-feedback">
                     <span class="t-dim" id="ad-ai-status" role="status"></span>
-                    <button type="button" class="btn xs ghost" id="ad-ai-cancel" hidden>取消反推</button>
                     <button type="button" class="btn xs ghost" id="ad-ai-undo" hidden>撤销还原</button>
                   </div>`;
                 })() : ''}
@@ -542,17 +524,6 @@ export async function renderDetail(id) {
             ${characterTools.images}
           </div>
         </div>` : ''}
-
-        ${isNew ? '' : (() => {
-          const miss = missingOf(a, data.profile, variants);
-          return `<div class="ad-miss-bar">
-            <span class="ad-miss-label">资料完整度</span>
-            ${miss.length
-              ? `<div class="ad-miss-list">${miss.map((m) => `<span class="chip amber">缺 · ${escapeHtml(m)}</span>`).join('')}</div>
-                 <button class="btn sm" data-goto-studio>去资产创作补齐</button>`
-              : '<span class="t-dim">基础资料已齐备（实际效果以生成画面为准）</span>'}
-          </div>`;
-        })()}
       </div>
 
       <div class="ad-panel" data-ad-panel="refs"${activeSection === 'refs' ? '' : ' hidden'}>
@@ -822,13 +793,12 @@ export function mountDetail(root, id) {
   const randomCard = root.querySelector('#ad-random-card');
   const imageCard = root.querySelector('#ad-tv-card');
   const saveBtn = root.querySelector('#ad-save');
-  const saveOnlyBtn = root.querySelector('#ad-save-only');
   const saveTvBtn = root.querySelector('#ad-save-tv');
   const tvStatus = root.querySelector('#ad-tv-status');
   let savingAsset = false;
   const setSavingAsset = (busy) => {
     savingAsset = busy;
-    for (const button of [saveBtn, saveOnlyBtn, saveTvBtn]) {
+    for (const button of [saveBtn, saveTvBtn]) {
       if (button) button.disabled = busy || (button === saveTvBtn && !cache.imageOptions?.length);
     }
   };
@@ -1098,7 +1068,6 @@ export function mountDetail(root, id) {
     }
   };
   saveBtn?.addEventListener('click', saveAsset);
-  saveOnlyBtn?.addEventListener('click', saveAsset);
 
   const toggleDrawBtn = root.querySelector('#ad-toggle-draw');
   const genStudioCard = root.querySelector('#ad-gen-studio-card');
@@ -1140,15 +1109,6 @@ export function mountDetail(root, id) {
     randImagePromptEn = '';
     randPromptZhSnapshot = '';
   };
-  root.querySelector('#ad-attrs-compose')?.addEventListener('click', () => {
-    const composed = composePromptFromAttrs();
-    if (!composed) {
-      if (attrsStatus) attrsStatus.textContent = '请先填写至少一项外貌属性，再拼入一致性提示词。';
-      return;
-    }
-    syncPromptFromAttrs();
-    if (attrsStatus) attrsStatus.textContent = '已将外貌属性拼入一致性提示词。';
-  });
   attrsCard?.addEventListener('input', (e) => {
     if (!e.target.matches('[data-attr-key]')) return;
     if (attrsAutoSync?.checked) syncPromptFromAttrs();
@@ -1419,7 +1379,9 @@ export function mountDetail(root, id) {
   copyGptBtn?.addEventListener('click', handleCopyQuadPrompt);
   copyQuadSavedBtn?.addEventListener('click', handleCopyQuadPrompt);
   const tvModelSel = root.querySelector('#ad-tv-model');
-  attachEngineFilter(root.querySelector('#ad-rand-model'), cache.textOptions || [], {
+  const randModelSel = root.querySelector('#ad-rand-model');
+  const aiModelSel = root.querySelector('#ad-ai-model');
+  attachEngineFilter(randModelSel, cache.textOptions || [], {
     storageKey: 'asset_detail_text',
     healthLabel: HEALTH_LABEL,
     engineAriaLabel: '人设文本引擎',
@@ -1429,12 +1391,35 @@ export function mountDetail(root, id) {
     healthLabel: HEALTH_LABEL,
     engineAriaLabel: '生图引擎',
   });
-  attachEngineFilter(root.querySelector('#ad-ai-model'), cache.textOptions || [], {
-    storageKey: 'asset_detail_ai_text',
+  attachEngineFilter(aiModelSel, cache.textOptions || [], {
+    storageKey: 'asset_detail_text',
     healthLabel: HEALTH_LABEL,
     engineAriaLabel: '扩写文本引擎',
     wrapClass: 'emp-pair-grow',
   });
+  const randEngineSel = root.querySelector('[aria-label="人设文本引擎"]');
+  const aiEngineSel = root.querySelector('[aria-label="扩写文本引擎"]');
+  let syncingTextModel = false;
+  const syncTextModelChoice = (fromSel, toSel, fromEng, toEng) => {
+    if (!fromSel || !toSel || syncingTextModel) return;
+    syncingTextModel = true;
+    try {
+      if (fromEng && toEng && fromEng.value && toEng.value !== fromEng.value
+          && [...toEng.options].some((o) => o.value === fromEng.value)) {
+        toEng.value = fromEng.value;
+        toEng.dispatchEvent(new Event('change', { bubbles: false }));
+      }
+      const targetVal = fromSel.value;
+      if (targetVal && [...toSel.options].some((o) => o.value === targetVal) && toSel.value !== targetVal) {
+        toSel.value = targetVal;
+        toSel.dispatchEvent(new Event('change', { bubbles: false }));
+      }
+    } finally {
+      syncingTextModel = false;
+    }
+  };
+  randModelSel?.addEventListener('change', () => syncTextModelChoice(randModelSel, aiModelSel, randEngineSel, aiEngineSel));
+  aiModelSel?.addEventListener('change', () => syncTextModelChoice(aiModelSel, randModelSel, aiEngineSel, randEngineSel));
   const tvTplWrap = root.querySelector('#ad-tv-tpl-wrap');
   const tvTplSel = root.querySelector('#ad-tv-template');
   const tvInstWrap = root.querySelector('#ad-tv-inst-wrap');
@@ -2443,64 +2428,6 @@ export function mountDetail(root, id) {
       if (aiBtn.isConnected) aiBtn.disabled = false;
     }
   });
-
-  const revBtn = root.querySelector('#ad-ai-reverse');
-  const revCancel = root.querySelector('#ad-ai-cancel');
-  let revAbort = null;
-  revCancel?.addEventListener('click', () => {
-    if (revAbort) revAbort.abort();
-  });
-  const runReversePrompt = async (imagePaths, triggerEl) => {
-    if (isNew || !a.ref_images.length) {
-      if (aiStatus) aiStatus.textContent = '请先保存资产并上传至少一张参考图';
-      return;
-    }
-    if (revAbort) revAbort.abort();
-    const ctl = new AbortController();
-    revAbort = ctl;
-    const promptEl = root.querySelector('#ad-prompt');
-    const lang = root.querySelector('#ad-vision-lang')?.value || 'zh';
-    const provider = root.querySelector('#ad-vision-provider')?.value || 'auto';
-    if (triggerEl) triggerEl.disabled = true;
-    if (revBtn && revBtn !== triggerEl) revBtn.disabled = true;
-    if (revCancel) revCancel.hidden = false;
-    if (aiStatus) aiStatus.textContent = imagePaths.length ? '正在分析指定参考图…' : '正在综合参考图反推提示词…';
-    try {
-      const res = await api.reverseAssetPrompt(
-        a.id,
-        { image_paths: imagePaths, provider, language: lang },
-        { signal: ctl.signal },
-      );
-      if (!root.isConnected || ctl.signal.aborted) return;
-      const existing = promptEl?.value.trim() || '';
-      const choice = await askReversePromptApply(res, Boolean(existing));
-      if (!choice || !root.isConnected || !choice.text) {
-        if (aiStatus) aiStatus.textContent = '已取消应用反推结果';
-        return;
-      }
-      if (promptEl) {
-        prevPromptBeforeAi = promptEl.value;
-        promptEl.value = (choice.mode === 'append' && existing
-          ? `${existing}\n${choice.text}`
-          : choice.text).slice(0, 1000);
-        promptEl.focus();
-      }
-      if (aiUndo) aiUndo.hidden = false;
-      if (aiStatus) aiStatus.textContent = `已反推提示词（${res.provider} / ${res.model}），核对后请点右上角「保存」`;
-    } catch (err) {
-      if (ctl.signal.aborted || err?.name === 'AbortError') {
-        if (aiStatus && root.isConnected) aiStatus.textContent = '已取消本次看图反推';
-        return;
-      }
-      if (aiStatus && root.isConnected) aiStatus.textContent = `反推失败：${err.message || err}`;
-    } finally {
-      if (revAbort === ctl) revAbort = null;
-      if (revCancel?.isConnected) revCancel.hidden = true;
-      if (triggerEl?.isConnected) triggerEl.disabled = false;
-      if (revBtn?.isConnected) revBtn.disabled = isNew || !a.ref_images.length;
-    }
-  };
-  revBtn?.addEventListener('click', () => runReversePrompt([], revBtn));
 
   const bindDimBadges = (scopeEl) => {
     const canEdit = isNew ? store.can('asset:write') : (store.can('asset:write') && (a.project_id !== null || store.isManager));
