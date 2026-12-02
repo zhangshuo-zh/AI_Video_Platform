@@ -2290,10 +2290,32 @@ export function mountDetail(root, id) {
       : (a.kind === 'scene'
         ? [['scene_view', '视角（机位 / 时段变体）'], ['other', '备选方案']]
         : [['prop_form', '形态（展开 / 损毁 / 发光）'], ['other', '备选方案']]);
+    const textOpts = cache.textOptions || [];
+    const currentTextVal = root.querySelector('#ad-ai-model')?.value || root.querySelector('#ad-rand-model')?.value || '';
+    const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
+    const defaultTextOpt = textOpts.find((o) => `${o.backend}|${o.provider}|${o.model}` === currentTextVal)
+      || textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
+      || textOpts.find((o) => !isBadHealth(o))
+      || textOpts[0];
+    const textOptHtml = textOpts.map((o) => {
+      const val = `${o.backend}|${o.provider}|${o.model}`;
+      const tag = o.backend === 'cloud' ? '云端' : '本地';
+      const sel = defaultTextOpt && o === defaultTextOpt ? ' selected' : '';
+      return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+    }).join('');
+    const canAiText = Boolean(store.can('job:submit') && store.currentId && textOpts.length);
     const dialog = referenceDialog('新建命名形态', `
       <label style="display:grid;gap:5px">形态名称 <input class="ctl" data-qv-name maxlength="40" placeholder="例如：战损服、夜行斗篷、大婚红衣"></label>
       <label style="display:grid;gap:5px">形态类型 <select class="ctl" data-qv-type>${typeChoices.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join('')}</select></label>
-      <label style="display:grid;gap:5px">服饰 / 形态视觉描述 <textarea class="ctl" rows="3" data-qv-prompt maxlength="600" placeholder="描述需要替换的服装、材质、配色或形态变化（无需重复写人脸五官）"></textarea></label>
+      <label style="display:grid;gap:5px">服饰 / 形态视觉描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="描述需要替换的服装、材质、配色或形态变化（无需重复写人脸五官）；也可只填形态名称后点下方「AI 补全描述」"></textarea></label>
+      ${canAiText ? `
+        <div style="display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--hover-soft)">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select class="ctl sm" style="flex:1 1 220px" data-qv-model aria-label="选择补全文本模型">${textOptHtml}</select>
+            <button class="btn sm" type="button" data-qv-ai>✨ AI 补全描述</button>
+          </div>
+          <span class="hint" data-qv-ai-status role="status"></span>
+        </div>` : ''}
       <div class="row" style="justify-content:flex-end;gap:8px">
         <button class="btn" type="button" data-qv-cancel>取消</button>
         <button class="btn primary" type="button" data-qv-save>保存形态</button>
@@ -2301,8 +2323,79 @@ export function mountDetail(root, id) {
     const nameEl = dialog.querySelector('[data-qv-name]');
     const typeEl = dialog.querySelector('[data-qv-type]');
     const promptEl = dialog.querySelector('[data-qv-prompt]');
+    const modelEl = dialog.querySelector('[data-qv-model]');
+    const aiBtnEl = dialog.querySelector('[data-qv-ai]');
+    const aiStatusEl = dialog.querySelector('[data-qv-ai-status]');
     const saveEl = dialog.querySelector('[data-qv-save]');
     dialog.querySelector('[data-qv-cancel]')?.addEventListener('click', () => dialog.close());
+    aiBtnEl?.addEventListener('click', async () => {
+      const vName = nameEl?.value.trim() || '';
+      const vPrompt = promptEl?.value.trim() || '';
+      if (!vName && !vPrompt) {
+        if (aiStatusEl) aiStatusEl.textContent = '请先填写形态名称或几个关键词，再点 AI 补全。';
+        nameEl?.focus();
+        return;
+      }
+      const picked = (modelEl?.value || '').split('|');
+      if (picked.length !== 3) return;
+      const [execMode, providerCode, modelCode] = picked;
+      const vType = typeEl?.value || typeChoices[0][0];
+      const vTypeLabel = typeEl?.selectedOptions?.[0]?.textContent?.trim() || vType;
+      const operation = a.kind === 'scene' ? 'scene_setting' : a.kind === 'prop' ? 'prop_setting' : 'character_profile';
+      const instr = a.kind === 'character' && vType === 'outfit'
+        ? '请结合角色背景与形态名称，扩写为一段用于角色换装生图的纯视觉服饰/造型描述（60～180字中文）：重点写清服装款式、层次、配色、材质纹理与配饰变化；不要重复描写人脸五官，不要包含动作或背景。'
+        : '请结合资产背景与形态名称，扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或光影差异，不要包含动作或多余解释。';
+      aiBtnEl.disabled = true;
+      if (aiStatusEl) aiStatusEl.textContent = `正在用 ${providerCode} / ${modelCode} 补全描述…`;
+      try {
+        const sub = await api.assetGenerationSubmit(store.currentId, {
+          operation,
+          target_asset_id: a.id,
+          text_mode: 'expand',
+          target_field: 'consistency_prompt',
+          instruction: instr,
+          draft_name: `${a.name} · ${vName || '新形态'}`,
+          draft_summary: `${a.summary || ''}（形态类型：${vTypeLabel}）`,
+          draft_consistency_prompt: vPrompt || vName,
+          execution_mode: execMode,
+          provider_code: providerCode,
+          model_code: modelCode,
+          user_confirmed_cloud: execMode === 'cloud',
+          idempotency_key: `ad-qv-ai-${a.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        });
+        if (!dialog.isConnected) return;
+        if (aiStatusEl) aiStatusEl.textContent = `生成中（作业 #${sub.job_id}）…`;
+        for (let i = 0; i < 60; i += 1) {
+          await new Promise((r) => setTimeout(r, 1200));
+          if (!dialog.isConnected) return;
+          const res = await api.assetGeneration(store.currentId, sub.job_id);
+          if (!dialog.isConnected) return;
+          if (res.status === 'succeeded') {
+            const raw = String(res.fields?.consistency_prompt || res.raw || '').trim();
+            const cleaned = raw
+              .replace(/^```[\w-]*\n([\s\S]*?)\n```$/m, '$1')
+              .replace(/^#{1,6}\s*一致性提示词[^\n]*\n+/m, '')
+              .trim();
+            if (cleaned && promptEl) {
+              promptEl.value = cleaned.slice(0, 600);
+              if (aiStatusEl) aiStatusEl.textContent = `已由 ${providerCode} / ${modelCode} 补全，可继续微调后保存。`;
+            } else if (aiStatusEl) {
+              aiStatusEl.textContent = res.note || '生成完成但结果为空，请调整关键词重试。';
+            }
+            return;
+          }
+          if (res.status === 'failed' || res.status === 'cancelled' || res.status === 'needs_attention') {
+            if (aiStatusEl) aiStatusEl.textContent = `补全失败：${res.error_message || res.note || res.status_label}`;
+            return;
+          }
+        }
+        if (aiStatusEl) aiStatusEl.textContent = '等待超时，请稍后到生成中心查看。';
+      } catch (err) {
+        if (aiStatusEl && dialog.isConnected) aiStatusEl.textContent = `提交失败：${err.message || err}`;
+      } finally {
+        if (aiBtnEl.isConnected) aiBtnEl.disabled = false;
+      }
+    });
     saveEl?.addEventListener('click', async () => {
       const name = nameEl?.value.trim() || '';
       if (!name) { nameEl?.focus(); return; }
