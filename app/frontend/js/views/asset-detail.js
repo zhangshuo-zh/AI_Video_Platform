@@ -1,6 +1,6 @@
 import { openCharacterAppearances } from './asset-appearances.js';
 import { openReferenceUsage } from './asset-reference-usage.js';
-import { referenceActions, bindReferenceActions } from './asset-reference-actions.js';
+import { referenceActions, bindReferenceActions, referenceDialog } from './asset-reference-actions.js';
 import { askFixReferenceImage, assignReferenceSlots, evaluateReferenceImage, prepareSlotUpload, slotsForKind } from './asset-reference-slots.js';
 import { setEditSession } from '../edit-session.js';
 import { store } from '../store.js';
@@ -63,6 +63,14 @@ let basicDraft = null;
 
 const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt';
 const PROMPT_HISTORY_LIMIT = 8;
+const EXPRESSION_PRESETS = [
+  { key: 'smile', label: '自然微笑', zh: '温柔元气的自然微笑，眼神明亮放松', en: 'warm, lively natural smile with bright relaxed eyes' },
+  { key: 'calm', label: '平静', zh: '日常放松的平静神态，嘴角自然微抿', en: 'calm, relaxed everyday expression with softly closed lips' },
+  { key: 'surprised', label: '惊讶', zh: '睁大双眼、微微张嘴的惊讶神态', en: 'wide-eyed surprised expression with slightly parted lips' },
+  { key: 'shy', label: '害羞', zh: '脸颊微红、眼神略微闪躲的可爱害羞神态', en: 'cute shy expression with faintly blushed cheeks and slightly averted gaze' },
+  { key: 'serious', label: '认真', zh: '眉眼微蹙、目光专注坚定的认真/战斗神态', en: 'focused, determined serious combat expression with slightly furrowed brows' },
+  { key: 'aggrieved', label: '委屈', zh: '微微嘟嘴、眼眶湿润略带委屈的撒娇神态', en: 'slightly pouting, teary-eyed aggrieved expression' },
+];
 const imageUrl = (path) => `/files/${path}`;
 
 function readPromptHistory(assetId) {
@@ -630,7 +638,7 @@ export async function renderDetail(id) {
                     return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">${btnText}</button>`;
                   })() : ''}
                 ${a.kind === 'character'
-                  ? '<button type="button" class="btn sm" data-copy-quad-prompt title="复制 4 格角色设定图提示词（可直接粘贴到 ChatGPT Plus GPT Image 或 Google AI Pro Nano Banana 出图）">📋 4图设定提示词</button><button type="button" class="btn sm" data-copy-expr-prompt title="为主角复制 6 种情绪表情差分提示词（建议附上面部特写图发给 GPT / Nano Banana 出图，再导入补充参考图）">🎭 表情差分提示词</button>' : ''}
+                  ? `<button type="button" class="btn sm" data-copy-quad-prompt title="复制 4 格角色设定图提示词（可直接粘贴到 ChatGPT Plus GPT Image 或 Google AI Pro Nano Banana 出图）">📋 4图设定提示词</button><button type="button" class="btn sm" data-copy-expr-prompt title="为主角复制 6 种情绪表情差分提示词（建议附上面部特写图发给 GPT / Nano Banana 出图，再导入补充参考图）">🎭 表情差分提示词</button>${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接提交云端生成角色表情差分并自动归档进补充参考图">✨ 生成表情差分</button>' : ''}` : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
                   <input type="file" id="ad-upload" accept="image/png,image/jpeg,image/webp" multiple hidden>
                 </label>` : ''}
@@ -1538,12 +1546,7 @@ export function mountDetail(root, id) {
       `【核心外形一致性设定】${core}`,
       '',
       `【统一画面规格】全部为正方 1:1 宽高比（高分辨率 ≥1024×1024 像素），胸部以上正面/微侧特写，干净纯白背景，严格保持参考图中的画风、脸型五官、瞳色、发型发色、耳饰发卡与领口服装 100% 不变，仅变化面部神态与微手势：`,
-      `1. 第 1 张【自然微笑】：温柔元气的自然微笑，眼神明亮放松。`,
-      `2. 第 2 张【平静】：日常放松的平静神态，嘴角自然微抿。`,
-      `3. 第 3 张【惊讶】：睁大双眼、微微张嘴的惊讶神态。`,
-      `4. 第 4 张【害羞】：脸颊微红、眼神略微闪躲的可爱害羞神态。`,
-      `5. 第 5 张【认真】：眉眼微蹙、目光专注坚定的认真/战斗神态。`,
-      `6. 第 6 张【委屈】：微微嘟嘴、眼眶湿润略带委屈的撒娇神态。`,
+      ...EXPRESSION_PRESETS.map((item, idx) => `${idx + 1}. 第 ${idx + 1} 张【${item.label}】：${item.zh}。`),
     ].filter((line) => line !== '').join('\n');
     try {
       await copyToClipboard(exprPrompt);
@@ -2263,6 +2266,160 @@ export function mountDetail(root, id) {
       }));
     }
     if (saveTvBtn.isConnected) openDetail('assets', created.id);
+  });
+
+  root.querySelector('[data-gen-exprs]')?.addEventListener('click', () => {
+    const imgOpts = cache.imageOptions || [];
+    if (!imgOpts.length) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在模型中心配置生图模型。', kind: 'err' } }));
+      return;
+    }
+    const refPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '面部特写')
+      || (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
+      || a.cover_path || (a.ref_images || [])[0] || '';
+    if (!refPath) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先上传至少一张面部特写或封面定妆图作为参考底图。', kind: 'err' } }));
+      return;
+    }
+    const refLabel = a.image_purposes?.[refPath] || '当前主图';
+    const currentTvVal = root.querySelector('#ad-tv-model')?.value || '';
+    const defaultOpt = imgOpts.find((o) => `${o.backend}|${o.provider}|${o.model}` === currentTvVal)
+      || imgOpts.find((o) => o.backend === 'cloud') || imgOpts[0];
+    const optHtml = imgOpts.map((o) => {
+      const val = `${o.backend}|${o.provider}|${o.model}`;
+      const tag = o.backend === 'cloud' ? '云端' : '本地';
+      const sel = defaultOpt && o === defaultOpt ? ' selected' : '';
+      return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+    }).join('');
+    const exprChecksHtml = EXPRESSION_PRESETS.map((item) => `
+      <label class="chk" style="min-width:140px">
+        <input type="checkbox" data-expr-key="${item.key}" checked>
+        <span>${escapeHtml(item.label)}</span>
+      </label>`).join('');
+    const dialog = referenceDialog('云端生成角色表情差分', `
+      <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（自动锁定脸型五官、发饰与领口服装不变，生成 1:1 高清表情特写并归档到「补充参考图」）。</p>
+      <label>生图模型 <select class="ctl" data-expr-model>${optHtml}</select></label>
+      <div>
+        <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要生成的表情（已默认全选，可取消勾选以节省费用）</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${exprChecksHtml}</div>
+      </div>
+      <p class="hint" data-expr-estimate></p>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button class="btn" type="button" data-expr-cancel>取消</button>
+        <button class="btn primary" type="button" data-expr-submit>提交生成队列</button>
+      </div>`);
+    const modelSel = dialog.querySelector('[data-expr-model]');
+    const estEl = dialog.querySelector('[data-expr-estimate]');
+    const submitBtn = dialog.querySelector('[data-expr-submit]');
+    const selectedExprs = () => EXPRESSION_PRESETS.filter((item) =>
+      dialog.querySelector(`[data-expr-key="${item.key}"]`)?.checked);
+    const updateEstimate = () => {
+      const count = selectedExprs().length;
+      const [mode, prov, mod] = (modelSel?.value || '').split('|');
+      const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+      if (!count) {
+        estEl.textContent = '请至少勾选 1 种表情。';
+        submitBtn.disabled = true;
+        return;
+      }
+      submitBtn.disabled = false;
+      if (mode !== 'cloud') {
+        estEl.textContent = `预计提交 ${count} 条本地生图任务 · 无云端计费`;
+      } else if (est?.unit_price_micros != null) {
+        estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros * count, est.currency)}`;
+      } else {
+        estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
+      }
+    };
+    modelSel?.addEventListener('change', updateEstimate);
+    dialog.querySelectorAll('[data-expr-key]').forEach((cb) => cb.addEventListener('change', updateEstimate));
+    updateEstimate();
+    dialog.querySelector('[data-expr-cancel]')?.addEventListener('click', () => dialog.close());
+    submitBtn?.addEventListener('click', async () => {
+      const picked = (modelSel?.value || '').split('|');
+      const items = selectedExprs();
+      if (picked.length !== 3 || !items.length) return;
+      const [execMode, providerCode, modelCode] = picked;
+      const estimate = estimateForImage(execMode, providerCode, modelCode);
+      const isComfy = execMode === 'local' && providerCode === 'comfyui';
+      const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
+      const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
+      const tvStyle = store.current?.art_style || '2d';
+      const chosenLora = rawLora === 'auto'
+        ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
+        : rawLora;
+      submitBtn.disabled = true;
+      submitBtn.textContent = '正在提交…';
+      const stamp = Date.now();
+      const submittedList = [];
+      let firstErr = null;
+      const genderCorp = [
+        root.querySelector('#ad-name')?.value,
+        root.querySelector('#ad-summary')?.value,
+        root.querySelector('#ad-prompt')?.value,
+        a.name, a.summary, a.consistency_prompt,
+      ].filter(Boolean).join(' ');
+      const detectedGender = detectCharacterGender(genderCorp);
+      const genderWord = detectedGender === 'male' ? 'male ' : (detectedGender === 'female' ? 'female ' : '');
+      for (let i = 0; i < items.length; i += 1) {
+        const expr = items[i];
+        const purpose = `表情·${expr.label}`;
+        const promptText = `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, clean solid white background, NO text or grid) showing expression: ${expr.en}`;
+        try {
+          const sub = await api.assetGenerationSubmit(store.currentId, {
+            operation: 'asset_image',
+            target_asset_id: a.id,
+            image_prompt: promptText,
+            execution_mode: execMode,
+            provider_code: providerCode,
+            model_code: modelCode,
+            params: {
+              image: refPath,
+              width: 1024,
+              height: 1024,
+              ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+              ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
+            },
+            estimate,
+            user_confirmed_cloud: execMode === 'cloud',
+            idempotency_key: `ad-expr-${a.id}-${expr.key}-${stamp}-${i}`,
+          });
+          submittedList.push({
+            assetId: a.id,
+            jobId: sub.job_id,
+            purpose,
+            label: expr.label,
+            status: sub.status || 'queued',
+            imported: false,
+            importError: '',
+            error: '',
+          });
+        } catch (err) {
+          if (!firstErr) firstErr = err;
+        }
+      }
+      dialog.close();
+      if (submittedList.length) {
+        const targetPurposes = new Set(submittedList.map((s) => s.purpose));
+        const stalePaths = (a.ref_images || []).filter((p) => targetPurposes.has(a.image_purposes?.[p]));
+        for (const oldPath of stalePaths) {
+          await api.deleteAssetImage(a.id, oldPath).catch(() => {});
+        }
+        saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id), ...submittedList]);
+        pendingTurnaroundNotice = null;
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: {
+            text: `已提交 ${submittedList.length} 张表情差分生成任务，完成后将自动归档到「补充参考图」`,
+            kind: submittedList.length === items.length ? 'ok' : 'err',
+          },
+        }));
+        openDetail('assets', a.id);
+      } else {
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: `表情差分提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
+        }));
+      }
+    });
   });
 
   root.querySelector('[data-complete-from-cover]')?.addEventListener('click', async (ev) => {
