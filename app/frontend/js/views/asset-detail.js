@@ -1609,6 +1609,15 @@ export function mountDetail(root, id) {
       saveTvBtn.textContent = isNew ? '保存并生成设定集' : '为当前角色重生成设定集';
     }
   });
+  const estimateForImage = (mode, prov, mod) => {
+    if (mode !== 'cloud' || prov === 'mock') return null;
+    const opt = (cache.imageOptions || []).find(
+      (o) => o.backend === mode && o.provider === prov && o.model === mod,
+    );
+    const modelPrices = opt?.models?.find((m) => m.code === mod)?.prices || opt?.models?.[0]?.prices || [];
+    const p = (opt?.prices || modelPrices)[0] || null;
+    return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
+  };
   saveTvBtn?.addEventListener('click', async () => {
     if (savingAsset) return;
     const payload = buildAssetPayload();
@@ -1831,17 +1840,8 @@ export function mountDetail(root, id) {
       specs[0].prompt = `${styleZh}角色正面全身立绘，远景完整构图，从头顶发饰到双脚鞋履必须100%完整入镜，脚踏纯白地面、严禁半身或到大腿裁切，单人居中站立面向镜头，清晰展示东亚面容、指定发色发型、服装、古风靴履与配饰，纯白无杂色背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 1000);
     }
 
-    const estimateFor = (mode, prov, mod) => {
-      if (mode !== 'cloud' || prov === 'mock') return null;
-      const opt = (cache.imageOptions || []).find(
-        (o) => o.backend === mode && o.provider === prov && o.model === mod,
-      );
-      const modelPrices = opt?.models?.find((m) => m.code === mod)?.prices || opt?.models?.[0]?.prices || [];
-      const p = (opt?.prices || modelPrices)[0] || null;
-      return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
-    };
-    const estimate = estimateFor(execMode, providerCode, modelCode);
-    const leadEstimate = isHybrid ? estimateFor(leadExecMode, leadProviderCode, leadModelCode) : estimate;
+    const estimate = estimateForImage(execMode, providerCode, modelCode);
+    const leadEstimate = isHybrid ? estimateForImage(leadExecMode, leadProviderCode, leadModelCode) : estimate;
 
     const batchStamp = Date.now();
     const chosenTpl = tvTplSel?.value
@@ -2018,10 +2018,7 @@ export function mountDetail(root, id) {
     const tplOpt = (tvTplSel?.value && cache.imageTemplates?.length)
       ? cache.imageTemplates.find((t) => String(t.id) === String(tvTplSel.value)) : null;
     const tplParams = (tplOpt && typeof tplOpt.params === 'object' && tplOpt.params) ? tplOpt.params : {};
-    const opt = (cache.imageOptions || []).find((o) => o.backend === execMode && o.provider === providerCode && o.model === modelCode);
-    const estimate = (execMode === 'cloud' && providerCode !== 'mock' && opt?.unit_price_micros != null)
-      ? { amount_micros: Number(opt.unit_price_micros), currency: opt.currency || 'USD', unit: opt.unit || 'image', source: opt.pricing_source || 'adapter_spec' }
-      : null;
+    const estimate = estimateForImage(execMode, providerCode, modelCode);
 
     if (execMode === 'cloud') {
       const go = await confirmDanger({
