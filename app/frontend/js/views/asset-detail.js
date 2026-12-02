@@ -2353,49 +2353,60 @@ export function mountDetail(root, id) {
       const stamp = Date.now();
       const submittedList = [];
       let firstErr = null;
-      const genderCorp = [
-        root.querySelector('#ad-name')?.value,
-        root.querySelector('#ad-summary')?.value,
-        root.querySelector('#ad-prompt')?.value,
-        a.name, a.summary, a.consistency_prompt,
-      ].filter(Boolean).join(' ');
-      const detectedGender = detectCharacterGender(genderCorp);
-      const genderWord = detectedGender === 'male' ? 'male ' : (detectedGender === 'female' ? 'female ' : '');
-      for (let i = 0; i < items.length; i += 1) {
-        const expr = items[i];
-        const purpose = `表情·${expr.label}`;
-        const promptText = `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, clean solid white background, NO text or grid) showing expression: ${expr.en}`;
-        try {
-          const sub = await api.assetGenerationSubmit(store.currentId, {
-            operation: 'asset_image',
-            target_asset_id: a.id,
-            image_prompt: promptText,
-            execution_mode: execMode,
-            provider_code: providerCode,
-            model_code: modelCode,
-            params: {
-              image: refPath,
-              width: 1024,
-              height: 1024,
-              ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
-              ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
-            },
-            estimate,
-            user_confirmed_cloud: execMode === 'cloud',
-            idempotency_key: `ad-expr-${a.id}-${expr.key}-${stamp}-${i}`,
-          });
-          submittedList.push({
-            assetId: a.id,
-            jobId: sub.job_id,
-            purpose,
-            label: expr.label,
-            status: sub.status || 'queued',
-            imported: false,
-            importError: '',
-            error: '',
-          });
-        } catch (err) {
-          if (!firstErr) firstErr = err;
+      try {
+        const genderCorp = [
+          root.querySelector('#ad-name')?.value,
+          root.querySelector('#ad-summary')?.value,
+          root.querySelector('#ad-prompt')?.value,
+          a.name, a.summary, a.consistency_prompt,
+        ].filter(Boolean).join(' ');
+        const isFemale = /(女性|女子|女修|少女|成年女|青年女|御姐|萝莉|淑女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderCorp)
+          && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderCorp);
+        const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderCorp);
+        const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
+        for (let i = 0; i < items.length; i += 1) {
+          const expr = items[i];
+          const purpose = `表情·${expr.label}`;
+          const promptText = `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, clean solid white background, NO text or grid) showing expression: ${expr.en}`;
+          try {
+            const sub = await api.assetGenerationSubmit(store.currentId, {
+              operation: 'asset_image',
+              target_asset_id: a.id,
+              image_prompt: promptText,
+              execution_mode: execMode,
+              provider_code: providerCode,
+              model_code: modelCode,
+              params: {
+                image: refPath,
+                width: 1024,
+                height: 1024,
+                ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+                ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
+              },
+              estimate,
+              user_confirmed_cloud: execMode === 'cloud',
+              idempotency_key: `ad-expr-${a.id}-${expr.key}-${stamp}-${i}`,
+            });
+            submittedList.push({
+              assetId: a.id,
+              jobId: sub.job_id,
+              purpose,
+              label: expr.label,
+              status: sub.status || 'queued',
+              imported: false,
+              importError: '',
+              error: '',
+            });
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+          }
+        }
+      } catch (err) {
+        if (!firstErr) firstErr = err;
+      } finally {
+        if (submitBtn.isConnected) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = '提交生成队列';
         }
       }
       dialog.close();
