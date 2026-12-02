@@ -177,14 +177,16 @@ def test_sync_cloud_requires_permission_and_updates_catalog_and_options(
 
     synced = as_admin.post(path)
     assert synced.status_code == 200, synced.text
-    assert synced.json() == {
-        "added": 2, "removed_retired": 1, "total": 2, "source": "gemini",
-        "models": [
-            {"code": "gemini-test-text", "label": "Synced Text", "capability": "text"},
-            {"code": "gemini-test-image", "label": "Synced Image", "capability": "image"},
-        ],
+    summary = synced.json()
+    assert summary["added"] == 2 and summary["removed_retired"] == 1 and summary["source"] == "gemini"
+    assert summary["registered"] == summary["total"] == len(summary["models"])
+    assert summary["deleted"] == 1
+    assert {("text", "gemini-test-text", "Synced Text"), ("image", "gemini-test-image", "Synced Image")} <= {
+        (item["capability"], item["code"], item["label"]) for item in summary["models"]
     }
-    assert as_admin.post(path).json()["source"] == "cache"
+    cached = as_admin.post(path).json()
+    assert cached["registered"] == cached["deleted"] == cached["added"] == 0
+    assert cached["models"] == summary["models"]
     assert len(calls) == 1
 
     def offline(req, *, timeout):
@@ -201,17 +203,18 @@ def test_sync_cloud_requires_permission_and_updates_catalog_and_options(
     after = as_admin.get("/api/models").json()["items"]
     image = _item_of(after, "gemini", "gemini-test-image")
     assert image["capability"] == "image"
-    assert image["status"] == "manifest_only"
-    assert image["params_known"] is False
+    assert image["registered"] is True
+    assert image["params_known"] is True and image["prices"]
+    assert image["status"] != "available"
     assert all(item["model_code"] != "gemini-4-argon" for item in after)
-    assert model_center.registration(retired["id"]) is not None
+    assert model_center.registration(retired["id"]) is None
 
     registration = as_admin.post("/api/models", json={
         "capability": "text", "backend": "cloud", "provider": "gemini", "model_code": "gemini-test-text",
     })
-    assert registration.status_code == 201, registration.text
-    assert registration.json()["item"]["model_label"] == "Synced Text"
-    assert registration.json()["item"]["in_manifest"] is True
+    assert registration.status_code == 422, registration.text
+    text = _item_of(after, "gemini", "gemini-test-text")
+    assert text["model_label"] == "Synced Text" and text["in_manifest"] is True
 
 
 def test_sync_cloud_without_key_returns_empty_summary_without_network(as_admin, monkeypatch):
@@ -225,7 +228,72 @@ def test_sync_cloud_without_key_returns_empty_summary_without_network(as_admin, 
     assert response.status_code == 200
     assert response.json() == {
         "added": 0, "removed_retired": 0, "total": 0, "source": "no_key", "models": [],
+        "registered": 0, "deleted": 0,
     }
+
+
+def test_sync_cloud_unreadable_key_returns_safe_error(as_admin, monkeypatch):
+    def resolve(name):
+        if name == "OPENAI_API_KEY":
+            raise cloud_models.secret_store.SecretStoreUnavailable("sensitive database detail")
+        return "", "none"
+
+    monkeypatch.setattr(cloud_models.secret_store, "resolve", resolve)
+    response = as_admin.post("/api/models/sync-cloud")
+    assert response.status_code == 424, response.text
+    assert "OPENAI_API_KEY" in response.json()["detail"]
+    assert "sensitive database detail" not in response.text
+
+
+@pytest.mark.parametrize("alias", ["google-gemini", "Google-Gemini"])
+def test_cloud_alias_preserves_model_disable_across_sync_candidates_and_admission(
+    as_admin, as_role, clean_registrations, provider_state, monkeypatch, tmp_path, alias,
+):
+    from db import get_conn
+    from services.jobs_pkg.admission import JobInvalid, resolve_job_route
+
+    model = "gemini-2.5-flash"
+    disabled = model_center.create({"capability": "text", "backend": "cloud", "provider": alias,
+                                    "model_code": model, "enabled": False, "display_name": "保留的登记"})
+    with get_conn() as conn:
+        conn.execute("""UPDATE provider_config SET provider = 'gemini', model = ?, enabled = 1, key_env = ''
+                         WHERE capability = 'text' AND backend = 'cloud'""", (model,))
+    monkeypatch.setattr(cloud_models, "_snapshot_path", lambda: tmp_path / "gemini.json")
+    monkeypatch.setattr(cloud_models.secret_store, "resolve",
+                        lambda name: ("gemini-test-key" if name == "GEMINI_API_KEY" else "", "env"))
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
+    monkeypatch.setenv("GEMINI_BASE_URL", "http://127.0.0.1:8080")
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", lambda *args, **kwargs: io.BytesIO(b'{"models":[]}'))
+    monkeypatch.setattr("routers.settings.engine_instances.instances", lambda: [])
+
+    synced = as_admin.post("/api/models/sync-cloud")
+    assert synced.status_code == 200, synced.text
+    assert model_center.find_registration("text", "cloud", "gemini", model) is None
+    saved = model_center.registration(disabled["id"])
+    assert saved["enabled"] == 0 and saved["display_name"] == "保留的登记"
+    editor = as_role("editor")
+
+    def assert_blocked():
+        for expanded in (False, True):
+            options = editor.get("/api/providers/available", params={"include_unregistered": expanded})
+            assert options.status_code == 200, options.text
+            assert all(row["model"] != model for row in options.json())
+        with pytest.raises(JobInvalid, match="已停用"):
+            resolve_job_route("text", "cloud")
+        with pytest.raises(JobInvalid, match="已停用"):
+            resolve_job_route("text", "cloud", "gemini", model)
+
+    assert_blocked()
+    duplicate = model_center.create({"capability": "text", "backend": "cloud", "provider": "gemini",
+                                     "model_code": model})
+    assert_blocked()
+    model_center.delete(duplicate["id"])
+
+    model_center.update(disabled["id"], {"enabled": True})
+    choices = editor.get("/api/providers/available", params={"include_unregistered": True}).json()
+    assert [row["provider"] for row in choices if row["model"] == model] == ["gemini"]
+    route = resolve_job_route("text", "cloud", "gemini", model)
+    assert route["registration"]["id"] == disabled["id"]
 
 
 def test_新增登记后目录里那一行变成已登记(as_admin, clean_registrations):

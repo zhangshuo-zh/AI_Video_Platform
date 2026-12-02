@@ -422,7 +422,7 @@ def _openai_image_size(params: dict) -> str:
     return "1024x1536" if w < h else "1536x1024" if w > h else "1024x1024"
 
 
-def _image_reference(request: dict) -> tuple[str, bytes] | None:
+def _image_reference(request: dict, default_mime: str = "application/octet-stream") -> tuple[str, bytes] | None:
     path = request.get("reference_image")
     if not path:
         return None
@@ -433,7 +433,7 @@ def _image_reference(request: dict) -> tuple[str, bytes] | None:
         raise _ProviderError("reference_image_unavailable", "参考图不存在或无法读取，请重新选图后提交") from None
     if not data:
         raise _ProviderError("reference_image_unavailable", "参考图为空，请重新选图后提交")
-    return mimetypes.guess_type(reference.name)[0] or "application/octet-stream", data
+    return mimetypes.guess_type(reference.name)[0] or default_mime, data
 
 
 def _openai_image(request: dict, result: dict) -> int:
@@ -549,10 +549,9 @@ def _gemini_image(request: dict, result: dict) -> int:
     params = request.get("params") or {}
     base = (os.environ.get("GEMINI_BASE_URL") or DEFAULT_GEMINI_BASE).rstrip("/")
     parts: list[dict] = []
-    ref_path = str(request.get("reference_image") or "").strip()
-    if ref_path and Path(ref_path).is_file():
-        raw_ref = Path(ref_path).read_bytes()
-        mime_ref = mimetypes.guess_type(ref_path)[0] or "image/png"
+    reference = _image_reference(request, default_mime="image/png")
+    if reference is not None:
+        mime_ref, raw_ref = reference
         parts.append({"inlineData": {"mimeType": mime_ref, "data": base64.b64encode(raw_ref).decode("ascii")}})
     parts.append({"text": request["prompt"]})
     body = {

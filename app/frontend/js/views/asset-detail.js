@@ -2306,13 +2306,12 @@ export function mountDetail(root, id) {
     saveEl?.addEventListener('click', async () => {
       const name = nameEl?.value.trim() || '';
       if (!name) { nameEl?.focus(); return; }
-      saveEl.disabled = true;
-      const created = await run('新建形态', () => api.createAssetVariant(a.id, {
+      const saved = await run('新建形态', () => api.createAssetVariant(a.id, {
         variant_type: typeEl?.value || typeChoices[0][0],
         name,
         prompt: promptEl?.value.trim() || '',
       }), { btn: saveEl });
-      if (!created) return;
+      if (!saved) return;
       dialog.close();
       nextSection = 'profile';
       refresh();

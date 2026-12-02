@@ -70,6 +70,8 @@ def resolve_job_route(capability: str, mode: str | None, provider: str = "",
         row = {"capability": capability, "backend": mode, "provider": provider, "model": model}
         if slot is not None and slot["provider"] == provider:
             row["key_env"] = slot["key_env"]
+        elif slot is not None and mode == "cloud":
+            row["key_env"] = adapters.resolved_key_env(provider, capability, mode, slot)
         route = {"row": row, "adapter": adapter, "capability": capability, "backend": mode,
                  "provider": provider, "model": model, "explicit": True}
     else:
@@ -81,9 +83,8 @@ def resolve_job_route(capability: str, mode: str | None, provider: str = "",
     mode, provider, model = route["backend"], route["provider"], route["model"]
     adapter = route["adapter"]
     is_comfyui = (capability, mode, adapter.code, model) == COMFYUI_ROUTE
-    registration = registration_repo.find_registration(capability, mode, provider, model)
-    if registration is None and adapter.code != provider:
-        registration = registration_repo.find_registration(capability, mode, adapter.code, model)
+    alternatives = (adapter.code, *adapter.aliases) if mode == "cloud" else (adapter.code,)
+    registration = registration_repo.resolve_registration((capability, mode, provider, model), alternatives)
     if registration is not None and not registration["enabled"]:
         raise JobInvalid(f"{provider}/{model} 这条登记已停用（enabled=0）："
                          "请到模型仓库把它启用")

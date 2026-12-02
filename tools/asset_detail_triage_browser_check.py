@@ -10,11 +10,8 @@
 
 优先挑**口算得出答案**的——这类断言改坏了立刻红，不依赖"看起来对"：
 
-  * `missingOf()`（asset-workspaces.js:87）是纯函数，判据分散在五个分支
-    （图／提示词／简介／档案／形态，且人物与场景道具的形态说法不同）。
-    这里造出缺项数已知的资产，按"页面必须报那个数、且逐项点名"来量，
-    正例反例都有：资料齐的只剩 1 项，全空的报满 5 项，道具必须说
-    "至少一个状态形态"而不是"服饰形态"。
+  * 详情表单和页签计数显示当前资产的简介、提示词、参考图和形态数量。已填与空白资产
+    各验一条，道具的快速新建形态只列本类型适用的选项，并检查提交进行中与保存回显。
   * `suggest()` 与 `mergePlan()`（asset-triage.js:52、65）是同一条链上的两个
     纯函数：前者决定"标不标出来像已有的"，后者决定"合并会补哪几格、哪几格
     不动"。**它们与服务端的 `extraction_merge` 是两份实现**——口径一旦漂开，
@@ -28,12 +25,9 @@
     并禁用确认钮；不被引用的必须**真的可点**（只验前半句的话，一个"永远禁用"
     的实现也能绿——那是假绿）。
 
-只读纪律：整轮**不点接受／合并确认／拒绝／保存／删除**，不建 Job 之外不发任何
-写请求。唯一的写动作是种子数据本身（进程内直插仓储），以及 `/tmp` 下的库副本。
+所有写入都在临时库。除种子数据外只保存一条道具形态，文本提取和删除弹窗只读验证。
 
-反向验证：脚本底部 `MUTATIONS` 逐条写明"改哪一行 → 哪条断言红"，八条都在本机
-真跑过一遍。不做这一步的"全绿"没有信息量：断言写错的绿与被测代码正确的绿长得
-一模一样。
+反向验证记录见脚本底部的 `MUTATIONS`。
 
 用法：python3 tools/asset_detail_triage_browser_check.py
 （缺后端依赖时会自动用 `app/backend/.venv` 的解释器重执行自己）
@@ -96,7 +90,7 @@ def prepare_env() -> None:
                      ("FASTVIDEO_JOBS", "jobs"), ("FASTVIDEO_WORKSPACE", "workspace")]:
         os.environ[key] = str(TMP / sub)
     TMP.mkdir(parents=True, exist_ok=True)
-    H.prepare_backend_db(TMP / "platform.db")
+    H.prepare_backend_db(TMP / "platform.db", copy_live=False)
 
 
 def _admin_id() -> int:
@@ -159,9 +153,7 @@ def seed_db() -> dict:
                                        DOC_BODY, actor="seed")
     doc_row = made["row"]
 
-    # ── 五条资产，每条对准 missingOf 的一个分支 ─────────────────────────
-    # 资料齐的：图 0、提示词有、简介有、档案写了、形态 1 个
-    # → 只缺「参考图」1 项
+    # 五条资产覆盖已填、空白、道具和全局资产。
     rich = asset_repo.create(project_id, "character", "阿雨", "撑伞的人",
                              "短发，米色风衣", aliases=["小雨"], tags=["主角"])
     rich_id = int(rich["id"])
@@ -169,11 +161,8 @@ def seed_db() -> dict:
                      growth_arc="从渔家女到船娘", text_prompt="写她")
     var_repo.create(asset_id=rich_id, variant_type="outfit", name="雨夜外套", prompt="深色")
 
-    # 全空的：图 0、提示词空、简介空、没档案、没形态 → 缺满 5 项
     empty = asset_repo.create(project_id, "character", "空人物", "", "")
-    # 有简介与提示词，但没档案、没形态 → 缺 3 项
     mid = asset_repo.create(project_id, "character", "老周", "船老大", "驼背，灰白胡")
-    # 道具：形态那一条的说法必须与人物不同（"状态形态"而不是"服饰形态"）→ 缺 2 项
     prop = asset_repo.create(project_id, "prop", "油纸伞", "一把旧伞", "竹骨，褪色")
     # 全局资产：不该出现「升为全局」勾选框，且明说不能收回
     glob = asset_repo.create(None, "character", "全局人", "谁的都看得见", "固定的样子")
@@ -270,10 +259,6 @@ def seed_db() -> dict:
         "item_prop": by_name["油纸伞"][0],       # ⑤ 有原文证据
         "item_shot": by_name["镜1"][0],          # ⑥ 镜头
         "item_rejected": int(rejected["id"]),    # ⑦ 已驳回
-        # missingOf() 逐项推出来的期望值（顺序就是页面上的顺序）
-        "miss_empty": ["参考图（第一张就是封面）", "一致性提示词", "简介",
-                       "人物档案（履历／性格／成长过程）", "至少一个服饰形态"],
-        "miss_prop": ["参考图（第一张就是封面）", "至少一个状态形态"],
     }
 
 
@@ -348,7 +333,7 @@ def main() -> int:
         cdp.cmd("Network.setCookie", name="fv_session", value=token,
                 url=BASE, path="/", httpOnly=True)
 
-        # ── 详情页 · missingOf 正例 ─────────────────────────────────────
+        # ── 详情页 · 已填档案 ───────────────────────────────────────────
         # 深链 `#assets/0/a<id>`：assets.js 的 render 先看 getParam('assets')，
         # 有值就整页交给 asset-detail.js（assets.js:184）。
         go(cdp, f"{BASE}/#assets/0/a{seed['rich']}")
@@ -360,11 +345,15 @@ def main() -> int:
               "阿雨" in head and "空人物" not in head and "老周" not in head,
               head.replace("\n", " ")[:70])
 
-        miss = card_text(cdp, "还缺什么") or ""
-        check("「还缺什么」算得准：资料齐的只剩参考图一项",
-              "1 项" in miss and "参考图" in miss
-              and "人物档案" not in miss and "形态" not in miss,
-              miss.replace("\n", " ")[:110])
+        detail_fields = """[
+          document.querySelector('#ad-summary')?.value,
+          document.querySelector('#ad-prompt')?.value,
+          document.querySelector('[data-ad-tab="refs"] .ad-sec-cnt')?.textContent,
+          document.querySelector('[data-ad-tab="profile"] .ad-sec-cnt')?.textContent,
+        ]"""
+        values = P.eval_js(cdp, detail_fields)
+        check("已填角色回显简介与提示词，并显示当前参考图和形态数量",
+              values == ["撑伞的人", "短发，米色风衣", "0", "1"], str(values))
 
         # 页头那个数是 SQL 里 json_each 数出来的，引用卡里那个数是 shots 接口
         # 算出来的——两条不同的代码路径，必须给出同一个数。
@@ -389,26 +378,52 @@ def main() -> int:
               "正被 1 条镜头引用" in modal and "删不掉" in modal and del_disabled is True,
               f"disabled={del_disabled}")
 
-        # ── 详情页 · missingOf 反例 ────────────────────────────────────
+        # ── 详情页 · 空白档案 ───────────────────────────────────────────
         go(cdp, f"{BASE}/#assets/0/a{seed['empty']}")
         wait_css(cdp, "#ad-name")
         time.sleep(0.6)
-        miss = card_text(cdp, "还缺什么") or ""
-        # 逐项点名而不只数个数：个数对了但列错项（比如列了"简介"两次、
-        # 漏了"人物档案"）同样是不对。
-        hit_items = [x for x in seed["miss_empty"] if x in miss]
-        check("「还缺什么」算得准：全空的报满 5 项且逐项点名",
-              "5 项" in miss and len(hit_items) == 5,
-              f"命中 {len(hit_items)}/5：{hit_items}")
+        values = P.eval_js(cdp, detail_fields)
+        profile_values = P.eval_js(cdp, "Array.from(document.querySelectorAll('.ad-profile-item p'), el => el.textContent)")
+        check("空白角色的简介、提示词、图、形态和档案均按空值显示",
+              values == ["", "", "0", "0"] and profile_values == ["—"] * 4,
+              f"表单和页签 {values} · 档案 {profile_values}")
 
         # ── 详情页 · 道具那一条的说法 ──────────────────────────────────
         go(cdp, f"{BASE}/#assets/0/a{seed['prop']}")
         wait_css(cdp, "#ad-name")
         time.sleep(0.6)
-        miss = card_text(cdp, "还缺什么") or ""
-        check("道具的形态缺项说「状态形态」而不是「服饰形态」",
-              "至少一个状态形态" in miss and "服饰" not in miss,
-              miss.replace("\n", " ")[:110])
+        P.eval_js(cdp, """(() => {
+          document.querySelector('[data-ad-tab="profile"]')?.click();
+          document.querySelector('[data-quick-variant]')?.click();
+        })()""")
+        wait_css(cdp, "dialog[open] [data-qv-type]")
+        variant_types = P.eval_js(cdp, "Array.from(document.querySelectorAll('[data-qv-type] option'), el => el.value)")
+        check("道具快速新建只提供道具形态和备选方案", variant_types == ["prop_form", "other"], str(variant_types))
+
+        P.eval_js(cdp, """(() => {
+          const originalFetch = window.fetch;
+          window.fetch = (url, options) => {
+            if (options?.method !== 'POST' || !String(url).endsWith('/variants')) {
+              return originalFetch(url, options);
+            }
+            return new Promise(resolve => {
+              window.__finishVariantRequest = () => {
+                window.fetch = originalFetch;
+                resolve(originalFetch(url, options));
+              };
+            });
+          };
+          document.querySelector('[data-qv-name]').value = '折叠油纸伞';
+          document.querySelector('[data-qv-save]').click();
+        })()""")
+        busy = P.eval_js(cdp, """(() => {
+          const button = document.querySelector('[data-qv-save]');
+          return [button.disabled, button.getAttribute('aria-busy'), button.textContent];
+        })()""")
+        P.eval_js(cdp, "window.__finishVariantRequest?.()")
+        created = wait_css(cdp, '.as-variant-head b') and "折叠油纸伞" in (card_text(cdp, "命名形态") or "")
+        check("快速新建保存时显示进行中态，成功后回显形态",
+              busy == [True, "true", "新建形态中…"] and created, f"进行中 {busy} · 回显 {created}")
 
         # 不被引用的资产：确认钮必须真的可点。只验"被引用时禁用"的话，
         # 一个恒禁用的实现也能绿——那是假绿。
@@ -430,7 +445,7 @@ def main() -> int:
         wait_css(cdp, "#ad-name")
         time.sleep(0.6)
         ghead = P.text_of(cdp, ".page-head") or ""
-        grid = P.eval_js(cdp, "document.querySelector('.form-grid')?.innerText") or ""
+        grid = P.eval_js(cdp, "document.querySelector('.ad-basic-form')?.innerText") or ""
         check("全局资产不给「升为全局」勾选框，并说明不能收回",
               "全局资产池" in ghead
               and not P.has(cdp, "#ad-global")
@@ -623,10 +638,10 @@ def main() -> int:
 # 变异清单：每条都在本机真跑过一遍（改一行 → 跑 → 看到指定的那条红 → 改回）。
 # 不做这一步的"全绿"没有信息量：断言写错的绿与被测代码正确的绿长得一模一样。
 MUTATIONS = """
-1. asset-workspaces.js:90  missingOf 删掉「参考图」那一行
-     → 「还缺什么」算得准：资料齐的只剩参考图一项            红
-2. asset-workspaces.js:99  道具分支改成 '至少一个视角形态'
-     → 道具的形态缺项说「状态形态」而不是「服饰形态」        红
+1. asset-detail.js  已有资产的参考图页签计数加一
+     → 已填角色、空白角色的实际页签计数                   红
+2. asset-detail.js  道具快速新建的「备选方案」改为服饰类型
+     → 道具快速新建只提供道具形态和备选方案               红
 3. asset-triage.js:109  同名／别名那个三元改成写死 '同名'
      → 别名命中的候选在它自己那一行说「别名命中」            红
 4. asset-triage.js:68   mergePlan 把 !(target.summary) 改成 target.summary
@@ -639,6 +654,10 @@ MUTATIONS = """
      → 详情页交棒到资产创作：工作区切过去且选中那一条资产    红
 8. asset-triage.js:110  镜头也放进"可接受"那一支（去掉 kind !== 'shot'）
      → 镜头候选只给 Markdown 导出，不给接受／拒绝／合并钮    红
+9. asset-detail.js  快速新建形态不向 run 传入保存按钮
+     → 快速新建保存时显示进行中态，成功后回显形态          红
+10. asset-detail.js  移除全局资产的不可收回提示
+     → 全局资产不给「升为全局」勾选框，并说明不能收回     红
 """
 
 

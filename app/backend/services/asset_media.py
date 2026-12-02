@@ -121,6 +121,15 @@ def _inbox_asset(asset_id: int, project_id: int, is_manager: bool) -> sqlite3.Ro
     return row
 
 
+def _cleanup_inbox_image(folder_fd: int, name: str, asset_id: int) -> None:
+    try:
+        os.unlink(name, dir_fd=folder_fd)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        _logger.warning("inbox_image_cleanup_failed asset=%s error=%s", asset_id, type(exc).__name__)
+
+
 def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
                        data: bytes, ext: str, purpose: str | None) -> tuple[str, str]:
     folder = FILES_DIR / str(asset_id)
@@ -132,34 +141,30 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         output_fd = os.open(name, flags, 0o644, dir_fd=folder_fd)
+        committed = False
         try:
             with os.fdopen(output_fd, "wb") as output:
                 output.write(data)
-            with transaction() as conn:
+            with transaction():
                 # 资产归属可能在文件准备期间变更，登记前持写锁复查。
                 asset = _inbox_asset(asset_id, project_id, is_manager)
-                row = assets.add_image(asset_id, relative_path)
-                if row is None:
-                    raise ContentOperationError(404, "资产不存在")
                 if purpose:
-                    purposes = json.loads(row["image_purposes"])
-                    stale_paths = [path for path, label in purposes.items()
-                                   if label == purpose and path != relative_path]
-                    for old_path in stale_paths:
-                        assets.remove_image(asset_id, old_path)
-                        purposes.pop(old_path, None)
-                    purposes[relative_path] = purpose
-                    conn.execute("UPDATE asset SET image_purposes = ? WHERE id = ?",
-                                 (json.dumps(purposes, ensure_ascii=False), asset_id))
-        except Exception:
-            os.unlink(name, dir_fd=folder_fd)
-            raise
+                    replaced = assets.replace_image_slot(asset_id, relative_path, purpose)
+                    if replaced is None:
+                        raise ContentOperationError(404, "资产不存在")
+                    stale_paths = replaced
+                elif assets.add_image(asset_id, relative_path) is None:
+                    raise ContentOperationError(404, "资产不存在")
+            committed = True
+        finally:
+            if not committed:
+                _cleanup_inbox_image(folder_fd, name, asset_id)
+        for old_path in stale_paths:
+            parts = Path(old_path).parts
+            if len(parts) == 2 and parts[0] == str(asset_id) and parts[1] != "..":
+                _cleanup_inbox_image(folder_fd, parts[1], asset_id)
     finally:
         os.close(folder_fd)
-    for old_path in stale_paths:
-        target = resolve_within(FILES_DIR, old_path)
-        if target is not None and target.is_file():
-            target.unlink()
     return relative_path, asset["name"]
 
 

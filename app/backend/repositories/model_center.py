@@ -14,13 +14,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Collection, Iterable, Mapping
 
-from db import get_conn
+from db import get_conn, transaction
 from repositories.ordering import backend_order, capability_order
 
 # 顺序和 provider_config 那条一样按能力排，界面不用二次排序。
 # CASE 片段只在 repositories/ordering.py 里有一份，这里拼一次给两处用。
 _ORDER = f"{capability_order()}, {backend_order()}"
+_RegistrationKey = tuple[str, str, str, str]
 
 
 class RegistrationError(ValueError):
@@ -51,26 +53,64 @@ class ModelCenterRepository:
                 (capability, backend, provider, model_code),
             ).fetchone()
 
+    def registration_index(self, rows: Iterable[sqlite3.Row]) -> dict[_RegistrationKey, sqlite3.Row]:
+        result: dict[_RegistrationKey, sqlite3.Row] = {}
+        for row in rows:
+            backend, provider = row["backend"], row["provider"]
+            name = provider.lower() if backend == "cloud" else provider
+            key = (row["capability"], backend, name, row["model_code"])
+            if row["enabled"]:
+                result.setdefault(key, row)
+            else:
+                result[key] = row
+        return result
+
+    def resolve_registration(self, key: _RegistrationKey, alternatives: tuple[str, ...],
+                             *, known: Mapping[_RegistrationKey, sqlite3.Row] | None = None
+                             ) -> sqlite3.Row | None:
+        """按请求名、供应商正式名与别名挑登记。云端同档有旧的重复行时，停用优先。"""
+        capability, backend, provider, model = key
+        names = (provider, *alternatives)
+        if backend == "cloud":
+            names = tuple(name.lower() for name in names)
+        names = tuple(dict.fromkeys(names))
+        if known is None:
+            placeholders = ",".join("?" for _ in names)
+            collation = " COLLATE NOCASE" if backend == "cloud" else ""
+            with get_conn() as conn:
+                rows = conn.execute(
+                    f"""SELECT * FROM model_registration
+                          WHERE capability = ? AND backend = ? AND model_code = ?
+                            AND provider{collation} IN ({placeholders})""",
+                    (capability, backend, model, *names),
+                ).fetchall()
+            known = self.registration_index(rows)
+        matches = [row for name in names if (row := known.get((capability, backend, name, model))) is not None]
+        if not matches:
+            return None
+        if backend == "cloud":
+            return next((row for row in matches if not row["enabled"]), matches[0])
+        return matches[0]
+
     def create(self, data: dict) -> sqlite3.Row:
         """新增登记。同键已存在就拒——静默覆盖会把人刚改的显示名与备注一起抹掉。"""
-        dup = self.find_registration(data["capability"], data["backend"],
-                                     data["provider"], data["model_code"])
-        if dup is not None:
-            raise RegistrationError(
-                f"这一档已经登记过了（#{dup['id']}）：{data['capability']}"
-                f"/{data['backend']}/{data['provider']}/{data['model_code']}。"
-                "要改就编辑那一条；要登记同一档的另一个本地版本，改「版本」那一栏，"
-                "不要再加一行——两行会让「这一档现在用哪个」变成猜。")
+        provider, code = data["provider"].strip(), data["model_code"].strip()
         caps = json.dumps(data.get("capabilities") or [], ensure_ascii=False)
-        with get_conn() as conn:
-            conn.execute(
+        with transaction() as conn:
+            dup = self.find_registration(data["capability"], data["backend"], provider, code)
+            if dup is not None:
+                raise RegistrationError(
+                    f"这一档已经登记过了（#{dup['id']}）：{data['capability']}"
+                    f"/{data['backend']}/{provider}/{code}。"
+                    "要改就编辑那一条；要登记同一档的另一个本地版本，改「版本」那一栏，"
+                    "不要再加一行——两行会让「这一档现在用哪个」变成猜。")
+            cur = conn.execute(
                 """INSERT INTO model_registration
                    (capability, backend, provider, model_code, display_name, source,
                     engine_code, version, artifact_path, remote_model_id,
                     capabilities_json, enabled, note, created_by)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (data["capability"], data["backend"], data["provider"].strip(),
-                 data["model_code"].strip(), data.get("display_name", "").strip(),
+                (data["capability"], data["backend"], provider, code, data.get("display_name", "").strip(),
                  data.get("source", "local"), data.get("engine_code", "").strip(),
                  data.get("version", "").strip(), data.get("artifact_path", "").strip(),
                  data.get("remote_model_id", "").strip(), caps,
@@ -78,8 +118,36 @@ class ModelCenterRepository:
                  data.get("created_by")),
             )
             row = conn.execute(
-                "SELECT * FROM model_registration ORDER BY id DESC LIMIT 1").fetchone()
+                "SELECT * FROM model_registration WHERE id = ?", (cur.lastrowid,)).fetchone()
         return row
+
+    def sync_cloud_registrations(self, models: Mapping[tuple[str, str, str], str],
+                                 retired: Collection[tuple[str, str]],
+                                 *, provider_aliases: Mapping[tuple[str, str], str],
+                                 user_id: int | None) -> tuple[int, int]:
+        """在一个写事务里补齐缺档与撤销明确退役的档，保留已有登记的手工配置。"""
+        if not models and not retired:
+            return 0, 0
+        with transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, capability, provider, model_code FROM model_registration WHERE backend = 'cloud'"
+            ).fetchall()
+            existing = {(row["capability"], provider_aliases.get((row["capability"], row["provider"].lower()), row["provider"]),
+                         row["model_code"]) for row in rows}
+            deleted = conn.executemany(
+                "DELETE FROM model_registration WHERE id = ?",
+                ((row["id"],) for row in rows
+                 if (row["provider"].strip().lower(), row["model_code"].strip().lower()) in retired),
+            ).rowcount
+            registered = conn.executemany(
+                """INSERT INTO model_registration
+                   (capability, backend, provider, model_code, display_name, source, engine_code, created_by)
+                   VALUES (?, 'cloud', ?, ?, ?, 'cloud', ?, ?)""",
+                ((capability, provider, code, label.strip(), provider, user_id)
+                 for (capability, provider, code), label in models.items()
+                 if (capability, provider, code) not in existing),
+            ).rowcount
+        return registered, deleted
 
     def update(self, reg_id: int, patch: dict) -> sqlite3.Row | None:
         """逐字段更新：只动 patch 里出现的键。

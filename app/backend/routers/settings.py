@@ -121,14 +121,15 @@ def available_providers(
         {(r["capability"], r["backend"], r["provider"], r["model"])
          for r in rows}, by_model=True)
     registrations = registration_repo.registrations()
-    disabled_keys = {(r["capability"], r["backend"], r["provider"], r["model_code"])
-                     for r in registrations if not r["enabled"]}
+    known = registration_repo.registration_index(registrations)
+    disabled_keys = {key for key, row in known.items() if not row["enabled"]}
     try:
         comfy_route = resolve_job_route(*COMFYUI_ROUTE)
     except JobInvalid:
         comfy_route = None
 
     out: list[ProviderOptionOut] = []
+    slot_registration_ids: set[int] = set()
     for row in rows:
         if not row["enabled"] or not row["provider"].strip() or not row["model"].strip():
             continue
@@ -136,6 +137,13 @@ def available_providers(
         if key in disabled_keys or key == COMFYUI_ROUTE or is_retired_cloud_model(*key[1:]):
             continue
         adapter = adapters.find(row["capability"], row["backend"], row["provider"])
+        if adapter is not None:
+            alternatives = (adapter.code, *adapter.aliases) if row["backend"] == "cloud" else (adapter.code,)
+            registration = registration_repo.resolve_registration(key, alternatives, known=known)
+            if registration is not None:
+                if not registration["enabled"]:
+                    continue
+                slot_registration_ids.add(registration["id"])
         # 提交弹窗要读这一份，所以同样用列表档超时：一个端点不通不该让弹窗卡住。
         health = adapters.health(row, probe_service=False,
                              probe_timeout=engines.LIST_TIMEOUT_SECONDS)
@@ -168,12 +176,16 @@ def available_providers(
     extra: list[dict] = []
     for reg in registrations:
         key = (reg["capability"], reg["backend"], reg["provider"], reg["model_code"])
-        if (not reg["enabled"] or key == COMFYUI_ROUTE or key in slot_keys
+        if (not reg["enabled"] or key == COMFYUI_ROUTE or key in slot_keys or reg["id"] in slot_registration_ids
                 or is_retired_cloud_model(*key[1:])):
             continue
         adapter = adapters.find(reg["capability"], reg["backend"], reg["provider"])
         if adapter is None:
             continue
+        if reg["backend"] == "cloud":
+            registration = registration_repo.resolve_registration(key, (adapter.code, *adapter.aliases), known=known)
+            if registration is not None and not registration["enabled"]:
+                continue
         extra.append({"reg": reg, "adapter": adapter, "key": key})
     if extra:
         # 这些档的验证史同样按档定向查：它们不在 provider_config 里，
@@ -209,7 +221,9 @@ def available_providers(
                 continue
             for spec in adapter.models:
                 key = (cap, "cloud", adapter.code, spec.code)
-                if key in seen_keys or key in disabled_keys or is_retired_cloud_model("cloud", adapter.code, spec.code):
+                if key in seen_keys or is_retired_cloud_model("cloud", adapter.code, spec.code):
+                    continue
+                if registration_repo.resolve_registration(key, adapter.aliases, known=known) is not None:
                     continue
                 seen_keys.add(key)
                 out.append(ProviderOptionOut(
@@ -228,7 +242,7 @@ def available_providers(
             cg_status = {}
         if cg_status.get("connected"):
             cg_key = ("text", "cloud", "chatgpt", "gpt-6.1-terra")
-            if cg_key not in seen_keys:
+            if cg_key not in seen_keys and cg_key not in disabled_keys:
                 seen_keys.add(cg_key)
                 out.append(ProviderOptionOut(
                     capability="text", capability_label=CAPABILITIES["text"],
@@ -256,7 +270,7 @@ def available_providers(
                 if "embed" in m_name.lower():
                     continue
                 key = ("text", "local", "ollama", m_name)
-                if key in seen_keys:
+                if key in seen_keys or key in disabled_keys:
                     continue
                 seen_keys.add(key)
                 out.append(ProviderOptionOut(

@@ -535,3 +535,42 @@ def test_import_inbox_images(client, as_role, fresh_project, tmp_path, monkeypat
         assert not (asset_media.FILES_DIR / old_front).exists()
 
 
+def test_inbox_replacement_remains_imported_if_old_file_cannot_be_deleted(as_role, fresh_project, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from services import asset_media
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    monkeypatch.setattr(asset_media, "INBOX_DIR", inbox)
+    client = as_role("editor")
+    project_id = fresh_project("editor")
+    asset_id = _mk_asset(client, project_id)["id"]
+    source = inbox / f"{asset_id}_front.png"
+    endpoint = f"/api/projects/{project_id}/assets/import-inbox"
+    source.write_bytes(_png())
+    initial = client.post(endpoint)
+    assert initial.status_code == 200, initial.text
+    old_path = initial.json()["imported"][0]["path"]
+    old_name = Path(old_path).name
+    unlink = asset_media.os.unlink
+
+    def fail_old_unlink(path, *, dir_fd=None):
+        if Path(path).name == old_name:
+            raise PermissionError("unavailable stale file")
+        return unlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(asset_media.os, "unlink", fail_old_unlink)
+    source.write_bytes(_png())
+    response = client.post(endpoint)
+    assert response.status_code == 200, response.text
+    imported = response.json()["imported"]
+    assert len(imported) == 1 and response.json()["skipped"] == []
+    registered = client.get(f"/api/assets/{asset_id}").json()
+    assert registered["ref_images"] == [imported[0]["path"]]
+    assert registered["image_purposes"] == {imported[0]["path"]: "封面定妆"}
+    assert (asset_media.FILES_DIR / old_path).is_file()
+    assert not source.exists()
+    assert client.post(endpoint).json()["imported"] == []
+
+

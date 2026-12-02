@@ -160,7 +160,7 @@ from .content_units import (
     list_variants, asset_row, asset_reference_rows,
 )
 from .asset_media import (
-    delete_asset, upload_asset_image, delete_asset_image, delete_variant,
+    INBOX_DIR, delete_asset, import_inbox_images, upload_asset_image, delete_asset_image, delete_variant,
     upload_variant_image, delete_variant_image, set_image_purpose,
     asset_reference_usage, replace_asset_references, character_appearances,
 )
@@ -169,12 +169,13 @@ from .asset_candidates import asset_candidate_review, update_asset_candidate_rev
 
 from .asset_vision import reverse_prompt
 from .asset_random import (
-    APPEARANCE_ATTR_SPECS, compose_consistency_prompt, random_character, reroll_character_attribute,
+    APPEARANCE_ATTR_SPECS, ATTR_SPECS_BY_KIND, PROP_ATTR_SPECS, SCENE_ATTR_SPECS,
+    compose_consistency_prompt, random_character, reroll_character_attribute,
 )
 from .asset_upscale import upscale_asset_image
 from .cloud_models import (
     RETIRED_CLOUD_MODELS, CloudModelSyncError, GeminiCloudModel, cached_gemini_cloud_models,
-    is_retired_cloud_model, sync_gemini_cloud_models, with_gemini_cloud_models,
+    is_retired_cloud_model, sync_all_cloud_models, sync_gemini_cloud_models, with_gemini_cloud_models,
 )
 
 __all__ = [
@@ -229,6 +230,8 @@ __all__ = [
     'asset_row',
     'asset_reference_rows',
     'delete_asset',
+    'INBOX_DIR',
+    'import_inbox_images',
     'upload_asset_image',
     'delete_asset_image',
     'delete_variant',
@@ -238,6 +241,9 @@ __all__ = [
     'reverse_prompt',
     'random_character',
     'APPEARANCE_ATTR_SPECS',
+    'ATTR_SPECS_BY_KIND',
+    'PROP_ATTR_SPECS',
+    'SCENE_ATTR_SPECS',
     'compose_consistency_prompt',
     'reroll_character_attribute',
     'RETIRED_CLOUD_MODELS',
@@ -245,6 +251,7 @@ __all__ = [
     'GeminiCloudModel',
     'cached_gemini_cloud_models',
     'is_retired_cloud_model',
+    'sync_all_cloud_models',
     'sync_gemini_cloud_models',
     'with_gemini_cloud_models',
     "prepare_job", "PreparedJob",

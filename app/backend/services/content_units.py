@@ -256,7 +256,7 @@ def create_asset(project_id: int, payload: AssetIn) -> AssetOut:
     if assets.exists_name(target, payload.kind, name):
         raise ContentOperationError(status_code=409,
                             detail="同一范围、同一类型里已经有这个名字，去合并而不是新建")
-    clean_attrs = clean_appearance_attrs(payload.appearance_attrs) if payload.kind == "character" else {}
+    clean_attrs = clean_appearance_attrs(payload.appearance_attrs, payload.kind)
     row = assets.create(target, payload.kind, name, payload.summary.strip(),
                         payload.consistency_prompt.strip(),
                         _clean_aliases(payload.aliases), clean_tags(payload.tags),
@@ -300,7 +300,7 @@ def update_asset(asset_id: int, payload: AssetIn, current) -> AssetOut:
     if assets.exists_name(target, payload.kind, name, exclude_id=asset_id):
         raise ContentOperationError(status_code=409,
                             detail="同一范围、同一类型里已经有这个名字，去合并而不是新建")
-    clean_attrs = clean_appearance_attrs(payload.appearance_attrs) if payload.kind == "character" else {}
+    clean_attrs = clean_appearance_attrs(payload.appearance_attrs, payload.kind)
     row = assets.update(asset_id, kind=payload.kind, name=name,
                         summary=payload.summary.strip(),
                         consistency_prompt=payload.consistency_prompt.strip(),

@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -196,7 +197,7 @@ def test_sync_all_registers_and_removes_retired(gemini_sync, monkeypatch, people
         return io.BytesIO(json.dumps({"data": [{"id": code} for code in ids]}).encode())
 
     monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", fake_open)
-    for provider, code in (("gemini", "gemini-4-argon"), ("volcengine", "doubao-seedream-5-0-260128")):
+    for provider, code in (("gemini", "gemini-4-argon"), ("ark", "doubao-seedream-5-0-260128")):
         model_center.create({"capability": "image", "backend": "cloud", "provider": provider, "model_code": code})
     disabled = model_center.find_registration("image", "cloud", "openai", "gpt-image-1")
     if disabled is None:
@@ -204,11 +205,12 @@ def test_sync_all_registers_and_removes_retired(gemini_sync, monkeypatch, people
                                         "model_code": "gpt-image-1", "enabled": False})
     else:
         model_center.update(disabled["id"], {"enabled": False})
+    model_center.update(disabled["id"], {"display_name": "手工名称", "note": "自定义备注"})
 
     result = cloud_models.sync_all_cloud_models(people["superadmin"]["id"], force=True)
     assert result["source"] == "gemini,volcengine,openai"
     assert result["deleted"] == 2
-    assert result["removed_retired"] == 4
+    assert result["added"] == 3 and result["removed_retired"] == 2
     assert result["registered"] > 0
     assert result["total"] == len(result["models"])
     for provider, capability, code in (("gemini", "image", "gemini-3.1-flash-image"),
@@ -218,9 +220,10 @@ def test_sync_all_registers_and_removes_retired(gemini_sync, monkeypatch, people
         row = model_center.find_registration(capability, "cloud", provider, code)
         assert row and row["enabled"] == 1 and row["source"] == "cloud"
         assert row["engine_code"] == provider and row["created_by"] == people["superadmin"]["id"]
-    assert model_center.registration(disabled["id"])["enabled"] == 0
+    saved = model_center.registration(disabled["id"])
+    assert saved["enabled"] == 0 and saved["display_name"] == "手工名称" and saved["note"] == "自定义备注"
     assert model_center.find_registration("image", "cloud", "gemini", "gemini-4-argon") is None
-    assert model_center.find_registration("image", "cloud", "volcengine", "doubao-seedream-5-0-260128") is None
+    assert model_center.find_registration("image", "cloud", "ark", "doubao-seedream-5-0-260128") is None
     assert "https://ark.example/api/v3/models" in calls
     assert "https://openai.example/v1/models" in calls
 
@@ -231,3 +234,62 @@ def test_sync_all_probe_failure_still_registers_curated(monkeypatch):
     result = cloud_models.sync_all_cloud_models()
     assert result["source"] == "volcengine"
     assert any(model["code"] == "doubao-seedream-5-5-261028" for model in result["models"])
+
+
+def test_sync_registration_rolls_back_deletion_and_insert_on_write_failure(app, monkeypatch):
+    from db import get_conn
+    from repositories.model_center import model_center
+
+    retired_code = "doubao-seedream-5-0-260128"
+    new_codes = ("doubao-seedream-atomic-first", "doubao-seedream-atomic-second")
+    retired = model_center.create({"capability": "image", "backend": "cloud", "provider": "volcengine",
+                                   "model_code": retired_code})
+    monkeypatch.setattr(cloud_models.secret_store, "resolve",
+                        lambda name: ("key" if name == "FV_KEY_VOLC" else "", "env"))
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", lambda *args, **kwargs: io.BytesIO(
+        json.dumps({"data": [{"id": code} for code in new_codes]}).encode(),
+    ))
+    with get_conn() as conn:
+        conn.execute("""CREATE TRIGGER reject_test_cloud_model BEFORE INSERT ON model_registration
+                         WHEN NEW.model_code = 'doubao-seedream-atomic-second'
+                         BEGIN SELECT RAISE(ABORT, 'test write failure'); END""")
+    try:
+        with pytest.raises((sqlite3.Error, cloud_models.CloudModelSyncError)) as exc:
+            cloud_models.sync_all_cloud_models()
+        assert model_center.registration(retired["id"]) is not None
+        assert all(model_center.find_registration("image", "cloud", "volcengine", code) is None
+                   for code in new_codes)
+        assert isinstance(exc.value, cloud_models.CloudModelSyncError) and exc.value.status_code == 503
+        assert "test write failure" not in str(exc.value)
+    finally:
+        with get_conn() as conn:
+            conn.execute("DROP TRIGGER reject_test_cloud_model")
+            conn.execute("DELETE FROM model_registration WHERE id = ? OR model_code IN (?, ?)",
+                         (retired["id"], *new_codes))
+
+
+def test_concurrent_cloud_sync_registers_each_model_once(app, monkeypatch):
+    from repositories.model_center import model_center
+
+    code = "gpt-image-concurrent-sync"
+    both_fetching = threading.Barrier(2)
+    monkeypatch.setattr(cloud_models.secret_store, "resolve",
+                        lambda name: ("key" if name == "OPENAI_API_KEY" else "", "env"))
+
+    def fake_open(req, *, timeout):
+        both_fetching.wait(timeout=5)
+        return io.BytesIO(json.dumps({"data": [{"id": code}]}).encode())
+
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", fake_open)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(cloud_models.sync_all_cloud_models)
+            second = pool.submit(cloud_models.sync_all_cloud_models)
+            counts = sorted([first.result(timeout=10)["registered"], second.result(timeout=10)["registered"]])
+        assert counts[0] == 0 < counts[1]
+        rows = [row for row in model_center.registrations() if row["model_code"] == code]
+        assert len(rows) == 1 and rows[0]["enabled"] == 1
+    finally:
+        row = model_center.find_registration("image", "cloud", "openai", code)
+        if row is not None:
+            model_center.delete(row["id"])

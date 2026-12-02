@@ -40,7 +40,7 @@ from .assets import (
     AssetGenOut, AssetGenPreviewOut, AssetImageImportIn, AssetImageImportOut, AssetImagePurposeIn,
     AssetImageBatchIn, AssetCandidateReviewIn, AssetReversePromptIn, AssetReversePromptOut,
     AssetRandomCharacterIn, AssetRandomCharacterOut, AssetImageUpscaleIn, AssetImageUpscaleOut,
-    AssetRerollAttrIn, AssetRerollAttrOut,
+    AssetRerollAttrIn, AssetRerollAttrOut, AssetInboxImageOut, AssetInboxSkippedOut, AssetInboxImportOut,
 )
 
 from .audio import (
@@ -57,7 +57,7 @@ from .content import (
     EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ContextIn, ShotOut, AssetIn,
     AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
     ShotExtractFrameIn, ShotExtractFrameOut, APPEARANCE_ATTR_KEYS, AppearanceAttrKey,
-    clean_appearance_attrs
+    ATTR_KEYS_BY_KIND, AssetAttrKey, PropAttrKey, SceneAttrKey, clean_appearance_attrs
 )
 
 from .costs import (
@@ -433,7 +433,9 @@ __all__ = [
     "AgentStepReviewOut", "AgentToolsOut", "AssetImpactOut", "AssetReversePromptIn",
     "AssetReversePromptOut", "AssetRandomCharacterIn", "AssetRandomCharacterOut",
     "APPEARANCE_ATTR_KEYS", "AppearanceAttrKey", "clean_appearance_attrs",
+    "ATTR_KEYS_BY_KIND", "AssetAttrKey", "PropAttrKey", "SceneAttrKey",
     "AssetRerollAttrIn", "AssetRerollAttrOut",
+    "AssetInboxImageOut", "AssetInboxSkippedOut", "AssetInboxImportOut",
     "AudioCapabilitiesOut",
     "AuthProfileOut", "ChatGPTAcceptOut", "ChatGPTConnectionOut", "ChatGPTDraftOut",
     "ChatGPTModelsOut", "ChatGPTUsageOut", "ComfyUICheckpointsOut", "ComfyUIInstanceOut",

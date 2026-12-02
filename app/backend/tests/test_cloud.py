@@ -748,11 +748,13 @@ def test_cloud_run_脱敏回执与响应上限及取消结构化错误码(monkey
     assert extra["code"] == "UnsupportedOperation"
 
 
-def test_gemini_image_runner_and_adapter(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_reference", [False, True])
+def test_gemini_image_runner_and_adapter(tmp_path, monkeypatch, with_reference):
     import base64
     import adapters
     import cloud_run
     import runners
+    from runners_pkg import inputs
 
     adapter = adapters.find("image", "cloud", "gemini")
     assert adapter is not None
@@ -767,7 +769,14 @@ def test_gemini_image_runner_and_adapter(tmp_path, monkeypatch):
         "model_code": "gemini-3.1-flash-image",
         "prompt_snapshot": "1boy, xianxia sword cultivator",
     }
-    spec = runners.build(job, {"width": 768, "height": 1024}, tmp_path)
+    params = {"width": 768, "height": 1024}
+    reference = tmp_path / "reference.webp"
+    if with_reference:
+        monkeypatch.setattr(inputs, "JOBS_DIR", tmp_path)
+        monkeypatch.setattr(inputs, "_job_dir_root", lambda _job_id: tmp_path)
+        reference.write_bytes(b"RIFF\xff\x00\x00\x00WEBP-reference")
+        params["image"] = str(reference)
+    spec = runners.build(job, params, tmp_path)
     assert spec.media == "image"
     assert spec.expected[0].name == "901-gemini.png"
     req_data = json.loads((tmp_path / "901-cloud-request.json").read_text(encoding="utf-8"))
@@ -802,6 +811,10 @@ def test_gemini_image_runner_and_adapter(tmp_path, monkeypatch):
     assert (tmp_path / "901-gemini.png").read_bytes() == fake_png
     assert captured["body"]["generationConfig"]["responseModalities"] == ["IMAGE"]
     assert captured["body"]["generationConfig"]["imageConfig"]["aspectRatio"] == "3:4"
+    parts = captured["body"]["contents"][0]["parts"]
+    reference_parts = [{"inlineData": {"mimeType": "image/webp",
+                                      "data": base64.b64encode(reference.read_bytes()).decode("ascii")}}] if with_reference else []
+    assert parts == [*reference_parts, {"text": job["prompt_snapshot"]}]
 
 
 
@@ -876,14 +889,36 @@ def test_volc_image_adapter_specs():
         adapter = adapters.find("image", "cloud", alias)
         assert adapter.code == "volcengine" and adapter.key_env == "FV_KEY_VOLC"
     assert [(m.code, m.prices[0].amount_micros) for m in adapter.models] == [
-        ("doubao-seedream-5-5-261028", 28_000), ("doubao-seedream-5-0-pro-260628", 25_000),
-        ("doubao-seedream-5-0-flash-260915", 15_000), ("doubao-seedream-4-0-20260415", 20_000),
+        ("doubao-seedream-5-5-261028", 230_000), ("doubao-seedream-5-0-pro-260628", 250_000),
+        ("doubao-seedream-5-0-flash-260915", 150_000), ("doubao-seedream-4-0-20260415", 200_000),
     ]
     for model in adapter.models:
         params = {p.name: p for p in model.params}
         assert set(params) == {"width", "height", "aspect_ratio", "watermark", "image"}
         assert (params["width"].default, params["width"].minimum, params["width"].maximum) == (2048, 256, 4096)
         assert params["watermark"].default is False and not params["image"].required
+
+
+def test_cloud_runner_uses_configured_key_for_provider_alias(monkeypatch, tmp_path, provider_state):
+    from db import get_conn
+
+    key_env = "FV_SEEDREAM_TEST_KEY"
+    monkeypatch.delenv("FV_KEY_VOLC", raising=False)
+    monkeypatch.setenv(key_env, SECRET)
+    job = {
+        "id": 901, "capability": "image", "execution_mode": "cloud", "provider_code": "volcengine",
+        "model_code": "doubao-seedream-5-5-261028", "prompt_snapshot": "cat",
+    }
+    with get_conn() as conn:
+        conn.execute("""UPDATE provider_config SET provider = 'Ark', model = ?, key_env = ?
+                         WHERE capability = 'image' AND backend = 'cloud'""", (job["model_code"], key_env))
+
+    spec = runners.build(job, {}, tmp_path)
+    request = json.loads((tmp_path / "901-cloud-request.json").read_text(encoding="utf-8"))
+    assert request["provider"] == "volcengine" and request["key_env"] == key_env
+    assert key_env in spec.pass_env
+    assert SECRET not in json.dumps(request)
+    assert adapters.resolved_key_env("openai", "image", "cloud") == "OPENAI_API_KEY"
 
 
 @pytest.mark.parametrize("params,size", [
@@ -934,3 +969,34 @@ def test_volc_image_reference(monkeypatch, tmp_path):
     assert calls[0][1]["image"] == "data:image/jpeg;base64," + base64.b64encode(b"reference").decode()
     assert calls[0][1]["watermark"] is True
     assert out.read_bytes() == b"edited"
+
+
+@pytest.mark.parametrize("provider,key_env,model", [
+    ("openai", "OPENAI_API_KEY", "gpt-image-1"),
+    ("volcengine", "FV_KEY_VOLC", "doubao-seedream-5-5-261028"),
+    ("gemini", "GEMINI_API_KEY", "gemini-3.1-flash-image"),
+])
+@pytest.mark.parametrize("empty_file", [False, True], ids=["missing", "empty"])
+def test_cloud_image_bad_reference_fails_before_request(monkeypatch, tmp_path, provider, key_env, model, empty_file):
+    monkeypatch.setenv(key_env, SECRET)
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("A reference-image job must never fall back to a paid text-to-image call")
+
+    monkeypatch.setattr(cloud_run.safenet, "safe_urlopen", unexpected_request)
+    monkeypatch.setattr(cloud_run, "_post_json", unexpected_request)
+    request, receipt, output = (tmp_path / name for name in ("request.json", "result.json", "out.png"))
+    reference = tmp_path / "reference.png"
+    if empty_file:
+        reference.touch()
+    request.write_text(json.dumps({
+        "provider": provider, "key_env": key_env, "capability": "image", "model": model,
+        "prompt": "turn around", "reference_image": str(reference),
+        "output": str(output), "result": str(receipt),
+    }), encoding="utf-8")
+
+    assert cloud_run.run(request) == 2
+    result = json.loads(receipt.read_text(encoding="utf-8"))
+    assert not result["ok"] and result["error"]["code"] == "reference_image_unavailable"
+    assert str(tmp_path) not in result["error"]["message"]
+    assert not output.exists()

@@ -140,8 +140,11 @@ def resolved_key_env(provider: str, capability: str, backend: str,
         row = providers.slot(capability, backend)
     configured = ""
     if row is not None and "key_env" in row.keys():
-        # 槽位换了 provider 时，旧行里那个变量名不属于新 provider，回落清单名。
-        if (row["provider"] or "").strip() == (provider or "").strip():
+        # 别名共用同一供应商配置。切换到另一家时使用它自己的清单建议名。
+        name = (provider or "").strip().lower()
+        slot_name = (row["provider"] or "").strip().lower()
+        adapter = _INDEX.get((capability, backend, name))
+        if name == slot_name or (adapter is not None and adapter is _INDEX.get((capability, backend, slot_name))):
             configured = row["key_env"] or ""
     return effective_key_env(provider, configured, capability, backend)
 

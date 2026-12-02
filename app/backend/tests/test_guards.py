@@ -62,6 +62,7 @@ ROUTES = [
     # ---------- 资产 ----------
     ("GET", "/api/projects/{p}/assets", None, 404),
     ("POST", "/api/projects/{p}/assets", {"kind": "character", "name": "越权角色"}, 404),
+    ("POST", "/api/projects/{p}/assets/import-inbox", None, 404),
     ("POST", "/api/projects/{p}/assets/random-character", {}, 404),
     ("POST", "/api/projects/{p}/assets/reroll-attribute", {"field": "hair_accessory"}, 404),
     ("GET", "/api/assets/{a}", None, 404),

@@ -151,7 +151,7 @@ def cached_gemini_cloud_models() -> tuple[GeminiCloudModel, ...]:
     return cache.models if key and cache.identity == identity else ()
 
 
-def _fallback_spec(adapter: adapters.Adapter, code: str) -> tuple[tuple, tuple]:
+def _fallback_spec(adapter: adapters.Adapter, code: str) -> tuple[tuple[adapters.Param, ...], tuple[adapters.Price, ...]]:
     if not adapter.models:
         return (), ()
     lower = code.lower()
@@ -167,17 +167,19 @@ def with_gemini_cloud_models(adapter: adapters.Adapter,
     if adapter.backend != "cloud" or adapter.code != "gemini" or not models:
         return adapter
     known = {spec.code for spec in adapter.models}
-    discovered = tuple(
-        adapters.ModelSpec(
+    discovered = []
+    for model in models:
+        if model.capability != adapter.capability or model.code in known:
+            continue
+        params, prices = _fallback_spec(adapter, model.code)
+        discovered.append(adapters.ModelSpec(
             code=model.code,
             label=model.label,
-            params=_fallback_spec(adapter, model.code)[0],
-            prices=_fallback_spec(adapter, model.code)[1],
+            params=params,
+            prices=prices,
             note="由 Gemini 模型目录同步发现，参数与参考计价继承自同系列基准档。",
-        )
-        for model in models if model.capability == adapter.capability and model.code not in known
-    )
-    return replace(adapter, models=adapter.models + discovered) if discovered else adapter
+        ))
+    return replace(adapter, models=adapter.models + tuple(discovered)) if discovered else adapter
 
 
 def _summary(source: str, models: tuple[GeminiCloudModel, ...] = (), *,
@@ -350,12 +352,15 @@ def sync_all_cloud_models(user_id: int | None = None, *, force: bool = False) ->
         ("openai", "OPENAI_API_KEY"))}
     configured = [provider for provider, key in keys.items() if key]
     models: dict[tuple[str, str, str], dict[str, str]] = {}
+    provider_aliases: dict[tuple[str, str], str] = {}
     discovered = retired = 0
     for provider in configured:
         for adapter in adapters.ADAPTERS:
             if (adapter.backend == "cloud" and adapter.code == provider
                     and adapter.capability in ("image", "text")
                     and (provider == "gemini" or adapter.capability == "image")):
+                provider_aliases.update({(adapter.capability, name.lower()): provider
+                                         for name in (adapter.code, *adapter.aliases)})
                 for spec in adapter.models:
                     if not is_retired_cloud_model("cloud", provider, spec.code):
                         models[(adapter.capability, provider, spec.code)] = {
@@ -376,7 +381,8 @@ def sync_all_cloud_models(user_id: int | None = None, *, force: bool = False) ->
     retired_keys = {key for provider in configured for key in _RETIRED_KEYS.get(provider, ())}
     try:
         registered, deleted = model_center.sync_cloud_registrations(
-            {identity: model["label"] for identity, model in models.items()}, retired_keys, user_id=user_id,
+            {identity: model["label"] for identity, model in models.items()}, retired_keys,
+            provider_aliases=provider_aliases, user_id=user_id,
         )
     except sqlite3.Error:
         raise CloudModelSyncError(503, "云端模型登记写入失败，请稍后重试") from None
