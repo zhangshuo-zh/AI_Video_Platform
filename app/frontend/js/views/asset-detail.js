@@ -64,10 +64,10 @@ let basicDraft = null;
 const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt';
 const PROMPT_HISTORY_LIMIT = 8;
 const EXPRESSION_PRESETS = [
-  { key: 'smile', label: '自然微笑', zh: '温柔元气的自然微笑，眼神明亮放松', en: 'warm, lively natural smile with bright relaxed eyes' },
+  { key: 'smile', label: '自然微笑', zh: '唇角轻扬的温柔浅笑（抿唇不露齿），眼神柔和放松', en: 'gentle, subtle closed-mouth smile (lips softly closed, no teeth showing), soft warm relaxed eyes, serene demeanor' },
   { key: 'calm', label: '平静', zh: '日常放松的平静神态，嘴角自然微抿', en: 'calm, relaxed everyday expression with softly closed lips' },
   { key: 'surprised', label: '惊讶', zh: '睁大双眼、微微张嘴的惊讶神态', en: 'wide-eyed surprised expression with slightly parted lips' },
-  { key: 'shy', label: '害羞', zh: '脸颊微红、眼神略微闪躲的可爱害羞神态', en: 'cute shy expression with faintly blushed cheeks and slightly averted gaze' },
+  { key: 'shy', label: '害羞', zh: '脸颊与耳尖微红、眼神略向侧下方闪躲的含蓄害羞神态', en: 'subtle shy expression with faintly blushed cheeks and ears, eyes glancing slightly aside' },
   { key: 'serious', label: '认真', zh: '眉眼微蹙、目光专注坚定的认真/战斗神态', en: 'focused, determined serious combat expression with slightly furrowed brows' },
   { key: 'aggrieved', label: '委屈', zh: '微微嘟嘴、眼眶湿润略带委屈的撒娇神态', en: 'slightly pouting, teary-eyed aggrieved expression' },
 ];
