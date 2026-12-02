@@ -444,7 +444,7 @@ export async function renderDetail(id) {
                 <textarea id="ad-summary" class="ctl" rows="2" maxlength="500"
                           ${canEdit ? '' : 'disabled'}>${escapeHtml(a.summary)}</textarea>
               </div>
-              <div class="ad-field ad-field-full">
+              <div class="ad-field ad-field-full ad-field-inline">
                 <span class="ad-field-label">归属</span>
                 ${isGlobal
                   ? '<span class="t-dim">全局资产池 —— 已属于所有项目，不能收回成单个项目资产'
@@ -453,10 +453,10 @@ export async function renderDetail(id) {
                       ? `<label class="chk"><input type="checkbox" id="ad-global">
                            <span>${isNew ? '放进全局资产池（各项目都能引用，不属于当前项目）' : '升为全局资产（id 不变，现有引用照旧有效）'}</span></label>`
                       : '<span class="t-dim">本项目资产（全局资产只有管理员能建）</span>')}
+                ${isNew ? ''
+                  : `<span class="modal-meta ad-scope-meta">创建于 ${a.created_at}　最后修改 ${a.updated_at}${canEdit ? '' : '　· 你对此资产只读'}</span>`}
               </div>
             </div>
-            ${isNew ? ''
-              : `<p class="modal-meta">创建于 ${a.created_at}　最后修改 ${a.updated_at}${canEdit ? '' : '　· 你对此资产只读'}</p>`}
             ${a.ref_shot_count ? `<p class="note" style="margin-top:8px">当前被 <b>${a.ref_shot_count}</b> 条镜头引用${signedCount ? `（含 <b>${signedCount}</b> 条已签字正式产物）` : ''}${impactCounts?.stale ? `，其中 <b>${impactCounts.stale}</b> 镜源已过期` : ''}；修改一致性提示词或更换封面后，相关镜头产物将标记为源已变。</p>` : ''}
           </div>
         </div>
