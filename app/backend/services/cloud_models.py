@@ -1,4 +1,4 @@
-"""按需同步 Gemini 模型目录，供模型中心与适配器读取。"""
+"""同步云端模型登记，并发布供 API 与 Worker 共读的 Gemini 模型目录。"""
 from __future__ import annotations
 
 import fcntl
@@ -23,13 +23,17 @@ import config
 import safenet
 import secret_store
 from cloud_run import DEFAULT_GEMINI_BASE
-from repositories.model_center import model_center, RegistrationError
-from repositories.model_center import model_center, RegistrationError
+from repositories.model_center import model_center
 
-RETIRED_CLOUD_MODELS = {"gemini-4-argon", "doubao-seedream-5-0-260128"}
 _RETIRED_BY_PROVIDER = {"gemini": {"gemini-4-argon"},
                         "volcengine": {"doubao-seedream-5-0-260128"}}
-_GEMINI_PROVIDERS = {"gemini", "google-gemini", "gemini-api", "nano-banana"}
+RETIRED_CLOUD_MODELS = set().union(*_RETIRED_BY_PROVIDER.values())
+_RETIRED_KEYS = {
+    provider: {(name, code) for adapter in adapters.ADAPTERS
+               if adapter.backend == "cloud" and adapter.code == provider
+               for name in (adapter.code, *adapter.aliases) for code in codes}
+    for provider, codes in _RETIRED_BY_PROVIDER.items()
+}
 _CACHE_SECONDS = 3600
 _MODEL_CODE = re.compile(r"[A-Za-z0-9._-]{1,80}")
 _EXCLUDED_MARKERS = (
@@ -68,7 +72,7 @@ def _snapshot_path() -> Path:
 
 
 def _credentials() -> tuple[str, str, str]:
-    key, _ = secret_store.resolve("GEMINI_API_KEY")
+    key = _sync_key("GEMINI_API_KEY")
     base = (os.environ.get("GEMINI_BASE_URL") or DEFAULT_GEMINI_BASE).strip().rstrip("/")
     identity = hashlib.sha256(f"{base}\0{key}".encode()).hexdigest()
     return base, key, identity
@@ -131,11 +135,8 @@ def _sync_lock(path: Path, deadline: float) -> Iterator[None]:
 
 
 def is_retired_cloud_model(backend: str, provider: str, code: str) -> bool:
-    provider = provider.strip().lower()
-    if provider in _GEMINI_PROVIDERS:
-        provider = "gemini"
-    return (backend == "cloud" and code.strip().lower()
-            in _RETIRED_BY_PROVIDER.get(provider, set()))
+    key = (provider.strip().lower(), code.strip().lower())
+    return backend == "cloud" and any(key in keys for keys in _RETIRED_KEYS.values())
 
 
 def cached_gemini_cloud_models() -> tuple[GeminiCloudModel, ...]:
@@ -145,9 +146,20 @@ def cached_gemini_cloud_models() -> tuple[GeminiCloudModel, ...]:
         return ()
     try:
         _, key, identity = _credentials()
-    except (sqlite3.Error, secret_store.SecretStoreUnavailable, secret_store.InvalidTag, ValueError, TypeError):
+    except (CloudModelSyncError, ValueError):
         return ()
     return cache.models if key and cache.identity == identity else ()
+
+
+def _fallback_spec(adapter: adapters.Adapter, code: str) -> tuple[tuple, tuple]:
+    if not adapter.models:
+        return (), ()
+    lower = code.lower()
+    match = next((m for m in adapter.models if "pro" in lower and "pro" in m.code.lower()), None)
+    if match is None and "lite" in lower:
+        match = next((m for m in adapter.models if "lite" in m.code.lower()), None)
+    base_spec = match or adapter.models[0]
+    return base_spec.params, base_spec.prices
 
 
 def with_gemini_cloud_models(adapter: adapters.Adapter,
@@ -156,8 +168,13 @@ def with_gemini_cloud_models(adapter: adapters.Adapter,
         return adapter
     known = {spec.code for spec in adapter.models}
     discovered = tuple(
-        adapters.ModelSpec(code=model.code, label=model.label,
-                           note="由 Gemini 模型目录同步发现，参数与计价待核验。")
+        adapters.ModelSpec(
+            code=model.code,
+            label=model.label,
+            params=_fallback_spec(adapter, model.code)[0],
+            prices=_fallback_spec(adapter, model.code)[1],
+            note="由 Gemini 模型目录同步发现，参数与参考计价继承自同系列基准档。",
+        )
         for model in models if model.capability == adapter.capability and model.code not in known
     )
     return replace(adapter, models=adapter.models + discovered) if discovered else adapter
@@ -235,18 +252,18 @@ def _fetch_models(base: str, key: str, deadline: float) -> tuple[tuple[GeminiClo
     raise ValueError("Gemini model list has too many pages")
 
 
-def _sync_credentials() -> tuple[str, str, str]:
+def _sync_key(name: str) -> str:
     try:
-        return _credentials()
+        return secret_store.resolve(name)[0]
     except (sqlite3.Error, secret_store.SecretStoreUnavailable, secret_store.InvalidTag, ValueError, TypeError):
-        raise CloudModelSyncError(424, "GEMINI_API_KEY 无法读取，请检查供应商密钥配置") from None
+        raise CloudModelSyncError(424, f"{name} 无法读取，请检查供应商密钥配置") from None
 
 
 def sync_gemini_cloud_models(*, force: bool = False) -> dict:
     """跨 API 进程和 Worker 发布成功快照，同一身份的并发刷新复用结果。"""
     deadline = time.monotonic() + _SYNC_SECONDS
     path = _snapshot_path()
-    _, key, identity = _sync_credentials()
+    _, key, identity = _credentials()
     if not key:
         return _summary("no_key")
     observed = _load_snapshot(path)
@@ -255,7 +272,7 @@ def sync_gemini_cloud_models(*, force: bool = False) -> dict:
 
     try:
         with _sync_lock(path.with_suffix(".lock"), deadline):
-            base, key, identity = _sync_credentials()
+            base, key, identity = _credentials()
             if not key:
                 return _summary("no_key")
             current = _load_snapshot(path)
@@ -263,7 +280,7 @@ def sync_gemini_cloud_models(*, force: bool = False) -> dict:
                     and (not force or current != observed)):
                 return _summary("cache", current.models, removed_retired=current.removed_retired)
             models, retired = _fetch_models(base, key, deadline)
-            _, _, current_identity = _sync_credentials()
+            _, _, current_identity = _credentials()
             if current_identity != identity:
                 raise CloudModelSyncError(409, "Gemini 配置已变化，请重新同步目录")
             known = {(adapter.capability, spec.code) for adapter in adapters.ADAPTERS
@@ -328,11 +345,11 @@ def _probe_image_models(provider: str, key: str) -> tuple[list[dict], int]:
 
 
 def sync_all_cloud_models(user_id: int | None = None, *, force: bool = False) -> dict:
-    keys = {provider: secret_store.resolve(name)[0] for provider, name in (
+    keys = {provider: _sync_key(name) for provider, name in (
         ("gemini", "GEMINI_API_KEY"), ("volcengine", "FV_KEY_VOLC"),
         ("openai", "OPENAI_API_KEY"))}
     configured = [provider for provider, key in keys.items() if key]
-    models = {}
+    models: dict[tuple[str, str, str], dict[str, str]] = {}
     discovered = retired = 0
     for provider in configured:
         for adapter in adapters.ADAPTERS:
@@ -341,7 +358,7 @@ def sync_all_cloud_models(user_id: int | None = None, *, force: bool = False) ->
                     and (provider == "gemini" or adapter.capability == "image")):
                 for spec in adapter.models:
                     if not is_retired_cloud_model("cloud", provider, spec.code):
-                        models[(provider, adapter.capability, spec.code)] = {
+                        models[(adapter.capability, provider, spec.code)] = {
                             "code": spec.code, "label": spec.label, "capability": adapter.capability}
         if provider == "gemini":
             result = sync_gemini_cloud_models(force=force)
@@ -351,31 +368,18 @@ def sync_all_cloud_models(user_id: int | None = None, *, force: bool = False) ->
             live, filtered = _probe_image_models(provider, keys[provider])
         retired += filtered
         for model in live:
-            identity = (provider, model["capability"], model["code"])
+            identity = (model["capability"], provider, model["code"])
             if identity not in models and provider != "gemini":
                 discovered += 1
             models.setdefault(identity, model)
 
-    deleted = 0
-    for row in model_center.registrations():
-        provider = row["provider"].strip().lower()
-        canonical = "gemini" if provider in _GEMINI_PROVIDERS else provider
-        if canonical in configured and is_retired_cloud_model(row["backend"], provider, row["model_code"]):
-            deleted += int(model_center.delete(row["id"]))
-    registered = 0
-    for (provider, capability, code), model in models.items():
-        if model_center.find_registration(capability, "cloud", provider, code) is not None:
-            continue
-        try:
-            model_center.create({"capability": capability, "backend": "cloud", "provider": provider,
-                                 "model_code": code, "display_name": model["label"],
-                                 "source": "cloud", "engine_code": provider,
-                                 "enabled": True, "created_by": user_id})
-            registered += 1
-        except RegistrationError:
-            # Another sync may have registered the same model after the lookup.
-            if model_center.find_registration(capability, "cloud", provider, code) is None:
-                raise
-    return {"added": discovered + registered, "removed_retired": retired + deleted,
+    retired_keys = {key for provider in configured for key in _RETIRED_KEYS.get(provider, ())}
+    try:
+        registered, deleted = model_center.sync_cloud_registrations(
+            {identity: model["label"] for identity, model in models.items()}, retired_keys, user_id=user_id,
+        )
+    except sqlite3.Error:
+        raise CloudModelSyncError(503, "云端模型登记写入失败，请稍后重试") from None
+    return {"added": discovered, "removed_retired": retired,
             "registered": registered, "deleted": deleted, "total": len(models),
             "source": ",".join(configured) or "no_key", "models": list(models.values())}

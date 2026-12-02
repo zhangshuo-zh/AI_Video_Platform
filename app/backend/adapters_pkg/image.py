@@ -218,6 +218,30 @@ _GEMINI_IMAGE = Adapter(
                 ),
             ),
         ),
+        *(
+            ModelSpec(
+                code=code,
+                label=label,
+                params=_GEMINI_IMAGE_PARAMS,
+                prices=(
+                    Price(
+                        label="标准出图（每张）",
+                        unit="image",
+                        currency="USD",
+                        amount_micros=amount,
+                        default_quantity=1,
+                        source=f"Google Gemini API 官方定价参考：{label} ~${amount / 1_000_000:.3f}/image",
+                    ),
+                ),
+            )
+            for code, label, amount in (
+                ("gemini-3-pro-image", "Gemini 3 Pro Image", 134_000),
+                ("gemini-3-pro-image-preview", "Gemini 3 Pro Image Preview", 134_000),
+                ("nano-banana-pro-preview", "Nano Banana Pro Preview", 134_000),
+                ("gemini-3.1-flash-image-preview", "Gemini 3.1 Flash Image Preview", 67_000),
+                ("gemini-3.1-flash-lite-image", "Gemini 3.1 Flash Lite Image", 30_000),
+            )
+        ),
     ),
 )
 
