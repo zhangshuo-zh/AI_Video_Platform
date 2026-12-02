@@ -69,7 +69,10 @@ export function closeDetail(viewId) {
 
 export async function renderView(id) {
   const seq = ++renderSeq;
-  if (!(await guardEdit({ view: id, project: store.currentId, sub: getSub(id) ?? (id === 'writing' ? 2 : 0), document: id === 'writing' ? getParam(id) : undefined }))) return;
+  const guardTarget = { view: id, project: store.currentId, sub: getSub(id) ?? (id === 'writing' ? 2 : 0) };
+  if (id === 'writing') guardTarget.document = getParam(id);
+  if (id === 'assets') guardTarget.asset = getParam(id);
+  if (!(await guardEdit(guardTarget))) return;
   if (seq !== renderSeq) return;
   // 视图按需加载（2026-11-11 审计 F-06）。这一句必须在**任何** DOM 改动之前
   // await：取模块要走一次网络，中途人可能已经点了别处，等它回来再看 seq。

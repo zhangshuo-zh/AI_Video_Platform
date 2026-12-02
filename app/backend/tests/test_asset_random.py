@@ -504,4 +504,85 @@ def test_reroll_character_attribute_guards_and_context(client, as_role, seeded, 
         assert "当前角色为男性" in captured[2]
 
 
+def test_scene_and_prop_random_and_reroll(client, as_role, seeded, monkeypatch):
+    from services import asset_random
+
+    scene_prompt = asset_random.compose_consistency_prompt({
+        "vibe_render": "电影级 UE5 写实向",
+        "space_layout": "石阶从前景通向中庭",
+        "lighting_weather": "薄雾清晨，东侧斜光",
+    }, kind="scene")
+    assert "不同镜头下空间布局、光照与核心地标保持一致" in scene_prompt
+
+    prop_prompt = asset_random.compose_consistency_prompt({
+        "shape_scale": "掌心大小的扁圆表壳",
+        "material_craft": "冲压黄铜外壳",
+    }, kind="prop")
+    assert "不同视角下道具比例、材质与部件位置保持一致" in prop_prompt
+
+    captured = []
+
+    def fake_ollama(instruction, model, deadline):
+        captured.append(instruction)
+        if "需要重设的唯一字段" in instruction:
+            return json.dumps({"value": "夕阳斜照，暖金余晖穿过檐角"}, ensure_ascii=False), "qwen3:8b"
+        if '"space_layout"' in instruction:
+            return json.dumps({
+                "name": "听雨轩中庭",
+                "summary": "古朴木构庭院，青石铺地。",
+                "tags": ["古风", "庭院", "清晨"],
+                "appearance_attrs": {
+                    "vibe_render": "国漫 CG 质感，幽静清冷",
+                    "space_layout": "石阶连通回廊与中央水池",
+                    "architecture": "宋代木构飞檐",
+                    "lighting_weather": "细雨微雾，柔光漫射",
+                    "palette_material": "灰青石板配深栗木柱",
+                    "focal_landmarks": "水池中央立一尊青铜鹤灯",
+                },
+            }, ensure_ascii=False), "qwen3:8b"
+        return json.dumps({
+            "name": "青铜引灵盘",
+            "summary": "刻有星宿纹样的古铜罗盘。",
+            "tags": ["法器", "青铜", "星纹"],
+            "appearance_attrs": {
+                "vibe_render": "写实古风质感",
+                "shape_scale": "掌心大小的八角盘体",
+                "material_craft": "铸造青铜配玉石指针",
+                "color_finish": "墨绿铜锈与暗金刻度",
+                "wear_detail": "盘缘有轻微磕碰划痕",
+                "functional_parts": "中央可旋转磁针与外圈卡扣",
+            },
+        }, ensure_ascii=False), "qwen3:8b"
+
+    monkeypatch.setattr(asset_random, "_run_ollama", fake_ollama)
+    pid = seeded["project_id"]
+    with as_role("editor") as c:
+        s_rand = c.post(f"/api/projects/{pid}/assets/random-character", json={"kind": "scene", "execution_mode": "local"})
+        assert s_rand.status_code == 200, s_rand.text
+        assert s_rand.json()["appearance_attrs"]["space_layout"] == "石阶连通回廊与中央水池"
+        assert "空间布局" in s_rand.json()["consistency_prompt"]
+
+        p_rand = c.post(f"/api/projects/{pid}/assets/random-character", json={"kind": "prop", "execution_mode": "local"})
+        assert p_rand.status_code == 200, p_rand.text
+        assert p_rand.json()["appearance_attrs"]["material_craft"] == "铸造青铜配玉石指针"
+        assert "部件位置" in p_rand.json()["consistency_prompt"]
+
+        reroll = c.post(f"/api/projects/{pid}/assets/reroll-attribute", json={
+            "kind": "scene",
+            "field": "lighting_weather",
+            "name": "听雨轩中庭",
+            "current_attrs": {"space_layout": "石阶连通回廊与中央水池"},
+            "execution_mode": "local",
+        })
+        assert reroll.status_code == 200, reroll.text
+        assert reroll.json()["value"] == "夕阳斜照，暖金余晖穿过檐角"
+
+        bad = c.post(f"/api/projects/{pid}/assets/reroll-attribute", json={
+            "kind": "scene",
+            "field": "hair_accessory",
+            "execution_mode": "local",
+        })
+        assert bad.status_code == 422
+
+
 

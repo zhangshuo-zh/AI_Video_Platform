@@ -7,6 +7,16 @@ export function guardEdit(target) {
   if (!session?.dirty() || session.matches(target)) return Promise.resolve(true);
   if (pending) return pending.then(() => guardEdit(target));
   const active = session;
+  if (active.confirmDiscard) {
+    pending = active.confirmDiscard().then((ok) => {
+      if (session === active) {
+        if (ok) active.discard();
+        else active.cancel?.();
+      }
+      return ok;
+    }).finally(() => { pending = null; });
+    return pending;
+  }
   pending = new Promise((resolve) => {
     const host = document.createElement('div');
     host.className = 'modal';

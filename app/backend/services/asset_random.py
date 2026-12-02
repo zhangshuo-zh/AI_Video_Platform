@@ -1,4 +1,4 @@
-"""Randomly draft a complete character asset profile using configured text models."""
+"""Draft structured asset concepts using configured text models."""
 from __future__ import annotations
 
 from contextvars import ContextVar
@@ -27,7 +27,8 @@ from schemas.assets import (
     AssetRerollAttrIn,
     AssetRerollAttrOut,
 )
-from schemas.content import APPEARANCE_ATTR_KEYS, clean_appearance_attrs
+from schemas.content import clean_appearance_attrs
+from schemas.enums import ASSET_KINDS, AssetKind
 
 from .asset_vision_transport import _VisionError, _request
 from .content_operations import ContentOperationError
@@ -142,23 +143,107 @@ APPEARANCE_ATTR_SPECS: tuple[tuple[str, str, str], ...] = (
     ("outfit", "主服饰与材质", "全身服装层次、配色与材质，如：月白窄袖道袍，外罩半透霜青长披，束绣云腰封"),
     ("accessories", "随身配饰与器物", "腰饰、佩剑或手持器物，如：左腰青铜小丹炉，右腰素鞘长剑"),
 )
-_ATTR_LABEL = {key: label for key, label, _ in APPEARANCE_ATTR_SPECS}
+SCENE_ATTR_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("vibe_render", "画风质感与氛围", "符合项目画风的渲染质感与环境氛围，如：赛璐璐线稿，幽静而空旷"),
+    ("space_layout", "空间结构与构图", "空间层次、动线与相对位置，如：石阶从前景通向中庭，回廊沿两侧延伸"),
+    ("architecture", "建筑风格与时期", "时代特征与建筑形制，自然场景可写地貌，如：明代木构院落，歇山顶与斗拱"),
+    ("lighting_weather", "光照与天气时段", "时段、天气、光源和光影方向，如：薄雾清晨，东侧斜光穿过回廊"),
+    ("palette_material", "主色调与材质", "环境主色和建筑或地表材质，如：灰青石板与栗色木梁，铜件带锈绿"),
+    ("focal_landmarks", "核心地标与陈设", "可辨识的地标、陈设及位置，如：中庭中央立一口青铜钟，左侧摆两只石灯"),
+)
+PROP_ATTR_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("vibe_render", "画风质感与风格", "符合项目画风的渲染质感与造型风格，如：半写实厚涂，复古机械风"),
+    ("shape_scale", "造型轮廓与尺寸比例", "整体轮廓、部位比例与尺寸参照，如：掌心大小的扁圆表壳，短柄约占全长三分之一"),
+    ("material_craft", "主体材质与工艺", "主体材质、制作与连接工艺，如：冲压黄铜外壳，玻璃镜面嵌入铜框"),
+    ("color_finish", "配色与表面质感", "主辅配色及表面处理，如：暗金配墨绿，主体拉丝，边缘抛光"),
+    ("wear_detail", "岁月痕迹与特殊纹样", "磨损、刻痕和辨识纹样，如：边缘有细划痕，背面蚀刻三圈同心纹"),
+    ("functional_parts", "结构细节与部件", "可见部件及其位置、连接关系，如：顶部有滚花旋钮，右侧铰链连接翻盖"),
+)
+ATTR_SPECS_BY_KIND = {
+    "character": APPEARANCE_ATTR_SPECS,
+    "scene": SCENE_ATTR_SPECS,
+    "prop": PROP_ATTR_SPECS,
+}
+_CONSISTENCY_SUFFIX = {
+    "character": "正面、侧面、背面比例一致。",
+    "scene": "不同镜头下空间布局、光照与核心地标保持一致。",
+    "prop": "不同视角下道具比例、材质与部件位置保持一致。",
+}
+_PROP_SEEDS = {
+    "xianxia": ("引灵罗盘", "封灵玉匣"),
+    "guofeng_wuxia": ("竹制令牌", "雕花酒壶"),
+    "anime_fantasy": ("星纹魔杖", "旅行药瓶"),
+    "urban_romance": ("旧胶片相机", "通勤腕表"),
+    "cyberpunk": ("全息记录仪", "便携数据终端"),
+    "apocalypse": ("修补过的水壶", "手摇收音机"),
+    "western_fantasy": ("齿轮怀表", "炼金量杯"),
+    "cute_comedy": ("动物造型计时器", "果冻色浇水壶"),
+}
+_CONCEPT_GUIDANCE = {
+    "scene": "主体为环境，描述空间层次、相对位置、时代与地貌、光源和地标，避免人物或一次性事件。",
+    "prop": "主体为单个道具，描述可辨识的轮廓、尺寸参照、材质和部件关系，避免持有者、动作和背景。",
+}
 
 
-def compose_consistency_prompt(attrs: dict[str, str]) -> str:
-    """按视觉权重顺序将结构化外貌属性拼装为一致性提示词。"""
-    cleaned = clean_appearance_attrs(attrs)
-    parts = [cleaned[key] for key in APPEARANCE_ATTR_KEYS if cleaned.get(key)]
-    if not parts:
+def compose_consistency_prompt(attrs: dict[str, str], kind: AssetKind = "character") -> str:
+    """按该资产类型的字段顺序将视觉属性拼装为一致性提示词。"""
+    cleaned = clean_appearance_attrs(attrs, kind)
+    if not cleaned:
         return ""
-    return "；".join(parts) + "；正面、侧面、背面比例一致。"
+    return "；".join(cleaned.values()) + "；" + _CONSISTENCY_SUFFIX[kind]
+
+
+def _asset_style_rule(art_style: str, kind: AssetKind) -> str:
+    style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
+    if kind == "character":
+        return style_rule
+    return style_rule.replace("厚涂立绘", "厚涂").replace(
+        "细腻皮肤与服装材质、次表面散射与体积光影", "细腻的表面材质与体积光影",
+    )
+
+
+def _concept_seed_hint(theme: str, existing_names: list[str], art_style: str,
+                       genre_style: str, style_notes: str, kind: AssetKind) -> str:
+    label = ASSET_KINDS[kind]
+    specs = ATTR_SPECS_BY_KIND[kind]
+    base = theme
+    if not base:
+        base = secrets.choice(_GENRE_SEEDS[genre_style][0])
+        if kind == "prop":
+            base += f" · {secrets.choice(_PROP_SEEDS[genre_style])}"
+    notes = style_notes.strip()
+    notes_line = f"项目风格备注：{notes}\n" if notes else ""
+    avoid_line = f"\n避免与已有{label}重名：{'、'.join(existing_names[:20])}" if existing_names else ""
+    attr_lines = "\n".join(f'  - "{key}": {name}（{hint}）' for key, name, hint in specs)
+    return (
+        f"你是一位专业动漫{label}设定师。请根据灵感随机创作一个原创{label}，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
+        f"{_asset_style_rule(art_style, kind)}\n"
+        f"本项目题材锁定为【{genre_style}】。{label}须符合该题材的世界观和时代。{_CONCEPT_GUIDANCE[kind]}\n"
+        "用灵感词确定主题，用风格备注细化中英文生图提示词，发生冲突时以项目题材与画风为准。\n"
+        f"{notes_line}"
+        "JSON 字段要求：\n"
+        '- "name": 简短好记的资产名（2-12 字）\n'
+        f'- "summary": 一两句话概括{label}设定与用途（40-180 字）\n'
+        '- "tags": 3-5 个符合项目题材的简短标签数组（每个 2-6 字）\n'
+        '- "aliases": 1-2 个简称数组\n'
+        f'- "appearance_attrs": 包含以下 {len(specs)} 项中文视觉属性（每项 6-45 字）：\n'
+        f"{attr_lines}\n"
+        '- "consistency_prompt": 用于跨镜头绘图的中文一致性提示词，按顺序串联上述视觉属性，'
+        f'并明确“{_CONSISTENCY_SUFFIX[kind]}”\n'
+        '- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词（50-140 词，'
+        '用英文逗号分隔短语，遵守项目画风与题材）。\n'
+        f"创作灵感种子：{base}{avoid_line}"
+    )
 
 
 def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
-               genre_style: str = "anime_fantasy", style_notes: str = "") -> str:
+               genre_style: str = "anime_fantasy", style_notes: str = "",
+               kind: AssetKind = "character") -> str:
     if genre_style not in _GENRE_SEEDS:
         genre_style = "anime_fantasy"
     clean = theme.strip()
+    if kind != "character":
+        return _concept_seed_hint(clean, existing_names, art_style, genre_style, style_notes, kind)
     base = clean or " · ".join(secrets.choice(pool) for pool in _GENRE_SEEDS[genre_style])
     has_explicit_gender = bool(re.search(
         r"(男|女|少女|少男|少年|师妹|师姐|师兄|师弟|姑娘|公子|大叔|御姐|萝莉|正太|1girl|1boy|\bfemale\b|\bmale\b|\bwoman\b|\bman\b|\bgirl\b|\bboy\b)",
@@ -400,7 +485,7 @@ def _run_chatgpt(user_id: int, project_id: int, instruction: str,
         )
 
 
-def _decode_json_object(raw: str) -> dict:
+def _decode_json_object(raw: str, kind: AssetKind = "character") -> dict:
     cleaned = re.sub(r"\A\s*```[\w-]*\s*|\s*```\s*\Z", "", (raw or "").strip())
     if not cleaned:
         raise _VisionError(502, "模型返回内容为空，请重试")
@@ -409,26 +494,27 @@ def _decode_json_object(raw: str) -> dict:
     try:
         obj = json.loads(cleaned)
     except (ValueError, RecursionError):
+        label = ASSET_KINDS[kind]
         match = re.search(r"\{[\s\S]*\}", cleaned)
         if not match:
-            raise _VisionError(502, "模型未返回有效 JSON 格式的角色设定，请重试") from None
+            raise _VisionError(502, f"模型未返回有效 JSON 格式的{label}设定，请重试") from None
         try:
             obj = json.loads(match.group(0))
         except (ValueError, RecursionError):
-            raise _VisionError(502, "模型返回的角色 JSON 无法解析，请重试") from None
+            raise _VisionError(502, f"模型返回的{label} JSON 无法解析，请重试") from None
     if not isinstance(obj, dict):
         raise _VisionError(502, "模型返回格式无效，请重试")
     return obj
 
 
-def _parse_character_json(raw: str) -> dict:
-    obj = _decode_json_object(raw)
+def _parse_character_json(raw: str, kind: AssetKind = "character") -> dict:
+    obj = _decode_json_object(raw, kind)
     name = str(obj.get("name") or "").strip()[:60]
     summary = str(obj.get("summary") or "").strip()[:500]
-    attrs = clean_appearance_attrs(obj.get("appearance_attrs"))
+    attrs = clean_appearance_attrs(obj.get("appearance_attrs"), kind)
     prompt = str(obj.get("consistency_prompt") or "").strip()[:1000]
     if not prompt and attrs:
-        prompt = compose_consistency_prompt(attrs)[:1000]
+        prompt = compose_consistency_prompt(attrs, kind)[:1000]
     prompt_en = str(obj.get("image_prompt_en") or "").strip()[:1000]
     maybe_tags = obj.get("tags")
     raw_tags: list = maybe_tags if isinstance(maybe_tags, list) else []
@@ -437,7 +523,7 @@ def _parse_character_json(raw: str) -> dict:
     raw_aliases: list = maybe_aliases if isinstance(maybe_aliases, list) else []
     aliases = [str(a).strip()[:30] for a in raw_aliases if str(a).strip()][:6]
     if not name or not prompt:
-        raise _VisionError(502, "模型生成的角色名称或提示词为空，请点击再试一次")
+        raise _VisionError(502, f"模型生成的{ASSET_KINDS[kind]}名称或提示词为空，请点击再试一次")
     return {
         "name": name, "summary": summary, "tags": tags,
         "aliases": aliases, "appearance_attrs": attrs,
@@ -445,8 +531,8 @@ def _parse_character_json(raw: str) -> dict:
     }
 
 
-def _parse_reroll_attr_json(raw: str, field: str) -> str:
-    obj = _decode_json_object(raw)
+def _parse_reroll_attr_json(raw: str, field: str, kind: AssetKind = "character") -> str:
+    obj = _decode_json_object(raw, kind)
     val = str(obj.get("value") or obj.get(field) or "").strip()[:200]
     if not val:
         raise _VisionError(502, "模型未生成有效的属性描述，请再试一次")
@@ -466,8 +552,8 @@ def _pick_cloud_provider() -> tuple[str, str | None]:
 def _execute_text_json(project_id: int, user_id: int, instruction: str,
                        *, execution_mode: str, provider_code: str | None,
                        model_code: str | None, allow_auto_start: bool,
-                       parser):
-    """统一的四通道文本 JSON 执行与重试入口（供随机角色与单项属性重骰共用）。"""
+                       parser, kind: AssetKind = "character"):
+    """统一的四通道文本 JSON 执行与重试入口。"""
     if not _MAX_REQUESTS.acquire(blocking=False):
         raise ContentOperationError(503, "当前 AI 生成请求较多，请稍后重试")
     allow_tok = _ALLOW_AUTO_START.set(allow_auto_start)
@@ -476,6 +562,8 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
         deadline = time.monotonic() + _TOTAL_SECONDS
         provider = (provider_code or "").strip().lower()
         model = (model_code or "").strip() or None
+        label = ASSET_KINDS[kind]
+        concept = "角色人设" if kind == "character" else f"{label}设定"
 
         def finish(runner, used_provider: str):
             last_err: _VisionError | None = None
@@ -486,9 +574,9 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
                     if exc.status_code != 504:
                         raise
                     if used_provider == "ollama":
-                        detail = "生成角色人设超时，本地模型首次加载可能较慢，请稍后重试或切换其他文本模型"
+                        detail = f"生成{concept}超时，本地模型首次加载可能较慢，请稍后重试或切换其他文本模型"
                     else:
-                        detail = (f"云端模型（{used_provider}）生成角色人设超时，请稍后重试或切换较快的模型，"
+                        detail = (f"云端模型（{used_provider}）生成{concept}超时，请稍后重试或切换较快的模型，"
                                   "例如 gemini-4-hydrogen、gemini-3.8-flash 或 gemini-3-flash-preview")
                     raise ContentOperationError(504, detail) from None
                 try:
@@ -515,7 +603,7 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
                 return finish(lambda: _run_gemini(instruction, target_m, deadline), "gemini")
             if target_p == "chatgpt":
                 return finish(lambda: _run_chatgpt(user_id, project_id, instruction, target_m, deadline), "chatgpt")
-            raise ContentOperationError(422, f"随机角色暂不支持云端通道「{target_p or '未配置'}」，请切回本地 Ollama、DeepSeek 或 Gemini")
+            raise ContentOperationError(422, f"随机{label}暂不支持云端通道「{target_p or '未配置'}」，请切回本地 Ollama、DeepSeek 或 Gemini")
 
         # auto: 本地 Ollama 优先，其次已配置的云端文本通道
         try:
@@ -558,12 +646,13 @@ def _project_style(project_id: int) -> tuple[str, str, str]:
 def random_character(project_id: int, user_id: int,
                      payload: AssetRandomCharacterIn,
                      *, allow_auto_start: bool = False) -> AssetRandomCharacterOut:
-    existing = [str(r["name"]) for r in assets.list_visible(project_id, kind="character")
+    kind = payload.kind
+    existing = [str(r["name"]) for r in assets.list_visible(project_id, kind=kind)
                 if r["name"]]
     art_style, genre_style, style_notes = _project_style(project_id)
     instruction = _seed_hint(
         payload.theme, existing,
-        art_style=art_style, genre_style=genre_style, style_notes=style_notes,
+        art_style=art_style, genre_style=genre_style, style_notes=style_notes, kind=kind,
     )
     parsed, used_provider, used_model, auto_started = _execute_text_json(
         project_id, user_id, instruction,
@@ -571,7 +660,8 @@ def random_character(project_id: int, user_id: int,
         provider_code=payload.provider_code,
         model_code=payload.model_code,
         allow_auto_start=allow_auto_start,
-        parser=_parse_character_json,
+        parser=lambda raw: _parse_character_json(raw, kind),
+        kind=kind,
     )
     return AssetRandomCharacterOut(
         provider=used_provider, model=used_model,
@@ -607,22 +697,30 @@ def _reroll_hint(payload: AssetRerollAttrIn, *, art_style: str,
                  genre_style: str, style_notes: str) -> str:
     if genre_style not in _GENRE_GUIDANCE:
         genre_style = "anime_fantasy"
-    style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
-    cleaned = clean_appearance_attrs(payload.current_attrs)
+    kind = payload.kind
+    label = ASSET_KINDS[kind]
+    is_character = kind == "character"
+    specs = ATTR_SPECS_BY_KIND[kind]
+    field_label, hint = next((name, hint) for key, name, hint in specs if key == payload.field)
+    style_rule = _asset_style_rule(art_style, kind)
+    cleaned = clean_appearance_attrs(payload.current_attrs, kind)
     current_val = cleaned.get(payload.field, "")
     context_lines = [
-        f"- {_ATTR_LABEL[k]}：{cleaned[k]}"
-        for k in APPEARANCE_ATTR_KEYS if k != payload.field and cleaned.get(k)
+        f"- {name}：{cleaned[key]}"
+        for key, name, _ in specs if key != payload.field and key in cleaned
     ]
     context_block = "\n".join(context_lines) if context_lines else "（暂无其他已填属性）"
     notes = style_notes.strip()
     notes_line = f"项目风格备注：{notes}\n" if notes else ""
-    char_name = payload.name.strip() or "未命名角色"
-    char_summary = payload.summary.strip()
-    summary_line = f"角色简介：{char_summary}\n" if char_summary else ""
-    old_line = f"当前「{_ATTR_LABEL[payload.field]}」为：「{current_val}」，请给出明显不同、更有新意的新方案。\n" if current_val else ""
-    theme_line = f"灵感关键词：{payload.theme.strip()}\n" if payload.theme.strip() else ""
-    gender_lock = _infer_gender_lock(cleaned, char_summary, payload.theme.strip())
+    name = payload.name.strip() or f"未命名{label}"
+    summary = payload.summary.strip()
+    theme = payload.theme.strip()
+    name_label = "角色名" if is_character else "资产名"
+    summary_label = "角色简介" if is_character else f"{label}设定"
+    summary_line = f"{summary_label}：{summary}\n" if summary else ""
+    old_line = f"当前「{field_label}」为：「{current_val}」，请给出明显不同、更有新意的新方案。\n" if current_val else ""
+    theme_line = f"灵感关键词：{theme}\n" if theme else ""
+    gender_lock = _infer_gender_lock(cleaned, summary, theme) if is_character else ""
     if gender_lock == "male":
         gender_line = (
             "【性别与体态硬约束】当前角色为男性。无论重设哪个部位，新方案必须严格符合男性角色特征，"
@@ -636,21 +734,30 @@ def _reroll_hint(payload: AssetRerollAttrIn, *, art_style: str,
         )
     else:
         gender_line = ""
-    hint = next((h for k, _, h in APPEARANCE_ATTR_SPECS if k == payload.field), "")
+    attribute = "外貌属性" if is_character else "视觉属性"
+    genre_line = (
+        f"本项目题材锁定为【{genre_style}】：{_GENRE_GUIDANCE[genre_style]}"
+        if is_character else f"本项目题材锁定为【{genre_style}】。{_CONCEPT_GUIDANCE[kind]}"
+    )
+    context_intro = (
+        "已固定的其他外貌属性（新结果必须与总体人设及下列部位协调一致、不冲突）："
+        if is_character else f"已固定的其他视觉属性（新结果必须与{label}设定及下列属性协调一致）："
+    )
+    exclusions = "动作、字段名标签" if kind == "scene" else "动作、背景或字段名标签"
     return (
-        "你是一位专业动漫角色设定师。请仅重设角色的单个外貌属性，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
+        f"你是一位专业动漫{label}设定师。请仅重设{label}的单个{attribute}，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
         f"{style_rule}\n"
-        f"本项目题材锁定为【{genre_style}】：{_GENRE_GUIDANCE[genre_style]}\n"
+        f"{genre_line}\n"
         f"{notes_line}"
-        f"角色名：{char_name}\n"
+        f"{name_label}：{name}\n"
         f"{summary_line}"
         f"{theme_line}"
         f"{gender_line}"
-        "已固定的其他外貌属性（新结果必须与总体人设及下列部位协调一致、不冲突）：\n"
+        f"{context_intro}\n"
         f"{context_block}\n"
         f"{old_line}"
-        f"需要重设的唯一字段为「{_ATTR_LABEL[payload.field]}」（写作要求：{hint}）。\n"
-        '请只输出 JSON：{"value": "6-45字中文纯视觉描述，不要包含动作、背景或字段名标签"}'
+        f"需要重设的唯一字段为「{field_label}」（写作要求：{hint}）。\n"
+        f'请只输出 JSON：{{"value": "6-45字中文纯视觉描述，不要包含{exclusions}"}}'
     )
 
 
@@ -667,7 +774,8 @@ def reroll_character_attribute(project_id: int, user_id: int,
         provider_code=payload.provider_code,
         model_code=payload.model_code,
         allow_auto_start=allow_auto_start,
-        parser=lambda raw: _parse_reroll_attr_json(raw, payload.field),
+        parser=lambda raw: _parse_reroll_attr_json(raw, payload.field, payload.kind),
+        kind=payload.kind,
     )
     return AssetRerollAttrOut(
         field=payload.field, value=value,

@@ -1,10 +1,10 @@
 import json
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from .content import AppearanceAttrKey, AssetOut, _image_purposes_of
-from .enums import AssetGenOperation, VARIANT_KINDS, VariantType
+from .content import ATTR_KEYS_BY_KIND, AssetAttrKey, AssetOut, _image_purposes_of
+from .enums import ASSET_KINDS, AssetGenOperation, AssetKind, VARIANT_KINDS, VariantType
 from .jobs import JobEstimateIn
 
 
@@ -276,7 +276,8 @@ class AssetReversePromptOut(BaseModel):
 
 
 class AssetRandomCharacterIn(BaseModel):
-    """随机生成完整角色人设的请求参数。"""
+    """随机生成角色、场景或道具设定的请求参数。"""
+    kind: AssetKind = "character"
     theme: str = Field(default="", max_length=200)
     execution_mode: Literal["auto", "local", "cloud"] = "auto"
     provider_code: str | None = Field(default=None, max_length=60)
@@ -297,8 +298,9 @@ class AssetRandomCharacterOut(BaseModel):
 
 
 class AssetRerollAttrIn(BaseModel):
-    """单项重骰角色外貌属性请求参数。"""
-    field: AppearanceAttrKey
+    """单项重骰资产视觉属性的请求参数。"""
+    kind: AssetKind = "character"
+    field: AssetAttrKey
     current_attrs: dict[str, str] = Field(default_factory=dict)
     name: str = Field(default="", max_length=60)
     summary: str = Field(default="", max_length=500)
@@ -307,9 +309,15 @@ class AssetRerollAttrIn(BaseModel):
     provider_code: str | None = Field(default=None, max_length=60)
     model_code: str | None = Field(default=None, max_length=120)
 
+    @model_validator(mode="after")
+    def _check_field_kind(self) -> "AssetRerollAttrIn":
+        if self.field not in ATTR_KEYS_BY_KIND[self.kind]:
+            raise ValueError(f"「{self.field}」不是{ASSET_KINDS[self.kind]}的视觉属性")
+        return self
+
 
 class AssetRerollAttrOut(BaseModel):
-    field: AppearanceAttrKey
+    field: AssetAttrKey
     value: str
     provider: str
     model: str

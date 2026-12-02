@@ -1,5 +1,5 @@
 import json
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -34,14 +34,36 @@ AppearanceAttrKey = Literal[
     "outfit",
     "accessories",
 ]
+SceneAttrKey = Literal[
+    "vibe_render",
+    "space_layout",
+    "architecture",
+    "lighting_weather",
+    "palette_material",
+    "focal_landmarks",
+]
+PropAttrKey = Literal[
+    "vibe_render",
+    "shape_scale",
+    "material_craft",
+    "color_finish",
+    "wear_detail",
+    "functional_parts",
+]
+AssetAttrKey = AppearanceAttrKey | SceneAttrKey | PropAttrKey
+ATTR_KEYS_BY_KIND = {
+    "character": APPEARANCE_ATTR_KEYS,
+    "scene": get_args(SceneAttrKey),
+    "prop": get_args(PropAttrKey),
+}
 
 
-def clean_appearance_attrs(raw: object) -> dict[str, str]:
-    """仅保留白名单外貌属性键并裁剪空白与长度，未知键与空值不落库。"""
+def clean_appearance_attrs(raw: object, kind: str = "character") -> dict[str, str]:
+    """仅保留该资产类型的结构化属性，并裁剪空白与长度。"""
     if not isinstance(raw, dict):
         return {}
     out: dict[str, str] = {}
-    for key in APPEARANCE_ATTR_KEYS:
+    for key in ATTR_KEYS_BY_KIND.get(kind, ()):
         val = raw.get(key)
         if val is None:
             continue
@@ -61,7 +83,7 @@ def _appearance_attrs_of(row) -> dict[str, str]:
         parsed = json.loads(raw)
     except (ValueError, TypeError):
         return {}
-    return clean_appearance_attrs(parsed)
+    return clean_appearance_attrs(parsed, row["kind"])
 
 
 class EpisodeIn(BaseModel):

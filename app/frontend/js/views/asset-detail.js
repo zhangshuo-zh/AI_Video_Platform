@@ -2,6 +2,7 @@ import { openCharacterAppearances } from './asset-appearances.js';
 import { openReferenceUsage } from './asset-reference-usage.js';
 import { referenceActions, bindReferenceActions } from './asset-reference-actions.js';
 import { askFixReferenceImage, assignReferenceSlots, evaluateReferenceImage, prepareSlotUpload, slotsForKind } from './asset-reference-slots.js';
+import { setEditSession } from '../edit-session.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import {
@@ -14,7 +15,7 @@ import { diagnosisHtml } from './diagnosis.js';
 import { openComfyGraphModal } from '../comfyui-graph.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import { HEALTH_LABEL, jobTone, publicStatus } from '../validation.js';
-import { setParam, setSub } from '../navstate.js';
+import { getSub, setParam, setSub } from '../navstate.js';
 import { closeDetail, openDetail } from '../router.js';
 import { setStudioTarget } from './asset-workspaces.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
@@ -58,6 +59,45 @@ let activeSection = 'basic';
 let activeSectionAssetKey = null;
 let nextSection = null;
 let keepDrawCardAssetId = null; // 生成角色设定集后保持抽卡面板展开，方便连续重抽或再抽新角色
+let basicDraft = null;
+
+const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt';
+const PROMPT_HISTORY_LIMIT = 8;
+const imageUrl = (path) => `/files/${path}`;
+
+function readPromptHistory(assetId) {
+  try {
+    const items = JSON.parse(window.localStorage.getItem(`fv.prompt_history.${assetId}`) || '[]');
+    return Array.isArray(items) ? items.filter((item) => typeof item?.prompt === 'string'
+      && typeof item.savedAt === 'string' && Number.isFinite(Date.parse(item.savedAt))).slice(0, PROMPT_HISTORY_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePromptSnapshot(assetId, prompt) {
+  const history = readPromptHistory(assetId);
+  if (history[0]?.prompt === prompt) return history;
+  history.unshift({ prompt, savedAt: new Date().toISOString() });
+  history.length = Math.min(history.length, PROMPT_HISTORY_LIMIT);
+  try {
+    window.localStorage.setItem(`fv.prompt_history.${assetId}`, JSON.stringify(history));
+  } catch { /* Storage can be unavailable or full. */ }
+  return history;
+}
+
+function renderReferenceMiniStrip(slots) {
+  if (!slots.length) return '';
+  return `<div class="ad-ref-mini-strip" id="ad-ref-mini-strip" role="group" aria-label="当前参考图">
+    ${slots.map(({ label, path }) => `<button type="button" class="ad-ref-mini-item" data-switch-tab="refs"
+      aria-label="${escapeHtml(label)}（${path ? '已添加' : '待补'}） · 查看参考图">
+      <span class="ad-ref-mini-thumb${path ? '' : ' is-empty'}">${path
+        ? `<img src="${escapeHtml(imageUrl(path))}" alt="" loading="lazy"><span class="ad-ref-mini-check" aria-hidden="true">✓</span>`
+        : '<span aria-hidden="true">+</span>'}</span>
+      <span>${escapeHtml(label)}</span>
+    </button>`).join('')}
+  </div>`;
+}
 
 export function setNewAssetKind(kind) {
   newAssetKind = ['character', 'scene', 'prop'].includes(kind) ? kind : 'character';
@@ -108,21 +148,50 @@ async function load(id) {
            gens, gensError, impact, textOptions, imageOptions };
 }
 
-const APPEARANCE_ATTR_FIELDS = [
-  { key: 'vibe_render', label: '画风质感与体态', placeholder: '例：电影级 UE5 3D 国漫 CG 渲染，清冷克制' },
-  { key: 'body_age', label: '年龄段与体型', placeholder: '例：成年女性，约 7.5 头身清瘦修长' },
-  { key: 'face_shape', label: '脸型与骨相', placeholder: '例：东亚清雅美型骨相，鹅蛋脸，下颌收敛' },
-  { key: 'eyes_makeup', label: '眉眼与眼妆', placeholder: '例：眼型狭长微垂，淡霜灰蓝瞳，眼尾淡绯' },
-  { key: 'hair_style', label: '发型与发色', placeholder: '例：银灰近白长发，中分垂顺及腰，额前碎发' },
-  { key: 'hair_accessory', label: '发饰与头饰', placeholder: '例：头顶素银小莲冠，白绢松系' },
-  { key: 'outfit', label: '主服饰与材质', placeholder: '例：月白窄袖道袍，外罩半透霜青长披' },
-  { key: 'accessories', label: '随身配饰与器物', placeholder: '例：左腰青铜小丹炉，右腰素鞘长剑' },
-];
+const ATTR_FIELDS_BY_KIND = {
+  character: [
+    { key: 'vibe_render', label: '画风质感与体态', placeholder: '例：电影级 UE5 3D 国漫 CG 渲染，清冷克制' },
+    { key: 'body_age', label: '年龄段与体型', placeholder: '例：成年女性，约 7.5 头身清瘦修长' },
+    { key: 'face_shape', label: '脸型与骨相', placeholder: '例：东亚清雅美型骨相，鹅蛋脸，下颌收敛' },
+    { key: 'eyes_makeup', label: '眉眼与眼妆', placeholder: '例：眼型狭长微垂，淡霜灰蓝瞳，眼尾淡绯' },
+    { key: 'hair_style', label: '发型与发色', placeholder: '例：银灰近白长发，中分垂顺及腰，额前碎发' },
+    { key: 'hair_accessory', label: '发饰与头饰', placeholder: '例：头顶素银小莲冠，白绢松系' },
+    { key: 'outfit', label: '主服饰与材质', placeholder: '例：月白窄袖道袍，外罩半透霜青长披' },
+    { key: 'accessories', label: '随身配饰与器物', placeholder: '例：左腰青铜小丹炉，右腰素鞘长剑' },
+  ],
+  scene: [
+    { key: 'vibe_render', label: '画风质感与氛围', placeholder: '例：赛璐璐线稿，幽静而空旷' },
+    { key: 'space_layout', label: '空间结构与构图', placeholder: '例：石阶从前景通向中庭，回廊沿两侧延伸' },
+    { key: 'architecture', label: '建筑风格与时期', placeholder: '例：明代木构院落，歇山顶与斗拱' },
+    { key: 'lighting_weather', label: '光照与天气时段', placeholder: '例：薄雾清晨，东侧斜光穿过回廊' },
+    { key: 'palette_material', label: '主色调与材质', placeholder: '例：灰青石板与栗色木梁，铜件带锈绿' },
+    { key: 'focal_landmarks', label: '核心地标与陈设', placeholder: '例：中庭中央立一口青铜钟，左侧摆两只石灯' },
+  ],
+  prop: [
+    { key: 'vibe_render', label: '画风质感与风格', placeholder: '例：半写实厚涂，复古机械风' },
+    { key: 'shape_scale', label: '造型轮廓与尺寸比例', placeholder: '例：掌心大小的扁圆表壳，短柄约占全长三分之一' },
+    { key: 'material_craft', label: '主体材质与工艺', placeholder: '例：冲压黄铜外壳，玻璃镜面嵌入铜框' },
+    { key: 'color_finish', label: '配色与表面质感', placeholder: '例：暗金配墨绿，主体拉丝，边缘抛光' },
+    { key: 'wear_detail', label: '岁月痕迹与特殊纹样', placeholder: '例：边缘有细划痕，背面蚀刻三圈同心纹' },
+    { key: 'functional_parts', label: '结构细节与部件', placeholder: '例：顶部有滚花旋钮，右侧铰链连接翻盖' },
+  ],
+};
 
-function renderAppearanceAttrsCard(attrs, { kind, canEdit, canAi }) {
+const CONSISTENCY_SUFFIX_BY_KIND = {
+  character: '正面、侧面、背面比例一致。',
+  scene: '不同镜头下空间布局、光照与核心地标保持一致。',
+  prop: '不同视角下道具比例、材质与部件位置保持一致。',
+};
+
+const CONCEPT_BY_KIND = {
+  character: { title: '角色人设', term: '人设', theme: '例如：白发剑客、异色瞳' },
+  scene: { title: '场景设定', term: '场景设定', theme: '例如：雨夜旧码头、青铜钟庭院' },
+  prop: { title: '道具设定', term: '道具设定', theme: '例如：齿轮怀表、星纹罗盘' },
+};
+
+function renderAppearanceAttrFields(attrs, { kind, canEdit, canAi }) {
   const safeAttrs = attrs && typeof attrs === 'object' ? attrs : {};
-  const hidden = kind !== 'character' ? ' hidden' : '';
-  const items = APPEARANCE_ATTR_FIELDS.map(({ key, label, placeholder }) => {
+  return ATTR_FIELDS_BY_KIND[kind].map(({ key, label, placeholder }) => {
     const val = escapeHtml(safeAttrs[key] || '');
     const rerollBtn = canEdit && canAi
       ? `<button type="button" class="btn xs ad-attr-reroll" data-reroll-attr="${key}" title="保留其他属性，仅重骰「${label}」">🎲 重骰</button>`
@@ -137,12 +206,16 @@ function renderAppearanceAttrsCard(attrs, { kind, canEdit, canAi }) {
                value="${val}" placeholder="${placeholder}"${canEdit ? '' : ' disabled'}>
       </div>`;
   }).join('');
+}
+
+function renderAppearanceAttrsCard(attrs, options) {
+  const { kind, canEdit } = options;
   return `
-    <div class="ad-field ad-field-full ad-attrs-card" id="ad-attrs-card"${hidden}>
+    <div class="ad-field ad-field-full ad-attrs-card" id="ad-attrs-card">
       <div class="ad-attrs-head">
         <div>
-          <span class="ad-attrs-title">外貌属性拆解</span>
-          <span class="ad-attrs-sub">抽卡自动填充，可单独微调或重骰某一项</span>
+          <span class="ad-attrs-title">${kind === 'character' ? '外貌' : ASSET_KIND_LABELS[kind]}属性拆解</span>
+          <span class="ad-attrs-sub">随机生成可自动填充，也可单独微调或重骰</span>
         </div>
         ${canEdit ? `
           <div class="ad-attrs-acts">
@@ -152,12 +225,14 @@ function renderAppearanceAttrsCard(attrs, { kind, canEdit, canAi }) {
             </label>
           </div>` : ''}
       </div>
-      <div class="ad-attrs-grid">${items}</div>
+      <div class="ad-attrs-grid">${renderAppearanceAttrFields(attrs, options)}</div>
       <p class="ad-character-status" id="ad-attrs-status" role="status"></p>
     </div>`;
 }
 
 function renderCharacterTools(data, isNew, hidden) {
+  const { kind } = data.asset;
+  const concept = CONCEPT_BY_KIND[kind];
   const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
   const textOpts = data.textOptions || [];
   const textPref = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
@@ -210,19 +285,19 @@ function renderCharacterTools(data, isNew, hidden) {
   return {
     persona: `<section class="ad-character-tools ad-persona-tools" id="ad-random-card"
                      aria-labelledby="ad-persona-title"${hidden ? ' hidden' : ''}>
-      <h3 id="ad-persona-title">角色人设</h3>
+      <h3 id="ad-persona-title">${concept.title}</h3>
       <div class="ad-persona-grid">
         <div class="ad-persona-row">
           <label class="ad-character-field" for="ad-rand-theme">
             <span>灵感词 <small>选填</small></span>
-            <input id="ad-rand-theme" class="ctl" maxlength="100" placeholder="例如：白发剑客、异色瞳">
+            <input id="ad-rand-theme" class="ctl" maxlength="100" placeholder="${concept.theme}">
           </label>
-          <button type="button" class="btn" id="ad-rand-btn">随机生成人设</button>
+          <button type="button" class="btn" id="ad-rand-btn">随机生成${concept.term}</button>
           <button type="button" class="btn" id="ad-rand-cancel" hidden>取消</button>
         </div>
         <div class="ad-character-field ad-persona-model-field">
-          <span>人设模型</span>
-          <select class="ctl" id="ad-rand-model" aria-label="人设文本模型">
+          <span id="ad-rand-model-label">${concept.term}模型</span>
+          <select class="ctl" id="ad-rand-model" aria-labelledby="ad-rand-model-label">
             ${textOptHtml || '<option value="">暂无可用文本模型</option>'}
           </select>
         </div>
@@ -230,7 +305,7 @@ function renderCharacterTools(data, isNew, hidden) {
       <p class="ad-character-status" id="ad-rand-status" role="status"></p>
     </section>`,
     images: `<section class="ad-character-tools ad-image-tools" id="ad-tv-card"
-                     aria-labelledby="ad-tv-title"${hidden ? ' hidden' : ''}>
+                     aria-labelledby="ad-tv-title"${hidden || kind !== 'character' ? ' hidden' : ''}>
       <div class="ad-image-head">
         <h3 id="ad-tv-title">生成设定图</h3>
         <span class="ad-project-style" title="${escapeHtml(styleTitle)}">项目画风 · ${escapeHtml(`${styleLabel} / ${genreLabel}`)}</span>
@@ -297,6 +372,10 @@ function renderCharacterTools(data, isNew, hidden) {
       </div>
       ${hasReferenceSlots ? '<p class="ad-character-note">任务入队后，若对应槽位已有图，会清除旧图。</p>' : ''}
       <p class="ad-character-status" id="ad-tv-status" role="status">${imgOpts.length ? '' : '请在模型中心配置生图模型。'}</p>
+      <details class="ad-tv-preview" id="ad-tv-prompt-preview">
+        <summary>最终拼装 Prompt 与预估费用</summary>
+        <div class="ad-tv-preview-body"></div>
+      </details>
       <div class="ad-image-actions">
         <button type="button" class="btn primary" id="ad-save-tv"${imgOpts.length ? '' : ' disabled'}>${isNew ? '保存并生成设定集' : '为当前角色重生成设定集'}</button>
         <button type="button" class="btn ghost" id="ad-copy-gpt">复制 GPT 4 图提示词</button>
@@ -348,6 +427,7 @@ export async function renderDetail(id) {
   }
 
   const a = data.asset;
+  const referenceSlots = isNew ? null : assignReferenceSlots(a.kind, a.ref_images, a.image_purposes);
   const isGlobal = a.project_id === null;
   const impactShots = (data.impact && data.impact.shots) || [];
   const impactMap = new Map(impactShots.map((item) => [Number(item.shot_id), item]));
@@ -382,8 +462,9 @@ export async function renderDetail(id) {
       { key: 'usage', label: '生成与引用', count: usageCount },
     ];
 
-  const canDraw = (isNew || a.kind === 'character') && canEdit && store.can('job:submit') && store.currentId;
-  const drawHidden = isNew ? a.kind !== 'character' : keepDrawCardAssetId !== a.id;
+  const canDraw = canEdit && store.can('job:submit') && store.currentId;
+  const drawHidden = !isNew && keepDrawCardAssetId !== a.id;
+  const drawLabel = a.kind === 'character' ? '角色人设与设定图' : `${CONCEPT_BY_KIND[a.kind].title}生成`;
   const characterTools = canDraw ? renderCharacterTools(data, isNew, drawHidden) : { persona: '', images: '' };
 
   return `
@@ -410,8 +491,8 @@ export async function renderDetail(id) {
         <div class="card">
           <div class="card-head"><h2>基本档案</h2>
             <span class="sub">名称在同一范围、同一类型里唯一</span>
-            ${!isNew && a.kind === 'character' && canEdit && store.can('job:submit') && store.currentId
-              ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${keepDrawCardAssetId === a.id ? '收起角色生成' : '角色人设与设定图'}</button></div>`
+            ${!isNew && canDraw
+              ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${drawHidden ? drawLabel : `收起${a.kind_label}生成`}</button></div>`
               : ''}
           </div>
           <div class="card-body">
@@ -460,9 +541,7 @@ export async function renderDetail(id) {
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>外貌属性与一致性提示词</h2>
-            <span class="sub">${a.kind === 'character' ? '8 项外貌拆解与跨镜头稳定描述' : '跨镜头稳定描述与 AI 扩写'}</span>
-          </div>
+          <div class="card-head"><h2 id="ad-attrs-heading">${a.kind === 'character' ? '外貌' : '视觉'}属性与一致性提示词</h2></div>
           <div class="card-body ad-studio-body">
             ${renderAppearanceAttrsCard(a.appearance_attrs, {
               kind: a.kind,
@@ -475,7 +554,8 @@ export async function renderDetail(id) {
                 <textarea id="ad-prompt" class="ctl" rows="5" maxlength="1000"
                           placeholder="可先写几个关键特征词，再点下方「AI 完善提示词」扩写润色"${canEdit ? '' : ' disabled'}
                     >${escapeHtml(a.consistency_prompt)}</textarea>
-                ${canEdit && store.can('job:submit') && store.currentId ? (() => {
+                ${canEdit ? `<div class="ad-ai-bar">
+                ${store.can('job:submit') && store.currentId ? (() => {
                   const textOpts = data.textOptions || [];
                   const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
                   const preferred = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
@@ -491,19 +571,23 @@ export async function renderDetail(id) {
                     return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
                   }).join('');
                   return `
-                  <div class="ad-ai-bar">
                     <div class="ad-ai-group ad-ai-group-grow">
                       <select class="ctl sm ad-ai-model" id="ad-ai-model" aria-label="选择文本模型">
                         ${optHtml || '<option value="">暂无可用文本模型</option>'}
                       </select>
                       <button type="button" class="btn sm" id="ad-ai-refine">✨ AI 完善提示词</button>
                     </div>
+                  `;
+                })() : ''}
+                  ${isNew ? '' : `<details class="ad-prompt-history" id="ad-prompt-history">
+                    <summary>提示词历史</summary>
+                    <div class="ad-prompt-history-list"></div>
+                  </details>`}
                   </div>
                   <div class="ad-ai-feedback">
                     <span class="t-dim" id="ad-ai-status" role="status"></span>
                     <button type="button" class="btn xs ghost" id="ad-ai-undo" hidden>撤销还原</button>
-                  </div>`;
-                })() : ''}
+                  </div>` : ''}
                 <p class="ad-prompt-tip">写作要点：${a.kind === 'character'
                   ? '面部与识别特征、发型、服装、体型与总体风格、必须保持不变的细节。'
                   : a.kind === 'scene'
@@ -511,13 +595,14 @@ export async function renderDetail(id) {
                     : '形状、材质、颜色、尺寸与比例、独特标记。'}喂给生成模型的稳定描述，最终由你定稿。</p>
               </div>
             </div>
+            ${referenceSlots ? renderReferenceMiniStrip(referenceSlots.slots) : ''}
           </div>
         </div>
 
         ${(characterTools.persona || characterTools.images) ? `
         <div class="card" id="ad-gen-studio-card"${drawHidden ? ' hidden' : ''}>
-          <div class="card-head"><h2>AI 角色生成台</h2>
-            <span class="sub">随机人设抽卡与设定图生成</span>
+          <div class="card-head"><h2 id="ad-gen-studio-title">AI ${a.kind_label}生成台</h2>
+            <span class="sub" id="ad-gen-studio-sub">${a.kind === 'character' ? '随机人设抽卡与设定图生成' : `随机生成${CONCEPT_BY_KIND[a.kind].title}`}</span>
           </div>
           <div class="card-body ad-studio-body">
             ${characterTools.persona}
@@ -572,7 +657,7 @@ export async function renderDetail(id) {
                 return '';
               })()}
               ${isNew ? '<div class="ad-slots" data-ad-slots></div><div class="ad-imgs" data-ad-imgs></div>' : (() => {
-                const { slots, extra } = assignReferenceSlots(a.kind, a.ref_images, a.image_purposes);
+                const { slots, extra } = referenceSlots;
                 const canUse = Boolean(store.currentEpisodeId && store.can('job:submit'));
                 const coverPath = a.ref_images[0] || '';
                 const renderCard = (p, slotMeta = null) => {
@@ -580,7 +665,7 @@ export async function renderDetail(id) {
                   return `<figure class="ad-img${isCover ? ' cover' : ''}">
                     ${slotMeta ? `<div class="ad-slot-bar"><b class="ad-slot-title">${escapeHtml(slotMeta.label)}</b><span class="ad-slot-ratio">${escapeHtml(slotMeta.spec)}</span></div>` : ''}
                     <div class="ad-img-wrap">
-                      <img src="${escapeHtml(`/files/${p}`)}" alt="${escapeHtml(slotMeta ? slotMeta.label : '参考图')}" loading="lazy" data-preview="${escapeHtml(`/files/${p}`)}" data-ref-path="${escapeHtml(p)}"${slotMeta ? ` data-slot-key="${escapeHtml(slotMeta.key)}"` : ''}>
+                      <img src="${escapeHtml(imageUrl(p))}" alt="${escapeHtml(slotMeta ? slotMeta.label : '参考图')}" loading="lazy" data-preview="${escapeHtml(imageUrl(p))}" data-ref-path="${escapeHtml(p)}"${slotMeta ? ` data-slot-key="${escapeHtml(slotMeta.key)}"` : ''}>
                       <span class="ad-dim-badge" data-dim-badge hidden></span>
                     </div>
                     <div class="ad-check-msg" data-check-msg hidden></div>
@@ -795,6 +880,84 @@ export function mountDetail(root, id) {
   const saveBtn = root.querySelector('#ad-save');
   const saveTvBtn = root.querySelector('#ad-save-tv');
   const tvStatus = root.querySelector('#ad-tv-status');
+  const projectId = store.currentId;
+  let savedAssetId = id;
+  const draftKey = (assetId) => `${projectId}:${assetId}`;
+  const fieldKey = (el) => el.dataset.attrKey || el.id;
+  const basicFields = saveBtn ? [...root.querySelectorAll(BASIC_FIELDS)] : [];
+  const readBasicFields = () => new Map(basicFields.map((el) => [fieldKey(el),
+    el.type === 'checkbox' ? el.checked : el.value]));
+  let savedFields = readBasicFields();
+  if (basicDraft?.key === draftKey(id)) {
+    for (const el of basicFields) {
+      const key = fieldKey(el);
+      if (!basicDraft.values.has(key)) continue;
+      if (el.type === 'checkbox') el.checked = basicDraft.values.get(key);
+      else el.value = basicDraft.values.get(key);
+    }
+    if (kindSel) {
+      const isChar = kindSel.value === 'character';
+      const attrsCard = root.querySelector('#ad-attrs-card');
+      if (attrsCard) attrsCard.hidden = !isChar;
+      if (isNew && imageCard) {
+        const studioCard = root.querySelector('#ad-gen-studio-card');
+        studioCard.hidden = randomCard.hidden = imageCard.hidden = !isChar;
+      }
+    }
+  }
+  let dirty = false;
+  const onBeforeUnload = (event) => {
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  const setDirty = (value) => {
+    if (dirty === value) return;
+    dirty = value;
+    saveBtn?.classList.toggle('is-dirty', value);
+    syncTopSave();
+    if (value) {
+      saveBtn?.setAttribute('aria-description', '有未保存的变更');
+      window.addEventListener('beforeunload', onBeforeUnload);
+    } else {
+      saveBtn?.removeAttribute('aria-description');
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    }
+  };
+  const syncBasicDirty = (assetId = id) => {
+    if (!saveBtn?.isConnected) return;
+    const values = readBasicFields();
+    for (const [key, value] of values) {
+      if (value === savedFields.get(key)) values.delete(key);
+    }
+    basicDraft = values.size ? { key: draftKey(assetId), values } : null;
+    setDirty(values.size > 0);
+  };
+  const discardBasicDraft = () => {
+    basicDraft = null;
+    setDirty(false);
+  };
+  if (saveBtn) {
+    const sub = getSub('assets');
+    setEditSession({
+      dirty: () => dirty,
+      matches: (target) => target.project === projectId
+        && (!target.view || (target.view === 'assets' && (target.asset === id || target.asset === savedAssetId))),
+      confirmDiscard: () => confirmDanger({
+        title: '基本信息尚未保存',
+        body: '离开此页会丢失尚未保存的变更。',
+        okText: '放弃变更并离开',
+      }),
+      discard: discardBasicDraft,
+      cancel: () => {
+        setSub('assets', sub);
+        setParam('assets', id);
+        const hash = `#assets/${sub ?? 0}/a${id}`;
+        if (location.hash !== hash) history.replaceState(history.state, '', hash);
+      },
+    });
+    syncBasicDirty();
+  }
+
   let savingAsset = false;
   const setSavingAsset = (busy) => {
     savingAsset = busy;
@@ -802,12 +965,14 @@ export function mountDetail(root, id) {
       if (button) button.disabled = busy || (button === saveTvBtn && !cache.imageOptions?.length);
     }
   };
-  const syncTopSave = () => {
+  function syncTopSave() {
     if (isNew && saveBtn) {
-      saveBtn.hidden = activeSection === 'basic' && imageCard?.hidden === false;
-      saveBtn.textContent = kindSel?.value === 'character' && imageCard ? '仅保存' : '保存并创建';
+      saveBtn.hidden = !dirty && activeSection === 'basic' && imageCard?.hidden === false;
+      if (!saveBtn.hasAttribute('aria-busy')) {
+        saveBtn.textContent = kindSel?.value === 'character' && imageCard ? '仅保存' : '保存并创建';
+      }
     }
-  };
+  }
 
   const applySection = (sec) => {
     activeSection = sec;
@@ -1004,10 +1169,10 @@ export function mountDetail(root, id) {
     return `${parts.join('；')}；正面、侧面、背面比例一致。`.slice(0, 1000);
   };
 
-  const buildAssetPayload = () => {
+  const buildAssetPayload = ({ validate = true } = {}) => {
     const nameEl = root.querySelector('#ad-name');
     const name = nameEl.value.trim();
-    if (!name) { nameEl.focus(); return null; }
+    if (!name && validate) { nameEl.focus(); return null; }
     const globalEl = root.querySelector('#ad-global');
     const kind = root.querySelector('#ad-kind').value;
     return {
@@ -1050,18 +1215,25 @@ export function mountDetail(root, id) {
     if (savingAsset) return;
     const payload = buildAssetPayload();
     if (!payload) return;
+    const submittedFields = readBasicFields();
     const btn = event.currentTarget;
     setSavingAsset(true);
     try {
       if (isNew) {
         const created = await createNewAsset(payload, btn);
-        if (created) openDetail('assets', created.id);
+        if (created) {
+          finishAssetSave(created.id, payload, submittedFields);
+          if (btn.isConnected) openDetail('assets', created.id);
+        }
       } else {
         const ok = await run('保存', () => api.updateAsset(id, {
           ...payload,
           seen_version: a.version || '',
         }), { btn });
-        if (ok) refresh();
+        if (ok) {
+          finishAssetSave(a.id, payload, submittedFields);
+          if (btn.isConnected) refresh();
+        }
       }
     } finally {
       setSavingAsset(false);
@@ -1108,6 +1280,7 @@ export function mountDetail(root, id) {
     if (promptEl) promptEl.value = composed;
     randImagePromptEn = '';
     randPromptZhSnapshot = '';
+    onBasicFieldsChanged();
   };
   attrsCard?.addEventListener('input', (e) => {
     if (!e.target.matches('[data-attr-key]')) return;
@@ -1115,12 +1288,25 @@ export function mountDetail(root, id) {
   });
 
   kindSel?.addEventListener('change', () => {
-    const isChar = kindSel.value === 'character';
-    if (attrsCard) attrsCard.hidden = !isChar;
-    if (isNew && randomCard) {
-      setDrawVisible(isChar);
-      if (!isChar) randAbort?.abort();
+    const k = ['character', 'scene', 'prop'].includes(kindSel.value) ? kindSel.value : 'character';
+    if (attrsCard) {
+      attrsCard.hidden = false;
+      const titleEl = attrsCard.querySelector('.ad-attrs-title');
+      if (titleEl) titleEl.textContent = `${k === 'character' ? '外貌' : ASSET_KIND_LABELS[k]}属性拆解`;
+      const gridEl = attrsCard.querySelector('.ad-attrs-grid');
+      if (gridEl) {
+        gridEl.innerHTML = renderAppearanceAttrFields(collectAppearanceAttrs(), {
+          kind: k,
+          canEdit: !kindSel.disabled,
+          canAi: Boolean(store.can('job:submit') && store.currentId),
+        });
+      }
     }
+    if (isNew && randomCard) {
+      setDrawVisible(k === 'character');
+      if (k !== 'character') randAbort?.abort();
+    }
+    onBasicFieldsChanged();
   });
 
   const randBtn = root.querySelector('#ad-rand-btn');
@@ -1203,6 +1389,7 @@ export function mountDetail(root, id) {
       if (attrsStatus) attrsStatus.textContent = '';
       randImagePromptEn = (out.image_prompt_en || '').trim();
       randPromptZhSnapshot = (out.consistency_prompt || '').trim();
+      onBasicFieldsChanged();
       randBtn.textContent = '换一个人设';
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
       const startedHint = out.ollama_auto_started ? '已自动拉起本地 Ollama 并' : '已';
@@ -1227,58 +1414,62 @@ export function mountDetail(root, id) {
     }
   });
 
-  root.querySelectorAll('[data-reroll-attr]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const field = btn.dataset.rerollAttr;
-      const spec = APPEARANCE_ATTR_FIELDS.find((f) => f.key === field);
-      const label = spec ? spec.label : field;
-      const modelSel = root.querySelector('#ad-rand-model') || root.querySelector('#ad-ai-model');
-      const picked = modelSel?.value ? modelSel.value.split('|') : null;
-      const mode = picked && picked.length === 3 ? picked[0] : 'auto';
-      const providerCode = picked && picked.length === 3 ? picked[1] : null;
-      const modelCode = picked && picked.length === 3 ? picked[2] : null;
-      if (mode === 'cloud') {
-        const go = await confirmDanger({
-          title: `使用云端文本模型重骰「${label}」`,
-          danger: false,
-          okText: '确认重骰',
-          body: `<p>当前将使用云端文本模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 单独重设「${escapeHtml(label)}」，可能产生少量云端调用费用。</p>`,
-        });
-        if (!go || !btn.isConnected) return;
+  attrsCard?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-reroll-attr]');
+    if (!btn) return;
+    const field = btn.dataset.rerollAttr;
+    const curKind = ['character', 'scene', 'prop'].includes(kindSel?.value) ? kindSel.value : a.kind;
+    const fields = ATTR_FIELDS_BY_KIND[curKind] || ATTR_FIELDS_BY_KIND.character;
+    const spec = fields.find((f) => f.key === field);
+    const label = spec ? spec.label : field;
+    const modelSel = root.querySelector('#ad-rand-model') || root.querySelector('#ad-ai-model');
+    const picked = modelSel?.value ? modelSel.value.split('|') : null;
+    const mode = picked && picked.length === 3 ? picked[0] : 'auto';
+    const providerCode = picked && picked.length === 3 ? picked[1] : null;
+    const modelCode = picked && picked.length === 3 ? picked[2] : null;
+    if (mode === 'cloud') {
+      const go = await confirmDanger({
+        title: `使用云端文本模型重骰「${label}」`,
+        danger: false,
+        okText: '确认重骰',
+        body: `<p>当前将使用云端文本模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 单独重设「${escapeHtml(label)}」，可能产生少量云端调用费用。</p>`,
+      });
+      if (!go || !btn.isConnected) return;
+    }
+    const prevText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '重骰中…';
+    if (attrsStatus) attrsStatus.textContent = `正在单独重骰「${label}」…`;
+    try {
+      const out = await api.assetRerollAttribute(store.currentId, {
+        kind: curKind,
+        field,
+        current_attrs: collectAppearanceAttrs(),
+        name: root.querySelector('#ad-name')?.value.trim() || '',
+        summary: root.querySelector('#ad-summary')?.value.trim() || '',
+        theme: randThemeInput?.value.trim() || '',
+        execution_mode: mode,
+        provider_code: providerCode,
+        model_code: modelCode,
+      });
+      if (!btn.isConnected) return;
+      const input = root.querySelector(`#ad-attr-${field}`);
+      if (input) input.value = out.value || '';
+      if (attrsAutoSync?.checked) syncPromptFromAttrs();
+      else onBasicFieldsChanged();
+      if (attrsStatus) {
+        attrsStatus.textContent = `已通过 ${out.provider} / ${out.model} 更新「${label}」。`;
       }
-      const prevText = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '重骰中…';
-      if (attrsStatus) attrsStatus.textContent = `正在单独重骰「${label}」…`;
-      try {
-        const out = await api.assetRerollAttribute(store.currentId, {
-          field,
-          current_attrs: collectAppearanceAttrs(),
-          name: root.querySelector('#ad-name')?.value.trim() || '',
-          summary: root.querySelector('#ad-summary')?.value.trim() || '',
-          theme: randThemeInput?.value.trim() || '',
-          execution_mode: mode,
-          provider_code: providerCode,
-          model_code: modelCode,
-        });
-        if (!btn.isConnected) return;
-        const input = root.querySelector(`#ad-attr-${field}`);
-        if (input) input.value = out.value || '';
-        if (attrsAutoSync?.checked) syncPromptFromAttrs();
-        if (attrsStatus) {
-          attrsStatus.textContent = `已通过 ${out.provider} / ${out.model} 更新「${label}」。`;
-        }
-      } catch (err) {
-        if (attrsStatus && btn.isConnected) {
-          attrsStatus.textContent = `重骰「${label}」失败：${err.message || err}`;
-        }
-      } finally {
-        if (btn.isConnected) {
-          btn.disabled = false;
-          btn.textContent = prevText;
-        }
+    } catch (err) {
+      if (attrsStatus && btn.isConnected) {
+        attrsStatus.textContent = `重骰「${label}」失败：${err.message || err}`;
       }
-    });
+    } finally {
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    }
   });
 
   const copyToClipboard = async (text) => {
@@ -1424,6 +1615,7 @@ export function mountDetail(root, id) {
   const tvTplSel = root.querySelector('#ad-tv-template');
   const tvInstWrap = root.querySelector('#ad-tv-inst-wrap');
   const tvInstSel = root.querySelector('#ad-tv-instance');
+  const leadWrap = root.querySelector('#ad-tv-lead-wrap');
   const leadSel = root.querySelector('#ad-tv-lead-model');
   const leadCkptWrap = root.querySelector('#ad-tv-lead-ckpt-wrap');
   const leadCkptSel = root.querySelector('#ad-tv-lead-ckpt');
@@ -1495,6 +1687,7 @@ export function mountDetail(root, id) {
       tvTplWrap.hidden = true;
     }
     syncImageSummary();
+    renderTvPreview();
   };
 
   const paintCheckpointStatus = () => {
@@ -1529,6 +1722,7 @@ export function mountDetail(root, id) {
     leadCkptSel.innerHTML = checkpointOptionsMarkup(data, previous || qwen);
     if (previous && data.checkpoints.includes(previous)) leadCkptSel.value = previous;
     else if (qwen) leadCkptSel.value = qwen;
+    renderTvPreview();
   };
   leadSel?.addEventListener('change', () => { void syncLeadCheckpoint(); });
   let checkpointRequest = 0;
@@ -1556,6 +1750,7 @@ export function mountDetail(root, id) {
     }
     paintCheckpointStatus();
     syncImageSummary();
+    renderTvPreview();
   };
 
   let instanceRequest = 0;
@@ -1605,9 +1800,7 @@ export function mountDetail(root, id) {
     paintCheckpointStatus();
     syncImageSummary();
   });
-  if (imageCard && !imageCard.hidden) void syncComfyCheckpoint();
   tvModeSel?.addEventListener('change', () => {
-    const leadWrap = root.querySelector('#ad-tv-lead-wrap');
     if (leadWrap) leadWrap.hidden = tvModeSel.value === 'single';
     void syncLeadCheckpoint();
     if (!saveTvBtn || savingAsset) return;
@@ -1623,64 +1816,21 @@ export function mountDetail(root, id) {
       (o) => o.backend === mode && o.provider === prov && o.model === mod,
     );
     const modelPrices = opt?.models?.find((m) => m.code === mod)?.prices || opt?.models?.[0]?.prices || [];
-    const p = (opt?.prices || modelPrices)[0] || null;
+    const p = opt?.prices?.[0] || modelPrices[0];
     return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
   };
-  saveTvBtn?.addEventListener('click', async () => {
-    if (savingAsset) return;
-    const payload = buildAssetPayload();
-    if (!payload) return;
-    const tvSel = root.querySelector('#ad-tv-model');
-    const picked = tvSel?.value ? tvSel.value.split('|') : null;
-    if (!picked || picked.length !== 3) {
-      if (tvStatus) tvStatus.textContent = '请在模型中心配置生图模型。';
-      return;
-    }
+  function buildTurnaroundPlan(payload) {
+    const picked = tvModelSel?.value.split('|');
+    if (picked?.length !== 3) return null;
     const [execMode, providerCode, modelCode] = picked;
     const isQuad = (tvModeSel?.value || 'quad') === 'quad';
-    const leadWrap = root.querySelector('#ad-tv-lead-wrap');
     const leadPicked = (isQuad && leadSel && !leadWrap?.hidden && leadSel.value) ? leadSel.value.split('|') : null;
     const [leadExecMode, leadProviderCode, leadModelCode] = leadPicked?.length === 3 ? leadPicked : [execMode, providerCode, modelCode];
     const leadCkpt = leadCkptSel?.value.trim() || '';
     const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled)
       ? tvCkptSel.value.trim() : '';
-    const isHybrid = Boolean(leadPicked?.length === 3 && (leadSel.value !== tvSel.value
+    const isHybrid = Boolean(leadPicked?.length === 3 && (leadSel.value !== tvModelSel.value
       || (leadProviderCode === 'comfyui' && leadCkpt && leadCkpt !== chosenCheckpoint)));
-    const jobCount = isQuad ? 4 : 1;
-    if (execMode === 'cloud' || leadExecMode === 'cloud') {
-      const desc = isHybrid
-        ? `首图（正面定妆照）将提交至 <b>${escapeHtml(leadProviderCode)} / ${escapeHtml(leadModelCode)}</b>，完成后自动由 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 接力生成其余 3 张转视图。`
-        : `将提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b>（按模型中心口径计费）。`;
-      const go = await confirmDanger({
-        title: isNew
-          ? (isQuad ? '创建角色并提交设定集生成' : '创建角色并提交云端三视图生成')
-          : (isQuad ? '更新角色并重新提交设定集生成' : '更新角色并重新提交云端三视图生成'),
-        danger: false,
-        okText: isNew ? '确认创建并生图' : '确认保存并生图',
-        body: `<p>将先${isNew ? '创建' : '保存'}角色「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
-      });
-      if (!go || !saveTvBtn.isConnected || savingAsset) return;
-    }
-    setSavingAsset(true);
-    if (tvStatus) tvStatus.textContent = `正在${isNew ? '创建' : '保存'}角色并提交 ${jobCount} 条生图任务…`;
-    let targetAsset = null;
-    if (isNew) {
-      targetAsset = await createNewAsset(payload, saveTvBtn);
-    } else {
-      const updated = await run('保存', () => api.updateAsset(a.id, {
-        ...payload,
-        seen_version: a.version || '',
-      }), { btn: saveTvBtn });
-      if (updated) targetAsset = typeof updated === 'object' && updated.id ? updated : { id: a.id };
-    }
-    if (!targetAsset) {
-      setSavingAsset(false);
-      if (tvStatus) tvStatus.textContent = '保存角色失败，未提交生图任务。';
-      return;
-    }
-    saveTvBtn.disabled = true;
-    const created = targetAsset;
-    keepDrawCardAssetId = created.id;
     const coreDesc = payload.consistency_prompt || payload.summary || payload.name;
     const isLocalImg = execMode === 'local';
     const hasFreshEn = Boolean(randImagePromptEn && payload.consistency_prompt.trim() === randPromptZhSnapshot);
@@ -1851,7 +2001,6 @@ export function mountDetail(root, id) {
     const estimate = estimateForImage(execMode, providerCode, modelCode);
     const leadEstimate = isHybrid ? estimateForImage(leadExecMode, leadProviderCode, leadModelCode) : estimate;
 
-    const batchStamp = Date.now();
     const chosenTpl = tvTplSel?.value
       ? cachedImgProfiles.find((p) => String(p.id) === tvTplSel.value)
       : null;
@@ -1882,12 +2031,8 @@ export function mountDetail(root, id) {
     }));
     const supportsRefFollowup = isKontext || providerCode === 'volcengine' || providerCode === 'openai' || providerCode === 'gemini';
     const useTwoStage = isQuad && (supportsRefFollowup || isHybrid);
-    const submitSpecs = useTwoStage ? [specs[0]] : specs;
     const followupSpecs = useTwoStage ? buildFollowupList(specs.slice(1)) : [];
-    const submittedList = [];
-    let firstErr = null;
-    for (let idx = 0; idx < submitSpecs.length; idx += 1) {
-      const spec = submitSpecs[idx];
+    const submitSpecs = (useTwoStage ? specs.slice(0, 1) : specs).map((spec, idx) => {
       const useLead = isHybrid && idx === 0;
       const runMode = useLead ? leadExecMode : execMode;
       const runProv = useLead ? leadProviderCode : providerCode;
@@ -1909,18 +2054,135 @@ export function mountDetail(root, id) {
         delete submitParams.lora;
         delete submitParams.lora_strength;
       }
+      return {
+        ...spec,
+        params: submitParams,
+        execution_mode: runMode,
+        provider_code: runProv,
+        model_code: runMod,
+        ...(runInst ? { engine_instance_id: runInst } : {}),
+        estimate: runEst,
+      };
+    });
+    return { isQuad, isHybrid, specs, submitSpecs, followupSpecs, templateName: chosenTpl?.name };
+  }
+
+  const tvPreview = root.querySelector('#ad-tv-prompt-preview');
+  const tvPreviewBody = tvPreview?.querySelector('.ad-tv-preview-body');
+  function renderTvPreview() {
+    if (!tvPreview?.open || !tvPreview.isConnected) return;
+    const plan = buildTurnaroundPlan(buildAssetPayload({ validate: false }));
+    if (!plan) {
+      tvPreviewBody.textContent = '请在模型中心配置生图模型。';
+      return;
+    }
+    const { isHybrid, submitSpecs, followupSpecs, templateName } = plan;
+    const jobs = [...submitSpecs, ...followupSpecs];
+    const estimateLabel = (specs) => {
+      const cloud = specs.filter((spec) => spec.execution_mode === 'cloud');
+      if (!cloud.length) return '本地运行 · 无云端计费';
+      const totals = new Map();
+      for (const { estimate } of cloud) {
+        if (!estimate || estimate.unit_price_micros == null) continue;
+        const { currency, unit_price_micros, quantity } = estimate;
+        totals.set(currency, (totals.get(currency) || 0) + unit_price_micros * quantity);
+      }
+      const prices = [...totals].map(([currency, micros]) => formatMoney(micros, currency));
+      if (cloud.some(({ estimate }) => estimate?.unit_price_micros == null)) prices.push('部分或全部云端任务暂无定价');
+      return prices.join(' · ');
+    };
+    const phaseLabel = (name, jobs) => `${name} ${jobs.length} 条 · ${jobs[0].provider_code} / ${jobs[0].model_code} · ${estimateLabel(jobs)}`;
+    tvPreviewBody.innerHTML = `
+      <p>预计 ${jobs.length} 条任务 · ${escapeHtml(estimateLabel(jobs))}</p>
+      ${isHybrid ? `<ul><li>${escapeHtml(phaseLabel('首图', submitSpecs))}</li>
+        <li>${escapeHtml(phaseLabel('接力', followupSpecs))}</li></ul>` : ''}
+      ${templateName ? `<p>工作流模板 · ${escapeHtml(templateName)}</p>` : ''}
+      ${jobs.map(({ label, prompt, params }) => `<div class="ad-tv-preview-job">
+        <strong>${escapeHtml(label)}</strong>
+        ${params.checkpoint || params.lora ? `<p class="t-dim">${escapeHtml([params.checkpoint, params.lora].filter(Boolean).join(' · '))}</p>` : ''}
+        <pre>${escapeHtml(prompt)}</pre>
+        ${params.negative_prompt ? `<span class="t-dim">负面提示词</span><pre>${escapeHtml(params.negative_prompt)}</pre>` : ''}
+      </div>`).join('')}`;
+  }
+  function onBasicFieldsChanged() {
+    syncBasicDirty();
+    renderTvPreview();
+  }
+  const onFieldEdit = (event) => {
+    if (event.target.matches(BASIC_FIELDS)) onBasicFieldsChanged();
+  };
+  root.querySelector('[data-ad-panel="basic"]')?.addEventListener('input', onFieldEdit);
+  root.querySelector('[data-ad-panel="basic"]')?.addEventListener('change', onFieldEdit);
+  tvPreview?.addEventListener('toggle', renderTvPreview);
+  root.querySelector('#ad-tv-settings')?.addEventListener('change', renderTvPreview);
+  if (imageCard && !imageCard.hidden) void syncComfyCheckpoint();
+
+  saveTvBtn?.addEventListener('click', async () => {
+    if (savingAsset) return;
+    const payload = buildAssetPayload();
+    if (!payload) return;
+    const plan = buildTurnaroundPlan(payload);
+    if (!plan) {
+      if (tvStatus) tvStatus.textContent = '请在模型中心配置生图模型。';
+      return;
+    }
+    const { isQuad, isHybrid, specs, submitSpecs, followupSpecs } = plan;
+    const lead = submitSpecs[0];
+    const main = followupSpecs[0] || lead;
+    const jobCount = submitSpecs.length + followupSpecs.length;
+    const submittedFields = readBasicFields();
+    if (main.execution_mode === 'cloud' || lead.execution_mode === 'cloud') {
+      const desc = isHybrid
+        ? `首图（正面定妆照）将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 3 张转视图。`
+        : `将提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b>（按模型中心口径计费）。`;
+      const go = await confirmDanger({
+        title: isNew
+          ? (isQuad ? '创建角色并提交设定集生成' : '创建角色并提交云端三视图生成')
+          : (isQuad ? '更新角色并重新提交设定集生成' : '更新角色并重新提交云端三视图生成'),
+        danger: false,
+        okText: isNew ? '确认创建并生图' : '确认保存并生图',
+        body: `<p>将先${isNew ? '创建' : '保存'}角色「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
+      });
+      if (!go || !saveTvBtn.isConnected || savingAsset) return;
+    }
+    setSavingAsset(true);
+    if (tvStatus) tvStatus.textContent = `正在${isNew ? '创建' : '保存'}角色并提交 ${jobCount} 条生图任务…`;
+    let targetAsset = null;
+    if (isNew) {
+      targetAsset = await createNewAsset(payload, saveTvBtn);
+    } else {
+      const updated = await run('保存', () => api.updateAsset(a.id, {
+        ...payload,
+        seen_version: a.version || '',
+      }), { btn: saveTvBtn });
+      if (updated) targetAsset = typeof updated === 'object' && updated.id ? updated : { id: a.id };
+    }
+    if (!targetAsset) {
+      setSavingAsset(false);
+      if (tvStatus) tvStatus.textContent = '保存角色失败，未提交生图任务。';
+      return;
+    }
+    saveTvBtn.disabled = true;
+    const created = targetAsset;
+    keepDrawCardAssetId = created.id;
+    finishAssetSave(created.id, payload, submittedFields);
+    const batchStamp = Date.now();
+    const submittedList = [];
+    let firstErr = null;
+    for (let idx = 0; idx < submitSpecs.length; idx += 1) {
+      const spec = submitSpecs[idx];
       try {
         const submitted = await api.assetGenerationSubmit(store.currentId, {
           operation: 'asset_image',
           target_asset_id: created.id,
           image_prompt: spec.prompt,
-          execution_mode: runMode,
-          provider_code: runProv,
-          model_code: runMod,
-          ...(runInst ? { engine_instance_id: runInst } : {}),
-          params: submitParams,
-          estimate: runEst,
-          user_confirmed_cloud: runMode === 'cloud',
+          execution_mode: spec.execution_mode,
+          provider_code: spec.provider_code,
+          model_code: spec.model_code,
+          ...(spec.engine_instance_id ? { engine_instance_id: spec.engine_instance_id } : {}),
+          params: spec.params,
+          estimate: spec.estimate,
+          user_confirmed_cloud: spec.execution_mode === 'cloud',
           idempotency_key: `ad-tv-${created.id}-${idx}-${batchStamp}`,
         });
         submittedList.push({
@@ -1968,7 +2230,7 @@ export function mountDetail(root, id) {
         detail: { text: errMsg, kind: 'err' },
       }));
     }
-    openDetail('assets', created.id);
+    if (saveTvBtn.isConnected) openDetail('assets', created.id);
   });
 
   root.querySelector('[data-complete-from-cover]')?.addEventListener('click', async (ev) => {
@@ -2695,7 +2957,12 @@ export function mountDetail(root, id) {
     const ok = await run('删除资产', () => api.deleteAsset(id), { btn: delOk });
     if (!ok) return;
     closeDel();
+    discardBasicDraft();
     back();                      // 删完停在列表，别停在这条已经不存在的详情上
     refresh();
   });
+  if (saveBtn) return () => {
+    window.removeEventListener('beforeunload', onBeforeUnload);
+    setEditSession(null);
+  };
 }
