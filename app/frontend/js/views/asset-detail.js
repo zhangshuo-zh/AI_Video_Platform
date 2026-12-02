@@ -2741,6 +2741,15 @@ export function mountDetail(root, id) {
             if (item.status !== 'succeeded') {
               const gen = await api.assetGeneration(store.currentId, item.jobId);
               if (!root.isConnected || !pendingTurnaroundJobs.some((j) => batchIds.has(j.jobId))) return;
+              if (gen.superseded_by_job_id && gen.superseded_by_job_id !== item.jobId) {
+                batchIds.delete(item.jobId);
+                batchIds.add(gen.superseded_by_job_id);
+                item.jobId = gen.superseded_by_job_id;
+                item.status = 'queued';
+                item.error = '';
+                changed = true;
+                continue;
+              }
               if (item.status !== gen.status) { item.status = gen.status; changed = true; }
               if (gen.status === 'failed' || gen.status === 'cancelled') {
                 item.error = gen.error || publicStatus(gen.status);

@@ -287,6 +287,7 @@ def generation_view(project_id: int, job_id: int) -> dict:
         "fields": {}, "raw": "", "note": "", "error_code": job["error_code"] or "",
         "error_message": job["error_message"] or "",
         "target_asset_id": ref["asset_id"], "target_variant_id": ref["variant_id"],
+        "superseded_by_job_id": job["superseded_by_job_id"],
     }
     if job["status"] != "succeeded":
         out["note"] = ("作业还没有成功结束；表单里的内容不会被改动。"

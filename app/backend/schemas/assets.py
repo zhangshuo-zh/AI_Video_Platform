@@ -237,6 +237,7 @@ class AssetGenPreviewOut(BaseModel):
     raw: str = ""
     note: str = ""
     error_code: str = ""
+    superseded_by_job_id: int | None = None
     error_message: str = ""
     target_asset_id: int | None = None
     target_variant_id: int | None = None
