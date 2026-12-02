@@ -127,6 +127,7 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex}.{ext}"
     relative_path = f"{asset_id}/{name}"
+    stale_paths: list[str] = []
     folder_fd = os.open(folder, _DIRECTORY_FLAGS)
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -141,8 +142,12 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
                 if row is None:
                     raise ContentOperationError(404, "资产不存在")
                 if purpose:
-                    purposes = {path: label for path, label in json.loads(row["image_purposes"]).items()
-                                if label != purpose}
+                    purposes = json.loads(row["image_purposes"])
+                    stale_paths = [path for path, label in purposes.items()
+                                   if label == purpose and path != relative_path]
+                    for old_path in stale_paths:
+                        assets.remove_image(asset_id, old_path)
+                        purposes.pop(old_path, None)
                     purposes[relative_path] = purpose
                     conn.execute("UPDATE asset SET image_purposes = ? WHERE id = ?",
                                  (json.dumps(purposes, ensure_ascii=False), asset_id))
@@ -151,6 +156,10 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
             raise
     finally:
         os.close(folder_fd)
+    for old_path in stale_paths:
+        target = resolve_within(FILES_DIR, old_path)
+        if target is not None and target.is_file():
+            target.unlink()
     return relative_path, asset["name"]
 
 

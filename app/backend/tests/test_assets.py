@@ -521,5 +521,17 @@ def test_import_inbox_images(client, as_role, fresh_project, tmp_path, monkeypat
         asset_out = ed.get(f"/api/assets/{aid}").json()
         assert len(asset_out["ref_images"]) == 2
         assert set(asset_out["image_purposes"].values()) == {"封面定妆", "三视图"}
+        old_front = next(p for p, lbl in asset_out["image_purposes"].items() if lbl == "封面定妆")
+        assert (asset_media.FILES_DIR / old_front).is_file()
+
+        # 同槽位再次导入新图时，旧图记录与磁盘文件会被自动清理
+        (inbox / f"{aid}_front.png").write_bytes(_png())
+        res2 = ed.post(f"/api/projects/{pid}/assets/import-inbox")
+        assert res2.status_code == 200, res2.text
+        assert len(res2.json()["imported"]) == 1
+        asset_out2 = ed.get(f"/api/assets/{aid}").json()
+        assert len(asset_out2["ref_images"]) == 2
+        assert old_front not in asset_out2["ref_images"]
+        assert not (asset_media.FILES_DIR / old_front).exists()
 
 

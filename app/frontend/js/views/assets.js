@@ -228,7 +228,7 @@ function openCodexBatch() {
       <span class="hint" role="status" data-copy-status></span>
     </div>
     <div>
-      <p class="hint">扫描会处理收件箱内所有可写的项目资产图片。同一槽位以新图为准，旧图仍保留在参考图中。</p>
+      <p class="hint">扫描会处理收件箱内所有可写的项目资产图片。同一槽位若已有旧图，会自动替换并清理旧图。</p>
       <button class="btn primary" type="button" data-scan-inbox>扫描收件箱并批量入库</button>
     </div>
     <div aria-live="polite" data-inbox-result></div>`);
