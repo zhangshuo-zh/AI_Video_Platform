@@ -160,6 +160,7 @@ _GEMINI_IMAGE_PARAMS: tuple[Param, ...] = (
     Param("height", "int", 1024, 256, 4096, required=False, note="用于推算画面纵横比"),
     Param("aspect_ratio", "str", "", required=False,
           note="可选显式比例（1:1 / 3:4 / 4:3 / 9:16 / 16:9）"),
+    Param("image", "image", None, required=False, note="可选参考底图"),
 )
 
 _GEMINI_IMAGE = Adapter(
