@@ -343,6 +343,37 @@ def test_providers_available_include_unregistered_自动暴露已配密钥的gem
     assert ("text", "cloud", "chatgpt", "gpt-6.1-terra") in providers_found
 
 
+def test_provider_discovery_keeps_disabled_models_hidden(as_role, monkeypatch):
+    import chatgpt_plan
+    import engines
+    from repositories.model_center import model_center
+    from routers import settings as settings_router
+
+    disabled = [
+        model_center.create({"capability": "text", "backend": backend, "provider": provider,
+                             "model_code": code, "enabled": False})
+        for backend, provider, code in (("local", "ollama", "qwen-disabled:latest"),
+                                        ("cloud", "chatgpt", "gpt-6.1-terra"))
+    ]
+    monkeypatch.setattr(chatgpt_plan, "status", lambda _uid: {"connected": True})
+    monkeypatch.setattr(settings_router.engine_instances, "instances", lambda: [
+        {"engine_code": "ollama", "enabled": True, "endpoint": "http://127.0.0.1:11434"},
+    ])
+    monkeypatch.setattr(settings_router.engines, "probe", lambda *args, **kwargs: engines.EngineStatus(
+        state="ok", detail="online", values={"models": ["qwen-disabled:latest", "qwen-unregistered:latest"]},
+    ))
+
+    try:
+        response = as_role("editor").get("/api/providers/available", params={"include_unregistered": True})
+        assert response.status_code == 200, response.text
+        options = {(row["provider"], row["model"]) for row in response.json()}
+        assert ("ollama", "qwen-unregistered:latest") in options
+        assert options.isdisjoint({(row["provider"], row["model_code"]) for row in disabled})
+    finally:
+        for row in disabled:
+            model_center.delete(row["id"])
+
+
 def test_项目画风锁定与互斥提示词规避(as_role):
     from repositories.projects import projects as project_repo
     from runners_pkg.image import _apply_project_art_style
@@ -446,6 +477,31 @@ def test_reroll_character_attribute_guards_and_context(client, as_role, seeded, 
         assert body["provider"] == "ollama"
         assert "鹅蛋脸" in captured[0]
         assert "素银小莲冠" in captured[0]
+
+        male_res = c.post(f"/api/projects/{pid}/assets/reroll-attribute", json={
+            "field": "hair_accessory",
+            "name": "苏怀瑾",
+            "current_attrs": {
+                "body_age": "成年男性，约 7.5 头身清瘦修长",
+                "hair_accessory": "素银小莲冠",
+            },
+            "execution_mode": "local",
+        })
+        assert male_res.status_code == 200, male_res.text
+        assert "当前角色为男性" in captured[1]
+        assert "严禁出现任何女性化描述" in captured[1]
+
+        age_reroll = c.post(f"/api/projects/{pid}/assets/reroll-attribute", json={
+            "field": "body_age",
+            "name": "苏怀瑾",
+            "current_attrs": {
+                "body_age": "成年男性，约 7.5 头身清瘦修长",
+                "outfit": "月白交领道袍",
+            },
+            "execution_mode": "local",
+        })
+        assert age_reroll.status_code == 200, age_reroll.text
+        assert "当前角色为男性" in captured[2]
 
 
 

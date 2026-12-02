@@ -579,6 +579,30 @@ def random_character(project_id: int, user_id: int,
     )
 
 
+_MALE_HINT_RE = re.compile(r"(?:成年男|青年男|中年男|老年男|男性|男童|男修|少年|俊朗|刚毅|硬朗|胡须|胡茬|喉结|男装)")
+_FEMALE_HINT_RE = re.compile(r"(?:成年女|青年女|中年女|老年女|女性|女童|女修|少女|御姐|萝莉|淑女|娇媚|抹胸|襦裙|凤钗|步摇|女装)")
+
+
+def _infer_gender_lock(cleaned: dict[str, str], summary: str, theme: str) -> str:
+    """从当前角色属性、简介与灵感词中推断需要锁定的性别（male/female/''）。"""
+    body_age = cleaned.get("body_age", "")
+    if body_age:
+        has_male = "男" in body_age or bool(_MALE_HINT_RE.search(body_age))
+        has_female = "女" in body_age or bool(_FEMALE_HINT_RE.search(body_age))
+        if has_male and not has_female:
+            return "male"
+        if has_female and not has_male:
+            return "female"
+    corpus = "\n".join([*cleaned.values(), summary, theme])
+    has_male = bool(_MALE_HINT_RE.search(corpus))
+    has_female = bool(_FEMALE_HINT_RE.search(corpus))
+    if has_male and not has_female:
+        return "male"
+    if has_female and not has_male:
+        return "female"
+    return ""
+
+
 def _reroll_hint(payload: AssetRerollAttrIn, *, art_style: str,
                  genre_style: str, style_notes: str) -> str:
     if genre_style not in _GENRE_GUIDANCE:
@@ -598,6 +622,20 @@ def _reroll_hint(payload: AssetRerollAttrIn, *, art_style: str,
     summary_line = f"角色简介：{char_summary}\n" if char_summary else ""
     old_line = f"当前「{_ATTR_LABEL[payload.field]}」为：「{current_val}」，请给出明显不同、更有新意的新方案。\n" if current_val else ""
     theme_line = f"灵感关键词：{payload.theme.strip()}\n" if payload.theme.strip() else ""
+    gender_lock = _infer_gender_lock(cleaned, char_summary, payload.theme.strip())
+    if gender_lock == "male":
+        gender_line = (
+            "【性别与体态硬约束】当前角色为男性。无论重设哪个部位，新方案必须严格符合男性角色特征，"
+            "严禁出现任何女性化描述（如长裙、抹胸、女式发髻/步摇、娇媚妆容、少女体型等）；"
+            "若重设「年龄段与体型」，必须保留「成年男性/少年/青年男性」等明确男性标识。\n"
+        )
+    elif gender_lock == "female":
+        gender_line = (
+            "【性别与体态硬约束】当前角色为女性。无论重设哪个部位，新方案必须严格符合女性角色特征，"
+            "严禁出现任何男性化描述；若重设「年龄段与体型」，必须保留「成年女性/少女」等明确女性标识。\n"
+        )
+    else:
+        gender_line = ""
     hint = next((h for k, _, h in APPEARANCE_ATTR_SPECS if k == payload.field), "")
     return (
         "你是一位专业动漫角色设定师。请仅重设角色的单个外貌属性，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
@@ -607,7 +645,8 @@ def _reroll_hint(payload: AssetRerollAttrIn, *, art_style: str,
         f"角色名：{char_name}\n"
         f"{summary_line}"
         f"{theme_line}"
-        "已固定的其他外貌属性（新结果必须与它们风格协调、不冲突）：\n"
+        f"{gender_line}"
+        "已固定的其他外貌属性（新结果必须与总体人设及下列部位协调一致、不冲突）：\n"
         f"{context_block}\n"
         f"{old_line}"
         f"需要重设的唯一字段为「{_ATTR_LABEL[payload.field]}」（写作要求：{hint}）。\n"
