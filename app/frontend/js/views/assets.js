@@ -76,8 +76,18 @@ function matches(a) {
   return true;
 }
 
+const COVER_PRIORITY = ['面部特写', '封面定妆', '全景定调', '正面全貌'];
+
 function coverOf(a) {
-  return a.ref_images.length ? `/files/${a.ref_images[0]}` : '';
+  const imgs = a.ref_images || [];
+  if (!imgs.length) return '';
+  const purposes = a.image_purposes || {};
+  for (const key of COVER_PRIORITY) {
+    const hit = imgs.find((p) => purposes[p] === key);
+    if (hit) return `/files/${hit}`;
+  }
+  const nonSecondary = imgs.find((p) => !/^(背面|三视图|表情·)/.test(purposes[p] || ''));
+  return `/files/${nonSecondary || imgs[0]}`;
 }
 
 /** 类型占位图：没有参考图时卡片不能是一块死白。用线性图标而不是汉字（外观纪律）。 */

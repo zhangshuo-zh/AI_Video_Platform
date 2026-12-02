@@ -2654,7 +2654,8 @@ export function mountDetail(root, id) {
       }
       a.ref_images = [...(a.ref_images || []).filter((p) => !prevPaths.includes(p) && p !== imported.path), imported.path];
       (a.image_purposes ||= {})[imported.path] = item.purpose;
-      if (item.purpose === '面部特写') {
+      if (item.purpose === '面部特写'
+        || (item.purpose === '封面定妆' && !a.ref_images.some((p) => a.image_purposes?.[p] === '面部特写'))) {
         await api.setAssetCover(a.id, imported.path).catch(() => {});
       }
       item.imported = true;
