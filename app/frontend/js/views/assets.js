@@ -6,6 +6,7 @@ import { getParam } from '../navstate.js';
 import { currentViewId, openDetail, renderView } from '../router.js';
 import { renderDetail, mountDetail, setNewAssetKind } from './asset-detail.js';
 import { referenceDialog } from './asset-reference-actions.js';
+import { slotsForKind } from './asset-reference-slots.js';
 import studio from './asset-studio.js';
 import triage from './asset-triage.js';
 import { WS_LABELS, setStudioTarget, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
@@ -246,16 +247,20 @@ function openCodexBatch() {
     const tasks = sortShown(lastList).flatMap((asset) => {
       if (asset.project_id !== projectId && !(asset.project_id === null && store.isManager)) return [];
       const filled = new Set(asset.ref_images.map((path) => asset.image_purposes[path]));
+      const slotMap = new Map(slotsForKind(asset.kind).map((s) => [s.key, s.spec]));
       const files = Object.entries(INBOX_SLOTS)
         .filter(([, purpose]) => mode.value === 'all' || !filled.has(purpose))
-        .map(([slot, purpose]) => `${asset.id}_${slot}.png（${purpose}）`);
+        .map(([slot, purpose]) => {
+          const spec = slotMap.get(purpose);
+          return `${asset.id}_${slot}.png（${purpose}${spec ? ` · ${spec}` : ''}）`;
+        });
       if (!files.length) return [];
       return [`资产 ID ${asset.id} · ${asset.name}（${asset.kind_label}）`,
         `目标文件：${files.join('、')}`,
         `一致性提示词：${asset.consistency_prompt || '（未填写）'}`].join('\n');
     });
     prompt.value = tasks.length
-      ? [`请按下列资产的一致性提示词逐张生成参考图。每个目标文件单独保存为 PNG，按指定名称放到 ${inboxDir}。`, ...tasks].join('\n\n')
+      ? [`请按下列资产的一致性提示词逐张生成高清参考图（白底纯背景），严格遵守每个文件括号内的宽高比与最低分辨率要求（单张不超过 20MB），按指定名称保存为 PNG 放到 ${inboxDir}。`, ...tasks].join('\n\n')
       : '当前筛选范围内没有待导出的可写资产。';
     copy.disabled = !tasks.length;
     copyStatus.textContent = '';
