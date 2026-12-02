@@ -272,12 +272,12 @@ function renderCharacterTools(data, isNew, hidden) {
             <option value="">默认启用实例</option>
           </select>
         </label>
-        <label class="ad-character-field" id="ad-tv-ckpt-wrap" hidden><span>Checkpoint</span>
+        <label class="ad-character-field" id="ad-tv-ckpt-wrap"><span>Checkpoint</span>
           <select class="ctl" id="ad-tv-checkpoint" aria-label="ComfyUI Checkpoint">
-            <option value="">自动匹配（加载中…）</option>
+            <option value="">自动匹配（仅 ComfyUI 时生效）</option>
           </select>
         </label>
-        <label class="ad-character-field" id="ad-tv-lora-wrap" hidden><span>风格 LoRA</span>
+        <label class="ad-character-field" id="ad-tv-lora-wrap"><span>风格 LoRA</span>
           <select class="ctl" id="ad-tv-lora" aria-label="FLUX 风格 LoRA">
             <option value="auto">自动匹配（3D/动漫美型）</option>
             <option value="FLUX-dev-lora-live_3D.safetensors">Live-3D 国漫精致 CG</option>
@@ -1579,11 +1579,20 @@ export function mountDetail(root, id) {
     const request = ++instanceRequest;
     const isComfy = isComfySelected();
     ++checkpointRequest;
-    tvCkptWrap.hidden = !isComfy;
-    if (tvLoraWrap) tvLoraWrap.hidden = !isComfy;
+    tvCkptWrap.hidden = false;
+    tvCkptWrap.classList.toggle('is-disabled', !isComfy);
+    tvCkptSel.disabled = !isComfy;
+    if (tvLoraWrap) {
+      tvLoraWrap.hidden = false;
+      tvLoraWrap.classList.toggle('is-disabled', !isComfy);
+    }
+    if (tvLoraSel) tvLoraSel.disabled = !isComfy;
     if (!isComfy) {
       tvInstWrap.hidden = true;
       feedback.hidden = true;
+      if (tvCkptSel.options.length === 1 && !tvCkptSel.value) {
+        tvCkptSel.options[0].textContent = '仅 ComfyUI 时生效';
+      }
     }
     void syncTvTemplates();
     syncImageSummary();
@@ -1648,7 +1657,7 @@ export function mountDetail(root, id) {
     const leadPicked = (isQuad && leadSel && !leadWrap?.hidden && leadSel.value) ? leadSel.value.split('|') : null;
     const [leadExecMode, leadProviderCode, leadModelCode] = leadPicked?.length === 3 ? leadPicked : [execMode, providerCode, modelCode];
     const leadCkpt = leadCkptSel?.value.trim() || '';
-    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden)
+    const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled)
       ? tvCkptSel.value.trim() : '';
     const isHybrid = Boolean(leadPicked?.length === 3 && (leadSel.value !== tvSel.value
       || (leadProviderCode === 'comfyui' && leadCkpt && leadCkpt !== chosenCheckpoint)));
@@ -1763,7 +1772,7 @@ export function mountDetail(root, id) {
     const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value)
       ? Number(tvInstSel.value)
       : null;
-    const autoCkptLabel = (!chosenCheckpoint && tvCkptSel && !tvCkptWrap?.hidden)
+    const autoCkptLabel = (!chosenCheckpoint && tvCkptSel && !tvCkptSel.disabled)
       ? (tvCkptSel.selectedOptions[0]?.textContent || '')
       : '';
     const isKontext = providerCode === 'comfyui'
@@ -1862,7 +1871,7 @@ export function mountDetail(root, id) {
       ? cachedImgProfiles.find((p) => String(p.id) === tvTplSel.value)
       : null;
     const tplParams = (chosenTpl?.params && typeof chosenTpl.params === 'object') ? chosenTpl.params : {};
-    const rawLora = (isKontext && tvLoraSel && !tvLoraWrap?.hidden) ? tvLoraSel.value : '';
+    const rawLora = (isKontext && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
     const chosenLora = rawLora === 'auto'
       ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
       : rawLora;
@@ -2054,11 +2063,11 @@ export function mountDetail(root, id) {
       if (!checkpointData?.ok) await syncComfyCheckpointsOnly({ force: true });
     }
     const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value) ? Number(tvInstSel.value) : null;
-    let chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptWrap?.hidden) ? tvCkptSel.value.trim() : '';
+    let chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled) ? tvCkptSel.value.trim() : '';
     if (providerCode === 'comfyui' && !chosenCheckpoint && checkpointData?.checkpoints?.length) {
       chosenCheckpoint = checkpointData.checkpoints.find((c) => /flux.*kontext/i.test(c)) || checkpointData.checkpoints[0];
     }
-    const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraWrap?.hidden) ? tvLoraSel.value : '';
+    const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
     const chosenLora = rawLora === 'auto'
       ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
       : rawLora;
