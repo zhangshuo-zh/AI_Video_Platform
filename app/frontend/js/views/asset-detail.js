@@ -2323,39 +2323,31 @@ export function mountDetail(root, id) {
   });
 
   root.querySelector('[data-quick-variant]')?.addEventListener('click', () => {
-    const typeChoices = a.kind === 'character'
-      ? [['outfit', '服饰（换装 / 战损 / 礼服）'], ['other', '备选方案']]
-      : (a.kind === 'scene'
-        ? [['scene_view', '视角（机位 / 时段变体）'], ['other', '备选方案']]
-        : [['prop_form', '形态（展开 / 损毁 / 发光）'], ['other', '备选方案']]);
     const textOpts = cache.textOptions || [];
-    const currentTextVal = root.querySelector('#ad-ai-model')?.value || root.querySelector('#ad-rand-model')?.value || '';
-    const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
-    const defaultTextOpt = textOpts.find((o) => `${o.backend}|${o.provider}|${o.model}` === currentTextVal)
-      || textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-      || textOpts.find((o) => !isBadHealth(o))
-      || textOpts[0];
     const textOptHtml = textOpts.map((o) => {
       const val = `${o.backend}|${o.provider}|${o.model}`;
       const tag = o.backend === 'cloud' ? '云端' : '本地';
-      const sel = defaultTextOpt && o === defaultTextOpt ? ' selected' : '';
-      return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+      return `<option value="${escapeHtml(val)}">${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
     }).join('');
     const canAiText = Boolean(store.can('job:submit') && store.currentId && textOpts.length);
     const defaultDims = new Set(VARIANT_CHANGE_DIMS.filter((d) => d.defaultOn).map((d) => d.key));
+    const inferVariantType = () => {
+      if (a.kind === 'scene') return 'scene_view';
+      if (a.kind === 'prop') return 'prop_form';
+      return dialog.querySelector('[data-qv-dim="form"]')?.checked ? 'other' : 'outfit';
+    };
     const dialog = referenceDialog('新建命名形态', `
-      <label style="display:grid;gap:5px">形态名称 <input class="ctl" data-qv-name maxlength="40" placeholder="例如：战损服、夜行斗篷、大婚红衣"></label>
-      <label style="display:grid;gap:5px">形态类型 <select class="ctl" data-qv-type>${typeChoices.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join('')}</select></label>
+      <label style="display:grid;gap:5px">形态名称 <input class="ctl" data-qv-name maxlength="40" placeholder="例如：战损服、夜行斗篷、大婚红衣、黑化入魔态"></label>
       ${a.kind === 'character' ? `
         <div style="display:grid;gap:6px">
           <span style="font-size:12px;color:var(--ink-2)">重点变化部位（多选，未选部位生图时将严格锁定不变）</span>
           ${renderVariantDimChecks(defaultDims, 'data-qv-dim')}
         </div>` : ''}
-      <label style="display:grid;gap:5px">服饰 / 形态视觉描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="描述需要替换的服装、材质、配色或形态变化（无需重复写不变的部位）；也可只填形态名称后点下方「AI 补全描述」"></textarea></label>
+      <label style="display:grid;gap:5px">变化描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="描述需要改动的外观、服饰材质、配饰或形态特征；也可只填名称+勾选部位后点下方「AI 补全描述」"></textarea></label>
       ${canAiText ? `
         <div style="display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--hover-soft)">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <select class="ctl sm" style="flex:1 1 220px" data-qv-model aria-label="选择补全文本模型">${textOptHtml}</select>
+            <select class="ctl sm" style="flex:1 1 200px" data-qv-model aria-label="选择补全文本模型">${textOptHtml}</select>
             <button class="btn sm" type="button" data-qv-ai>✨ AI 补全描述</button>
           </div>
           <span class="hint" data-qv-ai-status role="status"></span>
@@ -2365,9 +2357,16 @@ export function mountDetail(root, id) {
         <button class="btn primary" type="button" data-qv-save>保存形态</button>
       </div>`);
     const nameEl = dialog.querySelector('[data-qv-name]');
-    const typeEl = dialog.querySelector('[data-qv-type]');
     const promptEl = dialog.querySelector('[data-qv-prompt]');
     const modelEl = dialog.querySelector('[data-qv-model]');
+    if (modelEl && textOpts.length) {
+      attachEngineFilter(modelEl, textOpts, {
+        storageKey: 'asset_detail_text',
+        healthLabel: HEALTH_LABEL,
+        engineAriaLabel: '形态补全文本引擎',
+        wrapClass: 'emp-pair-grow',
+      });
+    }
     const aiBtnEl = dialog.querySelector('[data-qv-ai]');
     const aiStatusEl = dialog.querySelector('[data-qv-ai-status]');
     const saveEl = dialog.querySelector('[data-qv-save]');
@@ -2376,23 +2375,28 @@ export function mountDetail(root, id) {
       const vName = nameEl?.value.trim() || '';
       const vPrompt = promptEl?.value.trim() || '';
       if (!vName && !vPrompt) {
-        if (aiStatusEl) aiStatusEl.textContent = '请先填写形态名称或几个关键词，再点 AI 补全。';
+        if (aiStatusEl) aiStatusEl.textContent = '请先填写形态名称或变化描述关键词，再点 AI 补全。';
         nameEl?.focus();
         return;
       }
       const picked = (modelEl?.value || '').split('|');
       if (picked.length !== 3) return;
       const [execMode, providerCode, modelCode] = picked;
-      const vType = typeEl?.value || typeChoices[0][0];
-      const vTypeLabel = typeEl?.selectedOptions?.[0]?.textContent?.trim() || vType;
       const checkedDims = VARIANT_CHANGE_DIMS
         .filter((d) => dialog.querySelector(`[data-qv-dim="${d.key}"]`)?.checked)
         .map((d) => d.label);
       const operation = a.kind === 'scene' ? 'scene_setting' : a.kind === 'prop' ? 'prop_setting' : 'character_profile';
-      const dimNote = checkedDims.length ? `本次重点变化部位为【${checkedDims.join('、')}】，请重点围绕这些部位展开描述，未勾选的部位不要改动。` : '';
+      const dimNote = checkedDims.length
+        ? `重点变化部位为【${checkedDims.join('、')}】，请重点围绕这些部位展开描述，未勾选的部位保持原角色设定不要改动。`
+        : '';
       const instr = a.kind === 'character'
-        ? `请结合角色背景与形态名称，扩写为一段用于角色形态生图的纯视觉描述（60～180字中文）。${dimNote}突出款式、材质纹理、配色或视觉变化细节，不要包含动作或背景。`
-        : '请结合资产背景与形态名称，扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或光影差异，不要包含动作或多余解释。';
+        ? `请综合【形态名称】、【重点变化部位】和【已有变化描述草稿】，结合角色背景扩写为一段用于角色形态生图的纯视觉描述（60～180字中文）。${dimNote}突出款式、材质纹理、配色或视觉变化细节，不要包含动作或背景。`
+        : '请综合【形态名称】与【已有变化描述草稿】，结合资产背景扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或光影差异，不要包含动作或多余解释。';
+      const combinedDraft = [
+        vName ? `形态名称：${vName}` : '',
+        checkedDims.length ? `重点变化部位：${checkedDims.join('、')}` : '',
+        vPrompt ? `变化描述草稿：${vPrompt}` : '',
+      ].filter(Boolean).join('\n');
       aiBtnEl.disabled = true;
       if (aiStatusEl) aiStatusEl.textContent = `正在用 ${providerCode} / ${modelCode} 补全描述…`;
       try {
@@ -2403,8 +2407,8 @@ export function mountDetail(root, id) {
           target_field: 'consistency_prompt',
           instruction: instr,
           draft_name: `${a.name} · ${vName || '新形态'}`,
-          draft_summary: `${a.summary || ''}（形态类型：${vTypeLabel}）`,
-          draft_consistency_prompt: vPrompt || vName,
+          draft_summary: a.summary || '',
+          draft_consistency_prompt: combinedDraft,
           execution_mode: execMode,
           provider_code: providerCode,
           model_code: modelCode,
@@ -2448,7 +2452,7 @@ export function mountDetail(root, id) {
       const name = nameEl?.value.trim() || '';
       if (!name) { nameEl?.focus(); return; }
       const saved = await run('新建形态', () => api.createAssetVariant(a.id, {
-        variant_type: typeEl?.value || typeChoices[0][0],
+        variant_type: inferVariantType(),
         name,
         prompt: promptEl?.value.trim() || '',
       }), { btn: saveEl });
@@ -2517,6 +2521,13 @@ export function mountDetail(root, id) {
           <button class="btn primary" type="button" data-gv-submit>提交生成并归档到该形态</button>
         </div>`);
       const modelSel = dialog.querySelector('[data-gv-model]');
+      if (modelSel && imgOpts.length) {
+        attachEngineFilter(modelSel, imgOpts, {
+          storageKey: 'asset_detail_image',
+          healthLabel: HEALTH_LABEL,
+          engineAriaLabel: '形态生图引擎',
+        });
+      }
       const promptEl = dialog.querySelector('[data-gv-prompt]');
       dialog.querySelectorAll('[data-gv-dim]').forEach((cb) => {
         cb.addEventListener('change', () => {
@@ -2647,6 +2658,13 @@ export function mountDetail(root, id) {
         <button class="btn primary" type="button" data-expr-submit>提交生成队列</button>
       </div>`);
     const modelSel = dialog.querySelector('[data-expr-model]');
+    if (modelSel && imgOpts.length) {
+      attachEngineFilter(modelSel, imgOpts, {
+        storageKey: 'asset_detail_image',
+        healthLabel: HEALTH_LABEL,
+        engineAriaLabel: '表情差分生图引擎',
+      });
+    }
     const estEl = dialog.querySelector('[data-expr-estimate]');
     const submitBtn = dialog.querySelector('[data-expr-submit]');
     const selectedExprs = () => EXPRESSION_PRESETS.filter((item) =>
