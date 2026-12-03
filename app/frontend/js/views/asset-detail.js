@@ -123,8 +123,22 @@ const imageUrl = (path) => `/files/${path}`;
 function readPromptHistory(assetId) {
   try {
     const items = JSON.parse(window.localStorage.getItem(`fv.prompt_history.${assetId}`) || '[]');
-    return Array.isArray(items) ? items.filter((item) => typeof item?.prompt === 'string'
-      && typeof item.savedAt === 'string' && Number.isFinite(Date.parse(item.savedAt))).slice(0, PROMPT_HISTORY_LIMIT) : [];
+    if (!Array.isArray(items)) return [];
+    const history = [];
+    for (const item of items) {
+      if (typeof item?.prompt !== 'string' || typeof item.savedAt !== 'string'
+        || !Number.isFinite(Date.parse(item.savedAt))) continue;
+      const { prompt, savedAt, attrs, summary, source } = item;
+      const snapshot = { prompt, savedAt };
+      if (attrs && typeof attrs === 'object' && !Array.isArray(attrs)) {
+        snapshot.attrs = Object.fromEntries(Object.entries(attrs).filter(([, value]) => typeof value === 'string'));
+      }
+      if (typeof summary === 'string') snapshot.summary = summary;
+      if (typeof source === 'string') snapshot.source = source;
+      history.push(snapshot);
+      if (history.length === PROMPT_HISTORY_LIMIT) break;
+    }
+    return history;
   } catch {
     return [];
   }
@@ -136,18 +150,20 @@ function savePromptSnapshot(assetId, prompt, { attrs = null, summary = null, sou
   const samePrompt = history[0]?.prompt === prompt;
   const sameAttrs = JSON.stringify(history[0]?.attrs || null) === JSON.stringify(normAttrs);
   if (samePrompt && sameAttrs) return history;
-  history.unshift({
+  const snapshot = {
     prompt,
     ...(normAttrs ? { attrs: normAttrs } : {}),
     ...(typeof summary === 'string' ? { summary } : {}),
     ...(source ? { source } : {}),
     savedAt: new Date().toISOString(),
-  });
-  history.length = Math.min(history.length, PROMPT_HISTORY_LIMIT);
+  };
+  const updated = [snapshot, ...history.slice(0, PROMPT_HISTORY_LIMIT - 1)];
   try {
-    window.localStorage.setItem(`fv.prompt_history.${assetId}`, JSON.stringify(history));
-  } catch { /* Storage can be unavailable or full. */ }
-  return history;
+    window.localStorage.setItem(`fv.prompt_history.${assetId}`, JSON.stringify(updated));
+    return updated;
+  } catch {
+    return history;
+  }
 }
 
 function renderReferenceMiniStrip(slots) {
@@ -1014,12 +1030,12 @@ export function mountDetail(root, id) {
   };
   const promptHistoryDetails = root.querySelector('#ad-prompt-history');
   const promptHistoryList = promptHistoryDetails?.querySelector('.ad-prompt-history-list');
-  const renderPromptHistoryList = (assetId = id) => {
+  let renderedPromptHistory = [];
+  const renderPromptHistoryList = (history) => {
     if (!promptHistoryList || isNew) return;
-    const history = readPromptHistory(assetId).slice(0, 8);
+    renderedPromptHistory = history ?? readPromptHistory(id);
     // 越新的越靠近底部按钮，点开即可就近选择
-    const ordered = history.map((item, index) => ({ item, index })).reverse();
-    promptHistoryList.innerHTML = ordered.map(({ item, index }) => {
+    promptHistoryList.innerHTML = renderedPromptHistory.map((item, index) => {
       const time = new Date(item.savedAt).toLocaleString('zh-CN', { hour12: false });
       const snippet = item.prompt.length > 72 ? `${item.prompt.slice(0, 72)}…` : item.prompt;
       const srcTag = item.source ? ` · ${item.source}` : '';
@@ -1027,19 +1043,17 @@ export function mountDetail(root, id) {
         <span class="t-dim" style="font-size:11px">${escapeHtml(time)}${escapeHtml(srcTag)}${index === 0 ? ' · 最新' : ''}</span>
         <span>${escapeHtml(snippet || '（空提示词）')}</span>
       </button>`;
-    }).join('');
+    }).reverse().join('');
   };
   promptHistoryList?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-restore-history]');
     if (!btn) return;
     const idx = Number(btn.dataset.restoreHistory);
-    const item = readPromptHistory(id)[idx];
+    const item = renderedPromptHistory[idx];
     const promptEl = root.querySelector('#ad-prompt');
     if (!item || !promptEl) return;
     promptEl.value = item.prompt;
-    if (item.attrs && typeof item.attrs === 'object') {
-      fillAppearanceAttrs(item.attrs);
-    }
+    if (item.attrs) fillAppearanceAttrs(item.attrs);
     const summaryEl = root.querySelector('#ad-summary');
     if (summaryEl && typeof item.summary === 'string') {
       summaryEl.value = item.summary;
@@ -1047,54 +1061,51 @@ export function mountDetail(root, id) {
     onBasicFieldsChanged();
     if (promptHistoryDetails) promptHistoryDetails.open = false;
   });
-  if (promptHistoryDetails) {
-    const closeOnOutside = (event) => {
-      if (!promptHistoryDetails.isConnected) {
-        document.removeEventListener('pointerdown', closeOnOutside);
-        document.removeEventListener('keydown', closeOnEsc);
-        return;
-      }
-      if (promptHistoryDetails.open && !promptHistoryDetails.contains(event.target)) {
-        promptHistoryDetails.open = false;
-      }
-    };
-    const closeOnEsc = (event) => {
-      if (!promptHistoryDetails.isConnected) {
-        document.removeEventListener('pointerdown', closeOnOutside);
-        document.removeEventListener('keydown', closeOnEsc);
-        return;
-      }
-      if (event.key === 'Escape' && promptHistoryDetails.open) {
-        promptHistoryDetails.open = false;
-      }
-    };
-    document.addEventListener('pointerdown', closeOnOutside);
-    document.addEventListener('keydown', closeOnEsc);
-  }
+  const closeHistoryOnOutside = (event) => {
+    if (promptHistoryDetails.open && !promptHistoryDetails.contains(event.target)) {
+      promptHistoryDetails.open = false;
+    }
+  };
+  const closeHistoryOnEscape = (event) => {
+    if (event.key === 'Escape' && promptHistoryDetails.open) promptHistoryDetails.open = false;
+  };
+  const unbindHistoryDismiss = () => {
+    document.removeEventListener('pointerdown', closeHistoryOnOutside);
+    document.removeEventListener('keydown', closeHistoryOnEscape);
+  };
+  const syncHistoryDismiss = () => {
+    if (promptHistoryDetails.open) {
+      document.addEventListener('pointerdown', closeHistoryOnOutside);
+      document.addEventListener('keydown', closeHistoryOnEscape);
+    } else {
+      unbindHistoryDismiss();
+    }
+  };
+  promptHistoryDetails?.addEventListener('toggle', syncHistoryDismiss);
   const recordFormSnapshot = (source = '', assetId = savedAssetId || id) => {
     if (!assetId || assetId === 'new') return;
     const promptVal = root.querySelector('#ad-prompt')?.value.trim() || '';
     const attrsVal = collectAppearanceAttrs();
     if (!promptVal && !Object.keys(attrsVal).length) return;
     const summaryVal = root.querySelector('#ad-summary')?.value.trim() || '';
-    savePromptSnapshot(assetId, promptVal, {
+    const history = savePromptSnapshot(assetId, promptVal, {
       attrs: attrsVal,
       summary: summaryVal,
       source,
     });
-    renderPromptHistoryList(assetId);
+    renderPromptHistoryList(history);
   };
   renderPromptHistoryList();
   const finishAssetSave = (assetId, payload, submittedFields) => {
     savedAssetId = assetId;
     savedFields = submittedFields || readBasicFields();
     syncBasicDirty(assetId);
-    savePromptSnapshot(assetId, payload?.consistency_prompt || '', {
+    const history = savePromptSnapshot(assetId, payload?.consistency_prompt || '', {
       attrs: payload?.appearance_attrs || collectAppearanceAttrs(),
       summary: payload?.summary ?? (root.querySelector('#ad-summary')?.value.trim() || ''),
       source: '已保存',
     });
-    renderPromptHistoryList(assetId);
+    renderPromptHistoryList(history);
   };
   if (saveBtn) {
     const sub = getSub('assets');
@@ -4201,6 +4212,10 @@ export function mountDetail(root, id) {
     refresh();
   });
   if (saveBtn) return () => {
+    if (promptHistoryDetails) {
+      promptHistoryDetails.removeEventListener('toggle', syncHistoryDismiss);
+      unbindHistoryDismiss();
+    }
     window.removeEventListener('beforeunload', onBeforeUnload);
     setEditSession(null);
   };

@@ -198,6 +198,10 @@ class ShotRepository:
             return conn.execute("DELETE FROM shot WHERE id = ?", (shot_id,)).rowcount > 0
 
 
+class ImageSlotDataError(ValueError):
+    """现有参考图清单或用途记录无法安全更新。"""
+
+
 class AssetRepository:
     """资产。全局资产（project_id 为 NULL）与项目资产共用这一张表、这一套读写。
 
@@ -262,6 +266,11 @@ class AssetRepository:
     def get(self, asset_id: int) -> sqlite3.Row | None:
         with get_conn() as conn:
             return conn.execute(f"{self._SELECT} WHERE a.id = ?", (asset_id,)).fetchone()
+
+    def image_target(self, asset_id: int) -> sqlite3.Row | None:
+        """收件箱的写权限、用途与回执所需的元数据。"""
+        with get_conn() as conn:
+            return conn.execute("SELECT project_id, kind, name FROM asset WHERE id = ?", (asset_id,)).fetchone()
 
     # 指纹与预检只读这几列。用 `self._SELECT` 会顺手把 `tags` 与 `ref_shot_count`
     # 两个相关子查询也跑一遍——那是资产中心卡片要显示的数，分镜列表与生产前检查
@@ -433,17 +442,28 @@ class AssetRepository:
         读-改-写放在同一个事务里：两个人同时传，不会互相覆盖。
         """
         with get_conn() as conn:
-            row = conn.execute("SELECT ref_images FROM asset WHERE id = ?", (asset_id,)).fetchone()
-            if row is None:
+            if not self._append_image(conn, asset_id, relative_path):
                 return None
-            images = json.loads(row["ref_images"] or "[]")
-            images.append(relative_path)
-            conn.execute(
-                "UPDATE asset SET ref_images = ?, updated_at = datetime('now','localtime') WHERE id = ?",
-                (json.dumps(images), asset_id),
-            )
-            touch(conn, "asset", asset_id)
             return conn.execute(f"{self._SELECT} WHERE a.id = ?", (asset_id,)).fetchone()
+
+    def append_image(self, asset_id: int, relative_path: str) -> bool:
+        """追加参考图，仅返回资产是否存在。"""
+        with transaction() as conn:
+            return self._append_image(conn, asset_id, relative_path)
+
+    @staticmethod
+    def _append_image(conn: sqlite3.Connection, asset_id: int, relative_path: str) -> bool:
+        row = conn.execute("SELECT ref_images FROM asset WHERE id = ?", (asset_id,)).fetchone()
+        if row is None:
+            return False
+        images = _load_image_paths(row["ref_images"])
+        images.append(relative_path)
+        conn.execute(
+            "UPDATE asset SET ref_images = ?, updated_at = datetime('now','localtime') WHERE id = ?",
+            (json.dumps(images), asset_id),
+        )
+        touch(conn, "asset", asset_id)
+        return True
 
     def replace_image_slot(self, asset_id: int, relative_path: str, purpose: str, *,
                            prefer_cover: bool = False) -> tuple[list[str], list[str]] | None:
@@ -543,9 +563,24 @@ def _images_of(row) -> list[str]:
     return [x for x in raw if isinstance(x, str) and x]
 
 
+def _load_image_paths(value: str | None) -> list:
+    try:
+        images = json.loads(value or "[]")
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ImageSlotDataError("参考图清单无法读取") from exc
+    if not isinstance(images, list):
+        raise ImageSlotDataError("参考图清单须为数组")
+    return images
+
+
 def _replace_image_slot(row: sqlite3.Row, path: str, purpose: str) -> tuple[list[str], dict[str, str], list[str]]:
-    images = _images_of(row)
-    purposes = json.loads(row["image_purposes"] or "{}")
+    images = [item for item in _load_image_paths(row["ref_images"]) if isinstance(item, str) and item]
+    try:
+        purposes = json.loads(row["image_purposes"] or "{}")
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ImageSlotDataError("参考图用途无法读取") from exc
+    if not isinstance(purposes, dict):
+        raise ImageSlotDataError("参考图用途须为对象")
     previous = {old_path for old_path, label in purposes.items() if label == purpose}
     stale = sorted(previous.intersection(images) - {path})
     remaining = [old_path for old_path in images if old_path not in previous and old_path != path]

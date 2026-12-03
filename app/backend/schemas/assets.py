@@ -22,10 +22,13 @@ class AssetImagePurposeIn(BaseModel):
     purpose: str = Field(default="", max_length=30)
 
 
+AssetInboxSlot = Literal["front", "turnaround", "closeup", "back", "extra"]
+
+
 class AssetInboxImageOut(BaseModel):
     asset_id: int
     asset_name: str
-    slot: Literal["front", "turnaround", "closeup", "back", "extra"] | None
+    slot: AssetInboxSlot | None
     purpose: str | None = None
     path: str
 

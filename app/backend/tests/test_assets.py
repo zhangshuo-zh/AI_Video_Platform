@@ -481,6 +481,7 @@ def test_character_appearance_attrs_persist_and_clean(as_role, fresh_project):
 
 
 def test_import_inbox_images(client, as_role, fresh_project, tmp_path, monkeypatch):
+    import db
     from services import asset_media
 
     inbox = tmp_path / "inbox"
@@ -542,17 +543,73 @@ def test_import_inbox_images(client, as_role, fresh_project, tmp_path, monkeypat
         (inbox / f"{scene_id}_closeup.png").write_bytes(_png())
         (inbox / f"{scene_id}_back.png").write_bytes(_png())
         (inbox / f"{prop_id}_front.png").write_bytes(_png())
-        res3 = ed.post(f"/api/projects/{pid}/assets/import-inbox")
+        (inbox / f"{prop_id}_EXTRA.PNG").write_bytes(_png())
+        (inbox / f"{prop_id}.png").write_bytes(_png())
+        statements = []
+        connect = db._connect
+
+        def traced_connect():
+            conn = connect()
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        with monkeypatch.context() as patch:
+            patch.setattr(db, "_connect", traced_connect)
+            res3 = ed.post(f"/api/projects/{pid}/assets/import-inbox")
         assert res3.status_code == 200, res3.text
+        assert not any("json_each(s.asset_ids)" in sql or "json_group_array(tag" in sql for sql in statements)
         imported3 = res3.json()["imported"]
         assert {item["purpose"] for item in imported3 if item["asset_id"] == scene_id} == {
             "全景定调", "机位结构", "光影时段", "材质细节",
         }
-        assert [item["purpose"] for item in imported3 if item["asset_id"] == prop_id] == ["主视图"]
+        assert {item["slot"]: item["purpose"] for item in imported3 if item["asset_id"] == prop_id} == {
+            "front": "主视图", "extra": None, None: None,
+        }
         scene_out = ed.get(f"/api/assets/{scene_id}").json()
         assert set(scene_out["image_purposes"].values()) == {"全景定调", "机位结构", "光影时段", "材质细节"}
         prop_out = ed.get(f"/api/assets/{prop_id}").json()
         assert list(prop_out["image_purposes"].values()) == ["主视图"]
+        assert len(prop_out["ref_images"]) == 3
+
+
+def test_inbox_skips_damaged_reference_records_and_continues(as_role, fresh_project, tmp_path, monkeypatch):
+    from services import asset_media
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    monkeypatch.setattr(asset_media, "INBOX_DIR", inbox)
+    pid = fresh_project("editor")
+    with as_role("editor") as editor:
+        broken_purpose = _mk_asset(editor, pid)["id"]
+        broken_paths = _mk_asset(editor, pid)["id"]
+        good = _mk_asset(editor, pid)["id"]
+        with get_conn() as conn:
+            conn.execute("UPDATE asset SET image_purposes = 'null' WHERE id = ?", (broken_purpose,))
+            conn.execute("UPDATE asset SET ref_images = '{}' WHERE id = ?", (broken_paths,))
+        bad_files = [f"{broken_purpose:020d}_front.png", f"{broken_paths:020d}_extra.png"]
+        for filename in [*bad_files, f"{good:020d}_front.png"]:
+            (inbox / filename).write_bytes(_png())
+
+        try:
+            response = editor.post(f"/api/projects/{pid}/assets/import-inbox")
+            assert response.status_code == 200, response.text
+            data = response.json()
+            assert [item["asset_id"] for item in data["imported"]] == [good]
+            assert {item["file"]: item["reason"] for item in data["skipped"]} == {
+                bad_files[0]: "参考图用途须为对象，源文件仍保留",
+                bad_files[1]: "参考图清单须为数组，源文件仍保留",
+            }
+            assert sorted(path.name for path in inbox.iterdir()) == bad_files
+            for asset_id in (broken_purpose, broken_paths):
+                assert not list((asset_media.FILES_DIR / str(asset_id)).glob("*"))
+            with get_conn() as conn:
+                assert conn.execute("SELECT image_purposes FROM asset WHERE id = ?", (broken_purpose,)).fetchone()[0] == "null"
+                assert conn.execute("SELECT ref_images FROM asset WHERE id = ?", (broken_paths,)).fetchone()[0] == "{}"
+        finally:
+            # 恢复器按全库引用判定能否删文件，共享测试库不能留下这一场故障的坏记录。
+            with get_conn() as conn:
+                conn.execute("UPDATE asset SET image_purposes = '{}' WHERE id = ?", (broken_purpose,))
+                conn.execute("UPDATE asset SET ref_images = '[]' WHERE id = ?", (broken_paths,))
 
 
 def test_inbox_replacement_remains_imported_if_old_file_cannot_be_deleted(as_role, fresh_project, tmp_path, monkeypatch):

@@ -47,7 +47,7 @@ const INBOX_SLOTS_BY_KIND = {
   scene: { front: '全景定调', turnaround: '机位结构', closeup: '光影时段', back: '材质细节' },
   prop: { front: '主视图', turnaround: '多角度', closeup: '材质细节', back: '使用状态' },
 };
-const INBOX_SLOT_KEYS = ['front', 'turnaround', 'closeup', 'back'];
+const INBOX_SLOT_KEYS = Object.keys(INBOX_SLOTS_BY_KIND.character);
 
 // 筛选状态放模块级：切分类不清空搜索词（指令 §3.1-B 明写"保留搜索词与其他条件"），
 // 批量操作后整页重画也要还在。和项目中心 v0.57 同一条纪律。

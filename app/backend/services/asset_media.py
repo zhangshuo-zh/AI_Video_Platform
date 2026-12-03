@@ -8,7 +8,7 @@ import sqlite3
 import stat
 import uuid
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, cast, get_args
 
 import asset_studio
 import jobfiles
@@ -16,9 +16,9 @@ from config import FILES_DIR
 from db import transaction
 from imagetypes import ALLOWED_TYPES, MAX_IMAGE_BYTES, is_heic, looks_like
 from log import get_logger
-from models import AssetImagePurposeIn, AssetReferenceReplacementIn, AssetOut, VariantOut
+from models import AssetImagePurposeIn, AssetInboxSlot, AssetReferenceReplacementIn, AssetOut, VariantOut
 from paths import listdir_empty, resolve_within
-from repositories.content import _images_of, assets, shots
+from repositories.content import ImageSlotDataError, _images_of, assets, shots
 from repositories.content import variants as variant_repo
 from repositories.jobs import jobs as job_repo
 from repositories.reviews import reviews
@@ -28,9 +28,9 @@ from .content_operations import ContentOperationError
 from .jobs import shot_variant_ids
 
 INBOX_DIR = FILES_DIR.parent / "inbox"
-_INBOX_FILENAME = re.compile(r"([0-9]+)(?:_(front|turnaround|closeup|back|extra))?\.(png|jpe?g|webp)",
-                             re.IGNORECASE)
-_INBOX_PURPOSES_BY_KIND = {
+_INBOX_SUFFIXES = "|".join(get_args(AssetInboxSlot))
+_INBOX_FILENAME = re.compile(rf"([0-9]+)(?:_({_INBOX_SUFFIXES}))?\.(png|jpe?g|webp)", re.IGNORECASE)
+_INBOX_PURPOSES_BY_KIND: dict[str, dict[AssetInboxSlot, str]] = {
     "character": {
         "front": "封面定妆",
         "turnaround": "三视图",
@@ -126,7 +126,7 @@ def upload_asset_image(asset_id: int, stream: BinaryIO, content_type: str | None
 
 
 def _inbox_asset(asset_id: int, project_id: int, is_manager: bool) -> sqlite3.Row:
-    row = assets.get(asset_id)
+    row = assets.image_target(asset_id)
     if row is None:
         raise ContentOperationError(404, "资产不存在")
     owner = row["project_id"]
@@ -145,7 +145,7 @@ def _cleanup_inbox_image(folder_fd: int, name: str, asset_id: int) -> None:
 
 
 def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
-                       data: bytes, ext: str, slot: str | None) -> tuple[str, str, str | None]:
+                       data: bytes, ext: str, slot: AssetInboxSlot | None) -> tuple[str, str, str | None]:
     folder = FILES_DIR / str(asset_id)
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex}.{ext}"
@@ -164,13 +164,13 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
                 # 资产归属可能在文件准备期间变更，登记前持写锁复查。
                 asset = _inbox_asset(asset_id, project_id, is_manager)
                 purpose_map = _INBOX_PURPOSES_BY_KIND.get(asset["kind"], _INBOX_PURPOSES_BY_KIND["character"])
-                purpose = purpose_map.get(slot or "")
+                purpose = purpose_map.get(slot) if slot is not None else None
                 if purpose:
                     replaced = assets.replace_image_slot(asset_id, relative_path, purpose)
                     if replaced is None:
                         raise ContentOperationError(404, "资产不存在")
                     _, stale_paths = replaced
-                elif assets.add_image(asset_id, relative_path) is None:
+                elif not assets.append_image(asset_id, relative_path):
                     raise ContentOperationError(404, "资产不存在")
             committed = True
         finally:
@@ -191,7 +191,7 @@ def _same_inbox_file(inbox_fd: int, filename: str, original: os.stat_result) -> 
             and original.st_mtime_ns == current.st_mtime_ns)
 
 
-def _import_inbox_file(inbox_fd: int, filename: str, asset_id: int, slot: str | None,
+def _import_inbox_file(inbox_fd: int, filename: str, asset_id: int, slot: AssetInboxSlot | None,
                        content_type: str, project_id: int, is_manager: bool) -> tuple[dict, str | None]:
     _inbox_asset(asset_id, project_id, is_manager)
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -243,18 +243,22 @@ def import_inbox_images(project_id: int, user_id: int, is_manager: bool) -> dict
             reason = None
             if not match:
                 reason = "文件名不符合收件箱命名规则"
-            elif int(match[1]) > 2**63 - 1:
-                reason = "资产不存在"
-            elif not file.is_file(follow_symlinks=False):
-                reason = "只收普通图片文件"
             else:
-                slot = match[2].lower() if match[2] else None
+                asset_id = int(match[1])
+                slot = cast(AssetInboxSlot, match[2].lower()) if match[2] else None
                 try:
-                    item, reason = _import_inbox_file(inbox_fd, filename, int(match[1]), slot,
-                                                      _INBOX_TYPES[match[3].lower()], project_id, is_manager)
-                    imported.append(item)
+                    if asset_id > 2**63 - 1:
+                        reason = "资产不存在"
+                    elif not file.is_file(follow_symlinks=False):
+                        reason = "只收普通图片文件"
+                    else:
+                        item, reason = _import_inbox_file(inbox_fd, filename, asset_id, slot,
+                                                          _INBOX_TYPES[match[3].lower()], project_id, is_manager)
+                        imported.append(item)
                 except ContentOperationError as exc:
                     reason = exc.detail
+                except ImageSlotDataError as exc:
+                    reason = f"{exc}，源文件仍保留"
                 except (OSError, sqlite3.Error) as exc:
                     _logger.warning("inbox_image_failed user=%s project=%s asset=%s error=%s",
                                     user_id, project_id, match[1], type(exc).__name__)

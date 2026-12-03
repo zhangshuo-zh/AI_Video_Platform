@@ -487,7 +487,7 @@ def build_md(facts: dict) -> str:
       "`920 / 1037 / 1054 / 1058 / 1067 / 1074 / 1202 passed` 都是**当时那一轮的读数**，"
       "写在各自的变更记录里，不是当前值。当前口径以 "
       "`tools/make_release_baseline.py --check` 打印的为准："
-      f"**CI 与开发机现在是同一个数——{facts['passed']} passed**。"
+      f"**本次生成基线的全量测试为 {facts['passed']} passed**。CI 使用同套用例，以运行日志为准。"
       "（2026-11-09 外部审查第 9 条把 `FASTVIDEO_TEST_SKIP_ENV` 去掉了："
       "它曾让 CI 上 4 条「删资产清图」类用例恒跳过，用「两边一样地不测」换一个稳定的 "
       "passed 数。现在只留 `conftest.delete_guard` 里的真实探测：环境删不掉文件才跳过，"
