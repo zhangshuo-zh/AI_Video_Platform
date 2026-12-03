@@ -50,6 +50,9 @@ let keyword = '';
 let scope = 'all';
 let complete = '';
 let sortBy = 'updated';
+let viewMode = (() => {
+  try { return window.localStorage.getItem('fv.assets.view_mode') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+})();
 let lastError = '';
 let lastList = [];        // 本次渲染拿到的那一批资产：搜索只重画网格，不再回库
 
@@ -101,7 +104,7 @@ function kindIcon(kind) {
     stroke-linecap="round" aria-hidden="true">${paths[kind] || paths.prop}</svg>`;
 }
 
-function cardHtml(a) {
+function assetViewMeta(a, { showGlobalChip = false } = {}) {
   const g = gaps(a);
   const isGlobal = a.project_id === null;
   const canStudio = store.can('asset:write') && (!isGlobal || store.isManager);
@@ -109,24 +112,31 @@ function cardHtml(a) {
     ? `<span class="chip amber">${g.noImg && g.noPrompt ? '缺图与提示词'
         : g.noImg ? '缺参考图' : '缺提示词'}</span>`
     : '<span class="chip green">完整</span>';
+  const cover = coverOf(a);
+  const tagsHtml = `
+    <span class="chip plain">${escapeHtml(a.kind_label || '')}</span>
+    ${showGlobalChip && isGlobal ? '<span class="chip gray">全局</span>' : ''}
+    ${(a.tags || []).slice(0, 3).map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join('')}
+    ${(a.tags || []).length > 3 ? `<span class="chip gray">＋${a.tags.length - 3}</span>` : ''}`;
+  const sumText = a.summary || (a.aliases.length ? `别名 ${a.aliases.join('、')}` : '还没有简介');
+  return { isGlobal, canStudio, badge, cover, tagsHtml, sumText };
+}
+
+function cardHtml(a) {
+  const { isGlobal, canStudio, badge, cover, tagsHtml, sumText } = assetViewMeta(a);
   return `
     <div class="asset-card" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-cover">
-        ${coverOf(a)
-          ? `<img src="${escapeHtml(coverOf(a))}" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
-                 data-preview="${escapeHtml(coverOf(a))}">`
+        ${cover
+          ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
+                 data-preview="${escapeHtml(cover)}">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
         ${isGlobal ? '<span class="asset-scope">全局</span>' : ''}
       </div>
       <div class="asset-body">
         <button class="asset-title" data-open="${a.id}">${escapeHtml(a.name)}</button>
-        <div class="asset-tags">
-          <span class="chip plain">${escapeHtml(a.kind_label || '')}</span>
-          ${(a.tags || []).slice(0, 3).map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join('')}
-          ${(a.tags || []).length > 3 ? `<span class="chip gray">＋${a.tags.length - 3}</span>` : ''}
-        </div>
-        <p class="asset-sum">${escapeHtml(a.summary || (a.aliases.length
-          ? '别名 ' + a.aliases.join('、') : '还没有简介'))}</p>
+        <div class="asset-tags">${tagsHtml}</div>
+        <p class="asset-sum">${escapeHtml(sumText)}</p>
       </div>
       <div class="asset-foot">
         <span class="t-dim">${a.ref_images.length} 图 · 关联 ${a.ref_shot_count} 镜</span>
@@ -134,6 +144,31 @@ function cardHtml(a) {
           ${badge}
           ${canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
         </span>
+      </div>
+    </div>`;
+}
+
+function rowHtml(a) {
+  const { canStudio, badge, cover, tagsHtml, sumText } = assetViewMeta(a, { showGlobalChip: true });
+  return `
+    <div class="asset-row" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
+      <div class="asset-row-thumb">
+        ${cover
+          ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
+                 data-preview="${escapeHtml(cover)}">`
+          : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
+      </div>
+      <div class="asset-row-main">
+        <div class="asset-row-top">
+          <button class="asset-title" data-open="${a.id}">${escapeHtml(a.name)}</button>
+          <div class="asset-tags">${tagsHtml}</div>
+        </div>
+        <p class="asset-row-sum">${escapeHtml(sumText)}</p>
+      </div>
+      <div class="asset-row-meta">
+        <span class="t-dim asset-row-stat">${a.ref_images.length} 图 · 关联 ${a.ref_shot_count} 镜</span>
+        ${badge}
+        ${canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
       </div>
     </div>`;
 }
@@ -151,7 +186,11 @@ function gridHtml(shown, total, filtering, canWrite) {
       <p>${escapeHtml(lastError)}</p>
       <p><button class="btn" data-retry>重试</button></p></div>`;
   }
-  if (shown.length) return `<div class="asset-grid">${shown.map(cardHtml).join('')}</div>`;
+  if (shown.length) {
+    return viewMode === 'list'
+      ? `<div class="asset-list">${shown.map(rowHtml).join('')}</div>`
+      : `<div class="asset-grid">${shown.map(cardHtml).join('')}</div>`;
+  }
   return `<div class="empty" style="padding:30px 20px">
           <div class="empty-t">${filtering ? '没有符合筛选条件的资产' : '还没有资产'}</div>
           <p>${filtering ? '换个关键词，或把类型／范围／状态调回全部。'
@@ -412,6 +451,10 @@ export default {
         <div class="card-head">
           <h2>资产</h2><span class="sub" id="asset-count">${shown.length} / ${list.length} 条</span>
           <div class="right asset-head-tools">
+            <div class="asset-view-toggle" role="group" aria-label="显示模式">
+              <button type="button" class="btn xs${viewMode === 'list' ? ' primary' : ''}" data-view-mode="list">列表</button>
+              <button type="button" class="btn xs${viewMode === 'grid' ? ' primary' : ''}" data-view-mode="grid">卡片</button>
+            </div>
             <input id="asset-search" class="ctl sm" placeholder="搜名称、标签、别名、提示词"
                    value="${escapeHtml(keyword)}">
             ${canWrite ? '<button type="button" class="btn sm" id="asset-codex-batch">Codex 批图</button>' : ''}
@@ -470,6 +513,18 @@ export default {
     root.querySelector('#asset-sort')?.addEventListener('change', (e) => {
       sortBy = e.target.value;
       paintGrid(root, lastList);
+    });
+    root.querySelectorAll('[data-view-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.viewMode === 'grid' ? 'grid' : 'list';
+        if (nextMode === viewMode) return;
+        viewMode = nextMode;
+        try { window.localStorage.setItem('fv.assets.view_mode', viewMode); } catch { /* ignore */ }
+        root.querySelectorAll('[data-view-mode]').forEach((b) => {
+          b.classList.toggle('primary', b.dataset.viewMode === viewMode);
+        });
+        paintGrid(root, lastList);
+      });
     });
     // 「重试」「清除筛选」不在这里绑——它们是网格里的节点，随每次重画换新，
     // 绑定住在 paintGrid 末尾（见 bindGridHelp 那段注释）
