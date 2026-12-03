@@ -130,10 +130,19 @@ function readPromptHistory(assetId) {
   }
 }
 
-function savePromptSnapshot(assetId, prompt) {
+function savePromptSnapshot(assetId, prompt, { attrs = null, summary = null, source = '' } = {}) {
   const history = readPromptHistory(assetId);
-  if (history[0]?.prompt === prompt) return history;
-  history.unshift({ prompt, savedAt: new Date().toISOString() });
+  const normAttrs = attrs && typeof attrs === 'object' ? attrs : null;
+  const samePrompt = history[0]?.prompt === prompt;
+  const sameAttrs = JSON.stringify(history[0]?.attrs || null) === JSON.stringify(normAttrs);
+  if (samePrompt && sameAttrs) return history;
+  history.unshift({
+    prompt,
+    ...(normAttrs ? { attrs: normAttrs } : {}),
+    ...(typeof summary === 'string' ? { summary } : {}),
+    ...(source ? { source } : {}),
+    savedAt: new Date().toISOString(),
+  });
   history.length = Math.min(history.length, PROMPT_HISTORY_LIMIT);
   try {
     window.localStorage.setItem(`fv.prompt_history.${assetId}`, JSON.stringify(history));
@@ -1018,8 +1027,9 @@ export function mountDetail(root, id) {
     promptHistoryList.innerHTML = ordered.map(({ item, index }) => {
       const time = new Date(item.savedAt).toLocaleString('zh-CN', { hour12: false });
       const snippet = item.prompt.length > 72 ? `${item.prompt.slice(0, 72)}…` : item.prompt;
+      const srcTag = item.source ? ` · ${item.source}` : '';
       return `<button type="button" class="ad-prompt-history-item" data-restore-history="${index}">
-        <span class="t-dim" style="font-size:11px">${escapeHtml(time)}${index === 0 ? ' · 最新' : ''}</span>
+        <span class="t-dim" style="font-size:11px">${escapeHtml(time)}${escapeHtml(srcTag)}${index === 0 ? ' · 最新' : ''}</span>
         <span>${escapeHtml(snippet || '（空提示词）')}</span>
       </button>`;
     }).join('');
@@ -1032,7 +1042,14 @@ export function mountDetail(root, id) {
     const promptEl = root.querySelector('#ad-prompt');
     if (!item || !promptEl) return;
     promptEl.value = item.prompt;
-    promptEl.dispatchEvent(new Event('input', { bubbles: true }));
+    if (item.attrs && typeof item.attrs === 'object') {
+      fillAppearanceAttrs(item.attrs);
+    }
+    const summaryEl = root.querySelector('#ad-summary');
+    if (summaryEl && typeof item.summary === 'string') {
+      summaryEl.value = item.summary;
+    }
+    onBasicFieldsChanged();
     if (promptHistoryDetails) promptHistoryDetails.open = false;
   });
   if (promptHistoryDetails) {
@@ -1059,12 +1076,29 @@ export function mountDetail(root, id) {
     document.addEventListener('pointerdown', closeOnOutside);
     document.addEventListener('keydown', closeOnEsc);
   }
+  const recordFormSnapshot = (source = '', assetId = savedAssetId || id) => {
+    if (!assetId || assetId === 'new') return;
+    const promptVal = root.querySelector('#ad-prompt')?.value.trim() || '';
+    const attrsVal = collectAppearanceAttrs();
+    if (!promptVal && !Object.keys(attrsVal).length) return;
+    const summaryVal = root.querySelector('#ad-summary')?.value.trim() || '';
+    savePromptSnapshot(assetId, promptVal, {
+      attrs: attrsVal,
+      summary: summaryVal,
+      source,
+    });
+    renderPromptHistoryList(assetId);
+  };
   renderPromptHistoryList();
   const finishAssetSave = (assetId, payload, submittedFields) => {
     savedAssetId = assetId;
     savedFields = submittedFields || readBasicFields();
     syncBasicDirty(assetId);
-    savePromptSnapshot(assetId, payload?.consistency_prompt);
+    savePromptSnapshot(assetId, payload?.consistency_prompt || '', {
+      attrs: payload?.appearance_attrs || collectAppearanceAttrs(),
+      summary: payload?.summary ?? (root.querySelector('#ad-summary')?.value.trim() || ''),
+      source: '已保存',
+    });
     renderPromptHistoryList(assetId);
   };
   if (saveBtn) {
@@ -1568,6 +1602,7 @@ export function mountDetail(root, id) {
         kind: randKind, theme, execution_mode: mode, provider_code: providerCode, model_code: modelCode,
       }, { signal: ctl.signal });
       if (!randBtn.isConnected) return;
+      recordFormSnapshot('生成前');
       root.querySelector('#ad-name').value = out.name || '';
       root.querySelector('#ad-summary').value = out.summary || '';
       root.querySelector('#ad-tags').value = (out.tags || []).join(', ');
@@ -1578,6 +1613,7 @@ export function mountDetail(root, id) {
       randImagePromptEn = (out.image_prompt_en || '').trim();
       randPromptZhSnapshot = (out.consistency_prompt || '').trim();
       onBasicFieldsChanged();
+      recordFormSnapshot('AI随机');
       randBtn.textContent = `换一个${randConcept.term}`;
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
       const startedHint = out.ollama_auto_started ? '已自动拉起本地 Ollama 并' : '已';
@@ -1641,10 +1677,12 @@ export function mountDetail(root, id) {
         model_code: modelCode,
       });
       if (!btn.isConnected) return;
+      recordFormSnapshot('重骰前');
       const input = root.querySelector(`#ad-attr-${field}`);
       if (input) input.value = out.value || '';
       if (attrsAutoSync?.checked) syncPromptFromAttrs();
       else onBasicFieldsChanged();
+      recordFormSnapshot(`重骰·${label}`);
       if (attrsStatus) {
         attrsStatus.textContent = `已通过 ${out.provider} / ${out.model} 更新「${label}」。`;
       }
@@ -3783,10 +3821,12 @@ export function mountDetail(root, id) {
         });
         if (!aiBtn.isConnected) return;
         if (out?.prompt && promptEl) {
+          recordFormSnapshot('扩写前');
           prevPromptBeforeAi = promptEl.value;
           promptEl.value = out.prompt.slice(0, 1000);
           promptEl.focus();
           onBasicFieldsChanged();
+          recordFormSnapshot('AI扩写');
           if (aiUndo) aiUndo.hidden = false;
           if (aiStatus) aiStatus.textContent = `已由 ${out.provider} / ${out.model} 完善，请核对后点右上角「${isNew ? '保存并创建' : '保存'}」`;
         }
@@ -3826,9 +3866,12 @@ export function mountDetail(root, id) {
             return;
           }
           if (promptEl) {
+            recordFormSnapshot('扩写前');
             prevPromptBeforeAi = promptEl.value;
             promptEl.value = cleaned.slice(0, 1000);
             promptEl.focus();
+            onBasicFieldsChanged();
+            recordFormSnapshot('AI扩写');
           }
           if (aiUndo) aiUndo.hidden = false;
           if (aiStatus) aiStatus.textContent = `已直接填入提示词框（${slot.model}），核对后请点右上角「${isNew ? '保存并创建' : '保存'}」`;
