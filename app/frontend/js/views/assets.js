@@ -30,14 +30,17 @@ const KINDS = [
   { code: 'prop', label: '道具' },
 ];
 
-const SCOPE_LABELS = { all: '全部范围', project: '本项目', global: '全局池' };
+const SCOPE_LABELS = { all: '全部', project: '本项目', global: '全局池' };
 const COMPLETE_LABELS = {
-  '': '全部状态',
+  '': '全部',
   ready: '已完整',
   incomplete: '待完善',
-  used_incomplete: '被引用待完善',
-  noimg: '缺参考图',
-  noprompt: '缺一致性提示词',
+  used_incomplete: '已引用待补',
+  noimg: '缺图',
+  noprompt: '缺提示词',
+};
+const COMPLETE_TITLES = {
+  used_incomplete: '已被分镜引用但缺图或缺提示词，需优先补齐',
 };
 const INBOX_SLOTS = {
   front: '封面定妆', turnaround: '三视图', closeup: '面部特写', back: '背面细节',
@@ -423,9 +426,12 @@ export default {
     const scopeChips = Object.entries(SCOPE_LABELS).map(([key, label]) => `
       <button type="button" class="chip ${scope === key ? 'blue' : 'plain'}"
               data-scope="${key}">${label}</button>`).join('');
-    const completeChips = Object.entries(COMPLETE_LABELS).map(([key, label]) => `
+    const completeChips = Object.entries(COMPLETE_LABELS).map(([key, label]) => {
+      const tip = COMPLETE_TITLES[key] ? ` title="${escapeHtml(COMPLETE_TITLES[key])}"` : '';
+      return `
       <button type="button" class="chip ${complete === key ? 'blue' : 'plain'}"
-              data-complete="${key}">${label}</button>`).join('');
+              data-complete="${key}"${tip}>${label}</button>`;
+    }).join('');
 
     return `
     <section class="view on">
