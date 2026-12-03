@@ -2400,6 +2400,24 @@ export function mountDetail(root, id) {
       aiBtnEl.disabled = true;
       if (aiStatusEl) aiStatusEl.textContent = `正在用 ${providerCode} / ${modelCode} 补全描述…`;
       try {
+        if (providerCode === 'chatgpt') {
+          const out = await api.assetRefinePrompt(store.currentId, {
+            kind: a.kind,
+            name: `${a.name} · ${vName || '新形态'}`,
+            summary: a.summary || '',
+            draft_prompt: combinedDraft,
+            instruction: instr,
+            execution_mode: execMode,
+            provider_code: providerCode,
+            model_code: modelCode,
+          });
+          if (!dialog.isConnected) return;
+          if (out?.prompt && promptEl) {
+            promptEl.value = out.prompt.slice(0, 600);
+            if (aiStatusEl) aiStatusEl.textContent = `已由 ${out.provider} / ${out.model} 补全，可继续微调后保存。`;
+          }
+          return;
+        }
         const sub = await api.assetGenerationSubmit(store.currentId, {
           operation,
           target_asset_id: a.id,
@@ -2935,6 +2953,24 @@ export function mountDetail(root, id) {
     for (let i = 0; i < followSpecs.length; i += 1) {
       const sp = followSpecs[i];
       try {
+        if (providerCode === 'chatgpt') {
+          const out = await api.assetRefinePrompt(store.currentId, {
+            kind: a.kind,
+            name: `${a.name} · ${vName || '新形态'}`,
+            summary: a.summary || '',
+            draft_prompt: combinedDraft,
+            instruction: instr,
+            execution_mode: execMode,
+            provider_code: providerCode,
+            model_code: modelCode,
+          });
+          if (!dialog.isConnected) return;
+          if (out?.prompt && promptEl) {
+            promptEl.value = out.prompt.slice(0, 600);
+            if (aiStatusEl) aiStatusEl.textContent = `已由 ${out.provider} / ${out.model} 补全，可继续微调后保存。`;
+          }
+          return;
+        }
         const sub = await api.assetGenerationSubmit(store.currentId, {
           operation: 'asset_image',
           target_asset_id: targetAsset.id,
@@ -3199,7 +3235,7 @@ export function mountDetail(root, id) {
         if (aiStatus) aiStatus.textContent = '暂无可用文本模型，请先到「模型中心」配置文本槽位';
         return;
       }
-      if (slot.backend === 'cloud') {
+      if (slot.backend === 'cloud' && slot.provider !== 'chatgpt') {
         const go = await confirmDanger({
           title: '使用云端文本模型完善提示词',
           danger: false,
@@ -3213,6 +3249,29 @@ export function mountDetail(root, id) {
       }
       const kind = root.querySelector('#ad-kind')?.value || 'character';
       const operation = kind === 'scene' ? 'scene_setting' : kind === 'prop' ? 'prop_setting' : 'character_profile';
+      if (slot.provider === 'chatgpt') {
+        if (aiStatus) aiStatus.textContent = `正在使用 ChatGPT 套餐 / ${slot.model} 扩写…`;
+        const out = await api.assetRefinePrompt(store.currentId, {
+          kind,
+          name,
+          summary,
+          draft_prompt: draftPrompt,
+          instruction: '根据已有关键词、名称与简介，扩写并润色为可直接用于生图的一致性提示词，突出跨镜头固定不变的外形、配色、材质与特征细节，不要包含一次性动作。',
+          execution_mode: slot.backend,
+          provider_code: slot.provider,
+          model_code: slot.model,
+        });
+        if (!aiBtn.isConnected) return;
+        if (out?.prompt && promptEl) {
+          prevPromptBeforeAi = promptEl.value;
+          promptEl.value = out.prompt.slice(0, 1000);
+          promptEl.focus();
+          onBasicFieldsChanged();
+          if (aiUndo) aiUndo.hidden = false;
+          if (aiStatus) aiStatus.textContent = `已由 ${out.provider} / ${out.model} 完善，请核对后点右上角「保存」`;
+        }
+        return;
+      }
       if (aiStatus) aiStatus.textContent = `正在提交给 ${slot.adapter_label || slot.provider} / ${slot.model}…`;
       const submitted = await api.assetGenerationSubmit(store.currentId, {
         operation,

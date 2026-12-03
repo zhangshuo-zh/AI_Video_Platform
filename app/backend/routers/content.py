@@ -15,6 +15,8 @@ from schemas.assets import (
     AssetInboxImportOut,
     AssetRandomCharacterIn,
     AssetRandomCharacterOut,
+    AssetRefinePromptIn,
+    AssetRefinePromptOut,
     AssetRerollAttrIn,
     AssetRerollAttrOut,
 )
@@ -272,6 +274,20 @@ def reroll_character_attribute_asset(project_id: int, payload: AssetRerollAttrIn
     allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
     return _content_call(
         asset_random.reroll_character_attribute, project_id, int(user["id"]), payload,
+        allow_auto_start=allow_auto_start,
+    )
+
+
+@router.post("/projects/{project_id}/assets/refine-prompt",
+             response_model=AssetRefinePromptOut)
+def refine_asset_prompt_route(project_id: int, payload: AssetRefinePromptIn,
+                              request: Request,
+                              user=Depends(require_permission("asset:write"))) -> AssetRefinePromptOut:
+    ensure(user, project_id, "write")
+    client = request.client.host if request.client else ""
+    allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
+    return _content_call(
+        asset_random.refine_asset_prompt, project_id, int(user["id"]), payload,
         allow_auto_start=allow_auto_start,
     )
 

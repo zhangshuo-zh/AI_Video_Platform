@@ -24,6 +24,8 @@ from repositories.providers import providers as provider_repo
 from schemas.assets import (
     AssetRandomCharacterIn,
     AssetRandomCharacterOut,
+    AssetRefinePromptIn,
+    AssetRefinePromptOut,
     AssetRerollAttrIn,
     AssetRerollAttrOut,
 )
@@ -779,6 +781,63 @@ def reroll_character_attribute(project_id: int, user_id: int,
     )
     return AssetRerollAttrOut(
         field=payload.field, value=value,
+        provider=used_provider, model=used_model,
+        ollama_auto_started=auto_started,
+    )
+
+
+def _parse_refine_prompt_json(raw: str, kind: AssetKind = "character") -> str:
+    text = (raw or "").strip()
+    if not text:
+        raise _VisionError(502, "模型返回为空")
+    try:
+        parsed = _decode_json_object(text, kind)
+    except _VisionError:
+        cleaned = re.sub(r"^```[\w-]*\n|\n```$", "", text).strip()
+        if cleaned:
+            return cleaned[:1000]
+        raise
+    prompt = str(parsed.get("prompt") or parsed.get("value") or parsed.get("consistency_prompt") or "").strip()
+    if not prompt:
+        raise _VisionError(502, "模型未返回有效的提示词内容")
+    return prompt[:1000]
+
+
+def refine_asset_prompt(project_id: int, user_id: int,
+                      payload: AssetRefinePromptIn,
+                      *, allow_auto_start: bool = False) -> AssetRefinePromptOut:
+    art_style, genre_style, style_notes = _project_style(project_id)
+    if genre_style not in _GENRE_GUIDANCE:
+        genre_style = "anime_fantasy"
+    style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
+    kind_label = ASSET_KINDS.get(payload.kind, "角色")
+    notes = style_notes.strip()
+    notes_line = f"项目风格备注：{notes}\n" if notes else ""
+    req_instr = payload.instruction.strip() or (
+        f"请扩写并润色为可直接用于生图的{kind_label}一致性描述，突出跨镜头固定不变的外形、配色、材质与特征细节，不要包含一次性动作。"
+    )
+    prompt_body = (
+        f"你是一位专业动漫{kind_label}设定师。请根据以下设定信息扩写或补全视觉提示词，只输出严格 JSON 对象，不要输出额外说明或 Markdown。\n"
+        f"{style_rule}\n"
+        f"本项目题材锁定为【{genre_style}】：{_GENRE_GUIDANCE[genre_style]}\n"
+        f"{notes_line}"
+        f"资产名称：{payload.name.strip() or '未命名'}\n"
+        f"{f'资产背景简介：{payload.summary.strip()}' + chr(10) if payload.summary.strip() else ''}"
+        f"{f'已有关键词/草稿：{payload.draft_prompt.strip()}' + chr(10) if payload.draft_prompt.strip() else ''}"
+        f"具体写作要求：{req_instr}\n"
+        '请只输出 JSON：{"prompt": "扩写后的纯中文视觉描述文本"}'
+    )
+    prompt, used_provider, used_model, auto_started = _execute_text_json(
+        project_id, user_id, prompt_body,
+        execution_mode=payload.execution_mode,
+        provider_code=payload.provider_code,
+        model_code=payload.model_code,
+        allow_auto_start=allow_auto_start,
+        parser=lambda raw: _parse_refine_prompt_json(raw, payload.kind),
+        kind=payload.kind,
+    )
+    return AssetRefinePromptOut(
+        prompt=prompt,
         provider=used_provider, model=used_model,
         ollama_auto_started=auto_started,
     )

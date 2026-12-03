@@ -585,4 +585,37 @@ def test_scene_and_prop_random_and_reroll(client, as_role, seeded, monkeypatch):
         assert bad.status_code == 422
 
 
+def test_refine_asset_prompt_chatgpt_and_guards(client, as_role, seeded, monkeypatch):
+    from services import asset_random
+
+    pid = seeded["project_id"]
+    assert client.post(f"/api/projects/{pid}/assets/refine-prompt", json={"name": "战损服"}).status_code == 401
+    with as_role("viewer") as v:
+        assert v.post(f"/api/projects/{pid}/assets/refine-prompt", json={"name": "战损服"}).status_code == 403
+
+    captured = []
+
+    def fake_chatgpt(user_id, project_id, instruction, model, deadline):
+        captured.append((instruction, model))
+        return json.dumps({"prompt": "玄色破损道袍，衣摆撕裂，肩甲微裂带灰尘痕迹"}, ensure_ascii=False), "gpt-6.1-terra"
+
+    monkeypatch.setattr(asset_random, "_run_chatgpt", fake_chatgpt)
+    with as_role("editor") as ed:
+        res = ed.post(f"/api/projects/{pid}/assets/refine-prompt", json={
+            "kind": "character",
+            "name": "云微宁 · 战损服",
+            "draft_prompt": "形态名称：战损服\n重点变化部位：服饰",
+            "execution_mode": "cloud",
+            "provider_code": "chatgpt",
+            "model_code": "gpt-6.1-terra",
+        })
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["prompt"] == "玄色破损道袍，衣摆撕裂，肩甲微裂带灰尘痕迹"
+        assert data["provider"] == "chatgpt"
+        assert data["model"] == "gpt-6.1-terra"
+        assert "战损服" in captured[0][0]
+        assert captured[0][1] == "gpt-6.1-terra"
+
+
 

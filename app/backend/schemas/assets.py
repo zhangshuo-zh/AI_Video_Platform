@@ -341,3 +341,22 @@ class AssetRerollAttrOut(BaseModel):
     provider: str
     model: str
     ollama_auto_started: bool = False
+
+
+class AssetRefinePromptIn(BaseModel):
+    """通用文本补全 / 提示词扩写请求（支持 ChatGPT 套餐与全文本通道）。"""
+    kind: AssetKind = "character"
+    name: str = Field(default="", max_length=120)
+    summary: str = Field(default="", max_length=600)
+    draft_prompt: str = Field(default="", max_length=1000)
+    instruction: str = Field(default="", max_length=600)
+    execution_mode: Literal["auto", "local", "cloud"] = "auto"
+    provider_code: str | None = Field(default=None, max_length=60)
+    model_code: str | None = Field(default=None, max_length=120)
+
+
+class AssetRefinePromptOut(BaseModel):
+    prompt: str
+    provider: str
+    model: str
+    ollama_auto_started: bool = False

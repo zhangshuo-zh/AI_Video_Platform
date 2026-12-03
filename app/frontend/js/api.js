@@ -581,6 +581,7 @@ export const api = {
   assetGenerationSubmit: (pid, body) => send('POST', `/api/projects/${pid}/asset-generations`, body),
   assetRandomCharacter: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/random-character`, body, { timeoutMs: 120_000, ...opts }),
   assetRerollAttribute: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/reroll-attribute`, body, { timeoutMs: 120_000, ...opts }),
+  assetRefinePrompt: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/refine-prompt`, body, { timeoutMs: 120_000, ...opts }),
   assetGeneration: (pid, jobId) => get(`/api/projects/${pid}/asset-generations/${jobId}`),
   // 刷新后把"我刚生成的那批"读回来：状态在 job 表里，不在浏览器里攒副本
   //
