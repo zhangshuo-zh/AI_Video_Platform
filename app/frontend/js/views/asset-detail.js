@@ -70,7 +70,11 @@ const VARIANT_CHANGE_DIMS = [
   { key: 'form', label: '容貌/形态变化', en: 'facial expression/marks, eyes, and form transformation', lockEn: 'face, eyes, and body proportions', defaultOn: false },
 ];
 
-function readVariantDims(variantId) {
+function readVariantDims(variant) {
+  if (Array.isArray(variant?.change_dims) && variant.change_dims.length) {
+    return new Set(variant.change_dims);
+  }
+  const variantId = typeof variant === 'object' && variant !== null ? variant.id : variant;
   try {
     const arr = JSON.parse(window.localStorage.getItem(`fv.variant_dims.${variantId}`) || 'null');
     if (Array.isArray(arr) && arr.length) return new Set(arr);
@@ -2480,18 +2484,19 @@ export function mountDetail(root, id) {
     saveEl?.addEventListener('click', async () => {
       const name = nameEl?.value.trim() || '';
       if (!name) { nameEl?.focus(); return; }
+      const chosenKeys = a.kind === 'character'
+        ? VARIANT_CHANGE_DIMS
+          .filter((d) => dialog.querySelector(`[data-qv-dim="${d.key}"]`)?.checked)
+          .map((d) => d.key)
+        : [];
       const saved = await run('新建形态', () => api.createAssetVariant(a.id, {
         variant_type: inferVariantType(),
         name,
         prompt: promptEl?.value.trim() || '',
+        change_dims: chosenKeys,
       }), { btn: saveEl });
       if (!saved) return;
-      if (a.kind === 'character' && saved.id) {
-        const chosenKeys = VARIANT_CHANGE_DIMS
-          .filter((d) => dialog.querySelector(`[data-qv-dim="${d.key}"]`)?.checked)
-          .map((d) => d.key);
-        if (chosenKeys.length) saveVariantDims(saved.id, chosenKeys);
-      }
+      if (saved.id && chosenKeys.length) saveVariantDims(saved.id, chosenKeys);
       dialog.close();
       nextSection = 'profile';
       refresh();
@@ -2530,7 +2535,7 @@ export function mountDetail(root, id) {
       const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderCorp);
       const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
       const variantDesc = (v.prompt || v.name).trim();
-      const savedDims = readVariantDims(v.id);
+      const savedDims = readVariantDims(v);
       const buildCurPrompt = (dims) => (a.kind === 'character'
         ? buildVariantLockPrompt(dims, genderWord, variantDesc)
         : `Keep the core identity and art style from the reference image; generate a clean full view showing variant "${v.name}": ${variantDesc}`);
@@ -2539,7 +2544,7 @@ export function mountDetail(root, id) {
         <p class="hint">锁脸参考底图：<b>${escapeHtml(refLabel)}</b>（未勾选的部位将严格锁定与底图一致，出图后直接存入当前形态）。</p>
         ${a.kind === 'character' ? `
           <div style="display:grid;gap:6px">
-            <span style="font-size:12px;color:var(--ink-2)">重点变化部位（勾选后下方提示词会自动放行对应部位）</span>
+            <span style="font-size:12px;color:var(--ink-2)">重点变化部位（已同步形态预设，仅临时微调时改勾并自动保存）</span>
             ${renderVariantDimChecks(savedDims, 'data-gv-dim')}
           </div>` : ''}
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-gv-model>${optHtml}</select></label>
@@ -2563,7 +2568,16 @@ export function mountDetail(root, id) {
           const curDims = new Set(VARIANT_CHANGE_DIMS
             .filter((d) => dialog.querySelector(`[data-gv-dim="${d.key}"]`)?.checked)
             .map((d) => d.key));
+          const dimList = [...curDims];
           saveVariantDims(v.id, curDims);
+          v.change_dims = dimList;
+          api.updateAssetVariant(v.id, {
+            variant_type: v.variant_type,
+            name: v.name,
+            prompt: v.prompt || '',
+            sort_order: v.sort_order ?? 0,
+            change_dims: dimList,
+          }).catch(() => {});
           if (promptEl) promptEl.value = buildCurPrompt(curDims);
         });
       });

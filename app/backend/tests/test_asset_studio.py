@@ -184,6 +184,47 @@ def test_形态可建可改可排(as_role, studio):
     assert [v["id"] for v in listed] == [vid]
 
 
+def test_variant_change_dims_persist_on_create_and_update(as_role, studio):
+    c = as_role("editor")
+    aid = _new_asset(studio["pid"])
+    url = f"/api/assets/{aid}/variants"
+    body = {"variant_type": "outfit", "name": "旅装",
+            "change_dims": [" 服装 ", "", "服装", "发型"]}
+    made = c.post(url, json=body)
+    assert made.status_code == 201, made.text
+    vid = made.json()["id"]
+    assert made.json()["change_dims"] == ["服装", "发型"]
+    assert c.get(url).json()[0]["change_dims"] == ["服装", "发型"]
+
+    update = {"variant_type": "outfit", "name": "旅装"}
+    preserved = c.put(f"/api/asset-variants/{vid}", json=update)
+    assert preserved.status_code == 200, preserved.text
+    assert preserved.json()["change_dims"] == ["服装", "发型"]
+    assert c.get(url).json()[0]["change_dims"] == ["服装", "发型"]
+
+    update["change_dims"] = [" 神态 ", "神态", "  "]
+    changed = c.put(f"/api/asset-variants/{vid}", json=update)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["change_dims"] == ["神态"]
+    assert c.get(url).json()[0]["change_dims"] == ["神态"]
+    assert json.loads(variants.get(vid)["change_dims"]) == ["神态"]
+
+    update["change_dims"] = []
+    assert c.put(f"/api/asset-variants/{vid}", json=update).json()["change_dims"] == []
+    assert c.get(url).json()[0]["change_dims"] == []
+
+
+def test_variant_change_dims_handles_legacy_and_invalid_json(studio):
+    from schemas.assets import VariantOut
+
+    row = dict(variants.create(asset_id=studio["aid"], variant_type="outfit", name="兼容测试"))
+    del row["change_dims"]
+    assert VariantOut.from_row(row).change_dims == []
+    for raw, expected in [("{broken", []), ('{"x": 1}', []), ('["服装", 1, null]', ["服装"])]:
+        row["change_dims"] = raw
+        assert VariantOut.from_row(row).change_dims == expected
+
+
 def test_同名形态回人可以改不自动加序号(as_role, studio):
     """前端悄悄改名再说"已保存"，人拿到的就不是他打的那个名字。"""
     c = as_role("editor")

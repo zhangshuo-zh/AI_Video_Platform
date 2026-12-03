@@ -48,6 +48,10 @@ def _checked_variant_type(kind: str, variant_type: str) -> str:
 
 
 
+def _normalize_change_dims(dims: list[str]) -> list[str]:
+    return list(dict.fromkeys(value for item in dims if (value := item.strip())))
+
+
 def create_variant(asset, payload):
     """建一个命名形态。重名回人可以改，不自动加序号——
     前端悄悄改名再说"已保存"，人拿到的就不是他打的那个名字。"""
@@ -59,7 +63,8 @@ def create_variant(asset, payload):
         raise VariantConflict(f"这条资产里已经有一个同名的「{name}」；"
                               "要改它就在原形态上编辑，不要再建一个")
     return variant_repo.create(asset_id=asset["id"], variant_type=variant_type, name=name,
-                               prompt=payload.prompt.strip(), sort_order=payload.sort_order)
+                               prompt=payload.prompt.strip(), sort_order=payload.sort_order,
+                               change_dims=_normalize_change_dims(payload.change_dims))
 
 
 
@@ -77,7 +82,9 @@ def update_variant(variant_id: int, payload):
     if variant_repo.exists_name(row["asset_id"], variant_type, name, exclude_id=variant_id):
         raise VariantConflict(f"这条资产里已经有一个同名的「{name}」")
     out = variant_repo.update(variant_id, variant_type=variant_type, name=name,
-                              prompt=payload.prompt.strip(), sort_order=payload.sort_order)
+                              prompt=payload.prompt.strip(), sort_order=payload.sort_order,
+                              change_dims=(_normalize_change_dims(payload.change_dims)
+                                           if payload.change_dims is not None else None))
     if out is None:
         raise VariantMissing("形态不存在")
     return out

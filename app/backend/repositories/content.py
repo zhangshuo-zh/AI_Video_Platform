@@ -625,7 +625,8 @@ class VariantRepository:
 
     def create(self, *, asset_id: int, variant_type: str, name: str, prompt: str = "",
                source_job_id: int | None = None,
-               sort_order: int | None = None) -> sqlite3.Row:
+               sort_order: int | None = None,
+               change_dims: list[str] | None = None) -> sqlite3.Row:
         """建一个形态。不给 sort_order 就排到最后——号在同一事务里数，
         两个人同时建不会拿到同一个号（`episode.seq` 同一条纪律）。"""
         with get_conn() as conn:
@@ -635,15 +636,16 @@ class VariantRepository:
                     "WHERE asset_id = ?", (asset_id,)).fetchone()["n"]
             cur = conn.execute(
                 """INSERT INTO asset_variant
-                       (asset_id, variant_type, name, prompt, source_job_id, sort_order)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (asset_id, variant_type, name, prompt, source_job_id, sort_order))
+                       (asset_id, variant_type, name, prompt, source_job_id, sort_order, change_dims)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (asset_id, variant_type, name, prompt, source_job_id, sort_order,
+                 json.dumps(change_dims or [], ensure_ascii=False)))
             touch(conn, "asset", asset_id)
             return conn.execute("SELECT * FROM asset_variant WHERE id = ?",
                                 (cur.lastrowid,)).fetchone()
 
     def update(self, variant_id: int, *, variant_type: str, name: str, prompt: str,
-               sort_order: int) -> sqlite3.Row | None:
+               sort_order: int, change_dims: list[str] | None = None) -> sqlite3.Row | None:
         """整体改可编辑字段。**不接受 asset_id**：形态挂在哪个资产不是编辑项，
         改一次就等于把某人的衣服挂到某个场景上，那是搬运不是修改。"""
         with get_conn() as conn:
@@ -652,9 +654,12 @@ class VariantRepository:
                 return None
             conn.execute(
                 """UPDATE asset_variant SET variant_type = ?, name = ?, prompt = ?,
-                          sort_order = ?, updated_at = datetime('now','localtime')
+                          sort_order = ?, change_dims = COALESCE(?, change_dims),
+                          updated_at = datetime('now','localtime')
                     WHERE id = ?""",
-                (variant_type, name, prompt, sort_order, variant_id))
+                (variant_type, name, prompt, sort_order,
+                 json.dumps(change_dims, ensure_ascii=False) if change_dims is not None else None,
+                 variant_id))
             owner = conn.execute("SELECT asset_id FROM asset_variant WHERE id = ?",
                                  (variant_id,)).fetchone()
             touch(conn, "asset", owner["asset_id"])

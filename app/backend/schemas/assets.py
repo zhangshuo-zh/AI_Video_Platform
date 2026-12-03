@@ -95,6 +95,7 @@ class AssetProfileOut(BaseModel):
 
 
 class VariantIn(BaseModel):
+    change_dims: list[str] = Field(default_factory=list, max_length=10)
     variant_type: VariantType
     name: str = Field(min_length=1, max_length=60)
     prompt: str = Field(default="", max_length=2000)
@@ -106,6 +107,7 @@ class VariantIn(BaseModel):
 
 class VariantUpdateIn(BaseModel):
     """整体更新。**没有 asset_id 字段**：形态挂在哪个资产不是可编辑项。"""
+    change_dims: list[str] | None = Field(default=None, max_length=10)
     variant_type: VariantType
     name: str = Field(min_length=1, max_length=60)
     prompt: str = Field(default="", max_length=2000)
@@ -122,6 +124,7 @@ class VariantOut(BaseModel):
     name: str
     prompt: str
     ref_images: list[str] = []
+    change_dims: list[str] = []
     image_purposes: dict[str, str] = {}
     image_count: int = 0
     # 只用于追溯"这批图是哪次生成来的"：状态与成本回生成中心读，这里不存副本。
@@ -134,11 +137,16 @@ class VariantOut(BaseModel):
     @classmethod
     def from_row(cls, row) -> "VariantOut":
         images = [p for p in json.loads(row["ref_images"] or "[]") if isinstance(p, str)]
+        try:
+            dims = json.loads(row["change_dims"] or "[]")
+        except (KeyError, IndexError, TypeError, ValueError):
+            dims = []
+        dims = [item for item in dims if isinstance(item, str)] if isinstance(dims, list) else []
         return cls(
             id=row["id"], asset_id=row["asset_id"], variant_type=row["variant_type"],
             variant_type_label=VARIANT_KINDS.get(row["variant_type"], row["variant_type"]),
             name=row["name"], prompt=row["prompt"],
-            ref_images=images,
+            ref_images=images, change_dims=dims,
             image_purposes=_image_purposes_of(row, images),
             image_count=len(images), source_job_id=row["source_job_id"],
             sort_order=row["sort_order"], created_at=row["created_at"],
