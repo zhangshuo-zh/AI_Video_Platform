@@ -688,16 +688,17 @@ export async function renderDetail(id) {
             <div class="card-body">
               ${(() => {
                 const activeJobs = !isNew
-                  ? pendingTurnaroundJobs.filter((j) => j.assetId === a.id)
+                  ? pendingTurnaroundJobs.filter((j) => j.assetId === a.id && !j.variantId && !j.imported)
                   : [];
                 if (activeJobs.length) {
                   const doneCount = activeJobs.filter((j) => j.status === 'succeeded').length;
                   const summaryText = activeJobs.map((j) => {
                     const tag = j.status === 'succeeded' ? '✓'
-                      : (j.status === 'failed' || j.status === 'cancelled' ? '✗' : '生成中');
+                      : (j.status === 'failed' || j.status === 'cancelled' ? '✗'
+                        : j.status === 'needs_attention' ? '待核对' : '生成中');
                     return `${j.label} ${tag}`;
                   }).join(' · ');
-                  return `<div class="bar info ad-tv-watch" id="ad-tv-watch" role="status">🎨 正在生成角色设定图（已完成 ${doneCount}/${activeJobs.length}）：${escapeHtml(summaryText)} <a href="#generate/0">去生成中心查看</a>${canEdit ? ' <button type="button" class="btn sm" data-goto-draw>🎲 返回抽卡重抽</button> <button type="button" class="btn sm" data-new-draw>另建一个角色</button>' : ''}</div>`;
+                  return `<div class="bar info ad-tv-watch" id="ad-tv-watch" role="status">🎨 正在生成角色设定图（已完成 ${doneCount}/${activeJobs.length}）：${escapeHtml(summaryText)} <a href="#generate/0">去生成中心查看</a>${canEdit ? ' <button type="button" class="btn sm" data-goto-draw>🎲 返回抽卡重抽</button> <button type="button" class="btn sm" data-new-draw>另建一个角色</button>' : ''} <button type="button" class="btn xs ghost" data-dismiss-watch title="关闭此进度提示">×</button></div>`;
                 }
                 if (!isNew && pendingTurnaroundNotice && pendingTurnaroundNotice.assetId === a.id) {
                   const notice = pendingTurnaroundNotice;
@@ -3273,6 +3274,15 @@ export function mountDetail(root, id) {
     }
   });
 
+  if (pendingTurnaroundJobs.some((j) => j.imported)) {
+    saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !j.imported));
+  }
+  const dismissWatchBar = () => {
+    saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId));
+    root.querySelector('#ad-tv-watch')?.remove();
+  };
+  root.querySelector('[data-dismiss-watch]')?.addEventListener('click', dismissWatchBar);
+
   const activeWatchJobs = !isNew && store.currentId
     ? pendingTurnaroundJobs.filter((j) => j.assetId === a.id && !j.imported)
     : [];
@@ -3347,25 +3357,33 @@ export function mountDetail(root, id) {
     };
     const renderWatchBar = () => {
       if (!watchBar?.isConnected) return;
-      const doneCount = activeWatchJobs.filter((j) => j.status === 'succeeded' && j.imported).length;
-      const failCount = activeWatchJobs.filter((j) => j.status === 'failed' || j.status === 'cancelled').length;
-      const retryable = activeWatchJobs.filter((j) => j.status === 'succeeded' && !j.imported && j.importError);
-      const summaryText = activeWatchJobs.map((j) => {
+      const baseWatchJobs = activeWatchJobs.filter((j) => !j.variantId);
+      if (!baseWatchJobs.length) {
+        watchBar.remove();
+        return;
+      }
+      const doneCount = baseWatchJobs.filter((j) => j.status === 'succeeded' && j.imported).length;
+      const failCount = baseWatchJobs.filter((j) => j.status === 'failed' || j.status === 'cancelled' || j.status === 'needs_attention').length;
+      const retryable = baseWatchJobs.filter((j) => j.status === 'succeeded' && !j.imported && j.importError);
+      const summaryText = baseWatchJobs.map((j) => {
         const tag = j.status === 'succeeded'
           ? (j.imported ? '✓ 已入槽' : (j.importError ? '⚠ 入槽失败' : '待入槽'))
-          : (j.status === 'failed' || j.status === 'cancelled' ? '✗' : '生成中');
+          : (j.status === 'failed' || j.status === 'cancelled' ? '✗'
+            : j.status === 'needs_attention' ? '待核对' : '生成中');
         return `${j.label} ${tag}`;
       }).join(' · ');
-      if (failCount === activeWatchJobs.length) {
+      if (failCount === baseWatchJobs.length) {
         watchBar.className = 'bar bad ad-tv-watch';
-        watchBar.textContent = `设定图生成未完成：${activeWatchJobs[0].error || '请前往生成中心查看'}`;
+        watchBar.innerHTML = `设定图生成未完成：${escapeHtml(baseWatchJobs[0].error || '请前往生成中心查看')} <a href="#generate/0">去生成中心查看</a> <button type="button" class="btn xs ghost" data-dismiss-watch title="关闭此进度提示">×</button>`;
+        watchBar.querySelector('[data-dismiss-watch]')?.addEventListener('click', dismissWatchBar);
         return;
       }
       watchBar.className = retryable.length ? 'bar bad ad-tv-watch' : 'bar info ad-tv-watch';
       const retryBtnHtml = retryable.length
         ? ' <button type="button" class="btn xs" id="ad-tv-retry-import">重试补入槽</button>'
         : '';
-      watchBar.innerHTML = `🎨 角色设定图进度（已入槽 ${doneCount}/${activeWatchJobs.length}）：${escapeHtml(summaryText)}${retryBtnHtml} <a href="#generate/0">去生成中心查看</a>`;
+      watchBar.innerHTML = `🎨 角色设定图进度（已入槽 ${doneCount}/${baseWatchJobs.length}）：${escapeHtml(summaryText)}${retryBtnHtml} <a href="#generate/0">去生成中心查看</a> <button type="button" class="btn xs ghost" data-dismiss-watch title="关闭此进度提示">×</button>`;
+      watchBar.querySelector('[data-dismiss-watch]')?.addEventListener('click', dismissWatchBar);
       watchBar.querySelector('#ad-tv-retry-import')?.addEventListener('click', async (ev) => {
         const btn = ev.currentTarget;
         btn.disabled = true;
@@ -3374,7 +3392,7 @@ export function mountDetail(root, id) {
         }
         saveTurnaroundPending(pendingTurnaroundJobs);
         renderWatchBar();
-        if (activeWatchJobs.every((j) => j.imported || j.status === 'failed' || j.status === 'cancelled')) {
+        if (activeWatchJobs.every((j) => j.imported || j.status === 'failed' || j.status === 'cancelled' || j.status === 'needs_attention')) {
           saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !batchIds.has(j.jobId)));
           refresh();
         }
@@ -3402,7 +3420,7 @@ export function mountDetail(root, id) {
                 continue;
               }
               if (item.status !== gen.status) { item.status = gen.status; changed = true; }
-              if (gen.status === 'failed' || gen.status === 'cancelled') {
+              if (gen.status === 'failed' || gen.status === 'cancelled' || gen.status === 'needs_attention') {
                 item.error = gen.error || publicStatus(gen.status);
                 changed = true;
                 continue;
@@ -3424,7 +3442,7 @@ export function mountDetail(root, id) {
         }
         if (changed) saveTurnaroundPending(pendingTurnaroundJobs);
         renderWatchBar();
-        const allSettled = activeWatchJobs.every((j) => j.imported || j.status === 'failed' || j.status === 'cancelled');
+        const allSettled = activeWatchJobs.every((j) => j.imported || j.status === 'failed' || j.status === 'cancelled' || j.status === 'needs_attention');
         if (allSettled) {
           saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !batchIds.has(j.jobId)));
           refresh();
