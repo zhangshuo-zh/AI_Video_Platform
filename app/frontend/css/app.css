@@ -4773,7 +4773,7 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
   padding: 5px 10px 5px 6px;
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
-  background: var(--surface, #fff);
+  background: var(--panel-2);
   color: var(--ink-2);
   font-size: 12px;
   cursor: pointer;
@@ -4846,7 +4846,7 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
-  background: var(--surface, #fff);
+  background: var(--panel-2);
   color: var(--ink-2);
   font-size: 12px;
   display: inline-flex;
@@ -4867,7 +4867,7 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
-  background: var(--surface, #fff);
+  background: var(--panel-2);
 }
 .ad-prompt-history-list:empty::before {
   content: "暂无保存的历史快照";
