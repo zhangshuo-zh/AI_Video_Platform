@@ -1,7 +1,7 @@
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from .content import ATTR_KEYS_BY_KIND, AssetAttrKey, AssetOut, _image_purposes_of
 from .enums import ASSET_KINDS, AssetGenOperation, AssetKind, VARIANT_KINDS, VariantType
@@ -259,10 +259,12 @@ class AssetImageImportIn(BaseModel):
     只收 `job_id + artifact_index`，**不收任何路径字段**：文件在哪由服务端从
     作业产物清单里查，客户端连文件名都决定不了，也就决定不了删除范围。
     `variant_id` 给了就存进那个形态的图清单，不给就存进资产的基础参考图。
+    `replace_purpose` 指定要在这组参考图中替换的同用途槽位。
     """
     job_id: int
     artifact_index: int = Field(default=0, ge=0, le=63)
     variant_id: int | None = None
+    replace_purpose: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)] | None = None
 
 
 

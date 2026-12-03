@@ -552,6 +552,56 @@ def test_导入进形态并记下来源作业(as_role, studio):
     assert json.loads(asset_repo.get(aid)["ref_images"]) == []
 
 
+@pytest.mark.parametrize("target", ["asset", "variant"])
+def test_自动入槽提交后才替换旧图且重试复用文件(as_role, studio, monkeypatch, target):
+    aid, pid = studio["aid"], studio["pid"]
+    c = as_role("editor")
+    url = f"/api/assets/{aid}/generated-images"
+    repo, row_id, target_body = asset_repo, aid, {}
+    if target == "variant":
+        repo = variants
+        row_id = variants.create(asset_id=aid, variant_type="outfit", name="参考形态")["id"]
+        target_body = {"variant_id": row_id}
+    first_job, _ = _image_job(pid)
+    new_job, _ = _image_job(pid)
+    original = c.post(url, json={**target_body, "job_id": first_job["id"], "replace_purpose": "面部特写"})
+    assert original.status_code == 200, original.text
+    old_path = original.json()["path"]
+    extra = c.post(url, json={**target_body, "job_id": first_job["id"]})
+    assert extra.status_code == 200, extra.text
+    extra_path = extra.json()["path"]
+    payload = {**target_body, "job_id": new_job["id"], "replace_purpose": "面部特写"}
+
+    with monkeypatch.context() as patch:
+        def reject_record(*args, **kwargs):
+            raise sqlite3.OperationalError("injected slot record failure")
+        patch.setattr(asset_repo, "record_candidate_import", reject_record)
+        with pytest.raises(sqlite3.OperationalError, match="injected slot record failure"):
+            c.post(url, json=payload)
+    assert json.loads(repo.get(row_id)["ref_images"]) == [old_path, extra_path]
+    assert json.loads(repo.get(row_id)["image_purposes"]) == {old_path: "面部特写"}
+    assert {path.relative_to(FILES_DIR).as_posix() for path in (FILES_DIR / str(aid)).iterdir()} == {old_path, extra_path}
+
+    replaced = c.post(url, json=payload)
+    assert replaced.status_code == 200, replaced.text
+    new_path = replaced.json()["path"]
+    assert replaced.json()["ref_images"] == [new_path, extra_path]
+    assert json.loads(repo.get(row_id)["image_purposes"]) == {new_path: "面部特写"}
+    assert not (FILES_DIR / old_path).exists()
+    assert (FILES_DIR / extra_path).read_bytes() == (FILES_DIR / new_path).read_bytes() == PNG
+    if target == "variant":
+        assert json.loads(asset_repo.get(aid)["ref_images"]) == []
+        assert repo.get(row_id)["source_job_id"] == new_job["id"]
+
+    with monkeypatch.context() as patch:
+        def reject_second_copy(*args, **kwargs):
+            pytest.fail("重复入槽又复制了一次文件")
+        patch.setattr(asset_studio.shutil, "copyfile", reject_second_copy)
+        retried = c.post(url, json=payload)
+    assert retried.status_code == 200, retried.text
+    assert retried.json() == replaced.json()
+
+
 def test_不是图像或没成功的作业不能导入(as_role, studio):
     c = as_role("editor")
     text_job = _text_job(studio["pid"], "【履历】文字作业不能当图存。")

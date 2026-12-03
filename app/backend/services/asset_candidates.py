@@ -66,16 +66,12 @@ def import_asset_candidates(asset, payload: AssetImageBatchIn) -> dict:
     prepared: dict[int, dict] = {}
     with asset_import_recovery.import_lock():
         _candidate_job(asset, payload.job_id)
-        with get_conn() as conn:
-            group = assets.get(asset_id) if not variant_key else variants.get(variant_key)
-            if group is None or (variant_key and group["asset_id"] != asset_id):
-                raise VariantMissing("形态不存在或不属于这条资产")
-            registered = set(_images_of(group))
-            prior = {row["artifact_index"]: row["path"] for row in conn.execute(
-                """SELECT artifact_index, path FROM asset_candidate_import
-                   WHERE asset_id = ? AND job_id = ? AND variant_key = ?""",
-                (asset_id, payload.job_id, variant_key),
-            ) if row["path"] in registered}
+        group = assets.get(asset_id) if not variant_key else variants.get(variant_key)
+        if group is None or (variant_key and group["asset_id"] != asset_id):
+            raise VariantMissing("形态不存在或不属于这条资产")
+        registered = set(_images_of(group))
+        prior = {index: path for index, path in assets.imported_candidate_paths(
+            asset_id, payload.job_id, variant_key).items() if path in registered}
         with ExitStack() as rollback:
             for index in indexes:
                 if index not in prior:
@@ -98,12 +94,7 @@ def import_asset_candidates(asset, payload: AssetImageBatchIn) -> dict:
                     raise ImportUnusable("请先恢复已淘汰的候选")
                 for index, item in prepared.items():
                     _register_generated_image(item)
-                    conn.execute(
-                        """INSERT INTO asset_candidate_import(asset_id, job_id, artifact_index, variant_key, path)
-                           VALUES (?, ?, ?, ?, ?) ON CONFLICT(asset_id, job_id, artifact_index, variant_key)
-                           DO UPDATE SET path = excluded.path""",
-                        (asset_id, payload.job_id, index, variant_key, item["path"]),
-                    )
+                    assets.record_candidate_import(asset_id, payload.job_id, variant_key, index, item["path"])
             rollback.pop_all()
         for item in prepared.values():
             asset_import_recovery.committed(item["_import_marker"])

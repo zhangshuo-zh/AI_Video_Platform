@@ -54,6 +54,11 @@ function saveTurnaroundPending(list) {
   } catch { /* ignore storage restrictions */ }
 }
 let pendingTurnaroundJobs = loadTurnaroundPending(); // [{ assetId, jobId, purpose, label, status, imported, importError, error }] 创建角色后待自动挂入标准槽位的生成作业
+function trackTurnaroundJobs(submitted) {
+  const slotKey = ({ assetId, variantId, purpose }) => `${assetId}:${variantId || 0}:${purpose}`;
+  const slots = new Set(submitted.map(slotKey));
+  saveTurnaroundPending([...pendingTurnaroundJobs.filter((item) => !slots.has(slotKey(item))), ...submitted]);
+}
 let pendingTurnaroundNotice = null; // { assetId, kind, text } 创建后跳转到详情页时展示的三视图提交反馈
 let activeSection = 'basic';
 let activeSectionAssetKey = null;
@@ -696,14 +701,7 @@ export async function renderDetail(id) {
                   ? pendingTurnaroundJobs.filter((j) => j.assetId === a.id && !j.variantId && !j.imported)
                   : [];
                 if (activeJobs.length) {
-                  const doneCount = activeJobs.filter((j) => j.status === 'succeeded').length;
-                  const summaryText = activeJobs.map((j) => {
-                    const tag = j.status === 'succeeded' ? '✓'
-                      : (j.status === 'failed' || j.status === 'cancelled' ? '✗'
-                        : j.status === 'needs_attention' ? '待核对' : '生成中');
-                    return `${j.label} ${tag}`;
-                  }).join(' · ');
-                  return `<div class="bar info ad-tv-watch" id="ad-tv-watch" role="status">🎨 正在生成角色设定图（已完成 ${doneCount}/${activeJobs.length}）：${escapeHtml(summaryText)} <a href="#generate/0">去生成中心查看</a>${canEdit ? ' <button type="button" class="btn sm" data-goto-draw>🎲 返回抽卡重抽</button> <button type="button" class="btn sm" data-new-draw>另建一个角色</button>' : ''} <button type="button" class="btn xs ghost" data-dismiss-watch title="关闭此进度提示">×</button></div>`;
+                  return '<div class="bar info ad-tv-watch" id="ad-tv-watch" data-ad-base-watch role="status"></div>';
                 }
                 if (!isNew && pendingTurnaroundNotice && pendingTurnaroundNotice.assetId === a.id) {
                   const notice = pendingTurnaroundNotice;
@@ -804,16 +802,8 @@ export async function renderDetail(id) {
               <button class="btn sm" data-goto-studio>去资产创作</button>
             </div></div>
           <div class="card-body">
-            ${(() => {
-              const variantJobs = !isNew ? pendingTurnaroundJobs.filter((j) => j.assetId === a.id && j.variantId) : [];
-              if (!variantJobs.length) return '';
-              const doneCount = variantJobs.filter((j) => j.status === 'succeeded').length;
-              const summaryText = variantJobs.map((j) => {
-                const tag = j.status === 'succeeded' ? '✓' : (j.status === 'failed' || j.status === 'cancelled' ? '✗' : '生成中');
-                return `${j.label} ${tag}`;
-              }).join(' · ');
-              return `<div class="bar info ad-tv-watch" data-ad-variant-watch role="status" style="margin-bottom:12px">🎨 形态生图进度（已完成 ${doneCount}/${variantJobs.length}）：${escapeHtml(summaryText)} <a href="#generate/0">去生成中心查看</a></div>`;
-            })()}
+            ${pendingTurnaroundJobs.some((j) => j.assetId === a.id && j.variantId && !j.imported)
+              ? '<div class="bar info ad-tv-watch" data-ad-variant-watch role="status"></div>' : ''}
             ${variants.length ? variants.map((v) => `
               <div class="as-variant">
                 <div class="as-variant-head"><b>${escapeHtml(v.name)}</b>
@@ -2383,7 +2373,7 @@ export function mountDetail(root, id) {
         estimate: runEst,
       };
     });
-    return { isQuad, isHybrid, specs, submitSpecs, followupSpecs, templateName: chosenTpl?.name };
+    return { isQuad, isHybrid, submitSpecs, followupSpecs, templateName: chosenTpl?.name };
   }
 
   const tvPreview = root.querySelector('#ad-tv-prompt-preview');
@@ -2445,7 +2435,7 @@ export function mountDetail(root, id) {
       if (tvStatus) tvStatus.textContent = '请在模型中心配置生图模型。';
       return;
     }
-    const { isQuad, isHybrid, specs, submitSpecs, followupSpecs } = plan;
+    const { isQuad, isHybrid, submitSpecs, followupSpecs } = plan;
     const lead = submitSpecs[0];
     const main = followupSpecs[0] || lead;
     const jobCount = submitSpecs.length + followupSpecs.length;
@@ -2521,16 +2511,7 @@ export function mountDetail(root, id) {
     }
 
     if (submittedList.length) {
-      if (!isNew && Array.isArray(a.ref_images) && a.ref_images.length) {
-        const targetPurposes = new Set(specs.map((s) => s.purpose));
-        const stalePaths = a.ref_images.filter((p) => targetPurposes.has(a.image_purposes?.[p]));
-        for (const oldPath of stalePaths) {
-          await api.deleteAssetImage(created.id, oldPath).catch(() => {});
-        }
-        a.ref_images = a.ref_images.filter((p) => !stalePaths.includes(p));
-        stalePaths.forEach((p) => { if (a.image_purposes) delete a.image_purposes[p]; });
-      }
-      saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== created.id), ...submittedList]);
+      trackTurnaroundJobs(submittedList);
       pendingTurnaroundNotice = null;
       const actionVerb = isNew ? '创建' : '更新';
       const msg = followupSpecs.length
@@ -2542,7 +2523,6 @@ export function mountDetail(root, id) {
         detail: { text: msg, kind: submittedList.length === submitSpecs.length ? 'ok' : 'err' },
       }));
     } else {
-      saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => j.assetId !== created.id));
       const errMsg = `角色「${payload.name}」已保存，但设定图任务提交失败：${firstErr?.message || firstErr || '未知错误'}`;
       pendingTurnaroundNotice = { assetId: created.id, kind: 'bad', text: errMsg };
       window.dispatchEvent(new CustomEvent('app:toast', {
@@ -2855,7 +2835,7 @@ export function mountDetail(root, id) {
             idempotency_key: `ad-var-${a.id}-${v.id}-${Date.now()}`,
           });
           dialog.close();
-          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId !== v.id), {
+          trackTurnaroundJobs([{
             assetId: a.id,
             variantId: v.id,
             jobId: sub.job_id,
@@ -2897,7 +2877,6 @@ export function mountDetail(root, id) {
         okText: '确认删除',
       });
       if (!ok || !btn.isConnected) return;
-      btn.disabled = true;
       const done = await run('删除形态图片', () => api.deleteAssetVariantImage(vid, path), { btn });
       if (done !== undefined && btn.isConnected) {
         nextSection = 'profile';
@@ -3076,21 +3055,8 @@ export function mountDetail(root, id) {
       }
       dialog.close();
       if (submittedList.length) {
-        const targetPurposes = new Set(submittedList.map((s) => s.purpose));
-        if (variant) {
-          const stalePaths = (variant.ref_images || []).filter((p) => targetPurposes.has(variant.image_purposes?.[p]));
-          for (const oldPath of stalePaths) {
-            await api.deleteAssetVariantImage(variant.id, oldPath).catch(() => {});
-          }
-          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId !== variant.id), ...submittedList]);
-          nextSection = 'profile';
-        } else {
-          const stalePaths = (a.ref_images || []).filter((p) => targetPurposes.has(a.image_purposes?.[p]));
-          for (const oldPath of stalePaths) {
-            await api.deleteAssetImage(a.id, oldPath).catch(() => {});
-          }
-          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId), ...submittedList]);
-        }
+        trackTurnaroundJobs(submittedList);
+        if (variant) nextSection = 'profile';
         pendingTurnaroundNotice = null;
         window.dispatchEvent(new CustomEvent('app:toast', {
           detail: {
@@ -3275,12 +3241,7 @@ export function mountDetail(root, id) {
         }
         dialog.close();
         if (submittedList.length) {
-          const targetPurposes = new Set(submittedList.map((s) => s.purpose));
-          const stalePaths = (v.ref_images || []).filter((p) => targetPurposes.has(v.image_purposes?.[p]));
-          for (const oldPath of stalePaths) {
-            await api.deleteAssetVariantImage(v.id, oldPath).catch(() => {});
-          }
-          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId !== v.id), ...submittedList]);
+          trackTurnaroundJobs(submittedList);
           pendingTurnaroundNotice = null;
           nextSection = 'profile';
           window.dispatchEvent(new CustomEvent('app:toast', {
@@ -3495,12 +3456,7 @@ export function mountDetail(root, id) {
     }
     setSavingAsset(false);
     if (submittedList.length) {
-      const targetPurposes = new Set(followSpecs.map((s) => s.purpose));
-      const stalePaths = (targetAsset.ref_images || []).filter((p) => p !== coverRefPath && targetPurposes.has(targetAsset.image_purposes?.[p]));
-      for (const oldPath of stalePaths) {
-        await api.deleteAssetImage(targetAsset.id, oldPath).catch(() => {});
-      }
-      saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== targetAsset.id), ...submittedList]);
+      trackTurnaroundJobs(submittedList);
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: `已按封面图提交其余 ${submittedList.length} 个视角，完成后将自动填入对应槽位`, kind: 'ok' },
       }));
@@ -3518,184 +3474,146 @@ export function mountDetail(root, id) {
   if (pendingTurnaroundJobs.some((j) => j.imported)) {
     saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !j.imported));
   }
-  const dismissWatchBar = () => {
-    saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId));
-    root.querySelector('#ad-tv-watch')?.remove();
-  };
-  root.querySelector('[data-dismiss-watch]')?.addEventListener('click', dismissWatchBar);
-
-  const activeWatchJobs = !isNew && store.currentId
+  const activeWatchJobs = !isNew && projectId
     ? pendingTurnaroundJobs.filter((j) => j.assetId === a.id && !j.imported)
     : [];
   if (activeWatchJobs.length) {
-    const watchBar = root.querySelector('#ad-tv-watch');
-    const batchIds = new Set(activeWatchJobs.map((j) => j.jobId));
-    const tryImportSlot = async (item) => {
-      const imported = await api.assetImportImage(a.id, {
-        job_id: item.jobId,
-        ...(item.variantId ? { variant_id: item.variantId } : {}),
-      });
-      if (!imported?.path) throw new Error('未返回导入路径');
-      if (item.variantId) {
-        await api.setAssetImagePurpose(a.id, {
-          path: imported.path, variant_id: item.variantId, purpose: item.purpose,
+    const terminal = new Set(['failed', 'cancelled', 'needs_attention']);
+    const importing = new Set();
+    const currentJobs = () => activeWatchJobs.filter((item) => pendingTurnaroundJobs.includes(item));
+    const importSlot = async (item) => {
+      if (importing.has(item) || item.imported || !pendingTurnaroundJobs.includes(item)) return false;
+      importing.add(item);
+      try {
+        const imported = await api.assetImportImage(a.id, {
+          job_id: item.jobId,
+          ...(item.variantId ? { variant_id: item.variantId } : {}),
+          replace_purpose: item.purpose,
         });
-        item.imported = true;
-        item.importError = '';
-        return;
-      }
-      const prevPaths = (a.ref_images || []).filter(
-        (p) => p !== imported.path && a.image_purposes?.[p] === item.purpose,
-      );
-      await api.setAssetImagePurpose(a.id, {
-        path: imported.path, variant_id: null, purpose: item.purpose,
-      });
-      for (const oldPath of prevPaths) {
-        await api.deleteAssetImage(a.id, oldPath).catch(() => {});
-      }
-      a.ref_images = [...(a.ref_images || []).filter((p) => !prevPaths.includes(p) && p !== imported.path), imported.path];
-      (a.image_purposes ||= {})[imported.path] = item.purpose;
-      if (item.purpose === '面部特写'
-        || (item.purpose === '封面定妆' && !a.ref_images.some((p) => a.image_purposes?.[p] === '面部特写'))) {
-        await api.setAssetCover(a.id, imported.path).catch(() => {});
-      }
-      item.imported = true;
-      item.importError = '';
-      if (Array.isArray(item.followupSpecs) && item.followupSpecs.length) {
-        const followups = item.followupSpecs;
-        delete item.followupSpecs;
-        const stamp = Date.now();
-        for (let fi = 0; fi < followups.length; fi += 1) {
-          const fu = followups[fi];
+        if (!imported?.path) throw new Error('未返回导入路径');
+        const followups = item.followupSpecs || [];
+        const submitted = [];
+        let firstError = '';
+        for (const [index, spec] of followups.entries()) {
           try {
-            const sub = await api.assetGenerationSubmit(store.currentId, {
+            const job = await api.assetGenerationSubmit(projectId, {
               operation: 'asset_image',
               target_asset_id: a.id,
-              image_prompt: fu.prompt,
-              execution_mode: fu.execution_mode,
-              provider_code: fu.provider_code,
-              model_code: fu.model_code,
-              ...(fu.engine_instance_id ? { engine_instance_id: fu.engine_instance_id } : {}),
-              params: { ...fu.params, image: imported.path },
-              estimate: fu.estimate || null,
-              user_confirmed_cloud: fu.execution_mode === 'cloud',
-              idempotency_key: `ad-tv-fu-${a.id}-${fi}-${stamp}`,
+              image_prompt: spec.prompt,
+              execution_mode: spec.execution_mode,
+              provider_code: spec.provider_code,
+              model_code: spec.model_code,
+              ...(spec.engine_instance_id ? { engine_instance_id: spec.engine_instance_id } : {}),
+              params: { ...spec.params, image: imported.path },
+              estimate: spec.estimate || null,
+              user_confirmed_cloud: spec.execution_mode === 'cloud',
+              idempotency_key: `ad-tv-fu-${item.jobId}-${index}`,
             });
-            pendingTurnaroundJobs.push({
-              assetId: a.id,
-              jobId: sub.job_id,
-              purpose: fu.purpose,
-              label: fu.label,
-              status: sub.status || 'queued',
-              imported: false,
-              importError: '',
-              error: '',
+            submitted.push({
+              assetId: a.id, jobId: job.job_id, purpose: spec.purpose, label: spec.label,
+              status: job.status || 'queued', imported: false, importError: '', error: '',
             });
-          } catch { /* ignore individual followup submit error */ }
+          } catch (err) {
+            firstError ||= err?.message || '提交失败';
+          }
         }
+        if (submitted.length) trackTurnaroundJobs(submitted);
+        if (firstError) {
+          window.dispatchEvent(new CustomEvent('app:toast', {
+            detail: { text: `接力生图已提交 ${submitted.length}/${followups.length} 条：${firstError}`, kind: 'err' },
+          }));
+        }
+        item.imported = true;
+        item.importError = '';
+        return true;
+      } catch (err) {
+        item.importError = err?.message || '入槽失败';
+        return false;
+      } finally {
+        importing.delete(item);
       }
-      saveTurnaroundPending(pendingTurnaroundJobs);
     };
-    const renderWatchBar = () => {
-      if (!watchBar?.isConnected) return;
-      const baseWatchJobs = activeWatchJobs.filter((j) => !j.variantId);
-      if (!baseWatchJobs.length) {
-        watchBar.remove();
-        return;
+
+    const bars = [
+      { element: root.querySelector('[data-ad-base-watch]'), variant: false, title: '设定图进度' },
+      { element: root.querySelector('[data-ad-variant-watch]'), variant: true, title: '形态生图进度' },
+    ];
+    const paintWatchBars = () => {
+      for (const { element, variant, title } of bars) {
+        if (!element?.isConnected) continue;
+        const jobs = currentJobs().filter((j) => Boolean(j.variantId) === variant
+          && (!j.dismissed || j.importError || (terminal.has(j.status) && !j.imported)));
+        element.hidden = jobs.length === 0;
+        if (!jobs.length) continue;
+        const errors = jobs.filter((j) => j.importError || terminal.has(j.status));
+        const retryable = jobs.filter((j) => j.importError && !importing.has(j));
+        const done = jobs.filter((j) => j.imported).length;
+        const summary = jobs.map((j) => {
+          const status = j.imported ? '已入槽' : (j.importError || j.error || (
+            j.status === 'succeeded' ? '待入槽' : publicStatus(j.status)));
+          return `${j.label} ${status}`;
+        }).join(' · ');
+        element.className = `bar ${errors.length ? 'bad' : 'info'} ad-tv-watch`;
+        element.innerHTML = `${title}（已入槽 ${done}/${jobs.length}）：${escapeHtml(summary)}
+          ${retryable.length ? '<button type="button" class="btn xs" data-retry-watch>重试补入槽</button>' : ''}
+          <a href="#generate/0">去生成中心查看</a>
+          <button type="button" class="btn xs ghost" data-dismiss-watch title="关闭此进度提示">×</button>`;
+        element.querySelector('[data-dismiss-watch]').addEventListener('click', () => {
+          const failed = new Set(errors);
+          for (const job of jobs) job.dismissed = true;
+          saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !failed.has(j)));
+          paintWatchBars();
+        });
+        element.querySelector('[data-retry-watch]')?.addEventListener('click', async (event) => {
+          event.currentTarget.disabled = true;
+          let importedAny = false;
+          for (const item of retryable) {
+            if (await importSlot(item)) importedAny = true;
+          }
+          saveTurnaroundPending(pendingTurnaroundJobs);
+          if (importedAny && root.isConnected) refresh();
+          else paintWatchBars();
+        });
       }
-      const doneCount = baseWatchJobs.filter((j) => j.status === 'succeeded' && j.imported).length;
-      const failCount = baseWatchJobs.filter((j) => j.status === 'failed' || j.status === 'cancelled' || j.status === 'needs_attention').length;
-      const retryable = baseWatchJobs.filter((j) => j.status === 'succeeded' && !j.imported && j.importError);
-      const summaryText = baseWatchJobs.map((j) => {
-        const tag = j.status === 'succeeded'
-          ? (j.imported ? '✓ 已入槽' : (j.importError ? '⚠ 入槽失败' : '待入槽'))
-          : (j.status === 'failed' || j.status === 'cancelled' ? '✗'
-            : j.status === 'needs_attention' ? '待核对' : '生成中');
-        return `${j.label} ${tag}`;
-      }).join(' · ');
-      if (failCount === baseWatchJobs.length) {
-        watchBar.className = 'bar bad ad-tv-watch';
-        watchBar.innerHTML = `设定图生成未完成：${escapeHtml(baseWatchJobs[0].error || '请前往生成中心查看')} <a href="#generate/0">去生成中心查看</a> <button type="button" class="btn xs ghost" data-dismiss-watch title="关闭此进度提示">×</button>`;
-        watchBar.querySelector('[data-dismiss-watch]')?.addEventListener('click', dismissWatchBar);
-        return;
-      }
-      watchBar.className = retryable.length ? 'bar bad ad-tv-watch' : 'bar info ad-tv-watch';
-      const retryBtnHtml = retryable.length
-        ? ' <button type="button" class="btn xs" id="ad-tv-retry-import">重试补入槽</button>'
-        : '';
-      watchBar.innerHTML = `🎨 角色设定图进度（已入槽 ${doneCount}/${baseWatchJobs.length}）：${escapeHtml(summaryText)}${retryBtnHtml} <a href="#generate/0">去生成中心查看</a> <button type="button" class="btn xs ghost" data-dismiss-watch title="关闭此进度提示">×</button>`;
-      watchBar.querySelector('[data-dismiss-watch]')?.addEventListener('click', dismissWatchBar);
-      watchBar.querySelector('#ad-tv-retry-import')?.addEventListener('click', async (ev) => {
-        const btn = ev.currentTarget;
-        btn.disabled = true;
-        for (const item of retryable) {
-          try { await tryImportSlot(item); } catch (err) { item.importError = err?.message || '入槽失败'; }
-        }
-        saveTurnaroundPending(pendingTurnaroundJobs);
-        renderWatchBar();
-        if (activeWatchJobs.every((j) => j.imported || j.status === 'failed' || j.status === 'cancelled' || j.status === 'needs_attention')) {
-          saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !batchIds.has(j.jobId)));
-          refresh();
-        }
-      });
     };
-    renderWatchBar();
-    (async () => {
-      for (let i = 0; i < 180; i += 1) {
-        if (!root.isConnected || !pendingTurnaroundJobs.some((j) => batchIds.has(j.jobId))) return;
-        let importedAny = false;
+    paintWatchBars();
+    void (async () => {
+      for (let round = 0; round < 180 && root.isConnected; round += 1) {
         let changed = false;
-        for (const item of activeWatchJobs) {
-          if (item.imported || item.status === 'failed' || item.status === 'cancelled') continue;
-          try {
-            if (item.status !== 'succeeded') {
-              const gen = await api.assetGeneration(store.currentId, item.jobId);
-              if (!root.isConnected || !pendingTurnaroundJobs.some((j) => batchIds.has(j.jobId))) return;
-              if (gen.superseded_by_job_id && gen.superseded_by_job_id !== item.jobId) {
-                batchIds.delete(item.jobId);
-                batchIds.add(gen.superseded_by_job_id);
-                item.jobId = gen.superseded_by_job_id;
-                item.status = 'queued';
-                item.error = '';
-                changed = true;
-                continue;
-              }
-              if (item.status !== gen.status) { item.status = gen.status; changed = true; }
-              if (gen.status === 'failed' || gen.status === 'cancelled' || gen.status === 'needs_attention') {
-                item.error = gen.error || publicStatus(gen.status);
-                changed = true;
-                continue;
-              }
+        let importedAny = false;
+        for (const item of currentJobs()) {
+          if (item.imported || item.importError || (round > 0 && terminal.has(item.status))) continue;
+          if (item.status !== 'succeeded') {
+            let gen;
+            try { gen = await api.assetGeneration(projectId, item.jobId); } catch { continue; }
+            if (!root.isConnected) return;
+            if (!pendingTurnaroundJobs.includes(item)) continue;
+            if (gen.superseded_by_job_id && gen.superseded_by_job_id !== item.jobId) {
+              item.jobId = gen.superseded_by_job_id;
+              item.status = 'queued';
+              item.error = '';
+              changed = true;
+              continue;
             }
-            if (item.status === 'succeeded' && !item.imported) {
-              try {
-                await tryImportSlot(item);
-                importedAny = true;
-                changed = true;
-              } catch (err) {
-                item.importError = err?.message || '入槽失败';
-                changed = true;
-              }
-            }
-          } catch {
-            // 网络抖动时继续下一轮
+            const error = terminal.has(gen.status) ? (gen.error_message || publicStatus(gen.status)) : '';
+            changed ||= item.status !== gen.status || item.error !== error;
+            item.status = gen.status;
+            item.error = error;
+          }
+          if (item.status === 'succeeded') {
+            if (await importSlot(item)) importedAny = true;
+            changed = true;
           }
         }
         if (changed) saveTurnaroundPending(pendingTurnaroundJobs);
-        renderWatchBar();
-        const allSettled = activeWatchJobs.every((j) => j.imported || j.status === 'failed' || j.status === 'cancelled' || j.status === 'needs_attention');
-        if (allSettled) {
-          saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !batchIds.has(j.jobId)));
+        if (importedAny && root.isConnected) {
           refresh();
           return;
         }
-        if (importedAny) {
-          refresh();
-          return;
-        }
+        if (changed) paintWatchBars();
+        if (currentJobs().every((j) => j.imported || j.importError || terminal.has(j.status))) return;
         await new Promise((r) => setTimeout(r, 2500));
       }
-      saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => !batchIds.has(j.jobId)));
     })();
   }
 
@@ -3726,7 +3644,7 @@ export function mountDetail(root, id) {
     aiBtn.disabled = true;
     if (aiStatus) aiStatus.textContent = '正在检查可用文本模型…';
     try {
-      const options = await api.providerOptions();
+      const options = await api.providerOptions({ includeUnregistered: true });
       if (!aiBtn.isConnected) return;
       const textOpts = (options || []).filter((o) => o.capability === 'text');
       const modelSel = root.querySelector('#ad-ai-model');
@@ -3734,6 +3652,10 @@ export function mountDetail(root, id) {
       const chosen = picked && picked.length === 3
         ? textOpts.find((o) => o.backend === picked[0] && o.provider === picked[1] && o.model === picked[2])
         : null;
+      if (picked && !chosen) {
+        if (aiStatus) aiStatus.textContent = '所选文本模型已不可用，请重新选择。';
+        return;
+      }
       const healthy = textOpts.filter((o) => o.health_state === 'ok');
       const pool = healthy.length ? healthy : textOpts;
       const slot = chosen || pool.find((o) => o.backend === 'local') || pool[0];

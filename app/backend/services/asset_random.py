@@ -793,6 +793,8 @@ def _parse_refine_prompt_json(raw: str, kind: AssetKind = "character") -> str:
     try:
         parsed = _decode_json_object(text, kind)
     except _VisionError:
+        if _CREDENTIAL.search(text):
+            raise
         cleaned = re.sub(r"^```[\w-]*\n|\n```$", "", text).strip()
         if cleaned:
             return cleaned[:1000]
@@ -809,8 +811,10 @@ def refine_asset_prompt(project_id: int, user_id: int,
     art_style, genre_style, style_notes = _project_style(project_id)
     if genre_style not in _GENRE_GUIDANCE:
         genre_style = "anime_fantasy"
-    style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
-    kind_label = ASSET_KINDS.get(payload.kind, "角色")
+    kind = payload.kind
+    style_rule = _asset_style_rule(art_style, kind)
+    kind_label = ASSET_KINDS[kind]
+    genre_rule = _GENRE_GUIDANCE[genre_style] if kind == "character" else _CONCEPT_GUIDANCE[kind]
     notes = style_notes.strip()
     notes_line = f"项目风格备注：{notes}\n" if notes else ""
     req_instr = payload.instruction.strip() or (
@@ -819,7 +823,7 @@ def refine_asset_prompt(project_id: int, user_id: int,
     prompt_body = (
         f"你是一位专业动漫{kind_label}设定师。请根据以下设定信息扩写或补全视觉提示词，只输出严格 JSON 对象，不要输出额外说明或 Markdown。\n"
         f"{style_rule}\n"
-        f"本项目题材锁定为【{genre_style}】：{_GENRE_GUIDANCE[genre_style]}\n"
+        f"本项目题材锁定为【{genre_style}】：{genre_rule}\n"
         f"{notes_line}"
         f"资产名称：{payload.name.strip() or '未命名'}\n"
         f"{f'资产背景简介：{payload.summary.strip()}' + chr(10) if payload.summary.strip() else ''}"

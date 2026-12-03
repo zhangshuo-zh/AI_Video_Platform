@@ -152,7 +152,7 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
                     replaced = assets.replace_image_slot(asset_id, relative_path, purpose)
                     if replaced is None:
                         raise ContentOperationError(404, "资产不存在")
-                    stale_paths = replaced
+                    _, stale_paths = replaced
                 elif assets.add_image(asset_id, relative_path) is None:
                     raise ContentOperationError(404, "资产不存在")
             committed = True

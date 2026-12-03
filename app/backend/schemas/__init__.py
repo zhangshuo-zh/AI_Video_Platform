@@ -40,6 +40,7 @@ from .assets import (
     AssetGenOut, AssetGenPreviewOut, AssetImageImportIn, AssetImageImportOut, AssetImagePurposeIn,
     AssetImageBatchIn, AssetCandidateReviewIn, AssetReversePromptIn, AssetReversePromptOut,
     AssetRandomCharacterIn, AssetRandomCharacterOut, AssetImageUpscaleIn, AssetImageUpscaleOut,
+    AssetRefinePromptIn, AssetRefinePromptOut,
     AssetRerollAttrIn, AssetRerollAttrOut, AssetInboxImageOut, AssetInboxSkippedOut, AssetInboxImportOut,
 )
 
@@ -434,7 +435,7 @@ __all__ = [
     "AssetReversePromptOut", "AssetRandomCharacterIn", "AssetRandomCharacterOut",
     "APPEARANCE_ATTR_KEYS", "AppearanceAttrKey", "clean_appearance_attrs",
     "ATTR_KEYS_BY_KIND", "AssetAttrKey", "PropAttrKey", "SceneAttrKey",
-    "AssetRerollAttrIn", "AssetRerollAttrOut",
+    "AssetRerollAttrIn", "AssetRerollAttrOut", "AssetRefinePromptIn", "AssetRefinePromptOut",
     "AssetInboxImageOut", "AssetInboxSkippedOut", "AssetInboxImportOut",
     "AudioCapabilitiesOut",
     "AuthProfileOut", "ChatGPTAcceptOut", "ChatGPTConnectionOut", "ChatGPTDraftOut",

@@ -617,5 +617,12 @@ def test_refine_asset_prompt_chatgpt_and_guards(client, as_role, seeded, monkeyp
         assert "战损服" in captured[0][0]
         assert captured[0][1] == "gpt-6.1-terra"
 
+        scene = ed.post(f"/api/projects/{pid}/assets/refine-prompt", json={
+            "kind": "scene", "name": "雨夜码头", "execution_mode": "cloud", "provider_code": "chatgpt",
+        })
+        assert scene.status_code == 200, scene.text
+        assert "主体为环境" in captured[-1][0]
+        assert "厚涂立绘" not in captured[-1][0]
+
 
 

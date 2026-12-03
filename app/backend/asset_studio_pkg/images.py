@@ -1,18 +1,22 @@
 """asset_studio images 业务域。"""
 from __future__ import annotations
+from pathlib import Path
+
 from config import FILES_DIR
 from db import transaction
 from imagetypes import MAX_IMAGE_BYTES, sniff
 from paths import resolve_within
-from repositories.content import assets as asset_repo
+from repositories.content import _images_of, assets as asset_repo
 from repositories.content import variants as variant_repo
 from repositories.jobs import jobs as job_repo
 import asset_import_recovery
 import jobfiles
 import json
 import shutil
+import sqlite3
 import uuid
 from log import get_logger
+from schemas.assets import AssetImageImportIn
 from .policy import IMAGE_CAPABILITY
 from .policy import ImportArtifactBad
 from .policy import ImportImageRejected
@@ -129,19 +133,80 @@ def remove_variant_image_tx(variant_id: int, path: str) -> tuple[object | None, 
 
 
 
-def import_generated_image_tx(asset, payload) -> dict:
+def _reused_slot_image(asset_id: int, payload: AssetImageImportIn) -> dict | None:
+    path = asset_repo.imported_candidate_paths(asset_id, payload.job_id, payload.variant_id or 0).get(
+        payload.artifact_index)
+    if path is None:
+        return None
+    if payload.variant_id is None:
+        row = asset_repo.get(asset_id)
+    else:
+        row = variant_repo.get(payload.variant_id)
+        if row is not None and row["asset_id"] != asset_id:
+            return None
+    images = _images_of(row) if row is not None else []
+    if row is None or path not in images or json.loads(row["image_purposes"]).get(path) != payload.replace_purpose:
+        return None
+    existing = resolve_within(FILES_DIR, path)
+    if existing is None or not existing.is_file():
+        return None
+    return {"asset_id": asset_id, "variant_id": payload.variant_id, "source_job_id": payload.job_id,
+            "path": path, "ref_images": images, "image_count": len(images)}
+
+
+def _register_slot_image(prepared: dict, purpose: str, artifact_index: int) -> tuple[dict, list[str]]:
+    asset_id, variant_id = prepared["asset_id"], prepared["variant_id"]
+    path, job_id = prepared["path"], prepared["source_job_id"]
+    if variant_id is None:
+        replaced = asset_repo.replace_image_slot(asset_id, path, purpose, prefer_cover=True)
+        if replaced is None:
+            raise ImportUnusable("资产不存在")
+    else:
+        replaced = variant_repo.replace_image_slot(variant_id, path, purpose, job_id)
+        if replaced is None:
+            raise VariantMissing("形态不存在")
+    images, stale_paths = replaced
+    asset_repo.record_candidate_import(asset_id, job_id, variant_id or 0, artifact_index, path)
+    return {**prepared, "ref_images": images, "image_count": len(images)}, stale_paths
+
+
+def _clean_replaced_images(asset_id: int, paths: list[str]) -> None:
+    for path in paths:
+        parts = Path(path).parts
+        if len(parts) != 2 or parts[0] != str(asset_id) or parts[1] == "..":
+            continue
+        target = FILES_DIR.joinpath(*parts)
+        try:
+            if (not target.parent.is_symlink() and not target.is_symlink()
+                    and asset_repo.image_reference_state(path) is False):
+                target.unlink(missing_ok=True)
+        except (OSError, sqlite3.Error) as exc:
+            _logger.warning("asset_slot_cleanup_failed asset=%s error=%s", asset_id, type(exc).__name__)
+
+
+def import_generated_image_tx(asset, payload: AssetImageImportIn) -> dict:
     """文件准备与补偿均在数据库事务外，持锁协调恢复进程。"""
     with asset_import_recovery.import_lock():
+        purpose = payload.replace_purpose
+        if purpose:
+            reused = _reused_slot_image(asset["id"], payload)
+            if reused is not None:
+                return reused
         prepared = _prepare_generated_image(asset, payload)
+        stale_paths: list[str] = []
         try:
             with transaction():
-                out = _register_generated_image(prepared)
+                if purpose:
+                    out, stale_paths = _register_slot_image(prepared, purpose, payload.artifact_index)
+                else:
+                    out = _register_generated_image(prepared)
         except Exception as exc:
             # 任意登记失败都须撤销已复制的文件／恢复意图，再抛回原错误。
             _logger.warning("asset_image_register_failed error=%s", type(exc).__name__)
             asset_import_recovery.discard(prepared["_import_marker"])
             raise
         asset_import_recovery.committed(out.pop("_import_marker"))
+        _clean_replaced_images(asset["id"], stale_paths)
         return out
 
 

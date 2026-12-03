@@ -445,26 +445,43 @@ class AssetRepository:
             touch(conn, "asset", asset_id)
             return conn.execute(f"{self._SELECT} WHERE a.id = ?", (asset_id,)).fetchone()
 
-    def replace_image_slot(self, asset_id: int, relative_path: str, purpose: str) -> list[str] | None:
-        """一次更新用途与引用清单，返回被替换的文件供提交后清理。"""
+    def replace_image_slot(self, asset_id: int, relative_path: str, purpose: str, *,
+                           prefer_cover: bool = False) -> tuple[list[str], list[str]] | None:
+        """一次更新用途与引用清单，返回当前参考图与待清理的旧路径。"""
         with transaction() as conn:
             row = conn.execute("SELECT ref_images, image_purposes FROM asset WHERE id = ?", (asset_id,)).fetchone()
             if row is None:
                 return None
-            images = json.loads(row["ref_images"] or "[]")
-            purposes = json.loads(row["image_purposes"])
-            replaced = {path for path, label in purposes.items() if label == purpose}
-            stale_paths = sorted(replaced.intersection(images) - {relative_path})
-            remaining = [path for path in images if path not in replaced and path != relative_path]
-            purposes = {path: label for path, label in purposes.items() if path not in replaced}
-            purposes[relative_path] = purpose
+            images, purposes, stale_paths = _replace_image_slot(row, relative_path, purpose)
+            if prefer_cover and (purpose in ("面部特写", "全景定调", "正面全貌")
+                                 or (purpose == "封面定妆" and "面部特写" not in purposes.values())):
+                images.remove(relative_path)
+                images.insert(0, relative_path)
             conn.execute(
                 """UPDATE asset SET ref_images = ?, image_purposes = ?, updated_at = datetime('now','localtime')
                    WHERE id = ?""",
-                (json.dumps([*remaining, relative_path]), json.dumps(purposes, ensure_ascii=False), asset_id),
+                (json.dumps(images), json.dumps(purposes, ensure_ascii=False), asset_id),
             )
             touch(conn, "asset", asset_id)
-        return stale_paths
+        return images, stale_paths
+
+    def imported_candidate_paths(self, asset_id: int, job_id: int, variant_key: int) -> dict[int, str]:
+        with get_conn() as conn:
+            return {row["artifact_index"]: row["path"] for row in conn.execute(
+                """SELECT artifact_index, path FROM asset_candidate_import
+                   WHERE asset_id = ? AND job_id = ? AND variant_key = ?""",
+                (asset_id, job_id, variant_key),
+            )}
+
+    def record_candidate_import(self, asset_id: int, job_id: int, variant_key: int,
+                                artifact_index: int, path: str) -> None:
+        with get_conn() as conn:
+            conn.execute(
+                """INSERT INTO asset_candidate_import(asset_id, job_id, artifact_index, variant_key, path)
+                   VALUES (?, ?, ?, ?, ?) ON CONFLICT(asset_id, job_id, artifact_index, variant_key)
+                   DO UPDATE SET path = excluded.path""",
+                (asset_id, job_id, artifact_index, variant_key, path),
+            )
 
     def remove_image(self, asset_id: int, relative_path: str) -> tuple[sqlite3.Row | None, bool]:
         """从 ref_images 里摘掉一条。返回 (资产行, 是否确实删掉了)。"""
@@ -524,6 +541,21 @@ def _images_of(row) -> list[str]:
     except (TypeError, ValueError):
         return []
     return [x for x in raw if isinstance(x, str) and x]
+
+
+def _replace_image_slot(row: sqlite3.Row, path: str, purpose: str) -> tuple[list[str], dict[str, str], list[str]]:
+    images = _images_of(row)
+    purposes = json.loads(row["image_purposes"] or "{}")
+    previous = {old_path for old_path, label in purposes.items() if label == purpose}
+    stale = sorted(previous.intersection(images) - {path})
+    remaining = [old_path for old_path in images if old_path not in previous and old_path != path]
+    purposes = {old_path: label for old_path, label in purposes.items() if old_path not in previous}
+    purposes[path] = purpose
+    if images and images[0] in previous:
+        remaining.insert(0, path)
+    else:
+        remaining.append(path)
+    return remaining, purposes, stale
 
 
 class CharacterProfileRepository:
@@ -704,6 +736,21 @@ class VariantRepository:
             touch(conn, "asset", row["asset_id"])
             return conn.execute("SELECT * FROM asset_variant WHERE id = ?",
                                 (variant_id,)).fetchone()
+
+    def replace_image_slot(self, variant_id: int, relative_path: str, purpose: str,
+                           source_job_id: int) -> tuple[list[str], list[str]] | None:
+        with transaction() as conn:
+            row = conn.execute("SELECT * FROM asset_variant WHERE id = ?", (variant_id,)).fetchone()
+            if row is None:
+                return None
+            images, purposes, stale_paths = _replace_image_slot(row, relative_path, purpose)
+            conn.execute(
+                """UPDATE asset_variant SET ref_images = ?, image_purposes = ?, source_job_id = ?,
+                          updated_at = datetime('now','localtime') WHERE id = ?""",
+                (json.dumps(images), json.dumps(purposes, ensure_ascii=False), source_job_id, variant_id),
+            )
+            touch(conn, "asset", row["asset_id"])
+        return images, stale_paths
 
     def remove_image(self, variant_id: int,
                      relative_path: str) -> tuple[sqlite3.Row | None, bool]:

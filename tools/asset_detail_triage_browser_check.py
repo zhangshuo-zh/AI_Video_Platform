@@ -25,7 +25,8 @@
     并禁用确认钮；不被引用的必须**真的可点**（只验前半句的话，一个"永远禁用"
     的实现也能绿——那是假绿）。
 
-所有写入都在临时库。除种子数据外只保存一条道具形态，文本提取和删除弹窗只读验证。
+所有写入都在临时库。保存道具和场景形态，并用假适配器登记一张表情作业的产物。
+文本提取和删除弹窗只读验证。
 
 反向验证记录见脚本底部的 `MUTATIONS`。
 
@@ -83,12 +84,15 @@ window.addEventListener('unhandledrejection',
 """
 
 DOC_BODY = "第一集开场，雨落在旧码头，阿雨撑伞而立"
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
+                    "890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082")
 
 
 def prepare_env() -> None:
     for key, sub in [("FASTVIDEO_DB", "platform.db"), ("FASTVIDEO_FILES", "files"),
                      ("FASTVIDEO_JOBS", "jobs"), ("FASTVIDEO_WORKSPACE", "workspace")]:
         os.environ[key] = str(TMP / sub)
+    os.environ["FASTVIDEO_ALLOW_MOCK"] = "1"
     TMP.mkdir(parents=True, exist_ok=True)
     H.prepare_backend_db(TMP / "platform.db", copy_live=False)
 
@@ -305,6 +309,88 @@ def item_text(cdp, item_id: int):
     return cdp.eval(f"document.querySelector('#as-item-{item_id}')?.innerText")
 
 
+def check_expression_slot(cdp, asset_id: int, check) -> None:
+    import jobfiles
+    from config import FILES_DIR
+    from repositories.content import assets
+    from repositories.jobs import jobs
+
+    cover = f"{asset_id}/old-front.png"
+    old = f"{asset_id}/old-smile.png"
+    (FILES_DIR / str(asset_id)).mkdir(parents=True, exist_ok=True)
+    for path, purpose in ((cover, "封面定妆"), (old, "表情·自然微笑")):
+        (FILES_DIR / path).write_bytes(PNG)
+        assets.replace_image_slot(asset_id, path, purpose)
+
+    go(cdp, f"{BASE}/#assets/0/a{asset_id}")
+    assert wait_css(cdp, "#ad-name")
+    cdp.eval("""(() => {
+      const original = window.fetch;
+      window.__slotPosts = 0;
+      window.fetch = async (url, options) => {
+        if (String(url).endsWith('/asset-generations') && options?.method === 'POST') {
+          const body = JSON.parse(options.body);
+          if (body.provider_code !== 'mock') throw new Error('验收必须使用假适配器');
+          // 假适配器没有参考图参数；本用例验证排队、状态更新和真实入槽接口。
+          const result = await original(url, {...options, body: JSON.stringify({...body, params: {}})});
+          window.__slotSubmit = await result.clone().json();
+          return result;
+        }
+        if (String(url).endsWith('/generated-images') && options?.method === 'POST') {
+          window.__slotPosts += 1;
+          if (window.__slotPosts === 1) {
+            return new Response(JSON.stringify({detail: '浏览器验收模拟一次入槽失败'}), {
+              headers: {'Content-Type': 'application/json'}, status: 503,
+            });
+          }
+        }
+        return original(url, options);
+      };
+      document.querySelector('[data-ad-tab="refs"]').click();
+      document.querySelector('[data-gen-exprs]').click();
+    })()""")
+    assert wait_css(cdp, "dialog[open] [data-expr-submit]")
+    submitted = cdp.eval("""(() => {
+      const dialog = document.querySelector('dialog[open]');
+      const engine = dialog.querySelector('.emp-engine');
+      engine.value = 'local|mock';
+      engine.dispatchEvent(new Event('change', {bubbles: true}));
+      if (dialog.querySelector('[data-expr-model]').value !== 'local|mock|mock-1') return false;
+      for (const input of dialog.querySelectorAll('[data-expr-key]:not([data-expr-key="smile"])')) input.click();
+      dialog.querySelector('[data-expr-submit]').click();
+      return true;
+    })()""")
+    assert submitted and wait_css(cdp, "#ad-tv-watch:not([hidden])"), cdp.eval("window.__slotSubmit || window.__fvErrors")
+    check("表情任务排队时旧表情和定妆照仍可用",
+          json.loads(assets.get(asset_id)["ref_images"]) == [cover, old]
+          and (FILES_DIR / cover).is_file() and (FILES_DIR / old).is_file())
+
+    worker = "asset-browser-check"
+    claimed = jobs.claim_next(worker, 60)
+    assert claimed and claimed["provider_code"] == "mock"
+    job_id = claimed["id"]
+    jobs.set_running(job_id, worker)
+    output = jobfiles.job_dir(job_id) / "outputs" / "smile.png"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(PNG)
+    jobs.succeed(job_id, worker, "", [jobfiles.relative(output)], 0)
+
+    can_retry = wait_css(cdp, "#ad-tv-watch [data-retry-watch]")
+    check("入槽失败保留旧图并显示重试",
+          can_retry and (FILES_DIR / old).is_file() and cdp.eval("window.__slotPosts") == 1)
+    if can_retry:
+        cdp.eval("document.querySelector('#ad-tv-watch [data-retry-watch]').click()")
+        wait_css(cdp, f'[data-ref-path^="{asset_id}/"]:not([data-ref-path="{cover}"]):not([data-ref-path="{old}"])')
+    row = assets.get(asset_id)
+    images = json.loads(row["ref_images"])
+    check("重试成功只替换同用途的图并撤下进度提示",
+          len(images) == 2 and images[0] == cover and images[1] != old
+          and json.loads(row["image_purposes"]).get(images[1]) == "表情·自然微笑"
+          and not (FILES_DIR / old).exists() and output.is_file()
+          and not cdp.eval("!!document.querySelector('#ad-tv-watch')")
+          and cdp.eval("window.__slotPosts") == 2, str(images))
+
+
 def main() -> int:
     prepare_env()
     seed = seed_db()
@@ -481,12 +567,17 @@ def main() -> int:
               scene_dims == 0 and scene_vtype == "scene_view" and scene_created,
               f"dims={scene_dims} · variant_type={scene_vtype} · 回显={scene_created}")
 
-        # 场景设定生成台 Prompt 隔离：绝不能套用人物立绘词，且新建页切到场景不隐藏生成台
-        scene_prompt_check = P.eval_js(cdp, """(() => {
+        # details 的 toggle 异步派发，先等真实预览内容画出来再读。
+        P.eval_js(cdp, """(() => {
+          document.querySelector('[data-ad-tab="basic"]').click();
           const btn = document.querySelector('#ad-toggle-draw');
           if (btn && document.querySelector('#ad-tv-card')?.hidden) btn.click();
           const det = document.querySelector('#ad-tv-prompt-preview');
           if (det) det.open = true;
+        })()""")
+        wait_css(cdp, '#ad-tv-prompt-preview .ad-tv-preview-job pre')
+        scene_prompt_check = P.eval_js(cdp, """(() => {
+          const det = document.querySelector('#ad-tv-prompt-preview');
           const previewText = det?.innerText || '';
           const addBtnText = document.querySelector('[data-quick-variant]')?.textContent?.trim() || '';
           return { previewText, addBtnText };
@@ -512,6 +603,8 @@ def main() -> int:
         P.eval_js(cdp, "(() => {const b=document.querySelector('#ad-del-cancel');"
                        " if(b) b.click(); return true})()")
         time.sleep(0.3)
+
+        check_expression_slot(cdp, seed["empty"], check)
 
         # ── 详情页 · 全局资产 ──────────────────────────────────────────
         go(cdp, f"{BASE}/#assets/0/a{seed['global']}")
@@ -731,6 +824,10 @@ MUTATIONS = """
      → 快速新建保存时显示进行中态，成功后回显形态          红
 10. asset-detail.js  移除全局资产的不可收回提示
      → 全局资产不给「升为全局」勾选框，并说明不能收回     红
+11. asset-detail.js  表情任务提交后提前删掉相同用途的旧图
+     → 表情任务排队时旧表情和定妆照仍可用、入槽失败保留旧图并显示重试  红
+12. asset-detail.js  入槽请求省略 replace_purpose
+     → 重试成功只替换同用途的图并撤下进度提示             红
 """
 
 
