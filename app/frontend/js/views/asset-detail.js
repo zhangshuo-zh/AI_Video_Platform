@@ -557,12 +557,23 @@ export async function renderDetail(id) {
       </div>
 
       <div class="ad-panel" data-ad-panel="basic"${activeSection === 'basic' ? '' : ' hidden'}>
+        ${(characterTools.persona || characterTools.images) ? `
+        <div class="card" id="ad-gen-studio-card">
+          <div class="card-head"><h2 id="ad-gen-studio-title">AI ${a.kind_label}生成台</h2>
+            <span class="sub" id="ad-gen-studio-sub">${a.kind === 'character' ? '随机人设抽卡与设定图生成' : `随机生成${CONCEPT_BY_KIND[a.kind].title}`}</span>
+            <div class="right">
+              <button type="button" class="btn sm" id="ad-studio-collapse" aria-expanded="${!drawHidden}">${drawHidden ? '展开生成台' : '收起生成台'}</button>
+            </div>
+          </div>
+          <div class="card-body ad-studio-body" id="ad-gen-studio-body"${drawHidden ? ' hidden' : ''}>
+            ${characterTools.persona}
+            ${characterTools.images}
+          </div>
+        </div>` : ''}
+
         <div class="card">
           <div class="card-head"><h2>基本档案</h2>
             <span class="sub">名称在同一范围、同一类型里唯一</span>
-            ${!isNew && canDraw
-              ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${drawHidden ? drawLabel : `直达${a.kind_label}生成台 ↓`}</button></div>`
-              : ''}
           </div>
           <div class="card-body">
             <div class="ad-basic-meta-grid">
@@ -667,20 +678,6 @@ export async function renderDetail(id) {
             ${referenceSlots ? renderReferenceMiniStrip(referenceSlots.slots) : ''}
           </div>
         </div>
-
-        ${(characterTools.persona || characterTools.images) ? `
-        <div class="card" id="ad-gen-studio-card">
-          <div class="card-head"><h2 id="ad-gen-studio-title">AI ${a.kind_label}生成台</h2>
-            <span class="sub" id="ad-gen-studio-sub">${a.kind === 'character' ? '随机人设抽卡与设定图生成' : `随机生成${CONCEPT_BY_KIND[a.kind].title}`}</span>
-            <div class="right">
-              <button type="button" class="btn sm" id="ad-studio-collapse" aria-expanded="${!drawHidden}">${drawHidden ? '展开生成台' : '收起生成台'}</button>
-            </div>
-          </div>
-          <div class="card-body ad-studio-body" id="ad-gen-studio-body"${drawHidden ? ' hidden' : ''}>
-            ${characterTools.persona}
-            ${characterTools.images}
-          </div>
-        </div>` : ''}
       </div>
 
       <div class="ad-panel" data-ad-panel="refs"${activeSection === 'refs' ? '' : ' hidden'}>
