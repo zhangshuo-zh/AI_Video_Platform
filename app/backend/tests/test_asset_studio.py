@@ -1407,3 +1407,72 @@ def test_candidate_batch_review_and_import_are_durable_and_retry_safe(as_role, s
     assert c.post(batch, json=payload).json() == {"imported": 0, "reused": 2}
     assert len(json.loads(variants.get(variant["id"])["ref_images"])) == 2
     assert as_role("outsider").get(review).status_code == 404
+
+
+def test_场景文字设定作业完整流程与补空及变体生图(as_role, studio):
+    """补齐场景（scene）在资产创作里的文字设定、补空与视角变体生图校验。"""
+    c = as_role("editor")
+    scene_id = _new_asset(studio["pid"], "scene")
+    # 场景不能提交人物或道具文字设定
+    assert c.post(f"/api/projects/{studio['pid']}/asset-generations", json={
+        "operation": "prop_setting", "target_asset_id": scene_id,
+        "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1",
+    }).status_code == 422
+
+    # 1) 完整场景文字设定（full）
+    full_res = c.post(f"/api/projects/{studio['pid']}/asset-generations", json={
+        "operation": "scene_setting", "target_asset_id": scene_id,
+        "text_mode": "full", "instruction": "突出雨夜氛围与青铜钟地标",
+        "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1",
+        "params": {"sleep": 0.01},
+    })
+    assert full_res.status_code == 202, full_res.text
+    full_body = full_res.json()
+    assert full_body["operation_label"] == "场景说明与提示词"
+    assert full_body["sections"] == ["【说明】", "【一致性提示词】"]
+    full_job = job_repo.get(full_body["job_id"])
+    full_refs = json.loads(full_job["input_refs_json"])
+    assert "op:scene_setting" in full_refs and f"asset:{scene_id}" in full_refs
+    assert "sec:summary" in full_refs and "sec:consistency_prompt" in full_refs
+    assert "突出雨夜氛围与青铜钟地标" in full_job["prompt_snapshot"]
+
+    # 模拟模型按分段标记回稿，验证预览解析
+    parsed_job = _text_job(
+        studio["pid"],
+        "【说明】石阶通向雨夜旧码头，两侧木屋檐下挂着昏黄灯笼。\n"
+        "【一致性提示词】赛璐璐线稿；前景石阶通向中庭，两侧木构回廊；雨夜斜光；不同镜头下空间布局、光照与核心地标保持一致。",
+        operation="scene_setting",
+    )
+    preview = c.get(f"/api/projects/{studio['pid']}/asset-generations/{parsed_job['id']}").json()
+    assert preview["can_fill"] is True
+    assert preview["fields"]["summary"].startswith("石阶通向雨夜旧码头")
+    assert "不同镜头下空间布局" in preview["fields"]["consistency_prompt"]
+
+    # 2) 补空模式（fill_missing）：库里已有 summary 时只请求 consistency_prompt
+    scene_row = asset_repo.get(scene_id)
+    asset_repo.update(
+        scene_id, kind="scene", name=scene_row["name"],
+        summary="已有场景简介", consistency_prompt="",
+        aliases=[], tags=[], project_id=studio["pid"],
+    )
+    fill_res = c.post(f"/api/projects/{studio['pid']}/asset-generations", json={
+        "operation": "scene_setting", "target_asset_id": scene_id,
+        "text_mode": "fill_missing",
+        "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1",
+        "params": {"sleep": 0.01},
+    })
+    assert fill_res.status_code == 202, fill_res.text
+    assert fill_res.json()["sections"] == ["【一致性提示词】"]
+
+    # 3) 场景视角变体（scene_view）生图作业绑定校验
+    view = variants.create(asset_id=scene_id, variant_type="scene_view", name="俯瞰全景")
+    img_res = c.post(f"/api/projects/{studio['pid']}/asset-generations", json={
+        "operation": "asset_image", "target_asset_id": scene_id,
+        "target_variant_id": view["id"],
+        "image_prompt": "高空俯瞰雨夜旧码头，石阶与栈桥清晰可见",
+        "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1",
+        "params": {"sleep": 0.01},
+    })
+    assert img_res.status_code == 202, img_res.text
+    img_refs = json.loads(job_repo.get(img_res.json()["job_id"])["input_refs_json"])
+    assert f"asset:{scene_id}" in img_refs and f"variant:{view['id']}" in img_refs

@@ -164,6 +164,8 @@ def seed_db() -> dict:
     empty = asset_repo.create(project_id, "character", "空人物", "", "")
     mid = asset_repo.create(project_id, "character", "老周", "船老大", "驼背，灰白胡")
     prop = asset_repo.create(project_id, "prop", "油纸伞", "一把旧伞", "竹骨，褪色")
+    scene = asset_repo.create(project_id, "scene", "雨夜旧码头", "石阶通向旧木栈桥",
+                              "赛璐璐线稿；石阶与木栈桥；清晨薄雾")
     # 全局资产：不该出现「升为全局」勾选框，且明说不能收回
     glob = asset_repo.create(None, "character", "全局人", "谁的都看得见", "固定的样子")
 
@@ -251,6 +253,7 @@ def seed_db() -> dict:
         "empty": int(empty["id"]),
         "mid": int(mid["id"]),
         "prop": int(prop["id"]),
+        "scene": int(scene["id"]),
         "global": int(glob["id"]),
         "item_empty": by_name["空人物"][0],      # ① 同名命中、目标两格都空
         "item_alias": by_name["小雨"][0],        # ② 别名命中
@@ -396,16 +399,17 @@ def main() -> int:
           document.querySelector('[data-ad-tab="profile"]')?.click();
           document.querySelector('[data-quick-variant]')?.click();
         })()""")
-        wait_css(cdp, "dialog[open] [data-qv-type]")
-        variant_types = P.eval_js(cdp, "Array.from(document.querySelectorAll('[data-qv-type] option'), el => el.value)")
-        check("道具快速新建只提供道具形态和备选方案", variant_types == ["prop_form", "other"], str(variant_types))
+        wait_css(cdp, "dialog[open] [data-qv-name]")
+        prop_dims = P.eval_js(cdp, "document.querySelectorAll('dialog[open] [data-qv-dim]').length")
 
         P.eval_js(cdp, """(() => {
           const originalFetch = window.fetch;
+          window.__lastVariantBody = null;
           window.fetch = (url, options) => {
             if (options?.method !== 'POST' || !String(url).endsWith('/variants')) {
               return originalFetch(url, options);
             }
+            window.__lastVariantBody = JSON.parse(options.body || '{}');
             return new Promise(resolve => {
               window.__finishVariantRequest = () => {
                 window.fetch = originalFetch;
@@ -420,10 +424,79 @@ def main() -> int:
           const button = document.querySelector('[data-qv-save]');
           return [button.disabled, button.getAttribute('aria-busy'), button.textContent];
         })()""")
+        prop_vtype = P.eval_js(cdp, "window.__lastVariantBody?.variant_type")
+        check("道具快速新建不展示角色变化部位且提交的 variant_type 为 prop_form",
+              prop_dims == 0 and prop_vtype == "prop_form",
+              f"dims={prop_dims} · variant_type={prop_vtype}")
         P.eval_js(cdp, "window.__finishVariantRequest?.()")
         created = wait_css(cdp, '.as-variant-head b') and "折叠油纸伞" in (card_text(cdp, "命名形态") or "")
         check("快速新建保存时显示进行中态，成功后回显形态",
               busy == [True, "true", "新建形态中…"] and created, f"进行中 {busy} · 回显 {created}")
+
+        # ── 详情页 · 场景资产属性拆解与视角变体 ──────────────────────────
+        go(cdp, f"{BASE}/#assets/0/a{seed['scene']}")
+        wait_css(cdp, "#ad-name")
+        time.sleep(0.6)
+        scene_attrs = P.eval_js(cdp, """(() => ({
+          hasSpaceLayout: !!document.querySelector('[data-attr-key="space_layout"]'),
+          hasLandmarks: !!document.querySelector('[data-attr-key="focal_landmarks"]'),
+          hasFaceShape: !!document.querySelector('[data-attr-key="face_shape"]'),
+        }))()""")
+        check("场景详情页展示 6 维场景属性而不是人物五官属性",
+              scene_attrs == {"hasSpaceLayout": True, "hasLandmarks": True, "hasFaceShape": False},
+              str(scene_attrs))
+        synced_scene_prompt = P.eval_js(cdp, """(() => {
+          const el = document.querySelector('[data-attr-key="space_layout"]');
+          if (!el) return '';
+          el.value = '前景石阶通向木栈桥';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          return document.querySelector('#ad-prompt')?.value || '';
+        })()""")
+        check("场景属性修改可自动合成带场景一致性后缀的提示词",
+              "前景石阶通向木栈桥" in (synced_scene_prompt or "")
+              and "不同镜头下空间布局、光照与核心地标保持一致" in (synced_scene_prompt or ""),
+              (synced_scene_prompt or "")[:100])
+        P.eval_js(cdp, """(() => {
+          document.querySelector('[data-ad-tab="profile"]')?.click();
+          document.querySelector('[data-quick-variant]')?.click();
+        })()""")
+        wait_css(cdp, "dialog[open] [data-qv-name]")
+        scene_dims = P.eval_js(cdp, "document.querySelectorAll('dialog[open] [data-qv-dim]').length")
+        P.eval_js(cdp, """(() => {
+          const originalFetch = window.fetch;
+          window.__lastSceneVariantBody = null;
+          window.fetch = (url, options) => {
+            if (options?.method === 'POST' && String(url).endsWith('/variants')) {
+              window.__lastSceneVariantBody = JSON.parse(options.body || '{}');
+              window.fetch = originalFetch;
+            }
+            return originalFetch(url, options);
+          };
+          document.querySelector('[data-qv-name]').value = '俯瞰全景';
+          document.querySelector('[data-qv-save]').click();
+        })()""")
+        scene_created = wait_css(cdp, '.as-variant-head b') and "俯瞰全景" in (card_text(cdp, "命名形态") or "")
+        scene_vtype = P.eval_js(cdp, "window.__lastSceneVariantBody?.variant_type")
+        check("场景快速新建自动推断 variant_type 为 scene_view 并回显视角形态",
+              scene_dims == 0 and scene_vtype == "scene_view" and scene_created,
+              f"dims={scene_dims} · variant_type={scene_vtype} · 回显={scene_created}")
+
+        # 场景设定生成台 Prompt 隔离：绝不能套用人物立绘词，且新建页切到场景不隐藏生成台
+        scene_prompt_check = P.eval_js(cdp, """(() => {
+          const btn = document.querySelector('#ad-toggle-draw');
+          if (btn && document.querySelector('#ad-tv-card')?.hidden) btn.click();
+          const det = document.querySelector('#ad-tv-prompt-preview');
+          if (det) det.open = true;
+          const previewText = det?.innerText || '';
+          const addBtnText = document.querySelector('[data-quick-variant]')?.textContent?.trim() || '';
+          return { previewText, addBtnText };
+        })()""")
+        pt = (scene_prompt_check or {}).get("previewText", "")
+        check("场景设定图 Prompt 隔离人物立绘词且视角按钮文案正确",
+              "Taoist robes" not in pt and "head-to-body" not in pt and "crown to footwear" not in pt
+              and ("全景定调" in pt or "empty scene" in pt or "空镜" in pt)
+              and (scene_prompt_check or {}).get("addBtnText") == "+ 新建场景视角",
+              f"btn={(scene_prompt_check or {}).get('addBtnText')} · preview={pt[:100]}")
 
         # 不被引用的资产：确认钮必须真的可点。只验"被引用时禁用"的话，
         # 一个恒禁用的实现也能绿——那是假绿。

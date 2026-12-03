@@ -355,7 +355,7 @@ function renderCharacterTools(data, isNew, hidden) {
       <p class="ad-character-status" id="ad-rand-status" role="status"></p>
     </section>`,
     images: `<section class="ad-character-tools ad-image-tools" id="ad-tv-card"
-                     aria-labelledby="ad-tv-title"${hidden || kind !== 'character' ? ' hidden' : ''}>
+                     aria-labelledby="ad-tv-title"${hidden ? ' hidden' : ''}>
       <div class="ad-image-head">
         <h3 id="ad-tv-title">生成设定图</h3>
         <span class="ad-project-style" title="${escapeHtml(styleTitle)}">项目画风 · ${escapeHtml(`${styleLabel} / ${genreLabel}`)}</span>
@@ -364,8 +364,13 @@ function renderCharacterTools(data, isNew, hidden) {
         <label class="ad-character-field" for="ad-tv-mode">
           <span>生成内容</span>
           <select class="ctl" id="ad-tv-mode" aria-label="生成内容">
-            <option value="quad">四格设定集（封面、三视图、特写、背面）</option>
-            <option value="single">仅三视图（1 张）</option>
+            ${kind === 'scene' ? `
+              <option value="quad">场景四视角设定集（全景定调、机位结构、光影时段、材质细节）</option>
+              <option value="single">仅全景定调（1 张）</option>` : kind === 'prop' ? `
+              <option value="quad">道具四视角设定集（主视图、多角度、材质细节、使用状态）</option>
+              <option value="single">仅主视图（1 张）</option>` : `
+              <option value="quad">四格设定集（封面、三视图、特写、背面）</option>
+              <option value="single">仅三视图（1 张）</option>`}
           </select>
         </label>
         <div class="ad-character-field">
@@ -427,7 +432,7 @@ function renderCharacterTools(data, isNew, hidden) {
         <div class="ad-tv-preview-body"></div>
       </details>
       <div class="ad-image-actions">
-        <button type="button" class="btn primary" id="ad-save-tv"${imgOpts.length ? '' : ' disabled'}>${isNew ? '保存并生成设定集' : '为当前角色重生成设定集'}</button>
+        <button type="button" class="btn primary" id="ad-save-tv"${imgOpts.length ? '' : ' disabled'}>${isNew ? '保存并生成设定集' : `为当前${ASSET_KIND_LABELS[kind] || '角色'}重生成设定集`}</button>
         <button type="button" class="btn ghost" id="ad-copy-gpt">复制 GPT 4 图提示词</button>
       </div>
     </section>`,
@@ -638,7 +643,7 @@ export async function renderDetail(id) {
                     <span class="t-dim" id="ad-ai-status" role="status"></span>
                     <button type="button" class="btn xs ghost" id="ad-ai-undo" hidden>撤销还原</button>
                   </div>` : ''}
-                <p class="ad-prompt-tip">写作要点：${a.kind === 'character'
+                <p class="ad-prompt-tip" id="ad-prompt-tip">写作要点：${a.kind === 'character'
                   ? '面部与识别特征、发型、服装、体型与总体风格、必须保持不变的细节。'
                   : a.kind === 'scene'
                     ? '空间结构、建筑风格、环境与光照氛围、需要保持一致的固定元素。'
@@ -746,7 +751,7 @@ export async function renderDetail(id) {
                     <div class="ad-extra-bar">
                       <div class="ad-extra-info">
                         <b class="ad-extra-title">补充参考图（${extra.length}）</b>
-                        <span class="t-dim">可上传表情差分、服饰拆解、武器与配饰特写，并逐张命名</span>
+                        <span class="t-dim">${a.kind === 'scene' ? '可上传局部机位、时段光影、核心地标与材质细节，并逐张命名' : a.kind === 'prop' ? '可上传不同角度、展开态、材质纹样与局部结构特写，并逐张命名' : '可上传表情差分、服饰拆解、武器与配饰特写，并逐张命名'}</span>
                       </div>
                       ${canEdit ? `<label class="btn sm">+ 上传补充参考图
                         <input type="file" id="ad-upload" accept="image/png,image/jpeg,image/webp" hidden>
@@ -795,7 +800,7 @@ export async function renderDetail(id) {
           <div class="card-head"><h2>命名形态</h2>
             <span class="sub">${variants.length} 个 · 图跟着形态走</span>
             <div class="right" style="display:flex;gap:8px;align-items:center">
-              ${canEdit ? '<button type="button" class="btn sm primary" data-quick-variant>+ 新建换装/形态</button>' : ''}
+              ${canEdit ? `<button type="button" class="btn sm primary" data-quick-variant>${a.kind === 'scene' ? '+ 新建场景视角' : a.kind === 'prop' ? '+ 新建道具形态' : '+ 新建换装/形态'}</button>` : ''}
               <button class="btn sm" data-goto-studio>去资产创作</button>
             </div></div>
           <div class="card-body">
@@ -818,7 +823,7 @@ export async function renderDetail(id) {
                     <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
                       ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="以当前形态首图为参考，补全三视图、面部特写或背面图并归档到该形态">✨ 补全视角</button>` : ''}
                       ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态">✨ 表情差分</button>` : ''}
-                      <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档">✨ 保脸生图</button>
+                      <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="${a.kind === 'scene' ? '以场景全景基础图为参考，生成该视角的场景图并自动归档' : a.kind === 'prop' ? '以道具主视图为参考，生成该形态的道具图并自动归档' : '以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档'}">${a.kind === 'scene' ? '✨ 视角生图' : a.kind === 'prop' ? '✨ 形态生图' : '✨ 保脸生图'}</button>
                     </div>` : ''}</div>
                 ${v.prompt ? `<p class="t-desc">${escapeHtml(v.prompt)}</p>` : ''}
                 ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((ip) => {
@@ -834,8 +839,7 @@ export async function renderDetail(id) {
                 }).join('')}</div>`
                   : '<p class="t-dim">这个形态还没有图。</p>'}
               </div>`).join('')
-              : '<p class="t-dim">还没有形态。服饰、视角、形态各存各的图，'
-                + '下游才不会被互相矛盾的服装带跑。</p>'}
+              : `<p class="t-dim">${a.kind === 'scene' ? '还没有场景视角。不同机位或时段各存各的图，下游分镜才不会把视角混在一起。' : a.kind === 'prop' ? '还没有道具形态。展开、损毁、发光等形态各存各的图，下游才不会用混。' : '还没有形态。服饰、视角、形态各存各的图，下游才不会被互相矛盾的服装带跑。'}</p>`}
           </div>
         </div>` : ''}
       </div>
@@ -1273,10 +1277,13 @@ export function mountDetail(root, id) {
     });
   };
   const composePromptFromAttrs = () => {
+    const curKind = root.querySelector('#ad-kind')?.value || a.kind || 'character';
+    const fields = ATTR_FIELDS_BY_KIND[curKind] || APPEARANCE_ATTR_FIELDS;
+    const suffix = CONSISTENCY_SUFFIX_BY_KIND[curKind] || CONSISTENCY_SUFFIX_BY_KIND.character;
     const attrs = collectAppearanceAttrs();
-    const parts = APPEARANCE_ATTR_FIELDS.map(({ key }) => attrs[key]).filter(Boolean);
+    const parts = fields.map(({ key }) => attrs[key]).filter(Boolean);
     if (!parts.length) return '';
-    return `${parts.join('；')}；正面、侧面、背面比例一致。`.slice(0, 1000);
+    return `${parts.join('；')}；${suffix}`.slice(0, 1000);
   };
 
   const buildAssetPayload = ({ validate = true } = {}) => {
@@ -1292,7 +1299,7 @@ export function mountDetail(root, id) {
       consistency_prompt: root.querySelector('#ad-prompt').value.trim(),
       tags: split(root.querySelector('#ad-tags').value),
       aliases: split(root.querySelector('#ad-aliases').value),
-      appearance_attrs: kind === 'character' ? collectAppearanceAttrs() : {},
+      appearance_attrs: collectAppearanceAttrs(),
       scope: globalEl?.checked ? 'global' : 'project',
     };
   };
@@ -1353,12 +1360,22 @@ export function mountDetail(root, id) {
 
   const toggleDrawBtn = root.querySelector('#ad-toggle-draw');
   const genStudioCard = root.querySelector('#ad-gen-studio-card');
+  const currentKind = () => {
+    const val = root.querySelector('#ad-kind')?.value || a.kind || 'character';
+    return ['character', 'scene', 'prop'].includes(val) ? val : 'character';
+  };
   const setDrawVisible = (visible) => {
     if (!randomCard || !imageCard) return;
     randomCard.hidden = imageCard.hidden = !visible;
     if (genStudioCard) genStudioCard.hidden = !visible;
     if (!isNew) keepDrawCardAssetId = visible ? a.id : null;
-    if (toggleDrawBtn) toggleDrawBtn.textContent = visible ? '收起角色生成' : '角色人设与设定图';
+    const k = currentKind();
+    const kLabel = ASSET_KIND_LABELS[k] || '角色';
+    if (toggleDrawBtn) {
+      toggleDrawBtn.textContent = visible
+        ? `收起${kLabel}生成`
+        : (k === 'character' ? '角色人设与设定图' : `${kLabel}设定与参考图`);
+    }
     syncTopSave();
     if (visible) void syncComfyCheckpoint();
   };
@@ -1399,10 +1416,12 @@ export function mountDetail(root, id) {
 
   kindSel?.addEventListener('change', () => {
     const k = ['character', 'scene', 'prop'].includes(kindSel.value) ? kindSel.value : 'character';
+    const kLabel = ASSET_KIND_LABELS[k] || '角色';
+    const concept = CONCEPT_BY_KIND[k] || CONCEPT_BY_KIND.character;
     if (attrsCard) {
       attrsCard.hidden = false;
       const titleEl = attrsCard.querySelector('.ad-attrs-title');
-      if (titleEl) titleEl.textContent = `${k === 'character' ? '外貌' : ASSET_KIND_LABELS[k]}属性拆解`;
+      if (titleEl) titleEl.textContent = `${k === 'character' ? '外貌' : kLabel}属性拆解`;
       const gridEl = attrsCard.querySelector('.ad-attrs-grid');
       if (gridEl) {
         gridEl.innerHTML = renderAppearanceAttrFields(collectAppearanceAttrs(), {
@@ -1412,10 +1431,49 @@ export function mountDetail(root, id) {
         });
       }
     }
-    if (isNew && randomCard) {
-      setDrawVisible(k === 'character');
-      if (k !== 'character') randAbort?.abort();
+    const attrsHeading = root.querySelector('#ad-attrs-heading');
+    if (attrsHeading) attrsHeading.textContent = `${k === 'character' ? '外貌' : '视觉'}属性与一致性提示词`;
+    const promptTip = root.querySelector('#ad-prompt-tip');
+    if (promptTip) {
+      const tipBody = k === 'character'
+        ? '面部与识别特征、发型、服装、体型与总体风格、必须保持不变的细节。'
+        : (k === 'scene'
+          ? '空间结构、建筑风格、环境与光照氛围、需要保持一致的固定元素。'
+          : '形状、材质、颜色、尺寸与比例、独特标记。');
+      promptTip.textContent = `写作要点：${tipBody}喂给生成模型的稳定描述，最终由你定稿。`;
     }
+    const genTitle = root.querySelector('#ad-gen-studio-title');
+    if (genTitle) genTitle.textContent = `AI ${kLabel}生成台`;
+    const genSub = root.querySelector('#ad-gen-studio-sub');
+    if (genSub) genSub.textContent = k === 'character' ? '随机人设抽卡与设定图生成' : `随机生成${concept.title}`;
+    const personaTitle = root.querySelector('#ad-persona-title');
+    if (personaTitle) personaTitle.textContent = concept.title;
+    if (randThemeInput) randThemeInput.placeholder = concept.theme;
+    if (randBtn && !randAbort) randBtn.textContent = `随机生成${concept.term}`;
+    const randModelLabel = root.querySelector('#ad-rand-model-label');
+    if (randModelLabel) randModelLabel.textContent = `${concept.term}模型`;
+    const tvModeEl = root.querySelector('#ad-tv-mode');
+    if (tvModeEl) {
+      const opts = k === 'scene'
+        ? [['quad', '场景四视角设定集（全景定调、机位结构、光影时段、材质细节）'], ['single', '仅全景定调（1 张）']]
+        : (k === 'prop'
+          ? [['quad', '道具四视角设定集（主视图、多角度、材质细节、使用状态）'], ['single', '仅主视图（1 张）']]
+          : [['quad', '四格设定集（封面、三视图、特写、背面）'], ['single', '仅三视图（1 张）']]);
+      const prevMode = tvModeEl.value;
+      tvModeEl.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+      if (opts.some(([v]) => v === prevMode)) tvModeEl.value = prevMode;
+    }
+    const saveTvEl = root.querySelector('#ad-save-tv');
+    if (saveTvEl) saveTvEl.textContent = isNew ? '保存并生成设定集' : `为当前${kLabel}重生成设定集`;
+    if (isNew && randomCard) {
+      setDrawVisible(true);
+    } else if (toggleDrawBtn) {
+      const visible = !randomCard?.hidden;
+      toggleDrawBtn.textContent = visible
+        ? `收起${kLabel}生成`
+        : (k === 'character' ? '角色人设与设定图' : `${kLabel}设定与参考图`);
+    }
+    renderTvPreview();
     onBasicFieldsChanged();
   });
 
@@ -1957,10 +2015,17 @@ export function mountDetail(root, id) {
     const negGender = isMale
       ? ', 1girl, female, woman, girl, feminine face, breasts, cleavage, skirt, lipstick, heavy eyelashes'
       : (isFemale ? ', 1boy, male, man, beard, mustache' : '');
-    const negAntiChibi = isNon2D && !wantsYouth
+    const planKind = payload.kind || a.kind || 'character';
+    const isScenePlan = planKind === 'scene';
+    const isPropPlan = planKind === 'prop';
+    const negAntiChibi = isNon2D && !wantsYouth && planKind === 'character'
       ? ', chibi, loli, shota, child, toddler, kid, baby face, big head, oversized eyes, super deformed, Q-version, cute cartoon, doll, nendoroid, 2-head-tall, 2d, cel-shaded, lineart'
-      : '';
-    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}${negGender}`;
+      : (isNon2D && planKind !== 'character' ? ', 2d, cel-shaded, lineart, anime sketch' : '');
+    const negCommon = isScenePlan
+      ? `lowres, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text, characters, people, person, human, crowd, portrait${negAntiChibi}`
+      : (isPropPlan
+        ? `lowres, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text, characters, people, person, hands, holding${negAntiChibi}`
+        : `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}${negGender}`);
     const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen, high angle, top-down view`;
     const negThreeView = `${negCommon}, (four views, 4 views, four figures, 4 figures, duplicate view, 2 front views:1.4), 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble, high angle, top-down view, bird's eye view`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait, palms facing viewer, front-facing hands, front torso, front collar`;
@@ -1975,6 +2040,26 @@ export function mountDetail(root, id) {
       western_fantasy: 'Western high fantasy and steampunk world, sculpted European features, ornate leather armor',
       cute_comedy: 'charming lighthearted slice-of-life comedy aesthetic, expressive eyes',
     };
+    const GENRE_SCENE_EN = {
+      xianxia: 'Chinese xianxia cultivation world, traditional ancient wooden architecture, misty mountains and stone courtyards',
+      guofeng_wuxia: 'Chinese wuxia world, classical ink-and-timber architecture, atmospheric waterways and stone streets',
+      anime_fantasy: 'anime fantasy world, richly detailed environmental concept art',
+      urban_romance: 'modern East Asian urban architecture, realistic streetscape and interior lighting',
+      cyberpunk: 'futuristic cyberpunk sci-fi cityscape, neon reflections and industrial architecture',
+      apocalypse: 'post-apocalyptic ruined world, weathered concrete and overgrown structures',
+      western_fantasy: 'Western high fantasy and steampunk architecture, stone castles and brass mechanisms',
+      cute_comedy: 'warm cozy slice-of-life background art, clean sunlit neighborhood',
+    };
+    const GENRE_PROP_EN = {
+      xianxia: 'Chinese xianxia cultivation artifact, ornate bronze jade and carved wood craftsmanship',
+      guofeng_wuxia: 'Chinese wuxia traditional craftsmanship, lacquered wood forged iron and bamboo',
+      anime_fantasy: 'anime fantasy prop design, clean silhouette and fine material details',
+      urban_romance: 'modern everyday object design, clean industrial materials',
+      cyberpunk: 'futuristic cyberpunk gadget design, matte alloy and glowing holographic accents',
+      apocalypse: 'post-apocalyptic improvised gear, worn metal leather and scratches',
+      western_fantasy: 'Western fantasy and steampunk artifact, brass gears etched leather and crystal',
+      cute_comedy: 'charming stylized everyday prop, rounded shapes and clean pastel materials',
+    };
     const GENRE_ZH = {
       xianxia: '东方仙侠修真画风（东亚清雅美型骨相、道袍玉饰），',
       guofeng_wuxia: '国风武侠古韵（东亚骨相、汉服劲装），',
@@ -1985,8 +2070,19 @@ export function mountDetail(root, id) {
       western_fantasy: '欧美奇幻蒸汽朋克画风，',
       cute_comedy: '萌系治愈日常画风，',
     };
-    const genreEn = GENRE_EN[genreKey] || GENRE_EN.anime_fantasy;
-    const genreZh = GENRE_ZH[genreKey] || '';
+    const GENRE_CONCEPT_ZH = {
+      xianxia: '东方仙侠修真画风，',
+      guofeng_wuxia: '国风武侠古韵画风，',
+      anime_fantasy: '日系奇幻画风，',
+      urban_romance: '现代都市画风，',
+      cyberpunk: '赛博朋克科幻画风，',
+      apocalypse: '末世废土画风，',
+      western_fantasy: '欧美奇幻蒸汽朋克画风，',
+      cute_comedy: '萌系治愈日常画风，',
+    };
+    const genreEn = (isScenePlan ? GENRE_SCENE_EN : (isPropPlan ? GENRE_PROP_EN : GENRE_EN))[genreKey]
+      || (isScenePlan ? GENRE_SCENE_EN.anime_fantasy : (isPropPlan ? GENRE_PROP_EN.anime_fantasy : GENRE_EN.anime_fantasy));
+    const genreZh = (planKind === 'character' ? GENRE_ZH : GENRE_CONCEPT_ZH)[genreKey] || '';
     const strip2DStyle = (text) => String(text || '')
       .split(/[,，]/)
       .map((s) => s.trim())
@@ -2003,16 +2099,32 @@ export function mountDetail(root, id) {
       && ((/flux/i.test(chosenCheckpoint) && /kontext/i.test(chosenCheckpoint))
         || (/flux/i.test(autoCkptLabel) && /kontext/i.test(autoCkptLabel)));
     const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, ';
-    const styleEn = isKontext && isNon2D
-      ? `${genderAnchorEn}masterpiece, modern 3D digital character art, ${genreEn}, ${matureEn}subsurface scattering, soft rim lighting, eye-level camera, no lineart`
-      : (tvStyle === '3d'
-        ? `${genderAnchorEn}masterpiece, 3D donghua CG render, ${genreEn}, ${matureEn}Unreal Engine 5, subsurface scattering, volumetric rim lighting, eye-level camera, no lineart`
+    const styleEn = isScenePlan
+      ? (tvStyle === '3d'
+        ? `masterpiece, 3D donghua CG environment render, ${genreEn}, Unreal Engine 5, volumetric lighting, realistic textures, no lineart, no characters, empty scene`
         : (tvStyle === '25d'
-          ? `${genderAnchorEn}masterpiece, 2.5D semi-realistic thick-paint illustration, ${genreEn}, ${matureEn}soft dimensional shading, eye-level camera, no crisp lineart`
-          : `${genderAnchorEn}masterpiece, best quality, 2D anime cel-shaded illustration, ${genreEn}, consistent anime character design`));
-    const styleZh = `${tvStyle === '3d'
-      ? `高端3D电影级CG渲染，${wantsYouth ? '' : '成年7.5头身写实比例，'}无线稿，次表面散射与体积光影，`
-      : (tvStyle === '25d' ? `2.5D半写实厚涂立绘，${wantsYouth ? '' : '成年写实比例与立体明暗，'}` : '二次元日漫赛璐璐风格，')}${genreZh}${styleNotes ? `${styleNotes}，` : ''}`;
+          ? `masterpiece, 2.5D semi-realistic painted environment concept art, ${genreEn}, rich dimensional lighting, no crisp lineart, no characters, empty scene`
+          : `masterpiece, best quality, 2D anime cel-shaded background art, ${genreEn}, clean environmental layout, no characters, empty scene`))
+      : (isPropPlan
+        ? (tvStyle === '3d'
+          ? `masterpiece, 3D donghua CG prop render, ${genreEn}, Unreal Engine 5, studio lighting, clean PBR materials, no lineart, no characters`
+          : (tvStyle === '25d'
+            ? `masterpiece, 2.5D semi-realistic painted prop concept art, ${genreEn}, studio lighting, no crisp lineart, no characters`
+            : `masterpiece, best quality, 2D anime cel-shaded prop design sheet, ${genreEn}, clean lineart, no characters`))
+        : (isKontext && isNon2D
+          ? `${genderAnchorEn}masterpiece, modern 3D digital character art, ${genreEn}, ${matureEn}subsurface scattering, soft rim lighting, eye-level camera, no lineart`
+          : (tvStyle === '3d'
+            ? `${genderAnchorEn}masterpiece, 3D donghua CG render, ${genreEn}, ${matureEn}Unreal Engine 5, subsurface scattering, volumetric rim lighting, eye-level camera, no lineart`
+            : (tvStyle === '25d'
+              ? `${genderAnchorEn}masterpiece, 2.5D semi-realistic thick-paint illustration, ${genreEn}, ${matureEn}soft dimensional shading, eye-level camera, no crisp lineart`
+              : `${genderAnchorEn}masterpiece, best quality, 2D anime cel-shaded illustration, ${genreEn}, consistent anime character design`))));
+    const styleZh = planKind === 'character'
+      ? `${tvStyle === '3d'
+        ? `高端3D电影级CG渲染，${wantsYouth ? '' : '成年7.5头身写实比例，'}无线稿，次表面散射与体积光影，`
+        : (tvStyle === '25d' ? `2.5D半写实厚涂立绘，${wantsYouth ? '' : '成年写实比例与立体明暗，'}` : '二次元日漫赛璐璐风格，')}${genreZh}${styleNotes ? `${styleNotes}，` : ''}`
+      : `${tvStyle === '3d'
+        ? '高端3D电影级CG渲染，无线稿，细腻表面材质与体积光影，'
+        : (tvStyle === '25d' ? '2.5D半写实厚涂概念设定，立体光影与丰富材质笔触，' : '二次元日漫赛璐璐风格，清晰线稿，')}${genreZh}${styleNotes ? `${styleNotes}，` : ''}`;
     const anchorEnCore = isNon2D ? (strip2DStyle(enCore) || enCore) : enCore;
     const anchorCoreDesc = isNon2D ? (strip2DStyle(coreDesc) || coreDesc) : coreDesc;
     const anchorSource = isLocalImg && hasFreshEn ? anchorEnCore : anchorCoreDesc;
@@ -2021,69 +2133,183 @@ export function mountDetail(root, id) {
       .trim();
     const singleAnchorSource = stripMultiViewHint(anchorSource) || anchorSource;
     const negFullBody = `${negSingle}, cropped, half-body, upper body, waist-up, thigh-up, cowboy shot, cut off feet, cut off shoes, out of frame`;
-    const specs = isQuad ? [
-      {
-        purpose: '封面定妆',
-        label: '封面定妆',
-        prompt: buildSlotPrompt(
-          `${styleEn}, solo, wide full-length shot, head-to-toe full body from crown to footwear, standing feet and traditional boots/shoes clearly visible, front view, straight-on, standing pose, looking at viewer, pure solid white background, do not crop at waist or thighs`,
-          `${styleZh}【严格单人全身照，画面中只能出现1个人物，严禁多视角拼图或分格】角色正面全身立绘（从头顶发饰到双脚鞋履必须100%完整入镜，完整露出脚部与古风靴履/绣鞋，严禁半身或到大腿裁切），单人居中，站姿清晰，面向镜头，干净纯白无杂色背景，保持五官发型服装配色完全一致：`,
-          singleAnchorSource,
-        ),
-        params: isMflux
-          ? { width: 576, height: 768 }
-          : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negFullBody } : {}) },
-      },
-      {
-        purpose: '三视图',
-        label: '三视图',
-        prompt: buildSlotPrompt(
-          `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
-          `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
-        ),
-        params: isMflux
-          ? { width: 768, height: 512 }
-          : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
-      },
-      {
-        purpose: '面部特写',
-        label: '面部特写',
-        prompt: buildSlotPrompt(
-          `${styleEn}, solo, close-up portrait, upper body, facing viewer, detailed face and eyes, simple white background, clean background`,
-          `${styleZh}【严格单人近景特写，画面中绝对只能出现1个人物，严禁出现三视图、多角度并排或分格拼图】仅画胸部以上面部与半身特写，单人居中面向镜头，清晰展现五官、眼神、发饰与表情细节，干净纯白背景：`,
-          singleAnchorSource,
-        ),
-        params: isMflux
-          ? { width: 512, height: 512 }
-          : { width: 768, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
-      },
-      {
-        purpose: '背面细节',
-        label: '背面细节',
-        prompt: buildSlotPrompt(
-          `${styleEn}, (from behind:1.4), (back view:1.4), solo, full body, facing away from viewer, looking away, back of head, showing back of hair and outfit, standing pose, simple white background, clean background`,
-          `${styleZh}【严格单人纯背面全身图，画面中绝对只能出现1个人物，严禁出现多个人物、多张并排或九宫格】完全背对镜头不露脸，仅此1个全身背影居中站立，清晰展现后脑勺发型、背部服装剪裁与随身配饰细节，干净纯白背景：`,
-          stripMultiViewHint(isLocalImg && hasFreshEn ? backEnCore : backCoreDesc) || (isLocalImg && hasFreshEn ? backEnCore : backCoreDesc),
-        ),
-        params: isMflux
-          ? { width: 576, height: 768 }
-          : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
-      },
-    ] : [
-      {
-        purpose: '三视图',
-        label: '三视图',
-        prompt: buildSlotPrompt(
-          `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
-          `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
-        ),
-        params: isMflux
-          ? { width: 768, height: 512 }
-          : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
-      },
-    ];
+    const sceneWideParams = isMflux
+      ? { width: 1024, height: 576 }
+      : { width: 1280, height: 720, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) };
+    const propSqParams = isMflux
+      ? { width: 768, height: 768 }
+      : { width: 1024, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) };
+    const specs = isScenePlan
+      ? (isQuad ? [
+        {
+          purpose: '全景定调',
+          label: '全景定调',
+          prompt: buildSlotPrompt(
+            `${styleEn}, wide establishing shot, architectural perspective, full spatial layout and focal landmarks clearly visible, cinematic composition`,
+            `${styleZh}【纯环境空镜全景定调，画面中严禁出现任何人物或分格拼图】宽画幅远景建立镜头，清晰交代空间层次、建筑风格、核心地标与整体光照氛围：`,
+            singleAnchorSource,
+          ),
+          params: sceneWideParams,
+        },
+        {
+          purpose: '机位结构',
+          label: '机位结构',
+          prompt: buildSlotPrompt(
+            `${styleEn}, medium wide shot from alternate angle, clear spatial depth, pathways, entrances and relative landmark positions consistent`,
+            `${styleZh}【纯环境空镜机位结构，无人物】中远景机位展示空间动线、前后景建筑相对位置与结构尺度，核心地标与材质完全保持一致：`,
+            singleAnchorSource,
+          ),
+          params: sceneWideParams,
+        },
+        {
+          purpose: '光影时段',
+          label: '光影时段',
+          prompt: buildSlotPrompt(
+            `${styleEn}, atmospheric lighting study, dramatic light direction, shadows and weather mood across the exact same architecture`,
+            `${styleZh}【纯环境光影时段氛围图，无人物】同一场景结构下的光影方向、天气水汽、冷暖对比与空气透视表现：`,
+            singleAnchorSource,
+          ),
+          params: sceneWideParams,
+        },
+        {
+          purpose: '材质细节',
+          label: '材质细节',
+          prompt: buildSlotPrompt(
+            `${styleEn}, close-up architectural and material detail shot, stone wood metal textures and signature props of the landmark`,
+            `${styleZh}【纯环境材质与地标细节近景，无人物】聚焦核心地标、建筑构件、地面材质与常驻陈设的质感细节：`,
+            singleAnchorSource,
+          ),
+          params: sceneWideParams,
+        },
+      ] : [
+        {
+          purpose: '全景定调',
+          label: '全景定调',
+          prompt: buildSlotPrompt(
+            `${styleEn}, wide establishing shot, architectural perspective, full spatial layout and focal landmarks clearly visible, cinematic composition`,
+            `${styleZh}【纯环境空镜全景定调，画面中严禁出现任何人物或分格拼图】宽画幅远景建立镜头，清晰交代空间层次、建筑风格、核心地标与整体光照氛围：`,
+            singleAnchorSource,
+          ),
+          params: sceneWideParams,
+        },
+      ])
+      : (isPropPlan
+        ? (isQuad ? [
+          {
+            purpose: '主视图',
+            label: '主视图',
+            prompt: buildSlotPrompt(
+              `${styleEn}, single isolated prop object, centered three-quarter product view, pure solid white background`,
+              `${styleZh}【单个独立道具主视图，无人物与手部，干净纯白背景】道具居中四分之三视角展示完整轮廓、比例与主材质：`,
+              singleAnchorSource,
+            ),
+            params: propSqParams,
+          },
+          {
+            purpose: '多角度',
+            label: '多角度',
+            prompt: buildSlotPrompt(
+              `${styleEn}, prop turnaround sheet, front side and back orthographic views of the exact same single prop on clean white background`,
+              `${styleZh}【同一道具多角度正交视图，无人物，纯白背景】展示该道具正面、侧面、背面比例与部件连接关系：`,
+              singleAnchorSource,
+            ),
+            params: isMflux ? { width: 1024, height: 576 } : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) },
+          },
+          {
+            purpose: '材质细节',
+            label: '材质细节',
+            prompt: buildSlotPrompt(
+              `${styleEn}, macro close-up of prop surface textures, engravings, wear marks and mechanical joints, clean neutral background`,
+              `${styleZh}【道具材质与工艺细节特写，无人物】微距展示表面质感、刻纹、磨损痕迹与结构部件细节：`,
+              singleAnchorSource,
+            ),
+            params: propSqParams,
+          },
+          {
+            purpose: '使用状态',
+            label: '使用状态',
+            prompt: buildSlotPrompt(
+              `${styleEn}, isolated prop in activated or open state, glowing or unfolded functional parts, clean neutral background, no hands`,
+              `${styleZh}【道具展开或激活使用状态展示，无人物手部，干净纯色背景】展现该道具打开、发光或工作态的形态特征：`,
+              singleAnchorSource,
+            ),
+            params: propSqParams,
+          },
+        ] : [
+          {
+            purpose: '主视图',
+            label: '主视图',
+            prompt: buildSlotPrompt(
+              `${styleEn}, single isolated prop object, centered three-quarter product view, pure solid white background`,
+              `${styleZh}【单个独立道具主视图，无人物与手部，干净纯白背景】道具居中四分之三视角展示完整轮廓、比例与主材质：`,
+              singleAnchorSource,
+            ),
+            params: propSqParams,
+          },
+        ])
+        : (isQuad ? [
+          {
+            purpose: '封面定妆',
+            label: '封面定妆',
+            prompt: buildSlotPrompt(
+              `${styleEn}, solo, wide full-length shot, head-to-toe full body from crown to footwear, standing feet and traditional boots/shoes clearly visible, front view, straight-on, standing pose, looking at viewer, pure solid white background, do not crop at waist or thighs`,
+              `${styleZh}【严格单人全身照，画面中只能出现1个人物，严禁多视角拼图或分格】角色正面全身立绘（从头顶发饰到双脚鞋履必须100%完整入镜，完整露出脚部与古风靴履/绣鞋，严禁半身或到大腿裁切），单人居中，站姿清晰，面向镜头，干净纯白无杂色背景，保持五官发型服装配色完全一致：`,
+              singleAnchorSource,
+            ),
+            params: isMflux
+              ? { width: 576, height: 768 }
+              : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negFullBody } : {}) },
+          },
+          {
+            purpose: '三视图',
+            label: '三视图',
+            prompt: buildSlotPrompt(
+              `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
+              `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+            ),
+            params: isMflux
+              ? { width: 768, height: 512 }
+              : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+          },
+          {
+            purpose: '面部特写',
+            label: '面部特写',
+            prompt: buildSlotPrompt(
+              `${styleEn}, solo, close-up portrait, upper body, facing viewer, detailed face and eyes, simple white background, clean background`,
+              `${styleZh}【严格单人近景特写，画面中绝对只能出现1个人物，严禁出现三视图、多角度并排或分格拼图】仅画胸部以上面部与半身特写，单人居中面向镜头，清晰展现五官、眼神、发饰与表情细节，干净纯白背景：`,
+              singleAnchorSource,
+            ),
+            params: isMflux
+              ? { width: 512, height: 512 }
+              : { width: 768, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
+          },
+          {
+            purpose: '背面细节',
+            label: '背面细节',
+            prompt: buildSlotPrompt(
+              `${styleEn}, (from behind:1.4), (back view:1.4), solo, full body, facing away from viewer, looking away, back of head, showing back of hair and outfit, standing pose, simple white background, clean background`,
+              `${styleZh}【严格单人纯背面全身图，画面中绝对只能出现1个人物，严禁出现多个人物、多张并排或九宫格】完全背对镜头不露脸，仅此1个全身背影居中站立，清晰展现后脑勺发型、背部服装剪裁与随身配饰细节，干净纯白背景：`,
+              stripMultiViewHint(isLocalImg && hasFreshEn ? backEnCore : backCoreDesc) || (isLocalImg && hasFreshEn ? backEnCore : backCoreDesc),
+            ),
+            params: isMflux
+              ? { width: 576, height: 768 }
+              : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
+          },
+        ] : [
+          {
+            purpose: '三视图',
+            label: '三视图',
+            prompt: buildSlotPrompt(
+              `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
+              `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+            ),
+            params: isMflux
+              ? { width: 768, height: 512 }
+              : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+          },
+        ]));
 
-    if (isHybrid && leadProviderCode === 'comfyui' && /qwen[-_]?image/i.test(leadCkpt)) {
+    if (planKind === 'character' && isHybrid && leadProviderCode === 'comfyui' && /qwen[-_]?image/i.test(leadCkpt)) {
       specs[0].prompt = `${styleZh}角色正面全身立绘，远景完整构图，从头顶发饰到双脚鞋履必须100%完整入镜，脚踏纯白地面、严禁半身或到大腿裁切，单人居中站立面向镜头，清晰展示东亚面容、指定发色发型、服装、古风靴履与配饰，纯白无杂色背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 1000);
     }
 
@@ -2101,11 +2327,15 @@ export function mountDetail(root, id) {
     const buildFollowupList = (extraSpecs) => extraSpecs.map((sp) => ({
       purpose: sp.purpose,
       label: sp.label,
-      prompt: sp.purpose === '面部特写'
-        ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`
-        : (sp.purpose === '背面细节'
-          ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
-          : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`),
+      prompt: isScenePlan
+        ? `Keep the exact same architecture, landmarks, spatial layout, materials, and art style from the reference scene image (no characters, empty environment); render the "${sp.purpose}" view: ${sp.prompt}`
+        : (isPropPlan
+          ? `Keep the exact same prop object, materials, silhouette, colors, and markings from the reference prop image (no characters, no hands); render the "${sp.purpose}" view: ${sp.prompt}`
+          : (sp.purpose === '面部特写'
+            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`
+            : (sp.purpose === '背面细节'
+              ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
+              : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`))),
       params: {
         ...tplParams,
         ...sp.params,
@@ -2336,14 +2566,23 @@ export function mountDetail(root, id) {
       if (a.kind === 'prop') return 'prop_form';
       return dialog.querySelector('[data-qv-dim="form"]')?.checked ? 'other' : 'outfit';
     };
-    const dialog = referenceDialog('新建命名形态', `
-      <label style="display:grid;gap:5px">形态名称 <input class="ctl" data-qv-name maxlength="40" placeholder="例如：战损服、夜行斗篷、大婚红衣、黑化入魔态"></label>
+    const qvTitle = a.kind === 'scene' ? '新建场景视角' : (a.kind === 'prop' ? '新建道具形态' : '新建命名形态');
+    const qvNameLabel = a.kind === 'scene' ? '视角名称' : '形态名称';
+    const qvNamePh = a.kind === 'scene'
+      ? '例如：俯瞰全景、雨夜近景、室内正视、黄昏逆光'
+      : (a.kind === 'prop' ? '例如：展开态、损毁态、充能发光态' : '例如：战损服、夜行斗篷、大婚红衣、黑化入魔态');
+    const qvDescPh = a.kind === 'scene'
+      ? '描述新视角下的机位角度、景别、光影时段或构图变化；也可只填名称后点下方「AI 补全描述」'
+      : '描述需要改动的外观、服饰材质、配饰或形态特征；也可只填名称+勾选部位后点下方「AI 补全描述」';
+    const qvSaveText = a.kind === 'scene' ? '保存视角' : '保存形态';
+    const dialog = referenceDialog(qvTitle, `
+      <label style="display:grid;gap:5px">${qvNameLabel} <input class="ctl" data-qv-name maxlength="40" placeholder="${qvNamePh}"></label>
       ${a.kind === 'character' ? `
         <div style="display:grid;gap:6px">
           <span style="font-size:12px;color:var(--ink-2)">重点变化部位（多选，未选部位生图时将严格锁定不变）</span>
           ${renderVariantDimChecks(defaultDims, 'data-qv-dim')}
         </div>` : ''}
-      <label style="display:grid;gap:5px">变化描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="描述需要改动的外观、服饰材质、配饰或形态特征；也可只填名称+勾选部位后点下方「AI 补全描述」"></textarea></label>
+      <label style="display:grid;gap:5px">变化描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="${qvDescPh}"></textarea></label>
       ${canAiText ? `
         <div style="display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--hover-soft)">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -2354,7 +2593,7 @@ export function mountDetail(root, id) {
         </div>` : ''}
       <div class="row" style="justify-content:flex-end;gap:8px">
         <button class="btn" type="button" data-qv-cancel>取消</button>
-        <button class="btn primary" type="button" data-qv-save>保存形态</button>
+        <button class="btn primary" type="button" data-qv-save>${qvSaveText}</button>
       </div>`);
     const nameEl = dialog.querySelector('[data-qv-name]');
     const promptEl = dialog.querySelector('[data-qv-prompt]');
@@ -2391,7 +2630,9 @@ export function mountDetail(root, id) {
         : '';
       const instr = a.kind === 'character'
         ? `请综合【形态名称】、【重点变化部位】和【已有变化描述草稿】，结合角色背景扩写为一段用于角色形态生图的纯视觉描述（60～180字中文）。${dimNote}突出款式、材质纹理、配色或视觉变化细节，不要包含动作或背景。`
-        : '请综合【形态名称】与【已有变化描述草稿】，结合资产背景扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或光影差异，不要包含动作或多余解释。';
+        : (a.kind === 'scene'
+          ? '请严格保持原场景的建筑形制、台阶数量、核心地标与空间结构完全不变，仅围绕【视角名称】与【已有变化描述草稿】带来的机位角度、景别或时段光影变化，扩写为一段纯视觉构图描述（60～180字中文），绝不篡改或增删原场景的固定建筑与地标。'
+          : '请综合【形态名称】与【已有变化描述草稿】，结合道具设定扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或状态差异，不要包含人物、动作或多余解释。');
       const combinedDraft = [
         vName ? `形态名称：${vName}` : '',
         checkedDims.length ? `重点变化部位：${checkedDims.join('、')}` : '',
@@ -3533,7 +3774,7 @@ export function mountDetail(root, id) {
           promptEl.focus();
           onBasicFieldsChanged();
           if (aiUndo) aiUndo.hidden = false;
-          if (aiStatus) aiStatus.textContent = `已由 ${out.provider} / ${out.model} 完善，请核对后点右上角「保存」`;
+          if (aiStatus) aiStatus.textContent = `已由 ${out.provider} / ${out.model} 完善，请核对后点右上角「${isNew ? '保存并创建' : '保存'}」`;
         }
         return;
       }
@@ -3576,7 +3817,7 @@ export function mountDetail(root, id) {
             promptEl.focus();
           }
           if (aiUndo) aiUndo.hidden = false;
-          if (aiStatus) aiStatus.textContent = `已直接填入提示词框（${slot.model}），核对后请点右上角「保存」`;
+          if (aiStatus) aiStatus.textContent = `已直接填入提示词框（${slot.model}），核对后请点右上角「${isNew ? '保存并创建' : '保存'}」`;
           return;
         }
         if (!['pending', 'queued', 'running'].includes(res.status)) {

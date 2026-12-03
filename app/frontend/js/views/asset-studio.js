@@ -938,7 +938,7 @@ export default {
 
     const studioTabs = [
       { key: 'text', label: '文字设定' },
-      { key: 'image', label: '图像候选', count: (d.candidates || []).length },
+      { key: 'image', label: '图像候选', count: (d.candidates?.items || []).length },
       { key: 'variants', label: VARIANT_LABEL[VARIANT_TYPE[d.kind]] || '形态列表', count: (d.variants || []).length },
     ];
 
@@ -1815,6 +1815,7 @@ function startPoll(d, projectId, patch, alive) {
       j.status = next.status;
       j.status_label = next.status_label;
       if (next.status === 'succeeded') {
+        if (String(d.notice || '').startsWith('已排进队列')) d.notice = '';
         if (j.kind === 'text') d.preview = next;
         else {
           try {
@@ -1828,6 +1829,7 @@ function startPoll(d, projectId, patch, alive) {
           } catch (e) { d.error = `候选读不到：${e.message || e}`; }
         }
       } else if (['failed', 'cancelled', 'needs_attention'].includes(next.status)) {
+        if (String(d.notice || '').startsWith('已排进队列')) d.notice = '';
         d.error = next.error_message || `作业${publicStatus(next.status)}`;
       }
     }
