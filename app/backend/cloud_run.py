@@ -506,7 +506,7 @@ def _volc_image(request: dict, result: dict) -> int:
             or "https://ark.cn-beijing.volces.com/api/v3").rstrip("/")
     secret = os.environ.get(request.get("key_env") or "", "")
     body = {"model": request["model"], "prompt": request["prompt"], "size": size,
-            "response_format": "b64_json", "watermark": bool(params.get("watermark", False))}
+            "response_format": "url", "watermark": bool(params.get("watermark", False))}
     reference = _image_reference(request)
     if reference is not None:
         mime, image_bytes = reference

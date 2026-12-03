@@ -928,22 +928,28 @@ def test_cloud_runner_uses_configured_key_for_provider_alias(monkeypatch, tmp_pa
     ({}, "2048x2048"),
 ])
 def test_volc_image_generation(monkeypatch, tmp_path, params, size):
-    import base64
     monkeypatch.setenv("FV_KEY_VOLC", SECRET)
     monkeypatch.setenv("VOLC_BASE_URL", "https://example.com/api/v3/")
     calls = []
+    downloads = []
     def post(url, body, headers, timeout):
         calls.append((url, body, headers))
-        return 200, {}, {"created": 123, "data": [{"b64_json": base64.b64encode(b"png-data").decode()}]}
+        return 200, {}, {"created": 123, "data": [{"url": "https://cdn.example.com/out.png"}]}
+    def download(url, target, timeout, max_bytes=None):
+        downloads.append((url, target, timeout))
+        target.write_bytes(b"png-data")
+        return 8
     monkeypatch.setattr(cloud_run, "_post_json", post)
+    monkeypatch.setattr(cloud_run, "_download", download)
     out = tmp_path / "out.png"
     result = {}
     assert cloud_run._volc_image({"model": "seedream", "prompt": "cat", "params": params,
                                   "key_env": "FV_KEY_VOLC", "output": str(out)}, result) == 0
     assert calls == [("https://example.com/api/v3/images/generations",
                       {"model": "seedream", "prompt": "cat", "size": size,
-                       "response_format": "b64_json", "watermark": False},
+                       "response_format": "url", "watermark": False},
                       {"Authorization": f"Bearer {SECRET}"})]
+    assert downloads == [("https://cdn.example.com/out.png", out, 120.0)]
     assert out.read_bytes() == b"png-data"
     assert result["bytes"] == 8 and result["mime_type"] == "image/png" and result["http_status"] == 200
     assert result["response_meta"]["size"] == size and result["latency_ms"] >= 0
