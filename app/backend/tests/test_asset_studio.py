@@ -1526,3 +1526,22 @@ def test_场景文字设定作业完整流程与补空及变体生图(as_role, s
     assert img_res.status_code == 202, img_res.text
     img_refs = json.loads(job_repo.get(img_res.json()["job_id"])["input_refs_json"])
     assert f"asset:{scene_id}" in img_refs and f"variant:{view['id']}" in img_refs
+
+    # 4) 场景 6 维 appearance_attrs 持久化与跨类型字段清洗
+    created_scene = c.post(f"/api/projects/{studio['pid']}/assets", json={
+        "kind": "scene",
+        "name": f"古栈桥_{uuid.uuid4().hex[:4]}",
+        "summary": "雨夜旧码头",
+        "consistency_prompt": "石阶通向木栈桥",
+        "appearance_attrs": {
+            "space_layout": "前景石阶通向木栈桥",
+            "focal_landmarks": "码头尽头立一盏铁灯笼",
+            "face_shape": "不应落库的人物字段",
+        },
+    })
+    assert created_scene.status_code == 201, created_scene.text
+    fetched_scene = c.get(f"/api/assets/{created_scene.json()['id']}").json()
+    assert fetched_scene["appearance_attrs"] == {
+        "space_layout": "前景石阶通向木栈桥",
+        "focal_landmarks": "码头尽头立一盏铁灯笼",
+    }

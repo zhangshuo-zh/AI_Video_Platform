@@ -1511,11 +1511,14 @@ export function mountDetail(root, id) {
       timedOut = true;
       ctl.abort();
     }, 120_000);
+    const randKind = currentKind();
+    const randKindLabel = ASSET_KIND_LABELS[randKind] || '角色';
+    const randConcept = CONCEPT_BY_KIND[randKind] || CONCEPT_BY_KIND.character;
     const updateWaiting = () => {
       if (!randStatus || !randBtn.isConnected) return;
       const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
       const hint = mode === 'local' || mode === 'auto' ? '，本地模型首次加载可能较慢' : '';
-      randStatus.textContent = `正在通过 ${modelLabel} 构思角色设定…（已等待 ${sec}s${hint}）`;
+      randStatus.textContent = `正在通过 ${modelLabel} 构思${randKindLabel}设定…（已等待 ${sec}s${hint}）`;
     };
     let tickId = 0;
     const scheduleTick = () => {
@@ -1531,11 +1534,11 @@ export function mountDetail(root, id) {
     scheduleTick();
     randBtn.disabled = true;
     if (randCancelBtn) randCancelBtn.hidden = false;
-    if (randStatus) randStatus.textContent = `正在通过 ${modelLabel} 构思角色设定…`;
+    if (randStatus) randStatus.textContent = `正在通过 ${modelLabel} 构思${randKindLabel}设定…`;
     try {
       const theme = randThemeInput?.value.trim() || '';
       const out = await api.assetRandomCharacter(store.currentId, {
-        theme, execution_mode: mode, provider_code: providerCode, model_code: modelCode,
+        kind: randKind, theme, execution_mode: mode, provider_code: providerCode, model_code: modelCode,
       }, { signal: ctl.signal });
       if (!randBtn.isConnected) return;
       root.querySelector('#ad-name').value = out.name || '';
@@ -1548,11 +1551,11 @@ export function mountDetail(root, id) {
       randImagePromptEn = (out.image_prompt_en || '').trim();
       randPromptZhSnapshot = (out.consistency_prompt || '').trim();
       onBasicFieldsChanged();
-      randBtn.textContent = '换一个人设';
+      randBtn.textContent = `换一个${randConcept.term}`;
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
       const startedHint = out.ollama_auto_started ? '已自动拉起本地 Ollama 并' : '已';
       if (randStatus) {
-        randStatus.textContent = `${startedHint}通过 ${out.provider} / ${out.model} 生成「${out.name}」（耗时 ${elapsed}s）。可在下方继续编辑人设。`;
+        randStatus.textContent = `${startedHint}通过 ${out.provider} / ${out.model} 生成「${out.name}」（耗时 ${elapsed}s）。可在下方继续编辑设定。`;
       }
     } catch (err) {
       if (!randStatus || !randBtn.isConnected) return;
@@ -2541,23 +2544,24 @@ export function mountDetail(root, id) {
     }).join('');
     const canAiText = Boolean(store.can('job:submit') && store.currentId && textOpts.length);
     const defaultDims = new Set(VARIANT_CHANGE_DIMS.filter((d) => d.defaultOn).map((d) => d.key));
+    const curKind = currentKind();
     const inferVariantType = () => {
-      if (a.kind === 'scene') return 'scene_view';
-      if (a.kind === 'prop') return 'prop_form';
+      if (curKind === 'scene') return 'scene_view';
+      if (curKind === 'prop') return 'prop_form';
       return dialog.querySelector('[data-qv-dim="form"]')?.checked ? 'other' : 'outfit';
     };
-    const qvTitle = a.kind === 'scene' ? '新建场景视角' : (a.kind === 'prop' ? '新建道具形态' : '新建命名形态');
-    const qvNameLabel = a.kind === 'scene' ? '视角名称' : '形态名称';
-    const qvNamePh = a.kind === 'scene'
+    const qvTitle = curKind === 'scene' ? '新建场景视角' : (curKind === 'prop' ? '新建道具形态' : '新建命名形态');
+    const qvNameLabel = curKind === 'scene' ? '视角名称' : '形态名称';
+    const qvNamePh = curKind === 'scene'
       ? '例如：俯瞰全景、雨夜近景、室内正视、黄昏逆光'
-      : (a.kind === 'prop' ? '例如：展开态、损毁态、充能发光态' : '例如：战损服、夜行斗篷、大婚红衣、黑化入魔态');
-    const qvDescPh = a.kind === 'scene'
+      : (curKind === 'prop' ? '例如：展开态、损毁态、充能发光态' : '例如：战损服、夜行斗篷、大婚红衣、黑化入魔态');
+    const qvDescPh = curKind === 'scene'
       ? '描述新视角下的机位角度、景别、光影时段或构图变化；也可只填名称后点下方「AI 补全描述」'
       : '描述需要改动的外观、服饰材质、配饰或形态特征；也可只填名称+勾选部位后点下方「AI 补全描述」';
-    const qvSaveText = a.kind === 'scene' ? '保存视角' : '保存形态';
+    const qvSaveText = curKind === 'scene' ? '保存视角' : '保存形态';
     const dialog = referenceDialog(qvTitle, `
       <label style="display:grid;gap:5px">${qvNameLabel} <input class="ctl" data-qv-name maxlength="40" placeholder="${qvNamePh}"></label>
-      ${a.kind === 'character' ? `
+      ${curKind === 'character' ? `
         <div style="display:grid;gap:6px">
           <span style="font-size:12px;color:var(--ink-2)">重点变化部位（多选，未选部位生图时将严格锁定不变）</span>
           ${renderVariantDimChecks(defaultDims, 'data-qv-dim')}
@@ -2604,13 +2608,13 @@ export function mountDetail(root, id) {
       const checkedDims = VARIANT_CHANGE_DIMS
         .filter((d) => dialog.querySelector(`[data-qv-dim="${d.key}"]`)?.checked)
         .map((d) => d.label);
-      const operation = a.kind === 'scene' ? 'scene_setting' : a.kind === 'prop' ? 'prop_setting' : 'character_profile';
+      const operation = curKind === 'scene' ? 'scene_setting' : curKind === 'prop' ? 'prop_setting' : 'character_profile';
       const dimNote = checkedDims.length
         ? `重点变化部位为【${checkedDims.join('、')}】，请重点围绕这些部位展开描述，未勾选的部位保持原角色设定不要改动。`
         : '';
-      const instr = a.kind === 'character'
+      const instr = curKind === 'character'
         ? `请综合【形态名称】、【重点变化部位】和【已有变化描述草稿】，结合角色背景扩写为一段用于角色形态生图的纯视觉描述（60～180字中文）。${dimNote}突出款式、材质纹理、配色或视觉变化细节，不要包含动作或背景。`
-        : (a.kind === 'scene'
+        : (curKind === 'scene'
           ? '请严格保持原场景的建筑形制、台阶数量、核心地标与空间结构完全不变，仅围绕【视角名称】与【已有变化描述草稿】带来的机位角度、景别或时段光影变化，扩写为一段纯视觉构图描述（60～180字中文），绝不篡改或增删原场景的固定建筑与地标。'
           : '请综合【形态名称】与【已有变化描述草稿】，结合道具设定扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或状态差异，不要包含人物、动作或多余解释。');
       const combinedDraft = [
@@ -2623,7 +2627,7 @@ export function mountDetail(root, id) {
       try {
         if (providerCode === 'chatgpt') {
           const out = await api.assetRefinePrompt(store.currentId, {
-            kind: a.kind,
+            kind: curKind,
             name: `${a.name} · ${vName || '新形态'}`,
             summary: a.summary || '',
             draft_prompt: combinedDraft,
@@ -2718,11 +2722,21 @@ export function mountDetail(root, id) {
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在模型中心配置生图模型。', kind: 'err' } }));
         return;
       }
-      const refPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
-        || (a.ref_images || []).find((p) => a.image_purposes?.[p] === '面部特写')
+      const curKind = currentKind();
+      const primarySlots = curKind === 'scene'
+        ? ['全景定调', '机位结构']
+        : (curKind === 'prop' ? ['主视图', '多角度'] : ['封面定妆', '面部特写']);
+      const refPath = primarySlots
+        .map((slot) => (a.ref_images || []).find((p) => a.image_purposes?.[p] === slot))
+        .find(Boolean)
         || a.cover_path || (a.ref_images || [])[0] || '';
       if (!refPath) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先为角色本体上传「封面定妆」或「面部特写」作为锁脸参考底图。', kind: 'err' } }));
+        const missingMsg = curKind === 'scene'
+          ? '请先为场景本体上传「全景定调」基础图作为视角参考底图。'
+          : (curKind === 'prop'
+            ? '请先为道具本体上传「主视图」作为形态参考底图。'
+            : '请先为角色本体上传「封面定妆」或「面部特写」作为锁脸参考底图。');
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: missingMsg, kind: 'err' } }));
         return;
       }
       const refLabel = a.image_purposes?.[refPath] || '当前主图';
@@ -2742,23 +2756,36 @@ export function mountDetail(root, id) {
       const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
       const variantDesc = (v.prompt || v.name).trim();
       const savedDims = readVariantDims(v);
-      const buildCurPrompt = (dims) => (a.kind === 'character'
+      const buildCurPrompt = (dims) => (curKind === 'character'
         ? buildVariantLockPrompt(dims, genderWord, variantDesc)
-        : `Keep the core identity and art style from the reference image; generate a clean full view showing variant "${v.name}": ${variantDesc}`);
+        : (curKind === 'scene'
+          ? `Keep the exact same architecture, landmarks, spatial layout, materials, and art style from the reference scene image (no characters, empty environment); render the "${v.name}" view: ${variantDesc}`
+          : `Keep the exact same prop object, materials, silhouette, colors, and markings from the reference prop image (no characters, no hands); render the "${v.name}" form: ${variantDesc}`));
       const defaultPrompt = buildCurPrompt(savedDims);
-      const dialog = referenceDialog(`为形态「${v.name}」保脸生图`, `
-        <p class="hint">锁脸参考底图：<b>${escapeHtml(refLabel)}</b>（未勾选的部位将严格锁定与底图一致，出图后直接存入当前形态）。</p>
-        ${a.kind === 'character' ? `
+      const gvTitle = curKind === 'scene'
+        ? `为视角「${v.name}」生成场景图`
+        : (curKind === 'prop' ? `为形态「${v.name}」生成道具图` : `为形态「${v.name}」保脸生图`);
+      const gvHint = curKind === 'scene'
+        ? `参考基础图：<b>${escapeHtml(refLabel)}</b>（将保持原场景建筑、地标与材质一致，出图后直接存入当前视角）。`
+        : (curKind === 'prop'
+          ? `参考基础图：<b>${escapeHtml(refLabel)}</b>（将保持道具主体造型与材质一致，出图后直接存入当前形态）。`
+          : `锁脸参考底图：<b>${escapeHtml(refLabel)}</b>（未勾选的部位将严格锁定与底图一致，出图后直接存入当前形态）。`);
+      const gvPromptLabel = curKind === 'scene'
+        ? '视角生图提示词（提交前可微调）'
+        : (curKind === 'prop' ? '形态生图提示词（提交前可微调）' : '保脸换装提示词（提交前可微调）');
+      const dialog = referenceDialog(gvTitle, `
+        <p class="hint">${gvHint}</p>
+        ${curKind === 'character' ? `
           <div style="display:grid;gap:6px">
             <span style="font-size:12px;color:var(--ink-2)">重点变化部位（已同步形态预设，仅临时微调时改勾并自动保存）</span>
             ${renderVariantDimChecks(savedDims, 'data-gv-dim')}
           </div>` : ''}
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-gv-model>${optHtml}</select></label>
-        <label style="display:grid;gap:5px">保脸换装提示词（提交前可微调） <textarea class="ctl" rows="4" data-gv-prompt>${escapeHtml(defaultPrompt)}</textarea></label>
+        <label style="display:grid;gap:5px">${gvPromptLabel} <textarea class="ctl" rows="4" data-gv-prompt>${escapeHtml(defaultPrompt)}</textarea></label>
         <p class="hint" data-gv-estimate></p>
         <div class="row" style="justify-content:flex-end;gap:8px">
           <button class="btn" type="button" data-gv-cancel>取消</button>
-          <button class="btn primary" type="button" data-gv-submit>提交生成并归档到该形态</button>
+          <button class="btn primary" type="button" data-gv-submit>提交生成并归档到该${curKind === 'scene' ? '视角' : '形态'}</button>
         </div>`);
       const modelSel = dialog.querySelector('[data-gv-model]');
       if (modelSel && imgOpts.length) {
@@ -3106,29 +3133,62 @@ export function mountDetail(root, id) {
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在模型中心配置生图模型。', kind: 'err' } }));
         return;
       }
-      const refPath = (v.ref_images || []).find((p) => v.image_purposes?.[p] === '封面定妆')
+      const curKind = currentKind();
+      const primaryViewSlot = curKind === 'scene' ? '全景定调' : (curKind === 'prop' ? '主视图' : '封面定妆');
+      const refPath = (v.ref_images || []).find((p) => v.image_purposes?.[p] === primaryViewSlot)
         || (v.ref_images || [])[0] || '';
       if (!refPath) return;
-      const refLabel = v.image_purposes?.[refPath] || `${v.name} 定妆图`;
+      const refLabel = v.image_purposes?.[refPath] || `${v.name} 首图`;
       const genderCorp = [a.name, a.summary, a.consistency_prompt, v.prompt || ''].filter(Boolean).join(' ');
       const isFemale = /(女性|女子|女修|少女|成年女|青年女|御姐|萝莉|淑女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderCorp)
         && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderCorp);
       const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderCorp);
       const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
-      const viewSpecs = [
-        {
-          key: 'turnaround', purpose: '三视图', label: '三视图（正/侧/背）', width: 1152, height: 768,
-          prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
-        },
-        {
-          key: 'closeup', purpose: '面部特写', label: '面部特写', width: 1024, height: 1024,
-          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
-        },
-        {
-          key: 'back', purpose: '背面细节', label: '背面细节', width: 768, height: 1024,
-          prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`,
-        },
-      ];
+      const viewDesc = (v.prompt || v.name).trim();
+      const viewSpecs = curKind === 'scene'
+        ? [
+          {
+            key: 'layout', purpose: '机位结构', label: '机位结构', width: 1280, height: 720,
+            prompt: `Keep the exact same architecture, landmarks, spatial layout, materials, and art style from the reference scene image (no characters, empty environment); render an alternate medium-wide architectural angle for "${v.name}": ${viewDesc}`,
+          },
+          {
+            key: 'lighting', purpose: '光影时段', label: '光影时段', width: 1280, height: 720,
+            prompt: `Keep the exact same architecture, landmarks, and spatial layout from the reference scene image (no characters, empty environment); render atmospheric lighting and weather mood study for "${v.name}": ${viewDesc}`,
+          },
+          {
+            key: 'detail', purpose: '材质细节', label: '材质细节', width: 1280, height: 720,
+            prompt: `Keep the exact same materials, textures, and landmarks from the reference scene image (no characters, empty environment); render a close-up architectural and material detail shot for "${v.name}": ${viewDesc}`,
+          },
+        ]
+        : (curKind === 'prop'
+          ? [
+            {
+              key: 'multi', purpose: '多角度', label: '多角度', width: 1152, height: 768,
+              prompt: `Keep the exact same prop object, materials, silhouette, and markings from the reference prop image (no characters, no hands); generate front, side, and back orthographic views for "${v.name}" on clean white background: ${viewDesc}`,
+            },
+            {
+              key: 'detail', purpose: '材质细节', label: '材质细节', width: 1024, height: 1024,
+              prompt: `Keep the exact same prop object, materials, and markings from the reference prop image (no characters, no hands); render a macro close-up of surface textures and mechanical details for "${v.name}": ${viewDesc}`,
+            },
+            {
+              key: 'state', purpose: '使用状态', label: '使用状态', width: 1024, height: 1024,
+              prompt: `Keep the exact same prop object from the reference prop image (no characters, no hands); render the activated or unfolded state for "${v.name}" on clean neutral background: ${viewDesc}`,
+            },
+          ]
+          : [
+            {
+              key: 'turnaround', purpose: '三视图', label: '三视图（正/侧/背）', width: 1152, height: 768,
+              prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
+            },
+            {
+              key: 'closeup', purpose: '面部特写', label: '面部特写', width: 1024, height: 1024,
+              prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
+            },
+            {
+              key: 'back', purpose: '背面细节', label: '背面细节', width: 768, height: 1024,
+              prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`,
+            },
+          ]);
       const optHtml = imgOpts.map((o) => {
         const val = `${o.backend}|${o.provider}|${o.model}`;
         const tag = o.backend === 'cloud' ? '云端' : '本地';
@@ -3405,7 +3465,7 @@ export function mountDetail(root, id) {
       try {
         if (providerCode === 'chatgpt') {
           const out = await api.assetRefinePrompt(store.currentId, {
-            kind: a.kind,
+            kind: curKind,
             name: `${a.name} · ${vName || '新形态'}`,
             summary: a.summary || '',
             draft_prompt: combinedDraft,
