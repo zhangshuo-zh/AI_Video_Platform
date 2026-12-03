@@ -809,13 +809,24 @@ export async function renderDetail(id) {
                 <div class="as-variant-head"><b>${escapeHtml(v.name)}</b>
                   <span class="chip plain">${escapeHtml(v.variant_type_label)}</span>
                   <span class="t-dim">${v.image_count} 图${v.source_job_id ? ` · 来源作业 #${v.source_job_id}` : ''}</span>
-                  ${canEdit && store.can('job:submit') && store.currentId && a.ref_images.length
-                    ? `<button type="button" class="btn xs primary" style="margin-left:auto" data-gen-variant="${v.id}" title="以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档">✨ 保脸生图</button>`
-                    : ''}</div>
+                  ${canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? `
+                    <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
+                      ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="以当前形态首图为参考，补全三视图、面部特写或背面图并归档到该形态">✨ 补全视角</button>` : ''}
+                      ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态">✨ 表情差分</button>` : ''}
+                      <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档">✨ 保脸生图</button>
+                    </div>` : ''}</div>
                 ${v.prompt ? `<p class="t-desc">${escapeHtml(v.prompt)}</p>` : ''}
-                ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((ip) => `
-                  <figure class="ad-img"><img src="${escapeHtml(`/files/${ip}`)}" alt="${escapeHtml(v.name)} 的图"
-                    loading="lazy" data-preview="${escapeHtml(`/files/${ip}`)}"></figure>`).join('')}</div>`
+                ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((ip) => {
+                  const pLabel = v.image_purposes?.[ip] || '';
+                  return `<figure class="ad-img">
+                    ${pLabel ? `<div class="ad-slot-bar"><b class="ad-slot-title">${escapeHtml(pLabel)}</b></div>` : ''}
+                    <div class="ad-img-wrap">
+                      <img src="${escapeHtml(`/files/${ip}`)}" alt="${escapeHtml(v.name)} 的图"
+                        loading="lazy" data-preview="${escapeHtml(`/files/${ip}`)}">
+                    </div>
+                    ${canEdit ? `<figcaption><button type="button" class="btn xs danger" data-rm-variant-img="${escapeHtml(ip)}" data-variant-id="${v.id}">删除</button></figcaption>` : ''}
+                  </figure>`;
+                }).join('')}</div>`
                   : '<p class="t-dim">这个形态还没有图。</p>'}
               </div>`).join('')
               : '<p class="t-dim">还没有形态。服饰、视角、形态各存各的图，'
@@ -2635,37 +2646,47 @@ export function mountDetail(root, id) {
     });
   });
 
-  root.querySelector('[data-gen-exprs]')?.addEventListener('click', () => {
+  root.querySelectorAll('[data-rm-variant-img]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const vid = Number(btn.dataset.variantId);
+      const path = btn.dataset.rmVariantImg;
+      if (!vid || !path) return;
+      const ok = await confirmDanger({
+        title: '删除这张形态图片',
+        body: '删除后将从当前形态图库与磁盘中移除（不影响角色本体图）。',
+        okText: '确认删除',
+      });
+      if (!ok || !btn.isConnected) return;
+      btn.disabled = true;
+      const done = await run('删除形态图片', () => api.deleteAssetVariantImage(vid, path), { btn });
+      if (done !== undefined && btn.isConnected) {
+        nextSection = 'profile';
+        refresh();
+      }
+    });
+  });
+
+  const openExprGenDialog = ({ variant = null, refPath, refLabel }) => {
     const imgOpts = cache.imageOptions || [];
     if (!imgOpts.length) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在模型中心配置生图模型。', kind: 'err' } }));
       return;
     }
-    const refPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '面部特写')
-      || (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
-      || a.cover_path || (a.ref_images || [])[0] || '';
-    if (!refPath) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先上传至少一张面部特写或封面定妆图作为参考底图。', kind: 'err' } }));
-      return;
-    }
-    const refLabel = a.image_purposes?.[refPath] || '当前主图';
-    const currentTvVal = root.querySelector('#ad-tv-model')?.value || '';
-    const defaultOpt = imgOpts.find((o) => `${o.backend}|${o.provider}|${o.model}` === currentTvVal)
-      || imgOpts.find((o) => o.backend === 'cloud') || imgOpts[0];
     const optHtml = imgOpts.map((o) => {
       const val = `${o.backend}|${o.provider}|${o.model}`;
       const tag = o.backend === 'cloud' ? '云端' : '本地';
-      const sel = defaultOpt && o === defaultOpt ? ' selected' : '';
-      return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+      return `<option value="${escapeHtml(val)}">${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
     }).join('');
     const exprChecksHtml = EXPRESSION_PRESETS.map((item) => `
       <label class="chk" style="min-width:140px">
         <input type="checkbox" data-expr-key="${item.key}" checked>
         <span>${escapeHtml(item.label)}</span>
       </label>`).join('');
-    const dialog = referenceDialog('云端生成角色表情差分', `
-      <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（自动锁定脸型五官、发饰与领口服装不变，生成 1:1 高清表情特写并归档到「补充参考图」）。</p>
-      <label>生图模型 <select class="ctl" data-expr-model>${optHtml}</select></label>
+    const title = variant ? `为形态「${variant.name}」生成表情差分` : '云端生成角色表情差分';
+    const destText = variant ? `形态「${escapeHtml(variant.name)}」图库` : '「补充参考图」';
+    const dialog = referenceDialog(title, `
+      <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（自动锁定脸型五官、发饰与领口服装不变，生成 1:1 高清表情特写并归档到${destText}）。</p>
+      <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-expr-model>${optHtml}</select></label>
       <div>
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要生成的表情（已默认全选，可取消勾选以节省费用）</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${exprChecksHtml}</div>
@@ -2732,7 +2753,7 @@ export function mountDetail(root, id) {
           root.querySelector('#ad-name')?.value,
           root.querySelector('#ad-summary')?.value,
           root.querySelector('#ad-prompt')?.value,
-          a.name, a.summary, a.consistency_prompt,
+          a.name, a.summary, a.consistency_prompt, variant?.prompt || '',
         ].filter(Boolean).join(' ');
         const isFemale = /(女性|女子|女修|少女|成年女|青年女|御姐|萝莉|淑女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderCorp)
           && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderCorp);
@@ -2746,6 +2767,7 @@ export function mountDetail(root, id) {
             const sub = await api.assetGenerationSubmit(store.currentId, {
               operation: 'asset_image',
               target_asset_id: a.id,
+              ...(variant ? { target_variant_id: variant.id } : {}),
               image_prompt: promptText,
               execution_mode: execMode,
               provider_code: providerCode,
@@ -2759,13 +2781,14 @@ export function mountDetail(root, id) {
               },
               estimate,
               user_confirmed_cloud: execMode === 'cloud',
-              idempotency_key: `ad-expr-${a.id}-${expr.key}-${stamp}-${i}`,
+              idempotency_key: `ad-expr-${a.id}-${variant ? variant.id : 'base'}-${expr.key}-${stamp}-${i}`,
             });
             submittedList.push({
               assetId: a.id,
+              ...(variant ? { variantId: variant.id } : {}),
               jobId: sub.job_id,
               purpose,
-              label: expr.label,
+              label: variant ? `${variant.name}·${expr.label}` : expr.label,
               status: sub.status || 'queued',
               imported: false,
               importError: '',
@@ -2786,15 +2809,24 @@ export function mountDetail(root, id) {
       dialog.close();
       if (submittedList.length) {
         const targetPurposes = new Set(submittedList.map((s) => s.purpose));
-        const stalePaths = (a.ref_images || []).filter((p) => targetPurposes.has(a.image_purposes?.[p]));
-        for (const oldPath of stalePaths) {
-          await api.deleteAssetImage(a.id, oldPath).catch(() => {});
+        if (variant) {
+          const stalePaths = (variant.ref_images || []).filter((p) => targetPurposes.has(variant.image_purposes?.[p]));
+          for (const oldPath of stalePaths) {
+            await api.deleteAssetVariantImage(variant.id, oldPath).catch(() => {});
+          }
+          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId !== variant.id), ...submittedList]);
+          nextSection = 'profile';
+        } else {
+          const stalePaths = (a.ref_images || []).filter((p) => targetPurposes.has(a.image_purposes?.[p]));
+          for (const oldPath of stalePaths) {
+            await api.deleteAssetImage(a.id, oldPath).catch(() => {});
+          }
+          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId), ...submittedList]);
         }
-        saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id), ...submittedList]);
         pendingTurnaroundNotice = null;
         window.dispatchEvent(new CustomEvent('app:toast', {
           detail: {
-            text: `已提交 ${submittedList.length} 张表情差分生成任务，完成后将自动归档到「补充参考图」`,
+            text: `已提交 ${submittedList.length} 张表情差分生成任务，完成后将自动归档`,
             kind: submittedList.length === items.length ? 'ok' : 'err',
           },
         }));
@@ -2804,6 +2836,195 @@ export function mountDetail(root, id) {
           detail: { text: `表情差分提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
         }));
       }
+    });
+  };
+
+  root.querySelector('[data-gen-exprs]')?.addEventListener('click', () => {
+    const refPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '面部特写')
+      || (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
+      || a.cover_path || (a.ref_images || [])[0] || '';
+    if (!refPath) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先上传至少一张面部特写或封面定妆图作为参考底图。', kind: 'err' } }));
+      return;
+    }
+    openExprGenDialog({ variant: null, refPath, refLabel: a.image_purposes?.[refPath] || '当前主图' });
+  });
+
+  root.querySelectorAll('[data-gen-variant-exprs]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const vid = Number(btn.dataset.genVariantExprs);
+      const v = (cache.variants || []).find((x) => x.id === vid);
+      if (!v) return;
+      const refPath = (v.ref_images || []).find((p) => v.image_purposes?.[p] === '面部特写')
+        || (v.ref_images || []).find((p) => v.image_purposes?.[p] === '封面定妆')
+        || (v.ref_images || [])[0] || '';
+      if (!refPath) return;
+      openExprGenDialog({ variant: v, refPath, refLabel: v.image_purposes?.[refPath] || `${v.name} 首图` });
+    });
+  });
+
+  root.querySelectorAll('[data-gen-variant-views]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const vid = Number(btn.dataset.genVariantViews);
+      const v = (cache.variants || []).find((x) => x.id === vid);
+      const imgOpts = cache.imageOptions || [];
+      if (!v || !imgOpts.length) {
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在模型中心配置生图模型。', kind: 'err' } }));
+        return;
+      }
+      const refPath = (v.ref_images || []).find((p) => v.image_purposes?.[p] === '封面定妆')
+        || (v.ref_images || [])[0] || '';
+      if (!refPath) return;
+      const refLabel = v.image_purposes?.[refPath] || `${v.name} 定妆图`;
+      const genderCorp = [a.name, a.summary, a.consistency_prompt, v.prompt || ''].filter(Boolean).join(' ');
+      const isFemale = /(女性|女子|女修|少女|成年女|青年女|御姐|萝莉|淑女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(genderCorp)
+        && !/(男性|男子|男修|青年男|成年男|1boy|\bmale\b)/i.test(genderCorp);
+      const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderCorp);
+      const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
+      const viewSpecs = [
+        {
+          key: 'turnaround', purpose: '三视图', label: '三视图（正/侧/背）', width: 1152, height: 768,
+          prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
+        },
+        {
+          key: 'closeup', purpose: '面部特写', label: '面部特写', width: 1024, height: 1024,
+          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
+        },
+        {
+          key: 'back', purpose: '背面细节', label: '背面细节', width: 768, height: 1024,
+          prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`,
+        },
+      ];
+      const optHtml = imgOpts.map((o) => {
+        const val = `${o.backend}|${o.provider}|${o.model}`;
+        const tag = o.backend === 'cloud' ? '云端' : '本地';
+        return `<option value="${escapeHtml(val)}">${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+      }).join('');
+      const checksHtml = viewSpecs.map((sp) => `
+        <label class="chk" style="min-width:140px">
+          <input type="checkbox" data-vv-key="${sp.key}" checked>
+          <span>${escapeHtml(sp.label)}</span>
+        </label>`).join('');
+      const dialog = referenceDialog(`为形态「${v.name}」补全视角`, `
+        <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（按当前形态定妆图生成多视角并直接归档到该形态图库）。</p>
+        <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-vv-model>${optHtml}</select></label>
+        <div>
+          <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
+          <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${checksHtml}</div>
+        </div>
+        <p class="hint" data-vv-estimate></p>
+        <div class="row" style="justify-content:flex-end;gap:8px">
+          <button class="btn" type="button" data-vv-cancel>取消</button>
+          <button class="btn primary" type="button" data-vv-submit>提交生成队列</button>
+        </div>`);
+      const modelSel = dialog.querySelector('[data-vv-model]');
+      if (modelSel && imgOpts.length) {
+        attachEngineFilter(modelSel, imgOpts, {
+          storageKey: 'asset_detail_image',
+          healthLabel: HEALTH_LABEL,
+          engineAriaLabel: '形态视角生图引擎',
+        });
+      }
+      const estEl = dialog.querySelector('[data-vv-estimate]');
+      const submitBtn = dialog.querySelector('[data-vv-submit]');
+      const selectedViews = () => viewSpecs.filter((sp) => dialog.querySelector(`[data-vv-key="${sp.key}"]`)?.checked);
+      const updateEstimate = () => {
+        const count = selectedViews().length;
+        const [mode, prov, mod] = (modelSel?.value || '').split('|');
+        const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+        if (!count) {
+          estEl.textContent = '请至少勾选 1 个视角。';
+          submitBtn.disabled = true;
+          return;
+        }
+        submitBtn.disabled = false;
+        if (mode !== 'cloud') estEl.textContent = `预计提交 ${count} 条本地生图任务 · 无云端计费`;
+        else if (est?.unit_price_micros != null) estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros * count, est.currency)}`;
+        else estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
+      };
+      modelSel?.addEventListener('change', updateEstimate);
+      dialog.querySelectorAll('[data-vv-key]').forEach((cb) => cb.addEventListener('change', updateEstimate));
+      updateEstimate();
+      dialog.querySelector('[data-vv-cancel]')?.addEventListener('click', () => dialog.close());
+      submitBtn?.addEventListener('click', async () => {
+        const picked = (modelSel?.value || '').split('|');
+        const items = selectedViews();
+        if (picked.length !== 3 || !items.length) return;
+        const [execMode, providerCode, modelCode] = picked;
+        const estimate = estimateForImage(execMode, providerCode, modelCode);
+        const isComfy = execMode === 'local' && providerCode === 'comfyui';
+        const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
+        const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
+        const tvStyle = store.current?.art_style || '2d';
+        const chosenLora = rawLora === 'auto'
+          ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
+          : rawLora;
+        submitBtn.disabled = true;
+        submitBtn.textContent = '正在提交…';
+        const stamp = Date.now();
+        const submittedList = [];
+        let firstErr = null;
+        for (let i = 0; i < items.length; i += 1) {
+          const sp = items[i];
+          try {
+            const sub = await api.assetGenerationSubmit(store.currentId, {
+              operation: 'asset_image',
+              target_asset_id: a.id,
+              target_variant_id: v.id,
+              image_prompt: sp.prompt,
+              execution_mode: execMode,
+              provider_code: providerCode,
+              model_code: modelCode,
+              params: {
+                image: refPath,
+                width: sp.width,
+                height: sp.height,
+                ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+                ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
+              },
+              estimate,
+              user_confirmed_cloud: execMode === 'cloud',
+              idempotency_key: `ad-vv-${a.id}-${v.id}-${sp.key}-${stamp}-${i}`,
+            });
+            submittedList.push({
+              assetId: a.id,
+              variantId: v.id,
+              jobId: sub.job_id,
+              purpose: sp.purpose,
+              label: `${v.name}·${sp.purpose}`,
+              status: sub.status || 'queued',
+              imported: false,
+              importError: '',
+              error: '',
+            });
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+          }
+        }
+        if (submitBtn.isConnected) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = '提交生成队列';
+        }
+        dialog.close();
+        if (submittedList.length) {
+          const targetPurposes = new Set(submittedList.map((s) => s.purpose));
+          const stalePaths = (v.ref_images || []).filter((p) => targetPurposes.has(v.image_purposes?.[p]));
+          for (const oldPath of stalePaths) {
+            await api.deleteAssetVariantImage(v.id, oldPath).catch(() => {});
+          }
+          saveTurnaroundPending([...pendingTurnaroundJobs.filter((j) => j.assetId !== a.id || j.variantId !== v.id), ...submittedList]);
+          pendingTurnaroundNotice = null;
+          nextSection = 'profile';
+          window.dispatchEvent(new CustomEvent('app:toast', {
+            detail: { text: `已提交 ${submittedList.length} 张形态视角任务，完成后将自动归档`, kind: 'ok' },
+          }));
+          openDetail('assets', a.id);
+        } else {
+          window.dispatchEvent(new CustomEvent('app:toast', {
+            detail: { text: `提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
+          }));
+        }
+      });
     });
   });
 
