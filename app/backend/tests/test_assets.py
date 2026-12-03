@@ -534,6 +534,26 @@ def test_import_inbox_images(client, as_role, fresh_project, tmp_path, monkeypat
         assert old_front not in asset_out2["ref_images"]
         assert not (asset_media.FILES_DIR / old_front).exists()
 
+        # 场景与道具复用同一套文件名后缀，入库时按资产类型自动映射各自槽位名称
+        scene_id = _mk_asset(ed, pid, kind="scene", name="雨夜古渡口")["id"]
+        prop_id = _mk_asset(ed, pid, kind="prop", name="青铜铃")["id"]
+        (inbox / f"{scene_id}_front.png").write_bytes(_png())
+        (inbox / f"{scene_id}_turnaround.png").write_bytes(_png())
+        (inbox / f"{scene_id}_closeup.png").write_bytes(_png())
+        (inbox / f"{scene_id}_back.png").write_bytes(_png())
+        (inbox / f"{prop_id}_front.png").write_bytes(_png())
+        res3 = ed.post(f"/api/projects/{pid}/assets/import-inbox")
+        assert res3.status_code == 200, res3.text
+        imported3 = res3.json()["imported"]
+        assert {item["purpose"] for item in imported3 if item["asset_id"] == scene_id} == {
+            "全景定调", "机位结构", "光影时段", "材质细节",
+        }
+        assert [item["purpose"] for item in imported3 if item["asset_id"] == prop_id] == ["主视图"]
+        scene_out = ed.get(f"/api/assets/{scene_id}").json()
+        assert set(scene_out["image_purposes"].values()) == {"全景定调", "机位结构", "光影时段", "材质细节"}
+        prop_out = ed.get(f"/api/assets/{prop_id}").json()
+        assert list(prop_out["image_purposes"].values()) == ["主视图"]
+
 
 def test_inbox_replacement_remains_imported_if_old_file_cannot_be_deleted(as_role, fresh_project, tmp_path, monkeypatch):
     from pathlib import Path

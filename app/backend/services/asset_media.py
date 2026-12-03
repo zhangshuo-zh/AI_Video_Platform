@@ -30,11 +30,25 @@ from .jobs import shot_variant_ids
 INBOX_DIR = FILES_DIR.parent / "inbox"
 _INBOX_FILENAME = re.compile(r"([0-9]+)(?:_(front|turnaround|closeup|back|extra))?\.(png|jpe?g|webp)",
                              re.IGNORECASE)
-_INBOX_PURPOSES = {
-    "front": "封面定妆",
-    "turnaround": "三视图",
-    "closeup": "面部特写",
-    "back": "背面细节",
+_INBOX_PURPOSES_BY_KIND = {
+    "character": {
+        "front": "封面定妆",
+        "turnaround": "三视图",
+        "closeup": "面部特写",
+        "back": "背面细节",
+    },
+    "scene": {
+        "front": "全景定调",
+        "turnaround": "机位结构",
+        "closeup": "光影时段",
+        "back": "材质细节",
+    },
+    "prop": {
+        "front": "主视图",
+        "turnaround": "多角度",
+        "closeup": "材质细节",
+        "back": "使用状态",
+    },
 }
 _INBOX_TYPES = {ext: mime for mime, ext in ALLOWED_TYPES.items()}
 _INBOX_TYPES["jpeg"] = "image/jpeg"
@@ -131,12 +145,13 @@ def _cleanup_inbox_image(folder_fd: int, name: str, asset_id: int) -> None:
 
 
 def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
-                       data: bytes, ext: str, purpose: str | None) -> tuple[str, str]:
+                       data: bytes, ext: str, slot: str | None) -> tuple[str, str, str | None]:
     folder = FILES_DIR / str(asset_id)
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex}.{ext}"
     relative_path = f"{asset_id}/{name}"
     stale_paths: list[str] = []
+    purpose: str | None = None
     folder_fd = os.open(folder, _DIRECTORY_FLAGS)
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -148,6 +163,8 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
             with transaction():
                 # 资产归属可能在文件准备期间变更，登记前持写锁复查。
                 asset = _inbox_asset(asset_id, project_id, is_manager)
+                purpose_map = _INBOX_PURPOSES_BY_KIND.get(asset["kind"], _INBOX_PURPOSES_BY_KIND["character"])
+                purpose = purpose_map.get(slot or "")
                 if purpose:
                     replaced = assets.replace_image_slot(asset_id, relative_path, purpose)
                     if replaced is None:
@@ -165,7 +182,7 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
                 _cleanup_inbox_image(folder_fd, parts[1], asset_id)
     finally:
         os.close(folder_fd)
-    return relative_path, asset["name"]
+    return relative_path, asset["name"], purpose
 
 
 def _same_inbox_file(inbox_fd: int, filename: str, original: os.stat_result) -> bool:
@@ -190,9 +207,9 @@ def _import_inbox_file(inbox_fd: int, filename: str, asset_id: int, slot: str | 
         data = _read_asset_image(source, content_type)
         if not _same_inbox_file(inbox_fd, filename, original):
             raise ContentOperationError(409, "文件已变化，请保存完整后再扫描")
-        path, asset_name = _store_inbox_image(asset_id, project_id, is_manager, data,
-                                              ALLOWED_TYPES[content_type], _INBOX_PURPOSES.get(slot or ""))
-        item = {"asset_id": asset_id, "asset_name": asset_name, "slot": slot, "path": path}
+        path, asset_name, purpose = _store_inbox_image(asset_id, project_id, is_manager, data,
+                                                       ALLOWED_TYPES[content_type], slot)
+        item = {"asset_id": asset_id, "asset_name": asset_name, "slot": slot, "purpose": purpose, "path": path}
         try:
             if not _same_inbox_file(inbox_fd, filename, original):
                 return item, "已入库，收件箱中的文件已变化，仍保留"

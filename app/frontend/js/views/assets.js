@@ -42,9 +42,12 @@ const COMPLETE_LABELS = {
 const COMPLETE_TITLES = {
   used_incomplete: '已被分镜引用但缺图或缺提示词，需优先补齐',
 };
-const INBOX_SLOTS = {
-  front: '封面定妆', turnaround: '三视图', closeup: '面部特写', back: '背面细节',
+const INBOX_SLOTS_BY_KIND = {
+  character: { front: '封面定妆', turnaround: '三视图', closeup: '面部特写', back: '背面细节' },
+  scene: { front: '全景定调', turnaround: '机位结构', closeup: '光影时段', back: '材质细节' },
+  prop: { front: '主视图', turnaround: '多角度', closeup: '材质细节', back: '使用状态' },
 };
+const INBOX_SLOT_KEYS = ['front', 'turnaround', 'closeup', 'back'];
 
 // 筛选状态放模块级：切分类不清空搜索词（指令 §3.1-B 明写"保留搜索词与其他条件"），
 // 批量操作后整页重画也要还在。和项目中心 v0.57 同一条纪律。
@@ -268,8 +271,8 @@ function openCodexBatch() {
   const dialog = referenceDialog(title, `
     <div>
       <p>收件箱 <code data-inbox-dir>${inboxDir}</code></p>
-      <p class="hint">命名规则 ${Object.keys(INBOX_SLOTS).map((slot) =>
-        `<code>&lt;资产ID&gt;_${slot}.png</code>`).join('、')}</p>
+      <p class="hint">命名规则 ${INBOX_SLOT_KEYS.map((slot) =>
+        `<code>&lt;资产ID&gt;_${slot}.png</code>`).join('、')}（系统按资产类型自动识别为角色／场景／道具对应槽位）</p>
     </div>
     <label>导出范围 <select class="ctl" data-export-scope>
       <option value="missing">仅导出缺封面/待补图资产</option>
@@ -300,7 +303,8 @@ function openCodexBatch() {
       if (asset.project_id !== projectId && !(asset.project_id === null && store.isManager)) return [];
       const filled = new Set(asset.ref_images.map((path) => asset.image_purposes[path]));
       const slotMap = new Map(slotsForKind(asset.kind).map((s) => [s.key, s.spec]));
-      const files = Object.entries(INBOX_SLOTS)
+      const slotPurposes = INBOX_SLOTS_BY_KIND[asset.kind] || INBOX_SLOTS_BY_KIND.character;
+      const files = Object.entries(slotPurposes)
         .filter(([, purpose]) => mode.value === 'all' || !filled.has(purpose))
         .map(([slot, purpose]) => {
           const spec = slotMap.get(purpose);
@@ -312,7 +316,7 @@ function openCodexBatch() {
         `一致性提示词：${asset.consistency_prompt || '（未填写）'}`].join('\n');
     });
     prompt.value = tasks.length
-      ? [`请按下列资产的一致性提示词逐张生成高清参考图（白底纯背景），严格遵守每个文件括号内的宽高比与最低分辨率要求（单张不超过 20MB），按指定名称保存为 PNG 放到 ${inboxDir}。`, ...tasks].join('\n\n')
+      ? [`请按下列资产的类型与一致性提示词逐张生成高清参考图（角色与道具使用干净白底或中性纯背景；场景使用纯环境空镜、严禁出现人物），严格遵守每个文件括号内的槽位要求、宽高比与最低分辨率要求（单张不超过 20MB），按指定名称保存为 PNG 放到 ${inboxDir}。`, ...tasks].join('\n\n')
       : '当前筛选范围内没有待导出的可写资产。';
     copy.disabled = !tasks.length;
     copyStatus.textContent = '';
@@ -341,7 +345,7 @@ function openCodexBatch() {
       dialog.querySelector('[data-inbox-dir]').textContent = inboxDir;
       result.innerHTML = `<p>已入库 ${imported.length} 张 · 跳过 ${skipped.length} 个文件</p>
         ${imported.length ? `<ul>${imported.map((item) => `<li>#${item.asset_id} ${escapeHtml(item.asset_name)}
-          · ${INBOX_SLOTS[item.slot] || '附加参考图'} · <code>${escapeHtml(item.path)}</code></li>`).join('')}</ul>` : ''}
+          · ${escapeHtml(item.purpose || INBOX_SLOTS_BY_KIND.character[item.slot] || '附加参考图')} · <code>${escapeHtml(item.path)}</code></li>`).join('')}</ul>` : ''}
         ${skipped.length ? `<ul>${skipped.map((item) => `<li><code>${escapeHtml(item.file)}</code>
           · ${escapeHtml(item.reason)}</li>`).join('')}</ul>` : ''}`;
       if (imported.length && onAssetList()) await renderView('assets');

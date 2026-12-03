@@ -26,6 +26,7 @@ class AssetInboxImageOut(BaseModel):
     asset_id: int
     asset_name: str
     slot: Literal["front", "turnaround", "closeup", "back", "extra"] | None
+    purpose: str | None = None
     path: str
 
 
