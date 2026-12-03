@@ -561,7 +561,7 @@ export async function renderDetail(id) {
           <div class="card-head"><h2>基本档案</h2>
             <span class="sub">名称在同一范围、同一类型里唯一</span>
             ${!isNew && canDraw
-              ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${drawHidden ? drawLabel : `收起${a.kind_label}生成`}</button></div>`
+              ? `<div class="right"><button type="button" class="btn sm" id="ad-toggle-draw">${drawHidden ? drawLabel : `直达${a.kind_label}生成台 ↓`}</button></div>`
               : ''}
           </div>
           <div class="card-body">
@@ -669,11 +669,14 @@ export async function renderDetail(id) {
         </div>
 
         ${(characterTools.persona || characterTools.images) ? `
-        <div class="card" id="ad-gen-studio-card"${drawHidden ? ' hidden' : ''}>
+        <div class="card" id="ad-gen-studio-card">
           <div class="card-head"><h2 id="ad-gen-studio-title">AI ${a.kind_label}生成台</h2>
             <span class="sub" id="ad-gen-studio-sub">${a.kind === 'character' ? '随机人设抽卡与设定图生成' : `随机生成${CONCEPT_BY_KIND[a.kind].title}`}</span>
+            <div class="right">
+              <button type="button" class="btn sm" id="ad-studio-collapse" aria-expanded="${!drawHidden}">${drawHidden ? '展开生成台' : '收起生成台'}</button>
+            </div>
           </div>
-          <div class="card-body ad-studio-body">
+          <div class="card-body ad-studio-body" id="ad-gen-studio-body"${drawHidden ? ' hidden' : ''}>
             ${characterTools.persona}
             ${characterTools.images}
           </div>
@@ -977,13 +980,8 @@ export function mountDetail(root, id) {
       else el.value = basicDraft.values.get(key);
     }
     if (kindSel) {
-      const isChar = kindSel.value === 'character';
       const attrsCard = root.querySelector('#ad-attrs-card');
-      if (attrsCard) attrsCard.hidden = !isChar;
-      if (isNew && imageCard) {
-        const studioCard = root.querySelector('#ad-gen-studio-card');
-        studioCard.hidden = randomCard.hidden = imageCard.hidden = !isChar;
-      }
+      if (attrsCard) attrsCard.hidden = false;
     }
   }
   let dirty = false;
@@ -1410,22 +1408,30 @@ export function mountDetail(root, id) {
   saveBtn?.addEventListener('click', saveAsset);
 
   const toggleDrawBtn = root.querySelector('#ad-toggle-draw');
+  const studioCollapseBtn = root.querySelector('#ad-studio-collapse');
   const genStudioCard = root.querySelector('#ad-gen-studio-card');
+  const genStudioBody = root.querySelector('#ad-gen-studio-body');
   const currentKind = () => {
     const val = root.querySelector('#ad-kind')?.value || a.kind || 'character';
     return ['character', 'scene', 'prop'].includes(val) ? val : 'character';
   };
   const setDrawVisible = (visible) => {
-    if (!randomCard || !imageCard) return;
-    randomCard.hidden = imageCard.hidden = !visible;
-    if (genStudioCard) genStudioCard.hidden = !visible;
+    if (!genStudioBody) return;
+    genStudioBody.hidden = !visible;
+    if (randomCard) randomCard.hidden = false;
+    if (imageCard) imageCard.hidden = false;
+    if (genStudioCard) genStudioCard.hidden = false;
     if (!isNew) keepDrawCardAssetId = visible ? a.id : null;
     const k = currentKind();
     const kLabel = ASSET_KIND_LABELS[k] || '角色';
     if (toggleDrawBtn) {
       toggleDrawBtn.textContent = visible
-        ? `收起${kLabel}生成`
+        ? `直达${kLabel}生成台 ↓`
         : (k === 'character' ? '角色人设与设定图' : `${kLabel}设定与参考图`);
+    }
+    if (studioCollapseBtn) {
+      studioCollapseBtn.textContent = visible ? '收起生成台' : '展开生成台';
+      studioCollapseBtn.setAttribute('aria-expanded', String(visible));
     }
     syncTopSave();
     if (visible) void syncComfyCheckpoint();
@@ -1442,13 +1448,17 @@ export function mountDetail(root, id) {
     });
   });
   toggleDrawBtn?.addEventListener('click', () => {
-    setDrawVisible(Boolean(randomCard?.hidden));
+    if (genStudioBody?.hidden) setDrawVisible(true);
+    genStudioCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+  studioCollapseBtn?.addEventListener('click', () => {
+    setDrawVisible(Boolean(genStudioBody?.hidden));
   });
   root.querySelectorAll('[data-goto-draw]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applySection('basic');
       setDrawVisible(true);
-      randomCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      (randomCard || genStudioCard)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
   });
   const attrsCard = root.querySelector('#ad-attrs-card');
@@ -1519,12 +1529,12 @@ export function mountDetail(root, id) {
     }
     const saveTvEl = root.querySelector('#ad-save-tv');
     if (saveTvEl) saveTvEl.textContent = isNew ? '保存并生成设定集' : `为当前${kLabel}重生成设定集`;
-    if (isNew && randomCard) {
+    if (isNew && genStudioBody) {
       setDrawVisible(true);
     } else if (toggleDrawBtn) {
-      const visible = !randomCard?.hidden;
+      const visible = !genStudioBody?.hidden;
       toggleDrawBtn.textContent = visible
-        ? `收起${kLabel}生成`
+        ? `直达${kLabel}生成台 ↓`
         : (k === 'character' ? '角色人设与设定图' : `${kLabel}设定与参考图`);
     }
     renderTvPreview();

@@ -570,8 +570,8 @@ def main() -> int:
         # details 的 toggle 异步派发，先等真实预览内容画出来再读。
         P.eval_js(cdp, """(() => {
           document.querySelector('[data-ad-tab="basic"]').click();
-          const btn = document.querySelector('#ad-toggle-draw');
-          if (btn && document.querySelector('#ad-tv-card')?.hidden) btn.click();
+          const btn = document.querySelector('#ad-studio-collapse') || document.querySelector('#ad-toggle-draw');
+          if (btn && document.querySelector('#ad-gen-studio-body')?.hidden) btn.click();
           const det = document.querySelector('#ad-tv-prompt-preview');
           if (det) det.open = true;
         })()""")
