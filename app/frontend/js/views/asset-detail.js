@@ -680,7 +680,7 @@ export async function renderDetail(id) {
                     return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">${btnText}</button>`;
                   })() : ''}
                 ${a.kind === 'character'
-                  ? `<button type="button" class="btn sm" data-copy-quad-prompt title="复制 4 格角色设定图提示词（可直接粘贴到 ChatGPT Plus GPT Image 或 Google AI Pro Nano Banana 出图）">📋 4图设定提示词</button><button type="button" class="btn sm" data-copy-expr-prompt title="为主角复制 6 种情绪表情差分提示词（建议附上面部特写图发给 GPT / Nano Banana 出图，再导入补充参考图）">🎭 表情差分提示词</button>${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接提交云端生成角色表情差分并自动归档进补充参考图">✨ 生成表情差分</button>' : ''}` : ''}
+                  ? `${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
                   <input type="file" id="ad-upload" accept="image/png,image/jpeg,image/webp" multiple hidden>
                 </label>` : ''}
@@ -1596,41 +1596,26 @@ export function mountDetail(root, id) {
     ta.remove();
   };
 
-  root.querySelector('[data-copy-expr-prompt]')?.addEventListener('click', async () => {
+  const buildExprCopyPrompt = (items, variant = null) => {
     const name = root.querySelector('#ad-name')?.value.trim() || a.name || '未命名角色';
     const summary = root.querySelector('#ad-summary')?.value.trim() || a.summary || '';
-    const prompt = root.querySelector('#ad-prompt')?.value.trim() || a.consistency_prompt || '';
-    const core = prompt || summary;
-    if (!core) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: '请先填写角色简介或一致性提示词后再复制', kind: 'err' },
-      }));
-      return;
-    }
-    const exprPrompt = [
-      `请参考我附上的角色「面部特写 / 封面定妆」图片及以下设定，为我**分别生成 6 张独立的高清角色表情差分特写图**（不要拼成九宫格，也不要在画面上添加任何文字、标签或水印）：`,
+    const prompt = (variant?.prompt || '').trim() || root.querySelector('#ad-prompt')?.value.trim() || a.consistency_prompt || '';
+    const core = prompt || summary || name;
+    const roleLabel = variant ? `${name}（${variant.name}）` : name;
+    const list = items && items.length ? items : EXPRESSION_PRESETS;
+    return [
+      `请参考我附上的角色「${variant ? `${variant.name} 定妆` : '面部特写 / 封面定妆'}」图片及以下设定，为我**分别生成 ${list.length} 张独立的高清角色表情差分特写图**（不要拼成九宫格，也不要在画面上添加任何文字、标签或水印）：`,
       '',
-      `【角色名称】${name}`,
+      `【角色名称】${roleLabel}`,
       summary ? `【角色简介】${summary}` : '',
       `【核心外形一致性设定】${core}`,
       '',
       `【统一画面规格】全部为正方 1:1 宽高比（高分辨率 ≥1024×1024 像素），胸部以上正面/微侧特写，干净纯白背景，严格保持参考图中的画风、脸型五官、瞳色、发型发色、耳饰发卡与领口服装 100% 不变，仅变化面部神态与微手势：`,
-      ...EXPRESSION_PRESETS.map((item, idx) => `${idx + 1}. 第 ${idx + 1} 张【${item.label}】：${item.zh}。`),
+      ...list.map((item, idx) => `${idx + 1}. 第 ${idx + 1} 张【${item.label}】：${item.zh}。`),
     ].filter((line) => line !== '').join('\n');
-    try {
-      await copyToClipboard(exprPrompt);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: '已复制主角 6 表情差分提示词（建议附上面部特写图发给 GPT，再导入补充参考图）', kind: 'ok' },
-      }));
-    } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: `复制失败：${err.message || err}`, kind: 'err' },
-      }));
-    }
-  });
+  };
 
   const copyGptBtn = root.querySelector('#ad-copy-gpt');
-  const copyQuadSavedBtn = root.querySelector('[data-copy-quad-prompt]');
   const tvModeSel = root.querySelector('#ad-tv-mode');
   const handleCopyQuadPrompt = async (event) => {
     const name = root.querySelector('#ad-name')?.value.trim() || a.name || '未命名角色';
@@ -1672,7 +1657,6 @@ export function mountDetail(root, id) {
     }
   };
   copyGptBtn?.addEventListener('click', handleCopyQuadPrompt);
-  copyQuadSavedBtn?.addEventListener('click', handleCopyQuadPrompt);
   const tvModelSel = root.querySelector('#ad-tv-model');
   const randModelSel = root.querySelector('#ad-rand-model');
   const aiModelSel = root.querySelector('#ad-ai-model');
@@ -2705,6 +2689,13 @@ export function mountDetail(root, id) {
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要生成的表情（已默认全选，可取消勾选以节省费用）</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${exprChecksHtml}</div>
       </div>
+      <div style="display:grid;gap:6px">
+        <span style="font-size:12px;color:var(--ink-2)">表情差分提示词（随上方勾选实时更新，可直接复制给 GPT 等外部生图）</span>
+        <textarea class="ctl" rows="5" readonly data-expr-prompt-preview></textarea>
+        <div class="row" style="justify-content:flex-start">
+          <button class="btn sm" type="button" data-expr-copy>📋 复制提示词</button>
+        </div>
+      </div>
       <p class="hint" data-expr-estimate></p>
       <div class="row" style="justify-content:flex-end;gap:8px">
         <button class="btn" type="button" data-expr-cancel>取消</button>
@@ -2720,10 +2711,17 @@ export function mountDetail(root, id) {
     }
     const estEl = dialog.querySelector('[data-expr-estimate]');
     const submitBtn = dialog.querySelector('[data-expr-submit]');
+    const promptPreviewEl = dialog.querySelector('[data-expr-prompt-preview]');
+    const copyBtn = dialog.querySelector('[data-expr-copy]');
     const selectedExprs = () => EXPRESSION_PRESETS.filter((item) =>
       dialog.querySelector(`[data-expr-key="${item.key}"]`)?.checked);
     const updateEstimate = () => {
-      const count = selectedExprs().length;
+      const pickedExprs = selectedExprs();
+      const count = pickedExprs.length;
+      if (promptPreviewEl) {
+        promptPreviewEl.value = count ? buildExprCopyPrompt(pickedExprs, variant) : '';
+      }
+      if (copyBtn) copyBtn.disabled = !count;
       const [mode, prov, mod] = (modelSel?.value || '').split('|');
       const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
       if (!count) {
@@ -2740,6 +2738,20 @@ export function mountDetail(root, id) {
         estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
       }
     };
+    copyBtn?.addEventListener('click', async () => {
+      const text = promptPreviewEl?.value || '';
+      if (!text) return;
+      try {
+        await copyToClipboard(text);
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: `已复制 ${selectedExprs().length} 种表情差分提示词（建议附上面部特写/定妆图发给外部生图）`, kind: 'ok' },
+        }));
+      } catch (err) {
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: `复制失败：${err.message || err}`, kind: 'err' },
+        }));
+      }
+    });
     modelSel?.addEventListener('change', updateEstimate);
     dialog.querySelectorAll('[data-expr-key]').forEach((cb) => cb.addEventListener('change', updateEstimate));
     updateEstimate();
