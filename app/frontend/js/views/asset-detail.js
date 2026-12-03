@@ -1012,12 +1012,14 @@ export function mountDetail(root, id) {
   const promptHistoryList = promptHistoryDetails?.querySelector('.ad-prompt-history-list');
   const renderPromptHistoryList = (assetId = id) => {
     if (!promptHistoryList || isNew) return;
-    const history = readPromptHistory(assetId);
-    promptHistoryList.innerHTML = history.map((item, index) => {
+    const history = readPromptHistory(assetId).slice(0, 8);
+    // 越新的越靠近底部按钮，点开即可就近选择
+    const ordered = history.map((item, index) => ({ item, index })).reverse();
+    promptHistoryList.innerHTML = ordered.map(({ item, index }) => {
       const time = new Date(item.savedAt).toLocaleString('zh-CN', { hour12: false });
       const snippet = item.prompt.length > 72 ? `${item.prompt.slice(0, 72)}…` : item.prompt;
       return `<button type="button" class="ad-prompt-history-item" data-restore-history="${index}">
-        <span class="t-dim" style="font-size:11px">${escapeHtml(time)}</span>
+        <span class="t-dim" style="font-size:11px">${escapeHtml(time)}${index === 0 ? ' · 最新' : ''}</span>
         <span>${escapeHtml(snippet || '（空提示词）')}</span>
       </button>`;
     }).join('');

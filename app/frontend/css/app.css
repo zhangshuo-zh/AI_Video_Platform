@@ -4872,11 +4872,11 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 @keyframes adHistoryPop {
   0% {
     opacity: 0;
-    transform: translateY(-6px) scale(0.92);
+    transform: translateY(8px) scale(0.92);
   }
   70% {
     opacity: 1;
-    transform: translateY(2px) scale(1.015);
+    transform: translateY(-2px) scale(1.015);
   }
   100% {
     opacity: 1;
@@ -4885,22 +4885,23 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 }
 .ad-prompt-history-list {
   position: absolute;
-  top: calc(100% + 8px);
+  bottom: calc(100% + 8px);
+  top: auto;
   right: 0;
   z-index: 45;
   width: min(400px, 86vw);
   margin-top: 0;
   display: grid;
   gap: 6px;
-  max-height: 280px;
+  max-height: 320px;
   overflow-y: auto;
   padding: 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-card, 12px);
   background: var(--panel);
   backdrop-filter: blur(14px);
-  box-shadow: var(--sh-2, 0 16px 36px rgba(0, 0, 0, .28));
-  transform-origin: top right;
+  box-shadow: var(--sh-2, 0 -12px 36px rgba(0, 0, 0, .28));
+  transform-origin: bottom right;
 }
 .ad-prompt-history[open] .ad-prompt-history-list {
   animation: adHistoryPop .24s cubic-bezier(.34, 1.56, .64, 1);
