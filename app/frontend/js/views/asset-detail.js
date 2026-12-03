@@ -1944,10 +1944,13 @@ export function mountDetail(root, id) {
     if (leadWrap) leadWrap.hidden = tvModeSel.value === 'single';
     void syncLeadCheckpoint();
     if (!saveTvBtn || savingAsset) return;
+    const k = currentKind();
+    const kLabel = ASSET_KIND_LABELS[k] || '角色';
+    const singleLabel = k === 'scene' ? '全景定调' : (k === 'prop' ? '主视图' : '三视图');
     if (tvModeSel.value === 'single') {
-      saveTvBtn.textContent = isNew ? '保存并生成三视图' : '为当前角色重生成三视图';
+      saveTvBtn.textContent = isNew ? `保存并生成${singleLabel}` : `为当前${kLabel}重生成${singleLabel}`;
     } else {
-      saveTvBtn.textContent = isNew ? '保存并生成设定集' : '为当前角色重生成设定集';
+      saveTvBtn.textContent = isNew ? '保存并生成设定集' : `为当前${kLabel}重生成设定集`;
     }
   });
   const estimateForImage = (mode, prov, mod) => {
@@ -2410,7 +2413,7 @@ export function mountDetail(root, id) {
         <li>${escapeHtml(phaseLabel('接力', followupSpecs))}</li></ul>` : ''}
       ${templateName ? `<p>工作流模板 · ${escapeHtml(templateName)}</p>` : ''}
       ${jobs.map(({ label, prompt, params }) => `<div class="ad-tv-preview-job">
-        <strong>${escapeHtml(label)}</strong>
+        <strong>${escapeHtml(label)}${params.width && params.height ? ` · ${params.width}×${params.height}` : ''}</strong>
         ${params.checkpoint || params.lora ? `<p class="t-dim">${escapeHtml([params.checkpoint, params.lora].filter(Boolean).join(' · '))}</p>` : ''}
         <pre>${escapeHtml(prompt)}</pre>
         ${params.negative_prompt ? `<span class="t-dim">负面提示词</span><pre>${escapeHtml(params.negative_prompt)}</pre>` : ''}
@@ -2443,22 +2446,24 @@ export function mountDetail(root, id) {
     const main = followupSpecs[0] || lead;
     const jobCount = submitSpecs.length + followupSpecs.length;
     const submittedFields = readBasicFields();
+    const kLabel = ASSET_KIND_LABELS[currentKind()] || '角色';
+    const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '主视图' : '三视图');
     if (main.execution_mode === 'cloud' || lead.execution_mode === 'cloud') {
       const desc = isHybrid
-        ? `首图（正面定妆照）将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 3 张转视图。`
+        ? `首图将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 ${followupSpecs.length} 张视角图。`
         : `将提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b>（按模型中心口径计费）。`;
       const go = await confirmDanger({
         title: isNew
-          ? (isQuad ? '创建角色并提交设定集生成' : '创建角色并提交云端三视图生成')
-          : (isQuad ? '更新角色并重新提交设定集生成' : '更新角色并重新提交云端三视图生成'),
+          ? (isQuad ? `创建${kLabel}并提交设定集生成` : `创建${kLabel}并提交云端${singleLabel}生成`)
+          : (isQuad ? `更新${kLabel}并重新提交设定集生成` : `更新${kLabel}并重新提交云端${singleLabel}生成`),
         danger: false,
         okText: isNew ? '确认创建并生图' : '确认保存并生图',
-        body: `<p>将先${isNew ? '创建' : '保存'}角色「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
+        body: `<p>将先${isNew ? '创建' : '保存'}${kLabel}「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
       });
       if (!go || !saveTvBtn.isConnected || savingAsset) return;
     }
     setSavingAsset(true);
-    if (tvStatus) tvStatus.textContent = `正在${isNew ? '创建' : '保存'}角色并提交 ${jobCount} 条生图任务…`;
+    if (tvStatus) tvStatus.textContent = `正在${isNew ? '创建' : '保存'}${kLabel}并提交 ${jobCount} 条生图任务…`;
     let targetAsset = null;
     if (isNew) {
       targetAsset = await createNewAsset(payload, saveTvBtn);
@@ -2471,7 +2476,7 @@ export function mountDetail(root, id) {
     }
     if (!targetAsset) {
       setSavingAsset(false);
-      if (tvStatus) tvStatus.textContent = '保存角色失败，未提交生图任务。';
+      if (tvStatus) tvStatus.textContent = `保存${kLabel}失败，未提交生图任务。`;
       return;
     }
     saveTvBtn.disabled = true;
@@ -2518,15 +2523,15 @@ export function mountDetail(root, id) {
       pendingTurnaroundNotice = null;
       const actionVerb = isNew ? '创建' : '更新';
       const msg = followupSpecs.length
-        ? `已${actionVerb}角色「${payload.name}」，正在生成第 1 张正面定妆照，完成后将自动生成其余 ${followupSpecs.length} 张`
+        ? `已${actionVerb}${kLabel}「${payload.name}」，正在生成第 1 张基础图，完成后将自动生成其余 ${followupSpecs.length} 张`
         : (submittedList.length === submitSpecs.length
-          ? `已${actionVerb}角色「${payload.name}」并排队 ${submittedList.length} 张设定图，完成后将自动填入对应槽位`
-          : `已${actionVerb}角色「${payload.name}」，已排队 ${submittedList.length}/${submitSpecs.length} 张（部分失败：${firstErr?.message || firstErr}）`);
+          ? `已${actionVerb}${kLabel}「${payload.name}」并排队 ${submittedList.length} 张设定图，完成后将自动填入对应槽位`
+          : `已${actionVerb}${kLabel}「${payload.name}」，已排队 ${submittedList.length}/${submitSpecs.length} 张（部分失败：${firstErr?.message || firstErr}）`);
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: msg, kind: submittedList.length === submitSpecs.length ? 'ok' : 'err' },
       }));
     } else {
-      const errMsg = `角色「${payload.name}」已保存，但设定图任务提交失败：${firstErr?.message || firstErr || '未知错误'}`;
+      const errMsg = `${kLabel}「${payload.name}」已保存，但设定图任务提交失败：${firstErr?.message || firstErr || '未知错误'}`;
       pendingTurnaroundNotice = { assetId: created.id, kind: 'bad', text: errMsg };
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: errMsg, kind: 'err' },

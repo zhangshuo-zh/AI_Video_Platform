@@ -4915,7 +4915,7 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--r-ctl);
-  background: var(--surface, #fff);
+  background: var(--panel-2);
 }
 .ad-tv-preview-job pre {
   margin: 0;
