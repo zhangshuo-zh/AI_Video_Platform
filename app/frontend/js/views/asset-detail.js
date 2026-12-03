@@ -1015,9 +1015,10 @@ export function mountDetail(root, id) {
     const history = readPromptHistory(assetId);
     promptHistoryList.innerHTML = history.map((item, index) => {
       const time = new Date(item.savedAt).toLocaleString('zh-CN', { hour12: false });
-      const snippet = item.prompt.length > 56 ? `${item.prompt.slice(0, 56)}…` : item.prompt;
-      return `<button type="button" class="btn xs ghost" data-restore-history="${index}">
-        <span class="t-dim">${escapeHtml(time)}</span> · ${escapeHtml(snippet || '（空提示词）')}
+      const snippet = item.prompt.length > 72 ? `${item.prompt.slice(0, 72)}…` : item.prompt;
+      return `<button type="button" class="ad-prompt-history-item" data-restore-history="${index}">
+        <span class="t-dim" style="font-size:11px">${escapeHtml(time)}</span>
+        <span>${escapeHtml(snippet || '（空提示词）')}</span>
       </button>`;
     }).join('');
   };
@@ -1032,6 +1033,30 @@ export function mountDetail(root, id) {
     promptEl.dispatchEvent(new Event('input', { bubbles: true }));
     if (promptHistoryDetails) promptHistoryDetails.open = false;
   });
+  if (promptHistoryDetails) {
+    const closeOnOutside = (event) => {
+      if (!promptHistoryDetails.isConnected) {
+        document.removeEventListener('pointerdown', closeOnOutside);
+        document.removeEventListener('keydown', closeOnEsc);
+        return;
+      }
+      if (promptHistoryDetails.open && !promptHistoryDetails.contains(event.target)) {
+        promptHistoryDetails.open = false;
+      }
+    };
+    const closeOnEsc = (event) => {
+      if (!promptHistoryDetails.isConnected) {
+        document.removeEventListener('pointerdown', closeOnOutside);
+        document.removeEventListener('keydown', closeOnEsc);
+        return;
+      }
+      if (event.key === 'Escape' && promptHistoryDetails.open) {
+        promptHistoryDetails.open = false;
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutside);
+    document.addEventListener('keydown', closeOnEsc);
+  }
   renderPromptHistoryList();
   const finishAssetSave = (assetId, payload, submittedFields) => {
     savedAssetId = assetId;
