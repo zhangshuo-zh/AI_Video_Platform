@@ -546,7 +546,7 @@ export async function renderDetail(id) {
           : `${a.kind_label} · ${isGlobal ? '全局资产池（各项目共享引用，不属于单个项目）'
              : '本项目资产'} · ${a.ref_images.length} 张参考图 · 被 ${a.ref_shot_count} 条镜头引用`}</p>
         <div class="right">
-          ${!isNew && a.kind === 'character' && canEdit ? '<button type="button" class="btn" id="ad-new-draw" title="保留当前角色，直接开启一张新角色抽卡">另建一个角色</button>' : ''}
+          ${!isNew && canEdit ? `<button type="button" class="btn" id="ad-new-draw" title="保留当前${escapeHtml(a.kind_label)}，直接开启一张新${escapeHtml(a.kind_label)}设定页">另建一个${escapeHtml(a.kind_label)}</button>` : ''}
           ${!isNew && canEdit ? '<button class="btn danger" id="ad-del">删除</button>' : ''}
           ${canEdit ? `<button class="btn primary" id="ad-save">${isNew ? '保存并创建' : '保存'}</button>` : ''}
         </div>
@@ -1430,13 +1430,16 @@ export function mountDetail(root, id) {
     syncTopSave();
     if (visible) void syncComfyCheckpoint();
   };
-  const openNewCharacterDraw = () => {
-    setNewAssetKind('character');
+  const openNewSameKindDraw = () => {
+    setNewAssetKind(currentKind());
     openDetail('assets', 'new');
   };
-  root.querySelector('#ad-new-draw')?.addEventListener('click', openNewCharacterDraw);
+  root.querySelector('#ad-new-draw')?.addEventListener('click', openNewSameKindDraw);
   root.querySelectorAll('[data-new-draw]').forEach((btn) => {
-    btn.addEventListener('click', openNewCharacterDraw);
+    btn.addEventListener('click', () => {
+      setNewAssetKind('character');
+      openDetail('assets', 'new');
+    });
   });
   toggleDrawBtn?.addEventListener('click', () => {
     setDrawVisible(Boolean(randomCard?.hidden));
@@ -1735,7 +1738,9 @@ export function mountDetail(root, id) {
   const copyGptBtn = root.querySelector('#ad-copy-gpt');
   const tvModeSel = root.querySelector('#ad-tv-mode');
   const handleCopyQuadPrompt = async (event) => {
-    const name = root.querySelector('#ad-name')?.value.trim() || a.name || '未命名角色';
+    const curKind = currentKind();
+    const kLabel = ASSET_KIND_LABELS[curKind] || '角色';
+    const name = root.querySelector('#ad-name')?.value.trim() || a.name || `未命名${kLabel}`;
     const summary = root.querySelector('#ad-summary')?.value.trim() || a.summary || '';
     const prompt = root.querySelector('#ad-prompt')?.value.trim() || a.consistency_prompt || '';
     const core = prompt || summary;
@@ -1749,19 +1754,47 @@ export function mountDetail(root, id) {
       root.querySelector('#ad-prompt')?.focus();
       return;
     }
-    const gptPrompt = [
-      `请根据以下角色设定，为我**分别生成 4 张独立的高清角色设定图**（适用于 ChatGPT GPT Image / Google Nano Banana，不要拼在一张图里，也不要在画面上添加任何文字、标签、水印或标尺）：`,
-      '',
-      `【角色名称】${name}`,
-      summary ? `【角色简介】${summary}` : '',
-      `【核心外形一致性设定】${core}`,
-      '',
-      `请严格按以下 4 个画面规格与比例逐张生成并输出独立图片，并确保 4 张图中的画风质感、脸型五官、瞳色、发型发色、服装配色材质、鞋履与配饰 100% 一致（强烈建议先输出第 1 张全身正面定妆照作为母版参考）：`,
-      `1. 第 1 张【正面定妆照（全身母版基准）】（竖版 3:4 宽高比，高分辨率 ≥1024×1365 像素）：同一角色正面全身站姿定妆照，从头顶发冠到双脚鞋履完整入镜、面向镜头，干净纯白背景，无文字。`,
-      `2. 第 2 张【面部特写（头像封面）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：胸部以上面部特写，清晰展现五官、眼神光、发饰与表情细节，干净纯白背景，无文字。`,
-      `3. 第 3 张【三视图（正/侧/背）】（宽屏横版 16:9 宽高比，高分辨率 ≥1536×864 像素）：同一角色的正面、90度纯侧面、背面全身三视图，水平等高并排对齐，干净纯白背景，无文字。`,
-      `4. 第 4 张【背面高清图】（竖版 3:4 宽高比，高分辨率 ≥1024×1365 像素）：同一角色的背面全身图，清晰展现背部发型层次、服装剪裁、鞋履与随身配饰，干净纯白背景，无文字。`,
-    ].filter((line) => line !== '').join('\n');
+    const gptPrompt = (curKind === 'scene'
+      ? [
+        '请根据以下场景设定，为我**分别生成 4 张独立的高清场景设定空镜图**（适用于 ChatGPT GPT Image / Google Nano Banana，不要拼在一张图里，画面中**严禁出现任何人物**，也不要添加任何文字、标签、水印或标尺）：',
+        '',
+        `【场景名称】${name}`,
+        summary ? `【场景简介】${summary}` : '',
+        `【核心空间与视觉一致性设定】${core}`,
+        '',
+        '请严格按以下 4 个画面规格与比例逐张生成并输出独立图片，并确保 4 张图中的画风质感、建筑形制、空间结构、相对位置、核心地标与材质色调 100% 一致（强烈建议先输出第 1 张「全景定调」作为空间母版参考）：',
+        '1. 第 1 张【全景定调（空间母版基准）】（宽屏横版 16:9 宽高比，高分辨率 ≥1280×720 像素）：远景建立镜头，完整交代整个场景的空间层次、建筑风格、地形地貌、核心地标与整体光照氛围，纯空镜无人物，无文字。',
+        '2. 第 2 张【机位结构（空间动线视角）】（宽屏横版 16:9 宽高比，高分辨率 ≥1280×720 像素）：中远景转换机位，清晰展示场景内部通道、出入口、前后景建筑的相对位置与尺度关系，空间结构与第 1 张严格对齐，无人物，无文字。',
+        '3. 第 3 张【光影时段（氛围光照参考）】（宽屏横版 16:9 宽高比，高分辨率 ≥1280×720 像素）：保持同一建筑结构与地标位置不变，重点刻画主光源方向、天气水汽、冷暖光影对比与空气透视氛围，无人物，无文字。',
+        '4. 第 4 张【材质细节（地标与陈设近景）】（宽屏横版 16:9 宽高比，高分辨率 ≥1280×720 像素）：中近景聚焦核心地标、建筑构件纹理、地面材质与常驻陈设细节，材质工艺与前 3 张完全统一，无人物，无文字。',
+      ]
+      : (curKind === 'prop'
+        ? [
+          '请根据以下道具设定，为我**分别生成 4 张独立的高清道具概念设定图**（适用于 ChatGPT GPT Image / Google Nano Banana，不要拼在一张图里，画面中**严禁出现人物或手部**，也不要添加任何文字、标签或水印）：',
+          '',
+          `【道具名称】${name}`,
+          summary ? `【道具简介】${summary}` : '',
+          `【核心造型与材质一致性设定】${core}`,
+          '',
+          '请严格按以下 4 个画面规格与比例逐张生成并输出独立图片，确保 4 张图中的画风质感、造型轮廓、尺寸比例、主辅配色、表面工艺与铭文标记 100% 一致（强烈建议先输出第 1 张「主视图」作为母版参考）：',
+          '1. 第 1 张【主视图（造型母版基准）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：道具居中四分之三视角展示完整轮廓、比例与主材质，干净纯白背景，无人物与手部，无文字。',
+          '2. 第 2 张【多角度（正/侧/背视图）】（宽屏横版 16:9 宽高比，高分辨率 ≥1536×864 像素）：同一道具的正面、侧面、背面正交三视图并排对齐，干净纯白背景，无文字。',
+          '3. 第 3 张【材质细节（微距特写）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：微距特写展现表面材质肌理、磨损刻痕、纹样与机械连接部件，干净中性背景，无文字。',
+          '4. 第 4 张【使用状态（激活/展开态）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：独立展示该道具在展开、开启或充能发光状态下的结构特征，干净中性背景，无人物与手部，无文字。',
+        ]
+        : [
+          `请根据以下角色设定，为我**分别生成 4 张独立的高清角色设定图**（适用于 ChatGPT GPT Image / Google Nano Banana，不要拼在一张图里，也不要在画面上添加任何文字、标签、水印或标尺）：`,
+          '',
+          `【角色名称】${name}`,
+          summary ? `【角色简介】${summary}` : '',
+          `【核心外形一致性设定】${core}`,
+          '',
+          `请严格按以下 4 个画面规格与比例逐张生成并输出独立图片，并确保 4 张图中的画风质感、脸型五官、瞳色、发型发色、服装配色材质、鞋履与配饰 100% 一致（强烈建议先输出第 1 张全身正面定妆照作为母版参考）：`,
+          `1. 第 1 张【正面定妆照（全身母版基准）】（竖版 3:4 宽高比，高分辨率 ≥1024×1365 像素）：同一角色正面全身站姿定妆照，从头顶发冠到双脚鞋履完整入镜、面向镜头，干净纯白背景，无文字。`,
+          `2. 第 2 张【面部特写（头像封面）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：胸部以上面部特写，清晰展现五官、眼神光、发饰与表情细节，干净纯白背景，无文字。`,
+          `3. 第 3 张【三视图（正/侧/背）】（宽屏横版 16:9 宽高比，高分辨率 ≥1536×864 像素）：同一角色的正面、90度纯侧面、背面全身三视图，水平等高并排对齐，干净纯白背景，无文字。`,
+          `4. 第 4 张【背面高清图】（竖版 3:4 宽高比，高分辨率 ≥1024×1365 像素）：同一角色的背面全身图，清晰展现背部发型层次、服装剪裁、鞋履与随身配饰，干净纯白背景，无文字。`,
+        ])).filter((line) => line !== '').join('\n');
     try {
       await copyToClipboard(gptPrompt);
       window.dispatchEvent(new CustomEvent('app:toast', {
