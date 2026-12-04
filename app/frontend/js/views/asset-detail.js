@@ -3678,10 +3678,10 @@ export function mountDetail(root, id) {
     const dialog = referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
       <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
       <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
-      <div data-cc-comfy-wrap hidden style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
-        <label style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-cc-inst>${initInstHtml}</select></label>
-        <label style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-cc-ckpt>${initCkptHtml}</select></label>
-        <label style="display:grid;gap:4px"><span>风格 LoRA</span>
+      <div data-cc-comfy-wrap style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
+        <label data-cc-inst-wrap style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-cc-inst>${initInstHtml}</select></label>
+        <label data-cc-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-cc-ckpt>${initCkptHtml}</select></label>
+        <label data-cc-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
           <select class="ctl" data-cc-lora>
             <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
             <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
@@ -3713,12 +3713,27 @@ export function mountDetail(root, id) {
       }
     }
     const comfyWrap = dialog.querySelector('[data-cc-comfy-wrap]');
+    const ccInstWrap = dialog.querySelector('[data-cc-inst-wrap]');
+    const ccCkptWrap = dialog.querySelector('[data-cc-ckpt-wrap]');
+    const ccLoraWrap = dialog.querySelector('[data-cc-lora-wrap]');
     const ccInstSel = dialog.querySelector('[data-cc-inst]');
     const ccCkptSel = dialog.querySelector('[data-cc-ckpt]');
     const ccLoraSel = dialog.querySelector('[data-cc-lora]');
     if (ccInstSel && tvInstSel?.value) ccInstSel.value = tvInstSel.value;
     if (ccCkptSel && tvCkptSel?.value) ccCkptSel.value = tvCkptSel.value;
     let ccComfyLoaded = false;
+    let ccInstCount = Math.max(0, (ccInstSel?.options?.length || 0) - (ccInstSel?.options?.[0]?.value === '' ? 1 : 0));
+    const applyComfyDisabledState = (isComfy) => {
+      if (comfyWrap) comfyWrap.hidden = false;
+      const instDisabled = !isComfy || ccInstCount <= 1;
+      ccInstWrap?.classList.toggle('is-disabled', instDisabled);
+      if (ccInstSel) ccInstSel.disabled = instDisabled;
+      const ckptMissing = ccComfyLoaded && checkpointData && !checkpointData.ok && !checkpointData.checkpoints?.length;
+      ccCkptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
+      if (ccCkptSel) ccCkptSel.disabled = !isComfy || ckptMissing;
+      ccLoraWrap?.classList.toggle('is-disabled', !isComfy);
+      if (ccLoraSel) ccLoraSel.disabled = !isComfy;
+    };
     const refreshDialogCheckpoints = async (instId = null) => {
       if (!ccCkptSel || !dialog.isConnected) return;
       const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
@@ -3727,28 +3742,30 @@ export function mountDetail(root, id) {
       const preferred = ccCkptSel.value || tvCkptSel?.value || rememberedCheckpoint('comfyui');
       const { html, value } = checkpointOptionsMarkup(data, preferred, { emptyLabel: '自动匹配' });
       ccCkptSel.innerHTML = html;
-      ccCkptSel.disabled = !data.ok && !data.checkpoints.length;
       if (value) ccCkptSel.value = value;
       if (tvCkptSel) {
         tvCkptSel.innerHTML = html;
-        tvCkptSel.disabled = ccCkptSel.disabled;
+        tvCkptSel.disabled = !data.ok && !data.checkpoints.length;
         if (value) tvCkptSel.value = value;
       }
+      const [, prov] = (modelSel?.value || '').split('|');
+      applyComfyDisabledState(prov === 'comfyui');
     };
     const syncDialogComfy = async () => {
       const [, prov] = (modelSel?.value || '').split('|');
       const isComfy = prov === 'comfyui';
-      if (comfyWrap) comfyWrap.hidden = !isComfy;
+      applyComfyDisabledState(isComfy);
       if (!isComfy || ccComfyLoaded) return;
       ccComfyLoaded = true;
       const instances = await loadComfyInstances();
       if (!dialog.isConnected) return;
+      ccInstCount = instances.length;
       if (ccInstSel) {
         const instMarkup = instanceOptionsMarkup(instances, ccInstSel.value || tvInstSel?.value || rememberedInstanceId());
         ccInstSel.innerHTML = instMarkup.html;
         if (instMarkup.value) ccInstSel.value = instMarkup.value;
-        ccInstSel.disabled = !instances.length;
       }
+      applyComfyDisabledState(true);
       const chosenInst = ccInstSel?.value ? Number(ccInstSel.value) : null;
       await refreshDialogCheckpoints(chosenInst);
     };

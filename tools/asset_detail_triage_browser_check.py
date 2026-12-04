@@ -767,6 +767,9 @@ def main() -> int:
         modal_check = P.eval_js(cdp, r"""(() => {
           const dlg = document.querySelector('dialog[open]');
           const sel = dlg?.querySelector('[data-cc-model]');
+          const loraSel = dlg?.querySelector('[data-cc-lora]');
+          const wrapAlwaysVisible = !dlg?.querySelector('[data-cc-comfy-wrap]')?.hidden;
+          const initialNonComfyLoraDisabled = !String(sel?.value || '').includes('|comfyui|') ? !!loraSel?.disabled : null;
           const purposes = Array.from(dlg?.querySelectorAll('[data-cc-purpose]:checked') || []).map((el) => el.dataset.ccPurpose);
           if (sel && ![...sel.options].some((o) => o.value === 'local|comfyui|flux-kontext')) {
             const opt = document.createElement('option');
@@ -780,16 +783,19 @@ def main() -> int:
           }
           const estText = dlg?.querySelector('[data-cc-estimate]')?.textContent?.trim() || '';
           const comfyVisible = !dlg?.querySelector('[data-cc-comfy-wrap]')?.hidden;
-          const loraSel = dlg?.querySelector('[data-cc-lora]');
+          const comfyLoraEnabled = !loraSel?.disabled;
           if (loraSel) loraSel.value = '';
           const hasCkptAndLora = !!dlg?.querySelector('[data-cc-ckpt]') && !!loraSel;
           dlg?.querySelector('[data-cc-submit]')?.click();
-          return { hasModelSel: !!sel, purposes, estText, comfyVisible, hasCkptAndLora };
+          return { hasModelSel: !!sel, purposes, estText, comfyVisible, wrapAlwaysVisible, initialNonComfyLoraDisabled, comfyLoraEnabled, hasCkptAndLora };
         })()""")
         check("点击按主图补全弹出模型选择与3视角勾选框且支持切换本地模型",
               (modal_check or {}).get("hasModelSel") is True
               and (modal_check or {}).get("purposes") == ["机位结构", "光影时段", "材质细节"]
+              and (modal_check or {}).get("wrapAlwaysVisible") is True
+              and (modal_check or {}).get("initialNonComfyLoraDisabled") in (True, None)
               and (modal_check or {}).get("comfyVisible") is True
+              and (modal_check or {}).get("comfyLoraEnabled") is True
               and (modal_check or {}).get("hasCkptAndLora") is True
               and "本地生图任务" in (modal_check or {}).get("estText", ""),
               str(modal_check))
