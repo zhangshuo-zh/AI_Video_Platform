@@ -3523,15 +3523,14 @@ export function mountDetail(root, id) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: coverMeta.newEmptyErr, kind: 'err' } }));
       return;
     }
+    const imgOpts = cache.imageOptions || [];
     const tvSel = root.querySelector('#ad-tv-model');
-    const rawPick = tvSel?.value || (cache.imageOptions?.[0]
-      ? `${cache.imageOptions[0].backend}|${cache.imageOptions[0].provider}|${cache.imageOptions[0].model}` : '');
-    const picked = rawPick ? rawPick.split('|') : null;
-    if (!picked || picked.length !== 3) {
+    const rawPick = tvSel?.value || (imgOpts[0]
+      ? `${imgOpts[0].backend}|${imgOpts[0].provider}|${imgOpts[0].model}` : '');
+    if (!imgOpts.length && (!rawPick || rawPick.split('|').length !== 3)) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请在模型中心配置生图模型。', kind: 'err' } }));
       return;
     }
-    const [execMode, providerCode, modelCode] = picked;
     let payload = null;
     if (isNew) {
       payload = buildAssetPayload();
@@ -3562,23 +3561,21 @@ export function mountDetail(root, id) {
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, over shoulder, profile, side view, palms facing viewer`;
     const sceneNegCommon = 'lowres, bad anatomy, worst quality, low quality, jpeg artifacts, watermark, text, people, character, person, human, crowd, split screen, collage, grid';
     const propNegCommon = 'lowres, bad anatomy, worst quality, low quality, jpeg artifacts, watermark, text, person, character, hands, fingers, holding, human';
-    const isMflux = providerCode === 'mflux';
     const tplOpt = (tvTplSel?.value && cache.imageTemplates?.length)
       ? cache.imageTemplates.find((t) => String(t.id) === String(tvTplSel.value)) : null;
     const tplParams = (tplOpt && typeof tplOpt.params === 'object' && tplOpt.params) ? tplOpt.params : {};
-    const estimate = estimateForImage(execMode, providerCode, modelCode);
 
-    const buildViewSpecs = (ck) => {
-      const sceneWideParams = isMflux
+    const buildViewSpecs = (ck, useMflux) => {
+      const sceneWideParams = useMflux
         ? { width: 1024, height: 576 }
         : { width: 1280, height: 720, ...(ck === 'comfyui' ? { negative_prompt: sceneNegCommon } : {}) };
-      const sceneSqParams = isMflux
+      const sceneSqParams = useMflux
         ? { width: 768, height: 768 }
         : { width: 1024, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: sceneNegCommon } : {}) };
-      const propSqParams = isMflux
+      const propSqParams = useMflux
         ? { width: 768, height: 768 }
         : { width: 1024, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: propNegCommon } : {}) };
-      const propRatioParams = isMflux
+      const propRatioParams = useMflux
         ? { width: 768, height: 576 }
         : { width: 1024, height: 768, ...(ck === 'comfyui' ? { negative_prompt: propNegCommon } : {}) };
       if (curKind === 'scene') {
@@ -3633,147 +3630,226 @@ export function mountDetail(root, id) {
         {
           purpose: '封面定妆', label: '封面定妆',
           prompt: `Keep the exact same East Asian ${genderWord}character, face, hair, hairpin, outfit fabric, and accessories from the reference image; show ${genderPronoun} head-to-toe full body front view standing straight facing viewer${ancientLowerEn}, traditional boots clearly visible, clean solid white background`,
-          params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, cropped, half-body, waist-up, thigh-up` } : {}) },
+          params: useMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, cropped, half-body, waist-up, thigh-up` } : {}) },
         },
         {
           purpose: '三视图', label: '三视图',
           prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image${ancientLowerEn}; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
-          params: isMflux ? { width: 768, height: 512 } : { width: 1152, height: 768, ...(ck === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+          params: useMflux ? { width: 768, height: 512 } : { width: 1152, height: 768, ...(ck === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
         },
         {
           purpose: '面部特写', label: '面部特写',
           prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
-          params: isMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
+          params: useMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
         },
         {
           purpose: '背面细节', label: '背面细节',
           prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image${ancientLowerEn}; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of long robe visible, clean solid white background`,
-          params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
+          params: useMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
         },
       ];
     };
 
-    const previewSpecs = buildViewSpecs(providerCode);
+    const previewSpecs = buildViewSpecs('', false);
     const preCoverPurpose = isNew
       ? String(pendingImages.find((it) => it.slotKey === coverMeta.primaryPurpose)?.slotKey || pendingImages[0]?.slotKey || '').trim()
       : String(a.image_purposes?.[preCheckPath] || '').trim();
     const preSkippedPurpose = previewSpecs.some((s) => s.purpose === preCoverPurpose) ? preCoverPurpose : coverMeta.primaryPurpose;
     const preFollowSpecs = previewSpecs.filter((s) => s.purpose !== preSkippedPurpose);
 
-    if (execMode === 'cloud') {
-      const targetLabels = preFollowSpecs.map((s) => s.label).join('、');
-      const go = await confirmDanger({
-        title: isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle,
-        danger: false,
-        okText: isNew ? `确认创建并提交 ${preFollowSpecs.length} 条任务` : `确认提交 ${preFollowSpecs.length} 条任务`,
-        body: `<p>将以当前第 1 张参考图作为基准，向云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 提交 <b>${escapeHtml(targetLabels)}</b> 共 ${preFollowSpecs.length} 条任务。</p>`,
+    const optHtml = imgOpts.length
+      ? imgOpts.map((o) => {
+        const val = `${o.backend}|${o.provider}|${o.model}`;
+        const tag = o.backend === 'cloud' ? '云端' : '本地';
+        return `<option value="${escapeHtml(val)}"${val === rawPick ? ' selected' : ''}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+      }).join('')
+      : `<option value="${escapeHtml(rawPick)}" selected>${escapeHtml(rawPick.replace(/\|/g, ' / '))}</option>`;
+    const checksHtml = preFollowSpecs.map((sp) => `
+      <label class="chk" style="min-width:140px">
+        <input type="checkbox" data-cc-purpose="${escapeHtml(sp.purpose)}" checked>
+        <span>${escapeHtml(sp.label)}</span>
+      </label>`).join('');
+    const dialog = referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
+      <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
+      <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
+      <div>
+        <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${checksHtml}</div>
+      </div>
+      <p class="hint" data-cc-estimate></p>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button class="btn" type="button" data-cc-cancel>取消</button>
+        <button class="btn primary" type="button" data-cc-submit>${isNew ? '确认创建并提交' : '提交补全任务'}</button>
+      </div>`);
+    const modelSel = dialog.querySelector('[data-cc-model]');
+    if (modelSel && imgOpts.length) {
+      attachEngineFilter(modelSel, imgOpts, {
+        storageKey: 'asset_detail_image',
+        healthLabel: HEALTH_LABEL,
+        engineAriaLabel: '按主图补全生图引擎',
       });
-      if (!go || !btn.isConnected) return;
+      if (rawPick && [...modelSel.options].some((o) => o.value === rawPick)) {
+        modelSel.value = rawPick;
+      }
     }
-
-    btn.disabled = true;
-    const oldText = btn.textContent;
-    btn.textContent = '准备中…';
-
-    // 未刷新本地 ComfyUI 时自动探测一次，确保实例与权重就绪
-    if (providerCode === 'comfyui' && (!checkpointData?.ok || !tvCkptSel?.value || !tvInstSel?.value)) {
-      await syncComfyCheckpoint();
-      if (!checkpointData?.ok) await syncComfyCheckpointsOnly({ force: true });
-    }
-    const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value) ? Number(tvInstSel.value) : null;
-    let chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled) ? tvCkptSel.value.trim() : '';
-    if (providerCode === 'comfyui' && !chosenCheckpoint && checkpointData?.checkpoints?.length) {
-      chosenCheckpoint = checkpointData.checkpoints.find((c) => /flux.*kontext/i.test(c)) || checkpointData.checkpoints[0];
-    }
-    const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
-    const chosenLora = rawLora === 'auto'
-      ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
-      : rawLora;
-
-    let targetAsset = a;
-    let coverRefPath = !isNew ? pickCoverPath(a) : '';
-    if (isNew) {
-      setSavingAsset(true);
-      const created = await createNewAsset(payload, btn);
-      if (!created) {
-        setSavingAsset(false);
-        btn.disabled = false;
-        btn.textContent = oldText;
+    const estEl = dialog.querySelector('[data-cc-estimate]');
+    const submitBtn = dialog.querySelector('[data-cc-submit]');
+    const selectedPurposes = () => {
+      const checked = new Set(
+        [...dialog.querySelectorAll('[data-cc-purpose]:checked')].map((el) => el.dataset.ccPurpose),
+      );
+      return preFollowSpecs.filter((sp) => checked.has(sp.purpose)).map((sp) => sp.purpose);
+    };
+    const updateEstimate = () => {
+      const count = selectedPurposes().length;
+      const [mode, prov, mod] = (modelSel?.value || '').split('|');
+      const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+      if (!count) {
+        estEl.textContent = `请至少勾选 1 个${coverMeta.unitWord}。`;
+        submitBtn.disabled = true;
         return;
       }
-      const fresh = await api.asset(created.id).catch(() => created);
-      targetAsset = fresh || created;
-      coverRefPath = pickCoverPath(targetAsset);
-    }
-    if (!coverRefPath) {
-      setSavingAsset(false);
-      btn.disabled = false;
-      btn.textContent = oldText;
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '未找到可用的封面参考图路径，请重新上传后再试。', kind: 'err' } }));
-      if (isNew && targetAsset?.id) openDetail('assets', targetAsset.id);
-      return;
-    }
+      submitBtn.disabled = false;
+      if (mode !== 'cloud') estEl.textContent = `预计提交 ${count} 条本地生图任务（${prov || '本地'} / ${mod || '默认'}）· 无云端计费`;
+      else if (est?.unit_price_micros != null) estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros * count, est.currency)}`;
+      else estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
+    };
+    modelSel?.addEventListener('change', updateEstimate);
+    dialog.querySelectorAll('[data-cc-purpose]').forEach((cb) => cb.addEventListener('change', updateEstimate));
+    updateEstimate();
+    dialog.querySelector('[data-cc-cancel]')?.addEventListener('click', () => dialog.close());
 
-    const coverPurpose = String(targetAsset.image_purposes?.[coverRefPath] || a.image_purposes?.[coverRefPath] || '').trim();
-    const allViewSpecs = buildViewSpecs(providerCode);
-    const skippedPurpose = allViewSpecs.some((s) => s.purpose === coverPurpose) ? coverPurpose : coverMeta.primaryPurpose;
-    const followSpecs = allViewSpecs.filter((s) => s.purpose !== skippedPurpose);
+    submitBtn?.addEventListener('click', async () => {
+      const picked = (modelSel?.value || '').split('|');
+      const chosenPurposes = new Set(selectedPurposes());
+      if (picked.length !== 3 || !chosenPurposes.size) return;
+      const [execMode, providerCode, modelCode] = picked;
+      const estimate = estimateForImage(execMode, providerCode, modelCode);
 
-    btn.textContent = '提交中…';
-    const stamp = Date.now();
-    const submittedList = [];
-    let firstErr = null;
-    for (let i = 0; i < followSpecs.length; i += 1) {
-      const sp = followSpecs[i];
+      const oldSubmitText = submitBtn.textContent;
+      const oldText = btn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = '准备中…';
+      btn.disabled = true;
+      btn.textContent = '准备中…';
+
+      let submittedList = [];
+      let firstErr = null;
+      let targetAsset = a;
+      let navigated = false;
       try {
-        const sub = await api.assetGenerationSubmit(store.currentId, {
-          operation: 'asset_image',
-          target_asset_id: targetAsset.id,
-          image_prompt: sp.prompt,
-          execution_mode: execMode,
-          provider_code: providerCode,
-          model_code: modelCode,
-          ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
-          params: {
-            ...tplParams,
-            ...sp.params,
-            image: coverRefPath,
-            ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
-            ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
-          },
-          estimate,
-          user_confirmed_cloud: execMode === 'cloud',
-          idempotency_key: `ad-cover-fu-${targetAsset.id}-${i}-${stamp}`,
-        });
-        submittedList.push({
-          assetId: targetAsset.id,
-          jobId: sub.job_id,
-          purpose: sp.purpose,
-          label: sp.label,
-          status: sub.status || 'queued',
-          imported: false,
-          importError: '',
-          error: '',
-        });
+        // 未刷新本地 ComfyUI 时自动探测一次，确保实例与权重就绪
+        if (providerCode === 'comfyui' && (!checkpointData?.ok || !tvCkptSel?.value || !tvInstSel?.value)) {
+          await syncComfyCheckpoint();
+          if (!checkpointData?.ok) await syncComfyCheckpointsOnly({ force: true });
+        }
+        const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value) ? Number(tvInstSel.value) : null;
+        let chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled) ? tvCkptSel.value.trim() : '';
+        if (providerCode === 'comfyui' && !chosenCheckpoint && checkpointData?.checkpoints?.length) {
+          chosenCheckpoint = checkpointData.checkpoints.find((c) => /flux.*kontext/i.test(c)) || checkpointData.checkpoints[0];
+        }
+        const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
+        const chosenLora = rawLora === 'auto'
+          ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
+          : rawLora;
+
+        let coverRefPath = !isNew ? pickCoverPath(a) : '';
+        if (isNew) {
+          setSavingAsset(true);
+          const created = await createNewAsset(payload, btn);
+          if (!created) return;
+          const fresh = await api.asset(created.id).catch(() => created);
+          targetAsset = fresh || created;
+          coverRefPath = pickCoverPath(targetAsset);
+        }
+        if (!coverRefPath) {
+          if (dialog.open) dialog.close();
+          window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '未找到可用的封面参考图路径，请重新上传后再试。', kind: 'err' } }));
+          if (isNew && targetAsset?.id) {
+            navigated = true;
+            openDetail('assets', targetAsset.id);
+          }
+          return;
+        }
+
+        const coverPurpose = String(targetAsset.image_purposes?.[coverRefPath] || a.image_purposes?.[coverRefPath] || '').trim();
+        const allViewSpecs = buildViewSpecs(providerCode, providerCode === 'mflux');
+        const skippedPurpose = allViewSpecs.some((s) => s.purpose === coverPurpose) ? coverPurpose : coverMeta.primaryPurpose;
+        const followSpecs = allViewSpecs.filter((s) => s.purpose !== skippedPurpose && chosenPurposes.has(s.purpose));
+
+        btn.textContent = '提交中…';
+        submitBtn.textContent = '提交中…';
+        const stamp = Date.now();
+        for (let i = 0; i < followSpecs.length; i += 1) {
+          const sp = followSpecs[i];
+          try {
+            const sub = await api.assetGenerationSubmit(store.currentId, {
+              operation: 'asset_image',
+              target_asset_id: targetAsset.id,
+              image_prompt: sp.prompt,
+              execution_mode: execMode,
+              provider_code: providerCode,
+              model_code: modelCode,
+              ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
+              params: {
+                ...tplParams,
+                ...sp.params,
+                image: coverRefPath,
+                ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+                ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
+              },
+              estimate,
+              user_confirmed_cloud: execMode === 'cloud',
+              idempotency_key: `ad-cover-fu-${targetAsset.id}-${i}-${stamp}`,
+            });
+            submittedList.push({
+              assetId: targetAsset.id,
+              jobId: sub.job_id,
+              purpose: sp.purpose,
+              label: sp.label,
+              status: sub.status || 'queued',
+              imported: false,
+              importError: '',
+              error: '',
+            });
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+          }
+        }
+        if (dialog.open) dialog.close();
+        if (submittedList.length) {
+          trackTurnaroundJobs(submittedList);
+          window.dispatchEvent(new CustomEvent('app:toast', {
+            detail: { text: `已按主图提交其余 ${submittedList.length} 个${coverMeta.unitWord}，完成后将自动填入对应槽位`, kind: 'ok' },
+          }));
+          navigated = true;
+          openDetail('assets', targetAsset.id);
+        } else {
+          window.dispatchEvent(new CustomEvent('app:toast', {
+            detail: { text: `补全视角提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
+          }));
+          if (isNew && targetAsset?.id) {
+            navigated = true;
+            openDetail('assets', targetAsset.id);
+          }
+        }
       } catch (err) {
-        if (!firstErr) firstErr = err;
+        if (dialog.open) dialog.close();
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: `补全视角异常：${err?.message || err || '未知错误'}`, kind: 'err' },
+        }));
+      } finally {
+        setSavingAsset(false);
+        if (!navigated && btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = oldText;
+        }
+        if (submitBtn.isConnected) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = oldSubmitText;
+        }
       }
-    }
-    setSavingAsset(false);
-    if (submittedList.length) {
-      trackTurnaroundJobs(submittedList);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: `已按主图提交其余 ${submittedList.length} 个${coverMeta.unitWord}，完成后将自动填入对应槽位`, kind: 'ok' },
-      }));
-      openDetail('assets', targetAsset.id);
-    } else {
-      btn.disabled = false;
-      btn.textContent = oldText;
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: `补全视角提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
-      }));
-      if (isNew && targetAsset?.id) openDetail('assets', targetAsset.id);
-    }
+    });
   });
 
   if (pendingTurnaroundJobs.some((j) => j.imported)) {

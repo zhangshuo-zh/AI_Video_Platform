@@ -763,6 +763,30 @@ def main() -> int:
           };
           document.querySelector('[data-complete-from-cover]')?.click();
         })()""")
+        wait_css(cdp, "dialog[open] [data-cc-model]")
+        modal_check = P.eval_js(cdp, r"""(() => {
+          const dlg = document.querySelector('dialog[open]');
+          const sel = dlg?.querySelector('[data-cc-model]');
+          const purposes = Array.from(dlg?.querySelectorAll('[data-cc-purpose]:checked') || []).map((el) => el.dataset.ccPurpose);
+          if (sel && ![...sel.options].some((o) => o.value === 'local|comfyui|flux-kontext')) {
+            const opt = document.createElement('option');
+            opt.value = 'local|comfyui|flux-kontext';
+            opt.textContent = '本地 · comfyui / flux-kontext';
+            sel.appendChild(opt);
+          }
+          if (sel) {
+            sel.value = 'local|comfyui|flux-kontext';
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          const estText = dlg?.querySelector('[data-cc-estimate]')?.textContent?.trim() || '';
+          dlg?.querySelector('[data-cc-submit]')?.click();
+          return { hasModelSel: !!sel, purposes, estText };
+        })()""")
+        check("点击按主图补全弹出模型选择与3视角勾选框且支持切换本地模型",
+              (modal_check or {}).get("hasModelSel") is True
+              and (modal_check or {}).get("purposes") == ["机位结构", "光影时段", "材质细节"]
+              and "本地生图任务" in (modal_check or {}).get("estText", ""),
+              str(modal_check))
         time.sleep(0.8)
         submitted_calls = P.eval_js(cdp, """(() => (window.__coverGenCalls || []).map((c) => ({
           image: c.params?.image,
