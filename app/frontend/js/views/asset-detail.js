@@ -112,6 +112,12 @@ const COMPLETE_COVER_META = {
 function completeCoverMeta(kind) {
   return COMPLETE_COVER_META[kind] || COMPLETE_COVER_META.character;
 }
+const SCENE_FOLLOWUP_PROMPTS = {
+  '全景定调': 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, empty scene with NO characters or people',
+  '机位结构': 'Change the camera perspective dramatically while preserving the exact same architectural style, stone and wood materials, and landmarks from the reference image: move the camera forward into the courtyard near the central steps and shoot from a dynamic 45-degree oblique low angle looking upward toward the main hall eaves and surrounding corridors, emphasizing strong foreground-to-background depth, empty scene with NO characters or people',
+  '光影时段': 'Relight the exact same architecture and environment from the reference image into a dramatic golden twilight dusk atmosphere: warm amber sunset rays breaking diagonally through mist, deep cool blue-violet shadows across the stone courtyard, and glowing warm lanterns along the steps with volumetric light, empty scene with NO characters or people',
+  '材质细节': 'Zoom in tightly for a macro close-up detail shot focusing ONLY on the carved weathered stone steps, mossy flagstones, aged dark-wood pillar joints, and bronze architectural ornaments from the reference image; shallow depth of field, NO wide view, NO sky, NO full buildings, empty scene with NO characters or people',
+};
 const VARIANT_CHANGE_DIMS = [
   { key: 'outfit', label: '服饰', en: 'outfit and clothing', lockEn: 'outfit', defaultOn: true },
   { key: 'hair', label: '发饰/发型', en: 'hairstyle and hair accessories', lockEn: 'hairstyle, hair color, and hairpins', defaultOn: false },
@@ -2313,6 +2319,9 @@ export function mountDetail(root, id) {
     const sceneWideParams = isMflux
       ? { width: 1024, height: 576 }
       : { width: 1280, height: 720, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) };
+    const sceneSqParams = isMflux
+      ? { width: 768, height: 768 }
+      : { width: 1024, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) };
     const propSqParams = isMflux
       ? { width: 768, height: 768 }
       : { width: 1024, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) };
@@ -2356,7 +2365,7 @@ export function mountDetail(root, id) {
             `${styleZh}【纯环境材质与地标细节近景，无人物】聚焦核心地标、建筑构件、地面材质与常驻陈设的质感细节：`,
             singleAnchorSource,
           ),
-          params: sceneWideParams,
+          params: sceneSqParams,
         },
       ] : [
         {
@@ -2505,7 +2514,7 @@ export function mountDetail(root, id) {
       purpose: sp.purpose,
       label: sp.label,
       prompt: isScenePlan
-        ? `Keep the exact same architecture, landmarks, spatial layout, materials, and art style from the reference scene image (no characters, empty environment); render the "${sp.purpose}" view: ${sp.prompt}`
+        ? (SCENE_FOLLOWUP_PROMPTS[sp.purpose] || SCENE_FOLLOWUP_PROMPTS['机位结构'])
         : (isPropPlan
           ? `Keep the exact same prop object, materials, silhouette, colors, and markings from the reference prop image (no characters, no hands); render the "${sp.purpose}" view: ${sp.prompt}`
           : (sp.purpose === '面部特写'
@@ -3586,26 +3595,10 @@ export function mountDetail(root, id) {
         : { width: 1024, height: 768, ...(ck === 'comfyui' ? { negative_prompt: propNegCommon } : {}) };
       if (curKind === 'scene') {
         return [
-          {
-            purpose: '全景定调', label: '全景定调',
-            prompt: 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, empty scene with NO characters or people',
-            params: sceneWideParams,
-          },
-          {
-            purpose: '机位结构', label: '机位结构',
-            prompt: 'Change the camera perspective dramatically while preserving the exact same architectural style, stone and wood materials, and landmarks from the reference image: move the camera forward into the courtyard near the central steps and shoot from a dynamic 45-degree oblique low angle looking upward toward the main hall eaves and surrounding corridors, emphasizing strong foreground-to-background depth, empty scene with NO characters or people',
-            params: sceneWideParams,
-          },
-          {
-            purpose: '光影时段', label: '光影时段',
-            prompt: 'Relight the exact same architecture and environment from the reference image into a dramatic golden twilight dusk atmosphere: warm amber sunset rays breaking diagonally through mist, deep cool blue-violet shadows across the stone courtyard, and glowing warm lanterns along the steps with volumetric light, empty scene with NO characters or people',
-            params: sceneWideParams,
-          },
-          {
-            purpose: '材质细节', label: '材质细节',
-            prompt: 'Zoom in tightly for a macro close-up detail shot focusing ONLY on the carved weathered stone steps, mossy flagstones, aged dark-wood pillar joints, and bronze architectural ornaments from the reference image; shallow depth of field, NO wide view, NO sky, NO full buildings, empty scene with NO characters or people',
-            params: sceneSqParams,
-          },
+          { purpose: '全景定调', label: '全景定调', prompt: SCENE_FOLLOWUP_PROMPTS['全景定调'], params: sceneWideParams },
+          { purpose: '机位结构', label: '机位结构', prompt: SCENE_FOLLOWUP_PROMPTS['机位结构'], params: sceneWideParams },
+          { purpose: '光影时段', label: '光影时段', prompt: SCENE_FOLLOWUP_PROMPTS['光影时段'], params: sceneWideParams },
+          { purpose: '材质细节', label: '材质细节', prompt: SCENE_FOLLOWUP_PROMPTS['材质细节'], params: sceneSqParams },
         ];
       }
       if (curKind === 'prop') {
