@@ -4821,6 +4821,10 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
   text-align: center;
 }
 
+#ad-save {
+  min-width: 96px;
+  justify-content: center;
+}
 #ad-save.is-dirty {
   position: relative;
   box-shadow: 0 0 0 2px rgba(245, 158, 11, .35);
