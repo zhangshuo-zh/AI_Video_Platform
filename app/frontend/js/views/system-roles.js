@@ -152,6 +152,7 @@ export default {
           const ok = await run('保存', () => api.setRolePermissions(roleId, codes), { btn: btn });
         if (!ok) return;
         btn.textContent = '已保存';
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '角色权限已保存', kind: 'ok' } }));
         setTimeout(refresh, 400);
       });
     });

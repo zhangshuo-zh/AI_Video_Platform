@@ -256,6 +256,7 @@ export default {
       const saveBtn = root.querySelector('#rm-save');
       const ok = await run('保存', () => api.setUserRoles(editingUser, roles), { btn: saveBtn });
       if (!ok) return;
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '用户角色已保存', kind: 'ok' } }));
       closeRoles();
       refresh();
     });

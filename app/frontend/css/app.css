@@ -1041,7 +1041,8 @@ html:not([data-theme-mode])[data-theme="night"] [data-theme-toggle] .i-moon{disp
 .ad-generation-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px}
 .ad-generation-wide{grid-column:1 / -1}
 .ad-character-note,.ad-character-status,.ad-checkpoint-feedback p{margin:0}
-.ad-character-status:empty{display:none}
+.ad-character-status{min-height:20px;line-height:20px}
+#ad-save-tv{min-width:196px;justify-content:center;white-space:nowrap}
 .ad-checkpoint-feedback{padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-ctl);
   font-size:12px;color:var(--ink-2);background:var(--field)}
 .ad-checkpoint-feedback[data-warning]{border-color:var(--warn-line);background:var(--warn-soft)}
@@ -3150,27 +3151,41 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
    "写回失败"常常正是从弹层里点出来的，被自己的弹层盖住等于没说。
    但仍在 --z-pick 之下：自绘下拉展开时不能有东西横在上面。 */
 .toast-host{
-  position:fixed;right:24px;bottom:24px;z-index:var(--z-top);
-  display:flex;flex-direction:column;gap:8px;   /* 新的追加在末尾＝最靠下，离右下角最近 */
-  max-width:min(560px,calc(100vw - 48px));
+  position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:var(--z-top);
+  display:flex;flex-direction:column;align-items:center;gap:8px;
+  width:max-content;max-width:min(560px,calc(100vw - 32px));
   pointer-events:none;                 /* 空白处不挡点击，只有条目本身可点 */
 }
 .toast-item{
   pointer-events:auto;
-  display:flex;align-items:flex-start;gap:8px;
-  padding:10px 12px;border-radius:var(--r-ctl);
-  border:1px solid var(--line-strong);background:var(--sheet);color:var(--ink);
+  display:flex;align-items:flex-start;gap:10px;
+  padding:10px 14px;border-radius:var(--r-ctl);
+  border:1px solid var(--line-strong);
+  background:color-mix(in srgb,var(--sheet) 92%,transparent);
+  backdrop-filter:blur(12px);
+  color:var(--ink);
   box-shadow:var(--sh-pop);
   font-size:12.5px;line-height:1.5;text-align:left;white-space:normal;
-  animation:toast-in .16s var(--ease);
+  animation:toast-in .26s cubic-bezier(.22,1,.36,1);
 }
-.toast-item.toast-out{animation:toast-out .16s var(--ease) forwards}
-/* 左侧一道 3px 竖条承担"这是什么性质的提示"：颜色比整块染色克制，
-   也不会把正文的对比度拖下来（整块 --bad-soft 上的深红字只有 4.6:1，压线）。 */
-.toast-item.tone-err{border-left:3px solid var(--bad)}
-.toast-item.tone-warn{border-left:3px solid var(--warn)}
-.toast-item.tone-ok{border-left:3px solid var(--ok)}
-.toast-item.tone-info{border-left:3px solid var(--accent)}
+.toast-item.toast-out{animation:toast-out .22s var(--ease) forwards}
+/* 左侧一道 3px 竖条 + 主题柔和微光：颜色与页面完全统一，同时保留正文高对比度 */
+.toast-item.tone-err{
+  border-left:3px solid var(--bad);
+  box-shadow:var(--sh-pop),0 0 0 1px color-mix(in srgb,var(--bad) 24%,transparent);
+}
+.toast-item.tone-warn{
+  border-left:3px solid var(--warn);
+  box-shadow:var(--sh-pop),0 0 0 1px color-mix(in srgb,var(--warn) 22%,transparent);
+}
+.toast-item.tone-ok{
+  border-left:3px solid var(--ok);
+  box-shadow:var(--sh-pop),0 0 0 1px color-mix(in srgb,var(--ok) 22%,transparent);
+}
+.toast-item.tone-info{
+  border-left:3px solid var(--accent);
+  box-shadow:var(--sh-pop),0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent);
+}
 .toast-item .toast-text{flex:1;min-width:0;overflow-wrap:anywhere}
 /* 合并计数：同一个问题重复发生时给的次数，别让 5 张一样的脸并排站着 */
 .toast-item .toast-count{
@@ -3190,10 +3205,17 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
 .toast-item .toast-x:hover{background:var(--hover);color:var(--ink)}
 /* 窄屏（手机）：贴满两边，别让 560px 的提示挤成一条竖线 */
 @media (max-width:640px){
-  .toast-host{left:12px;right:12px;bottom:12px;max-width:none}
+  .toast-host{top:12px;left:12px;right:12px;transform:none;width:auto;max-width:none}
 }
-@keyframes toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@keyframes toast-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(4px)}}
+@keyframes toast-in{
+  from{opacity:0;transform:translateY(-16px) scale(.94)}
+  65%{opacity:1;transform:translateY(2px) scale(1.01)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
+@keyframes toast-out{
+  from{opacity:1;transform:translateY(0) scale(1)}
+  to{opacity:0;transform:translateY(-12px) scale(.96)}
+}
 
 /* ---------------- 骨架占位 ----------------
    数据没到手时先把形状摆出来，到了只换内容、不动版。

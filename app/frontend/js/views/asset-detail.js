@@ -1442,12 +1442,13 @@ export function mountDetail(root, id) {
     if (!payload) return;
     const submittedFields = readBasicFields();
     const btn = event.currentTarget;
-    setSavingAsset(true);
+    savingAsset = true;
     try {
       if (isNew) {
         const created = await createNewAsset(payload, btn);
         if (created) {
           finishAssetSave(created.id, payload, submittedFields);
+          window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已创建并保存', kind: 'ok' } }));
           if (btn.isConnected) openDetail('assets', created.id);
         }
       } else {
@@ -1457,11 +1458,12 @@ export function mountDetail(root, id) {
         }), { btn });
         if (ok) {
           finishAssetSave(a.id, payload, submittedFields);
+          window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已保存', kind: 'ok' } }));
           if (btn.isConnected) refresh();
         }
       }
     } finally {
-      setSavingAsset(false);
+      savingAsset = false;
     }
   };
   saveBtn?.addEventListener('click', saveAsset);

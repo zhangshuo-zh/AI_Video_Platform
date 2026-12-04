@@ -363,7 +363,7 @@ function setupEpPick() {
 
 const TOAST_TONE = { err: 'tone-err', warn: 'tone-warn', ok: 'tone-ok', info: 'tone-info' };
 const TOAST_MAX = 4;      // 最多同时挂 4 条，再多先挤掉最老的非失败条目
-const TOAST_TTL = 4200;   // 非失败类的自动消失时长
+const TOAST_TTL = 3000;   // 非失败类的自动消失时长（3 秒）
 let toastHost = null;
 
 function ensureToastHost() {
@@ -380,7 +380,7 @@ function toastDismiss(el) {
   el.dataset.leaving = '1';
   if (el.dataset.timer) clearTimeout(Number(el.dataset.timer));
   el.classList.add('toast-out');
-  setTimeout(() => el.remove(), 160);
+  setTimeout(() => el.remove(), 220);
 }
 
 function toastArmTimer(el) {
