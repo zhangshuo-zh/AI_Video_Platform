@@ -397,8 +397,8 @@ function renderCharacterTools(data, isNew, hidden) {
             ${kind === 'scene' ? `
               <option value="quad">场景四视角设定集（全景定调、机位结构、光影时段、材质细节）</option>
               <option value="single">仅全景定调（1 张）</option>` : kind === 'prop' ? `
-              <option value="quad">道具四视角设定集（主视图、多角度、材质细节、使用状态）</option>
-              <option value="single">仅主视图（1 张）</option>` : `
+              <option value="quad">道具四视角设定集（正面全貌、比例对照、材质细节、展开状态）</option>
+              <option value="single">仅正面全貌（1 张）</option>` : `
               <option value="quad">四格设定集（封面、三视图、特写、背面）</option>
               <option value="single">仅三视图（1 张）</option>`}
           </select>
@@ -838,7 +838,7 @@ export async function renderDetail(id) {
                     <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
                       ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="以当前形态首图为参考，补全三视图、面部特写或背面图并归档到该形态">✨ 补全视角</button>` : ''}
                       ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态">✨ 表情差分</button>` : ''}
-                      <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="${a.kind === 'scene' ? '以场景全景基础图为参考，生成该视角的场景图并自动归档' : a.kind === 'prop' ? '以道具主视图为参考，生成该形态的道具图并自动归档' : '以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档'}">${a.kind === 'scene' ? '✨ 视角生图' : a.kind === 'prop' ? '✨ 形态生图' : '✨ 保脸生图'}</button>
+                      <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="${a.kind === 'scene' ? '以场景全景基础图为参考，生成该视角的场景图并自动归档' : a.kind === 'prop' ? '以道具正面全貌为参考，生成该形态的道具图并自动归档' : '以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档'}">${a.kind === 'scene' ? '✨ 视角生图' : a.kind === 'prop' ? '✨ 形态生图' : '✨ 保脸生图'}</button>
                     </div>` : ''}</div>
                 ${v.prompt ? `<p class="t-desc">${escapeHtml(v.prompt)}</p>` : ''}
                 ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((ip) => {
@@ -1529,7 +1529,7 @@ export function mountDetail(root, id) {
       const opts = k === 'scene'
         ? [['quad', '场景四视角设定集（全景定调、机位结构、光影时段、材质细节）'], ['single', '仅全景定调（1 张）']]
         : (k === 'prop'
-          ? [['quad', '道具四视角设定集（主视图、多角度、材质细节、使用状态）'], ['single', '仅主视图（1 张）']]
+          ? [['quad', '道具四视角设定集（正面全貌、比例对照、材质细节、展开状态）'], ['single', '仅正面全貌（1 张）']]
           : [['quad', '四格设定集（封面、三视图、特写、背面）'], ['single', '仅三视图（1 张）']]);
       const prevMode = tvModeEl.value;
       tvModeEl.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
@@ -1794,11 +1794,11 @@ export function mountDetail(root, id) {
           summary ? `【道具简介】${summary}` : '',
           `【核心造型与材质一致性设定】${core}`,
           '',
-          '请严格按以下 4 个画面规格与比例逐张生成并输出独立图片，确保 4 张图中的画风质感、造型轮廓、尺寸比例、主辅配色、表面工艺与铭文标记 100% 一致（强烈建议先输出第 1 张「主视图」作为母版参考）：',
-          '1. 第 1 张【主视图（造型母版基准）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：道具居中四分之三视角展示完整轮廓、比例与主材质，干净纯白背景，无人物与手部，无文字。',
-          '2. 第 2 张【多角度（正/侧/背视图）】（宽屏横版 16:9 宽高比，高分辨率 ≥1536×864 像素）：同一道具的正面、侧面、背面正交三视图并排对齐，干净纯白背景，无文字。',
+          '请严格按以下 4 个画面规格与比例逐张生成并输出独立图片，确保 4 张图中的画风质感、造型轮廓、尺寸比例、主辅配色、表面工艺与铭文标记 100% 一致（强烈建议先输出第 1 张「正面全貌」作为母版参考）：',
+          '1. 第 1 张【正面全貌（造型母版基准）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：道具居中四分之三视角展示完整轮廓、比例与主材质，干净纯白背景，无人物与手部，无文字。',
+          '2. 第 2 张【比例对照（正/侧/背与尺度参照）】（横版 4:3 宽高比，高分辨率 ≥1024×768 像素）：同一道具的多角度比例对照图，清晰展示整体尺寸参照与各部件连接关系，干净纯白背景，无文字。',
           '3. 第 3 张【材质细节（微距特写）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：微距特写展现表面材质肌理、磨损刻痕、纹样与机械连接部件，干净中性背景，无文字。',
-          '4. 第 4 张【使用状态（激活/展开态）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：独立展示该道具在展开、开启或充能发光状态下的结构特征，干净中性背景，无人物与手部，无文字。',
+          '4. 第 4 张【展开状态（激活/开启态）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：独立展示该道具在展开、开启或充能发光状态下的结构特征，干净中性背景，无人物与手部，无文字。',
         ]
         : [
           `请根据以下角色设定，为我**分别生成 4 张独立的高清角色设定图**（适用于 ChatGPT GPT Image / Google Nano Banana，不要拼在一张图里，也不要在画面上添加任何文字、标签、水印或标尺）：`,
@@ -1831,7 +1831,7 @@ export function mountDetail(root, id) {
   attachEngineFilter(randModelSel, cache.textOptions || [], {
     storageKey: 'asset_detail_text',
     healthLabel: HEALTH_LABEL,
-    engineAriaLabel: '人设文本引擎',
+    engineAriaLabel: '随机设定文本引擎',
   });
   attachEngineFilter(tvModelSel, cache.imageOptions || [], {
     storageKey: 'asset_detail_image',
@@ -1844,7 +1844,7 @@ export function mountDetail(root, id) {
     engineAriaLabel: '扩写文本引擎',
     wrapClass: 'emp-pair-grow',
   });
-  const randEngineSel = root.querySelector('[aria-label="人设文本引擎"]');
+  const randEngineSel = root.querySelector('[aria-label="随机设定文本引擎"]');
   const aiEngineSel = root.querySelector('[aria-label="扩写文本引擎"]');
   let syncingTextModel = false;
   const syncTextModelChoice = (fromSel, toSel, fromEng, toEng) => {
@@ -2062,7 +2062,7 @@ export function mountDetail(root, id) {
     if (!saveTvBtn || savingAsset) return;
     const k = currentKind();
     const kLabel = ASSET_KIND_LABELS[k] || '角色';
-    const singleLabel = k === 'scene' ? '全景定调' : (k === 'prop' ? '主视图' : '三视图');
+    const singleLabel = k === 'scene' ? '全景定调' : (k === 'prop' ? '正面全貌' : '三视图');
     if (tvModeSel.value === 'single') {
       saveTvBtn.textContent = isNew ? `保存并生成${singleLabel}` : `为当前${kLabel}重生成${singleLabel}`;
     } else {
@@ -2308,24 +2308,24 @@ export function mountDetail(root, id) {
       : (isPropPlan
         ? (isQuad ? [
           {
-            purpose: '主视图',
-            label: '主视图',
+            purpose: '正面全貌',
+            label: '正面全貌',
             prompt: buildSlotPrompt(
               `${styleEn}, single isolated prop object, centered three-quarter product view, pure solid white background`,
-              `${styleZh}【单个独立道具主视图，无人物与手部，干净纯白背景】道具居中四分之三视角展示完整轮廓、比例与主材质：`,
+              `${styleZh}【单个独立道具正面全貌，无人物与手部，干净纯白背景】道具居中四分之三视角展示完整轮廓、比例与主材质：`,
               singleAnchorSource,
             ),
             params: propSqParams,
           },
           {
-            purpose: '多角度',
-            label: '多角度',
+            purpose: '比例对照',
+            label: '比例对照',
             prompt: buildSlotPrompt(
               `${styleEn}, prop turnaround sheet, front side and back orthographic views of the exact same single prop on clean white background`,
-              `${styleZh}【同一道具多角度正交视图，无人物，纯白背景】展示该道具正面、侧面、背面比例与部件连接关系：`,
+              `${styleZh}【同一道具多角度比例对照视图，无人物，纯白背景】展示该道具正面、侧面、背面比例与部件连接关系：`,
               singleAnchorSource,
             ),
-            params: isMflux ? { width: 1024, height: 576 } : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) },
+            params: isMflux ? { width: 768, height: 576 } : { width: 1024, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negCommon } : {}) },
           },
           {
             purpose: '材质细节',
@@ -2338,22 +2338,22 @@ export function mountDetail(root, id) {
             params: propSqParams,
           },
           {
-            purpose: '使用状态',
-            label: '使用状态',
+            purpose: '展开状态',
+            label: '展开状态',
             prompt: buildSlotPrompt(
               `${styleEn}, isolated prop in activated or open state, glowing or unfolded functional parts, clean neutral background, no hands`,
-              `${styleZh}【道具展开或激活使用状态展示，无人物手部，干净纯色背景】展现该道具打开、发光或工作态的形态特征：`,
+              `${styleZh}【道具展开或激活触发状态展示，无人物手部，干净纯色背景】展现该道具打开、发光或工作态的形态特征：`,
               singleAnchorSource,
             ),
             params: propSqParams,
           },
         ] : [
           {
-            purpose: '主视图',
-            label: '主视图',
+            purpose: '正面全貌',
+            label: '正面全貌',
             prompt: buildSlotPrompt(
               `${styleEn}, single isolated prop object, centered three-quarter product view, pure solid white background`,
-              `${styleZh}【单个独立道具主视图，无人物与手部，干净纯白背景】道具居中四分之三视角展示完整轮廓、比例与主材质：`,
+              `${styleZh}【单个独立道具正面全貌，无人物与手部，干净纯白背景】道具居中四分之三视角展示完整轮廓、比例与主材质：`,
               singleAnchorSource,
             ),
             params: propSqParams,
@@ -2563,7 +2563,7 @@ export function mountDetail(root, id) {
     const jobCount = submitSpecs.length + followupSpecs.length;
     const submittedFields = readBasicFields();
     const kLabel = ASSET_KIND_LABELS[currentKind()] || '角色';
-    const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '主视图' : '三视图');
+    const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '正面全貌' : '三视图');
     if (main.execution_mode === 'cloud' || lead.execution_mode === 'cloud') {
       const desc = isHybrid
         ? `首图将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 ${followupSpecs.length} 张视角图。`
@@ -2678,7 +2678,9 @@ export function mountDetail(root, id) {
       : (curKind === 'prop' ? '例如：展开态、损毁态、充能发光态' : '例如：战损服、夜行斗篷、大婚红衣、黑化入魔态');
     const qvDescPh = curKind === 'scene'
       ? '描述新视角下的机位角度、景别、光影时段或构图变化；也可只填名称后点下方「AI 补全描述」'
-      : '描述需要改动的外观、服饰材质、配饰或形态特征；也可只填名称+勾选部位后点下方「AI 补全描述」';
+      : (curKind === 'prop'
+        ? '描述道具在展开、充能、发光、破损等态下的外观与部件变化；也可只填名称后点下方「AI 补全描述」'
+        : '描述需要改动的外观、服饰材质、配饰或形态特征；也可只填名称+勾选部位后点下方「AI 补全描述」');
     const qvSaveText = curKind === 'scene' ? '保存视角' : '保存形态';
     const dialog = referenceDialog(qvTitle, `
       <label style="display:grid;gap:5px">${qvNameLabel} <input class="ctl" data-qv-name maxlength="40" placeholder="${qvNamePh}"></label>
@@ -2737,7 +2739,7 @@ export function mountDetail(root, id) {
         ? `请综合【形态名称】、【重点变化部位】和【已有变化描述草稿】，结合角色背景扩写为一段用于角色形态生图的纯视觉描述（60～180字中文）。${dimNote}突出款式、材质纹理、配色或视觉变化细节，不要包含动作或背景。`
         : (curKind === 'scene'
           ? '请严格保持原场景的建筑形制、台阶数量、核心地标与空间结构完全不变，仅围绕【视角名称】与【已有变化描述草稿】带来的机位角度、景别或时段光影变化，扩写为一段纯视觉构图描述（60～180字中文），绝不篡改或增删原场景的固定建筑与地标。'
-          : '请综合【形态名称】与【已有变化描述草稿】，结合道具设定扩写为一段纯视觉形态变化描述（60～180字中文），突出配色、材质、结构或状态差异，不要包含人物、动作或多余解释。');
+          : '请严格保持道具的主体材质、基本轮廓与核心标识不变，仅围绕【形态名称】带来的开启、展开、充能发光或损毁等形态差异，扩写为一段纯视觉变化描述（60～180字中文），重点写清动起来的部件、光效颜色与表面细节变化，不要重复整段基础设定，也不要包含人物或手部。');
       const combinedDraft = [
         vName ? `形态名称：${vName}` : '',
         checkedDims.length ? `重点变化部位：${checkedDims.join('、')}` : '',
@@ -2846,7 +2848,7 @@ export function mountDetail(root, id) {
       const curKind = currentKind();
       const primarySlots = curKind === 'scene'
         ? ['全景定调', '机位结构']
-        : (curKind === 'prop' ? ['主视图', '多角度'] : ['封面定妆', '面部特写']);
+        : (curKind === 'prop' ? ['正面全貌', '比例对照'] : ['封面定妆', '面部特写']);
       const refPath = primarySlots
         .map((slot) => (a.ref_images || []).find((p) => a.image_purposes?.[p] === slot))
         .find(Boolean)
@@ -2855,7 +2857,7 @@ export function mountDetail(root, id) {
         const missingMsg = curKind === 'scene'
           ? '请先为场景本体上传「全景定调」基础图作为视角参考底图。'
           : (curKind === 'prop'
-            ? '请先为道具本体上传「主视图」作为形态参考底图。'
+            ? '请先为道具本体上传「正面全貌」作为形态参考底图。'
             : '请先为角色本体上传「封面定妆」或「面部特写」作为锁脸参考底图。');
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: missingMsg, kind: 'err' } }));
         return;
@@ -3255,7 +3257,7 @@ export function mountDetail(root, id) {
         return;
       }
       const curKind = currentKind();
-      const primaryViewSlot = curKind === 'scene' ? '全景定调' : (curKind === 'prop' ? '主视图' : '封面定妆');
+      const primaryViewSlot = curKind === 'scene' ? '全景定调' : (curKind === 'prop' ? '正面全貌' : '封面定妆');
       const refPath = (v.ref_images || []).find((p) => v.image_purposes?.[p] === primaryViewSlot)
         || (v.ref_images || [])[0] || '';
       if (!refPath) return;
@@ -3284,7 +3286,7 @@ export function mountDetail(root, id) {
         : (curKind === 'prop'
           ? [
             {
-              key: 'multi', purpose: '多角度', label: '多角度', width: 1152, height: 768,
+              key: 'multi', purpose: '比例对照', label: '比例对照', width: 1024, height: 768,
               prompt: `Keep the exact same prop object, materials, silhouette, and markings from the reference prop image (no characters, no hands); generate front, side, and back orthographic views for "${v.name}" on clean white background: ${viewDesc}`,
             },
             {
@@ -3292,7 +3294,7 @@ export function mountDetail(root, id) {
               prompt: `Keep the exact same prop object, materials, and markings from the reference prop image (no characters, no hands); render a macro close-up of surface textures and mechanical details for "${v.name}": ${viewDesc}`,
             },
             {
-              key: 'state', purpose: '使用状态', label: '使用状态', width: 1024, height: 1024,
+              key: 'state', purpose: '展开状态', label: '展开状态', width: 1024, height: 1024,
               prompt: `Keep the exact same prop object from the reference prop image (no characters, no hands); render the activated or unfolded state for "${v.name}" on clean neutral background: ${viewDesc}`,
             },
           ]

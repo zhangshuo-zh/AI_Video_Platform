@@ -563,12 +563,12 @@ def test_import_inbox_images(client, as_role, fresh_project, tmp_path, monkeypat
             "全景定调", "机位结构", "光影时段", "材质细节",
         }
         assert {item["slot"]: item["purpose"] for item in imported3 if item["asset_id"] == prop_id} == {
-            "front": "主视图", "extra": None, None: None,
+            "front": "正面全貌", "extra": None, None: None,
         }
         scene_out = ed.get(f"/api/assets/{scene_id}").json()
         assert set(scene_out["image_purposes"].values()) == {"全景定调", "机位结构", "光影时段", "材质细节"}
         prop_out = ed.get(f"/api/assets/{prop_id}").json()
-        assert list(prop_out["image_purposes"].values()) == ["主视图"]
+        assert list(prop_out["image_purposes"].values()) == ["正面全貌"]
         assert len(prop_out["ref_images"]) == 3
 
 

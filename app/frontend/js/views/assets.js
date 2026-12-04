@@ -45,7 +45,7 @@ const COMPLETE_TITLES = {
 const INBOX_SLOTS_BY_KIND = {
   character: { front: '封面定妆', turnaround: '三视图', closeup: '面部特写', back: '背面细节' },
   scene: { front: '全景定调', turnaround: '机位结构', closeup: '光影时段', back: '材质细节' },
-  prop: { front: '主视图', turnaround: '多角度', closeup: '材质细节', back: '使用状态' },
+  prop: { front: '正面全貌', turnaround: '比例对照', closeup: '材质细节', back: '展开状态' },
 };
 const INBOX_SLOT_KEYS = Object.keys(INBOX_SLOTS_BY_KIND.character);
 

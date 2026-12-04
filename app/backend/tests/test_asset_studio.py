@@ -1545,3 +1545,68 @@ def test_场景文字设定作业完整流程与补空及变体生图(as_role, s
         "space_layout": "前景石阶通向木栈桥",
         "focal_landmarks": "码头尽头立一盏铁灯笼",
     }
+
+
+def test_道具文字设定与六维属性落库及形态生图(as_role, studio):
+    """补齐道具（prop）在资产创作里的文字设定、6 维属性清洗持久化与 prop_form 形态生图。"""
+    c = as_role("editor")
+    prop_id = _new_asset(studio["pid"], "prop")
+    # 道具不能提交场景或人物文字设定
+    assert c.post(f"/api/projects/{studio['pid']}/asset-generations", json={
+        "operation": "scene_setting", "target_asset_id": prop_id,
+        "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1",
+    }).status_code == 422
+
+    # 1) 道具文字设定（full）与分段解析
+    full_res = c.post(f"/api/projects/{studio['pid']}/asset-generations", json={
+        "operation": "prop_setting", "target_asset_id": prop_id,
+        "text_mode": "full", "instruction": "突出黄铜拉丝与三圈同心刻纹",
+        "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1",
+        "params": {"sleep": 0.01},
+    })
+    assert full_res.status_code == 202, full_res.text
+    assert full_res.json()["sections"] == ["【说明】", "【一致性提示词】"]
+
+    parsed_job = _text_job(
+        studio["pid"],
+        "【说明】掌心大小的黄铜罗盘，边缘带细微划痕。\n"
+        "【一致性提示词】半写实厚涂；黄铜外壳；不同视角下道具比例、材质与部件位置保持一致。",
+        operation="prop_setting",
+    )
+    preview = c.get(f"/api/projects/{studio['pid']}/asset-generations/{parsed_job['id']}").json()
+    assert preview["can_fill"] is True
+    assert "黄铜罗盘" in preview["fields"]["summary"]
+    assert "不同视角下道具比例" in preview["fields"]["consistency_prompt"]
+
+    # 2) 道具 6 维 appearance_attrs 持久化与跨类型字段清洗
+    created_prop = c.post(f"/api/projects/{studio['pid']}/assets", json={
+        "kind": "prop",
+        "name": f"引灵罗盘_{uuid.uuid4().hex[:4]}",
+        "summary": "掌心黄铜罗盘",
+        "consistency_prompt": "黄铜拉丝，不同视角下道具比例、材质与部件位置保持一致。",
+        "appearance_attrs": {
+            "shape_scale": "掌心大小的扁圆表壳",
+            "material_craft": "冲压黄铜外壳配玻璃镜面",
+            "space_layout": "不应落库的场景字段",
+            "face_shape": "不应落库的人物字段",
+        },
+    })
+    assert created_prop.status_code == 201, created_prop.text
+    fetched_prop = c.get(f"/api/assets/{created_prop.json()['id']}").json()
+    assert fetched_prop["appearance_attrs"] == {
+        "shape_scale": "掌心大小的扁圆表壳",
+        "material_craft": "冲压黄铜外壳配玻璃镜面",
+    }
+
+    # 3) 道具形态（prop_form）生图作业绑定校验
+    form = variants.create(asset_id=prop_id, variant_type="prop_form", name="充能展开态")
+    img_res = c.post(f"/api/projects/{studio['pid']}/asset-generations", json={
+        "operation": "asset_image", "target_asset_id": prop_id,
+        "target_variant_id": form["id"],
+        "image_prompt": "黄铜罗盘展开态，中央玉盘泛青光，纯白背景",
+        "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1",
+        "params": {"sleep": 0.01},
+    })
+    assert img_res.status_code == 202, img_res.text
+    img_refs = json.loads(job_repo.get(img_res.json()["job_id"])["input_refs_json"])
+    assert f"asset:{prop_id}" in img_refs and f"variant:{form['id']}" in img_refs

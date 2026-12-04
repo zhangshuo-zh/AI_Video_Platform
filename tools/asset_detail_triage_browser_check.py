@@ -481,6 +481,42 @@ def main() -> int:
         go(cdp, f"{BASE}/#assets/0/a{seed['prop']}")
         wait_css(cdp, "#ad-name")
         time.sleep(0.6)
+        prop_attrs = P.eval_js(cdp, """(() => ({
+          hasShapeScale: !!document.querySelector('[data-attr-key="shape_scale"]'),
+          hasMaterial: !!document.querySelector('[data-attr-key="material_craft"]'),
+          hasFaceShape: !!document.querySelector('[data-attr-key="face_shape"]'),
+        }))()""")
+        check("道具详情页展示 6 维道具属性而不是人物五官属性",
+              prop_attrs == {"hasShapeScale": True, "hasMaterial": True, "hasFaceShape": False},
+              str(prop_attrs))
+        synced_prop_prompt = P.eval_js(cdp, """(() => {
+          const el = document.querySelector('[data-attr-key="shape_scale"]');
+          if (!el) return '';
+          el.value = '掌心大小扁圆黄铜伞柄';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          return document.querySelector('#ad-prompt')?.value || '';
+        })()""")
+        check("道具属性修改可自动合成带道具一致性后缀的提示词",
+              "掌心大小扁圆黄铜伞柄" in (synced_prop_prompt or "")
+              and "不同视角下道具比例、材质与部件位置保持一致" in (synced_prop_prompt or ""),
+              (synced_prop_prompt or "")[:100])
+        P.eval_js(cdp, """(() => {
+          const btn = document.querySelector('#ad-studio-collapse');
+          if (btn && document.querySelector('#ad-gen-studio-body')?.hidden) btn.click();
+          const det = document.querySelector('#ad-tv-prompt-preview');
+          if (det) det.open = true;
+        })()""")
+        wait_css(cdp, '#ad-tv-prompt-preview .ad-tv-preview-job pre')
+        prop_prompt_check = P.eval_js(cdp, """(() => ({
+          previewText: document.querySelector('#ad-tv-prompt-preview')?.innerText || '',
+          addBtnText: document.querySelector('[data-quick-variant]')?.textContent?.trim() || '',
+        }))()""")
+        ppt = (prop_prompt_check or {}).get("previewText", "")
+        check("道具设定图 Prompt 隔离人物与场景词且形态按钮文案正确",
+              "Taoist robes" not in ppt and "head-to-body" not in ppt and "empty scene" not in ppt
+              and ("正面全貌" in ppt or "isolated prop" in ppt)
+              and (prop_prompt_check or {}).get("addBtnText") == "+ 新建道具形态",
+              f"btn={(prop_prompt_check or {}).get('addBtnText')} · preview={ppt[:100]}")
         P.eval_js(cdp, """(() => {
           document.querySelector('[data-ad-tab="profile"]')?.click();
           document.querySelector('[data-quick-variant]')?.click();

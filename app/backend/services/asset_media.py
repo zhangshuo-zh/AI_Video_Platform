@@ -44,10 +44,10 @@ _INBOX_PURPOSES_BY_KIND: dict[str, dict[AssetInboxSlot, str]] = {
         "back": "材质细节",
     },
     "prop": {
-        "front": "主视图",
-        "turnaround": "多角度",
+        "front": "正面全貌",
+        "turnaround": "比例对照",
         "closeup": "材质细节",
-        "back": "使用状态",
+        "back": "展开状态",
     },
 }
 _INBOX_TYPES = {ext: mime for mime, ext in ALLOWED_TYPES.items()}
