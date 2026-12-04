@@ -379,8 +379,10 @@ function toastDismiss(el) {
   if (!el || el.dataset.leaving || !el.isConnected) return;
   el.dataset.leaving = '1';
   if (el.dataset.timer) clearTimeout(Number(el.dataset.timer));
+  el.style.height = `${el.offsetHeight}px`;
+  void el.offsetHeight;
   el.classList.add('toast-out');
-  setTimeout(() => el.remove(), 220);
+  setTimeout(() => el.remove(), 250);
 }
 
 function toastArmTimer(el) {

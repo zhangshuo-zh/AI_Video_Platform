@@ -2015,23 +2015,25 @@ export function mountDetail(root, id) {
     renderTvPreview();
   };
 
-  const paintCheckpointStatus = () => {
-    if (!feedback || !checkpointData) return;
+  const paintCheckpointStatus = ({ notify = false } = {}) => {
+    if (feedback) feedback.hidden = true;
+    if (!checkpointData || !notify) return;
     const data = checkpointData;
     const unknown = tvCkptSel.value && !data.checkpoints.includes(tvCkptSel.value);
-    const message = data.ok
-      ? (unknown ? '所选底模不在该实例的列表中，当前选择未核验。' : '')
-      : (unknown ? '无法读取 ComfyUI 模型列表，当前选择未核验。' : '无法读取 ComfyUI 模型列表。');
-    if (checkpointRetry === document.activeElement && !message) {
-      root.querySelector('#ad-tv-model')?.focus();
+    if (!data.ok) {
+      const detail = data.error ? `：${data.error}` : '';
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: `无法读取 ComfyUI 模型列表${detail}`, kind: 'err' },
+      }));
+    } else if (unknown) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: '所选底模不在该实例列表中，当前选择未核验。', kind: 'warn' },
+      }));
+    } else if (data.checkpoints.length) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: `ComfyUI 已连接，共 ${data.checkpoints.length} 个权重可用`, kind: 'ok' },
+      }));
     }
-    checkpointStatus.textContent = message;
-    checkpointRetry.hidden = !message;
-    checkpointRetry.disabled = false;
-    checkpointErrorText.textContent = data.error;
-    checkpointError.hidden = data.ok || !data.error;
-    feedback.toggleAttribute('data-warning', Boolean(message));
-    feedback.hidden = !message;
   };
 
   let leadCheckpointRequest = 0;
@@ -2051,19 +2053,14 @@ export function mountDetail(root, id) {
   };
   leadSel?.addEventListener('change', () => { void syncLeadCheckpoint(); });
   let checkpointRequest = 0;
-  const syncComfyCheckpointsOnly = async ({ force = false } = {}) => {
-    if (!tvCkptSel) return;
+  const syncComfyCheckpointsOnly = async ({ force = false, notify = false } = {}) => {
+    if (!tvCkptSel) return null;
     const request = ++checkpointRequest;
     const instId = tvInstSel?.value ? Number(tvInstSel.value) : null;
-    feedback.hidden = false;
-    checkpointError.hidden = true;
-    checkpointError.open = false;
-    checkpointRetry.disabled = true;
-    checkpointStatus.textContent = '正在读取 ComfyUI 模型列表…';
-    feedback.removeAttribute('data-warning');
+    if (feedback) feedback.hidden = true;
     checkpointData = null;
     const data = await loadComfyCheckpoints({ instanceId: instId, force });
-    if (!tvCkptSel.isConnected || request !== checkpointRequest || !isComfySelected()) return;
+    if (!tvCkptSel.isConnected || request !== checkpointRequest || !isComfySelected()) return null;
     checkpointData = data;
     const remembered = rememberedCheckpoint();
     tvCkptSel.innerHTML = checkpointOptionsMarkup(data, remembered);
@@ -2073,13 +2070,14 @@ export function mountDetail(root, id) {
         option.textContent = `${option.value}${option.value === remembered ? '（上次选择 · 未核验）' : '（未核验）'}`;
       }
     }
-    paintCheckpointStatus();
+    paintCheckpointStatus({ notify });
     syncImageSummary();
     renderTvPreview();
+    return data;
   };
 
   let instanceRequest = 0;
-  const syncComfyCheckpoint = async () => {
+  const syncComfyCheckpoint = async ({ notify = false, force = false } = {}) => {
     if (!tvModelSel || !tvCkptWrap || !tvCkptSel) return;
     const request = ++instanceRequest;
     const isComfy = isComfySelected();
@@ -2096,7 +2094,7 @@ export function mountDetail(root, id) {
     if (!isComfy) {
       if (tvInstWrap) tvInstWrap.classList.add('is-disabled');
       if (tvInstSel) tvInstSel.disabled = true;
-      feedback.hidden = true;
+      if (feedback) feedback.hidden = true;
       if (tvCkptSel.options.length === 1 && !tvCkptSel.value) {
         tvCkptSel.options[0].textContent = '仅 ComfyUI 时生效';
       }
@@ -2112,13 +2110,13 @@ export function mountDetail(root, id) {
       if (tvInstWrap) tvInstWrap.classList.toggle('is-disabled', instDisabled);
       tvInstSel.disabled = instDisabled;
     }
-    await syncComfyCheckpointsOnly();
+    await syncComfyCheckpointsOnly({ force, notify });
     void syncLeadCheckpoint();
   };
-  tvModelSel?.addEventListener('change', () => { void syncComfyCheckpoint(); });
+  tvModelSel?.addEventListener('change', () => { void syncComfyCheckpoint({ notify: true }); });
   tvInstSel?.addEventListener('change', () => {
     rememberInstanceId(tvInstSel.value);
-    void syncComfyCheckpointsOnly();
+    void syncComfyCheckpointsOnly({ notify: true });
     void syncLeadCheckpoint();
   });
   checkpointRetry?.addEventListener('click', () => { void syncComfyCheckpointsOnly({ force: true }); });
@@ -2628,6 +2626,13 @@ export function mountDetail(root, id) {
     if (savingAsset) return;
     const payload = buildAssetPayload();
     if (!payload) return;
+    if (isComfySelected()) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: '正在连接 ComfyUI 并核验权重…', kind: 'info' },
+      }));
+      await syncComfyCheckpointsOnly({ force: true, notify: true });
+      if (!saveTvBtn.isConnected) return;
+    }
     const plan = buildTurnaroundPlan(payload);
     if (!plan) {
       if (tvStatus) tvStatus.textContent = '请在模型中心配置生图模型。';
@@ -2655,7 +2660,9 @@ export function mountDetail(root, id) {
       if (!go || !saveTvBtn.isConnected || savingAsset) return;
     }
     setSavingAsset(true);
-    if (tvStatus) tvStatus.textContent = `正在${isNew ? '创建' : '保存'}${kLabel}并提交 ${jobCount} 条生图任务…`;
+    window.dispatchEvent(new CustomEvent('app:toast', {
+      detail: { text: `正在${isNew ? '创建' : '保存'}${kLabel}并提交 ${jobCount} 条生图任务…`, kind: 'info' },
+    }));
     let targetAsset = null;
     if (isNew) {
       targetAsset = await createNewAsset(payload, saveTvBtn);

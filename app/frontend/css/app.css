@@ -3152,12 +3152,13 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
    但仍在 --z-pick 之下：自绘下拉展开时不能有东西横在上面。 */
 .toast-host{
   position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:var(--z-top);
-  display:flex;flex-direction:column;align-items:center;gap:8px;
+  display:flex;flex-direction:column;align-items:center;
   width:max-content;max-width:min(560px,calc(100vw - 32px));
   pointer-events:none;                 /* 空白处不挡点击，只有条目本身可点 */
 }
 .toast-item{
   pointer-events:auto;
+  overflow:hidden;box-sizing:border-box;
   display:flex;align-items:flex-start;gap:10px;
   padding:10px 14px;border-radius:var(--r-ctl);
   border:1px solid var(--line-strong);
@@ -3168,7 +3169,25 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
   font-size:12.5px;line-height:1.5;text-align:left;white-space:normal;
   animation:toast-in .26s cubic-bezier(.22,1,.36,1);
 }
-.toast-item.toast-out{animation:toast-out .22s var(--ease) forwards}
+.toast-item+.toast-item{margin-top:8px}
+.toast-item.toast-out{
+  animation:none;
+  opacity:0;
+  transform:translateY(-10px) scale(.96);
+  height:0 !important;
+  padding-top:0 !important;
+  padding-bottom:0 !important;
+  margin-top:0 !important;
+  border-top-width:0 !important;
+  border-bottom-width:0 !important;
+  transition:
+    opacity .2s var(--ease),
+    transform .22s cubic-bezier(.22,1,.36,1),
+    height .24s cubic-bezier(.22,1,.36,1),
+    padding .24s cubic-bezier(.22,1,.36,1),
+    margin-top .24s cubic-bezier(.22,1,.36,1),
+    border-width .24s var(--ease);
+}
 /* 左侧一道 3px 竖条 + 主题柔和微光：颜色与页面完全统一，同时保留正文高对比度 */
 .toast-item.tone-err{
   border-left:3px solid var(--bad);
@@ -3211,10 +3230,6 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
   from{opacity:0;transform:translateY(-16px) scale(.94)}
   65%{opacity:1;transform:translateY(2px) scale(1.01)}
   to{opacity:1;transform:translateY(0) scale(1)}
-}
-@keyframes toast-out{
-  from{opacity:1;transform:translateY(0) scale(1)}
-  to{opacity:0;transform:translateY(-12px) scale(.96)}
 }
 
 /* ---------------- 骨架占位 ----------------
