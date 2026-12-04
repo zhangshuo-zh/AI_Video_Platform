@@ -29,15 +29,18 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from http.client import HTTPException
+from ipaddress import ip_address
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request
 
 import safenet
-from engine_http_run import _comfyui_checkpoints, _comfyui_headers, _comfyui_pick_checkpoint
+from engine_http_run import _comfyui_checkpoints, _comfyui_get, _comfyui_headers, _comfyui_pick_checkpoint
 from repositories.engine_instances import EngineInstanceError, engine_instances
 
 # 这一族引擎的状态来自"打一次本机服务"，不是"看一次文件系统"。
@@ -145,6 +148,16 @@ def fetch_info(endpoint: str) -> dict:
     return _get_info_for(endpoint)
 
 
+def _is_loopback_url(url: str) -> bool:
+    host = urlsplit(url).hostname or ""
+    if host.rstrip(".") == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _get_info_for(endpoint: str, engine_hint: str = "",
                   timeout: float | None = None, *, secret_env: str = "") -> dict:
     if not endpoint:
@@ -164,6 +177,8 @@ def _get_info_for(endpoint: str, engine_hint: str = "",
         return {"error": f"{url} 没有发出请求：{exc}", "timed_out": False}
     except ValueError as exc:
         return {"error": str(exc), "timed_out": False}
+    # 本机列表的短探测要及时返回 soft 状态；手动默认探测和远程隧道可容忍短暂抖动。
+    short_local_probe = timeout is not None and 0 < timeout <= _TIMEOUT_SECONDS and _is_loopback_url(url)
     raw = b""
     for attempt in range(3):
         try:
@@ -181,10 +196,11 @@ def _get_info_for(endpoint: str, engine_hint: str = "",
             return {"error": str(exc), "timed_out": False}
         except HTTPError as exc:
             return {"error": f"{url} 返回 HTTP {exc.code}"}
-        except (URLError, OSError, TimeoutError) as exc:
-            reason = getattr(exc, "reason", exc)
-            timed_out = isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError)
-            if timed_out or isinstance(reason, ConnectionRefusedError) or attempt >= 2:
+        except OSError as exc:
+            reason = exc.reason if isinstance(exc, URLError) else exc
+            timed_out = safenet.is_transport_timeout(reason)
+            if (attempt >= 2 or (short_local_probe and timed_out)
+                    or isinstance(reason, (ConnectionRefusedError, ssl.SSLCertVerificationError))):
                 return {"error": f"{url} 连不上：{reason}", "timed_out": timed_out}
             time.sleep(0.5)
     try:
@@ -221,10 +237,7 @@ def comfyui_checkpoints(instance_id: int | None = None) -> dict:
 
 
 def _fetch_json(url: str, headers: dict[str, str], *, timeout: float) -> dict:
-    safenet.check_url(url)
-    request = Request(url, headers=headers, method="GET")
-    with safenet.safe_urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read())
+    payload = json.loads(_comfyui_get(url, headers, timeout))
     if not isinstance(payload, dict):
         raise ValueError("ComfyUI /object_info 的应答必须是 JSON 对象")
     return payload

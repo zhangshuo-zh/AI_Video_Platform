@@ -19,6 +19,8 @@ from __future__ import annotations
 import base64
 import io
 import json
+import socket
+import ssl
 from pathlib import Path
 from urllib.error import URLError
 from unittest.mock import Mock
@@ -36,6 +38,39 @@ from repositories.jobs import jobs as job_repo
 from repositories.model_center import model_center
 
 SLOT = "http://127.0.0.1:7860"
+
+
+@pytest.mark.parametrize(("host", "timeout", "error", "attempts"), [
+    ("192.0.2.1", 0.8, URLError(TimeoutError("_ssl.c:989: The handshake operation timed out")), 2),
+    ("localhost", None, socket.timeout("timed out"), 2),
+    ("localhost", 0.8, URLError(ssl.SSLError("The handshake operation timed out")), 1),
+    ("127.0.0.1", 0.8, TimeoutError("timed out"), 1),
+    ("[::1]", 0.8, socket.timeout("timed out"), 1),
+])
+def test_engine_probe_transient_timeout(monkeypatch, host, timeout, error, attempts):
+    monkeypatch.setattr(engines, "_PROBE_CACHE", {})
+    opened = Mock(side_effect=[error, io.BytesIO(b'{"model":"recovered"}')])
+    monkeypatch.setattr(safenet, "safe_urlopen", opened)
+    monkeypatch.setattr(engines.time, "sleep", Mock())
+    endpoint = f"https://{host}:7860"
+    status = engines.probe("draw_things", endpoint, fresh=True, timeout=timeout)
+    assert opened.call_count == attempts
+    if attempts == 2:
+        assert status.state == "ok" and status.values["model"] == "recovered"
+    else:
+        assert status.state == "missing" and status.soft
+        assert engines.peek("draw_things", endpoint) is None
+
+
+def test_probe_exhausts_tls_timeouts(monkeypatch):
+    error = URLError(ssl.SSLError("_ssl.c:989: The handshake operation timed out"))
+    opened = Mock(side_effect=error)
+    monkeypatch.setattr(safenet, "safe_urlopen", opened)
+    monkeypatch.setattr(engines.time, "sleep", Mock())
+    status = engines.probe("comfyui", "https://192.0.2.2", fresh=True, timeout=5)
+    assert opened.call_count == 3
+    assert status.state == "missing" and status.soft
+    assert "handshake operation timed out" in status.detail
 
 
 # ---------- 仓储层：端点形状与键不可改 ----------
@@ -678,6 +713,32 @@ def test_comfyui_preflight_checks_selected_instance(as_role, comfyui_instance, m
     endpoint = comfyui_instance["endpoint"]
     fetch.assert_called_once_with(f"{endpoint}/object_info", headers, timeout=5)
     checkpoints.assert_called_once_with(endpoint, headers, timeout=5)
+
+
+def test_comfyui_object_info_recovers_from_timeout(comfyui_instance, monkeypatch):
+    paths = []
+    payloads = {
+        "/object_info": {"CheckpointLoaderSimple": {}},
+        "/object_info/CheckpointLoaderSimple": {"CheckpointLoaderSimple": {
+            "input": {"required": {"ckpt_name": [[]]}}}},
+        "/object_info/UNETLoader": {"UNETLoader": {
+            "input": {"required": {"unet_name": [["selected.safetensors"]]}}}},
+    }
+
+    def open_model_info(req, *, timeout):
+        path = req.selector
+        paths.append(path)
+        if paths.count(path) == 1:
+            raise URLError(socket.timeout("The handshake operation timed out"))
+        return io.BytesIO(json.dumps(payloads[path]).encode())
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_model_info)
+    monkeypatch.setattr(engines.time, "sleep", Mock())
+    result = engines.comfyui_preflight(
+        '{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"selected.safetensors"}}}',
+        comfyui_instance["id"])
+    assert result["ok"], result
+    assert paths == [path for path in payloads for _ in range(2)]
 
 
 def test_comfyui_preflight_reports_missing_nodes_and_models(comfyui_instance, monkeypatch):

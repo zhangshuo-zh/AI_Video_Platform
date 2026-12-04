@@ -217,13 +217,13 @@ def _request(url: str, *, label: str, deadline: float, idle: float,
         if metrics is not None:
             metrics["response_state"] = "failed"
         raise _VisionError(424, f"{label}服务地址未通过安全检查") from None
-    except TimeoutError:
-        raise _VisionError(504, f"{label}推理超时，请减少参考图或更换通道") from None
     except URLError as exc:
-        if isinstance(exc.reason, TimeoutError):
+        if safenet.is_transport_timeout(exc.reason):
             raise _VisionError(504, f"{label}连接超时") from None
         raise _VisionError(503, f"{label}无法连接，请检查服务或网络", unavailable=True) from None
-    except (OSError, HTTPException):
+    except (OSError, HTTPException) as exc:
+        if safenet.is_transport_timeout(exc):
+            raise _VisionError(504, f"{label}推理超时，请减少参考图或更换通道") from None
         raise _VisionError(502, f"{label}连接中断") from None
     except (ValueError, TypeError, RecursionError):
         raise _VisionError(502, f"{label}响应格式无效") from None

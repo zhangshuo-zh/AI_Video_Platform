@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import ssl
 from urllib.parse import urlparse
 
 # 云元数据接口的常见主机名。名称先拦一次，免得依赖解析结果。
@@ -49,6 +50,16 @@ ALLOWED_SCHEMES = ("http", "https")
 
 class UnsafeTarget(ValueError):
     """这个地址平台不替人去连。路由层转 422，worker 侧记成一条明确的失败原因。"""
+
+
+def is_transport_timeout(reason: object) -> bool:
+    """socket.timeout 是 TimeoutError 的别名；SSL 层还可能用 SSLError 报握手或读取超时。"""
+    if isinstance(reason, TimeoutError):
+        return True
+    if isinstance(reason, ssl.SSLError):
+        detail = str(reason).lower()
+        return "timed out" in detail or "timeout" in detail
+    return False
 
 
 def _ip_of(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:

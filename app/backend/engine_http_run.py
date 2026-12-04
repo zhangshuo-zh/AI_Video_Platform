@@ -24,6 +24,7 @@ import base64
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import uuid
@@ -50,11 +51,14 @@ def _comfyui_headers(secret_env: str) -> dict[str, str]:
     return headers
 
 
+def _comfyui_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
+    safenet.check_url(url)
+    return _safe_read_with_retry(lambda: Request(url, headers=headers, method="GET"), timeout=timeout)
+
+
 def _comfyui_checkpoints(endpoint: str, headers: dict[str, str], timeout: float) -> list[str]:
     url = f"{endpoint.rstrip('/')}/object_info/CheckpointLoaderSimple"
-    safenet.check_url(url)
-    with safenet.safe_urlopen(Request(url, headers=headers, method="GET"), timeout=timeout) as resp:
-        raw = resp.read()
+    raw = _comfyui_get(url, headers, timeout)
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError) as exc:
@@ -69,9 +73,7 @@ def _comfyui_checkpoints(endpoint: str, headers: dict[str, str], timeout: float)
     # FLUX.1-Kontext 等扩散模型在 ComfyUI 中位于 models/unet/diffusion_models，由 UNETLoader 暴露
     try:
         unet_url = f"{endpoint.rstrip('/')}/object_info/UNETLoader"
-        safenet.check_url(unet_url)
-        with safenet.safe_urlopen(Request(unet_url, headers=headers, method="GET"), timeout=timeout) as uresp:
-            udata = json.loads(uresp.read())
+        udata = json.loads(_comfyui_get(unet_url, headers, timeout))
         uopts = udata["UNETLoader"]["input"]["required"]["unet_name"][0]
         if isinstance(uopts, list):
             for uname in uopts:
@@ -102,8 +104,9 @@ def _safe_read_with_retry(
     retries: int = 3,
     delay: float = 0.6,
     max_bytes: int | None = None,
+    handshake_only: bool = False,
 ) -> bytes:
-    """对 ngrok 等隧道偶发断连（RemoteDisconnected）做短重试；HTTP 4xx/5xx 与安全拦截不重试。"""
+    """读取操作可重试瞬断和超时。普通图片上传仅在 TLS 握手超时后重发。"""
     for attempt in range(retries):
         try:
             with safenet.safe_urlopen(make_request(), timeout=timeout) as resp:
@@ -118,8 +121,10 @@ def _safe_read_with_retry(
         except (HTTPError, safenet.UnsafeTarget):
             raise
         except (URLError, OSError, HTTPException) as exc:
-            reason = getattr(exc, "reason", exc)
-            if isinstance(reason, (ConnectionRefusedError, TimeoutError)) or attempt + 1 >= retries:
+            reason = exc.reason if isinstance(exc, URLError) else exc
+            if attempt + 1 >= retries or isinstance(reason, (ConnectionRefusedError, ssl.SSLCertVerificationError)):
+                raise
+            if handshake_only and not (safenet.is_transport_timeout(reason) and "handshake" in str(reason).lower()):
                 raise
             time.sleep(delay)
     raise RuntimeError("unreachable")
@@ -145,6 +150,7 @@ def _comfyui_upload_image(endpoint: str, init_path: Path, headers: dict[str, str
             headers={**headers, "Content-Type": f"multipart/form-data; boundary={boundary}"},
         ),
         timeout=timeout,
+        handshake_only=True,
     )
     data = json.loads(raw.decode("utf-8", "replace"))
     return str(data.get("name") or init_path.name)
@@ -209,7 +215,7 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
                            message="参考底图不存在", endpoint=endpoint)
         try:
             uploaded_name = _comfyui_upload_image(endpoint, init_path, headers, timeout)
-        except (HTTPError, URLError, OSError, ValueError) as exc:
+        except (OSError, HTTPException, ValueError) as exc:
             return _finish(receipt_path, ok=False, code="comfyui_upload_failed",
                            message=f"上传参考底图到 ComfyUI 失败：{exc}", endpoint=endpoint)
         for node in workflow.values():

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import uuid
@@ -42,7 +43,9 @@ def _request(url: str, deadline: float, data: bytes | None = None,
     if content_type:
         request_headers["Content-Type"] = content_type
     req = Request(url, data=data, headers=request_headers)
-    for attempt in range(3):
+    # 超分上传使用固定的随机文件名并显式 overwrite；提交工作流可能已入队，只能发一次。
+    attempts = 3 if data is None or url.endswith("/upload/image") else 1
+    for attempt in range(attempts):
         try:
             with safenet.safe_urlopen(req, timeout=_timeout(deadline)) as response:
                 chunks = []
@@ -59,9 +62,12 @@ def _request(url: str, deadline: float, data: bytes | None = None,
                 return b"".join(chunks)
         except HTTPError as exc:
             raise ContentOperationError(502, f"ComfyUI 请求失败（HTTP {exc.code}），请检查模型及节点配置") from exc
-        except (URLError, TimeoutError, OSError, HTTPException, ValueError) as exc:
-            reason = getattr(exc, "reason", exc)
-            if isinstance(reason, (ConnectionRefusedError, TimeoutError)) or attempt >= 2 or time.monotonic() + 0.5 >= deadline:
+        except ValueError as exc:
+            raise ContentOperationError(502, f"ComfyUI 连接失败：{exc}") from exc
+        except (OSError, HTTPException) as exc:
+            reason = exc.reason if isinstance(exc, URLError) else exc
+            if (attempt + 1 >= attempts or time.monotonic() + 0.5 >= deadline
+                    or isinstance(reason, (ConnectionRefusedError, ssl.SSLCertVerificationError))):
                 raise ContentOperationError(502, f"ComfyUI 连接失败：{exc}") from exc
             time.sleep(0.5)
     raise ContentOperationError(502, "ComfyUI 连接失败")

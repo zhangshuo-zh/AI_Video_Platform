@@ -5,12 +5,14 @@ import io
 import json
 import math
 import shutil
+import ssl
 import struct
 import subprocess
 import urllib.parse
 import uuid
 import wave
 from pathlib import Path
+from urllib.error import URLError
 
 import pytest
 
@@ -336,7 +338,7 @@ def test_m4_comfyui_rejects_prompt_node_errors_before_polling(tmp_path, monkeypa
     assert not out_path.exists()
 
 
-@pytest.mark.parametrize("reply", ["disconnect", "invalid-shape"])
+@pytest.mark.parametrize("reply", ["disconnect", "invalid-shape", "read-timeout"])
 def test_m4_comfyui_submit_failure_does_not_requeue(tmp_path, monkeypatch, reply):
     from http.client import RemoteDisconnected
 
@@ -346,6 +348,8 @@ def test_m4_comfyui_submit_failure_does_not_requeue(tmp_path, monkeypatch, reply
         requests_seen.append((req.get_method(), urllib.parse.urlparse(req.full_url).path))
         if reply == "disconnect":
             raise RemoteDisconnected("提交后连接断开")
+        if reply == "read-timeout":
+            raise TimeoutError("timed out waiting for response headers")
         return io.BytesIO(b"[]")
 
     monkeypatch.setattr(safenet, "safe_urlopen", open_comfyui)
@@ -357,7 +361,65 @@ def test_m4_comfyui_submit_failure_does_not_requeue(tmp_path, monkeypatch, reply
 
     assert code == 1
     assert requests_seen == [("POST", "/prompt")]
-    assert json.loads(receipt_path.read_text())["error"] == "comfyui_submit_failed"
+    receipt = json.loads(receipt_path.read_text())
+    assert receipt["error"] == "comfyui_submit_failed"
+    assert receipt["submission_uncertain"] is True
+
+
+@pytest.mark.parametrize(("stage", "error"), [
+    ("/upload/image", URLError(TimeoutError("_ssl.c:989: The handshake operation timed out"))),
+    ("/history/task", ssl.SSLError("The read operation timed out")),
+    ("/view", TimeoutError("timed out")),
+])
+def test_comfyui_recovers_transient_timeout(tmp_path, monkeypatch, stage, error):
+    image = _write_test_png(tmp_path / "source.png")
+    history = b'{"task":{"outputs":{"1":{"images":[{"filename":"result.png"}]}}}}'
+    replies = {
+        "/upload/image": b'{"name":"in.png"}', "/prompt": b'{"prompt_id":"task"}',
+        "/history/task": history, "/view": image.read_bytes(),
+    }
+    paths = []
+
+    def open_comfyui(req, *, timeout):
+        path = urllib.parse.urlparse(req.full_url).path
+        paths.append(path)
+        if path == stage and paths.count(path) == 1:
+            raise error
+        return io.BytesIO(replies[path])
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_comfyui)
+    monkeypatch.setattr(engine_http_run.time, "sleep", lambda _: None)
+    output, receipt = tmp_path / "result.png", tmp_path / "receipt.json"
+    code = engine_http_run._run_comfyui(
+        {"init_image": str(image), "workflow": {"1": {"class_type": "LoadImage"}}},
+        "https://192.0.2.1", output, receipt)
+    assert code == 0, receipt.read_text()
+    expected = list(replies)
+    expected.insert(expected.index(stage), stage)
+    assert paths == expected
+    assert output.read_bytes() == image.read_bytes()
+
+
+def test_comfyui_upload_response_timeout_is_not_replayed(tmp_path, monkeypatch):
+    class SlowResponse(io.BytesIO):
+        def read(self, size=-1):
+            raise TimeoutError("The read operation timed out")
+
+    paths = []
+
+    def open_upload(req, *, timeout):
+        paths.append(req.selector)
+        return SlowResponse()
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_upload)
+    image = tmp_path / "source.png"
+    image.write_bytes(b"test upload")
+    receipt = tmp_path / "receipt.json"
+    code = engine_http_run._run_comfyui(
+        {"init_image": str(image), "workflow": {"1": {"class_type": "LoadImage"}}},
+        "https://192.0.2.1", tmp_path / "result.png", receipt)
+    assert code == 1 and json.loads(receipt.read_text())["error"] == "comfyui_upload_failed"
+    assert paths == ["/upload/image"]
 
 
 def test_comfyui_重试恢复原任务并复核原端点(tmp_path, monkeypatch, fresh_project, clean_queue):

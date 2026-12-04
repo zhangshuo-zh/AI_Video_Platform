@@ -1,5 +1,8 @@
 import io
 import json
+import ssl
+from urllib.error import URLError
+from urllib.parse import urlsplit
 import pytest
 from PIL import Image
 from config import FILES_DIR
@@ -30,6 +33,35 @@ def png():
     stream = io.BytesIO()
     Image.new('RGB', (16, 12)).save(stream, format='PNG')
     return stream.getvalue()
+
+
+@pytest.mark.parametrize("stage", ["history", "prompt"])
+def test_upscale_transport_retry(setup_asset, monkeypatch, stage):
+    client, aid, old = setup_asset
+    paths = []
+    responses = {"/upload/image": b'{"name":"input.png"}', "/prompt": b'{"prompt_id":"abc"}',
+                 "/history/abc": b'{"abc":{"outputs":{"4":{"images":[{"filename":"out.png"}]}}}}',
+                 "/view": png()}
+
+    def open_comfyui(req, *, timeout):
+        path = urlsplit(req.full_url).path
+        paths.append(path)
+        if stage == "prompt" and path == "/prompt":
+            raise URLError(ssl.SSLError("The read operation timed out"))
+        if stage == "history" and path == "/history/abc" and paths.count(path) == 1:
+            raise URLError(TimeoutError("_ssl.c:989: The handshake operation timed out"))
+        return io.BytesIO(responses[path])
+
+    monkeypatch.setattr(up.safenet, "safe_urlopen", open_comfyui)
+    monkeypatch.setattr(up.time, "sleep", lambda _: None)
+    response = client.post(f"/api/assets/{aid}/images/upscale", json={"path": old})
+    if stage == "prompt":
+        assert response.status_code == 502
+        assert paths == ["/upload/image", "/prompt"]
+    else:
+        assert response.status_code == 200, response.text
+        assert paths == ["/upload/image", "/prompt", "/history/abc", "/history/abc", "/view"]
+        assert (FILES_DIR / response.json()["new_path"]).read_bytes() == responses["/view"]
 
 @pytest.mark.parametrize('replace', [True, False])
 def test_upscale(setup_asset, monkeypatch, replace):

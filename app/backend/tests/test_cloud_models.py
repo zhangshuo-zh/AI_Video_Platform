@@ -2,6 +2,7 @@ import io
 import json
 import os
 import sqlite3
+import ssl
 import stat
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from urllib.error import URLError
 
 import pytest
 
@@ -123,6 +125,21 @@ worker._validate({"id": 1, "capability": "text", "execution_mode": "cloud",
     assert result.returncode == 0, result.stderr
     monkeypatch.setenv("GEMINI_API_KEY", "rotated-key")
     assert cloud_models.cached_gemini_cloud_models() == ()
+
+
+@pytest.mark.parametrize("error", [
+    URLError(ssl.SSLError("The handshake operation timed out")),
+    ssl.SSLError("The read operation timed out"),
+])
+def test_sync_reports_ssl_timeout(gemini_sync, monkeypatch, error):
+    def timed_out(req, *, timeout):
+        raise error
+
+    monkeypatch.setattr(cloud_models.safenet, "safe_urlopen", timed_out)
+    with pytest.raises(cloud_models.CloudModelSyncError) as caught:
+        cloud_models.sync_gemini_cloud_models()
+    assert caught.value.status_code == 504
+    assert not cloud_models._snapshot_path().exists()
 
 
 def test_sync_deadline_is_shared_across_pages(gemini_sync, monkeypatch):

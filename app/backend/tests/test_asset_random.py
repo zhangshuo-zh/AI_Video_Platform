@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import ssl
+from urllib.error import URLError
 
 import pytest
 
@@ -145,9 +147,14 @@ def test_random_character_timeout_message_is_contextual(as_role, seeded, monkeyp
         assert "参考图" not in detail
 
 
-@pytest.mark.parametrize("provider", ["gemini", "deepseek", "chatgpt"])
-def test_random_character_cloud_timeout_suggests_faster_models(as_role, seeded, monkeypatch, provider):
-    from urllib.error import HTTPError, URLError
+@pytest.mark.parametrize(("provider", "error"), [
+    ("gemini", None),
+    ("deepseek", URLError(TimeoutError())),
+    ("chatgpt", URLError(ssl.SSLError("The handshake operation timed out"))),
+    ("deepseek", ssl.SSLError("The read operation timed out")),
+])
+def test_random_character_cloud_timeout_suggests_faster_models(as_role, seeded, monkeypatch, provider, error):
+    from urllib.error import HTTPError
 
     from services import asset_random
     from services.asset_vision_transport import safenet
@@ -157,13 +164,16 @@ def test_random_character_cloud_timeout_suggests_faster_models(as_role, seeded, 
     monkeypatch.setattr(asset_random.chatgpt_plan, "access_token", lambda *args, **kwargs: "test-token")
     monkeypatch.setattr(safenet, "check_url", lambda url: url)
 
+    calls = []
+
     def slow_provider(req, *, timeout):
+        calls.append(req.get_method())
         if provider == "gemini":
             assert timeout == 75
             body = json.loads(req.data)
             assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
             raise HTTPError(req.full_url, 504, "Gateway Timeout", {}, None)
-        raise URLError(TimeoutError())
+        raise error
 
     monkeypatch.setattr(safenet, "safe_urlopen", slow_provider)
     payload = {"execution_mode": "cloud", "provider_code": provider}
@@ -174,6 +184,7 @@ def test_random_character_cloud_timeout_suggests_faster_models(as_role, seeded, 
         response = c.post(f"/api/projects/{pid}/assets/random-character", json=payload)
 
     assert response.status_code == 504
+    assert calls == ["POST"]
     detail = response.json()["detail"]
     assert "云端模型" in detail and provider in detail
     assert "本地模型首次加载可能较慢" not in detail

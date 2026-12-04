@@ -299,12 +299,12 @@ def sync_gemini_cloud_models(*, force: bool = False) -> dict:
         if exc.code in (401, 403):
             raise CloudModelSyncError(424, "Gemini 无法验证供应商密钥") from None
         raise CloudModelSyncError(502, f"Gemini 模型目录返回 HTTP {exc.code}") from None
-    except (TimeoutError, URLError) as exc:
+    except (OSError, HTTPException, ValueError, RecursionError) as exc:
         reason = exc.reason if isinstance(exc, URLError) else exc
-        if isinstance(reason, TimeoutError):
+        if safenet.is_transport_timeout(reason):
             raise CloudModelSyncError(504, "同步 Gemini 模型目录超时") from None
-        raise CloudModelSyncError(502, "无法连接 Gemini 模型目录") from None
-    except (OSError, HTTPException, ValueError, RecursionError):
+        if isinstance(exc, URLError):
+            raise CloudModelSyncError(502, "无法连接 Gemini 模型目录") from None
         raise CloudModelSyncError(502, "无法读取 Gemini 模型目录，请检查端点与网络") from None
 
 
