@@ -470,7 +470,7 @@ function renderCharacterTools(data, isNew, hidden) {
             <option value="">默认参数（不套模板）</option>
           </select>
         </label>
-        <label class="ad-character-field" id="ad-tv-inst-wrap" hidden><span>节点实例</span>
+        <label class="ad-character-field" id="ad-tv-inst-wrap"><span>节点实例</span>
           <select class="ctl" id="ad-tv-instance" aria-label="ComfyUI 节点实例">
             <option value="">默认启用实例</option>
           </select>
@@ -2084,8 +2084,10 @@ export function mountDetail(root, id) {
       tvLoraWrap.classList.toggle('is-disabled', !isComfy);
     }
     if (tvLoraSel) tvLoraSel.disabled = !isComfy;
+    if (tvInstWrap) tvInstWrap.hidden = false;
     if (!isComfy) {
-      tvInstWrap.hidden = true;
+      if (tvInstWrap) tvInstWrap.classList.add('is-disabled');
+      if (tvInstSel) tvInstSel.disabled = true;
       feedback.hidden = true;
       if (tvCkptSel.options.length === 1 && !tvCkptSel.value) {
         tvCkptSel.options[0].textContent = '仅 ComfyUI 时生效';
@@ -2098,7 +2100,9 @@ export function mountDetail(root, id) {
       const instances = await loadComfyInstances();
       if (!tvInstSel.isConnected || request !== instanceRequest) return;
       tvInstSel.innerHTML = instanceOptionsMarkup(instances, rememberedInstanceId());
-      if (tvInstWrap) tvInstWrap.hidden = instances.length <= 1;
+      const instDisabled = instances.length <= 1;
+      if (tvInstWrap) tvInstWrap.classList.toggle('is-disabled', instDisabled);
+      tvInstSel.disabled = instDisabled;
     }
     await syncComfyCheckpointsOnly();
     void syncLeadCheckpoint();

@@ -639,6 +639,7 @@ def main() -> int:
         kind_guard = P.eval_js(cdp, """(() => {
           const btn = document.querySelector('[data-complete-from-cover]');
           const sel = document.querySelector('#ad-kind');
+          const studioInstVisible = !document.querySelector('#ad-tv-inst-wrap')?.hidden;
           const initiallyHidden = !!btn?.hidden;
           sel.value = 'prop';
           sel.dispatchEvent(new Event('change', { bubbles: true }));
@@ -646,10 +647,10 @@ def main() -> int:
           sel.value = 'scene';
           sel.dispatchEvent(new Event('change', { bubbles: true }));
           const reEnabledOnRevert = !btn?.disabled;
-          return { initiallyHidden, disabledOnChange, reEnabledOnRevert };
+          return { initiallyHidden, disabledOnChange, reEnabledOnRevert, studioInstVisible };
         })()""")
         check("已有场景无图隐藏补全钮，未保存改类型时禁用且切回恢复",
-              kind_guard == {"initiallyHidden": True, "disabledOnChange": True, "reEnabledOnRevert": True},
+              kind_guard == {"initiallyHidden": True, "disabledOnChange": True, "reEnabledOnRevert": True, "studioInstVisible": True},
               str(kind_guard))
 
         # 不被引用的资产：确认钮必须真的可点。只验"被引用时禁用"的话，
