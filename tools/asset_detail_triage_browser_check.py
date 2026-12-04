@@ -787,6 +787,35 @@ def main() -> int:
               and (modal_check or {}).get("purposes") == ["机位结构", "光影时段", "材质细节"]
               and "本地生图任务" in (modal_check or {}).get("estText", ""),
               str(modal_check))
+        ref_filter_check = P.eval_js(cdp, r"""(async () => {
+          const { attachEngineFilter, supportsRefImage } = await import('/js/engine-model-picker.js');
+          const opts = [
+            { backend: 'local', provider: 'mflux', model: 'flux1-schnell', adapter_label: 'FLUX.1', health_state: 'ok', models: [{ code: 'flux1-schnell', params: [{ name: 'width' }, { name: 'height' }] }] },
+            { backend: 'local', provider: 'comfyui', model: 'comfyui-workflow', adapter_label: 'ComfyUI', health_state: 'ok', models: [{ code: 'comfyui-workflow', params: [{ name: 'image' }, { name: 'width' }] }] },
+          ];
+          const host = document.createElement('div');
+          const sel = document.createElement('select');
+          host.appendChild(sel);
+          attachEngineFilter(sel, opts, { requireRefImage: true });
+          const engDisabled = [...host.querySelectorAll('.emp-engine option')].map((o) => [o.value, o.disabled, o.textContent]);
+          return {
+            mfluxOk: supportsRefImage(opts[0]),
+            comfyOk: supportsRefImage(opts[1]),
+            selectedVal: sel.value,
+            engDisabled,
+          };
+        })()""")
+        check("参考图场景自动跳过并置灰不支持参考图的纯文生图模型",
+              ref_filter_check == {
+                  "mfluxOk": False,
+                  "comfyOk": True,
+                  "selectedVal": "local|comfyui|comfyui-workflow",
+                  "engDisabled": [
+                      ["local|mflux", True, "本地 · FLUX.1（不支持参考图）"],
+                      ["local|comfyui", False, "本地 · ComfyUI (1)"],
+                  ],
+              },
+              str(ref_filter_check))
         time.sleep(0.8)
         submitted_calls = P.eval_js(cdp, """(() => (window.__coverGenCalls || []).map((c) => ({
           image: c.params?.image,

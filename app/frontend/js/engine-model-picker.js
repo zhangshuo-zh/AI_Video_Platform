@@ -22,6 +22,15 @@ export function saveRememberedModel(key, val) {
 /**
  * 从可用槽位清单里按「引擎 (backend|provider)」去重聚合，方便两级联动控件复用。
  */
+export function supportsRefImage(opt) {
+  const models = Array.isArray(opt?.models) ? opt.models : [];
+  if (!models.length) return true;
+  const matched = models.find((m) => m.code === opt.model) || models[0];
+  const params = Array.isArray(matched?.params) ? matched.params : [];
+  if (!params.length) return true;
+  return params.some((p) => p?.name === 'image');
+}
+
 export function uniqueEnginesFromOptions(options = []) {
   const map = new Map();
   for (const o of options) {
@@ -30,6 +39,7 @@ export function uniqueEnginesFromOptions(options = []) {
     const key = `${backend}|${provider}`;
     const existing = map.get(key);
     const healthy = !BAD_HEALTH.has(o.health_state);
+    const hasRef = supportsRefImage(o);
     if (!existing) {
       map.set(key, {
         key,
@@ -38,27 +48,31 @@ export function uniqueEnginesFromOptions(options = []) {
         label: o.adapter_label || provider,
         count: 1,
         hasHealthy: healthy,
+        hasRefImage: hasRef,
       });
     } else {
       existing.count += 1;
       if (healthy) existing.hasHealthy = true;
+      if (hasRef) existing.hasRefImage = true;
     }
   }
   return [...map.values()];
 }
 
-function pickPreferredOption(list, preferredValue = '') {
+function pickPreferredOption(list, preferredValue = '', requireRefImage = false) {
   if (!list.length) return null;
+  const pool = requireRefImage ? list.filter(supportsRefImage) : list;
+  const active = pool.length ? pool : list;
   if (preferredValue) {
-    const exact = list.find((o) => `${o.backend}|${o.provider}|${o.model}` === preferredValue);
+    const exact = active.find((o) => `${o.backend}|${o.provider}|${o.model}` === preferredValue);
     if (exact) return exact;
   }
-  return list.find((o) => o.backend === 'local' && !BAD_HEALTH.has(o.health_state)
+  return active.find((o) => o.backend === 'local' && !BAD_HEALTH.has(o.health_state)
       && (o.health_state === 'ok' || o.validation_state === 'ok'))
-    || list.find((o) => !BAD_HEALTH.has(o.health_state)
+    || active.find((o) => !BAD_HEALTH.has(o.health_state)
       && (o.health_state === 'ok' || o.validation_state === 'ok'))
-    || list.find((o) => !BAD_HEALTH.has(o.health_state))
-    || list[0];
+    || active.find((o) => !BAD_HEALTH.has(o.health_state))
+    || active[0];
 }
 
 /**
@@ -75,11 +89,12 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
     healthLabel = {},
     engineAriaLabel = '选择引擎',
     wrapClass = '',
+    requireRefImage = false,
   } = cfg;
 
   const remembered = readRememberedModel(storageKey);
-  const initialOption = pickPreferredOption(options, remembered)
-    || pickPreferredOption(options, modelSel.value);
+  const initialOption = pickPreferredOption(options, remembered, requireRefImage)
+    || pickPreferredOption(options, modelSel.value, requireRefImage);
   const initialVal = initialOption
     ? `${initialOption.backend}|${initialOption.provider}|${initialOption.model}`
     : modelSel.value;
@@ -96,6 +111,9 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
   const engineOptMarkup = (e) => {
     const tag = e.backend === 'cloud' ? '云端' : '本地';
     const name = shortEngineLabel(e.label) || e.provider;
+    if (requireRefImage && !e.hasRefImage) {
+      return `<option value="${escapeHtml(e.key)}" disabled>${tag} · ${escapeHtml(name)}（不支持参考图）</option>`;
+    }
     const suffix = e.hasHealthy ? ` (${e.count})` : ` (${e.count}·不可用)`;
     return `<option value="${escapeHtml(e.key)}">${tag} · ${escapeHtml(name)}${escapeHtml(suffix)}</option>`;
   };
@@ -125,17 +143,19 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
   const syncModels = (targetVal = '', dispatchChange = false) => {
     const engineKey = engineSel.value;
     const filtered = options.filter((o) => `${o.backend}|${o.provider}` === engineKey);
-    const chosen = pickPreferredOption(filtered, targetVal || readRememberedModel(storageKey));
+    const chosen = pickPreferredOption(filtered, targetVal || readRememberedModel(storageKey), requireRefImage);
     const chosenVal = chosen ? `${chosen.backend}|${chosen.provider}|${chosen.model}` : '';
     modelSel.innerHTML = filtered.map((o) => {
       const val = `${o.backend}|${o.provider}|${o.model}`;
+      const noRef = requireRefImage && !supportsRefImage(o);
       const isBad = BAD_HEALTH.has(o.health_state);
       const warn = isBad
         ? (o.backend === 'local' && o.provider === 'ollama'
           ? '（未启动，将自动拉起）'
           : `（${healthLabel[o.health_state] || '不可用'}）`)
         : (o.validation_state === 'ok' ? '（已验证）' : '');
-      return `<option value="${escapeHtml(val)}"${val === chosenVal ? ' selected' : ''}>${escapeHtml(o.model)}${escapeHtml(warn)}</option>`;
+      const refSuffix = noRef ? '（不支持参考图）' : '';
+      return `<option value="${escapeHtml(val)}"${val === chosenVal ? ' selected' : ''}${noRef ? ' disabled' : ''}>${escapeHtml(o.model)}${escapeHtml(warn)}${refSuffix}</option>`;
     }).join('');
     if (chosenVal) modelSel.value = chosenVal;
     if (dispatchChange) {

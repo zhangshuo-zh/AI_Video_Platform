@@ -13,7 +13,7 @@ import {
 import { bindModalDismiss, confirmDanger, errorBox, escapeHtml, formatMoney, run, safeOpenUrl, skeleton } from '../util.js';
 import { diagnosisHtml } from './diagnosis.js';
 import { openComfyGraphModal } from '../comfyui-graph.js';
-import { attachEngineFilter } from '../engine-model-picker.js';
+import { attachEngineFilter, supportsRefImage } from '../engine-model-picker.js';
 import { HEALTH_LABEL, jobTone, publicStatus } from '../validation.js';
 import { getSub, setParam, setSub } from '../navstate.js';
 import { closeDetail, openDetail } from '../router.js';
@@ -3139,6 +3139,7 @@ export function mountDetail(root, id) {
         storageKey: 'asset_detail_image',
         healthLabel: HEALTH_LABEL,
         engineAriaLabel: '表情差分生图引擎',
+        requireRefImage: true,
       });
     }
     const estEl = dialog.querySelector('[data-expr-estimate]');
@@ -3401,6 +3402,7 @@ export function mountDetail(root, id) {
           storageKey: 'asset_detail_image',
           healthLabel: HEALTH_LABEL,
           engineAriaLabel: '形态视角生图引擎',
+          requireRefImage: true,
         });
       }
       const estEl = dialog.querySelector('[data-vv-estimate]');
@@ -3661,7 +3663,8 @@ export function mountDetail(root, id) {
       ? imgOpts.map((o) => {
         const val = `${o.backend}|${o.provider}|${o.model}`;
         const tag = o.backend === 'cloud' ? '云端' : '本地';
-        return `<option value="${escapeHtml(val)}"${val === rawPick ? ' selected' : ''}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
+        const noRef = !supportsRefImage(o);
+        return `<option value="${escapeHtml(val)}"${val === rawPick && !noRef ? ' selected' : ''}${noRef ? ' disabled' : ''}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${noRef ? '（不支持参考图）' : ''}</option>`;
       }).join('')
       : `<option value="${escapeHtml(rawPick)}" selected>${escapeHtml(rawPick.replace(/\|/g, ' / '))}</option>`;
     const checksHtml = preFollowSpecs.map((sp) => `
@@ -3687,8 +3690,10 @@ export function mountDetail(root, id) {
         storageKey: 'asset_detail_image',
         healthLabel: HEALTH_LABEL,
         engineAriaLabel: '按主图补全生图引擎',
+        requireRefImage: true,
       });
-      if (rawPick && [...modelSel.options].some((o) => o.value === rawPick)) {
+      const rawOpt = imgOpts.find((o) => `${o.backend}|${o.provider}|${o.model}` === rawPick);
+      if (rawPick && (!rawOpt || supportsRefImage(rawOpt)) && [...modelSel.options].some((o) => o.value === rawPick && !o.disabled)) {
         modelSel.value = rawPick;
       }
     }
@@ -3702,8 +3707,14 @@ export function mountDetail(root, id) {
     };
     const updateEstimate = () => {
       const count = selectedPurposes().length;
+      const selOptEl = modelSel?.selectedOptions?.[0];
       const [mode, prov, mod] = (modelSel?.value || '').split('|');
       const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+      if (selOptEl?.disabled) {
+        estEl.textContent = '当前所选模型不支持传入参考图，请改选支持参考图的引擎（如 ComfyUI / 云端模型）。';
+        submitBtn.disabled = true;
+        return;
+      }
       if (!count) {
         estEl.textContent = `请至少勾选 1 个${coverMeta.unitWord}。`;
         submitBtn.disabled = true;
