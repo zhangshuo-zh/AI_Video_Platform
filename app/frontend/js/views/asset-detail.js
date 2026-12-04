@@ -3338,15 +3338,15 @@ export function mountDetail(root, id) {
         ? [
           {
             key: 'layout', purpose: '机位结构', label: '机位结构', width: 1280, height: 720,
-            prompt: `Keep the exact same architecture, landmarks, spatial layout, materials, and art style from the reference scene image (no characters, empty environment); render an alternate medium-wide architectural angle for "${v.name}": ${viewDesc}`,
+            prompt: `Change the camera perspective dramatically while preserving the architectural style, materials, and landmarks from the reference scene image (no characters, empty scene): move the camera forward into the space and shoot from a dynamic 45-degree oblique low angle looking upward for "${v.name}": ${viewDesc}`,
           },
           {
             key: 'lighting', purpose: '光影时段', label: '光影时段', width: 1280, height: 720,
-            prompt: `Keep the exact same architecture, landmarks, and spatial layout from the reference scene image (no characters, empty environment); render atmospheric lighting and weather mood study for "${v.name}": ${viewDesc}`,
+            prompt: `Relight the exact same architecture and environment from the reference scene image into a dramatic golden twilight / dusk mood with warm sunset rays, deep cool shadows, and glowing atmospheric contrast (no characters, empty scene) for "${v.name}": ${viewDesc}`,
           },
           {
-            key: 'detail', purpose: '材质细节', label: '材质细节', width: 1280, height: 720,
-            prompt: `Keep the exact same materials, textures, and landmarks from the reference scene image (no characters, empty environment); render a close-up architectural and material detail shot for "${v.name}": ${viewDesc}`,
+            key: 'detail', purpose: '材质细节', label: '材质细节', width: 1024, height: 1024,
+            prompt: `Zoom in tightly for a macro close-up detail shot focusing ONLY on weathered stone, carved wood, and metal surface textures from the reference scene image (shallow depth of field, NO sky, NO full buildings, no characters, empty scene) for "${v.name}": ${viewDesc}`,
           },
         ]
         : (curKind === 'prop'
@@ -3593,17 +3593,17 @@ export function mountDetail(root, id) {
           },
           {
             purpose: '机位结构', label: '机位结构',
-            prompt: 'Keep the exact same environment, architecture, landmarks, and materials from the reference image; generate a medium-wide shot from an alternate camera angle showing spatial depth, pathways, entrances, and relative landmark positions consistently, empty scene with NO characters or people',
+            prompt: 'Change the camera perspective dramatically while preserving the exact same architectural style, stone and wood materials, and landmarks from the reference image: move the camera forward into the courtyard near the central steps and shoot from a dynamic 45-degree oblique low angle looking upward toward the main hall eaves and surrounding corridors, emphasizing strong foreground-to-background depth, empty scene with NO characters or people',
             params: sceneWideParams,
           },
           {
             purpose: '光影时段', label: '光影时段',
-            prompt: 'Keep the exact same environment, architecture, and landmarks from the reference image; generate an atmospheric lighting study showing dramatic light direction, shadows, weather mood, and color contrast across the exact same scene, empty scene with NO characters or people',
+            prompt: 'Relight the exact same architecture and environment from the reference image into a dramatic golden twilight dusk atmosphere: warm amber sunset rays breaking diagonally through mist, deep cool blue-violet shadows across the stone courtyard, and glowing warm lanterns along the steps with volumetric light, empty scene with NO characters or people',
             params: sceneWideParams,
           },
           {
             purpose: '材质细节', label: '材质细节',
-            prompt: 'Keep the exact same environment, materials, and signature details from the reference image; generate a close-up architectural and material detail shot focusing on stone, wood, metal textures, and signature props of the landmark, empty scene with NO characters or people',
+            prompt: 'Zoom in tightly for a macro close-up detail shot focusing ONLY on the carved weathered stone steps, mossy flagstones, aged dark-wood pillar joints, and bronze architectural ornaments from the reference image; shallow depth of field, NO wide view, NO sky, NO full buildings, empty scene with NO characters or people',
             params: sceneSqParams,
           },
         ];
