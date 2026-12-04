@@ -3672,9 +3672,24 @@ export function mountDetail(root, id) {
         <input type="checkbox" data-cc-purpose="${escapeHtml(sp.purpose)}" checked>
         <span>${escapeHtml(sp.label)}</span>
       </label>`).join('');
+    const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
+    const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
+    const initLoraVal = tvLoraSel?.value ?? 'auto';
     const dialog = referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
       <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
       <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
+      <div data-cc-comfy-wrap hidden style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
+        <label style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-cc-inst>${initInstHtml}</select></label>
+        <label style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-cc-ckpt>${initCkptHtml}</select></label>
+        <label style="display:grid;gap:4px"><span>风格 LoRA</span>
+          <select class="ctl" data-cc-lora>
+            <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
+            <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
+            <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
+            <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
+          </select>
+        </label>
+      </div>
       <div>
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${checksHtml}</div>
@@ -3697,6 +3712,59 @@ export function mountDetail(root, id) {
         modelSel.value = rawPick;
       }
     }
+    const comfyWrap = dialog.querySelector('[data-cc-comfy-wrap]');
+    const ccInstSel = dialog.querySelector('[data-cc-inst]');
+    const ccCkptSel = dialog.querySelector('[data-cc-ckpt]');
+    const ccLoraSel = dialog.querySelector('[data-cc-lora]');
+    if (ccInstSel && tvInstSel?.value) ccInstSel.value = tvInstSel.value;
+    if (ccCkptSel && tvCkptSel?.value) ccCkptSel.value = tvCkptSel.value;
+    let ccComfyLoaded = false;
+    const refreshDialogCheckpoints = async (instId = null) => {
+      if (!ccCkptSel || !dialog.isConnected) return;
+      const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
+      if (!dialog.isConnected) return;
+      checkpointData = data;
+      const preferred = ccCkptSel.value || tvCkptSel?.value || rememberedCheckpoint('comfyui');
+      const { html, value } = checkpointOptionsMarkup(data, preferred, { emptyLabel: '自动匹配' });
+      ccCkptSel.innerHTML = html;
+      ccCkptSel.disabled = !data.ok && !data.checkpoints.length;
+      if (value) ccCkptSel.value = value;
+      if (tvCkptSel) {
+        tvCkptSel.innerHTML = html;
+        tvCkptSel.disabled = ccCkptSel.disabled;
+        if (value) tvCkptSel.value = value;
+      }
+    };
+    const syncDialogComfy = async () => {
+      const [, prov] = (modelSel?.value || '').split('|');
+      const isComfy = prov === 'comfyui';
+      if (comfyWrap) comfyWrap.hidden = !isComfy;
+      if (!isComfy || ccComfyLoaded) return;
+      ccComfyLoaded = true;
+      const instances = await loadComfyInstances();
+      if (!dialog.isConnected) return;
+      if (ccInstSel) {
+        const instMarkup = instanceOptionsMarkup(instances, ccInstSel.value || tvInstSel?.value || rememberedInstanceId());
+        ccInstSel.innerHTML = instMarkup.html;
+        if (instMarkup.value) ccInstSel.value = instMarkup.value;
+        ccInstSel.disabled = !instances.length;
+      }
+      const chosenInst = ccInstSel?.value ? Number(ccInstSel.value) : null;
+      await refreshDialogCheckpoints(chosenInst);
+    };
+    ccInstSel?.addEventListener('change', () => {
+      rememberInstanceId(ccInstSel.value);
+      if (tvInstSel && [...tvInstSel.options].some((o) => o.value === ccInstSel.value)) tvInstSel.value = ccInstSel.value;
+      refreshDialogCheckpoints(ccInstSel.value ? Number(ccInstSel.value) : null);
+    });
+    ccCkptSel?.addEventListener('change', () => {
+      if (ccCkptSel.value) rememberCheckpoint('comfyui', ccCkptSel.value);
+      if (tvCkptSel && [...tvCkptSel.options].some((o) => o.value === ccCkptSel.value)) tvCkptSel.value = ccCkptSel.value;
+    });
+    ccLoraSel?.addEventListener('change', () => {
+      if (tvLoraSel && [...tvLoraSel.options].some((o) => o.value === ccLoraSel.value)) tvLoraSel.value = ccLoraSel.value;
+    });
+
     const estEl = dialog.querySelector('[data-cc-estimate]');
     const submitBtn = dialog.querySelector('[data-cc-submit]');
     const selectedPurposes = () => {
@@ -3710,6 +3778,7 @@ export function mountDetail(root, id) {
       const selOptEl = modelSel?.selectedOptions?.[0];
       const [mode, prov, mod] = (modelSel?.value || '').split('|');
       const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+      syncDialogComfy();
       if (selOptEl?.disabled) {
         estEl.textContent = '当前所选模型不支持传入参考图，请改选支持参考图的引擎（如 ComfyUI / 云端模型）。';
         submitBtn.disabled = true;
@@ -3750,16 +3819,22 @@ export function mountDetail(root, id) {
       let navigated = false;
       try {
         // 未刷新本地 ComfyUI 时自动探测一次，确保实例与权重就绪
-        if (providerCode === 'comfyui' && (!checkpointData?.ok || !tvCkptSel?.value || !tvInstSel?.value)) {
+        if (providerCode === 'comfyui' && (!checkpointData?.ok || (!ccCkptSel?.value && !tvCkptSel?.value))) {
           await syncComfyCheckpoint();
           if (!checkpointData?.ok) await syncComfyCheckpointsOnly({ force: true });
         }
-        const chosenInstanceId = (providerCode === 'comfyui' && tvInstSel?.value) ? Number(tvInstSel.value) : null;
-        let chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled) ? tvCkptSel.value.trim() : '';
+        const chosenInstanceId = providerCode === 'comfyui' && (ccInstSel?.value || tvInstSel?.value)
+          ? Number(ccInstSel?.value || tvInstSel?.value)
+          : null;
+        let chosenCheckpoint = providerCode === 'comfyui'
+          ? String((ccCkptSel && !ccCkptSel.disabled ? ccCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : '')).trim()
+          : '';
         if (providerCode === 'comfyui' && !chosenCheckpoint && checkpointData?.checkpoints?.length) {
           chosenCheckpoint = checkpointData.checkpoints.find((c) => /flux.*kontext/i.test(c)) || checkpointData.checkpoints[0];
         }
-        const rawLora = (providerCode === 'comfyui' && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
+        const rawLora = providerCode === 'comfyui'
+          ? (ccLoraSel ? ccLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
+          : '';
         const chosenLora = rawLora === 'auto'
           ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
           : rawLora;
