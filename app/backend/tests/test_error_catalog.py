@@ -8,9 +8,16 @@
 2. 每条都必须把七个字段填齐（缺一栏就是界面会显示 `undefined` 的那一类缺陷）；
 3. 认不出来的码必须**承认认不出来**，并且不给"可重试"。
 """
+import ast
+import io
+import json
 import pathlib
+import sys
+
+import pytest
 
 import error_catalog as catalog
+import runners
 import worker
 
 # 任务书 §14 列的十二类，按目录标题里的关键词找
@@ -157,3 +164,52 @@ def test_没有失败的节点不硬套目录():
     assert got["diagnosis"]["known"] is True
     assert "没有异常" in got["diagnosis"]["label"]
     assert got["diagnosis"]["retryable"] is False
+
+
+def test_engine_receipt_codes_and_worker_aliases_are_registered():
+    source = pathlib.Path(__file__).resolve().parents[1] / "engine_http_run.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    codes = {node.value.value for node in ast.walk(tree) if isinstance(node, ast.keyword)
+             and node.arg == "code" and isinstance(node.value, ast.Constant) and node.value.value}
+    assert {"comfyui_submit_failed", "comfyui_no_prompt_id"} <= codes
+    for code in codes | {"comfyui_submit_unconfirmed", "http_422", "http_503"}:
+        raw = catalog.lookup(code)
+        alias = catalog.for_job(_row(error_code="provider_" + code))["diagnosis"]
+        assert raw["known"] and alias["known"], code
+        assert alias["action"] == raw["action"]
+        if code in {"comfyui_submit_failed", "comfyui_no_prompt_id", "comfyui_submit_unconfirmed"}:
+            assert not alias["retryable"] and alias["needs_human"]
+    assert not catalog.lookup("provider_http_xyz")["known"]
+    assert not catalog.lookup("provider_comfyui_new_error")["known"]
+
+
+@pytest.mark.parametrize("nested_error", [True, False])
+def test_worker_diagnosis_keeps_bounded_redacted_receipt(tmp_path, monkeypatch, nested_error):
+    key = "TEST_ENGINE_CREDENTIAL"
+    secret = "custom-credential"
+    monkeypatch.setenv(key, secret)
+    prompt = "private prompt text"
+    message = "节点校验失败 " + secret + " " + prompt + " " + "m" * 900
+    detail = "权重不存在 Bearer other-token https://example.test/x?signature=private " + "d" * 900
+    fields = {"message": message, "detail": detail}
+    code = "comfyui_submit_failed"
+    raw = {"error": {"code": code, **fields}} if nested_error else {"error": code, **fields}
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    spec = runners.RunSpec(runner="comfyui", argv=[sys.executable, "-c", "raise SystemExit(1)"],
+                           cwd=tmp_path, expected=[], media="image", meta={"result_path": str(path)},
+                           pass_env=(key,))
+    monkeypatch.setattr(worker, "_pump", lambda *a, **kw: None)
+    resources = {}
+    log = io.StringIO()
+    with pytest.raises(worker.JobFailure) as caught:
+        worker._run_spec({"id": 1, "prompt_snapshot": prompt}, spec, log, "test", resources)
+    failure = caught.value
+    diagnosis = catalog.for_job(_row(error_code=failure.code, error_message=failure.message))
+    assert diagnosis["diagnosis"]["known"] and diagnosis["error_code"] == "provider_" + code
+    stored = resources["provider"]["error"] if nested_error else resources["provider"]
+    for key, expected in (("message", "节点校验失败"), ("detail", "权重不存在")):
+        assert stored[key].startswith(expected) and len(stored[key]) <= 512
+        assert stored[key] in diagnosis["error_message"]
+    for sensitive in (secret, prompt, "other-token", "signature=private"):
+        assert sensitive not in str(resources) + failure.message + log.getvalue()

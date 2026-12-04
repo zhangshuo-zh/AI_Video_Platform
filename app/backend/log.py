@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 import logging
 import os
 import re
@@ -54,3 +55,13 @@ def sanitize_msg(msg: object, max_len: int = 300) -> str:
     if max_len > 0 and len(text) > max_len:
         return text[:max_len] + "...[已截断]"
     return text
+
+
+def receipt_text(value: str, secrets: Iterable[str] = ()) -> str:
+    """回执会进入作业详情；先隐藏凭据与签名 URL，再限制每个诊断字段的长度。"""
+    for secret in secrets:
+        if secret:
+            value = value.replace(secret, "***")
+    value = re.sub(r"""(https?://[^\s"'<>?]+)\?[^\s"'<>]+""", r"\1?<redacted>", value,
+                   flags=re.IGNORECASE)
+    return sanitize_msg(value, max_len=0)[:512]

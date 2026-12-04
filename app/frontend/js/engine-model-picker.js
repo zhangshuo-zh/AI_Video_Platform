@@ -23,10 +23,12 @@ export function saveRememberedModel(key, val) {
  * 从可用槽位清单里按「引擎 (backend|provider)」去重聚合，方便两级联动控件复用。
  */
 export function supportsRefImage(opt) {
+  if (opt?.provider === 'mock') return true; // 内置测试假适配器兼作图生图流程验收
   const models = Array.isArray(opt?.models) ? opt.models : [];
   if (!models.length) return true;
-  const matched = models.find((m) => m.code === opt.model) || models[0];
-  const params = Array.isArray(matched?.params) ? matched.params : [];
+  const matched = models.find((m) => m.code === opt.model);
+  if (!matched) return true;
+  const params = Array.isArray(matched.params) ? matched.params : [];
   if (!params.length) return true;
   return params.some((p) => p?.name === 'image');
 }
@@ -62,17 +64,17 @@ export function uniqueEnginesFromOptions(options = []) {
 function pickPreferredOption(list, preferredValue = '', requireRefImage = false) {
   if (!list.length) return null;
   const pool = requireRefImage ? list.filter(supportsRefImage) : list;
-  const active = pool.length ? pool : list;
+  if (!pool.length) return null;
   if (preferredValue) {
-    const exact = active.find((o) => `${o.backend}|${o.provider}|${o.model}` === preferredValue);
+    const exact = pool.find((o) => `${o.backend}|${o.provider}|${o.model}` === preferredValue);
     if (exact) return exact;
   }
-  return active.find((o) => o.backend === 'local' && !BAD_HEALTH.has(o.health_state)
+  return pool.find((o) => o.backend === 'local' && !BAD_HEALTH.has(o.health_state)
       && (o.health_state === 'ok' || o.validation_state === 'ok'))
-    || active.find((o) => !BAD_HEALTH.has(o.health_state)
+    || pool.find((o) => !BAD_HEALTH.has(o.health_state)
       && (o.health_state === 'ok' || o.validation_state === 'ok'))
-    || active.find((o) => !BAD_HEALTH.has(o.health_state))
-    || active[0];
+    || pool.find((o) => !BAD_HEALTH.has(o.health_state))
+    || pool[0];
 }
 
 /**
@@ -158,6 +160,7 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
       return `<option value="${escapeHtml(val)}"${val === chosenVal ? ' selected' : ''}${noRef ? ' disabled' : ''}>${escapeHtml(o.model)}${escapeHtml(warn)}${refSuffix}</option>`;
     }).join('');
     if (chosenVal) modelSel.value = chosenVal;
+    else if (requireRefImage) modelSel.value = '';
     if (dispatchChange) {
       modelSel.dispatchEvent(new Event('change', { bubbles: true }));
     }

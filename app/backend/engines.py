@@ -40,7 +40,11 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 import safenet
-from engine_http_run import _comfyui_checkpoints, _comfyui_get, _comfyui_headers, _comfyui_pick_checkpoint
+from engine_http_run import (
+    COMFYUI_LOADERS, MAX_JSON_BYTES, _comfyui_loader_models, _comfyui_get,
+    _comfyui_headers, _comfyui_model_options, _comfyui_pick_model,
+    draw_things_model, read_bounded,
+)
 from repositories.engine_instances import EngineInstanceError, engine_instances
 
 # 这一族引擎的状态来自"打一次本机服务"，不是"看一次文件系统"。
@@ -188,7 +192,7 @@ def _get_info_for(endpoint: str, engine_hint: str = "",
             # 必须单独接在下面——否则会被当成"连不上"，丢掉"有人在指路"这个信息。
             with safenet.safe_urlopen(request,
                                       timeout=timeout or _TIMEOUT_SECONDS) as response:
-                raw = response.read()
+                raw = read_bounded(response, MAX_JSON_BYTES)
             break
         except safenet.UnsafeTarget as exc:
             return {"error": f"{url} 没有发出请求：{exc}", "timed_out": False}
@@ -196,7 +200,7 @@ def _get_info_for(endpoint: str, engine_hint: str = "",
             return {"error": str(exc), "timed_out": False}
         except HTTPError as exc:
             return {"error": f"{url} 返回 HTTP {exc.code}"}
-        except OSError as exc:
+        except (OSError, HTTPException) as exc:
             reason = exc.reason if isinstance(exc, URLError) else exc
             timed_out = safenet.is_transport_timeout(reason)
             if (attempt >= 2 or (short_local_probe and timed_out)
@@ -205,10 +209,15 @@ def _get_info_for(endpoint: str, engine_hint: str = "",
             time.sleep(0.5)
     try:
         payload = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return {"error": f"{url} 的应答不是 JSON，不像这个服务的自述端点"}
     if not isinstance(payload, dict):
         return {"error": f"{url} 返回的不是一个对象"}
+    if engine == "draw_things":
+        try:
+            draw_things_model(payload)
+        except ValueError as exc:
+            return {"error": str(exc)}
     return {"payload": payload}
 
 
@@ -224,7 +233,8 @@ def comfyui_checkpoints(instance_id: int | None = None) -> dict:
     instance_info = {"endpoint": endpoint, "display_name": instance["display_name"]}
     try:
         headers = _comfyui_headers(instance["shared_secret_env"])
-        names = _comfyui_checkpoints(endpoint, headers, timeout=_TIMEOUT_SECONDS)
+        names = _comfyui_loader_models(endpoint, headers, _TIMEOUT_SECONDS, "CheckpointLoaderSimple")
+        unets = _comfyui_loader_models(endpoint, headers, _TIMEOUT_SECONDS, "UNETLoader")
     except (OSError, HTTPException, ValueError) as exc:
         reason = str(exc) or type(exc).__name__
         return {**instance_info, "ok": False, "error": f"查询 ComfyUI 已安装模型失败：{reason}"}
@@ -232,7 +242,9 @@ def comfyui_checkpoints(instance_id: int | None = None) -> dict:
         **instance_info,
         "ok": True,
         "checkpoints": names,
-        "recommended": _comfyui_pick_checkpoint(names) or "",
+        "recommended": _comfyui_pick_model(names, "CheckpointLoaderSimple") or "",
+        "unets": unets,
+        "recommended_unet": _comfyui_pick_model(unets, "UNETLoader") or "",
     }
 
 
@@ -253,22 +265,6 @@ def _workflow_strings(workflow: dict) -> Iterator[str]:
             values.extend(value.values())
         elif isinstance(value, list):
             values.extend(value)
-
-
-def _comfyui_model_options(node_info: dict, field: str) -> list | None:
-    for group in ("required", "optional"):
-        try:
-            spec = node_info["input"][group][field]
-        except (KeyError, TypeError):
-            continue
-        if isinstance(spec, list) and spec:
-            if isinstance(spec[0], list):
-                return spec[0]
-            if spec[0] == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict):
-                options = spec[1].get("options")
-                if isinstance(options, list):
-                    return options
-    return None
 
 
 def _explicit_comfyui_model(name: str) -> bool:
@@ -323,39 +319,38 @@ def comfyui_preflight(workflow_json: str, instance_id: int | None = None,
     result["missing_nodes"] = sorted(class_types - object_info.keys())
     checkpoint = checkpoint.strip()
     override = checkpoint if _explicit_comfyui_model(checkpoint) else ""
-    checkpoints = {override} if override else set()
-    missing_models = set()
+    missing_models: set[str] = set()
+    loader_options: dict[str, list] = {}
     for node in workflow.values():
-        inputs = node.get("inputs")
-        if not isinstance(inputs, dict):
-            continue
         class_type = node["class_type"]
+        inputs = node.get("inputs")
+        if not isinstance(inputs, dict) or class_type not in object_info:
+            continue
         for field in _COMFYUI_MODEL_INPUTS:
             name = inputs.get(field)
-            if not isinstance(name, str) or not _explicit_comfyui_model(name):
+            loader_input = COMFYUI_LOADERS.get(class_type) == field
+            if override and class_type == "CheckpointLoaderSimple" and field == "ckpt_name" and field in inputs:
+                name = override
+            elif isinstance(name, str):
+                name = name.replace("{{checkpoint}}", override)
+            auto = loader_input and name in (None, "", "__AUTO_CHECKPOINT__")
+            if not auto and (not isinstance(name, str) or not _explicit_comfyui_model(name)):
                 continue
-            if field == "ckpt_name":
-                # 执行器会用请求里的 checkpoint 覆盖 CheckpointLoaderSimple 的输入。
-                checkpoints.add(override if override and class_type == "CheckpointLoaderSimple" else name)
-            else:
-                options = _comfyui_model_options(object_info.get(class_type, {}), field)
-                if options is not None and name not in options:
+            options = _comfyui_model_options(object_info[class_type], field)
+            if options is None and loader_input:
+                try:
+                    if class_type not in loader_options:
+                        loader_options[class_type] = _comfyui_loader_models(
+                            endpoint, headers, _TIMEOUT_SECONDS, class_type)
+                    options = loader_options[class_type]
+                except (OSError, HTTPException, ValueError) as exc:
+                    return {**result, "missing_models": sorted(missing_models),
+                            "error": f"查询 ComfyUI {class_type} 已安装模型失败：{exc}"}
+            if options is not None:
+                if auto and not any(isinstance(opt, str) and opt.strip() for opt in options):
+                    missing_models.add(f"{class_type}.{field}")
+                elif isinstance(name, str) and not auto and name not in options:
                     missing_models.add(name)
-
-    if checkpoints:
-        names = _comfyui_model_options(object_info.get("CheckpointLoaderSimple", {}), "ckpt_name")
-        unet_names = _comfyui_model_options(object_info.get("UNETLoader", {}), "unet_name")
-        if names is None or ("UNETLoader" in object_info and unet_names is None):
-            # 仍兼容只在单节点接口返回选项的实例。
-            try:
-                names = _comfyui_checkpoints(endpoint, headers, timeout=_TIMEOUT_SECONDS)
-            except (OSError, HTTPException, ValueError) as exc:
-                reason = str(exc) or type(exc).__name__
-                return {**result, "missing_models": sorted(missing_models),
-                        "error": f"查询 ComfyUI 已安装模型失败：{reason}"}
-        else:
-            names = names + (unet_names or [])
-        missing_models.update(checkpoints.difference(name for name in names if isinstance(name, str)))
 
     result["missing_models"] = sorted(missing_models)
     result["ok"] = not result["missing_nodes"] and not missing_models

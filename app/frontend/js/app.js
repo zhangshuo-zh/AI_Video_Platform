@@ -378,11 +378,23 @@ function ensureToastHost() {
 function toastDismiss(el) {
   if (!el || el.dataset.leaving || !el.isConnected) return;
   el.dataset.leaving = '1';
-  if (el.dataset.timer) clearTimeout(Number(el.dataset.timer));
+  if (el.dataset.timer) {
+    clearTimeout(Number(el.dataset.timer));
+    delete el.dataset.timer;
+  }
   el.style.height = `${el.offsetHeight}px`;
   void el.offsetHeight;
+  let removed = false;
+  const finish = () => {
+    if (removed) return;
+    removed = true;
+    el.remove();
+  };
+  el.addEventListener('transitionend', (ev) => {
+    if (ev.target === el && ev.propertyName === 'height') finish();
+  }, { once: true });
   el.classList.add('toast-out');
-  setTimeout(() => el.remove(), 250);
+  setTimeout(finish, 280);
 }
 
 function toastArmTimer(el) {
@@ -390,12 +402,15 @@ function toastArmTimer(el) {
 }
 
 function toastTrim(host) {
-  const items = [...host.querySelectorAll('.toast-item')];
+  const items = [...host.querySelectorAll('.toast-item')].filter((el) => !el.dataset.leaving);
   while (items.length > TOAST_MAX) {
     // 先挤最老的非失败条目；清一色失败条目时再挤最老那条
     const idx = items.findIndex((el) => el.dataset.kind !== 'err');
     const victim = items.splice(idx >= 0 ? idx : 0, 1)[0];
-    if (victim) victim.remove();
+    if (victim) {
+      if (victim.dataset.timer) clearTimeout(Number(victim.dataset.timer));
+      victim.remove();
+    }
   }
 }
 
@@ -415,7 +430,7 @@ function toast(text, kind = 'info') {
   // 同文案合并计数：批量失败的 5 条原因常常一字不差——那不是 5 个问题，
   // 是同一个问题发生了 5 次。合并成一条 ×5 比并排挂 5 张一样的脸好读。
   for (const el of host.querySelectorAll('.toast-item')) {
-    if (el.dataset.kind !== k || el.dataset.text !== body) continue;
+    if (el.dataset.leaving || el.dataset.kind !== k || el.dataset.text !== body) continue;
     const n = Number(el.dataset.count || 1) + 1;
     el.dataset.count = String(n);
     const badge = el.querySelector('.toast-count');

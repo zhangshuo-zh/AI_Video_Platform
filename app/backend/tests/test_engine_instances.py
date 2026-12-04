@@ -338,24 +338,6 @@ def test_分支表与build一致():
 
 # ---------- HTTP 脚本本体 ----------
 
-class _FakeResponse:
-    def __init__(self, payload: bytes):
-        self._payload = payload
-
-    def read(self):
-        return self._payload
-
-    @property
-    def status(self):
-        return 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-
 def _call_script(monkeypatch, tmp_path, responses=None, extra=None, transport=None):
     """摆好请求文件、假造 urlopen、跑 main()，返回 (退出码, 产物, 回执)。
 
@@ -388,8 +370,8 @@ def _call_script(monkeypatch, tmp_path, responses=None, extra=None, transport=No
 def test_脚本把base64落成png并写回执(monkeypatch, tmp_path):
     png = b"\x89PNG\r\n\x1a\n" + b"0" * 200
     code, out, payload = _call_script(monkeypatch, tmp_path, [
-        _FakeResponse(json.dumps({"images": [base64.b64encode(png).decode()]}).encode()),
-        _FakeResponse(json.dumps({"model": "m.ckpt"}).encode()),
+        io.BytesIO(json.dumps({"images": [base64.b64encode(png).decode()]}).encode()),
+        io.BytesIO(json.dumps({"model": "m.ckpt"}).encode()),
     ])
     assert code == 0 and payload["ok"] is True
     assert out.read_bytes() == png
@@ -399,7 +381,7 @@ def test_脚本把base64落成png并写回执(monkeypatch, tmp_path):
 
 def test_空images算失败且不写产物(monkeypatch, tmp_path):
     code, out, payload = _call_script(monkeypatch, tmp_path, [
-        _FakeResponse(json.dumps({"images": []}).encode())])
+        io.BytesIO(json.dumps({"images": []}).encode())])
     assert code == 1 and payload["error"] == "no_image"
     assert not out.exists(), "没有图就不许留一个空文件冒充成功"
 
@@ -407,7 +389,7 @@ def test_空images算失败且不写产物(monkeypatch, tmp_path):
 def test_过小文件也算失败(monkeypatch, tmp_path):
     tiny = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 8).decode()
     code, out, payload = _call_script(monkeypatch, tmp_path, [
-        _FakeResponse(json.dumps({"images": [tiny]}).encode())])
+        io.BytesIO(json.dumps({"images": [tiny]}).encode())])
     assert code == 1 and payload["error"] == "empty_image"
 
 
@@ -594,6 +576,8 @@ def test_ComfyUI模型列表普通用户可读(as_role, comfyui_instance, monkey
         payload = {"CheckpointLoaderSimple": {
             "input": {"required": {"ckpt_name": [checkpoints, {}]}},
         }}
+        if req.selector.endswith("/UNETLoader"):
+            payload = {}
         return io.BytesIO(json.dumps(payload).encode("utf-8"))
 
     monkeypatch.setattr(safenet, "safe_urlopen", open_checkpoints)
@@ -605,6 +589,8 @@ def test_ComfyUI模型列表普通用户可读(as_role, comfyui_instance, monkey
         "display_name": comfyui_instance["display_name"],
         "checkpoints": checkpoints,
         "recommended": recommended,
+        "unets": [],
+        "recommended_unet": "",
         "error": "",
     }
     assert requests_seen == [
@@ -630,8 +616,10 @@ def test_ComfyUI模型列表识别UNETLoader中的Kontext模型(as_role, comfyui
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is True
-    assert "flux1-dev-kontext_fp8_scaled.safetensors" in body["checkpoints"]
-    assert body["recommended"] == "flux1-dev-kontext_fp8_scaled.safetensors"
+    assert body["checkpoints"] == ["anime_v1.safetensors"]
+    assert body["recommended"] == "anime_v1.safetensors"
+    assert body["unets"] == ["flux1-dev-kontext_fp8_scaled.safetensors"]
+    assert body["recommended_unet"] == body["unets"][0]
 
 
 def test_ComfyUI模型列表无启用实例(as_role, comfyui_instance, monkeypatch):
@@ -649,6 +637,8 @@ def test_ComfyUI模型列表无启用实例(as_role, comfyui_instance, monkeypat
         "display_name": "",
         "checkpoints": [],
         "recommended": "",
+        "unets": [],
+        "recommended_unet": "",
         "error": "没有启用中的 ComfyUI 引擎实例",
     }
 
@@ -683,7 +673,7 @@ def test_comfyui_preflight_checks_selected_instance(as_role, comfyui_instance, m
     fetch = Mock(return_value={"CheckpointLoaderSimple": {}, "CLIPTextEncode": {}})
     checkpoints = Mock(return_value=["selected.safetensors"])
     monkeypatch.setattr(engines, "_fetch_json", fetch)
-    monkeypatch.setattr(engines, "_comfyui_checkpoints", checkpoints)
+    monkeypatch.setattr(engines, "_comfyui_loader_models", checkpoints)
     workflow = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "old.safetensors"}},
         "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "Draw {{prompt}}"}},
@@ -712,7 +702,7 @@ def test_comfyui_preflight_checks_selected_instance(as_role, comfyui_instance, m
     }
     endpoint = comfyui_instance["endpoint"]
     fetch.assert_called_once_with(f"{endpoint}/object_info", headers, timeout=5)
-    checkpoints.assert_called_once_with(endpoint, headers, timeout=5)
+    checkpoints.assert_called_once_with(endpoint, headers, 5, "CheckpointLoaderSimple")
 
 
 def test_comfyui_object_info_recovers_from_timeout(comfyui_instance, monkeypatch):
@@ -720,9 +710,7 @@ def test_comfyui_object_info_recovers_from_timeout(comfyui_instance, monkeypatch
     payloads = {
         "/object_info": {"CheckpointLoaderSimple": {}},
         "/object_info/CheckpointLoaderSimple": {"CheckpointLoaderSimple": {
-            "input": {"required": {"ckpt_name": [[]]}}}},
-        "/object_info/UNETLoader": {"UNETLoader": {
-            "input": {"required": {"unet_name": [["selected.safetensors"]]}}}},
+            "input": {"required": {"ckpt_name": [["selected.safetensors"]]}}}},
     }
 
     def open_model_info(req, *, timeout):
@@ -750,7 +738,7 @@ def test_comfyui_preflight_reports_missing_nodes_and_models(comfyui_instance, mo
     })
     checkpoints = Mock(return_value=["installed.ckpt"])
     monkeypatch.setattr(engines, "_fetch_json", fetch)
-    monkeypatch.setattr(engines, "_comfyui_checkpoints", checkpoints)
+    monkeypatch.setattr(engines, "_comfyui_loader_models", checkpoints)
     workflow = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "missing.ckpt"}},
         "2": {"class_type": "UNETLoader", "inputs": {"unet_name": "diffusion.safetensors"}},
@@ -777,7 +765,7 @@ def test_comfyui_preflight_reports_missing_nodes_and_models(comfyui_instance, mo
     ([["selected.safetensors"]], None, []),
     (["COMBO", {"options": [None, {}, "selected.safetensors"]}], None, []),
     ([[]], None, ["selected.safetensors"]),
-    ([[]], ["selected.safetensors"], []),
+    ([[]], ["selected.safetensors"], ["selected.safetensors"]),
 ])
 def test_comfyui_preflight_reuses_checkpoint_options(as_role, comfyui_instance, monkeypatch,
                                                     options, unets, missing):
@@ -805,13 +793,13 @@ def test_comfyui_preflight_reuses_checkpoint_options(as_role, comfyui_instance, 
     assert requests == [f"{endpoint}/object_info"]
 
 
-def test_comfyui_preflight_skips_templated_models(comfyui_instance, monkeypatch):
+def test_comfyui_preflight_checks_auto_loader_and_skips_custom_placeholders(comfyui_instance, monkeypatch):
     monkeypatch.setattr(engines, "_fetch_json", Mock(return_value={
         "CheckpointLoaderSimple": {},
         "LoraLoader": {"input": {"required": {"lora_name": [[]]}}},
     }))
-    checkpoints = Mock()
-    monkeypatch.setattr(engines, "_comfyui_checkpoints", checkpoints)
+    checkpoints = Mock(return_value=["auto.ckpt"])
+    monkeypatch.setattr(engines, "_comfyui_loader_models", checkpoints)
     workflow = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "{{checkpoint}}"}},
         "2": {"class_type": "LoraLoader", "inputs": {"lora_name": "loras/{{style}}.safetensors"}},
@@ -823,7 +811,7 @@ def test_comfyui_preflight_skips_templated_models(comfyui_instance, monkeypatch)
     assert body["ok"] is True
     assert body["placeholders"] == ["{{checkpoint}}", "{{style}}"]
     assert body["missing_models"] == []
-    checkpoints.assert_not_called()
+    checkpoints.assert_called_once()
 
 
 @pytest.mark.parametrize("workflow_json,error", [
@@ -846,7 +834,7 @@ def test_comfyui_preflight_rejects_bad_workflows(as_role, monkeypatch, workflow_
 def test_comfyui_preflight_reports_unreachable_instance(comfyui_instance, monkeypatch):
     monkeypatch.setattr(engines, "_fetch_json", Mock(side_effect=URLError("connection refused")))
     checkpoints = Mock()
-    monkeypatch.setattr(engines, "_comfyui_checkpoints", checkpoints)
+    monkeypatch.setattr(engines, "_comfyui_loader_models", checkpoints)
 
     body = engines.comfyui_preflight('{"1":{"class_type":"KSampler"}}',
                                     comfyui_instance["id"], "model.ckpt")
@@ -873,7 +861,7 @@ def test_comfyui_preflight_rejects_unknown_instance(as_role, comfyui_instance, m
 
 def test_comfyui_preflight_reports_checkpoint_lookup_failure(comfyui_instance, monkeypatch):
     monkeypatch.setattr(engines, "_fetch_json", Mock(return_value={"CheckpointLoaderSimple": {}}))
-    monkeypatch.setattr(engines, "_comfyui_checkpoints", Mock(side_effect=TimeoutError("timed out")))
+    monkeypatch.setattr(engines, "_comfyui_loader_models", Mock(side_effect=TimeoutError("timed out")))
     workflow = '{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"model.ckpt"}}}'
 
     body = engines.comfyui_preflight(workflow, comfyui_instance["id"])
@@ -946,3 +934,178 @@ def test_启用ComfyUI无需模型登记即可提交(as_role, fresh_project, com
     blocked = c.post(path, json={**body, "idempotency_key": f"comfy-model-disabled-{project_id}"})
     assert blocked.status_code == 422
     assert "这条登记已停用" in blocked.json()["detail"]
+
+
+class LimitedResponse(io.BytesIO):
+    """模拟短读，并记录消费者实际读取的字节数。"""
+
+    def __init__(self, body, budget):
+        super().__init__(body)
+        self.budget = budget
+        self.consumed = 0
+
+    def read(self, size=-1):
+        assert 0 < size <= self.budget - self.consumed
+        chunk = super().read(min(size, 17))
+        self.consumed += len(chunk)
+        return chunk
+
+
+@pytest.mark.parametrize("engine", ["draw_things", "ollama", "comfyui"])
+def test_probe_rejects_oversized_json(monkeypatch, engine):
+    limit = 100
+    response = LimitedResponse(b"{}" + b" " * 1000, limit + 1)
+    monkeypatch.setattr(engines, "MAX_JSON_BYTES", limit)
+    monkeypatch.setattr(safenet, "safe_urlopen", lambda *a, **kw: response)
+    assert "上限" in engines._get_info_for(SLOT, engine)["error"]
+    assert response.consumed == limit + 1
+
+
+def test_draw_response_too_large_leaves_no_image(monkeypatch, tmp_path):
+    limit = 200
+    image = base64.b64encode(b"p" * 64).decode()
+    response = LimitedResponse(json.dumps({"images": [image]}).encode() + b" " * 400, limit + 1)
+    monkeypatch.setattr(engine_http_run, "MAX_DRAW_RESPONSE_BYTES", limit)
+    code, out, receipt = _call_script(monkeypatch, tmp_path, [response])
+    assert (code, receipt["error"]) == (1, "response_too_large")
+    assert response.consumed == limit + 1
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("options", [[], {}, {"model": ["m.ckpt"]}])
+def test_draw_options_shape_at_probe_and_after_generation(monkeypatch, tmp_path, options):
+    options_raw = json.dumps(options).encode()
+    monkeypatch.setattr(safenet, "safe_urlopen", lambda *a, **kw: io.BytesIO(options_raw))
+    assert "error" in engines._get_info_for(SLOT, "draw_things")
+    png = b"\x89PNG\r\n\x1a\n" + bytes(64)
+    result = json.dumps({"images": [base64.b64encode(png).decode()]}).encode()
+    code, out, receipt = _call_script(monkeypatch, tmp_path, [io.BytesIO(result), io.BytesIO(options_raw)])
+    assert (code, out.read_bytes(), receipt["engine_model"]) == (0, png, "")
+
+
+def test_http_protocol_errors_are_reported(monkeypatch, tmp_path):
+    from http.client import BadStatusLine, IncompleteRead
+    from urllib.error import HTTPError
+
+    class Truncated(io.BytesIO):
+        def read(self, size=-1):
+            raise IncompleteRead(b"part", 10)
+
+    monkeypatch.setattr(safenet, "safe_urlopen", lambda *a, **kw: Truncated())
+    monkeypatch.setattr(engines.time, "sleep", Mock())
+    assert "IncompleteRead" in engines._get_info_for(SLOT, "draw_things")["error"]
+    code, out, receipt = _call_script(monkeypatch, tmp_path, [Truncated()])
+    assert (code, receipt["error"]) == (1, "engine_unreachable")
+    assert not out.exists()
+    code, _, receipt = _call_script(monkeypatch, tmp_path, transport=Mock(side_effect=HTTPError(
+        SLOT, 422, "invalid", {}, Truncated())))
+    assert (code, receipt["error"]) == (1, "http_422")
+
+    image = base64.b64encode(b"p" * 64).decode()
+    code, _, receipt = _call_script(monkeypatch, tmp_path, transport=Mock(side_effect=[
+        io.BytesIO(json.dumps({"images": [image]}).encode()), BadStatusLine("bad status")]))
+    assert (code, receipt["engine_model"]) == (0, "")
+
+
+@pytest.mark.parametrize(("stage", "budget", "error"), [
+    ("/object_info/CheckpointLoaderSimple", "MAX_OBJECT_INFO_BYTES", "comfyui_checkpoint_lookup_failed"),
+    ("/upload/image", "MAX_JSON_BYTES", "comfyui_upload_failed"),
+    ("/prompt", "MAX_JSON_BYTES", "comfyui_submit_failed"),
+    ("/history/task", "MAX_HISTORY_BYTES", "comfyui_history_failed"),
+])
+def test_comfyui_limits_each_json_response(monkeypatch, tmp_path, stage, budget, error):
+    limit = 100
+    response = LimitedResponse(b"{}" + b" " * 500, limit + 1)
+    monkeypatch.setattr(engine_http_run, budget, limit)
+    request = {"workflow": {"1": {"class_type": "SaveImage"}}}
+    if stage.startswith("/object_info"):
+        request["workflow"]["1"] = {"class_type": "CheckpointLoaderSimple", "inputs": {}}
+    elif stage == "/upload/image":
+        image = tmp_path / "input.png"
+        image.write_bytes(b"input")
+        request["init_image"] = str(image)
+    elif stage.startswith("/history"):
+        request["resume_prompt_id"] = "task"
+
+    def open_stage(req, *, timeout):
+        assert req.selector == stage
+        return response
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_stage)
+    receipt = tmp_path / "receipt.json"
+    output = tmp_path / "out.png"
+    assert engine_http_run._run_comfyui(request, SLOT, output, receipt) == 1
+    assert json.loads(receipt.read_text())["error"] == error
+    assert response.consumed == limit + 1
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("status", [[], None, "success", {"status_str": []}, {"completed": "true"}])
+def test_comfyui_malformed_history_status_rejects_output(monkeypatch, tmp_path, status):
+    history = {"task": {"status": status, "outputs": {"1": {"images": [{"filename": "out.png"}]}}}}
+    def history_only(req, *, timeout):
+        assert req.selector == "/history/task"
+        return io.BytesIO(json.dumps(history).encode())
+    monkeypatch.setattr(safenet, "safe_urlopen", history_only)
+    receipt = tmp_path / "receipt.json"
+    code = engine_http_run._run_comfyui({"resume_prompt_id": "task"}, SLOT, tmp_path / "out.png", receipt)
+    data = json.loads(receipt.read_text())
+    assert (code, data["error"], data["prompt_id"]) == (1, "comfyui_history_failed", "task")
+    assert "status" in data["message"]
+
+
+def test_comfyui_history_incomplete_read_keeps_original_id(monkeypatch, tmp_path):
+    from http.client import IncompleteRead
+
+    opened = Mock(side_effect=IncompleteRead(b"", 12))
+    monkeypatch.setattr(safenet, "safe_urlopen", opened)
+    monkeypatch.setattr(engine_http_run.time, "sleep", Mock())
+    receipt = tmp_path / "receipt.json"
+    assert engine_http_run._run_comfyui({"resume_prompt_id": "original"}, SLOT, tmp_path / "out.png", receipt) == 1
+    data = json.loads(receipt.read_text())
+    assert data["error"] == "comfyui_history_failed" and data["prompt_id"] == "original"
+    assert [call.args[0].selector for call in opened.call_args_list] == ["/history/original"] * 5
+
+
+def test_comfyui_mixed_workflow_selects_once_per_loader(tmp_path, monkeypatch):
+    from runners_pkg.image import _comfyui_workflow_payload
+
+    fields = {"UNETLoader": "unet_name", "CheckpointLoaderSimple": "ckpt_name"}
+    installed = {"UNETLoader": ["other", "flux-kontext"], "CheckpointLoaderSimple": ["anime.ckpt"]}
+    graph = {str(i): {"class_type": loader, "inputs": {fields[loader]: "{{checkpoint}}"}}
+             for i, loader in enumerate(list(fields) * 2)}
+    workflow = _comfyui_workflow_payload("p", {"workflow_json": json.dumps(graph)})
+    paths = []
+    def open_models(req, *, timeout):
+        paths.append(req.selector)
+        if req.selector == "/prompt":
+            submitted = json.loads(req.data)["prompt"]
+            for node in submitted.values():
+                loader = node["class_type"]
+                assert node["inputs"][fields[loader]] == installed[loader][-1]
+            return io.BytesIO(b'{"prompt_id":"task"}')
+        loader = req.selector.rsplit("/", 1)[1]
+        spec = ["COMBO", {"options": installed[loader]}]
+        return io.BytesIO(json.dumps({loader: {"input": {"required": {fields[loader]: spec}}}}).encode())
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_models)
+    assert engine_http_run._submit_comfyui({}, workflow, SLOT, tmp_path / "receipt.json", {}, 5) == (
+        "task", ["flux-kontext", "anime.ckpt"])
+    assert paths == ["/object_info/UNETLoader", "/object_info/CheckpointLoaderSimple", "/prompt"]
+
+
+@pytest.mark.parametrize(("checkpoint", "available", "missing"), [
+    ("kontext", ["kontext"], []),
+    ("anime.ckpt", ["kontext"], ["anime.ckpt"]),
+    ("", [], ["UNETLoader.unet_name"]),
+])
+def test_preflight_unet_placeholder_uses_unet_inventory(monkeypatch, comfyui_instance, checkpoint, available, missing):
+    object_info = {"CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [["anime.ckpt"]]}}},
+                   "UNETLoader": {}}
+    monkeypatch.setattr(engines, "_fetch_json", Mock(return_value=object_info))
+    lookup = Mock(return_value=available)
+    monkeypatch.setattr(engines, "_comfyui_loader_models", lookup)
+    workflow = {"1": {"class_type": "UNETLoader", "inputs": {"unet_name": "{{checkpoint}}"}}}
+    result = engines.comfyui_preflight(json.dumps(workflow), comfyui_instance["id"], checkpoint)
+    assert result["missing_models"] == missing and result["ok"] == (not missing)
+    assert lookup.call_args.args[-1] == "UNETLoader"

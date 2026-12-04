@@ -231,6 +231,8 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
                                       ensure_ascii=False))
     _write(log, "工作目录：" + _path_for_record(spec.cwd))
     env = _child_env(spec)
+    passed_values = tuple(env.get(key, "").strip() for key in spec.pass_env)
+    private_values = private_output_values(job) + passed_values
     try:
         proc = subprocess.Popen(
             spec.argv, cwd=str(spec.cwd), env=env,
@@ -244,11 +246,11 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
     watch = _RssWatch(proc.pid).start()
     try:
         _pump(proc, log, job, wid, deadline=deadline,
-              private_values=tuple(env.get(key, "") for key in spec.pass_env))
+              private_values=passed_values)
         return_code = proc.wait()
     except JobFailure as exc:
         if spec.meta.get("result_path"):
-            early = runners.provider_receipt(spec)
+            early = runners.provider_receipt(spec, private_values=private_values)
             if early:
                 extra["provider"] = early
                 exc.provider_request_id = exc.provider_request_id or early.get("request_id")
@@ -278,7 +280,8 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
     extra["child_max_rss_kb"] = child_rss_kb
     extra["child_peak_rss_sampled_kb"] = sampled_kb
 
-    receipt = runners.provider_receipt(spec) if spec.meta.get("result_path") else {}
+    receipt = (runners.provider_receipt(spec, private_values=private_values)
+               if spec.meta.get("result_path") else {})
     request_id = (receipt.get("request_id") or None) if receipt else None
     if receipt:
         extra["provider"] = receipt
@@ -300,10 +303,14 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
         if err:
             if isinstance(err, dict):
                 raw = str(err.get("code") or "error")
-                msg = str(err.get("message") or "供应商返回错误")
+                msg = err.get("message") or receipt.get("message") or "供应商返回错误"
+                detail = err.get("detail") or receipt.get("detail")
             else:
                 raw = str(err)
-                msg = str(receipt.get("message") or raw)
+                msg = receipt.get("message") or raw
+                detail = receipt.get("detail")
+            if detail:
+                msg = f"{msg}（{detail}）"
             if raw.startswith("provider_"):
                 raw = raw[len("provider_"):]
             code = "provider_" + raw

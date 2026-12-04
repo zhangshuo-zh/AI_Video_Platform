@@ -28,7 +28,7 @@ import ssl
 import sys
 import time
 import uuid
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -36,8 +36,56 @@ from urllib.request import Request
 
 import imagetypes
 import safenet
+from log import receipt_text
 
 POLL_HINT = 600     # 单次本机出图的上限（秒）。远小于 worker 的 7200 作业上限
+
+
+# /object_info 包含整张节点规格表，普通回执和探测结果只需较小的预算。
+MAX_OBJECT_INFO_BYTES = 16 * 1024 * 1024
+MAX_JSON_BYTES = 1024 * 1024
+MAX_HISTORY_BYTES = 4 * 1024 * 1024
+# Draw Things 的 JSON 包含一张 base64 编码图片及少量元数据。
+MAX_DRAW_RESPONSE_BYTES = 4 * ((imagetypes.MAX_IMAGE_BYTES + 2) // 3) + MAX_JSON_BYTES
+COMFYUI_LOADERS = {"CheckpointLoaderSimple": "ckpt_name", "UNETLoader": "unet_name"}
+
+
+class ResponseTooLarge(ValueError):
+    pass
+
+
+def read_bounded(response, limit: int) -> bytes:
+    data = bytearray()
+    while True:
+        want = min(65536, limit + 1 - len(data))
+        try:
+            chunk = response.read(want)
+        except TypeError:
+            if data:
+                raise
+            chunk = response.read()
+            if len(chunk) > limit:
+                raise ResponseTooLarge(f"引擎响应超过 {limit} 字节上限")
+            return bytes(chunk)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > limit:
+            raise ResponseTooLarge(f"引擎响应超过 {limit} 字节上限")
+    # HTTPResponse.read(size) 在 Content-Length 尚未读满时也可能直接返回 EOF。
+    remaining = getattr(response, "length", None)
+    if isinstance(remaining, int) and remaining > 0:
+        raise IncompleteRead(b"", remaining)
+    return bytes(data)
+
+
+def draw_things_model(options: object) -> str:
+    if not isinstance(options, dict) or "model" not in options:
+        raise ValueError("Draw Things /options 应为包含 model 的对象")
+    model = options["model"]
+    if model is not None and not isinstance(model, str):
+        raise ValueError("Draw Things /options 的 model 应为字符串或 null")
+    return model or ""
 
 
 def _comfyui_headers(secret_env: str) -> dict[str, str]:
@@ -53,42 +101,51 @@ def _comfyui_headers(secret_env: str) -> dict[str, str]:
 
 def _comfyui_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
     safenet.check_url(url)
-    return _safe_read_with_retry(lambda: Request(url, headers=headers, method="GET"), timeout=timeout)
+    return _safe_read_with_retry(lambda: Request(url, headers=headers, method="GET"),
+                                 timeout=timeout, max_bytes=MAX_OBJECT_INFO_BYTES)
 
 
-def _comfyui_checkpoints(endpoint: str, headers: dict[str, str], timeout: float) -> list[str]:
-    url = f"{endpoint.rstrip('/')}/object_info/CheckpointLoaderSimple"
-    raw = _comfyui_get(url, headers, timeout)
+def _comfyui_model_options(node_info: dict, field: str) -> list | None:
+    for group in ("required", "optional"):
+        try:
+            spec = node_info["input"][group][field]
+        except (KeyError, TypeError):
+            continue
+        if isinstance(spec, list) and spec:
+            if isinstance(spec[0], list):
+                return spec[0]
+            if spec[0] == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict):
+                options = spec[1].get("options")
+                if isinstance(options, list):
+                    return options
+    return None
+
+
+def _comfyui_loader_models(endpoint: str, headers: dict[str, str], timeout: float,
+                         loader: str) -> list[str]:
+    field = COMFYUI_LOADERS[loader]
+    try:
+        raw = _comfyui_get(f"{endpoint.rstrip('/')}/object_info/{loader}", headers, timeout)
+    except HTTPError as exc:
+        if loader == "UNETLoader" and exc.code == 404:
+            exc.close()
+            return []
+        raise
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError) as exc:
-        raise ValueError("ComfyUI checkpoint 响应不是有效的 JSON") from exc
-    try:
-        options = data["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise ValueError("ComfyUI checkpoint 响应缺少 ckpt_name 选项") from exc
-    if not isinstance(options, list):
-        raise ValueError("ComfyUI ckpt_name 选项应为列表")
-    names = [name for name in options if isinstance(name, str) and name.strip()]
-    # FLUX.1-Kontext 等扩散模型在 ComfyUI 中位于 models/unet/diffusion_models，由 UNETLoader 暴露
-    try:
-        unet_url = f"{endpoint.rstrip('/')}/object_info/UNETLoader"
-        udata = json.loads(_comfyui_get(unet_url, headers, timeout))
-        uopts = udata["UNETLoader"]["input"]["required"]["unet_name"][0]
-        if isinstance(uopts, list):
-            for uname in uopts:
-                if isinstance(uname, str) and uname.strip() and uname not in names:
-                    names.append(uname)
-    except (OSError, HTTPException, ValueError, RecursionError, KeyError, IndexError, TypeError):
-        # UNETLoader 可选，旧实例仍可使用已经读到的 CheckpointLoaderSimple 模型。
-        pass
-    return names
+        raise ValueError(f"ComfyUI {loader} 响应不是有效的 JSON") from exc
+    if loader == "UNETLoader" and data == {}:
+        return []  # 旧实例没有这个可选节点。
+    options = _comfyui_model_options(data.get(loader, {}), field) if isinstance(data, dict) else None
+    if options is None:
+        raise ValueError(f"ComfyUI {loader} 响应缺少 {field} 选项")
+    return [name for name in options if isinstance(name, str) and name.strip()]
 
 
-def _comfyui_pick_checkpoint(names: list[str]) -> str | None:
-    for name in names:
-        if "kontext" in name.lower():
-            return name
+def _comfyui_pick_model(names: list[str], loader: str) -> str | None:
+    if loader == "UNETLoader":
+        return next((name for name in names if "kontext" in name.lower()), next(iter(names), None))
     anime_keywords = ("animagine", "illustrious", "noobai", "pony", "anime")
     for name in names:
         if any(keyword in name.lower() for keyword in anime_keywords):
@@ -103,21 +160,14 @@ def _safe_read_with_retry(
     timeout: float,
     retries: int = 3,
     delay: float = 0.6,
-    max_bytes: int | None = None,
+    max_bytes: int,
     handshake_only: bool = False,
 ) -> bytes:
     """读取操作可重试瞬断和超时。普通图片上传仅在 TLS 握手超时后重发。"""
     for attempt in range(retries):
         try:
             with safenet.safe_urlopen(make_request(), timeout=timeout) as resp:
-                if max_bytes is None:
-                    return resp.read()
-                buf = bytearray()
-                while chunk := resp.read(min(65536, max_bytes + 1 - len(buf))):
-                    buf.extend(chunk)
-                    if len(buf) > max_bytes:
-                        break
-                return bytes(buf)
+                return read_bounded(resp, max_bytes)
         except (HTTPError, safenet.UnsafeTarget):
             raise
         except (URLError, OSError, HTTPException) as exc:
@@ -150,10 +200,13 @@ def _comfyui_upload_image(endpoint: str, init_path: Path, headers: dict[str, str
             headers={**headers, "Content-Type": f"multipart/form-data; boundary={boundary}"},
         ),
         timeout=timeout,
+        max_bytes=MAX_JSON_BYTES,
         handshake_only=True,
     )
     data = json.loads(raw.decode("utf-8", "replace"))
-    return str(data.get("name") or init_path.name)
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+        raise ValueError("ComfyUI 上传回执缺少图片名称")
+    return data["name"]
 
 
 def _comfyui_first_image(history_entry: dict) -> dict | None:
@@ -164,7 +217,7 @@ def _comfyui_first_image(history_entry: dict) -> dict | None:
         if not isinstance(node_out, dict):
             continue
         imgs = node_out.get("images") or []
-        if imgs and isinstance(imgs[0], dict) and imgs[0].get("filename"):
+        if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict) and imgs[0].get("filename"):
             return imgs[0]
     return None
 
@@ -175,35 +228,35 @@ def _valid_prompt_id(value: object) -> bool:
 
 def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
                     receipt_path: Path, headers: dict[str, str], timeout: int) -> tuple[str, list[str]] | int:
-    checkpoint = None
+    selected: dict[str, str] = {}
     used_checkpoints: list[str] = []
     for node in workflow.values():
         inputs = node.get("inputs") if isinstance(node, dict) else None
         if not isinstance(inputs, dict):
             continue
         ctype = node.get("class_type")
-        if ctype not in ("CheckpointLoaderSimple", "UNETLoader"):
+        if not isinstance(ctype, str) or ctype not in COMFYUI_LOADERS:
             continue
-        field = "unet_name" if ctype == "UNETLoader" else "ckpt_name"
+        field = COMFYUI_LOADERS[ctype]
         name = inputs.get(field)
         if name in (None, "", "__AUTO_CHECKPOINT__"):
-            if checkpoint is None:
+            if ctype not in selected:
                 try:
-                    names = _comfyui_checkpoints(endpoint, headers, timeout=min(timeout, 20))
-                    checkpoint = _comfyui_pick_checkpoint(names)
+                    names = _comfyui_loader_models(endpoint, headers, timeout=min(timeout, 20), loader=ctype)
+                    checkpoint = _comfyui_pick_model(names, ctype)
                 except safenet.UnsafeTarget as exc:
                     return _finish(receipt_path, ok=False, code="unsafe_target", message=str(exc), endpoint=endpoint)
-                except (OSError, HTTPException, ValueError) as exc:
+                except (OSError, HTTPException, ValueError, RecursionError) as exc:
                     return _finish(receipt_path, ok=False, code="comfyui_checkpoint_lookup_failed",
                                    message=f"查询 ComfyUI 已安装模型失败：{exc}", endpoint=endpoint)
                 if checkpoint is None:
                     return _finish(
                         receipt_path, ok=False, code="comfyui_no_checkpoint",
-                        message="ComfyUI 节点尚未安装生图大模型（models/checkpoints 为空），"
-                                "请先在 Colab 里勾选下载 Animagine XL 3.1 或放入 safetensors 模型",
+                        message=f"ComfyUI {ctype} 没有可用模型，请安装该节点支持的权重",
                         endpoint=endpoint,
                     )
-            name = inputs[field] = checkpoint
+                selected[ctype] = checkpoint
+            name = inputs[field] = selected[ctype]
         if isinstance(name, str) and name.strip() and name not in used_checkpoints:
             used_checkpoints.append(name)
 
@@ -215,7 +268,7 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
                            message="参考底图不存在", endpoint=endpoint)
         try:
             uploaded_name = _comfyui_upload_image(endpoint, init_path, headers, timeout)
-        except (OSError, HTTPException, ValueError) as exc:
+        except (OSError, HTTPException, ValueError, RecursionError) as exc:
             return _finish(receipt_path, ok=False, code="comfyui_upload_failed",
                            message=f"上传参考底图到 ComfyUI 失败：{exc}", endpoint=endpoint)
         for node in workflow.values():
@@ -248,21 +301,19 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
                 headers={**headers, "Content-Type": "application/json", "Connection": "close"},
             ),
             timeout=timeout,
+            max_bytes=MAX_JSON_BYTES,
             retries=1,  # 断连时 ComfyUI 可能已接单，提交只发一次。
         )
         submitted = json.loads(raw.decode("utf-8", "replace"))
         if not isinstance(submitted, dict):
             raise ValueError("ComfyUI /prompt 应答必须是 JSON 对象")
     except HTTPError as exc:
-        detail = ""
-        try:
-            detail = exc.read(1600).decode("utf-8", "replace")[:400]
-        except (OSError, HTTPException, ValueError):
-            pass
+        detail = _http_error_detail(exc)
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
-                       message=f"提交 ComfyUI /prompt 失败：HTTP {exc.code}" + (f"（{detail}）" if detail else ""),
+                       message=f"提交 ComfyUI /prompt 失败：HTTP {exc.code}", detail=detail,
+                       secret=headers.get("x-shared-secret", ""),
                        endpoint=endpoint, submission_uncertain=exc.code >= 500 or exc.code == 408)
-    except (URLError, OSError, HTTPException, ValueError):
+    except (URLError, OSError, HTTPException, ValueError, RecursionError):
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
                        message="未收到有效的 ComfyUI 提交回执，请先核对引擎队列，再决定是否重试。",
                        endpoint=endpoint, submission_uncertain=True)
@@ -274,6 +325,7 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
     if node_errors:
         return _finish(receipt_path, ok=False, code="comfyui_node_error",
                        message=f"ComfyUI 工作流节点出错：{node_errors}", endpoint=endpoint,
+                       secret=headers.get("x-shared-secret", ""),
                        prompt_id=prompt_id, checkpoints=used_checkpoints)
     if not prompt_id:
         return _finish(receipt_path, ok=False, code="comfyui_no_prompt_id",
@@ -326,21 +378,32 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
     while time.monotonic() <= deadline:
         try:
             with safenet.safe_urlopen(Request(history_url, headers=headers), timeout=timeout) as resp:
-                history_raw = json.loads(resp.read().decode("utf-8", "replace"))
+                history_raw = json.loads(read_bounded(resp, MAX_HISTORY_BYTES))
+            if not isinstance(history_raw, dict):
+                raise ValueError("ComfyUI /history 应为任务映射对象")
+            entry = history_raw.get(prompt_id, {})
+            if not isinstance(entry, dict):
+                raise ValueError("ComfyUI /history 的任务记录应为对象")
+            status = entry.get("status", {})
+            if (not isinstance(status, dict)
+                    or ("status_str" in status and not isinstance(status["status_str"], str))
+                    or ("completed" in status and not isinstance(status["completed"], bool))):
+                raise ValueError("ComfyUI /history 的 status 格式无效")
             consecutive_errors = 0
-        except (HTTPError, URLError, OSError, ValueError) as exc:
+        except (ValueError, RecursionError) as exc:
+            return _finish(receipt_path, ok=False, code="comfyui_history_failed",
+                           message=f"查询 ComfyUI /history 失败：{exc}", prompt_id=prompt_id)
+        except (OSError, HTTPException) as exc:
             consecutive_errors += 1
             if consecutive_errors >= 5 or time.monotonic() + poll_interval > deadline:
                 return _finish(receipt_path, ok=False, code="comfyui_history_failed",
                                message=f"查询 ComfyUI /history 失败：{exc}", prompt_id=prompt_id)
             time.sleep(poll_interval)
             continue
-        entry = history_raw.get(prompt_id) if isinstance(history_raw, dict) else None
-        if isinstance(entry, dict):
-            status_obj = entry.get("status") or {}
-            if status_obj.get("status_str") == "error":
-                return _finish(receipt_path, ok=False, code="comfyui_exec_error",
-                               message="ComfyUI 工作流执行失败", prompt_id=prompt_id)
+        if status.get("status_str") == "error":
+            return _finish(receipt_path, ok=False, code="comfyui_exec_error",
+                           message="ComfyUI 工作流执行失败", prompt_id=prompt_id)
+        if status.get("completed") is not False:
             image_meta = _comfyui_first_image(entry)
             if image_meta is not None:
                 break
@@ -365,13 +428,13 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
             timeout=timeout,
             max_bytes=limit,
         )
+    except ResponseTooLarge as exc:
+        return _finish(receipt_path, ok=False, code="comfyui_image_too_large",
+                       message=str(exc), prompt_id=prompt_id)
     except (HTTPError, URLError, OSError, HTTPException, ValueError) as exc:
         return _finish(receipt_path, ok=False, code="comfyui_view_failed",
                        message=f"回收 ComfyUI 图像失败：{exc}", prompt_id=prompt_id)
 
-    if len(blob) > limit:
-        return _finish(receipt_path, ok=False, code="comfyui_image_too_large",
-                       message=f"ComfyUI 回收图像超过 {limit} 字节上限", prompt_id=prompt_id)
     if len(blob) < 64:
         return _finish(receipt_path, ok=False, code="empty_image",
                        message=f"ComfyUI 回收图像只有 {len(blob)} 字节", prompt_id=prompt_id)
@@ -465,30 +528,32 @@ def main() -> int:
         # 子类，必须排在最前面接住，否则会落到下面的网络分支被说成"连不上"。
         with safenet.safe_urlopen(
                 req, timeout=float(request.get("timeout") or POLL_HINT)) as resp:
-            raw = resp.read()
+            raw = read_bounded(resp, MAX_DRAW_RESPONSE_BYTES)
     except safenet.UnsafeTarget as exc:
         return _finish(receipt_path, ok=False, code="unsafe_redirect",
                        message=f"{url} 没有发出请求：{exc}",
                        latency_ms=int((time.perf_counter() - started) * 1000))
     except HTTPError as exc:
         # 422 是这个服务最有信息量的一种失败：它会把不认识的键原样点名。
-        detail = exc.read()[:600].decode("utf-8", "replace") if exc.fp else ""
+        detail = _http_error_detail(exc)
         return _finish(receipt_path, ok=False, code=f"http_{exc.code}",
-                       message=f"{url} 返回 {exc.code}", detail=detail,
+                       message=f"{url} 返回 {exc.code}", detail=detail, secret=os.environ.get(secret_env, ""),
                        latency_ms=int((time.perf_counter() - started) * 1000))
-    except (URLError, OSError, TimeoutError) as exc:
+    except ResponseTooLarge as exc:
+        return _finish(receipt_path, ok=False, code="response_too_large", message=str(exc))
+    except (URLError, OSError, HTTPException) as exc:
         return _finish(receipt_path, ok=False, code="engine_unreachable",
                        message=f"{url} 连不上：{getattr(exc, 'reason', exc)}")
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     try:
         data = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return _finish(receipt_path, ok=False, code="bad_json",
                        message=f"{url} 的应答不是 JSON", latency_ms=latency_ms)
 
-    images = data.get("images") or []
-    if not images:
+    images = data.get("images") if isinstance(data, dict) else None
+    if not isinstance(images, list) or not images:
         # 没有图就是失败，不写空文件冒充产物——worker 那条"退出码 0 但没有合法
         # 产物"的红线在这里同样成立（runners.verify 只会认魔数与大小）。
         return _finish(receipt_path, ok=False, code="no_image",
@@ -512,9 +577,8 @@ def main() -> int:
     try:
         with safenet.safe_urlopen(Request(endpoint + "/sdapi/v1/options", headers=headers),
                                   timeout=10) as resp:
-            engine_model = str(json.loads(resp.read().decode("utf-8", "replace"))
-                               .get("model") or "")
-    except (URLError, OSError, ValueError, HTTPError):
+            engine_model = draw_things_model(json.loads(read_bounded(resp, MAX_JSON_BYTES)))
+    except (OSError, HTTPException, ValueError, RecursionError):
         # 含 safenet.UnsafeTarget（ValueError 子类）：这一步是账不是闸门，
         # 被重定向拦下就留空 engine_model，不让整个作业失败。
         pass
@@ -527,6 +591,15 @@ def main() -> int:
 
 
 
+def _http_error_detail(exc: HTTPError) -> str:
+    try:
+        return exc.read(1600).decode("utf-8", "replace")
+    except (OSError, HTTPException, ValueError):
+        return ""
+    finally:
+        exc.close()
+
+
 def _write_receipt(path: Path, receipt: dict) -> None:
     tmp = path.with_suffix(".json.part")
     tmp.write_text(json.dumps(receipt, ensure_ascii=False), encoding="utf-8")
@@ -534,7 +607,10 @@ def _write_receipt(path: Path, receipt: dict) -> None:
 
 
 def _finish(receipt_path: Path, *, ok: bool, code: str, message: str,
-            **extra) -> int:
+            secret: str = "", **extra) -> int:
+    message = receipt_text(message, (secret,))
+    if "detail" in extra:
+        extra["detail"] = receipt_text(extra["detail"], (secret,))
     receipt = {"ok": ok, "error": ("" if ok else code),
                "message": message, **extra}
     _write_receipt(receipt_path, receipt)

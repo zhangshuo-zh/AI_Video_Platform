@@ -21,6 +21,8 @@
 """
 from __future__ import annotations
 
+import re
+
 # 每种异常的条目形状。字段名与界面一一对应，改名要同步改 `frontend/js/views/generate.js`。
 ENTRY_FIELDS = ("label", "explain", "technical", "impact", "action",
                 "retryable", "may_cost", "needs_human")
@@ -360,6 +362,47 @@ CATALOG: dict[str, dict] = {
         "retryable": False, "may_cost": False, "needs_human": True},
 }
 
+# HTTP 执行器在回执里写原码，worker 在作业上加 provider_。
+# 两种记录共用诊断；只有执行器确实会产生的码才在这里登记。
+def _engine_entry(label: str, explain: str, technical: str, action: str, retryable: bool) -> dict:
+    return {"label": label, "explain": explain, "technical": technical,
+            "impact": "这条作业未取得可交付的图像。", "action": action,
+            "retryable": retryable, "may_cost": False, "needs_human": not retryable}
+
+
+for _codes, _label, _explain, _action, _retryable in (
+    (("comfyui_submit_failed", "comfyui_no_prompt_id", "comfyui_submit_unconfirmed"),
+     "ComfyUI 提交未确认", "提交失败或缺少有效任务 ID，引擎可能已经接单。",
+     "先核对 ComfyUI 队列和历史记录，确认任务状态后再决定是否重新提交。", False),
+    (("comfyui_invalid_resume",), "ComfyUI 原任务 ID 无效", "无法按记录的 ID 恢复查询。",
+     "核对原任务回执和 ComfyUI 队列。", False),
+    (("comfyui_timeout", "comfyui_history_failed", "comfyui_view_failed"),
+     "ComfyUI 结果暂未取回", "已取得任务 ID，但查询任务或下载图像失败。",
+     "检查引擎连接和原任务状态，重试可继续查询同一任务。", True),
+    (("comfyui_exec_error", "comfyui_node_error", "workflow_missing"),
+     "ComfyUI 工作流出错", "工作流为空、节点校验失败或引擎报告执行错误。",
+     "根据回执检查工作流的节点、输入和权重。", False),
+    (("comfyui_checkpoint_lookup_failed", "comfyui_no_checkpoint"),
+     "ComfyUI 模型不可用", "工作流加载节点的已安装模型列表不可用或为空。",
+     "检查该加载节点的模型目录和引擎连接，再提交作业。", True),
+    (("comfyui_upload_failed", "init_image_missing"), "参考图未就绪",
+     "本地参考图缺失或引擎未完成上传。", "检查参考图和引擎连接后重试。", True),
+    (("endpoint_missing", "secret_env_missing"), "引擎配置缺失",
+     "执行器缺少启用的端点或指定的密钥。", "检查引擎实例和密钥配置后重试。", True),
+    (("unsafe_engine_url", "unsafe_target", "unsafe_redirect"), "引擎地址被拦截",
+     "请求目标或重定向没有通过地址检查。", "核实实例端点和代理配置。", False),
+    (("engine_unreachable",), "引擎连接中断", "执行器未收到完整的引擎响应。",
+     "检查服务连接并核对引擎是否已完成本次请求。", False),
+    (("response_too_large", "comfyui_image_too_large"), "引擎响应过大",
+     "响应超过本次读取的字节上限。", "检查输出尺寸及批量设置，缩小后重新生成。", False),
+    (("bad_json", "no_image", "bad_base64", "empty_image"), "引擎返回的图像无效",
+     "响应无法解析或未包含可用图像。", "查看回执并检查引擎输出格式。", False),
+):
+    for _code in _codes:
+        CATALOG[_code] = CATALOG["provider_" + _code] = _engine_entry(
+            _label, _explain, f"引擎回执错误码为 {_code}。", _action, _retryable)
+
+
 # 云端错误码里"结果未知"那一组的名字。与 `worker.CLOUD_UNCERTAIN_CODES` 同源，
 # 但这里是**给人看的分组**，不是判定集合——判定仍只住 worker 一处。
 UNCERTAIN_CODES = {
@@ -382,7 +425,13 @@ UNKNOWN_TEMPLATE = {
 
 def lookup(code: str) -> dict:
     """按错误码取条目；认不出来就老实说认不出来。"""
-    entry = CATALOG.get((code or "").strip())
+    key = (code or "").strip()
+    entry = CATALOG.get(key)
+    if entry is None and re.fullmatch(r"(?:provider_)?http_[345][0-9]{2}", key):
+        status = key[-3:]
+        entry = _engine_entry(f"引擎返回 HTTP {status}", "引擎未正常完成生成请求。",
+                              f"引擎端点返回状态码 {status}。",
+                              "查看回执详情，核对请求参数和引擎状态。", False)
     if entry is None:
         return {**UNKNOWN_TEMPLATE, "code": code or "", "known": False}
     return {**entry, "code": code, "known": True}

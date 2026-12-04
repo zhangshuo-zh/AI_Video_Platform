@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+from log import receipt_text
 
 from .protocol import RunnerUnavailable, RunSpec
 
@@ -52,7 +55,7 @@ def verify(spec: RunSpec) -> list[Path]:
 
 
 
-def provider_receipt(spec: RunSpec) -> dict:
+def provider_receipt(spec: RunSpec, *, private_values: tuple[str, ...] = ()) -> dict:
     """读 cloud_run.py 留下的回执，只留对账需要的字段。
 
     回执里可能有完整错误响应；这里按白名单挑，既避免把供应商原文
@@ -73,6 +76,16 @@ def provider_receipt(spec: RunSpec) -> dict:
                 "bytes", "usage", "response_meta", "error", "checkpoint", "checkpoints"):
         if key in raw:
             keep[key] = raw[key]
+    secrets = private_values + tuple(os.environ.get(key, "").strip() for key in spec.pass_env)
+
+    def diagnostics(fields: dict) -> dict:
+        return {key: receipt_text(fields[key], secrets) for key in ("message", "detail")
+                if isinstance(fields.get(key), str)}
+
+    keep.update(diagnostics(raw))
+    if isinstance(keep.get("error"), dict):
+        error = keep["error"]
+        keep["error"] = {"code": error.get("code"), **diagnostics(error)}
     if spec.runner == "comfyui" and isinstance(raw.get("prompt_id"), str) and raw["prompt_id"]:
         keep["prompt_id"] = keep["request_id"] = raw["prompt_id"]
     return keep

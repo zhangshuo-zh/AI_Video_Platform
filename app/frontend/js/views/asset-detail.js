@@ -54,6 +54,8 @@ function saveTurnaroundPending(list) {
   } catch { /* ignore storage restrictions */ }
 }
 let pendingTurnaroundJobs = loadTurnaroundPending(); // [{ assetId, jobId, purpose, label, status, imported, importError, error }] 创建角色后待自动挂入标准槽位的生成作业
+const importingTurnaroundJobIds = new Set(); // 跨挂载实例去重，避免重渲染/重复路由后并发入槽同一 jobId
+let activeDetailMountToken = 0;
 function trackTurnaroundJobs(submitted) {
   const slotKey = ({ assetId, variantId, purpose }) => `${assetId}:${variantId || 0}:${purpose}`;
   const slots = new Set(submitted.map(slotKey));
@@ -1021,6 +1023,8 @@ export function mountDetail(root, id) {
 
   if (!cache || cache.error) return;
   const isNew = Boolean(cache.isNew);
+  let unmounted = false;
+  const myMountToken = ++activeDetailMountToken;
   const a = cache.asset;
   const kindSel = root.querySelector('#ad-kind');
   const randomCard = root.querySelector('#ad-random-card');
@@ -2626,117 +2630,120 @@ export function mountDetail(root, id) {
     if (savingAsset) return;
     const payload = buildAssetPayload();
     if (!payload) return;
-    if (isComfySelected()) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: '正在连接 ComfyUI 并核验权重…', kind: 'info' },
-      }));
-      await syncComfyCheckpointsOnly({ force: true, notify: true });
-      if (!saveTvBtn.isConnected) return;
-    }
-    const plan = buildTurnaroundPlan(payload);
-    if (!plan) {
-      if (tvStatus) tvStatus.textContent = '请在模型中心配置生图模型。';
-      return;
-    }
-    const { isQuad, isHybrid, submitSpecs, followupSpecs } = plan;
-    const lead = submitSpecs[0];
-    const main = followupSpecs[0] || lead;
-    const jobCount = submitSpecs.length + followupSpecs.length;
-    const submittedFields = readBasicFields();
-    const kLabel = ASSET_KIND_LABELS[currentKind()] || '角色';
-    const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '正面全貌' : '三视图');
-    if (main.execution_mode === 'cloud' || lead.execution_mode === 'cloud') {
-      const desc = isHybrid
-        ? `首图将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 ${followupSpecs.length} 张视角图。`
-        : `将提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b>（按模型中心口径计费）。`;
-      const go = await confirmDanger({
-        title: isNew
-          ? (isQuad ? `创建${kLabel}并提交设定集生成` : `创建${kLabel}并提交云端${singleLabel}生成`)
-          : (isQuad ? `更新${kLabel}并重新提交设定集生成` : `更新${kLabel}并重新提交云端${singleLabel}生成`),
-        danger: false,
-        okText: isNew ? '确认创建并生图' : '确认保存并生图',
-        body: `<p>将先${isNew ? '创建' : '保存'}${kLabel}「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
-      });
-      if (!go || !saveTvBtn.isConnected || savingAsset) return;
-    }
     setSavingAsset(true);
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { text: `正在${isNew ? '创建' : '保存'}${kLabel}并提交 ${jobCount} 条生图任务…`, kind: 'info' },
-    }));
-    let targetAsset = null;
-    if (isNew) {
-      targetAsset = await createNewAsset(payload, saveTvBtn);
-    } else {
-      const updated = await run('保存', () => api.updateAsset(a.id, {
-        ...payload,
-        seen_version: a.version || '',
-      }), { btn: saveTvBtn });
-      if (updated) targetAsset = typeof updated === 'object' && updated.id ? updated : { id: a.id };
-    }
-    if (!targetAsset) {
-      setSavingAsset(false);
-      if (tvStatus) tvStatus.textContent = `保存${kLabel}失败，未提交生图任务。`;
-      return;
-    }
-    saveTvBtn.disabled = true;
-    const created = targetAsset;
-    keepDrawCardAssetId = created.id;
-    finishAssetSave(created.id, payload, submittedFields);
-    const batchStamp = Date.now();
-    const submittedList = [];
-    let firstErr = null;
-    for (let idx = 0; idx < submitSpecs.length; idx += 1) {
-      const spec = submitSpecs[idx];
-      try {
-        const submitted = await api.assetGenerationSubmit(store.currentId, {
-          operation: 'asset_image',
-          target_asset_id: created.id,
-          image_prompt: spec.prompt,
-          execution_mode: spec.execution_mode,
-          provider_code: spec.provider_code,
-          model_code: spec.model_code,
-          ...(spec.engine_instance_id ? { engine_instance_id: spec.engine_instance_id } : {}),
-          params: spec.params,
-          estimate: spec.estimate,
-          user_confirmed_cloud: spec.execution_mode === 'cloud',
-          idempotency_key: `ad-tv-${created.id}-${idx}-${batchStamp}`,
-        });
-        submittedList.push({
-          assetId: created.id,
-          jobId: submitted.job_id,
-          purpose: spec.purpose,
-          label: spec.label,
-          status: submitted.status || 'queued',
-          imported: false,
-          importError: '',
-          error: '',
-          ...(idx === 0 && followupSpecs.length ? { followupSpecs } : {}),
-        });
-      } catch (err) {
-        if (!firstErr) firstErr = err;
+    try {
+      if (isComfySelected()) {
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: '正在连接 ComfyUI 并核验权重…', kind: 'info' },
+        }));
+        await syncComfyCheckpointsOnly({ force: true, notify: true });
+        if (unmounted || !saveTvBtn.isConnected) return;
       }
-    }
+      const plan = buildTurnaroundPlan(payload);
+      if (!plan) {
+        if (tvStatus) tvStatus.textContent = '请在模型中心配置生图模型。';
+        return;
+      }
+      const { isQuad, isHybrid, submitSpecs, followupSpecs } = plan;
+      const lead = submitSpecs[0];
+      const main = followupSpecs[0] || lead;
+      const jobCount = submitSpecs.length + followupSpecs.length;
+      const submittedFields = readBasicFields();
+      const kLabel = ASSET_KIND_LABELS[currentKind()] || '角色';
+      const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '正面全貌' : '三视图');
+      if (main.execution_mode === 'cloud' || lead.execution_mode === 'cloud') {
+        const desc = isHybrid
+          ? `首图将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 ${followupSpecs.length} 张视角图。`
+          : `将提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b>（按模型中心口径计费）。`;
+        const go = await confirmDanger({
+          title: isNew
+            ? (isQuad ? `创建${kLabel}并提交设定集生成` : `创建${kLabel}并提交云端${singleLabel}生成`)
+            : (isQuad ? `更新${kLabel}并重新提交设定集生成` : `更新${kLabel}并重新提交云端${singleLabel}生成`),
+          danger: false,
+          okText: isNew ? '确认创建并生图' : '确认保存并生图',
+          body: `<p>将先${isNew ? '创建' : '保存'}${kLabel}「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
+        });
+        if (!go || unmounted || !saveTvBtn.isConnected) return;
+      }
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: `正在${isNew ? '创建' : '保存'}${kLabel}并提交 ${jobCount} 条生图任务…`, kind: 'info' },
+      }));
+      let targetAsset = null;
+      if (isNew) {
+        targetAsset = await createNewAsset(payload, saveTvBtn);
+      } else {
+        const updated = await run('保存', () => api.updateAsset(a.id, {
+          ...payload,
+          seen_version: a.version || '',
+        }), { btn: saveTvBtn });
+        if (updated) targetAsset = typeof updated === 'object' && updated.id ? updated : { id: a.id };
+      }
+      if (!targetAsset) {
+        if (tvStatus) tvStatus.textContent = `保存${kLabel}失败，未提交生图任务。`;
+        return;
+      }
+      saveTvBtn.disabled = true;
+      const created = targetAsset;
+      keepDrawCardAssetId = created.id;
+      finishAssetSave(created.id, payload, submittedFields);
+      const batchStamp = Date.now();
+      const submittedList = [];
+      let firstErr = null;
+      for (let idx = 0; idx < submitSpecs.length; idx += 1) {
+        const spec = submitSpecs[idx];
+        try {
+          const submitted = await api.assetGenerationSubmit(store.currentId, {
+            operation: 'asset_image',
+            target_asset_id: created.id,
+            image_prompt: spec.prompt,
+            execution_mode: spec.execution_mode,
+            provider_code: spec.provider_code,
+            model_code: spec.model_code,
+            ...(spec.engine_instance_id ? { engine_instance_id: spec.engine_instance_id } : {}),
+            params: spec.params,
+            estimate: spec.estimate,
+            user_confirmed_cloud: spec.execution_mode === 'cloud',
+            idempotency_key: `ad-tv-${created.id}-${idx}-${batchStamp}`,
+          });
+          submittedList.push({
+            assetId: created.id,
+            jobId: submitted.job_id,
+            purpose: spec.purpose,
+            label: spec.label,
+            status: submitted.status || 'queued',
+            imported: false,
+            importError: '',
+            error: '',
+            ...(idx === 0 && followupSpecs.length ? { followupSpecs } : {}),
+          });
+        } catch (err) {
+          if (!firstErr) firstErr = err;
+        }
+      }
 
-    if (submittedList.length) {
-      trackTurnaroundJobs(submittedList);
-      pendingTurnaroundNotice = null;
-      const actionVerb = isNew ? '创建' : '更新';
-      const msg = followupSpecs.length
-        ? `已${actionVerb}${kLabel}「${payload.name}」，正在生成第 1 张基础图，完成后将自动生成其余 ${followupSpecs.length} 张`
-        : (submittedList.length === submitSpecs.length
-          ? `已${actionVerb}${kLabel}「${payload.name}」并排队 ${submittedList.length} 张设定图，完成后将自动填入对应槽位`
-          : `已${actionVerb}${kLabel}「${payload.name}」，已排队 ${submittedList.length}/${submitSpecs.length} 张（部分失败：${firstErr?.message || firstErr}）`);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: msg, kind: submittedList.length === submitSpecs.length ? 'ok' : 'err' },
-      }));
-    } else {
-      const errMsg = `${kLabel}「${payload.name}」已保存，但设定图任务提交失败：${firstErr?.message || firstErr || '未知错误'}`;
-      pendingTurnaroundNotice = { assetId: created.id, kind: 'bad', text: errMsg };
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: errMsg, kind: 'err' },
-      }));
+      if (submittedList.length) {
+        trackTurnaroundJobs(submittedList);
+        pendingTurnaroundNotice = null;
+        const actionVerb = isNew ? '创建' : '更新';
+        const msg = followupSpecs.length
+          ? `已${actionVerb}${kLabel}「${payload.name}」，正在生成第 1 张基础图，完成后将自动生成其余 ${followupSpecs.length} 张`
+          : (submittedList.length === submitSpecs.length
+            ? `已${actionVerb}${kLabel}「${payload.name}」并排队 ${submittedList.length} 张设定图，完成后将自动填入对应槽位`
+            : `已${actionVerb}${kLabel}「${payload.name}」，已排队 ${submittedList.length}/${submitSpecs.length} 张（部分失败：${firstErr?.message || firstErr}）`);
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: msg, kind: submittedList.length === submitSpecs.length ? 'ok' : 'err' },
+        }));
+      } else {
+        const errMsg = `${kLabel}「${payload.name}」已保存，但设定图任务提交失败：${firstErr?.message || firstErr || '未知错误'}`;
+        pendingTurnaroundNotice = { assetId: created.id, kind: 'bad', text: errMsg };
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: errMsg, kind: 'err' },
+        }));
+      }
+      if (!unmounted && saveTvBtn.isConnected) openDetail('assets', created.id);
+    } finally {
+      setSavingAsset(false);
     }
-    if (saveTvBtn.isConnected) openDetail('assets', created.id);
   });
 
   root.querySelector('[data-quick-variant]')?.addEventListener('click', () => {
@@ -3740,19 +3747,23 @@ export function mountDetail(root, id) {
       ccLoraWrap?.classList.toggle('is-disabled', !isComfy);
       if (ccLoraSel) ccLoraSel.disabled = !isComfy;
     };
+    let ccCkptReq = 0;
     const refreshDialogCheckpoints = async (instId = null) => {
       if (!ccCkptSel || !dialog.isConnected) return;
+      const req = ++ccCkptReq;
       const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
-      if (!dialog.isConnected) return;
+      if (!dialog.isConnected || req !== ccCkptReq) return;
+      const currentInst = ccInstSel?.value ? Number(ccInstSel.value) : null;
+      if ((instId ?? null) !== currentInst) return;
       checkpointData = data;
       const preferred = ccCkptSel.value || tvCkptSel?.value || rememberedCheckpoint('comfyui');
-      const { html, value } = checkpointOptionsMarkup(data, preferred, { emptyLabel: '自动匹配' });
+      const html = checkpointOptionsMarkup(data, preferred);
       ccCkptSel.innerHTML = html;
-      if (value) ccCkptSel.value = value;
+      if (preferred && [...ccCkptSel.options].some((o) => o.value === preferred)) ccCkptSel.value = preferred;
       if (tvCkptSel) {
         tvCkptSel.innerHTML = html;
         tvCkptSel.disabled = !data.ok && !data.checkpoints.length;
-        if (value) tvCkptSel.value = value;
+        if (preferred && [...tvCkptSel.options].some((o) => o.value === preferred)) tvCkptSel.value = preferred;
       }
       const [, prov] = (modelSel?.value || '').split('|');
       applyComfyDisabledState(prov === 'comfyui');
@@ -3823,12 +3834,26 @@ export function mountDetail(root, id) {
     dialog.querySelector('[data-cc-cancel]')?.addEventListener('click', () => dialog.close());
 
     submitBtn?.addEventListener('click', async () => {
+      if (savingAsset) return;
       const picked = (modelSel?.value || '').split('|');
       const chosenPurposes = new Set(selectedPurposes());
       if (picked.length !== 3 || !chosenPurposes.size) return;
       const [execMode, providerCode, modelCode] = picked;
       const estimate = estimateForImage(execMode, providerCode, modelCode);
+      if (execMode === 'cloud') {
+        const feeTip = estimate?.unit_price_micros != null
+          ? `（预估费用 ${formatMoney(estimate.unit_price_micros * chosenPurposes.size, estimate.currency)}）`
+          : '（按模型中心口径计费）';
+        const go = await confirmDanger({
+          title: `按主图补全其余 ${chosenPurposes.size} 个${coverMeta.unitWord}`,
+          danger: false,
+          okText: '确认提交云端生图',
+          body: `<p>将提交 <b>${chosenPurposes.size} 条</b>图生图任务到云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b>${feeTip}。</p>`,
+        });
+        if (!go || unmounted || !dialog.isConnected || !submitBtn.isConnected || savingAsset) return;
+      }
 
+      setSavingAsset(true);
       const oldSubmitText = submitBtn.textContent;
       const oldText = btn.textContent;
       submitBtn.disabled = true;
@@ -3845,6 +3870,7 @@ export function mountDetail(root, id) {
         if (providerCode === 'comfyui' && (!checkpointData?.ok || (!ccCkptSel?.value && !tvCkptSel?.value))) {
           await syncComfyCheckpoint();
           if (!checkpointData?.ok) await syncComfyCheckpointsOnly({ force: true });
+          if (unmounted || !dialog.isConnected) return;
         }
         const chosenInstanceId = providerCode === 'comfyui' && (ccInstSel?.value || tvInstSel?.value)
           ? Number(ccInstSel?.value || tvInstSel?.value)
@@ -3864,7 +3890,6 @@ export function mountDetail(root, id) {
 
         let coverRefPath = !isNew ? pickCoverPath(a) : '';
         if (isNew) {
-          setSavingAsset(true);
           const created = await createNewAsset(payload, btn);
           if (!created) return;
           const fresh = await api.asset(created.id).catch(() => created);
@@ -3928,11 +3953,17 @@ export function mountDetail(root, id) {
         if (dialog.open) dialog.close();
         if (submittedList.length) {
           trackTurnaroundJobs(submittedList);
+          const partialTip = firstErr ? `（部分失败：${firstErr?.message || firstErr}）` : '';
           window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: { text: `已按主图提交其余 ${submittedList.length} 个${coverMeta.unitWord}，完成后将自动填入对应槽位`, kind: 'ok' },
+            detail: {
+              text: `已按主图提交其余 ${submittedList.length} 个${coverMeta.unitWord}，完成后将自动填入对应槽位${partialTip}`,
+              kind: firstErr ? 'err' : 'ok',
+            },
           }));
-          navigated = true;
-          openDetail('assets', targetAsset.id);
+          if (!unmounted) {
+            navigated = true;
+            openDetail('assets', targetAsset.id);
+          }
         } else {
           window.dispatchEvent(new CustomEvent('app:toast', {
             detail: { text: `补全视角提交失败：${firstErr?.message || firstErr || '未知错误'}`, kind: 'err' },
@@ -3972,8 +4003,9 @@ export function mountDetail(root, id) {
     const importing = new Set();
     const currentJobs = () => activeWatchJobs.filter((item) => pendingTurnaroundJobs.includes(item));
     const importSlot = async (item) => {
-      if (importing.has(item) || item.imported || !pendingTurnaroundJobs.includes(item)) return false;
+      if (importing.has(item) || importingTurnaroundJobIds.has(item.jobId) || item.imported || !pendingTurnaroundJobs.includes(item)) return false;
       importing.add(item);
+      importingTurnaroundJobIds.add(item.jobId);
       try {
         const imported = await api.assetImportImage(a.id, {
           job_id: item.jobId,
@@ -4021,6 +4053,7 @@ export function mountDetail(root, id) {
         return false;
       } finally {
         importing.delete(item);
+        importingTurnaroundJobIds.delete(item.jobId);
       }
     };
 
@@ -4068,15 +4101,16 @@ export function mountDetail(root, id) {
     };
     paintWatchBars();
     void (async () => {
-      for (let round = 0; round < 180 && root.isConnected; round += 1) {
+      for (let round = 0; round < 180 && !unmounted && myMountToken === activeDetailMountToken && root.isConnected; round += 1) {
         let changed = false;
         let importedAny = false;
         for (const item of currentJobs()) {
+          if (unmounted || myMountToken !== activeDetailMountToken || !root.isConnected) return;
           if (item.imported || item.importError || (round > 0 && terminal.has(item.status))) continue;
           if (item.status !== 'succeeded') {
             let gen;
             try { gen = await api.assetGeneration(projectId, item.jobId); } catch { continue; }
-            if (!root.isConnected) return;
+            if (unmounted || myMountToken !== activeDetailMountToken || !root.isConnected) return;
             if (!pendingTurnaroundJobs.includes(item)) continue;
             if (gen.superseded_by_job_id && gen.superseded_by_job_id !== item.jobId) {
               item.jobId = gen.superseded_by_job_id;
@@ -4092,11 +4126,12 @@ export function mountDetail(root, id) {
           }
           if (item.status === 'succeeded') {
             if (await importSlot(item)) importedAny = true;
+            if (unmounted || myMountToken !== activeDetailMountToken || !root.isConnected) return;
             changed = true;
           }
         }
         if (changed) saveTurnaroundPending(pendingTurnaroundJobs);
-        if (importedAny && root.isConnected) {
+        if (importedAny && !unmounted && myMountToken === activeDetailMountToken && root.isConnected) {
           refresh();
           return;
         }
@@ -4520,17 +4555,23 @@ export function mountDetail(root, id) {
     // closeDel 之后还有别的路径回到这个按钮，它就会停在禁用态。
     const ok = await run('删除资产', () => api.deleteAsset(id), { btn: delOk });
     if (!ok) return;
+    if (pendingTurnaroundJobs.some((j) => j.assetId === a.id)) {
+      saveTurnaroundPending(pendingTurnaroundJobs.filter((j) => j.assetId !== a.id));
+    }
     closeDel();
     discardBasicDraft();
     back();                      // 删完停在列表，别停在这条已经不存在的详情上
     refresh();
   });
-  if (saveBtn) return () => {
-    if (promptHistoryDetails) {
-      promptHistoryDetails.removeEventListener('toggle', syncHistoryDismiss);
-      unbindHistoryDismiss();
+  return () => {
+    unmounted = true;
+    if (saveBtn) {
+      if (promptHistoryDetails) {
+        promptHistoryDetails.removeEventListener('toggle', syncHistoryDismiss);
+        unbindHistoryDismiss();
+      }
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      setEditSession(null);
     }
-    window.removeEventListener('beforeunload', onBeforeUnload);
-    setEditSession(null);
   };
 }

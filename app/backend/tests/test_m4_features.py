@@ -286,13 +286,11 @@ def test_m4_comfyui_workflow_http_e2e(tmp_path, monkeypatch, checkpoint, install
     expected_requests = [("GET", "/system_stats")]
     if not checkpoint:
         expected_requests.append(("GET", "/object_info/CheckpointLoaderSimple"))
-        expected_requests.append(("GET", "/object_info/UNETLoader"))
     if selected is None:
         assert code == 1
         assert receipt["ok"] is False
         assert receipt["error"] == "comfyui_no_checkpoint"
-        assert "models/checkpoints 为空" in receipt["message"]
-        assert "Animagine XL 3.1" in receipt["message"]
+        assert "CheckpointLoaderSimple 没有可用模型" in receipt["message"]
         assert receipt["endpoint"] == endpoint
         assert not out_path.exists()
         assert requests_seen == expected_requests

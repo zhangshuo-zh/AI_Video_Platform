@@ -430,6 +430,8 @@ class ComfyUICheckpointsOut(BaseModel):
     display_name: str = ""
     checkpoints: list[str] = Field(default_factory=list)
     recommended: str = ""
+    unets: list[str] = Field(default_factory=list)
+    recommended_unet: str = ""
     error: str = ""
 
 
