@@ -68,6 +68,50 @@ let basicDraft = null;
 
 const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt';
 const PROMPT_HISTORY_LIMIT = 8;
+const COMPLETE_COVER_META = {
+  character: {
+    primaryPurpose: '封面定妆',
+    newBtnText: '✨ 保存并按正视图补全3视角',
+    hasPrimaryBtnText: '✨ 按正面定妆照补全3视角',
+    fallbackBtnText: '✨ 按当前主图补全3视角',
+    title: '优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）',
+    emptyErr: '请先在第 1 格「封面定妆」导入一张正视图。',
+    newEmptyErr: '请先预选一张正视图作为封面。',
+    modalNewTitle: '创建角色并补全其余 3 个视角',
+    modalEditTitle: '以当前封面图补全其余 3 个视角',
+    otherLabels: '三视图、面部特写、背面细节',
+    unitWord: '视角',
+  },
+  scene: {
+    primaryPurpose: '全景定调',
+    newBtnText: '✨ 保存并按全景定调补全3视角',
+    hasPrimaryBtnText: '✨ 按全景定调补全3视角',
+    fallbackBtnText: '✨ 按当前主图补全3视角',
+    title: '优先以「全景定调」作为参考图，保持建筑地标与氛围一致，生成其余 3 张场景设定图（机位结构、光影时段、材质细节）',
+    emptyErr: '请先在第 1 格「全景定调」导入一张场景主图。',
+    newEmptyErr: '请先预选一张场景图作为全景定调参考。',
+    modalNewTitle: '创建场景并补全其余 3 张设定图',
+    modalEditTitle: '以当前全景图补全其余 3 张设定图',
+    otherLabels: '机位结构、光影时段、材质细节',
+    unitWord: '场景设定图',
+  },
+  prop: {
+    primaryPurpose: '正面全貌',
+    newBtnText: '✨ 保存并按正面全貌补全3视角',
+    hasPrimaryBtnText: '✨ 按正面全貌补全3视角',
+    fallbackBtnText: '✨ 按当前主图补全3视角',
+    title: '优先以「正面全貌」作为参考图，保持造型纹饰一致，生成其余 3 张道具设定图（比例对照、材质细节、展开状态）',
+    emptyErr: '请先在第 1 格「正面全貌」导入一张道具主图。',
+    newEmptyErr: '请先预选一张道具图作为正面全貌参考。',
+    modalNewTitle: '创建道具并补全其余 3 张设定图',
+    modalEditTitle: '以当前主图补全其余 3 张设定图',
+    otherLabels: '比例对照、材质细节、展开状态',
+    unitWord: '道具设定图',
+  },
+};
+function completeCoverMeta(kind) {
+  return COMPLETE_COVER_META[kind] || COMPLETE_COVER_META.character;
+}
 const VARIANT_CHANGE_DIMS = [
   { key: 'outfit', label: '服饰', en: 'outfit and clothing', lockEn: 'outfit', defaultOn: true },
   { key: 'hair', label: '发饰/发型', en: 'hairstyle and hair accessories', lockEn: 'hairstyle, hair color, and hairpins', defaultOn: false },
@@ -703,16 +747,17 @@ export async function renderDetail(id) {
               <div class="right">
                 ${!isNew && a.kind === 'character' && store.currentId && store.can('job:read') && (a.project_id == null || a.project_id === store.currentId)
                   ? '<button class="btn sm" data-appearance-open>角色出镜对照</button>' : ''}
-                ${canEdit && a.kind === 'character'
+                ${canEdit
                   ? (() => {
-                    const hasFront = !isNew && Boolean(a.ref_images.find((p) => a.image_purposes?.[p] === '封面定妆'));
+                    const meta = completeCoverMeta(a.kind);
+                    const hasPrimary = !isNew && Boolean(a.ref_images.find((p) => String(a.image_purposes?.[p] || '').trim() === meta.primaryPurpose));
                     const hasCover = isNew
                       ? pendingImages.length > 0
-                      : Boolean(hasFront || a.cover_path || a.ref_images[0]);
+                      : Boolean(hasPrimary || a.cover_path || a.ref_images[0]);
                     const btnText = isNew
-                      ? '✨ 保存并按正视图补全3视角'
-                      : (hasFront ? '✨ 按正面定妆照补全3视角' : '✨ 按当前主图补全3视角');
-                    return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）">${btnText}</button>`;
+                      ? meta.newBtnText
+                      : (hasPrimary ? meta.hasPrimaryBtnText : meta.fallbackBtnText);
+                    return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="${escapeHtml(meta.title)}">${btnText}</button>`;
                   })() : ''}
                 ${a.kind === 'character'
                   ? `${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
@@ -1505,6 +1550,22 @@ export function mountDetail(root, id) {
     }
     const attrsHeading = root.querySelector('#ad-attrs-heading');
     if (attrsHeading) attrsHeading.textContent = `${k === 'character' ? '外貌' : '视觉'}属性与一致性提示词`;
+    const completeBtn = root.querySelector('[data-complete-from-cover]');
+    if (completeBtn) {
+      const meta = completeCoverMeta(k);
+      if (!isNew && k !== a.kind) {
+        completeBtn.disabled = true;
+        completeBtn.textContent = meta.fallbackBtnText;
+        completeBtn.title = '资产类型已变更，请先点击「保存」后再按主图补全 3 视角';
+      } else {
+        completeBtn.disabled = false;
+        const hasPrimary = !isNew && Boolean((a.ref_images || []).find((p) => String(a.image_purposes?.[p] || '').trim() === meta.primaryPurpose));
+        completeBtn.textContent = isNew
+          ? meta.newBtnText
+          : (hasPrimary ? meta.hasPrimaryBtnText : meta.fallbackBtnText);
+        completeBtn.title = meta.title;
+      }
+    }
     const promptTip = root.querySelector('#ad-prompt-tip');
     if (promptTip) {
       const tipBody = k === 'character'
@@ -3443,15 +3504,23 @@ export function mountDetail(root, id) {
   root.querySelector('[data-complete-from-cover]')?.addEventListener('click', async (ev) => {
     if (savingAsset) return;
     const btn = ev.currentTarget;
+    const curKind = currentKind();
+    if (!isNew && curKind !== a.kind) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '资产类型已变更，请先点击「保存」后再按主图补全 3 视角。', kind: 'err' } }));
+      return;
+    }
+    const coverMeta = completeCoverMeta(curKind);
+    const pickCoverPath = (assetObj) => (assetObj?.ref_images || []).find(
+      (p) => String(assetObj.image_purposes?.[p] || '').trim() === coverMeta.primaryPurpose,
+    ) || assetObj?.cover_path || (assetObj?.ref_images || [])[0] || '';
+    const preCheckPath = !isNew ? pickCoverPath(a) : '';
     if (!isNew) {
-      const preCheckPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
-        || a.cover_path || (a.ref_images || [])[0] || '';
       if (!preCheckPath) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先在第 1 格「封面定妆」导入一张正视图。', kind: 'err' } }));
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: coverMeta.emptyErr, kind: 'err' } }));
         return;
       }
     } else if (!pendingImages.length) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请先预选一张正视图作为封面。', kind: 'err' } }));
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: coverMeta.newEmptyErr, kind: 'err' } }));
       return;
     }
     const tvSel = root.querySelector('#ad-tv-model');
@@ -3491,18 +3560,113 @@ export function mountDetail(root, id) {
     const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, high angle, top-down view`;
     const negThreeView = `${negCommon}, (four views, 4 views, four figures, duplicate view, 2 front views:1.4), high angle, top-down view`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, over shoulder, profile, side view, palms facing viewer`;
+    const sceneNegCommon = 'lowres, bad anatomy, worst quality, low quality, jpeg artifacts, watermark, text, people, character, person, human, crowd, split screen, collage, grid';
+    const propNegCommon = 'lowres, bad anatomy, worst quality, low quality, jpeg artifacts, watermark, text, person, character, hands, fingers, holding, human';
     const isMflux = providerCode === 'mflux';
     const tplOpt = (tvTplSel?.value && cache.imageTemplates?.length)
       ? cache.imageTemplates.find((t) => String(t.id) === String(tvTplSel.value)) : null;
     const tplParams = (tplOpt && typeof tplOpt.params === 'object' && tplOpt.params) ? tplOpt.params : {};
     const estimate = estimateForImage(execMode, providerCode, modelCode);
 
+    const buildViewSpecs = (ck) => {
+      const sceneWideParams = isMflux
+        ? { width: 1024, height: 576 }
+        : { width: 1280, height: 720, ...(ck === 'comfyui' ? { negative_prompt: sceneNegCommon } : {}) };
+      const sceneSqParams = isMflux
+        ? { width: 768, height: 768 }
+        : { width: 1024, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: sceneNegCommon } : {}) };
+      const propSqParams = isMflux
+        ? { width: 768, height: 768 }
+        : { width: 1024, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: propNegCommon } : {}) };
+      const propRatioParams = isMflux
+        ? { width: 768, height: 576 }
+        : { width: 1024, height: 768, ...(ck === 'comfyui' ? { negative_prompt: propNegCommon } : {}) };
+      if (curKind === 'scene') {
+        return [
+          {
+            purpose: '全景定调', label: '全景定调',
+            prompt: 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, empty scene with NO characters or people',
+            params: sceneWideParams,
+          },
+          {
+            purpose: '机位结构', label: '机位结构',
+            prompt: 'Keep the exact same environment, architecture, landmarks, and materials from the reference image; generate a medium-wide shot from an alternate camera angle showing spatial depth, pathways, entrances, and relative landmark positions consistently, empty scene with NO characters or people',
+            params: sceneWideParams,
+          },
+          {
+            purpose: '光影时段', label: '光影时段',
+            prompt: 'Keep the exact same environment, architecture, and landmarks from the reference image; generate an atmospheric lighting study showing dramatic light direction, shadows, weather mood, and color contrast across the exact same scene, empty scene with NO characters or people',
+            params: sceneWideParams,
+          },
+          {
+            purpose: '材质细节', label: '材质细节',
+            prompt: 'Keep the exact same environment, materials, and signature details from the reference image; generate a close-up architectural and material detail shot focusing on stone, wood, metal textures, and signature props of the landmark, empty scene with NO characters or people',
+            params: sceneSqParams,
+          },
+        ];
+      }
+      if (curKind === 'prop') {
+        return [
+          {
+            purpose: '正面全貌', label: '正面全貌',
+            prompt: 'Keep the exact same isolated prop object, shape, engravings, and materials from the reference image; centered three-quarter product view on a pure solid white background, NO characters or hands',
+            params: propSqParams,
+          },
+          {
+            purpose: '比例对照', label: '比例对照',
+            prompt: 'Keep the exact same single prop object, proportions, and materials from the reference image; generate a clean prop turnaround sheet showing front, side, and back orthographic views with a clean minimal scale reference bar alongside on a pure solid white background, NO characters or hands',
+            params: propRatioParams,
+          },
+          {
+            purpose: '材质细节', label: '材质细节',
+            prompt: 'Keep the exact same prop object, materials, and engravings from the reference image; generate a macro close-up of surface textures, craftsmanship, wear marks, and mechanical joints on a clean neutral background, NO characters or hands',
+            params: propSqParams,
+          },
+          {
+            purpose: '展开状态', label: '展开状态',
+            prompt: 'Keep the exact same prop object, silhouette, and materials from the reference image; show the isolated prop in its activated or open state with glowing or unfolded functional parts on a clean neutral background, NO characters or hands',
+            params: propSqParams,
+          },
+        ];
+      }
+      return [
+        {
+          purpose: '封面定妆', label: '封面定妆',
+          prompt: `Keep the exact same East Asian ${genderWord}character, face, hair, hairpin, outfit fabric, and accessories from the reference image; show ${genderPronoun} head-to-toe full body front view standing straight facing viewer${ancientLowerEn}, traditional boots clearly visible, clean solid white background`,
+          params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, cropped, half-body, waist-up, thigh-up` } : {}) },
+        },
+        {
+          purpose: '三视图', label: '三视图',
+          prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image${ancientLowerEn}; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
+          params: isMflux ? { width: 768, height: 512 } : { width: 1152, height: 768, ...(ck === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+        },
+        {
+          purpose: '面部特写', label: '面部特写',
+          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
+          params: isMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
+        },
+        {
+          purpose: '背面细节', label: '背面细节',
+          prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image${ancientLowerEn}; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of long robe visible, clean solid white background`,
+          params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
+        },
+      ];
+    };
+
+    const previewSpecs = buildViewSpecs(providerCode);
+    const preCoverPurpose = isNew
+      ? String(pendingImages.find((it) => it.slotKey === coverMeta.primaryPurpose)?.slotKey || pendingImages[0]?.slotKey || '').trim()
+      : String(a.image_purposes?.[preCheckPath] || '').trim();
+    const preSkippedPurpose = previewSpecs.some((s) => s.purpose === preCoverPurpose) ? preCoverPurpose : coverMeta.primaryPurpose;
+    const preFollowSpecs = previewSpecs.filter((s) => s.purpose !== preSkippedPurpose);
+
     if (execMode === 'cloud') {
+      const targetLabels = preFollowSpecs.map((s) => s.label).join('、');
       const go = await confirmDanger({
-        title: isNew ? '创建角色并补全其余 3 个视角' : '以当前封面图补全其余 3 个视角',
+        title: isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle,
         danger: false,
-        okText: isNew ? '确认创建并提交 3 条任务' : '确认提交 3 条任务',
-        body: `<p>将以当前第 1 张封面图作为参考，向云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 提交 <b>三视图、面部特写、背面细节</b> 共 3 条任务。</p>`,
+        okText: isNew ? `确认创建并提交 ${preFollowSpecs.length} 条任务` : `确认提交 ${preFollowSpecs.length} 条任务`,
+        body: `<p>将以当前第 1 张参考图作为基准，向云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 提交 <b>${escapeHtml(targetLabels)}</b> 共 ${preFollowSpecs.length} 条任务。</p>`,
       });
       if (!go || !btn.isConnected) return;
     }
@@ -3527,9 +3691,7 @@ export function mountDetail(root, id) {
       : rawLora;
 
     let targetAsset = a;
-    let coverRefPath = !isNew
-      ? ((a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆') || a.cover_path || (a.ref_images || [])[0] || '')
-      : '';
+    let coverRefPath = !isNew ? pickCoverPath(a) : '';
     if (isNew) {
       setSavingAsset(true);
       const created = await createNewAsset(payload, btn);
@@ -3541,8 +3703,7 @@ export function mountDetail(root, id) {
       }
       const fresh = await api.asset(created.id).catch(() => created);
       targetAsset = fresh || created;
-      coverRefPath = (targetAsset.ref_images || []).find((p) => targetAsset.image_purposes?.[p] === '封面定妆')
-        || targetAsset.cover_path || (targetAsset.ref_images || [])[0] || '';
+      coverRefPath = pickCoverPath(targetAsset);
     }
     if (!coverRefPath) {
       setSavingAsset(false);
@@ -3553,30 +3714,9 @@ export function mountDetail(root, id) {
       return;
     }
 
-    const coverPurpose = (targetAsset.image_purposes?.[coverRefPath] || a.image_purposes?.[coverRefPath] || '').trim();
-    const allViewSpecs = [
-      {
-        purpose: '封面定妆', label: '封面定妆',
-        prompt: `Keep the exact same East Asian ${genderWord}character, face, hair, hairpin, outfit fabric, and accessories from the reference image; show ${genderPronoun} head-to-toe full body front view standing straight facing viewer${ancientLowerEn}, traditional boots clearly visible, clean solid white background`,
-        params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, cropped, half-body, waist-up, thigh-up` } : {}) },
-      },
-      {
-        purpose: '三视图', label: '三视图',
-        prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image${ancientLowerEn}; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
-        params: isMflux ? { width: 768, height: 512 } : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
-      },
-      {
-        purpose: '面部特写', label: '面部特写',
-        prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
-        params: isMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
-      },
-      {
-        purpose: '背面细节', label: '背面细节',
-        prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image${ancientLowerEn}; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of long robe visible, clean solid white background`,
-        params: isMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
-      },
-    ];
-    const skippedPurpose = allViewSpecs.some((s) => s.purpose === coverPurpose) ? coverPurpose : '封面定妆';
+    const coverPurpose = String(targetAsset.image_purposes?.[coverRefPath] || a.image_purposes?.[coverRefPath] || '').trim();
+    const allViewSpecs = buildViewSpecs(providerCode);
+    const skippedPurpose = allViewSpecs.some((s) => s.purpose === coverPurpose) ? coverPurpose : coverMeta.primaryPurpose;
     const followSpecs = allViewSpecs.filter((s) => s.purpose !== skippedPurpose);
 
     btn.textContent = '提交中…';
@@ -3586,24 +3726,6 @@ export function mountDetail(root, id) {
     for (let i = 0; i < followSpecs.length; i += 1) {
       const sp = followSpecs[i];
       try {
-        if (providerCode === 'chatgpt') {
-          const out = await api.assetRefinePrompt(store.currentId, {
-            kind: curKind,
-            name: `${a.name} · ${vName || '新形态'}`,
-            summary: a.summary || '',
-            draft_prompt: combinedDraft,
-            instruction: instr,
-            execution_mode: execMode,
-            provider_code: providerCode,
-            model_code: modelCode,
-          });
-          if (!dialog.isConnected) return;
-          if (out?.prompt && promptEl) {
-            promptEl.value = out.prompt.slice(0, 600);
-            if (aiStatusEl) aiStatusEl.textContent = `已由 ${out.provider} / ${out.model} 补全，可继续微调后保存。`;
-          }
-          return;
-        }
         const sub = await api.assetGenerationSubmit(store.currentId, {
           operation: 'asset_image',
           target_asset_id: targetAsset.id,
@@ -3641,7 +3763,7 @@ export function mountDetail(root, id) {
     if (submittedList.length) {
       trackTurnaroundJobs(submittedList);
       window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: `已按封面图提交其余 ${submittedList.length} 个视角，完成后将自动填入对应槽位`, kind: 'ok' },
+        detail: { text: `已按主图提交其余 ${submittedList.length} 个${coverMeta.unitWord}，完成后将自动填入对应槽位`, kind: 'ok' },
       }));
       openDetail('assets', targetAsset.id);
     } else {
@@ -4083,11 +4205,16 @@ export function mountDetail(root, id) {
     if (completeBtn) completeBtn.hidden = pendingImages.length === 0;
     const curKind = root.querySelector('#ad-kind')?.value || a.kind;
     const slots = slotsForKind(curKind);
+    const validSlotKeys = new Set(slots.map((s) => s.key));
     const byKey = new Map();
     const extra = [];
     pendingImages.forEach((item, idx) => {
-      if (item.slotKey && !byKey.has(item.slotKey)) byKey.set(item.slotKey, { item, idx });
-      else extra.push({ item, idx });
+      if (item.slotKey && validSlotKeys.has(item.slotKey) && !byKey.has(item.slotKey)) {
+        byKey.set(item.slotKey, { item, idx });
+      } else {
+        if (item.slotKey && !validSlotKeys.has(item.slotKey)) item.slotKey = '';
+        extra.push({ item, idx });
+      }
     });
 
     const pendingCard = ({ item, idx }, slotMeta = null) => `

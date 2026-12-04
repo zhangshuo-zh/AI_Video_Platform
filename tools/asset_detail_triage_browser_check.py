@@ -500,7 +500,7 @@ def main() -> int:
               "掌心大小扁圆黄铜伞柄" in (synced_prop_prompt or "")
               and "不同视角下道具比例、材质与部件位置保持一致" in (synced_prop_prompt or ""),
               (synced_prop_prompt or "")[:100])
-        P.eval_js(cdp, """(() => {
+        P.eval_js(cdp, r"""(() => {
           const btn = document.querySelector('#ad-studio-collapse');
           if (btn && document.querySelector('#ad-gen-studio-body')?.hidden) btn.click();
           const det = document.querySelector('#ad-tv-prompt-preview');
@@ -510,21 +510,25 @@ def main() -> int:
         prop_prompt_check = P.eval_js(cdp, """(() => ({
           previewText: document.querySelector('#ad-tv-prompt-preview')?.innerText || '',
           addBtnText: document.querySelector('[data-quick-variant]')?.textContent?.trim() || '',
+          coverBtnText: document.querySelector('[data-complete-from-cover]')?.textContent?.trim() || '',
+          coverBtnTitle: document.querySelector('[data-complete-from-cover]')?.getAttribute('title') || '',
         }))()""")
         ppt = (prop_prompt_check or {}).get("previewText", "")
-        check("道具设定图 Prompt 隔离人物与场景词且形态按钮文案正确",
+        check("道具设定图 Prompt 隔离人物与场景词且形态/补全按钮文案正确",
               "Taoist robes" not in ppt and "head-to-body" not in ppt and "empty scene" not in ppt
               and ("正面全貌" in ppt or "isolated prop" in ppt)
-              and (prop_prompt_check or {}).get("addBtnText") == "+ 新建道具形态",
-              f"btn={(prop_prompt_check or {}).get('addBtnText')} · preview={ppt[:100]}")
-        P.eval_js(cdp, """(() => {
+              and (prop_prompt_check or {}).get("addBtnText") == "+ 新建道具形态"
+              and "补全3视角" in (prop_prompt_check or {}).get("coverBtnText", "")
+              and "比例对照、材质细节、展开状态" in (prop_prompt_check or {}).get("coverBtnTitle", ""),
+              f"btn={(prop_prompt_check or {}).get('addBtnText')} · cover={(prop_prompt_check or {}).get('coverBtnText')} · preview={ppt[:100]}")
+        P.eval_js(cdp, r"""(() => {
           document.querySelector('[data-ad-tab="profile"]')?.click();
           document.querySelector('[data-quick-variant]')?.click();
         })()""")
         wait_css(cdp, "dialog[open] [data-qv-name]")
         prop_dims = P.eval_js(cdp, "document.querySelectorAll('dialog[open] [data-qv-dim]').length")
 
-        P.eval_js(cdp, """(() => {
+        P.eval_js(cdp, r"""(() => {
           const originalFetch = window.fetch;
           window.__lastVariantBody = null;
           window.fetch = (url, options) => {
@@ -578,13 +582,13 @@ def main() -> int:
               "前景石阶通向木栈桥" in (synced_scene_prompt or "")
               and "不同镜头下空间布局、光照与核心地标保持一致" in (synced_scene_prompt or ""),
               (synced_scene_prompt or "")[:100])
-        P.eval_js(cdp, """(() => {
+        P.eval_js(cdp, r"""(() => {
           document.querySelector('[data-ad-tab="profile"]')?.click();
           document.querySelector('[data-quick-variant]')?.click();
         })()""")
         wait_css(cdp, "dialog[open] [data-qv-name]")
         scene_dims = P.eval_js(cdp, "document.querySelectorAll('dialog[open] [data-qv-dim]').length")
-        P.eval_js(cdp, """(() => {
+        P.eval_js(cdp, r"""(() => {
           const originalFetch = window.fetch;
           window.__lastSceneVariantBody = null;
           window.fetch = (url, options) => {
@@ -604,7 +608,7 @@ def main() -> int:
               f"dims={scene_dims} · variant_type={scene_vtype} · 回显={scene_created}")
 
         # details 的 toggle 异步派发，先等真实预览内容画出来再读。
-        P.eval_js(cdp, """(() => {
+        P.eval_js(cdp, r"""(() => {
           document.querySelector('[data-ad-tab="basic"]').click();
           const btn = document.querySelector('#ad-studio-collapse') || document.querySelector('#ad-toggle-draw');
           if (btn && document.querySelector('#ad-gen-studio-body')?.hidden) btn.click();
@@ -616,14 +620,37 @@ def main() -> int:
           const det = document.querySelector('#ad-tv-prompt-preview');
           const previewText = det?.innerText || '';
           const addBtnText = document.querySelector('[data-quick-variant]')?.textContent?.trim() || '';
-          return { previewText, addBtnText };
+          const coverBtnText = document.querySelector('[data-complete-from-cover]')?.textContent?.trim() || '';
+          const coverBtnTitle = document.querySelector('[data-complete-from-cover]')?.getAttribute('title') || '';
+          return { previewText, addBtnText, coverBtnText, coverBtnTitle };
         })()""")
+        check("场景补全3视角按钮具备全景定调与三视图案提示",
+              "补全3视角" in (scene_prompt_check or {}).get("coverBtnText", "")
+              and "机位结构、光影时段、材质细节" in (scene_prompt_check or {}).get("coverBtnTitle", ""),
+              f"cover={(scene_prompt_check or {}).get('coverBtnText')} · title={(scene_prompt_check or {}).get('coverBtnTitle')}")
         pt = (scene_prompt_check or {}).get("previewText", "")
         check("场景设定图 Prompt 隔离人物立绘词且视角按钮文案正确",
               "Taoist robes" not in pt and "head-to-body" not in pt and "crown to footwear" not in pt
               and ("全景定调" in pt or "empty scene" in pt or "空镜" in pt)
               and (scene_prompt_check or {}).get("addBtnText") == "+ 新建场景视角",
               f"btn={(scene_prompt_check or {}).get('addBtnText')} · preview={pt[:100]}")
+
+        # 已有资产无图时隐藏补全钮；切换未保存的类型时禁用，切回恢复
+        kind_guard = P.eval_js(cdp, """(() => {
+          const btn = document.querySelector('[data-complete-from-cover]');
+          const sel = document.querySelector('#ad-kind');
+          const initiallyHidden = !!btn?.hidden;
+          sel.value = 'prop';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          const disabledOnChange = !!btn?.disabled;
+          sel.value = 'scene';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          const reEnabledOnRevert = !btn?.disabled;
+          return { initiallyHidden, disabledOnChange, reEnabledOnRevert };
+        })()""")
+        check("已有场景无图隐藏补全钮，未保存改类型时禁用且切回恢复",
+              kind_guard == {"initiallyHidden": True, "disabledOnChange": True, "reEnabledOnRevert": True},
+              str(kind_guard))
 
         # 不被引用的资产：确认钮必须真的可点。只验"被引用时禁用"的话，
         # 一个恒禁用的实现也能绿——那是假绿。
@@ -638,6 +665,119 @@ def main() -> int:
               f"disabled={prop_disabled}")
         P.eval_js(cdp, "(() => {const b=document.querySelector('#ad-del-cancel');"
                        " if(b) b.click(); return true})()")
+
+        # ── 新建资产：场景/道具预选首图补全 3 视角全流程拦截验证 ───────────
+        go(cdp, f"{BASE}/#assets/0/anew")
+        wait_css(cdp, "#ad-name")
+        time.sleep(0.5)
+        pre_pick = P.eval_js(cdp, """(() => {
+          const nameEl = document.querySelector('#ad-name');
+          const kindEl = document.querySelector('#ad-kind');
+          const btn = document.querySelector('[data-complete-from-cover]');
+          const emptyHidden = !!btn?.hidden;
+          nameEl.value = '灵山古刹';
+          kindEl.value = 'scene';
+          kindEl.dispatchEvent(new Event('change', { bubbles: true }));
+          document.querySelector('[data-ad-tab="refs"]')?.click();
+          const slotInput = document.querySelector('[data-slot-upload="全景定调"]') || document.querySelector('#ad-upload');
+          const cv = document.createElement('canvas');
+          cv.width = 960;
+          cv.height = 540;
+          const ctx = cv.getContext('2d');
+          ctx.fillStyle = '#334455';
+          ctx.fillRect(0, 0, 960, 540);
+          cv.toBlob((blob) => {
+            const dt = new DataTransfer();
+            dt.items.add(new File([blob], 'cover.png', { type: 'image/png' }));
+            slotInput.files = dt.files;
+            slotInput.dispatchEvent(new Event('change', { bubbles: true }));
+          }, 'image/png');
+          return emptyHidden;
+        })()""")
+        wait_css(cdp, 'dialog.ad-crop-dialog[open] [data-act="crop"]')
+        P.eval_js(cdp, "document.querySelector('dialog.ad-crop-dialog[open] [data-act=\"crop\"]')?.click()")
+        time.sleep(0.5)
+        new_cover_check = P.eval_js(cdp, """(() => {
+          const kindEl = document.querySelector('#ad-kind');
+          const btn = document.querySelector('[data-complete-from-cover]');
+          const visibleAfterPick = !btn?.hidden;
+          const sceneText = btn?.textContent?.trim() || '';
+          kindEl.value = 'prop';
+          kindEl.dispatchEvent(new Event('change', { bubbles: true }));
+          const propText = btn?.textContent?.trim() || '';
+          kindEl.value = 'scene';
+          kindEl.dispatchEvent(new Event('change', { bubbles: true }));
+          return { visibleAfterPick, sceneText, propText };
+        })()""")
+        new_cover_check = {"emptyHidden": pre_pick, **(new_cover_check or {})}
+        check("新建模式选图前后补全按钮显隐与场景/道具切换文案正确",
+              new_cover_check == {
+                  "emptyHidden": True,
+                  "visibleAfterPick": True,
+                  "sceneText": "✨ 保存并按全景定调补全3视角",
+                  "propText": "✨ 保存并按正面全貌补全3视角",
+              },
+              str(new_cover_check))
+
+        P.eval_js(cdp, r"""(() => {
+          const tvSel = document.querySelector('#ad-tv-model');
+          if (tvSel && !tvSel.value) {
+            const opt = document.createElement('option');
+            opt.value = 'local|comfyui|flux-kontext';
+            opt.textContent = 'comfyui / flux-kontext';
+            tvSel.appendChild(opt);
+            tvSel.value = opt.value;
+          } else if (tvSel && tvSel.value.startsWith('cloud|')) {
+            const opt = document.createElement('option');
+            opt.value = 'local|comfyui|flux-kontext';
+            opt.textContent = 'comfyui / flux-kontext';
+            tvSel.appendChild(opt);
+            tvSel.value = opt.value;
+          }
+          const origFetch = window.fetch;
+          window.__coverGenCalls = [];
+          window.fetch = async (url, options) => {
+            const u = String(url);
+            const m = (options?.method || 'GET').toUpperCase();
+            if (m === 'POST' && /\/api\/projects\/\d+\/assets$/.test(u)) {
+              return new Response(JSON.stringify({ id: 9999, kind: 'scene', name: '灵山古刹', ref_images: [], image_purposes: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (m === 'POST' && u.includes('/api/assets/9999/images')) {
+              return new Response(JSON.stringify({ id: 9999, kind: 'scene', name: '灵山古刹', cover_path: 'mock/scene-cover.png', ref_images: ['mock/scene-cover.png'], image_purposes: { 'mock/scene-cover.png': '全景定调' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (m === 'PUT' && u.includes('/api/assets/9999/image-purpose')) {
+              return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (m === 'GET' && /\/api\/assets\/9999(\?|$)/.test(u)) {
+              return new Response(JSON.stringify({ id: 9999, kind: 'scene', name: '灵山古刹', cover_path: 'mock/scene-cover.png', ref_images: ['mock/scene-cover.png'], image_purposes: { 'mock/scene-cover.png': '全景定调' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (m === 'POST' && /\/api\/projects\/\d+\/asset-generations$/.test(u)) {
+              const body = JSON.parse(options?.body || '{}');
+              window.__coverGenCalls.push(body);
+              if (window.__coverGenCalls.length >= 3) {
+                window.fetch = origFetch;
+              }
+              return new Response(JSON.stringify({ job_id: 8800 + window.__coverGenCalls.length, status: 'queued' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            return origFetch(url, options);
+          };
+          document.querySelector('[data-complete-from-cover]')?.click();
+        })()""")
+        time.sleep(0.8)
+        submitted_calls = P.eval_js(cdp, """(() => (window.__coverGenCalls || []).map((c) => ({
+          image: c.params?.image,
+          w: c.params?.width,
+          h: c.params?.height,
+          hasEmptyScene: /empty scene/i.test(c.image_prompt || ''),
+          hasCharWord: /\\bcharacter\\b|portrait|head-to-toe/i.test(c.image_prompt || ''),
+        })))()""")
+        check("场景按全景定调补全提交 3 条无角色参考图任务且材质细节为 1:1",
+              submitted_calls == [
+                  {"image": "mock/scene-cover.png", "w": 1280, "h": 720, "hasEmptyScene": True, "hasCharWord": False},
+                  {"image": "mock/scene-cover.png", "w": 1280, "h": 720, "hasEmptyScene": True, "hasCharWord": False},
+                  {"image": "mock/scene-cover.png", "w": 1024, "h": 1024, "hasEmptyScene": True, "hasCharWord": False},
+              ],
+              str(submitted_calls))
         time.sleep(0.3)
 
         check_expression_slot(cdp, seed["empty"], check)
