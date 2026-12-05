@@ -4594,6 +4594,31 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .asset-reference-dialog .stack > h2,
 .asset-reference-dialog .stack > p { margin: 0; }
 .asset-reference-dialog select { max-width: 100%; }
+[data-cc-comfy-wrap],
+[data-gv-comfy-wrap] {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+[data-cc-comfy-wrap] > label,
+[data-gv-comfy-wrap] > label,
+[data-cc-comfy-wrap] .ctl,
+[data-gv-comfy-wrap] .ctl,
+[data-cc-comfy-wrap] .fv-pick,
+[data-gv-comfy-wrap] .fv-pick,
+[data-cc-comfy-wrap] .fv-pick-btn,
+[data-gv-comfy-wrap] .fv-pick-btn {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 640px) {
+  [data-cc-comfy-wrap],
+  [data-gv-comfy-wrap] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 #mc-secret-values .table{table-layout:fixed;width:100%}
 #mc-secret-values th:nth-child(1),#mc-secret-values td:nth-child(1){width:26%}
 #mc-secret-values th:nth-child(2),#mc-secret-values td:nth-child(2){width:28%}
