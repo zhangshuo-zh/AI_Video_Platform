@@ -191,7 +191,7 @@ function completeCoverMeta(kind) {
 const SCENE_FOLLOWUP_PROMPTS = {
   '全景定调': 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, empty scene with NO characters or people',
   '机位结构': 'Transform the camera viewpoint into an elevated high-angle bird\'s-eye aerial shot looking down at 45 degrees over the entire courtyard, layered dark-tile roofs, stone pathways, and surrounding mountain cliffs of the exact same architecture from the reference image; clearly reveal the full top-down spatial layout and relative positions of halls and towers, empty scene with NO characters or people',
-  '光影时段': 'Relight the exact same architecture and environment from the reference image into a dramatic golden twilight dusk atmosphere: warm amber sunset rays breaking diagonally through mist, deep cool blue-violet shadows across the stone courtyard, and glowing warm lanterns along the steps with volumetric light, empty scene with NO characters or people',
+  '光影时段': 'Relight the exact same architecture and environment from the reference image into a balanced golden twilight dusk atmosphere: warm low-angle sunlight breaking diagonally through mist, cool blue-slate shadow fill across the stone surfaces, gentle warm lanterns with volumetric light, and natural filmic color balance (avoid oversaturated orange or red cast), empty scene with NO characters or people',
   '材质细节': 'Zoom in tightly for a macro close-up detail shot focusing ONLY on the carved weathered stone steps, mossy flagstones, aged dark-wood pillar joints, and bronze architectural ornaments from the reference image; shallow depth of field, NO wide view, NO sky, NO full buildings, empty scene with NO characters or people',
 };
 const VARIANT_CHANGE_DIMS = [
@@ -3568,19 +3568,22 @@ export function mountDetail(root, id) {
       const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(genderCorp);
       const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
       const viewDesc = (v.prompt || v.name).trim();
+      const isAerialVariant = /(俯瞰|鸟瞰|航拍|high-angle|aerial|top-down|bird)/i.test(`${v.name} ${viewDesc}`);
       const viewSpecs = curKind === 'scene'
         ? [
           {
             key: 'layout', purpose: '机位结构', label: '机位结构', width: 1280, height: 720,
-            prompt: `Change the camera perspective dramatically while preserving the architectural style, materials, and landmarks from the reference scene image (no characters, empty scene): move the camera forward into the space and shoot from a dynamic 45-degree oblique low angle looking upward for "${v.name}": ${viewDesc}`,
+            prompt: isAerialVariant
+              ? `Dramatically change camera height and framing while preserving the exact same architecture, landmarks, and materials of "${a.name}" from the reference scene image (no characters, empty scene): descend from the aerial viewpoint to a ground-level 45-degree oblique low angle standing right before the main stone gate/entrance, looking forward and slightly upward through the space`
+              : `Change the camera perspective dramatically while preserving the exact same architecture, materials, and landmarks of "${a.name}" from the reference scene image (no characters, empty scene): move the camera forward into the space and shoot from a distinct 45-degree oblique low angle looking upward`,
           },
           {
             key: 'lighting', purpose: '光影时段', label: '光影时段', width: 1280, height: 720,
-            prompt: `Relight the exact same architecture and environment from the reference scene image into a dramatic golden twilight / dusk mood with warm sunset rays, deep cool shadows, and glowing atmospheric contrast (no characters, empty scene) for "${v.name}": ${viewDesc}`,
+            prompt: `Relight the exact same architecture, framing, and environment of "${a.name}" from the reference scene image into a balanced golden twilight / dusk atmosphere with warm low-angle sunlight, cool blue-slate shadow fill, subtle atmospheric haze, and natural filmic color balance (avoid oversaturated orange or red color cast; no characters, empty scene)`,
           },
           {
             key: 'detail', purpose: '材质细节', label: '材质细节', width: 1024, height: 1024,
-            prompt: `Zoom in tightly for a macro close-up detail shot focusing ONLY on weathered stone, carved wood, and metal surface textures from the reference scene image (shallow depth of field, NO sky, NO full buildings, no characters, empty scene) for "${v.name}": ${viewDesc}`,
+            prompt: `Zoom in tightly for a macro close-up detail shot focusing ONLY on weathered stone, carved wood, and metal surface textures from the reference scene image of "${a.name}" (shallow depth of field, NO sky, NO full buildings, no characters, empty scene)`,
           },
         ]
         : (curKind === 'prop'
