@@ -1029,8 +1029,12 @@ html:not([data-theme-mode])[data-theme="night"] [data-theme-toggle] .i-moon{disp
 .ad-project-style,.ad-character-field,.ad-character-note,.ad-character-status{color:var(--ink-2);font-size:12px}
 .ad-project-style{padding:3px 9px;border-radius:999px;background:var(--field);border:1px solid var(--line);font-size:11.5px}
 .ad-character-field{display:grid;gap:5px;min-width:0}
-.ad-character-field.is-disabled{opacity:.58}
-.ad-character-field.is-disabled .pick-btn,.ad-character-field.is-disabled .ctl{cursor:not-allowed;background:rgba(148,163,184,.1)}
+.ad-character-field.is-disabled,
+[data-cc-comfy-wrap] .is-disabled,
+[data-gv-comfy-wrap] .is-disabled{opacity:.58}
+.ad-character-field.is-disabled .pick-btn,.ad-character-field.is-disabled .ctl,
+[data-cc-comfy-wrap] .is-disabled .ctl,
+[data-gv-comfy-wrap] .is-disabled .ctl{cursor:not-allowed;background:rgba(148,163,184,.1);font-style:italic;color:var(--ink-3)}
 .ad-character-field small{margin-left:4px;color:var(--ink-3);font-size:inherit}
 .ad-character-tools .ctl,.ad-character-tools .fv-pick{width:100% !important;min-width:0 !important;max-width:none}
 .ad-character-tools input.ctl,.ad-character-tools select.ctl{height:36px !important;min-height:36px;box-sizing:border-box}

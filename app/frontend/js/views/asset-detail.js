@@ -55,6 +55,36 @@ function saveTurnaroundPending(list) {
 }
 const ACTIVE_GEN_STATUSES = new Set(['queued', 'starting', 'running', 'cancel_requested']);
 
+function setComfySelectUnused(sel, isUsed, label = '无需填写') {
+  if (!sel) return;
+  const unusedVal = '__unused__';
+  if (!isUsed) {
+    if (sel.value !== unusedVal) {
+      sel.dataset.lastComfyValue = sel.value || '';
+    }
+    let opt = sel.querySelector('option[data-unused-opt]');
+    if (!opt) {
+      opt = document.createElement('option');
+      opt.value = unusedVal;
+      opt.dataset.unusedOpt = '1';
+      sel.prepend(opt);
+    }
+    opt.textContent = label;
+    sel.value = unusedVal;
+    return;
+  }
+  const stale = sel.querySelector('option[data-unused-opt]');
+  if (stale) stale.remove();
+  if (sel.value === unusedVal || !sel.value) {
+    const prev = sel.dataset.lastComfyValue;
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
+      sel.value = prev;
+    } else if (sel.options.length) {
+      sel.selectedIndex = 0;
+    }
+  }
+}
+
 function renderRecentGensMarkup(gens) {
   const allGens = Array.isArray(gens) ? gens : [];
   const isOldRetry = (j) => j.superseded_by_job_id != null && j.status !== 'succeeded';
@@ -2110,12 +2140,11 @@ export function mountDetail(root, id) {
     if (leadCkptSel) leadCkptSel.disabled = !enabled;
     const request = ++leadCheckpointRequest;
     if (!enabled) {
-      if (leadCkptSel && !leadCkptSel.value) {
-        leadCkptSel.innerHTML = '<option value="">未选择接力 ComfyUI</option>';
-      }
+      setComfySelectUnused(leadCkptSel, false, '无需填写');
       renderTvPreview();
       return;
     }
+    setComfySelectUnused(leadCkptSel, true);
     const data = await loadComfyCheckpoints({ instanceId: isComfySelected() && tvInstSel?.value ? Number(tvInstSel.value) : null });
     if (request !== leadCheckpointRequest || !leadCkptSel.isConnected) return;
     const previous = leadCkptSel.value;
@@ -2171,9 +2200,13 @@ export function mountDetail(root, id) {
       if (tvInstWrap) tvInstWrap.classList.add('is-disabled');
       if (tvInstSel) tvInstSel.disabled = true;
       if (feedback) feedback.hidden = true;
-      if (tvCkptSel.options.length === 1 && !tvCkptSel.value) {
-        tvCkptSel.options[0].textContent = '仅 ComfyUI 时生效';
-      }
+      setComfySelectUnused(tvInstSel, false, '无需填写');
+      setComfySelectUnused(tvCkptSel, false, '无需填写');
+      setComfySelectUnused(tvLoraSel, false, '无需填写');
+    } else {
+      setComfySelectUnused(tvInstSel, true);
+      setComfySelectUnused(tvCkptSel, true);
+      setComfySelectUnused(tvLoraSel, true);
     }
     void syncTvTemplates();
     syncImageSummary();
@@ -3060,7 +3093,7 @@ export function mountDetail(root, id) {
         : (curKind === 'prop' ? '形态生图提示词（提交前可微调）' : '保脸换装提示词（提交前可微调）');
       const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
       const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
-      const initLoraVal = tvLoraSel?.value ?? 'auto';
+      const initLoraVal = (tvLoraSel?.value === '__unused__' ? tvLoraSel?.dataset.lastComfyValue : tvLoraSel?.value) ?? 'auto';
       const dialog = referenceDialog(gvTitle, `
         <p class="hint">${gvHint}</p>
         ${curKind === 'character' ? `
@@ -3102,11 +3135,18 @@ export function mountDetail(root, id) {
       const gvInstSel = dialog.querySelector('[data-gv-inst]');
       const gvCkptSel = dialog.querySelector('[data-gv-ckpt]');
       const gvLoraSel = dialog.querySelector('[data-gv-lora]');
-      if (gvInstSel && tvInstSel?.value) gvInstSel.value = tvInstSel.value;
-      if (gvCkptSel && tvCkptSel?.value) gvCkptSel.value = tvCkptSel.value;
+      gvInstSel?.querySelector('option[data-unused-opt]')?.remove();
+      gvCkptSel?.querySelector('option[data-unused-opt]')?.remove();
+      const initGvInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
+      const initGvCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
+      if (gvInstSel && initGvInstVal) gvInstSel.value = initGvInstVal;
+      if (gvCkptSel && initGvCkptVal) gvCkptSel.value = initGvCkptVal;
       let gvComfyLoaded = false;
       let gvInstCount = Math.max(0, (gvInstSel?.options?.length || 0) - (gvInstSel?.options?.[0]?.value === '' ? 1 : 0));
       const applyGvComfyDisabled = (isComfy) => {
+        setComfySelectUnused(gvInstSel, isComfy, '无需填写');
+        setComfySelectUnused(gvCkptSel, isComfy, '无需填写');
+        setComfySelectUnused(gvLoraSel, isComfy, '无需填写');
         const instDisabled = !isComfy || gvInstCount <= 1;
         gvInstWrap?.classList.toggle('is-disabled', instDisabled);
         if (gvInstSel) gvInstSel.disabled = instDisabled;
@@ -3849,7 +3889,7 @@ export function mountDetail(root, id) {
       </label>`).join('');
     const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
     const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
-    const initLoraVal = tvLoraSel?.value ?? 'auto';
+    const initLoraVal = (tvLoraSel?.value === '__unused__' ? tvLoraSel?.dataset.lastComfyValue : tvLoraSel?.value) ?? 'auto';
     const dialog = referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
       <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
       <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
@@ -3894,12 +3934,19 @@ export function mountDetail(root, id) {
     const ccInstSel = dialog.querySelector('[data-cc-inst]');
     const ccCkptSel = dialog.querySelector('[data-cc-ckpt]');
     const ccLoraSel = dialog.querySelector('[data-cc-lora]');
-    if (ccInstSel && tvInstSel?.value) ccInstSel.value = tvInstSel.value;
-    if (ccCkptSel && tvCkptSel?.value) ccCkptSel.value = tvCkptSel.value;
+    ccInstSel?.querySelector('option[data-unused-opt]')?.remove();
+    ccCkptSel?.querySelector('option[data-unused-opt]')?.remove();
+    const initCcInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
+    const initCcCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
+    if (ccInstSel && initCcInstVal) ccInstSel.value = initCcInstVal;
+    if (ccCkptSel && initCcCkptVal) ccCkptSel.value = initCcCkptVal;
     let ccComfyLoaded = false;
     let ccInstCount = Math.max(0, (ccInstSel?.options?.length || 0) - (ccInstSel?.options?.[0]?.value === '' ? 1 : 0));
     const applyComfyDisabledState = (isComfy) => {
       if (comfyWrap) comfyWrap.hidden = false;
+      setComfySelectUnused(ccInstSel, isComfy, '无需填写');
+      setComfySelectUnused(ccCkptSel, isComfy, '无需填写');
+      setComfySelectUnused(ccLoraSel, isComfy, '无需填写');
       const instDisabled = !isComfy || ccInstCount <= 1;
       ccInstWrap?.classList.toggle('is-disabled', instDisabled);
       if (ccInstSel) ccInstSel.disabled = instDisabled;
