@@ -1042,6 +1042,7 @@ html:not([data-theme-mode])[data-theme="night"] [data-theme-toggle] .i-moon{disp
 .ad-generation-wide{grid-column:1 / -1}
 .ad-character-note,.ad-character-status,.ad-checkpoint-feedback p{margin:0}
 .ad-character-status{min-height:20px;line-height:20px}
+.ad-character-status:empty{display:none}
 #ad-save-tv{min-width:196px;justify-content:center;white-space:nowrap}
 .ad-checkpoint-feedback{padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-ctl);
   font-size:12px;color:var(--ink-2);background:var(--field)}
