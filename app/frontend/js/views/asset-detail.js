@@ -6,7 +6,7 @@ import { setEditSession } from '../edit-session.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import {
-  checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
+  allComfyModels, checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
   loadComfyInstances, rememberCheckpoint, rememberInstanceId, rememberedCheckpoint,
   rememberedInstanceId,
 } from '../comfyui.js';
@@ -2073,7 +2073,8 @@ export function mountDetail(root, id) {
     if (feedback) feedback.hidden = true;
     if (!checkpointData || !notify) return;
     const data = checkpointData;
-    const unknown = tvCkptSel.value && !data.checkpoints.includes(tvCkptSel.value);
+    const models = allComfyModels(data);
+    const unknown = tvCkptSel.value && !models.includes(tvCkptSel.value);
     if (!data.ok) {
       const detail = data.error ? `：${data.error}` : '';
       window.dispatchEvent(new CustomEvent('app:toast', {
@@ -2083,9 +2084,9 @@ export function mountDetail(root, id) {
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: '所选底模不在该实例列表中，当前选择未核验。', kind: 'warn' },
       }));
-    } else if (data.checkpoints.length) {
+    } else if (models.length) {
       window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: `ComfyUI 已连接，共 ${data.checkpoints.length} 个权重可用`, kind: 'ok' },
+        detail: { text: `ComfyUI 已连接，共 ${models.length} 个权重可用`, kind: 'ok' },
       }));
     }
   };
@@ -2111,9 +2112,10 @@ export function mountDetail(root, id) {
     const data = await loadComfyCheckpoints({ instanceId: isComfySelected() && tvInstSel?.value ? Number(tvInstSel.value) : null });
     if (request !== leadCheckpointRequest || !leadCkptSel.isConnected) return;
     const previous = leadCkptSel.value;
-    const qwen = data.checkpoints.find((name) => /qwen[-_]?image/i.test(name)) || '';
+    const models = allComfyModels(data);
+    const qwen = models.find((name) => /qwen[-_]?image/i.test(name)) || '';
     leadCkptSel.innerHTML = checkpointOptionsMarkup(data, previous || qwen);
-    if (previous && data.checkpoints.includes(previous)) leadCkptSel.value = previous;
+    if (previous && models.includes(previous)) leadCkptSel.value = previous;
     else if (qwen) leadCkptSel.value = qwen;
     renderTvPreview();
   };
@@ -2131,8 +2133,9 @@ export function mountDetail(root, id) {
     const remembered = rememberedCheckpoint();
     tvCkptSel.innerHTML = checkpointOptionsMarkup(data, remembered);
     if (!data.ok) tvCkptSel.options[0].textContent = '自动匹配（未核验）';
+    const models = allComfyModels(data);
     for (const option of tvCkptSel.options) {
-      if (option.value && !data.checkpoints.includes(option.value)) {
+      if (option.value && !models.includes(option.value)) {
         option.textContent = `${option.value}${option.value === remembered ? '（上次选择 · 未核验）' : '（未核验）'}`;
       }
     }
@@ -3803,7 +3806,7 @@ export function mountDetail(root, id) {
       const instDisabled = !isComfy || ccInstCount <= 1;
       ccInstWrap?.classList.toggle('is-disabled', instDisabled);
       if (ccInstSel) ccInstSel.disabled = instDisabled;
-      const ckptMissing = ccComfyLoaded && checkpointData && !checkpointData.ok && !checkpointData.checkpoints?.length;
+      const ckptMissing = ccComfyLoaded && checkpointData && !checkpointData.ok && !allComfyModels(checkpointData).length;
       ccCkptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
       if (ccCkptSel) ccCkptSel.disabled = !isComfy || ckptMissing;
       ccLoraWrap?.classList.toggle('is-disabled', !isComfy);
@@ -3824,7 +3827,7 @@ export function mountDetail(root, id) {
       if (preferred && [...ccCkptSel.options].some((o) => o.value === preferred)) ccCkptSel.value = preferred;
       if (tvCkptSel) {
         tvCkptSel.innerHTML = html;
-        tvCkptSel.disabled = !data.ok && !data.checkpoints.length;
+        tvCkptSel.disabled = !data.ok && !allComfyModels(data).length;
         if (preferred && [...tvCkptSel.options].some((o) => o.value === preferred)) tvCkptSel.value = preferred;
       }
       const [, prov] = (modelSel?.value || '').split('|');
@@ -3942,8 +3945,9 @@ export function mountDetail(root, id) {
         let chosenCheckpoint = providerCode === 'comfyui'
           ? String((ccCkptSel && !ccCkptSel.disabled ? ccCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : '')).trim()
           : '';
-        if (providerCode === 'comfyui' && !chosenCheckpoint && checkpointData?.checkpoints?.length) {
-          chosenCheckpoint = checkpointData.checkpoints.find((c) => /flux.*kontext/i.test(c)) || checkpointData.checkpoints[0];
+        const ccModels = allComfyModels(checkpointData);
+        if (providerCode === 'comfyui' && !chosenCheckpoint && ccModels.length) {
+          chosenCheckpoint = ccModels.find((c) => /flux.*kontext/i.test(c)) || ccModels[0];
         }
         const rawLora = providerCode === 'comfyui'
           ? (ccLoraSel ? ccLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))

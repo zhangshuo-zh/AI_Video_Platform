@@ -77,7 +77,9 @@ export async function loadComfyCheckpoints({ instanceId = null, force = false } 
         endpoint: res?.endpoint || '',
         display_name: res?.display_name || '',
         checkpoints: Array.isArray(res?.checkpoints) ? res.checkpoints : [],
+        unets: Array.isArray(res?.unets) ? res.unets : [],
         recommended: res?.recommended || '',
+        recommended_unet: res?.recommended_unet || '',
         error: res?.error || '',
       };
       ckptCache.set(key, { at: Date.now(), data });
@@ -88,7 +90,9 @@ export async function loadComfyCheckpoints({ instanceId = null, force = false } 
       endpoint: '',
       display_name: '',
       checkpoints: [],
+      unets: [],
       recommended: '',
+      recommended_unet: '',
       error: err?.message || '查询 ComfyUI 模型列表失败',
     }))
     .finally(() => {
@@ -114,9 +118,15 @@ export function instanceOptionsMarkup(instances, selectedId = '') {
 
 const KONTEXT_MODEL = 'flux1-dev-kontext_fp8_scaled.safetensors';
 
+export function allComfyModels(data) {
+  const ckpts = Array.isArray(data?.checkpoints) ? data.checkpoints : [];
+  const unets = Array.isArray(data?.unets) ? data.unets : [];
+  return [...new Set([...ckpts, ...unets])];
+}
+
 export function checkpointOptionsMarkup(data, selected = '') {
   const picked = (selected || '').trim();
-  const list = Array.isArray(data?.checkpoints) ? [...data.checkpoints] : [];
+  const list = allComfyModels(data);
   if (picked && !list.includes(picked)) {
     list.unshift(picked);
   }
