@@ -1294,7 +1294,14 @@ export function mountDetail(root, id) {
         <span class="t-dim">${escapeHtml(job.error_code)}</span>
         ${job.error_message ? `<p>${escapeHtml(job.error_message)}</p>` : ''}
       </div>` : '';
+      const canRetryJob = (typeof job.retryable === 'boolean'
+        ? job.retryable
+        : ['failed', 'cancelled', 'needs_attention'].includes(job.status)) && store.can('job:submit');
       const actions = [];
+      if (canRetryJob) {
+        const retryTip = job.retry_hint ? ` title="${escapeHtml(job.retry_hint)}"` : '';
+        actions.push(`<button type="button" class="btn sm primary" data-ad-retry-job${retryTip}>↻ 重试</button>`);
+      }
       if (job.provider_code === 'comfyui') {
         actions.push(`<button type="button" class="btn sm" data-ad-open-comfy-graph>🧩 工作流节点图</button>`);
       }
@@ -1319,6 +1326,28 @@ export function mountDetail(root, id) {
         <h3 class="drawer-h">产物（${arts.length}）</h3>
         ${renderAdJobArtifacts(job.id, arts)}
         ${job.prompt_snapshot ? `<h3 class="drawer-h">提示词快照</h3><pre class="code-block">${escapeHtml(job.prompt_snapshot)}</pre>` : ''}`;
+      jobDrawerBody.querySelector('[data-ad-retry-job]')?.addEventListener('click', async (ev) => {
+        const retryBtn = ev.currentTarget;
+        let preview;
+        const ready = await run('读取重试预览', async () => { preview = await api.retryPreview(job.id); }, { btn: retryBtn });
+        if (!ready || !jobDrawer.isConnected) return;
+        const ok = await confirmDanger({
+          title: preview?.may_charge_again ? '重试会再走一次云端调用' : `重试作业 #${job.id}？`,
+          body: `
+            ${preview?.warning ? `<p>${escapeHtml(preview.warning)}</p>` : ''}
+            <p class="t-dim">${escapeHtml(preview?.provider_code || job.provider_code || '')} / ${escapeHtml(preview?.model_code || job.model_code || '')}${preview?.prompt_preview ? ` · ${escapeHtml(preview.prompt_preview)}` : ''}</p>
+            <p>重试会<b>新建一条作业</b>并继承原参数快照，原行的日志、耗时与错误记录保持不变。</p>`,
+          okText: preview?.may_charge_again ? '仍要重试（可能再计费）' : '确认重试',
+          danger: !!preview?.may_charge_again,
+        });
+        if (!ok || !jobDrawer.isConnected) return;
+        const created = await run('重试', () => api.retryJob(job.id), { btn: retryBtn });
+        if (!created) return;
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: `已提交重试作业${created.id ? ` #${created.id}` : ''}`, kind: 'ok' },
+        }));
+        if (created.id && jobDrawer.isConnected) void openAdJobDrawer(created.id);
+      });
       jobDrawerBody.querySelector('[data-ad-open-comfy-graph]')?.addEventListener('click', () => {
         void openComfyGraphModal(job, {
           onRerunCreated: async (created) => {
