@@ -362,6 +362,8 @@ def test_m4_comfyui_submit_failure_does_not_requeue(tmp_path, monkeypatch, reply
     receipt = json.loads(receipt_path.read_text())
     assert receipt["error"] == "comfyui_submit_failed"
     assert receipt["submission_uncertain"] is True
+    expected_prefix = {"disconnect": "RemoteDisconnected", "invalid-shape": "ValueError", "read-timeout": "TimeoutError"}[reply]
+    assert expected_prefix in receipt["detail"]
 
 
 @pytest.mark.parametrize(("stage", "error"), [

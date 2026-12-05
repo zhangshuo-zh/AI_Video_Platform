@@ -313,9 +313,11 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
                        message=f"提交 ComfyUI /prompt 失败：HTTP {exc.code}", detail=detail,
                        secret=headers.get("x-shared-secret", ""),
                        endpoint=endpoint, submission_uncertain=exc.code >= 500 or exc.code == 408)
-    except (URLError, OSError, HTTPException, ValueError, RecursionError):
+    except (URLError, OSError, HTTPException, ValueError, RecursionError) as exc:
+        detail = f"{type(exc).__name__}: {exc}"
         return _finish(receipt_path, ok=False, code="comfyui_submit_failed",
                        message="未收到有效的 ComfyUI 提交回执，请先核对引擎队列，再决定是否重试。",
+                       detail=detail, secret=headers.get("x-shared-secret", ""),
                        endpoint=endpoint, submission_uncertain=True)
 
     prompt_id = submitted.get("prompt_id")
