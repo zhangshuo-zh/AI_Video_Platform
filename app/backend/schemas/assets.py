@@ -221,6 +221,8 @@ class AssetGenOut(BaseModel):
     billable_status: str
     target_asset_id: int | None = None
     target_variant_id: int | None = None
+    retry_of_job_id: int | None = None
+    superseded_by_job_id: int | None = None
     created_at: str = ""
     finished_at: str = ""
     checkpoint: str = ""
@@ -253,6 +255,8 @@ class AssetGenPreviewOut(BaseModel):
     error_message: str = ""
     target_asset_id: int | None = None
     target_variant_id: int | None = None
+    retry_of_job_id: int | None = None
+    superseded_by_job_id: int | None = None
 
 
 

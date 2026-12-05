@@ -91,6 +91,8 @@ def generation_summary(job, ref: AssetGenerationRefs | None = None) -> dict:
         "cost_micros": job["cost_micros"] or 0, "currency": job["currency"] or "",
         "billable_status": job["billable_status"],
         "target_asset_id": ref["asset_id"], "target_variant_id": ref["variant_id"],
+        "retry_of_job_id": job["retry_of_job_id"] if "retry_of_job_id" in keys else None,
+        "superseded_by_job_id": job["superseded_by_job_id"] if "superseded_by_job_id" in keys else None,
         "created_at": (job["created_at"] or "") if "created_at" in keys else "",
         "finished_at": (job["finished_at"] or "") if "finished_at" in keys else "",
         "checkpoint": str(params.get("checkpoint") or "").strip(),
@@ -287,6 +289,7 @@ def generation_view(project_id: int, job_id: int) -> dict:
         "fields": {}, "raw": "", "note": "", "error_code": job["error_code"] or "",
         "error_message": job["error_message"] or "",
         "target_asset_id": ref["asset_id"], "target_variant_id": ref["variant_id"],
+        "retry_of_job_id": job["retry_of_job_id"],
         "superseded_by_job_id": job["superseded_by_job_id"],
     }
     if job["status"] != "succeeded":

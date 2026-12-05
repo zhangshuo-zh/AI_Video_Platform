@@ -920,9 +920,12 @@ export async function renderDetail(id) {
           <div class="card-body">
             ${data.gensError ? `<div class="bar bad">生成记录读不到：${escapeHtml(data.gensError)}</div>` : ''}
             <details class="ad-fold" open>
-              <summary class="ad-fold-sum">${(data.gens || []).length ? `共 ${(data.gens || []).length} 条生成记录` : '暂无生成记录（产物需在「资产创作」显式存入）'}</summary>
-              <div class="ad-fold-body">
-                ${(data.gens || []).length ? (data.gens || []).map((j) => {
+              ${(() => {
+                const allGens = data.gens || [];
+                const isOldRetry = (j) => j.superseded_by_job_id != null && j.status !== 'succeeded';
+                const activeGens = allGens.filter((j) => !isOldRetry(j));
+                const oldGens = allGens.filter(isOldRetry);
+                const genRowHtml = (j) => {
                   const when = j.finished_at || j.created_at || '';
                   const metaParts = [
                     `作业 #${j.job_id}`,
@@ -932,6 +935,7 @@ export async function renderDetail(id) {
                     when ? `时间 ${when}` : '',
                     j.cost_micros ? `预计 ${formatMoney(j.cost_micros, j.currency)}` : '',
                     j.target_variant_id ? `形态 #${j.target_variant_id}` : '',
+                    j.superseded_by_job_id ? `已重投 → #${j.superseded_by_job_id}` : '',
                   ].filter(Boolean);
                   return `
                   <div class="ad-ref">
@@ -942,9 +946,21 @@ export async function renderDetail(id) {
                     </div>
                     <button type="button" class="btn xs" data-ad-job-open="${j.job_id}">查看</button>
                   </div>`;
-                }).join('')
-                  : '<p class="t-dim">暂无记录。图像生成成功后需预览并显式存入资产。</p>'}
-              </div>
+                };
+                const summaryText = allGens.length
+                  ? (oldGens.length
+                    ? `共 ${activeGens.length} 条记录（另有 ${oldGens.length} 条已重投的旧失败记录）`
+                    : `共 ${allGens.length} 条生成记录`)
+                  : '暂无生成记录（产物需在「资产创作」显式存入）';
+                const bodyHtml = allGens.length
+                  ? `${activeGens.map(genRowHtml).join('')}
+                     ${oldGens.length ? `<details class="ad-fold" style="margin-top:8px">
+                       <summary class="ad-fold-sum">已重投的旧失败记录（${oldGens.length} 条）</summary>
+                       <div class="ad-fold-body">${oldGens.map(genRowHtml).join('')}</div>
+                     </details>` : ''}`
+                  : '<p class="t-dim">暂无记录。图像生成成功后需预览并显式存入资产。</p>';
+                return `<summary class="ad-fold-sum">${summaryText}</summary><div class="ad-fold-body">${bodyHtml}</div>`;
+              })()}
             </details>
           </div>
         </div>

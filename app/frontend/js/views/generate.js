@@ -62,6 +62,8 @@ let searchTimer = null;
  * ON DELETE CASCADE 改成 SET NULL，就是为了"删项目别把花过的钱一起抹掉"
  * （作业是花钱的记录）。所以这里只是**收起来**，一行入口随时展开审计。 */
 let showOrphanJobs = false;
+let showSupersededJobs = false;
+const isSupersededOldJob = (j) => j?.superseded_by_job_id != null && j.status !== 'succeeded';
 
 const money = formatMoney;
 
@@ -225,9 +227,13 @@ function pagerHtml() {
   // 否则会出现「已显示 146」但屏幕上只有 133 行——那是我这版最不该犯的错，
   // 与原来那格停在 100 的假数字是同一类。
   const auditOnly = state.projectId === '__orphan__';
-  const visible = auditOnly ? state.jobs.filter((j) => j.project_id == null).length : showOrphanJobs
-    ? loaded
-    : state.jobs.filter((j) => j.project_id != null).length;
+  const baseRows = auditOnly
+    ? state.jobs.filter((j) => j.project_id == null)
+    : (showOrphanJobs ? state.jobs : state.jobs.filter((j) => j.project_id != null));
+  const hideSuperseded = !state.status && !state.q && !showSupersededJobs;
+  const visible = hideSuperseded
+    ? baseRows.filter((j) => !isSupersededOldJob(j)).length
+    : baseRows.length;
   const more = total > loaded;
   const left = Math.max(0, total - loaded);
   const hiddenOrphans = auditOnly ? 0 : loaded - visible;
@@ -614,15 +620,28 @@ export default {
       // 不再折叠，也不用再给一行「点开看」。
       const auditOnly = state.projectId === '__orphan__';
       if (auditOnly) showOrphanJobs = true;
+      const baseShown = auditOnly ? orphans : showOrphanJobs ? state.jobs : live;
+      const foldSuperseded = !state.status && !state.q;
+      const supersededRows = foldSuperseded ? baseShown.filter(isSupersededOldJob) : [];
+      const shown = (foldSuperseded && !showSupersededJobs)
+        ? baseShown.filter((j) => !isSupersededOldJob(j))
+        : baseShown;
       if (orphanBar) {
-        orphanBar.innerHTML = (!state.error && orphans.length && !auditOnly) ? `
-          <button class="btn xs" id="gen-orphan-toggle">
+        const parts = [];
+        if (!state.error && supersededRows.length) {
+          parts.push(`<button class="btn xs" id="gen-superseded-toggle">
+            ${showSupersededJobs ? '收起已重投的旧失败行'
+              : `已折叠 ${supersededRows.length} 条已重投的旧失败行（点开看）`}</button>`);
+        }
+        if (!state.error && orphans.length && !auditOnly) {
+          parts.push(`<button class="btn xs" id="gen-orphan-toggle">
             ${showOrphanJobs ? '收起无主作业'
               : `另有 ${orphans.length} 条无主作业 · 所属项目已删除（点开看）`}</button>
           <span class="t-desc">作业与成本账不会随项目删除而消失（迁移 0039 改 SET NULL 就是为了保住这笔账）。
-            它们不进任何项目的成本汇总，也不占日常列表——项目已经不在了，硬算进谁的账都是假账。</span>` : '';
+            它们不进任何项目的成本汇总，也不占日常列表——项目已经不在了，硬算进谁的账都是假账。</span>`);
+        }
+        orphanBar.innerHTML = parts.join(' ');
       }
-      const shown = auditOnly ? orphans : showOrphanJobs ? state.jobs : live;
       if (state.error) {
         rows.innerHTML = '';
         empty.innerHTML = '';
@@ -2428,6 +2447,11 @@ export default {
     // 无主作业的展开/收起。按钮内容是重画出来的，委托绑在容器上，
     // 免得每轮轮询重绘都要重新绑一次。
     orphanBar?.addEventListener('click', (e) => {
+      if (e.target.closest('#gen-superseded-toggle')) {
+        showSupersededJobs = !showSupersededJobs;
+        paint();
+        return;
+      }
       if (!e.target.closest('#gen-orphan-toggle')) return;
       showOrphanJobs = !showOrphanJobs;
       paint();
