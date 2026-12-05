@@ -53,6 +53,50 @@ function saveTurnaroundPending(list) {
     else window.localStorage.removeItem(TURNAROUND_STORAGE_KEY);
   } catch { /* ignore storage restrictions */ }
 }
+const ACTIVE_GEN_STATUSES = new Set(['queued', 'starting', 'running', 'cancel_requested']);
+
+function renderRecentGensMarkup(gens) {
+  const allGens = Array.isArray(gens) ? gens : [];
+  const isOldRetry = (j) => j.superseded_by_job_id != null && j.status !== 'succeeded';
+  const activeGens = allGens.filter((j) => !isOldRetry(j));
+  const oldGens = allGens.filter(isOldRetry);
+  const genRowHtml = (j) => {
+    const when = j.finished_at || j.created_at || '';
+    const metaParts = [
+      `作业 #${j.job_id}`,
+      `${j.execution_mode === 'cloud' ? '云端' : '本地'} ${j.provider_code || ''}/${j.model_code || ''}`,
+      j.checkpoint ? `权重 ${j.checkpoint}` : '',
+      j.lora ? `风格 ${j.lora}` : '',
+      when ? `时间 ${when}` : '',
+      j.cost_micros ? `预计 ${formatMoney(j.cost_micros, j.currency)}` : '',
+      j.target_variant_id ? `形态 #${j.target_variant_id}` : '',
+      j.superseded_by_job_id ? `已重投 → #${j.superseded_by_job_id}` : '',
+    ].filter(Boolean);
+    return `
+    <div class="ad-ref">
+      <div>
+        <div class="t-strong">${escapeHtml(j.operation_label || j.operation)}
+          <span class="chip ${jobTone(j.status)}" title="${escapeHtml(j.status_label || j.status)}">${escapeHtml(publicStatus(j.status))}</span></div>
+        <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
+      </div>
+      <button type="button" class="btn xs" data-ad-job-open="${j.job_id}">查看</button>
+    </div>`;
+  };
+  const summaryText = allGens.length
+    ? (oldGens.length
+      ? `共 ${activeGens.length} 条记录（另有 ${oldGens.length} 条已重投的旧失败记录）`
+      : `共 ${allGens.length} 条生成记录`)
+    : '暂无生成记录（产物需在「资产创作」显式存入）';
+  const bodyHtml = allGens.length
+    ? `${activeGens.map(genRowHtml).join('')}
+       ${oldGens.length ? `<details class="ad-fold" data-ad-old-gens style="margin-top:8px">
+         <summary class="ad-fold-sum">已重投的旧失败记录（${oldGens.length} 条）</summary>
+         <div class="ad-fold-body">${oldGens.map(genRowHtml).join('')}</div>
+       </details>` : ''}`
+    : '<p class="t-dim">暂无记录。图像生成成功后需预览并显式存入资产。</p>';
+  return `<summary class="ad-fold-sum">${summaryText}</summary><div class="ad-fold-body">${bodyHtml}</div>`;
+}
+
 let pendingTurnaroundJobs = loadTurnaroundPending(); // [{ assetId, jobId, purpose, label, status, imported, importError, error }] 创建角色后待自动挂入标准槽位的生成作业
 const importingTurnaroundJobIds = new Set(); // 跨挂载实例去重，避免重渲染/重复路由后并发入槽同一 jobId
 let activeDetailMountToken = 0;
@@ -915,52 +959,12 @@ export async function renderDetail(id) {
       <div class="ad-panel" data-ad-panel="usage"${activeSection === 'usage' ? '' : ' hidden'}>
         <div class="card">
           <div class="card-head"><h2>最近生成记录</h2>
-            <span class="sub">${(data.gens || []).length} 条 · 只读</span>
+            <span class="sub" data-ad-gens-count>${(data.gens || []).length} 条 · 只读</span>
             <div class="right"><button class="btn sm" data-goto-studio>去生成</button></div></div>
           <div class="card-body">
             ${data.gensError ? `<div class="bar bad">生成记录读不到：${escapeHtml(data.gensError)}</div>` : ''}
-            <details class="ad-fold" open>
-              ${(() => {
-                const allGens = data.gens || [];
-                const isOldRetry = (j) => j.superseded_by_job_id != null && j.status !== 'succeeded';
-                const activeGens = allGens.filter((j) => !isOldRetry(j));
-                const oldGens = allGens.filter(isOldRetry);
-                const genRowHtml = (j) => {
-                  const when = j.finished_at || j.created_at || '';
-                  const metaParts = [
-                    `作业 #${j.job_id}`,
-                    `${j.execution_mode === 'cloud' ? '云端' : '本地'} ${j.provider_code || ''}/${j.model_code || ''}`,
-                    j.checkpoint ? `权重 ${j.checkpoint}` : '',
-                    j.lora ? `风格 ${j.lora}` : '',
-                    when ? `时间 ${when}` : '',
-                    j.cost_micros ? `预计 ${formatMoney(j.cost_micros, j.currency)}` : '',
-                    j.target_variant_id ? `形态 #${j.target_variant_id}` : '',
-                    j.superseded_by_job_id ? `已重投 → #${j.superseded_by_job_id}` : '',
-                  ].filter(Boolean);
-                  return `
-                  <div class="ad-ref">
-                    <div>
-                      <div class="t-strong">${escapeHtml(j.operation_label || j.operation)}
-                        <span class="chip ${jobTone(j.status)}" title="${escapeHtml(j.status_label || j.status)}">${escapeHtml(publicStatus(j.status))}</span></div>
-                      <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
-                    </div>
-                    <button type="button" class="btn xs" data-ad-job-open="${j.job_id}">查看</button>
-                  </div>`;
-                };
-                const summaryText = allGens.length
-                  ? (oldGens.length
-                    ? `共 ${activeGens.length} 条记录（另有 ${oldGens.length} 条已重投的旧失败记录）`
-                    : `共 ${allGens.length} 条生成记录`)
-                  : '暂无生成记录（产物需在「资产创作」显式存入）';
-                const bodyHtml = allGens.length
-                  ? `${activeGens.map(genRowHtml).join('')}
-                     ${oldGens.length ? `<details class="ad-fold" style="margin-top:8px">
-                       <summary class="ad-fold-sum">已重投的旧失败记录（${oldGens.length} 条）</summary>
-                       <div class="ad-fold-body">${oldGens.map(genRowHtml).join('')}</div>
-                     </details>` : ''}`
-                  : '<p class="t-dim">暂无记录。图像生成成功后需预览并显式存入资产。</p>';
-                return `<summary class="ad-fold-sum">${summaryText}</summary><div class="ad-fold-body">${bodyHtml}</div>`;
-              })()}
+            <details class="ad-fold" open data-ad-gens-fold>
+              ${renderRecentGensMarkup(data.gens)}
             </details>
           </div>
         </div>
@@ -1382,8 +1386,11 @@ export function mountDetail(root, id) {
       }
     }
   };
-  root.querySelectorAll('[data-ad-job-open]').forEach((btn) => {
-    btn.addEventListener('click', () => void openAdJobDrawer(Number(btn.dataset.adJobOpen)));
+  const gensFoldEl = root.querySelector('[data-ad-gens-fold]');
+  const gensCountEl = root.querySelector('[data-ad-gens-count]');
+  gensFoldEl?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ad-job-open]');
+    if (btn) void openAdJobDrawer(Number(btn.dataset.adJobOpen));
   });
   root.querySelector('#ad-job-drawer-close')?.addEventListener('click', closeAdJobDrawer);
   jobDrawer?.addEventListener('click', (e) => { if (e.target === jobDrawer) closeAdJobDrawer(); });
@@ -4206,6 +4213,38 @@ export function mountDetail(root, id) {
         if (changed) paintWatchBars();
         if (currentJobs().every((j) => j.imported || j.importError || terminal.has(j.status))) return;
         await new Promise((r) => setTimeout(r, 2500));
+      }
+    })();
+  }
+
+  // 进行中的最近生成记录自动轮询刷新（如抽屉里手动重试后的新作业），2.5s 检查一次直到全部终态
+  if (!isNew && projectId && gensFoldEl && (cache.gens || []).some((j) => ACTIVE_GEN_STATUSES.has(j.status))) {
+    let prevSig = (cache.gens || []).map((j) => `${j.job_id}:${j.status}:${j.superseded_by_job_id || ''}`).join(',');
+    void (async () => {
+      for (let round = 0; round < 180 && !unmounted && myMountToken === activeDetailMountToken && root.isConnected; round += 1) {
+        await new Promise((r) => setTimeout(r, 2500));
+        if (unmounted || myMountToken !== activeDetailMountToken || !root.isConnected) return;
+        if (document.hidden) continue;
+        let nextGens;
+        try {
+          nextGens = await api.assetGenerations(projectId, a.id);
+        } catch {
+          continue;
+        }
+        if (unmounted || myMountToken !== activeDetailMountToken || !root.isConnected || !Array.isArray(nextGens)) return;
+        const nextSig = nextGens.map((j) => `${j.job_id}:${j.status}:${j.superseded_by_job_id || ''}`).join(',');
+        if (nextSig !== prevSig) {
+          prevSig = nextSig;
+          cache.gens = nextGens;
+          const oldWasOpen = Boolean(gensFoldEl.querySelector('[data-ad-old-gens]')?.open);
+          gensFoldEl.innerHTML = renderRecentGensMarkup(nextGens);
+          if (oldWasOpen) {
+            const innerOld = gensFoldEl.querySelector('[data-ad-old-gens]');
+            if (innerOld) innerOld.open = true;
+          }
+          if (gensCountEl) gensCountEl.textContent = `${nextGens.length} 条 · 只读`;
+        }
+        if (!nextGens.some((j) => ACTIVE_GEN_STATUSES.has(j.status))) return;
       }
     })();
   }
