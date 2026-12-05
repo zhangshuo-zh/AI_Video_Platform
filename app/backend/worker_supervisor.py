@@ -745,3 +745,63 @@ def stop(*, timeout: float = 8.0, pid: int | None = None) -> dict:
     if not messages:
         messages.append("没有 worker 在跑")
     return {"ok": len(stopped) == len(workers), "stopped": stopped, "messages": messages}
+
+
+def stop_unmanaged(*, timeout: float = 4.0) -> list[int]:
+    """停止不属于当前受管登记、但确实在本仓库下运行的独立 `worker.py` 进程。
+
+    仅用于后端启停生命周期清理陈旧独立进程，不接受外部传入 PID。
+    """
+    target = str((BASE_DIR / "worker.py").resolve())
+    registered = {item["pid"] for item in list_workers()}
+    self_pid = os.getpid()
+    candidates: list[int] = []
+    try:
+        proc = subprocess.run(
+            ["ps", "-ax", "-o", "pid=,command="],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        cmd = parts[1]
+        if pid != self_pid and pid not in registered and target in cmd:
+            candidates.append(pid)
+
+    stopped: list[int] = []
+    for pid in candidates:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+        except OSError:
+            continue
+        deadline = time.monotonic() + timeout
+        exited = False
+        while time.monotonic() < deadline:
+            _reap(pid)
+            if not _pid_alive(pid):
+                exited = True
+                break
+            time.sleep(0.1)
+        if not exited:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                exited = True
+            except OSError:
+                pass
+            else:
+                _reap(pid)
+                exited = not _pid_alive(pid)
+        if exited:
+            _cleanup_pid_if(pid)
+            stopped.append(pid)
+    return stopped

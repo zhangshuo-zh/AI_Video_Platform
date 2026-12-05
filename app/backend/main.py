@@ -216,6 +216,10 @@ def create_app() -> FastAPI:
         def _auto_start_worker() -> None:
             try:
                 import worker_supervisor
+                cleaned = worker_supervisor.stop_unmanaged(timeout=4.0)
+                if cleaned:
+                    logger.info("worker_unmanaged_cleaned pids=%s", cleaned)
+                    print(f"[startup] 已清理独立 Worker 进程（PID: {', '.join(str(p) for p in cleaned)}）", flush=True)
                 result = worker_supervisor.start(count=1, only_if_empty=True)
                 if not result.get("ok"):
                     logger.warning("worker_auto_start_failed result=not_started")
@@ -241,7 +245,9 @@ def create_app() -> FastAPI:
             try:
                 import worker_supervisor
                 res = worker_supervisor.stop(timeout=4.0)
-                stopped = res.get("stopped") or []
+                stopped = list(res.get("stopped") or [])
+                unmanaged = worker_supervisor.stop_unmanaged(timeout=4.0)
+                stopped.extend(unmanaged)
                 q_cnt = _pending_queue_count()
                 q_note = f"；队列待处理/未完作业：{q_cnt} 条" if q_cnt >= 0 else ""
                 if stopped:

@@ -1197,3 +1197,32 @@ class TestDaemonPartialSuccess:
         daemon._tick()
         assert levels.get("守护：已补起") == "info", (
             f"成功记录发成了需要人处理的级别：{levels}")
+
+
+def test_stop_unmanaged_清理本仓独立进程但不误杀受管或无关进程(env, monkeypatch):
+    """stop_unmanaged 只清未登记在本仓下的 worker.py 进程。"""
+    import subprocess
+    import types
+    sup = env["sup"]
+    target = str((sup.BASE_DIR / "worker.py").resolve())
+    monkeypatch.setattr(sup, "list_workers", lambda: [{"pid": 1111, "alive": True, "stale": False}])
+    monkeypatch.setattr(sup.subprocess, "run", lambda *a, **kw: types.SimpleNamespace(
+        returncode=0,
+        stdout=(
+            f"1111 python {target}\n"
+            f"2222 python {target}\n"
+            f"3333 python /tmp/other_repo/worker.py\n"
+            f"{sup.os.getpid()} python {target}\n"
+        ),
+    ))
+    killed = []
+    monkeypatch.setattr(sup.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(sup, "_reap", lambda pid: None)
+    monkeypatch.setattr(sup, "_pid_alive", lambda pid: False)
+    marked = []
+    monkeypatch.setattr(sup, "_cleanup_pid_if", lambda pid: marked.append(pid))
+
+    stopped = sup.stop_unmanaged(timeout=0.5)
+    assert stopped == [2222]
+    assert killed == [(2222, sup.signal.SIGTERM)]
+    assert marked == [2222]
