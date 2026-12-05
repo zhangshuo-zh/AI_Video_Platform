@@ -963,7 +963,7 @@ export async function renderDetail(id) {
                   <span class="t-dim">${v.image_count} 图${v.source_job_id ? ` · 来源作业 #${v.source_job_id}` : ''}</span>
                   ${canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? `
                     <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-                      ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="以当前形态首图为参考，补全三视图、面部特写或背面图并归档到该形态">✨ 补全视角</button>` : ''}
+                      ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="${a.kind === 'scene' ? '以当前视角首图为参考，补全机位结构、光影时段或材质细节并归档到该视角' : a.kind === 'prop' ? '以当前形态首图为参考，补全比例对照、材质细节或展开状态并归档到该形态' : '以当前形态首图为参考，补全三视图、面部特写或背面图并归档到该形态'}">✨ 补全视角</button>` : ''}
                       ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态">✨ 表情差分</button>` : ''}
                       <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="${a.kind === 'scene' ? '以场景全景基础图为参考，生成该视角的场景图并自动归档' : a.kind === 'prop' ? '以道具正面全貌为参考，生成该形态的道具图并自动归档' : '以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档'}">${a.kind === 'scene' ? '✨ 视角生图' : a.kind === 'prop' ? '✨ 形态生图' : '✨ 保脸生图'}</button>
                     </div>` : ''}</div>
@@ -3615,9 +3615,24 @@ export function mountDetail(root, id) {
           <input type="checkbox" data-vv-key="${sp.key}" checked>
           <span>${escapeHtml(sp.label)}</span>
         </label>`).join('');
-      const dialog = referenceDialog(`为形态「${v.name}」补全视角`, `
-        <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（按当前形态定妆图生成多视角并直接归档到该形态图库）。</p>
+      const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
+      const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
+      const initLoraVal = (tvLoraSel?.value === '__unused__' ? tvLoraSel?.dataset.lastComfyValue : tvLoraSel?.value) ?? 'auto';
+      const dialog = referenceDialog(curKind === 'scene' ? `为视角「${v.name}」补全多视角` : `为形态「${v.name}」补全视角`, `
+        <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（${curKind === 'scene' ? '按当前视角首图补全机位/光影/材质并直接归档到该视角图库' : '按当前形态定妆图生成多视角并直接归档到该形态图库'}）。</p>
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-vv-model>${optHtml}</select></label>
+        <div data-vv-comfy-wrap style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
+          <label data-vv-inst-wrap style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-vv-inst>${initInstHtml}</select></label>
+          <label data-vv-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-vv-ckpt>${initCkptHtml}</select></label>
+          <label data-vv-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
+            <select class="ctl" data-vv-lora>
+              <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
+              <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
+              <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
+              <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
+            </select>
+          </label>
+        </div>
         <div>
           <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
           <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${checksHtml}</div>
@@ -3636,6 +3651,75 @@ export function mountDetail(root, id) {
           requireRefImage: true,
         });
       }
+      const vvInstWrap = dialog.querySelector('[data-vv-inst-wrap]');
+      const vvCkptWrap = dialog.querySelector('[data-vv-ckpt-wrap]');
+      const vvLoraWrap = dialog.querySelector('[data-vv-lora-wrap]');
+      const vvInstSel = dialog.querySelector('[data-vv-inst]');
+      const vvCkptSel = dialog.querySelector('[data-vv-ckpt]');
+      const vvLoraSel = dialog.querySelector('[data-vv-lora]');
+      vvInstSel?.querySelector('option[data-unused-opt]')?.remove();
+      vvCkptSel?.querySelector('option[data-unused-opt]')?.remove();
+      const initVvInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
+      const initVvCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
+      if (vvInstSel && initVvInstVal) vvInstSel.value = initVvInstVal;
+      if (vvCkptSel && initVvCkptVal) vvCkptSel.value = initVvCkptVal;
+      let vvComfyLoaded = false;
+      let vvInstCount = Math.max(0, (vvInstSel?.options?.length || 0) - (vvInstSel?.options?.[0]?.value === '' ? 1 : 0));
+      const applyVvComfyDisabled = (isComfy) => {
+        setComfySelectUnused(vvInstSel, isComfy, '无需填写');
+        setComfySelectUnused(vvCkptSel, isComfy, '无需填写');
+        setComfySelectUnused(vvLoraSel, isComfy, '无需填写');
+        const instDisabled = !isComfy || vvInstCount <= 1;
+        vvInstWrap?.classList.toggle('is-disabled', instDisabled);
+        if (vvInstSel) vvInstSel.disabled = instDisabled;
+        const ckptMissing = vvComfyLoaded && checkpointData && !checkpointData.ok && !allComfyModels(checkpointData).length;
+        vvCkptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
+        if (vvCkptSel) vvCkptSel.disabled = !isComfy || ckptMissing;
+        vvLoraWrap?.classList.toggle('is-disabled', !isComfy);
+        if (vvLoraSel) vvLoraSel.disabled = !isComfy;
+      };
+      let vvCkptReq = 0;
+      const refreshVvCheckpoints = async (instId = null) => {
+        if (!vvCkptSel || !dialog.isConnected) return;
+        const req = ++vvCkptReq;
+        const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
+        if (!dialog.isConnected || req !== vvCkptReq) return;
+        const currentInst = vvInstSel?.value ? Number(vvInstSel.value) : null;
+        if ((instId ?? null) !== currentInst) return;
+        checkpointData = data;
+        const preferred = vvCkptSel.value || initVvCkptVal || rememberedCheckpoint('comfyui');
+        vvCkptSel.innerHTML = checkpointOptionsMarkup(data, preferred);
+        if (preferred && [...vvCkptSel.options].some((o) => o.value === preferred)) vvCkptSel.value = preferred;
+        const [, prov] = (modelSel?.value || '').split('|');
+        applyVvComfyDisabled(prov === 'comfyui');
+      };
+      const syncVvComfy = async () => {
+        const [, prov] = (modelSel?.value || '').split('|');
+        const isComfy = prov === 'comfyui';
+        applyVvComfyDisabled(isComfy);
+        if (!isComfy || vvComfyLoaded) return;
+        vvComfyLoaded = true;
+        const instances = await loadComfyInstances();
+        if (!dialog.isConnected) return;
+        vvInstCount = instances.length;
+        if (vvInstSel) {
+          const preferredInst = vvInstSel.value || initVvInstVal || rememberedInstanceId();
+          vvInstSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
+          if (preferredInst && [...vvInstSel.options].some((o) => o.value === String(preferredInst))) {
+            vvInstSel.value = String(preferredInst);
+          }
+        }
+        applyVvComfyDisabled(true);
+        const chosenInst = vvInstSel?.value ? Number(vvInstSel.value) : null;
+        await refreshVvCheckpoints(chosenInst);
+      };
+      vvInstSel?.addEventListener('change', () => {
+        rememberInstanceId(vvInstSel.value);
+        void refreshVvCheckpoints(vvInstSel.value ? Number(vvInstSel.value) : null);
+      });
+      vvCkptSel?.addEventListener('change', () => {
+        if (vvCkptSel.value) rememberCheckpoint('comfyui', vvCkptSel.value);
+      });
       const estEl = dialog.querySelector('[data-vv-estimate]');
       const submitBtn = dialog.querySelector('[data-vv-submit]');
       const selectedViews = () => viewSpecs.filter((sp) => dialog.querySelector(`[data-vv-key="${sp.key}"]`)?.checked);
@@ -3643,6 +3727,7 @@ export function mountDetail(root, id) {
         const count = selectedViews().length;
         const [mode, prov, mod] = (modelSel?.value || '').split('|');
         const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+        void syncVvComfy();
         if (!count) {
           estEl.textContent = '请至少勾选 1 个视角。';
           submitBtn.disabled = true;
@@ -3664,8 +3749,14 @@ export function mountDetail(root, id) {
         const [execMode, providerCode, modelCode] = picked;
         const estimate = estimateForImage(execMode, providerCode, modelCode);
         const isComfy = execMode === 'local' && providerCode === 'comfyui';
-        const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
-        const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
+        const rawInstId = isComfy ? (vvInstSel?.value || initVvInstVal) : '';
+        const chosenInstanceId = rawInstId && rawInstId !== '__unused__' ? Number(rawInstId) : null;
+        const chosenCheckpoint = isComfy
+          ? String((vvCkptSel && !vvCkptSel.disabled ? vvCkptSel.value : '') || initVvCkptVal || '').trim()
+          : '';
+        const rawLora = isComfy
+          ? (vvLoraSel ? vvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
+          : '';
         const tvStyle = store.current?.art_style || '2d';
         const chosenLora = rawLora === 'auto'
           ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
@@ -3686,6 +3777,7 @@ export function mountDetail(root, id) {
               execution_mode: execMode,
               provider_code: providerCode,
               model_code: modelCode,
+              ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
               params: {
                 image: refPath,
                 width: sp.width,
