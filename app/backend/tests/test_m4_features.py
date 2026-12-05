@@ -483,6 +483,13 @@ def test_comfyui_重试恢复原任务并复核原端点(tmp_path, monkeypatch, 
         original_receipt.write_text('{"submission_uncertain":true}')
         with pytest.raises(runners.RunnerUnavailable, match="提交未确认"):
             runner_image._comfyui(retry, {}, outputs, "test")
+        preview = services.retry_preview(original["id"])
+        assert preview["submission_uncertain"] is True
+        assert "提交未确认" in preview["warning"]
+        (outputs / "comfyui-confirmed-resubmit.flag").write_text("1", encoding="utf-8")
+        resumed_spec = runner_image._comfyui(retry, {}, outputs, "test")
+        resumed_req = json.loads(Path(resumed_spec.meta["request_path"]).read_text())
+        assert "resume_prompt_id" not in resumed_req
     finally:
         job_repo.request_cancel(retry["id"])
 

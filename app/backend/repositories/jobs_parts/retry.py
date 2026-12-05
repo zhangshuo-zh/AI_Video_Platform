@@ -8,7 +8,8 @@ from db import get_conn, transaction
 
 class JobsRetryMixin:
 
-    def retry(self, original: sqlite3.Row, created_by: int | None) -> sqlite3.Row:
+    def retry(self, original: sqlite3.Row, created_by: int | None,
+              *, confirm_uncertain: bool = False) -> sqlite3.Row:
         """重试＝新建一行，原行的日志／成本／错误一个字段都不动。
 
         三件事顺手补上（P0）：
@@ -81,6 +82,11 @@ class JobsRetryMixin:
                           updated_at = datetime('now','localtime')
                     WHERE id = ? AND superseded_by_job_id IS NULL""",
                 (cur.lastrowid, original["id"]))
+            if confirm_uncertain and original["provider_code"] == "comfyui":
+                import jobfiles
+                flag = jobfiles.job_dir(int(cur.lastrowid)) / "outputs" / "comfyui-confirmed-resubmit.flag"
+                flag.parent.mkdir(parents=True, exist_ok=True)
+                flag.write_text("1", encoding="utf-8")
             return conn.execute("SELECT * FROM job WHERE id = ?",
                                 (cur.lastrowid,)).fetchone()
 

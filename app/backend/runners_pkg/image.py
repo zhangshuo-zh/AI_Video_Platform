@@ -299,10 +299,11 @@ def _comfyui_retry_record(job_id: int, suffix: str, *, max_bytes: int) -> dict:
     raise RunnerUnavailable("原 ComfyUI 作业记录无法读取，请先核对引擎队列")
 
 
-def _comfyui_resume(job, endpoint: str) -> dict:
+def _comfyui_resume(job, endpoint: str, outputs: Path | None = None) -> dict:
     parent_id = job["retry_of_job_id"] if "retry_of_job_id" in job.keys() else None
     if parent_id is None:
         return {}
+    confirmed_resubmit = bool(outputs and (outputs / "comfyui-confirmed-resubmit.flag").is_file())
     from repositories.jobs import jobs
 
     child_id = job["id"]
@@ -330,6 +331,8 @@ def _comfyui_resume(job, endpoint: str) -> dict:
                        ("comfyui_submit_unconfirmed", "comfyui_no_prompt_id", "comfyui_submit_failed"))
                 or (not receipt and original["error_code"] in
                     ("provider_comfyui_submit_failed", "provider_comfyui_no_prompt_id"))):
+            if confirmed_resubmit:
+                return {}
             raise RunnerUnavailable("原 ComfyUI 提交未确认，请先在引擎队列核对")
         child_id, parent_id = parent_id, original["retry_of_job_id"]
     return {}
@@ -342,7 +345,7 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
     receipt = outputs / f"{job['id']}-comfyui-receipt.json"
     request_path = outputs / f"{job['id']}-comfyui-request.json"
 
-    resume = _comfyui_resume(job, endpoint)
+    resume = _comfyui_resume(job, endpoint, outputs=outputs)
     workflow: dict = {}
     init_target: Path | None = None
     if not resume:

@@ -1049,12 +1049,17 @@ export default {
           其中 ${preview.chain_pending} 笔待核对。</p>` : ''}
         <p>重试会<b>新建一行</b>并继承参数快照，原行的日志、耗时、错误一个字段都不动。</p>`;
       const ok = await confirmDanger({
-        title: preview.may_charge_again ? '重试会再走一次云端调用' : '重试这条作业？',
-        body, okText: preview.may_charge_again ? '仍要重试（可能再计费）' : '重试',
-        danger: !!preview.may_charge_again,
+        title: preview.may_charge_again
+          ? '重试会再走一次云端调用'
+          : (preview.submission_uncertain ? '已核对 ComfyUI 队列，确认重新提交？' : '重试这条作业？'),
+        body,
+        okText: preview.may_charge_again
+          ? '仍要重试（可能再计费）'
+          : (preview.submission_uncertain ? '已核对，确认重新提交' : '重试'),
+        danger: !!(preview.may_charge_again || preview.submission_uncertain),
       });
       if (!ok) return;
-      if (!(await run('重试', () => api.retryJob(id)))) return;
+      if (!(await run('重试', () => api.retryJob(id, { confirmUncertain: !!preview.submission_uncertain })))) return;
       await refresh();
       const latest = state.jobs.find((j) => j.retry_of_job_id === id);
       if (latest) openDrawer(latest.id);

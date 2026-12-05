@@ -485,6 +485,7 @@ class JobRetryPreviewOut(BaseModel):
     chain_total_micros: int = 0
     chain_pending: int = 0
     may_charge_again: bool = False
+    submission_uncertain: bool = False
     warning: str = ""
 
 

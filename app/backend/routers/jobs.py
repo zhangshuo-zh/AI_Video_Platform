@@ -245,13 +245,14 @@ def cancel_job(job_id: int, user=Depends(require_permission("job:cancel"))) -> J
 
 @router.post("/jobs/{job_id}/retry", response_model=JobOut,
              status_code=http_status.HTTP_202_ACCEPTED)
-def retry_job(job_id: int, user=Depends(require_permission("job:submit"))) -> JobOut:
+def retry_job(job_id: int, confirm_uncertain: bool = False,
+              user=Depends(require_permission("job:submit"))) -> JobOut:
     row = _load(job_id, user)
     reason = retry_reason(row)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
     # 新行复制参数快照，原行的日志/耗时/错误一个字段都不动
-    return JobOut.from_row(jobs.retry(row, user["id"]))
+    return JobOut.from_row(jobs.retry(row, user["id"], confirm_uncertain=confirm_uncertain))
 
 
 @router.post("/jobs/retry-batch", response_model=JobRetryBatchOut)

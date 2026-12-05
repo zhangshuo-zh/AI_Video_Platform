@@ -86,6 +86,36 @@ def retry_preview(job_id: int) -> dict:
                      "attempt": int(row["attempt"] or 1), "cost_micros": int(cost),
                      "billable_status": row["billable_status"],
                      "created_at": row["created_at"]})
+    submission_uncertain = False
+    if job["provider_code"] == "comfyui":
+        import jobfiles
+        cur_row = job
+        seen_ids: set[int] = set()
+        while cur_row is not None and int(cur_row["id"]) not in seen_ids:
+            seen_ids.add(int(cur_row["id"]))
+            pid = cur_row["provider_request_id"]
+            if pid:
+                break
+            receipt_file = jobfiles.job_dir(int(cur_row["id"])) / "outputs" / f"{int(cur_row['id'])}-comfyui-receipt.json"
+            receipt_data: dict = {}
+            if receipt_file.is_file():
+                try:
+                    raw_r = json.loads(receipt_file.read_text("utf-8", "replace"))
+                    if isinstance(raw_r, dict):
+                        receipt_data = raw_r
+                except (OSError, ValueError):
+                    receipt_data = {}
+            if receipt_data.get("error") == "comfyui_exec_error":
+                break
+            if receipt_data.get("prompt_id"):
+                break
+            if (receipt_data.get("submission_uncertain")
+                    or receipt_data.get("error") in ("comfyui_submit_unconfirmed", "comfyui_no_prompt_id", "comfyui_submit_failed")
+                    or cur_row["error_code"] in ("provider_comfyui_submit_failed", "provider_comfyui_no_prompt_id")):
+                submission_uncertain = True
+                break
+            parent_id = cur_row["retry_of_job_id"] if "retry_of_job_id" in cur_row.keys() else None
+            cur_row = job_repo.get(int(parent_id)) if parent_id is not None else None
     may_charge = cloud and job["unit_price_micros"] is not None
     warning = ""
     if may_charge:
@@ -96,6 +126,9 @@ def retry_preview(job_id: int) -> dict:
         warning = "这条云端作业没有计价快照；重试仍不会自动补价，请先核对。"
     else:
         warning = "本地重试不计费，但会再占一次本机队列。"
+    if submission_uncertain:
+        uncertain_tip = "上次 ComfyUI 提交未确认（引擎可能已接单但断连），请先核对 ComfyUI 队列确认无重复任务；确认重试将重新提交一次执行。"
+        warning = f"{uncertain_tip} {warning}".strip()
     return {
         "job_id": job["id"], "execution_mode": job["execution_mode"],
         "provider_code": job["provider_code"], "model_code": job["model_code"],
@@ -104,7 +137,9 @@ def retry_preview(job_id: int) -> dict:
         "quantity": job["quantity"], "unit": job["unit"], "currency": job["currency"],
         "cost_micros": job["cost_micros"], "chain": rows,
         "chain_total_micros": total, "chain_pending": pending,
-        "may_charge_again": bool(may_charge), "warning": warning,
+        "may_charge_again": bool(may_charge),
+        "submission_uncertain": submission_uncertain,
+        "warning": warning,
     }
 
 

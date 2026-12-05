@@ -213,7 +213,7 @@ export const api = {
   jobComfyWorkflow: (id) => get(`/api/jobs/${id}/comfyui-workflow`),
   submitJob: (body) => send('POST', '/api/jobs', body),
   cancelJob: (id) => send('POST', `/api/jobs/${id}/cancel`),
-  retryJob: (id) => send('POST', `/api/jobs/${id}/retry`),
+  retryJob: (id, opts = {}) => send('POST', `/api/jobs/${id}/retry${opts.confirmUncertain ? '?confirm_uncertain=true' : ''}`),
   // 重试前那一屏：只读，不创建任何东西。云端重试会多一笔预计计费，
   // 所以界面先拿这份预览弹确认，人看清"会继承什么、可能再花多少"再点。
   retryPreview: (id) => get(`/api/jobs/${id}/retry-preview`),
