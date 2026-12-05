@@ -236,6 +236,16 @@ class PipelineRepository:
                     WHERE id = ? AND status = 'pending'""", (node_id,))
             return cur.rowcount == 1
 
+    def begin_dispatch(self, node_id: int, retry_count: int) -> bool:
+        """只允许同一次待派发尝试在运行仍可推进时建单。与 Job 写入共用事务。"""
+        with get_conn() as conn:
+            return conn.execute(
+                """UPDATE pipeline_node_run SET status = 'running', started_at = datetime('now','localtime')
+                    WHERE id = ? AND status = 'pending' AND retry_count = ?
+                      AND run_id IN (SELECT id FROM pipeline_run WHERE id = pipeline_node_run.run_id
+                                      AND paused = 0 AND cancelled = 0 AND finished_at IS NULL)""",
+                (node_id, retry_count)).rowcount == 1
+
     def finish_node(self, node_id: int, status: str, *, expect: str = NODE_RUNNING,
                     output: dict | None = None, error_code: str = "",
                     error_message: str = "", job_id: int | None = None,

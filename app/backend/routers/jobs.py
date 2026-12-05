@@ -71,11 +71,8 @@ def create_job(payload: JobSubmitIn, response: Response,
     if payload.idempotency_key:
         existing = jobs.by_key(payload.idempotency_key)
         if existing is not None:
-            try:
-                access.ensure(user, existing["project_id"], "read")
-            except HTTPException as exc:
-                raise HTTPException(status_code=409,
-                                    detail="这个幂等键已被占用") from exc
+            if existing["project_id"] != payload.project_id:
+                raise HTTPException(status_code=409, detail="这个幂等键已被占用")
             response.status_code = http_status.HTTP_200_OK
             return JobOut.from_row(existing)
 

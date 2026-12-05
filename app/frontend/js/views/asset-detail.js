@@ -33,8 +33,10 @@ import { ASSET_KIND_LABELS } from '../enums.js';
  * - **这一页全是已保存的正式资料**。生成中的作业与还没导入的候选只**显示**，
  *   要改设定、要存图，都跳到资产创作那一页——同一个字段不在两个地方各写一次。
  */
-let cache = null;   // 本次渲染拿到的资产、引用、档案与形态，mount 里复用，不再跑第二趟
+let cache = null;   // 本次挂载拿到的资产、引用、档案与形态，mount 里复用，不再跑第二趟
 let refs = [];
+let renderSnapSeq = 0;
+const renderSnapshots = new Map();
 let newAssetKind = 'character';
 let pendingImages = [];
 const TURNAROUND_STORAGE_KEY = 'avp.turnaround.pending';
@@ -83,6 +85,22 @@ function setComfySelectUnused(sel, isUsed, label = '无需填写') {
       sel.selectedIndex = 0;
     }
   }
+}
+
+function renderDialogComfyFields(prefix, initInstHtml, initCkptHtml, initLoraVal) {
+  return `
+        <div data-${prefix}-comfy-wrap>
+          <label data-${prefix}-inst-wrap style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-${prefix}-inst>${initInstHtml}</select></label>
+          <label data-${prefix}-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-${prefix}-ckpt>${initCkptHtml}</select></label>
+          <label data-${prefix}-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
+            <select class="ctl" data-${prefix}-lora>
+              <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
+              <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
+              <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
+              <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
+            </select>
+          </label>
+        </div>`;
 }
 
 function renderRecentGensMarkup(gens) {
@@ -621,13 +639,18 @@ export async function renderDetail(id) {
     variants: [], variantsError: '', gens: [], gensError: '', impact: null,
     textOptions: newTextOptions, imageOptions: newImageOptions,
   } : await load(id);
-  cache = data;
-  refs = data.shots || [];
+  const snapToken = String(++renderSnapSeq);
+  renderSnapshots.set(snapToken, data);
+  if (renderSnapshots.size > 8) {
+    const oldest = renderSnapshots.keys().next().value;
+    if (oldest !== undefined) renderSnapshots.delete(oldest);
+  }
+  const localRefs = data.shots || [];
   const variants = data.variants || [];
 
   if (data.error) {
     return `
-    <section class="view on">
+    <section class="view on" data-ad-snap="${snapToken}">
       <div class="page-head"><h1>资产详情</h1></div>
       <div class="card"><div class="empty">
         <div class="empty-t">打不开这条资产</div>
@@ -660,7 +683,7 @@ export async function renderDetail(id) {
   const validSections = isNew ? ['basic', 'refs'] : ['basic', 'refs', 'profile', 'usage'];
   if (!validSections.includes(activeSection)) activeSection = 'basic';
   const refCount = isNew ? pendingImages.length : (a.ref_images || []).length;
-  const usageCount = (data.gens || []).length + refs.length;
+  const usageCount = (data.gens || []).length + localRefs.length;
   const secTabs = isNew
     ? [
       { key: 'basic', label: '基本信息' },
@@ -679,7 +702,7 @@ export async function renderDetail(id) {
   const characterTools = canDraw ? renderCharacterTools(data, isNew, drawHidden) : { persona: '', images: '' };
 
   return `
-    <section class="view on">
+    <section class="view on" data-ad-snap="${snapToken}">
       <div class="page-head ad-page-head">
         <h1><button class="crumb" data-back>资产中心</button>
           <span class="crumb-sep">›</span> ${isNew ? '新建资产' : escapeHtml(a.name)}</h1>
@@ -1001,17 +1024,17 @@ export async function renderDetail(id) {
 
         <div class="card">
           <div class="card-head"><h2>被哪些镜头引用</h2>
-            <span class="sub">${refs.length} 条 · 只读${impactCounts?.stale ? ` · ${impactCounts.stale} 镜源已变` : ''}</span>
+            <span class="sub">${localRefs.length} 条 · 只读${impactCounts?.stale ? ` · ${impactCounts.stale} 镜源已变` : ''}</span>
             ${store.currentId && store.can('job:read') && (a.project_id == null || a.project_id === store.currentId)
               ? `<div class="right"><button class="btn xs" data-reference-usage-open>查作业实际用图</button>
                 ${a.kind === 'character' ? '<button class="btn xs" data-appearance-open>角色出镜对照</button>' : ''}</div>` : ''}</div>
           <div class="card-body">
-            ${cache.refsError ? `<div class="bar bad">引用清单读不到：${escapeHtml(cache.refsError)}
+            ${data.refsError ? `<div class="bar bad">引用清单读不到：${escapeHtml(data.refsError)}
               ——这一格先别当成"没有引用"，更别照着它决定删不删</div>` : ''}
             <details class="ad-fold" open>
-              <summary class="ad-fold-sum">${refs.length ? `共 ${refs.length} 条引用镜头明细` : '暂无镜头引用（在创作中心分镜表引用）'}</summary>
+              <summary class="ad-fold-sum">${localRefs.length ? `共 ${localRefs.length} 条引用镜头明细` : '暂无镜头引用（在创作中心分镜表引用）'}</summary>
               <div class="ad-fold-body">
-                ${refs.length ? refs.map((s) => {
+                ${localRefs.length ? localRefs.map((s) => {
                   const imp = impactMap.get(Number(s.shot_id));
                   const impBadge = !imp ? ''
                     : imp.stale ? '<span class="chip amber">源已变 · 建议重跑</span>'
@@ -1067,6 +1090,13 @@ export async function renderDetail(id) {
 }
 
 export function mountDetail(root, id) {
+  const snapToken = root.querySelector('[data-ad-snap]')?.dataset.adSnap;
+  if (snapToken && renderSnapshots.has(snapToken)) {
+    const snap = renderSnapshots.get(snapToken);
+    renderSnapshots.delete(snapToken);
+    cache = snap;
+    refs = snap.shots || [];
+  }
   const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
   const back = () => closeDetail('assets');
   root.querySelectorAll('[data-back]').forEach((el) => el.addEventListener('click', back));
@@ -2059,6 +2089,95 @@ export function mountDetail(root, id) {
   syncPersonaSummary();
 
   let checkpointData = null;
+  const mountDialogComfyController = (dialog, prefix, modelSel, { syncTv = false } = {}) => {
+    const comfyWrap = dialog.querySelector(`[data-${prefix}-comfy-wrap]`);
+    const instWrap = dialog.querySelector(`[data-${prefix}-inst-wrap]`);
+    const ckptWrap = dialog.querySelector(`[data-${prefix}-ckpt-wrap]`);
+    const loraWrap = dialog.querySelector(`[data-${prefix}-lora-wrap]`);
+    const instSel = dialog.querySelector(`[data-${prefix}-inst]`);
+    const ckptSel = dialog.querySelector(`[data-${prefix}-ckpt]`);
+    const loraSel = dialog.querySelector(`[data-${prefix}-lora]`);
+    instSel?.querySelector('option[data-unused-opt]')?.remove();
+    ckptSel?.querySelector('option[data-unused-opt]')?.remove();
+    const initInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
+    const initCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
+    if (instSel && initInstVal) instSel.value = initInstVal;
+    if (ckptSel && initCkptVal) ckptSel.value = initCkptVal;
+    let comfyLoaded = false;
+    let instCount = Math.max(0, (instSel?.options?.length || 0) - (instSel?.options?.[0]?.value === '' ? 1 : 0));
+    const applyDisabled = (isComfy) => {
+      if (comfyWrap) comfyWrap.hidden = false;
+      setComfySelectUnused(instSel, isComfy, '无需填写');
+      setComfySelectUnused(ckptSel, isComfy, '无需填写');
+      setComfySelectUnused(loraSel, isComfy, '无需填写');
+      const instDisabled = !isComfy || instCount <= 1;
+      instWrap?.classList.toggle('is-disabled', instDisabled);
+      if (instSel) instSel.disabled = instDisabled;
+      const ckptMissing = comfyLoaded && checkpointData && !checkpointData.ok && !allComfyModels(checkpointData).length;
+      ckptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
+      if (ckptSel) ckptSel.disabled = !isComfy || ckptMissing;
+      loraWrap?.classList.toggle('is-disabled', !isComfy);
+      if (loraSel) loraSel.disabled = !isComfy;
+    };
+    let ckptReq = 0;
+    const refreshCheckpoints = async (instId = null) => {
+      if (!ckptSel || !dialog.isConnected) return;
+      const req = ++ckptReq;
+      const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
+      if (!dialog.isConnected || req !== ckptReq) return;
+      const currentInst = instSel?.value ? Number(instSel.value) : null;
+      if ((instId ?? null) !== currentInst) return;
+      checkpointData = data;
+      const preferred = ckptSel.value || initCkptVal || rememberedCheckpoint('comfyui');
+      const html = checkpointOptionsMarkup(data, preferred);
+      ckptSel.innerHTML = html;
+      if (preferred && [...ckptSel.options].some((o) => o.value === preferred)) ckptSel.value = preferred;
+      if (syncTv && tvCkptSel) {
+        tvCkptSel.innerHTML = html;
+        tvCkptSel.disabled = !data.ok && !allComfyModels(data).length;
+        if (preferred && [...tvCkptSel.options].some((o) => o.value === preferred)) tvCkptSel.value = preferred;
+      }
+      const [, prov] = (modelSel?.value || '').split('|');
+      applyDisabled(prov === 'comfyui');
+    };
+    const syncComfy = async () => {
+      const [, prov] = (modelSel?.value || '').split('|');
+      const isComfy = prov === 'comfyui';
+      applyDisabled(isComfy);
+      if (!isComfy || comfyLoaded) return;
+      comfyLoaded = true;
+      const instances = await loadComfyInstances();
+      if (!dialog.isConnected) return;
+      instCount = instances.length;
+      if (instSel) {
+        const preferredInst = instSel.value || initInstVal || rememberedInstanceId();
+        instSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
+        if (preferredInst && [...instSel.options].some((o) => o.value === String(preferredInst))) {
+          instSel.value = String(preferredInst);
+        }
+      }
+      applyDisabled(true);
+      const chosenInst = instSel?.value ? Number(instSel.value) : null;
+      await refreshCheckpoints(chosenInst);
+    };
+    instSel?.addEventListener('change', () => {
+      rememberInstanceId(instSel.value);
+      if (syncTv && tvInstSel && [...tvInstSel.options].some((o) => o.value === instSel.value)) tvInstSel.value = instSel.value;
+      void refreshCheckpoints(instSel.value ? Number(instSel.value) : null);
+    });
+    ckptSel?.addEventListener('change', () => {
+      if (ckptSel.value) rememberCheckpoint('comfyui', ckptSel.value);
+      if (syncTv && ckptSel.value && tvCkptSel && [...tvCkptSel.options].some((o) => o.value === ckptSel.value)) tvCkptSel.value = ckptSel.value;
+    });
+    if (syncTv) {
+      loraSel?.addEventListener('change', () => {
+        if (tvLoraSel && [...tvLoraSel.options].some((o) => o.value === loraSel.value)) tvLoraSel.value = loraSel.value;
+      });
+    }
+    return {
+      instSel, ckptSel, loraSel, initInstVal, initCkptVal, syncComfy,
+    };
+  };
   const syncImageSummary = () => {
     if (!imageSummary) return;
     const parts = [modelSummary(tvModelSel)];
@@ -3102,18 +3221,7 @@ export function mountDetail(root, id) {
             ${renderVariantDimChecks(savedDims, 'data-gv-dim')}
           </div>` : ''}
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-gv-model>${optHtml}</select></label>
-        <div data-gv-comfy-wrap style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
-          <label data-gv-inst-wrap style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-gv-inst>${initInstHtml}</select></label>
-          <label data-gv-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-gv-ckpt>${initCkptHtml}</select></label>
-          <label data-gv-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
-            <select class="ctl" data-gv-lora>
-              <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
-              <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
-              <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
-              <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
-            </select>
-          </label>
-        </div>
+        ${renderDialogComfyFields('gv', initInstHtml, initCkptHtml, initLoraVal)}
         <label style="display:grid;gap:5px">${gvPromptLabel} <textarea class="ctl" rows="4" data-gv-prompt>${escapeHtml(defaultPrompt)}</textarea></label>
         <p class="hint" data-gv-estimate></p>
         <div class="row" style="justify-content:flex-end;gap:8px">
@@ -3129,76 +3237,9 @@ export function mountDetail(root, id) {
           requireRefImage: true,
         });
       }
-      const gvInstWrap = dialog.querySelector('[data-gv-inst-wrap]');
-      const gvCkptWrap = dialog.querySelector('[data-gv-ckpt-wrap]');
-      const gvLoraWrap = dialog.querySelector('[data-gv-lora-wrap]');
-      const gvInstSel = dialog.querySelector('[data-gv-inst]');
-      const gvCkptSel = dialog.querySelector('[data-gv-ckpt]');
-      const gvLoraSel = dialog.querySelector('[data-gv-lora]');
-      gvInstSel?.querySelector('option[data-unused-opt]')?.remove();
-      gvCkptSel?.querySelector('option[data-unused-opt]')?.remove();
-      const initGvInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
-      const initGvCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
-      if (gvInstSel && initGvInstVal) gvInstSel.value = initGvInstVal;
-      if (gvCkptSel && initGvCkptVal) gvCkptSel.value = initGvCkptVal;
-      let gvComfyLoaded = false;
-      let gvInstCount = Math.max(0, (gvInstSel?.options?.length || 0) - (gvInstSel?.options?.[0]?.value === '' ? 1 : 0));
-      const applyGvComfyDisabled = (isComfy) => {
-        setComfySelectUnused(gvInstSel, isComfy, '无需填写');
-        setComfySelectUnused(gvCkptSel, isComfy, '无需填写');
-        setComfySelectUnused(gvLoraSel, isComfy, '无需填写');
-        const instDisabled = !isComfy || gvInstCount <= 1;
-        gvInstWrap?.classList.toggle('is-disabled', instDisabled);
-        if (gvInstSel) gvInstSel.disabled = instDisabled;
-        const ckptMissing = gvComfyLoaded && checkpointData && !checkpointData.ok && !allComfyModels(checkpointData).length;
-        gvCkptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
-        if (gvCkptSel) gvCkptSel.disabled = !isComfy || ckptMissing;
-        gvLoraWrap?.classList.toggle('is-disabled', !isComfy);
-        if (gvLoraSel) gvLoraSel.disabled = !isComfy;
-      };
-      let gvCkptReq = 0;
-      const refreshGvCheckpoints = async (instId = null) => {
-        if (!gvCkptSel || !dialog.isConnected) return;
-        const req = ++gvCkptReq;
-        const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
-        if (!dialog.isConnected || req !== gvCkptReq) return;
-        const currentInst = gvInstSel?.value ? Number(gvInstSel.value) : null;
-        if ((instId ?? null) !== currentInst) return;
-        checkpointData = data;
-        const preferred = gvCkptSel.value || tvCkptSel?.value || rememberedCheckpoint('comfyui');
-        const html = checkpointOptionsMarkup(data, preferred);
-        gvCkptSel.innerHTML = html;
-        if (preferred && [...gvCkptSel.options].some((o) => o.value === preferred)) gvCkptSel.value = preferred;
-        const [, prov] = (modelSel?.value || '').split('|');
-        applyGvComfyDisabled(prov === 'comfyui');
-      };
-      const syncGvComfy = async () => {
-        const [, prov] = (modelSel?.value || '').split('|');
-        const isComfy = prov === 'comfyui';
-        applyGvComfyDisabled(isComfy);
-        if (!isComfy || gvComfyLoaded) return;
-        gvComfyLoaded = true;
-        const instances = await loadComfyInstances();
-        if (!dialog.isConnected) return;
-        gvInstCount = instances.length;
-        if (gvInstSel) {
-          const preferredInst = gvInstSel.value || tvInstSel?.value || rememberedInstanceId();
-          gvInstSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
-          if (preferredInst && [...gvInstSel.options].some((o) => o.value === String(preferredInst))) {
-            gvInstSel.value = String(preferredInst);
-          }
-        }
-        applyGvComfyDisabled(true);
-        const chosenInst = gvInstSel?.value ? Number(gvInstSel.value) : null;
-        await refreshGvCheckpoints(chosenInst);
-      };
-      gvInstSel?.addEventListener('change', () => {
-        rememberInstanceId(gvInstSel.value);
-        void refreshGvCheckpoints(gvInstSel.value ? Number(gvInstSel.value) : null);
-      });
-      gvCkptSel?.addEventListener('change', () => {
-        if (gvCkptSel.value) rememberCheckpoint('comfyui', gvCkptSel.value);
-      });
+      const {
+        instSel: gvInstSel, ckptSel: gvCkptSel, loraSel: gvLoraSel, syncComfy: syncGvComfy,
+      } = mountDialogComfyController(dialog, 'gv', modelSel);
       const promptEl = dialog.querySelector('[data-gv-prompt]');
       dialog.querySelectorAll('[data-gv-dim]').forEach((cb) => {
         cb.addEventListener('change', () => {
@@ -3631,18 +3672,7 @@ export function mountDetail(root, id) {
       const dialog = referenceDialog(curKind === 'scene' ? `为视角「${v.name}」补全多视角` : `为形态「${v.name}」补全视角`, `
         <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（${curKind === 'scene' ? '按当前视角首图补全机位/光影/材质并直接归档到该视角图库' : '按当前形态定妆图生成多视角并直接归档到该形态图库'}）。</p>
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-vv-model>${optHtml}</select></label>
-        <div data-vv-comfy-wrap style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
-          <label data-vv-inst-wrap style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-vv-inst>${initInstHtml}</select></label>
-          <label data-vv-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-vv-ckpt>${initCkptHtml}</select></label>
-          <label data-vv-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
-            <select class="ctl" data-vv-lora>
-              <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
-              <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
-              <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
-              <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
-            </select>
-          </label>
-        </div>
+        ${renderDialogComfyFields('vv', initInstHtml, initCkptHtml, initLoraVal)}
         <div>
           <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
           <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${checksHtml}</div>
@@ -3661,75 +3691,10 @@ export function mountDetail(root, id) {
           requireRefImage: true,
         });
       }
-      const vvInstWrap = dialog.querySelector('[data-vv-inst-wrap]');
-      const vvCkptWrap = dialog.querySelector('[data-vv-ckpt-wrap]');
-      const vvLoraWrap = dialog.querySelector('[data-vv-lora-wrap]');
-      const vvInstSel = dialog.querySelector('[data-vv-inst]');
-      const vvCkptSel = dialog.querySelector('[data-vv-ckpt]');
-      const vvLoraSel = dialog.querySelector('[data-vv-lora]');
-      vvInstSel?.querySelector('option[data-unused-opt]')?.remove();
-      vvCkptSel?.querySelector('option[data-unused-opt]')?.remove();
-      const initVvInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
-      const initVvCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
-      if (vvInstSel && initVvInstVal) vvInstSel.value = initVvInstVal;
-      if (vvCkptSel && initVvCkptVal) vvCkptSel.value = initVvCkptVal;
-      let vvComfyLoaded = false;
-      let vvInstCount = Math.max(0, (vvInstSel?.options?.length || 0) - (vvInstSel?.options?.[0]?.value === '' ? 1 : 0));
-      const applyVvComfyDisabled = (isComfy) => {
-        setComfySelectUnused(vvInstSel, isComfy, '无需填写');
-        setComfySelectUnused(vvCkptSel, isComfy, '无需填写');
-        setComfySelectUnused(vvLoraSel, isComfy, '无需填写');
-        const instDisabled = !isComfy || vvInstCount <= 1;
-        vvInstWrap?.classList.toggle('is-disabled', instDisabled);
-        if (vvInstSel) vvInstSel.disabled = instDisabled;
-        const ckptMissing = vvComfyLoaded && checkpointData && !checkpointData.ok && !allComfyModels(checkpointData).length;
-        vvCkptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
-        if (vvCkptSel) vvCkptSel.disabled = !isComfy || ckptMissing;
-        vvLoraWrap?.classList.toggle('is-disabled', !isComfy);
-        if (vvLoraSel) vvLoraSel.disabled = !isComfy;
-      };
-      let vvCkptReq = 0;
-      const refreshVvCheckpoints = async (instId = null) => {
-        if (!vvCkptSel || !dialog.isConnected) return;
-        const req = ++vvCkptReq;
-        const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
-        if (!dialog.isConnected || req !== vvCkptReq) return;
-        const currentInst = vvInstSel?.value ? Number(vvInstSel.value) : null;
-        if ((instId ?? null) !== currentInst) return;
-        checkpointData = data;
-        const preferred = vvCkptSel.value || initVvCkptVal || rememberedCheckpoint('comfyui');
-        vvCkptSel.innerHTML = checkpointOptionsMarkup(data, preferred);
-        if (preferred && [...vvCkptSel.options].some((o) => o.value === preferred)) vvCkptSel.value = preferred;
-        const [, prov] = (modelSel?.value || '').split('|');
-        applyVvComfyDisabled(prov === 'comfyui');
-      };
-      const syncVvComfy = async () => {
-        const [, prov] = (modelSel?.value || '').split('|');
-        const isComfy = prov === 'comfyui';
-        applyVvComfyDisabled(isComfy);
-        if (!isComfy || vvComfyLoaded) return;
-        vvComfyLoaded = true;
-        const instances = await loadComfyInstances();
-        if (!dialog.isConnected) return;
-        vvInstCount = instances.length;
-        if (vvInstSel) {
-          const preferredInst = vvInstSel.value || initVvInstVal || rememberedInstanceId();
-          vvInstSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
-          if (preferredInst && [...vvInstSel.options].some((o) => o.value === String(preferredInst))) {
-            vvInstSel.value = String(preferredInst);
-          }
-        }
-        applyVvComfyDisabled(true);
-        const chosenInst = vvInstSel?.value ? Number(vvInstSel.value) : null;
-        await refreshVvCheckpoints(chosenInst);
-      };
-      vvInstSel?.addEventListener('change', () => {
-        rememberInstanceId(vvInstSel.value);
-        void refreshVvCheckpoints(vvInstSel.value ? Number(vvInstSel.value) : null);
-      });
-      vvCkptSel?.addEventListener('change', () => {
-        if (vvCkptSel.value) rememberCheckpoint('comfyui', vvCkptSel.value);
-      });
+      const {
+        instSel: vvInstSel, ckptSel: vvCkptSel, loraSel: vvLoraSel,
+        initInstVal: initVvInstVal, initCkptVal: initVvCkptVal, syncComfy: syncVvComfy,
+      } = mountDialogComfyController(dialog, 'vv', modelSel);
       const estEl = dialog.querySelector('[data-vv-estimate]');
       const submitBtn = dialog.querySelector('[data-vv-submit]');
       const selectedViews = () => viewSpecs.filter((sp) => dialog.querySelector(`[data-vv-key="${sp.key}"]`)?.checked);
@@ -3995,18 +3960,7 @@ export function mountDetail(root, id) {
     const dialog = referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
       <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
       <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
-      <div data-cc-comfy-wrap style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
-        <label data-cc-inst-wrap style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-cc-inst>${initInstHtml}</select></label>
-        <label data-cc-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-cc-ckpt>${initCkptHtml}</select></label>
-        <label data-cc-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
-          <select class="ctl" data-cc-lora>
-            <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
-            <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
-            <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
-            <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
-          </select>
-        </label>
-      </div>
+      ${renderDialogComfyFields('cc', initInstHtml, initCkptHtml, initLoraVal)}
       <div>
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 20px">${checksHtml}</div>
@@ -4029,88 +3983,9 @@ export function mountDetail(root, id) {
         modelSel.value = rawPick;
       }
     }
-    const comfyWrap = dialog.querySelector('[data-cc-comfy-wrap]');
-    const ccInstWrap = dialog.querySelector('[data-cc-inst-wrap]');
-    const ccCkptWrap = dialog.querySelector('[data-cc-ckpt-wrap]');
-    const ccLoraWrap = dialog.querySelector('[data-cc-lora-wrap]');
-    const ccInstSel = dialog.querySelector('[data-cc-inst]');
-    const ccCkptSel = dialog.querySelector('[data-cc-ckpt]');
-    const ccLoraSel = dialog.querySelector('[data-cc-lora]');
-    ccInstSel?.querySelector('option[data-unused-opt]')?.remove();
-    ccCkptSel?.querySelector('option[data-unused-opt]')?.remove();
-    const initCcInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
-    const initCcCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
-    if (ccInstSel && initCcInstVal) ccInstSel.value = initCcInstVal;
-    if (ccCkptSel && initCcCkptVal) ccCkptSel.value = initCcCkptVal;
-    let ccComfyLoaded = false;
-    let ccInstCount = Math.max(0, (ccInstSel?.options?.length || 0) - (ccInstSel?.options?.[0]?.value === '' ? 1 : 0));
-    const applyComfyDisabledState = (isComfy) => {
-      if (comfyWrap) comfyWrap.hidden = false;
-      setComfySelectUnused(ccInstSel, isComfy, '无需填写');
-      setComfySelectUnused(ccCkptSel, isComfy, '无需填写');
-      setComfySelectUnused(ccLoraSel, isComfy, '无需填写');
-      const instDisabled = !isComfy || ccInstCount <= 1;
-      ccInstWrap?.classList.toggle('is-disabled', instDisabled);
-      if (ccInstSel) ccInstSel.disabled = instDisabled;
-      const ckptMissing = ccComfyLoaded && checkpointData && !checkpointData.ok && !allComfyModels(checkpointData).length;
-      ccCkptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
-      if (ccCkptSel) ccCkptSel.disabled = !isComfy || ckptMissing;
-      ccLoraWrap?.classList.toggle('is-disabled', !isComfy);
-      if (ccLoraSel) ccLoraSel.disabled = !isComfy;
-    };
-    let ccCkptReq = 0;
-    const refreshDialogCheckpoints = async (instId = null) => {
-      if (!ccCkptSel || !dialog.isConnected) return;
-      const req = ++ccCkptReq;
-      const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
-      if (!dialog.isConnected || req !== ccCkptReq) return;
-      const currentInst = ccInstSel?.value ? Number(ccInstSel.value) : null;
-      if ((instId ?? null) !== currentInst) return;
-      checkpointData = data;
-      const preferred = ccCkptSel.value || tvCkptSel?.value || rememberedCheckpoint('comfyui');
-      const html = checkpointOptionsMarkup(data, preferred);
-      ccCkptSel.innerHTML = html;
-      if (preferred && [...ccCkptSel.options].some((o) => o.value === preferred)) ccCkptSel.value = preferred;
-      if (tvCkptSel) {
-        tvCkptSel.innerHTML = html;
-        tvCkptSel.disabled = !data.ok && !allComfyModels(data).length;
-        if (preferred && [...tvCkptSel.options].some((o) => o.value === preferred)) tvCkptSel.value = preferred;
-      }
-      const [, prov] = (modelSel?.value || '').split('|');
-      applyComfyDisabledState(prov === 'comfyui');
-    };
-    const syncDialogComfy = async () => {
-      const [, prov] = (modelSel?.value || '').split('|');
-      const isComfy = prov === 'comfyui';
-      applyComfyDisabledState(isComfy);
-      if (!isComfy || ccComfyLoaded) return;
-      ccComfyLoaded = true;
-      const instances = await loadComfyInstances();
-      if (!dialog.isConnected) return;
-      ccInstCount = instances.length;
-      if (ccInstSel) {
-        const preferredInst = ccInstSel.value || tvInstSel?.value || rememberedInstanceId();
-        ccInstSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
-        if (preferredInst && [...ccInstSel.options].some((o) => o.value === String(preferredInst))) {
-          ccInstSel.value = String(preferredInst);
-        }
-      }
-      applyComfyDisabledState(true);
-      const chosenInst = ccInstSel?.value ? Number(ccInstSel.value) : null;
-      await refreshDialogCheckpoints(chosenInst);
-    };
-    ccInstSel?.addEventListener('change', () => {
-      rememberInstanceId(ccInstSel.value);
-      if (tvInstSel && [...tvInstSel.options].some((o) => o.value === ccInstSel.value)) tvInstSel.value = ccInstSel.value;
-      refreshDialogCheckpoints(ccInstSel.value ? Number(ccInstSel.value) : null);
-    });
-    ccCkptSel?.addEventListener('change', () => {
-      if (ccCkptSel.value) rememberCheckpoint('comfyui', ccCkptSel.value);
-      if (tvCkptSel && [...tvCkptSel.options].some((o) => o.value === ccCkptSel.value)) tvCkptSel.value = ccCkptSel.value;
-    });
-    ccLoraSel?.addEventListener('change', () => {
-      if (tvLoraSel && [...tvLoraSel.options].some((o) => o.value === ccLoraSel.value)) tvLoraSel.value = ccLoraSel.value;
-    });
+    const {
+      instSel: ccInstSel, ckptSel: ccCkptSel, loraSel: ccLoraSel, syncComfy: syncDialogComfy,
+    } = mountDialogComfyController(dialog, 'cc', modelSel, { syncTv: true });
 
     const estEl = dialog.querySelector('[data-cc-estimate]');
     const submitBtn = dialog.querySelector('[data-cc-submit]');

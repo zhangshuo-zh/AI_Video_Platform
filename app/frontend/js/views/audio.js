@@ -210,26 +210,27 @@ export default {
       btn.addEventListener('click', refresh));
 
     // 换集时只换镜头候选；不整页重绘，刚写的文本还在输入框里
+    const projectIdAtMount = store.currentId;
+    const shotSelect = root.querySelector('#audio-shot');
     root.querySelector('#audio-ep')?.addEventListener('change', async (e) => {
-      const wanted = Number(e.target.value);
+      const epEl = e.currentTarget;
+      const wanted = Number(epEl.value);
       const req = ++shotReqId;
       let shots = [];
       try {
         shots = await api.shots(wanted);
       } catch (err) {
         // 读失败不演成"这一集没有镜头"：那会让人以为候选是空的
-        const box = root.querySelector('#audio-shot');
-        if (!box || req !== shotReqId || !box.isConnected) return;
-        box.innerHTML = '<option value="">不挂镜头</option>';
+        if (!shotSelect || !shotSelect.isConnected || !epEl.isConnected || req !== shotReqId || store.currentId !== projectIdAtMount) return;
+        shotSelect.innerHTML = '<option value="">不挂镜头</option>';
         audioNotice = `这一集的镜头读不出来：${err.message || err}`;
         // 与提交失败同一把 key：换页签/换项目就该收走，留在本页才看得见
-        audioNoticeKey = noticeKeyOf(store.currentId, currentSubTab('audio', TABS));
+        audioNoticeKey = noticeKeyOf(projectIdAtMount, currentSubTab('audio', TABS));
         return;
       }
-      const select = root.querySelector('#audio-shot');
       // 页签/项目已经切走，或这条不是最后一次点击的响应 —— 丢掉，别盖掉新页面
-      if (!select || !select.isConnected || req !== shotReqId) return;
-      select.innerHTML = '<option value="">不挂镜头</option>' + shots.map((s) =>
+      if (!shotSelect || !shotSelect.isConnected || !epEl.isConnected || req !== shotReqId || store.currentId !== projectIdAtMount) return;
+      shotSelect.innerHTML = '<option value="">不挂镜头</option>' + shots.map((s) =>
         `<option value="${s.id}">第 ${s.seq} 镜 · ${escapeHtml(s.summary.slice(0, 24))}</option>`).join('');
     });
 

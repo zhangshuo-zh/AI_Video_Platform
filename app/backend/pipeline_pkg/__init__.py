@@ -48,7 +48,8 @@ from .dispatch import (
 from .execute import (
     _execute_node, _missing_image_params, _submit_job_node, _commit_submission,
     compose_shot_jobs, _submit_composition_node, _commit_composition, _arm_review_node,
-    _update_node_input, _run_internal_node, _check_export_output, _NodeFail, episode_asset_ids
+    _update_node_input, _run_internal_node, _check_export_output, _NodeFail, episode_asset_ids,
+    _reject_dispatch
 )
 
 from .gates import (
@@ -66,7 +67,7 @@ from .run_control import (
 
 from .run_create import (
     _pick_document, _ref_image_state, build_input_snapshot, preflight, create_run,
-    expand_nodes, _now
+    expand_nodes, _now, _existing_run_or_conflict
 )
 
 from .templates import (
@@ -110,6 +111,7 @@ __all__ = [
     "_display_status",
     "_event_view",
     "_execute_node",
+    "_existing_run_or_conflict",
     "_finalize",
     "_find_approval",
     "_find_cycle",
@@ -122,6 +124,7 @@ __all__ = [
     "_pick_document",
     "_prefetch_export_probes",
     "_ref_image_state",
+    "_reject_dispatch",
     "_run_internal_node",
     "_shot_of_key",
     "_snapshot_of",

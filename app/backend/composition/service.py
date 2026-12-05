@@ -91,6 +91,25 @@ def _params(raw: dict | None, timeline: dict | None = None) -> dict:
             "video_codec": "h264", "container": "mp4", "size_basis": basis}
 
 
+def prepare_composition(project_id: int, episode_id: int, *, params: dict | None = None,
+                        subtitle_path: str | None = None, shot_jobs: dict[int, int] | None = None):
+    """在取得写锁前完成时间线构建与媒体验证。"""
+    episode = episodes.get(episode_id)
+    if episode is None or episode["project_id"] != project_id:
+        raise CompositionInvalid("这一集不属于该项目")
+    mode = str((params or {}).get("mode") or "standard")
+    try:
+        timeline = timeline_mod.build(
+            project_id, episode_id, require_approved=True,
+            subtitle_path=subtitle_path, shot_jobs=shot_jobs, mode=mode)
+    except timeline_mod.CompositionInvalid as exc:
+        raise CompositionInvalid(exc.message, exc.reasons) from exc
+    # 参数在时间线之后定：没填分辨率时要按素材那一档出，而素材尺寸只有建好时间线才知道。
+    # 原来先算参数再建时间线，默认就永远是配置里的 1280×720——把 640×352 的预览档放大一倍。
+    frozen = _params(params, timeline)
+    return episode, timeline, frozen
+
+
 def create(project_id: int, episode_id: int, created_by: int | None, *,
            params: dict | None = None, idempotency_key: str | None = None,
            pipeline_run_id: int | None = None,
@@ -108,20 +127,18 @@ def create(project_id: int, episode_id: int, created_by: int | None, *,
             row = compositions.by_job(existing["id"])
             if row is not None:
                 return view(row["id"])
-    episode = episodes.get(episode_id)
-    if episode is None or episode["project_id"] != project_id:
-        raise CompositionInvalid("这一集不属于该项目")
-    mode = str((params or {}).get("mode") or "standard")
-    try:
-        timeline = timeline_mod.build(
-            project_id, episode_id, require_approved=True,
-            subtitle_path=subtitle_path, shot_jobs=shot_jobs, mode=mode)
-    except timeline_mod.CompositionInvalid as exc:
-        raise CompositionInvalid(exc.message, exc.reasons) from exc
-    # 参数在时间线之后定：没填分辨率时要按素材那一档出，而素材尺寸只有建好时间线才知道。
-    # 原来先算参数再建时间线，默认就永远是配置里的 1280×720——把 640×352 的预览档放大一倍。
-    frozen = _params(params, timeline)
+    prepared = prepare_composition(
+        project_id, episode_id, params=params, subtitle_path=subtitle_path, shot_jobs=shot_jobs)
 
+    row = publish_composition(prepared, created_by, pipeline_run_id, key)
+    return view(row["id"])
+
+
+def publish_composition(prepared, created_by: int | None, pipeline_run_id: int | None,
+                        key: str | None) -> sqlite3.Row:
+    """把已验证的时间线与 Job 一起写入，供产线在同一事务内关联节点。"""
+    episode, timeline, frozen = prepared
+    project_id, episode_id = episode["project_id"], episode["id"]
     key = key or f"compose-{uuid.uuid4().hex}"
     try:
         with transaction():
@@ -159,7 +176,7 @@ def create(project_id: int, episode_id: int, created_by: int | None, *,
     except sqlite3.IntegrityError as exc:
         raise CompositionConflict(
             f"这一集的成片版本刚被另一次请求占用（{exc}）；刷新后再点一次") from exc
-    return view(row["id"])
+    return row
 
 
 def view(composition_id: int, *, include_timeline: bool = True) -> dict:

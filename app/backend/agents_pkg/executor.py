@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from uuid import uuid4
+
+from config import WORKER_LEASE_SECONDS
+from db import transaction
+from lease_heartbeat import heartbeat
 
 import agent_tools
 import jobfiles
@@ -75,11 +80,12 @@ def _tick_run(run) -> dict:
             continue
         if _parse_time(step["approval_expires_at"]) > now:
             continue
-        agent_runs.update_step(step["id"], {
+        if agent_runs.update_step(step["id"], {
             "status": STEP_EXPIRED,
             "error_code": "approval_expired",
             "error_message": "审批有效期到了，这一步没有批出去",
-        })
+        }, expected=STEP_AWAITING) is None:
+            continue
         agent_runs.add_event(
             "step_expired",
             run_id=run["id"],
@@ -120,14 +126,14 @@ def _advance(run, step) -> bool:
 
     if status == STEP_PENDING:
         if step["risk"] == "read":
-            _execute(run, step)
-            return True
+            return _execute(run, step)
         expires = (datetime.now() + timedelta(seconds=run["approval_valid_seconds"])
                    ).strftime("%Y-%m-%d %H:%M:%S")
-        agent_runs.update_step(step["id"], {
+        if agent_runs.update_step(step["id"], {
             "status": STEP_AWAITING,
             "approval_expires_at": expires,
-        })
+        }, expected=status) is None:
+            return False
         agent_runs.add_event(
             "approval_requested",
             run_id=run["id"],
@@ -149,7 +155,8 @@ def _advance(run, step) -> bool:
         if decision is None:
             return False
         if decision == "approved":
-            agent_runs.update_step(step["id"], {"status": STEP_APPROVED})
+            if agent_runs.update_step(step["id"], {"status": STEP_APPROVED}, expected=status) is None:
+                return False
             agent_runs.add_event(
                 "approval_granted",
                 run_id=run["id"],
@@ -157,7 +164,7 @@ def _advance(run, step) -> bool:
                 payload={"seq": step["seq"]},
             )
             return True
-        agent_runs.update_step(step["id"], {
+        if agent_runs.update_step(step["id"], {
             "status": STEP_FAILED,
             "error_code": f"approval_{decision}",
             "error_message": (
@@ -166,7 +173,8 @@ def _advance(run, step) -> bool:
                 if decision == "rejected" else
                 "这一步被退回；平台不自动改参数重提，请人工处理或重新发起"
             ),
-        })
+        }, expected=status) is None:
+            return False
         agent_runs.add_event(
             "approval_rejected",
             run_id=run["id"],
@@ -176,16 +184,12 @@ def _advance(run, step) -> bool:
         return True
 
     if status == STEP_APPROVED:
-        _execute(run, step)
-        return True
+        return _execute(run, step)
 
     if status == STEP_RUNNING:
         if not step["job_id"]:
-            agent_runs.update_step(step["id"], {
-                "status": STEP_FAILED,
-                "error_code": "lost",
-                "error_message": "步骤停在执行中但没有关联作业，平台不猜它做没做成；请重新发起",
-            })
+            if not agent_runs.fail_lost_step(step["id"]):
+                return False
             agent_runs.add_event(
                 "step_failed",
                 run_id=run["id"],
@@ -234,7 +238,7 @@ def _approval_decision(step) -> str | None:
     return rows[-1]["decision"]
 
 
-def _execute(run, step) -> None:
+def _execute(run, step) -> bool:
     """调工具，把结果落成步骤状态。"""
     authorized = step["status"] == STEP_APPROVED
     ctx = {
@@ -246,79 +250,50 @@ def _execute(run, step) -> None:
         "cloud_confirmed": authorized,
     }
     args = loads(step["args_json"], {})
-    agent_runs.update_step(step["id"], {"status": STEP_RUNNING})
-    agent_runs.add_event(
-        "step_started",
-        run_id=run["id"],
-        step_id=step["id"],
-        payload={"seq": step["seq"], "tool_code": step["tool_code"], "risk": step["risk"]},
-    )
-    try:
-        result = agent_tools.execute(step["tool_code"], args, ctx)
-    except (agent_tools.ToolUnknown, agent_tools.ToolArgsInvalid) as exc:
-        agent_runs.update_step(step["id"], {
-            "status": STEP_FAILED,
-            "error_code": "tool_rejected",
-            "error_message": str(exc),
-        })
-        agent_runs.add_event(
-            "tool_rejected",
-            run_id=run["id"],
-            step_id=step["id"],
-            payload={"seq": step["seq"], "reason": str(exc)},
-        )
-        return
-    except agent_tools.ToolExecutionError as exc:
-        agent_runs.update_step(step["id"], {
-            "status": STEP_FAILED,
-            "error_code": exc.code,
-            "error_message": str(exc),
-        })
-        agent_runs.add_event(
-            "step_failed",
-            run_id=run["id"],
-            step_id=step["id"],
-            payload={"seq": step["seq"], "code": exc.code},
-        )
-        return
-    except Exception as exc:                   # 工具插件边界，必须将步骤落为失败
-        _logger.error("agent_step_failed run=%s step=%s error=%s", run["id"], step["id"], type(exc).__name__)
-        agent_runs.update_step(step["id"], {
-            "status": STEP_FAILED,
-            "error_code": "internal",
-            "error_message": f"{type(exc).__name__}：内部错误，详情看 worker 日志",
-        })
-        agent_runs.add_event(
-            "step_failed",
-            run_id=run["id"],
-            step_id=step["id"],
-            payload={"seq": step["seq"], "code": "internal"},
-        )
-        return
+    token = uuid4().hex
+    step_id = step["id"]
+    with transaction():
+        if not agent_runs.claim_step(step_id, step["status"], token, WORKER_LEASE_SECONDS):
+            return False
+        agent_runs.add_event("step_started", run_id=run["id"], step_id=step_id,
+                             payload={"seq": step["seq"], "tool_code": step["tool_code"],
+                                      "risk": step["risk"]})
 
-    if result.get("job_id"):
-        agent_runs.update_step(step["id"], {
-            "status": STEP_RUNNING,
-            "job_id": int(result["job_id"]),
-            "result_json": result,
-        })
-        agent_runs.add_event(
-            "job_submitted",
-            run_id=run["id"],
-            step_id=step["id"],
-            payload={"seq": step["seq"], "job_id": int(result["job_id"])},
-        )
-        return
-    agent_runs.update_step(step["id"], {
-        "status": STEP_SUCCEEDED,
-        "result_json": result,
-    })
-    agent_runs.add_event(
-        "step_succeeded",
-        run_id=run["id"],
-        step_id=step["id"],
-        payload={"seq": step["seq"], "tool_code": step["tool_code"]},
-    )
+    def renew():
+        return agent_runs.renew_step(step_id, token, WORKER_LEASE_SECONDS)
+
+    with heartbeat(max(0.1, WORKER_LEASE_SECONDS / 3), renew):
+        payload = {"seq": step["seq"]}
+        try:
+            result = agent_tools.execute(step["tool_code"], args, ctx)
+        except (agent_tools.ToolUnknown, agent_tools.ToolArgsInvalid) as exc:
+            patch = {"status": STEP_FAILED, "error_code": "tool_rejected", "error_message": str(exc)}
+            event = "tool_rejected"
+            payload["reason"] = str(exc)
+        except agent_tools.ToolExecutionError as exc:
+            patch = {"status": STEP_FAILED, "error_code": exc.code, "error_message": str(exc)}
+            event = "step_failed"
+            payload["code"] = exc.code
+        except Exception as exc:  # 工具插件边界
+            _logger.error("agent_step_failed run=%s step=%s error=%s", run["id"], step_id, type(exc).__name__)
+            patch = {"status": STEP_FAILED, "error_code": "internal",
+                     "error_message": f"{type(exc).__name__}：内部错误，详情看 worker 日志"}
+            event = "step_failed"
+            payload["code"] = "internal"
+        else:
+            if result.get("job_id"):
+                patch = {"status": STEP_RUNNING, "job_id": int(result["job_id"]), "result_json": result}
+                event = "job_submitted"
+                payload["job_id"] = patch["job_id"]
+            else:
+                patch = {"status": STEP_SUCCEEDED, "result_json": result}
+                event = "step_succeeded"
+                payload["tool_code"] = step["tool_code"]
+        with transaction():
+            if agent_runs.update_step(step_id, patch, expected=STEP_RUNNING, token=token) is None:
+                return False
+            agent_runs.add_event(event, run_id=run["id"], step_id=step_id, payload=payload)
+    return True
 
 
 def _verify_and_succeed(run, step, job) -> None:

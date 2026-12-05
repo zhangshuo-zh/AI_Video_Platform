@@ -4601,19 +4601,24 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .asset-reference-dialog .stack > p { margin: 0; }
 .asset-reference-dialog select { max-width: 100%; }
 [data-cc-comfy-wrap],
-[data-gv-comfy-wrap] {
+[data-gv-comfy-wrap],
+[data-vv-comfy-wrap] {
   display: grid;
   gap: 8px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 [data-cc-comfy-wrap] > label,
 [data-gv-comfy-wrap] > label,
+[data-vv-comfy-wrap] > label,
 [data-cc-comfy-wrap] .ctl,
 [data-gv-comfy-wrap] .ctl,
+[data-vv-comfy-wrap] .ctl,
 [data-cc-comfy-wrap] .fv-pick,
 [data-gv-comfy-wrap] .fv-pick,
+[data-vv-comfy-wrap] .fv-pick,
 [data-cc-comfy-wrap] .fv-pick-btn,
-[data-gv-comfy-wrap] .fv-pick-btn {
+[data-gv-comfy-wrap] .fv-pick-btn,
+[data-vv-comfy-wrap] .fv-pick-btn {
   min-width: 0;
   width: 100%;
   max-width: 100%;
@@ -4621,7 +4626,8 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 }
 @media (max-width: 640px) {
   [data-cc-comfy-wrap],
-  [data-gv-comfy-wrap] {
+  [data-gv-comfy-wrap],
+  [data-vv-comfy-wrap] {
     grid-template-columns: minmax(0, 1fr);
   }
 }

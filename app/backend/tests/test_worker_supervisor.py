@@ -687,3 +687,70 @@ def test_停止信号被拒绝保留PID与在线心跳(sup, monkeypatch):
         with get_conn() as conn:
             conn.execute("DELETE FROM worker_state WHERE worker_id = ?", (worker_id,))
             conn.execute("DELETE FROM worker_node WHERE worker_id = ?", (worker_id,))
+
+
+def test_force_stop_kills_owned_model_group(sup, tmp_path):
+    """worker 卡在模型启动后，组内模型及孙进程都忽略 TERM。"""
+    import subprocess
+
+    ready = tmp_path / "model-pids"
+    sup.PID_DIR.mkdir(parents=True)
+    model = (
+        "import os, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"open({str(ready)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
+        "time.sleep(30)"
+    )
+    # 走 worker 的实际启动路径。卡住日志泵以复现监督进程必须强停的情况。
+    script = (
+        "import io, signal, sys, time\nfrom pathlib import Path\nimport worker\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "worker._pump = lambda *args, **kwargs: time.sleep(30)\n"
+        f"spec = worker.runners.RunSpec('local', [sys.executable, '-c', {model!r}], "
+        f"Path({str(tmp_path)!r}), [], 'video', {{}})\n"
+        "worker._run_spec({'id':1}, spec, io.StringIO(), 'test', {})"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script], start_new_session=True, env=sup._worker_env())
+    sup._LAUNCHED[proc.pid] = proc
+    sup._write_pid_file(proc.pid)
+    pgid = None
+    try:
+        deadline = time.monotonic() + 5
+        while not (ready.exists() and ready.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.03)
+        pgid, grandchild = map(int, ready.read_text().split())
+        assert os.getpgid(grandchild) == pgid
+        assert sup.stop_one(proc.pid, timeout=0.1)["ok"]
+        deadline = time.monotonic() + 3
+        while any(_kill0(pid) for pid in (pgid, grandchild)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _kill0(pgid) and not _kill0(grandchild)
+    finally:
+        if pgid and _kill0(pgid):
+            os.killpg(pgid, signal.SIGKILL)
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+
+def test_force_stop_ignores_foreign_session_group(sup):
+    import subprocess
+
+    stranger = _spawn_sleeper(sup)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                            start_new_session=True)
+    sup._LAUNCHED[proc.pid] = proc
+    sup._write_pid_file(proc.pid)
+    (sup.PID_DIR / f"{proc.pid}.pgid").write_text(str(stranger.pid))
+    # 暂停 worker，保证 TERM 的待处理状态持续到强停。
+    os.kill(proc.pid, signal.SIGSTOP)
+    try:
+        assert sup.stop_one(proc.pid, timeout=0)["ok"]
+        assert stranger.poll() is None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        stranger.kill()
+        stranger.wait()

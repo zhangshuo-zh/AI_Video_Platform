@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from db import get_conn
+from db import get_conn, transaction
 from repositories.projects import touch
 
 _SELECT_SEASON = """
@@ -91,13 +91,44 @@ class SeasonRepository:
         with get_conn() as conn:
             return conn.execute(_SELECT_ITEM + " WHERE i.id = ?", (item_id,)).fetchone()
 
-    def attach_run(self, item_id: int, run_id: int) -> None:
-        with get_conn() as conn:
+    def reserve_next(self, season_id: int, token: str, seconds: int):
+        """在同一个写事务内读取容量并占住一集。中断的名额只交接给同一集。"""
+        with transaction() as conn:
+            season = self.get(season_id)
+            if not season or season["paused"] or season["cancelled"] or season["finished_at"]:
+                return None
+            item = conn.execute(
+                """SELECT * FROM season_item WHERE season_id = ? AND pipeline_run_id IS NULL
+                      AND reservation_token IS NOT NULL AND reserved_until < unixepoch()
+                    ORDER BY position LIMIT 1""", (season_id,)).fetchone()
+            if item is None:
+                if self.occupied_slots(season_id) >= season["max_active_runs"]:
+                    return None
+                item = conn.execute(
+                    """SELECT * FROM season_item WHERE season_id = ? AND pipeline_run_id IS NULL
+                          AND reservation_token IS NULL AND error_message = ''
+                        ORDER BY position LIMIT 1""", (season_id,)).fetchone()
+            if item is None:
+                return None
             conn.execute(
-                """UPDATE season_item
-                      SET pipeline_run_id = ?, error_message = '',
+                "UPDATE season_item SET reservation_token = ?, reserved_until = unixepoch() + ? "
+                "WHERE id = ?", (token, seconds, item["id"]))
+            return season, item
+
+    def renew_reservation(self, item_id: int, token: str, seconds: int) -> bool:
+        with get_conn() as conn:
+            return conn.execute(
+                "UPDATE season_item SET reserved_until = unixepoch() + ? "
+                "WHERE id = ? AND reservation_token = ?", (seconds, item_id, token)).rowcount == 1
+
+    def settle_reservation(self, item_id: int, token: str, run_id: int | None, error: str) -> bool:
+        with get_conn() as conn:
+            return conn.execute(
+                """UPDATE season_item SET pipeline_run_id = ?, error_message = ?,
+                          reservation_token = NULL, reserved_until = NULL,
                           updated_at = datetime('now','localtime')
-                    WHERE id = ?""", (run_id, item_id))
+                    WHERE id = ? AND reservation_token = ?""",
+                (run_id, error[:500], item_id, token)).rowcount == 1
 
     def set_error(self, item_id: int, message: str) -> None:
         with get_conn() as conn:
@@ -145,15 +176,15 @@ class SeasonRepository:
                     WHERE id = ? AND finished_at IS NULL AND cancelled = 0""",
                 (season_id,))
 
-    def unfinished_runs(self, season_id: int) -> int:
-        """还没收尾的运行条数——排产上限就看它。"""
+    def occupied_slots(self, season_id: int) -> int:
+        """未收尾的运行和已预占、尚未挂上运行的集共用上限。"""
         with get_conn() as conn:
             row = conn.execute(
                 """SELECT COUNT(*) AS n
                      FROM season_item i
-                     JOIN pipeline_run r ON r.id = i.pipeline_run_id
-                    WHERE i.season_id = ? AND r.finished_at IS NULL
-                      AND r.cancelled = 0""", (season_id,)).fetchone()
+                     LEFT JOIN pipeline_run r ON r.id = i.pipeline_run_id
+                    WHERE i.season_id = ? AND (i.reservation_token IS NOT NULL
+                       OR (r.finished_at IS NULL AND r.cancelled = 0))""", (season_id,)).fetchone()
         return int(row["n"])
 
     def pending_items(self, season_id: int) -> list[sqlite3.Row]:

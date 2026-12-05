@@ -108,6 +108,15 @@ class JobsLeaseMixin:
             ).rowcount == 1
 
 
+    def renew_running(self, job_id: int, worker_id: str, seconds: int) -> bool:
+        """成片阶段边界：仅当前持有者可续有效租约，取消请求立即关闸。"""
+        with get_conn() as conn:
+            return conn.execute(
+                """UPDATE job SET lease_until = datetime('now','localtime', ?)
+                    WHERE id = ? AND worker_id = ? AND status = 'running'
+                      AND lease_until >= datetime('now','localtime')""",
+                (f"+{int(seconds)} seconds", job_id, worker_id)).rowcount == 1
+
     def set_running(self, job_id: int, worker_id: str) -> None:
         with get_conn() as conn:
             conn.execute(

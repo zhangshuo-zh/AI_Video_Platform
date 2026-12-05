@@ -65,7 +65,7 @@ from .artifact_review import (
 )
 
 from .audio import (
-    AUDIO_KINDS, AUDIO_STATUS, MAX_AUDIO_BYTES, audio_batch_tts, audio_clip_view,
+    AUDIO_KINDS, AUDIO_MIME_TYPES, AUDIO_STATUS, MAX_AUDIO_BYTES, audio_batch_tts, audio_clip_view,
     audio_lip_sync, audio_sync, audio_submit, audio_upload, cleanup_uploaded_audio
 )
 
@@ -377,6 +377,7 @@ __all__ = [
     "worker_status",
     "set_concurrency",
     "concurrency_now",
+    "AUDIO_MIME_TYPES",
     "MAX_AUDIO_BYTES",
     "audio_upload",
     "build_notebooklm_bundle",

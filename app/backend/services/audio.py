@@ -446,6 +446,10 @@ def audio_lip_sync(
 MAX_AUDIO_BYTES = 50 * 1024 * 1024
 
 
+AUDIO_MIME_TYPES = {"mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg",
+                    "flac": "audio/flac", "m4a": "audio/mp4"}
+
+
 def _sniff_audio_ext(header: bytes) -> str | None:
     """按文件头魔数识别常见外部音频格式，拒绝文本/图片等伪装文件。"""
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE":

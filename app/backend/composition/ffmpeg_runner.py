@@ -25,6 +25,7 @@ from paths import resolve_within
 from runners import RunSpec, RunnerUnavailable
 
 from composition import interpolate, validators
+from composition.lip_sync import LipSyncInvalid, resolve_lip_sync_inputs
 from composition.timeline import crossfade_overlap_ms
 from composition.validators import MediaInvalid, resolve_timeline_media
 
@@ -33,37 +34,20 @@ class CompositionJobInvalid(Exception):
     """作业参数或成片记录不成立（不是环境问题，重试同样会失败）。"""
 
 
-def _resolve_lip_sync_file(raw: str) -> Path | None:
-    """安全解析对口型媒体路径，兼容 JOBS_DIR 产物与 FILES_DIR 资产库。"""
-    cleaned = str(raw or "").strip()
-    if cleaned.startswith("/api/files/"):
-        cleaned = cleaned[len("/api/files/"):]
-    elif cleaned.startswith("/files/"):
-        cleaned = cleaned[len("/files/"):]
-    if not cleaned:
-        return None
-    target = resolve_artifact(cleaned)
-    if target is not None and target.is_file():
-        return target
-    fallback = resolve_within(FILES_DIR, cleaned)
-    return fallback if (fallback is not None and fallback.is_file()) else None
-
-
 def _build_lip_sync(job, params: dict, outputs: Path, ffmpeg: str) -> RunSpec:
     """使用 FFmpeg 将已就绪配音音轨与分镜视频或关键帧合成对口型预览视频。"""
     audio_rel = str(params.get("audio_path") or "").strip()
-    audio_path = _resolve_lip_sync_file(audio_rel)
-    if audio_path is None:
-        raise CompositionJobInvalid("对口型作业缺少有效的配音音频文件")
+    try:
+        audio_path, sources = resolve_lip_sync_inputs(job["project_id"], params)
+    except LipSyncInvalid as exc:
+        raise CompositionJobInvalid(str(exc)) from exc
 
     out_mp4 = outputs / f"{job['id']}-lipsync.mp4"
     src_video_rel = str(params.get("source_video") or "").strip()
     src_img_raw = str(params.get("source_image") or "").strip()
 
     if src_video_rel:
-        src_video = _resolve_lip_sync_file(src_video_rel)
-        if src_video is None:
-            raise CompositionJobInvalid("对口型源视频文件不存在")
+        src_video = sources["video"]
         argv = [
             ffmpeg, "-hide_banner", "-y",
             "-i", str(src_video),
@@ -77,9 +61,7 @@ def _build_lip_sync(job, params: dict, outputs: Path, ffmpeg: str) -> RunSpec:
         source_kind = "video"
         source_rel = src_video_rel
     else:
-        src_img = _resolve_lip_sync_file(src_img_raw)
-        if src_img is None:
-            raise CompositionJobInvalid("对口型作业缺少有效的源视频或关键帧图片")
+        src_img = sources["image"]
         argv = [
             ffmpeg, "-hide_banner", "-y",
             "-loop", "1", "-i", str(src_img),

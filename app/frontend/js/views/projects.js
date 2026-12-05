@@ -1451,5 +1451,6 @@ export default {
     if (gotoWriting) {
       gotoWriting.addEventListener('click', goWriting);
     }
+    return disarmRowMenu;
   },
 };

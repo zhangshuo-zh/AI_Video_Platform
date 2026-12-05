@@ -133,3 +133,33 @@ assert verified>=1
                             env={**os.environ, "FASTVIDEO_DB": str(tmp_path / "upgrade.db")},
                             capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_0072_reports_existing_conflicts_and_can_resume(tmp_path, monkeypatch):
+    import sqlite3
+
+    import migrate
+    import pytest
+
+    path = tmp_path / "legacy.db"
+    monkeypatch.setattr(migrate, "DB_PATH", path)
+    migrations = migrate._discover()
+    monkeypatch.setattr(migrate, "_discover", lambda: [(v, p) for v, p in migrations if v < 72])
+    migrate.migrate(verbose=False)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO app_user(username,display_name,password_hash) VALUES ('owner','Owner','none')")
+        conn.execute("INSERT INTO project(name,owner_id) VALUES ('旧项目',1)")
+        conn.execute("INSERT INTO episode(project_id, seq, title) VALUES (1, 1, '第一集')")
+        conn.execute("INSERT INTO pipeline_template(name) VALUES ('旧模板')")
+        for _ in range(2):
+            conn.execute("INSERT INTO pipeline_run(project_id, episode_id, template_id, template_version)"
+                         " VALUES (1, 1, 1, 1)")
+    monkeypatch.setattr(migrate, "_discover", lambda: migrations)
+    with pytest.raises(RuntimeError, match="项目 1 集 1 运行 (1,2|2,1)"):
+        migrate.migrate(verbose=False)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT cancelled, finished_at FROM pipeline_run").fetchall() == [(0, None)] * 2
+        assert conn.execute("SELECT max(version) FROM schema_version").fetchone()[0] == 71
+        conn.execute("UPDATE pipeline_run SET cancelled = 1 WHERE id = 2")
+    assert migrate.migrate(verbose=False) >= 1
+    assert migrate.migrate(verbose=False) == 0

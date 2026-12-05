@@ -1,13 +1,4 @@
-"""定妆图的读取入口。
-
-原来这里是 `app.mount("/files", StaticFiles(...))`——任何人不用登录，
-拿到路径就能取图。上传接口的鉴权（`ensure_asset`）就白做了：同一个文件两个门，
-一个开着一个关着。现在改成带登录与项目归属判定的路由，规则与读取资产详情一致：
-**能看见这个资产，就能看见它的图**。
-
-文件名是服务端生成的 `<资产id>/<uuid>.<ext>`，猜不出来；但"猜不出来"不是访问控制，
-链接一旦贴进聊天或日志就等于长期公开，所以这一道还是要过。
-"""
+"""按项目或资产的读取权限提供上传的音频、镜头截帧和定妆图。"""
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,40 +8,38 @@ from access import ensure, ensure_asset
 from config import FILES_DIR
 from deps import require_user
 from paths import resolve_within
+from services.audio import AUDIO_MIME_TYPES
 
 router = APIRouter(prefix="/files", tags=["files"])
+_IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 
 
 @router.get("/{rel:path}")
 def get_file(rel: str, user=Depends(require_user)) -> FileResponse:
-    """按 `资产可见性` 发图。看不见的项目一律 404，不因为它存在而回 403。"""
-    # 写法先自己收住：绝对路径、上跳、只有一段（资产目录本身）都不发。
-    # 真正的边界复核在下面交给 paths.resolve_within——它按 root + os.sep 比，
-    # 不会把 data/files 匹配给 data/files-evil。
-    parts = Path(rel).parts
-    if not rel or rel.startswith("/") or ".." in parts or len(parts) < 2:
-        raise HTTPException(status_code=404, detail="文件不存在")
-    # 镜头截帧存放在 shots/<project_id>/<uuid>.<ext>，按项目可见性鉴权；
-    # 其余沿用 <asset_id>/<uuid>.<ext> 按资产可见性鉴权。
-    if parts[0] == "shots":
-        if len(parts) < 3 or not parts[1].isdigit():
-            raise HTTPException(status_code=404, detail="文件不存在")
-        ensure(user, int(parts[1]), "read")
+    parts = rel.split("/")
+    missing = HTTPException(status_code=404, detail="文件不存在")
+    if len(parts) < 2 or any(p in ("", ".", "..") for p in parts) or "\\" in rel or "\x00" in rel:
+        raise missing
+    scoped = parts[0] in ("audio", "shots")
+    if scoped and (len(parts) < 3 or (parts[0] == "audio" and len(parts) != 3)):
+        raise missing
+    owner_id = parts[1] if scoped else parts[0]
+    if not owner_id.isascii() or not owner_id.isdecimal() or len(owner_id) > 19 or int(owner_id) >= 2**63:
+        raise missing
+    if scoped:
+        ensure(user, int(owner_id), "read")
     else:
-        asset_id = parts[0]
-        if not asset_id.isdigit():
-            raise HTTPException(status_code=404, detail="文件不存在")
-        ensure_asset(int(asset_id), user, "read")
+        ensure_asset(int(owner_id), user, "read")
 
-    target = resolve_within(FILES_DIR, rel)
-    if target is None or not target.is_file():
-        raise HTTPException(status_code=404, detail="文件不存在")
-
-    media = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-             "webp": "image/webp"}.get(target.suffix.lstrip(".").lower())
+    types = AUDIO_MIME_TYPES if parts[0] == "audio" else _IMAGE_TYPES
+    media = types.get(Path(parts[-1]).suffix.lstrip(".").lower())
     if media is None:
-        # 上传接口只写这三种扩展名；别的要么是手工塞进目录的文件，要么是脏数据
-        raise HTTPException(status_code=404, detail="文件不存在")
-    # 不缓存：换封面后同一 URL 会被换成新图，no-store 与前端静态资源同一口径
-    return FileResponse(target, media_type=media,
-                        headers={"Cache-Control": "no-store"})
+        raise missing
+    try:
+        target = resolve_within(FILES_DIR, rel)
+        # 真实文件必须仍是刚刚鉴权的那条路径，包括中间项目目录。
+        if target is None or target != FILES_DIR.resolve() / rel or not target.is_file():
+            raise missing
+    except (OSError, RuntimeError):
+        raise missing from None
+    return FileResponse(target, media_type=media, headers={"Cache-Control": "no-store"})

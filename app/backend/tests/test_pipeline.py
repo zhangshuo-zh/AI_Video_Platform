@@ -1121,6 +1121,7 @@ def test_成片按产线签过的那条作业钉住(fresh_project, people):
     assert pipeline.compose_shot_jobs(run) == {s1: 101, s2: 202}
 
     # 没有审核节点时退到生成节点自己挂的作业
+    pipeline_repo.finish(run["id"])
     run2 = _run()
     pipeline_repo.create_nodes(run2["id"], [
         {"node_key": f"shot_video#s{s1}", "node_type": "video_generate",
@@ -1258,38 +1259,43 @@ def test_发起弹窗读的是统一预检那一份结论(as_role, fresh_project
     assert jumped, "阻塞项里那条坏引用该跳到这一镜的工作台"
 
 
-def test_派发中断_节点落成可重试的失败(mock_route, people):
-    """两阶段派发：事务里只占格，建 Job 在写锁外。
+def test_concurrent_advances_publish_one_linked_job(mock_route, people, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from pipeline_pkg import dispatch
+    import db
 
-    模拟「事务提交了、进程在建单前挂掉」：节点应当停在 running 且没有 job_id；
-    下一次推进由 `_sync_job_nodes` 明确判成 job_missing（可重试）——
-    这是可见、可恢复的失败，好过「Job 建好了、节点却不知道」那样重复扣费。
-    """
     setup = _project(people, n_shots=1)
-    run_id = pipeline.create_run(setup["project_id"], setup["episode_id"],
-                                 _template(FULL), people["editor"]["id"])["id"]
-    run = pipeline_repo.get_run(run_id)
-    nodes = pipeline_repo.nodes_for_run(run_id)
+    run = pipeline.create_run(setup["project_id"], setup["episode_id"],
+                              _template(FULL), people["editor"]["id"])
+    _sign_doc(setup, people)
+    entered, release = Event(), Event()
+    original = dispatch._commit_submission
+
+    def delayed(*args):
+        assert db._HELD.get() is None
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(dispatch, "_commit_submission", delayed)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(pipeline.advance_run, run["id"])
+        try:
+            assert entered.wait(10)
+            second = pipeline.advance_run(run["id"])
+        finally:
+            release.set()
+        result = first.result(timeout=10)
     key = f"keyframe#s{setup['shot_ids'][0]}"
-    node = dict(next(n for n in nodes if n["node_key"] == key))
-
-    # 造「依赖已完成」：真实路径里这一格由 gate 签字放出，这里只测派发本身。
-    with get_conn() as conn:
-        conn.execute("UPDATE pipeline_node_run SET status = 'pending' WHERE id = ?",
-                     (node["id"],))
-
-    pending: list = []
-    pipeline._submit_job_node(run, node, pipeline._node_map(nodes), pending=pending)
-    assert len(pending) == 1, "事务内只该收集请求，不该建 Job"
-
-    fresh = {n["node_key"]: n for n in pipeline_repo.nodes_for_run(run_id)}[key]
-    assert fresh["status"] == "running" and fresh["job_id"] is None
-
-    # 进程「崩溃」：没人执行 pending 里的提交。下一拍必须明说这一格要重试。
-    pipeline._sync_job_nodes(run, pipeline_repo.nodes_for_run(run_id))
-    fresh = {n["node_key"]: n for n in pipeline_repo.nodes_for_run(run_id)}[key]
-    assert fresh["status"] == "failed"
-    assert fresh["error_code"] == "job_missing"
+    for view in (second, result):
+        node = _nodes(view)[key]
+        assert node["status"] == "running" and node["job_id"]
+        assert node["error_code"] == ""
+    events = pipeline_repo.events_for_run(run["id"])
+    assert sum(e["event_type"] == "job_submitted" for e in events) == 1
+    assert _count_jobs(f"pl-{run['id']}-") == 1
 
 
 def test_产线事件的每一档都有中文名(as_role, fresh_project):
@@ -1370,3 +1376,93 @@ def test_直接成片验收不能绕回事务内探测(monkeypatch):
     with transaction():
         with pytest.raises(RuntimeError, match="事务外准备"):
             pipeline._run_internal_node({}, {"id": -1, "node_type": "export_validate"}, {})
+
+
+@pytest.mark.parametrize("same_key", [False, True])
+def test_concurrent_episode_start(as_role, people, monkeypatch, same_key):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from pipeline_pkg import run_create
+
+    setup = _project(people, n_shots=1)
+    tid = _template(FULL)
+    barrier = Barrier(2, timeout=10)
+    original = run_create.expand_nodes
+
+    def synchronize(*args):
+        nodes = original(*args)
+        barrier.wait()
+        return nodes
+
+    monkeypatch.setattr(run_create, "expand_nodes", synchronize)
+    key = uuid.uuid4().hex
+
+    def start(idempotency_key):
+        return as_role("editor").post(f"/api/projects/{setup['project_id']}/pipeline/runs", json={
+            "episode_id": setup["episode_id"], "template_id": tid, "idempotency_key": idempotency_key})
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(start, (key, key if same_key else uuid.uuid4().hex)))
+    assert sorted(r.status_code for r in responses) == ([201, 201] if same_key else [201, 409])
+    ids = {r.json()["id"] for r in responses if r.status_code == 201}
+    assert len(ids) == 1
+    assert [r["id"] for r in pipeline_repo.list_by_project(setup["project_id"])] == list(ids)
+
+
+def test_reopen_respects_active_episode_index(as_role, mock_route, people):
+    import sqlite3
+
+    setup = _project(people, n_shots=1)
+    pid, eid = setup["project_id"], setup["episode_id"]
+    tid, uid = _template(FULL), people["editor"]["id"]
+    first = pipeline.create_run(pid, eid, tid, uid)
+    node = _nodes(first)["gate"]
+    pipeline_repo.finish_node(node["id"], "failed", expect="waiting_review", error_code="test_failure")
+    pipeline_repo.finish(first["id"])
+    second = pipeline.create_run(pid, eid, tid, uid)
+    pipeline.pause_run(second["id"])
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        pipeline_repo.reopen(first["id"])
+    response = as_role("editor").post(f"/api/pipeline/nodes/{node['id']}/retry")
+    assert response.status_code == 409 and str(second["id"]) in response.json()["detail"]
+    assert pipeline_repo.get_node(node["id"])["retry_count"] == 0
+    pipeline.cancel_run(second["id"])
+    response = as_role("editor").post(f"/api/pipeline/nodes/{node['id']}/retry")
+    assert response.status_code == 200
+    assert pipeline_repo.unfinished_for_episode(pid, eid)["id"] == first["id"]
+
+
+@pytest.mark.parametrize("kind", ["image_generate", "export_compose"])
+def test_dispatch_rolls_back_unlinked_jobs(mock_route, people, monkeypatch, kind):
+    import db
+    from composition import timeline
+
+    setup = _project(people, n_shots=1)
+    pid, eid, uid = setup["project_id"], setup["episode_id"], people["editor"]["id"]
+    run = pipeline_repo.create_run(project_id=pid, episode_id=eid, template_id=_template(FULL),
+                                   template_version=1, input_snapshot={}, idempotency_key=None,
+                                   created_by=uid, started_at="2026-12-05")
+    pipeline_repo.create_nodes(run["id"], [{"node_type": kind, "node_key": "generate",
+                                            "input": {"params": FAST}, "depends_on": []}])
+
+    def build_timeline(*args, **kwargs):
+        assert db._HELD.get() is None
+        return {"shots": [{"video": {"path": "shot.mp4"}}]}
+
+    def interrupt(*args):
+        raise RuntimeError("关联写入中断")
+
+    monkeypatch.setattr(timeline, "build", build_timeline)
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline_repo, "attach_job", interrupt)
+        with pytest.raises(RuntimeError, match="关联写入中断"):
+            pipeline.advance_run(run["id"])
+    node = pipeline_repo.node_by_key(run["id"], "generate")
+    assert node["status"] == "pending" and node["job_id"] is None
+    assert _count_jobs(f"pl-{run['id']}-") == 0
+    with get_conn() as conn:
+        assert conn.execute("SELECT count(*) FROM composition WHERE pipeline_run_id = ?",
+                            (run["id"],)).fetchone()[0] == 0
+    recovered = _nodes(pipeline.advance_run(run["id"]))["generate"]
+    assert recovered["status"] == "running" and recovered["job_id"]
+    assert _count_jobs(f"pl-{run['id']}-") == 1

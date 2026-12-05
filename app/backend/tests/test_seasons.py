@@ -283,3 +283,55 @@ def test_整季成本按币种分桶_不跨币种相加(mock_route, people, clea
     assert only["by_currency"] == {"CNY": 5_000_000}
     assert only["cost_micros"] == 5_000_000
     assert only["currency"] == "CNY"
+
+
+def test_concurrent_resume_counts_reserved_episode(people, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    setup = _project(people)
+    eids = [e["episode_id"] for e in setup["episodes"]]
+    repo = seasons.seasons
+    sid = repo.create(project_id=setup["project_id"], template_id=_template(GATE), name="并发排产",
+                      max_active_runs=1, idempotency_key=None, created_by=setup["user_id"],
+                      episode_ids=eids)
+    entered, release = Event(), Event()
+    real_create = pipeline.create_run
+    calls = []
+
+    def create(pid, eid, *args, **kwargs):
+        calls.append(eid)
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(6)
+        return real_create(pid, eid, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "create_run", create)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(seasons.resume, sid)
+        try:
+            assert entered.wait(5)
+            second = pool.submit(seasons.resume, sid).result(timeout=3)
+            assert not second["finished"]
+            assert calls == [eids[0]]
+        finally:
+            release.set()
+        assert first.result(timeout=5)["counts"]["running"] == 1
+    assert [i["episode_id"] for i in repo.items_for(sid) if i["pipeline_run_id"]] == eids[:1]
+
+
+def test_expired_season_reservation_recovers_existing_run(people):
+    setup = _project(people, n_episodes=2)
+    eids = [e["episode_id"] for e in setup["episodes"]]
+    repo = seasons.seasons
+    tid = _template(GATE)
+    sid = repo.create(project_id=setup["project_id"], template_id=tid, name="中断恢复",
+                      max_active_runs=1, idempotency_key=None, created_by=setup["user_id"],
+                      episode_ids=eids)
+    _, item = repo.reserve_next(sid, "old", -5)
+    run = pipeline.create_run(setup["project_id"], eids[0], tid, setup["user_id"],
+                              idempotency_key=f"season-{sid}-ep{eids[0]}")
+    result = seasons.resume(sid)
+    assert [i["run_id"] for i in result["items"]] == [run["id"], None]
+    assert not repo.settle_reservation(item["id"], "old", None, "过时回写")
+    assert not repo.item(item["id"])["error_message"]

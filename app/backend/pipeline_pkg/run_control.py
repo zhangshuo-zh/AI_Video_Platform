@@ -94,17 +94,6 @@ def retry_node(node_id: int, user_id: int | None) -> dict:
     返回整条运行的视图，与暂停／恢复／取消一致：重试一格会牵动下游一整片，
     界面要刷的是整屏，不是那一格。
     """
-    node = pipeline_repo.get_node(node_id)
-    if node is None:
-        raise PipelineMissing("节点不存在")
-    run = _need_run(node["run_id"])
-    job = job_repo.get(node["job_id"]) if node["job_id"] else None
-    reason = retry_gate(node, run, job)
-    if reason:
-        raise PipelineConflict(reason)
-
-    new_job_id = None
-    new_status = NODE_PENDING
     # `job_repo.retry()` 必须与节点回写在**同一个事务**里（2026-11-08，P0）。
     #
     # 原来是两段：`retry()` 自己开 `get_conn()` 提交（一条 INSERT 新 queued 作业
@@ -117,6 +106,21 @@ def retry_node(node_id: int, user_id: int | None) -> dict:
     # 都走 `get_conn()`，会自动借用外层那条连接），没有文件、Git 或网络操作——
     # 符合 `db.transaction()` 文档写的那条边界。
     with transaction():
+        node = pipeline_repo.get_node(node_id)
+        if node is None:
+            raise PipelineMissing("节点不存在")
+        run = _need_run(node["run_id"])
+        job = job_repo.get(node["job_id"]) if node["job_id"] else None
+        reason = retry_gate(node, run, job)
+        if reason:
+            raise PipelineConflict(reason)
+
+        new_job_id = None
+        new_status = NODE_PENDING
+        if run["finished_at"]:
+            busy = pipeline_repo.unfinished_for_episode(run["project_id"], run["episode_id"])
+            if busy is not None:
+                raise PipelineConflict(f"这一集已有未结束的运行（#{busy['id']}），无法重开旧运行")
         if node["node_type"] in JOB_NODES and node["job_id"]:
             assert job is not None
             new_job_id = job_repo.retry(job, user_id)["id"]

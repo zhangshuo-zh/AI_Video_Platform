@@ -4,11 +4,11 @@ import jobfiles
 import json
 import services
 
-from db import get_conn
+from db import get_conn, transaction
 from repositories.audio import clips
 from repositories.content import episodes, shots
 from repositories.jobs import jobs as job_repo
-from repositories.pipeline import NODE_DONE, NODE_FAILED, NODE_REVIEW, NODE_RUNNING, NODE_SKIPPED, pipeline_repo
+from repositories.pipeline import NODE_DONE, NODE_FAILED, NODE_PENDING, NODE_REVIEW, NODE_RUNNING, NODE_SKIPPED, pipeline_repo
 from repositories.projects import projects as project_repo
 from types import SimpleNamespace
 
@@ -57,15 +57,7 @@ def _missing_image_params(capability: str, params: dict) -> list[str]:
 
 
 def _submit_job_node(run, node: dict, by_key: dict, pending=None) -> None:
-    """在写事务里原子占住这一格，把「建 Job」的请求交给调用方到事务外执行。
-
-    顺序是：原子转态 →（事务外）建 Job → 回写 job_id → 记事件。
-    `try_begin()` 保证连点两次重试只有一个能赢；幂等键保证即使重放也只建
-    一条 Job。事务只保护「这一格归谁」，不把 `submit_job` 里的 HTTP 探测
-    与参数校验关在写锁里。
-    """
-    if not pipeline_repo.try_begin(node["id"]):
-        return                             # 别人已经抢走了这一格
+    """准备本轮的派发请求，节点保持 pending 直至 Job 一并提交。"""
     capability = JOB_NODES[node["node_type"]]
     try:
         node_input = json.loads(node["input_json"] or "{}")
@@ -116,7 +108,7 @@ def _submit_job_node(run, node: dict, by_key: dict, pending=None) -> None:
             }
         elif not audio_rel or not (src_video or src_image):
             pipeline_repo.finish_node(
-                node["id"], NODE_FAILED, error_code="lipsync_inputs_missing",
+                node["id"], NODE_FAILED, expect=NODE_PENDING, error_code="lipsync_inputs_missing",
                 error_message="对口型节点缺少已就绪的台词音频或镜头画面，请先生成配音与关键帧/视频。")
             pipeline_repo.add_event(run["id"], node["id"], "node_failed",
                                     {"reason": "lipsync_inputs_missing", "shot_id": sid})
@@ -141,7 +133,7 @@ def _submit_job_node(run, node: dict, by_key: dict, pending=None) -> None:
             found = _upstream_image(node, by_key)
             if found is None:
                 pipeline_repo.finish_node(
-                    node["id"], NODE_FAILED, error_code="condition_image_missing",
+                    node["id"], NODE_FAILED, expect=NODE_PENDING, error_code="condition_image_missing",
                     error_message=f"当前默认轨要一张条件图（{', '.join(missing)}），"
                                   f"但上游没有可用的关键帧产物；先重试关键帧那一格，"
                                   f"或把默认轨换成不需要参考图的档。")
@@ -171,33 +163,28 @@ def _submit_job_node(run, node: dict, by_key: dict, pending=None) -> None:
 
 
 def _commit_submission(run, node: dict, payload, key: str) -> None:
-    """事务外真正建 Job 并回写节点。
-
-    先认幂等键：上一轮事务提交了、进程却没来得及建单时，重放不会排出第二条
-    Job（云端那条尤其不能重复扣费）。
-    """
-    existing = job_repo.by_key(key)
-    if existing is not None:
-        pipeline_repo.attach_job(node["id"], existing["id"])
-        pipeline_repo.add_event(run["id"], node["id"], "job_submitted",
-                                {"job_id": existing["id"], "reused": True})
-        return
+    """预校验可与其他推进并发，只有抢到同一次尝试的事务可以提交。"""
     try:
-        job = services.submit_job(payload, run["created_by"])
+        prepared = services.prepare_job(payload, run["created_by"])
+        with transaction():
+            if not pipeline_repo.begin_dispatch(node["id"], node["retry_count"]):
+                return
+            job = services.submit_job(payload, run["created_by"], prepared=prepared)
+            pipeline_repo.attach_job(node["id"], job["id"])
+            pipeline_repo.add_event(run["id"], node["id"], "job_submitted", {
+                "job_id": job["id"], "capability": payload.capability,
+                "provider": job["provider_code"], "model": job["model_code"],
+                "execution_mode": job["execution_mode"]})
     except services.JobInvalid as exc:
-        pipeline_repo.finish_node(
-            node["id"], NODE_FAILED, error_code="submit_rejected",
-            error_message=str(exc))
-        pipeline_repo.add_event(run["id"], node["id"], "node_failed",
-                                {"reason": "submit_rejected", "detail": str(exc)[:200]})
-        return
-    pipeline_repo.attach_job(node["id"], job["id"])
-    pipeline_repo.add_event(run["id"], node["id"], "job_submitted", {
-        "job_id": job["id"], "capability": payload.capability,
-        "provider": job["provider_code"], "model": job["model_code"],
-        "execution_mode": job["execution_mode"]})
+        _reject_dispatch(run, node, "submit_rejected", str(exc))
 
 
+def _reject_dispatch(run, node, code, message):
+    with transaction():
+        if pipeline_repo.begin_dispatch(node["id"], node["retry_count"]):
+            pipeline_repo.finish_node(node["id"], NODE_FAILED, error_code=code, error_message=message)
+            pipeline_repo.add_event(run["id"], node["id"], "node_failed",
+                                    {"reason": code, "detail": message[:200]})
 
 
 def compose_shot_jobs(run) -> dict[int, int] | None:
@@ -243,14 +230,6 @@ def compose_shot_jobs(run) -> dict[int, int] | None:
 
 
 def _submit_composition_node(run, node: dict, pending=None) -> None:
-    """成片合成节点：事务里只原子占住这一格，真正的建单在事务外。
-
-    它和生成节点的区别只有"参数从哪来"：生成走模型白名单，合成走时间线。
-    幂等同样用 `pl-<run>-<key>-a<n>`：同一次运行重放不会排出两个版本。
-    `create_composition` 要建时间线、验素材、起 Job，不该占着写锁做。
-    """
-    if not pipeline_repo.try_begin(node["id"]):
-        return
     key = _idempotency_key(run, node)
     if pending is not None:
         pending.append((dict(node), key))
@@ -261,57 +240,43 @@ def _submit_composition_node(run, node: dict, pending=None) -> None:
 
 
 def _commit_composition(run, node: dict, key: str) -> None:
-    """事务外建时间线＋成片行＋Job，再把 job_id 回写到节点。"""
-    from composition.service import (CompositionConflict, CompositionInvalid,
-                                     CompositionMissing, create as create_composition)
+    from composition.service import (CompositionConflict, CompositionInvalid, CompositionMissing,
+                                     prepare_composition, publish_composition)
+    from repositories.compositions import compositions
 
-    existing = job_repo.by_key(key)
-    if existing is not None:
-        from repositories.compositions import compositions
-        row = compositions.by_job(existing["id"])
-        pipeline_repo.attach_job(node["id"], existing["id"])
-        pipeline_repo.add_event(run["id"], node["id"], "job_submitted", {
-            "job_id": existing["id"], "reused": True,
-            "composition_id": row["id"] if row is not None else None})
-        return
     try:
-        view = create_composition(
-            run["project_id"], run["episode_id"], run["created_by"],
-            idempotency_key=key, pipeline_run_id=run["id"],
-            # 产线签的哪条，就拼哪条；不传这个参数就会退回"每镜最新成功"，
-            # 那正是"产线签 A、成片用 B"的来路
-            shot_jobs=compose_shot_jobs(run))
+        existing = job_repo.by_key(key)
+        prepared = None
+        if existing is None:
+            prepared = prepare_composition(run["project_id"], run["episode_id"],
+                                           shot_jobs=compose_shot_jobs(run))
+        with transaction():
+            if not pipeline_repo.begin_dispatch(node["id"], node["retry_count"]):
+                return
+            existing = job_repo.by_key(key)
+            if existing is not None:
+                row = compositions.by_job(existing["id"])
+                if row is None or row["pipeline_run_id"] != run["id"]:
+                    raise CompositionConflict("成片作业的幂等键已被占用")
+                job_id = existing["id"]
+                event = {"job_id": job_id, "composition_id": row["id"], "reused": True}
+            else:
+                if prepared is None:
+                    raise CompositionMissing("关联的成片作业已被删除")
+                row = publish_composition(prepared, run["created_by"], run["id"], key)
+                job_id = row["job_id"]
+                event = {"job_id": job_id, "composition_id": row["id"], "version": row["version"],
+                         "capability": "video", "provider": "ffmpeg", "model": "ffmpeg-compose-1",
+                         "execution_mode": "local"}
+            pipeline_repo.attach_job(node["id"], job_id)
+            pipeline_repo.add_event(run["id"], node["id"], "job_submitted", event)
     except CompositionInvalid as exc:
-        detail = "；".join(exc.reasons[:6]) if exc.reasons else exc.message
-        pipeline_repo.finish_node(
-            node["id"], NODE_FAILED, error_code="composition_precheck",
-            error_message=f"{exc.message} {detail}".strip()[:800])
-        pipeline_repo.add_event(run["id"], node["id"], "node_failed",
-                                {"reason": "composition_precheck",
-                                 "detail": detail[:200]})
-        return
+        detail = "；".join(exc.reasons[:6])
+        _reject_dispatch(run, node, "composition_precheck", f"{exc.message} {detail}".strip()[:800])
     except CompositionConflict as exc:
-        pipeline_repo.finish_node(
-            node["id"], NODE_FAILED, error_code="composition_conflict",
-            error_message=str(exc))
-        pipeline_repo.add_event(run["id"], node["id"], "node_failed",
-                                {"reason": "composition_conflict"})
-        return
+        _reject_dispatch(run, node, "composition_conflict", str(exc))
     except CompositionMissing as exc:
-        pipeline_repo.finish_node(
-            node["id"], NODE_FAILED, error_code="composition_missing",
-            error_message=str(exc))
-        pipeline_repo.add_event(run["id"], node["id"], "node_failed",
-                                {"reason": "composition_missing"})
-        return
-    job_id = view["job_id"]
-    pipeline_repo.attach_job(node["id"], job_id)
-    pipeline_repo.add_event(run["id"], node["id"], "job_submitted", {
-        "job_id": job_id, "composition_id": view["id"], "version": view["version"],
-        "capability": "video", "provider": "ffmpeg", "model": "ffmpeg-compose-1",
-        "execution_mode": "local"})
-
-
+        _reject_dispatch(run, node, "composition_missing", str(exc))
 
 
 def _arm_review_node(run, node: dict, by_key: dict) -> None:

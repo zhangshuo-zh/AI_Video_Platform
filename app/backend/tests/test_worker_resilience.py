@@ -75,6 +75,7 @@ def test_关闭输出的子进程仍受整单超时监督(monkeypatch):
     monkeypatch.setattr(worker.jobs, "status_of", lambda *_: "running")
     monkeypatch.setattr(worker.jobs, "renew", lambda *_: True)
     monkeypatch.setattr(worker.jobs, "heartbeat", lambda *_: None)
+    monkeypatch.setattr(worker.jobs, "renew_running", lambda *_: True)
     with pytest.raises(worker.JobFailure) as error:
         worker._run_postprocess(
             [sys.executable, "-c", "import os,time; os.close(1); os.close(2); time.sleep(6)"],
@@ -269,3 +270,79 @@ def test_刚重启的机器也立刻清死节点(fresh_project, clean_queue, mon
     assert alive is None, (
         "开机 5 秒时第一次心跳没清死节点——说明哨兵又被写回 0.0 那类值了"
         "（monotonic 小于 3600 时 0.0 哨兵永远不触发清理）")
+
+
+@pytest.mark.parametrize("interrupt", [None, "cancel", "reassign", "expired"])
+def test_composition_preparation_and_acceptance_lease(fresh_project, clean_queue, monkeypatch, interrupt):
+    from threading import Event
+
+    jobs = worker.jobs
+    job = jobs.create({"project_id": fresh_project(), "capability": "video", "kind": "video_local",
+                       "execution_mode": "local", "provider_code": "ffmpeg", "model_code": "test"})
+    wid = "composition-prep"
+    jid = job["id"]
+    monkeypatch.setattr(worker, "WORKER_LEASE_SECONDS", 1)
+    monkeypatch.setattr(worker, "record_composition", lambda job: None)
+    monkeypatch.setattr(worker.validations, "from_job", lambda *args: None)
+    preparing, accepting, prepared, accepted = (Event() for _ in range(4))
+    _, outputs = worker.jobfiles.ensure_dirs(jid)
+    movie = outputs / "started.mp4"
+
+    def build(*args):
+        preparing.set()
+        assert prepared.wait(8)
+        return worker.runners.RunSpec("ffmpeg", [sys.executable, "-c",
+            "from pathlib import Path; Path('started.mp4').write_bytes(b'ok')"],
+            outputs, [movie], "video", {})
+
+    def post_check(spec):
+        accepting.set()
+        assert accepted.wait(8)
+
+    monkeypatch.setattr(worker.ffmpeg_runner, "build", build)
+    monkeypatch.setattr(worker.ffmpeg_runner, "post_check", post_check)
+    monkeypatch.setattr(worker.runners, "verify", lambda spec: [movie])
+    def assert_renewed():
+        initial = jobs.get(jid)["lease_until"]
+        deadline = time.monotonic() + 3
+        while jobs.get(jid)["lease_until"] == initial and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert jobs.get(jid)["lease_until"] > initial
+        jobs.recover_stale()
+        assert jobs.status_of(jid) == "running"
+
+    launches = []
+    spawn = worker.process_groups.spawn
+    def record_spawn(*args, **kwargs):
+        launches.append(args[0])
+        return spawn(*args, **kwargs)
+
+    monkeypatch.setattr(worker.process_groups, "spawn", record_spawn)
+    with ThreadPoolExecutor() as pool:
+        task = pool.submit(worker.run_once, wid)
+        try:
+            assert preparing.wait(5)
+            if interrupt == "cancel":
+                jobs.request_cancel(jid)
+            elif interrupt == "reassign":
+                with get_conn() as conn:
+                    conn.execute("UPDATE job SET worker_id = 'replacement' WHERE id = ?", (jid,))
+            elif interrupt == "expired":
+                with get_conn() as conn:
+                    conn.execute("UPDATE job SET lease_until = '2000-01-01' WHERE id = ?", (jid,))
+            else:
+                assert_renewed()
+            prepared.set()
+            if not interrupt:
+                assert accepting.wait(4)
+                assert_renewed()
+        finally:
+            prepared.set()
+            accepted.set()
+        assert task.result(timeout=5) == jid
+    assert bool(launches) == (interrupt is None)
+    assert movie.exists() == (interrupt is None)
+    if interrupt == "expired":
+        jobs.recover_stale()
+    assert jobs.status_of(jid) == {None: "succeeded", "cancel": "cancelled",
+                                   "reassign": "running", "expired": "failed"}[interrupt]

@@ -960,3 +960,82 @@ def test_p2_设定矛盾扫描工具为写风险且可落库审阅表(as_role, a
     assert "scanned_shots" in out and "open_count" in out
     assert out["locate"] == {"module": "knowledge", "sub": 1}
 
+
+
+@pytest.mark.parametrize("status,risk", [("pending", "read"), ("approved", "write")])
+def test_step_claim_and_heartbeat(ag_scene, monkeypatch, status, risk):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from agents_pkg import executor
+
+    run = agent_runs.create({**ag_scene, "goal": GOAL})
+    step = agent_runs.add_step(run["id"], 1, tool_code="example", args={}, args_hash="x",
+                               risk=risk, status=status)
+    both_read_step = threading.Barrier(2)
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    execute_step = executor._execute
+
+    def simultaneous_claim(*args):
+        both_read_step.wait(timeout=5)
+        return execute_step(*args)
+
+    def execute(*args):
+        calls.append(1)
+        started.set()
+        assert release.wait(8)
+        return {"ok": True}
+
+    monkeypatch.setattr(executor, "WORKER_LEASE_SECONDS", 1)
+    monkeypatch.setattr(executor, "_execute", simultaneous_claim)
+    monkeypatch.setattr(agent_tools, "execute", execute)
+    with ThreadPoolExecutor(2) as pool:
+        ticks = [pool.submit(agents.tick) for _ in range(2)]
+        try:
+            assert started.wait(5)
+            initial = agent_runs.step(step["id"])["lease_until"]
+            deadline = time.monotonic() + 3
+            while agent_runs.step(step["id"])["lease_until"] == initial and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert agent_runs.step(step["id"])["lease_until"] > initial
+            assert agents.tick()["errors"] == 0
+            assert agent_runs.step(step["id"])["status"] == "running"
+        finally:
+            release.set()
+        assert [tick.result(timeout=5)["errors"] for tick in ticks] == [0, 0]
+    assert calls == [1]
+    assert agent_runs.step(step["id"])["status"] == STEP_SUCCEEDED
+    assert [e["event_type"] for e in agent_runs.events(run["id"])].count("step_started") == 1
+
+
+def test_cancelled_run_cannot_claim_stale_step(ag_scene, monkeypatch):
+    run = agent_runs.create({**ag_scene, "goal": GOAL})
+    step = agent_runs.add_step(run["id"], 1, tool_code="example", args={}, args_hash="x", risk="read")
+    real_claim = agent_runs.claim_step
+    def cancel_before_claim(*args):
+        agent_runs.set_will(run["id"], cancelled=True)
+        return real_claim(*args)
+
+    monkeypatch.setattr(agent_runs, "claim_step", cancel_before_claim)
+    monkeypatch.setattr(agent_tools, "execute", lambda *_: pytest.fail("取消后的步骤调用了工具"))
+    assert agents.tick()["errors"] == 0
+    assert agent_runs.step(step["id"])["status"] == "pending"
+    assert agent_runs.events(run["id"]) == []
+
+
+def test_expired_agent_execution_fences_late_result(ag_scene, monkeypatch):
+    run = agent_runs.create({**ag_scene, "goal": GOAL})
+    step = agent_runs.add_step(run["id"], 1, tool_code="example", args={}, args_hash="x", risk="read")
+
+    def execute(*args):
+        with get_conn() as conn:
+            conn.execute("UPDATE agent_step SET lease_until = 0 WHERE id = ?", (step["id"],))
+        assert agents.tick()["errors"] == 0
+        return {"late": True}
+
+    monkeypatch.setattr(agent_tools, "execute", execute)
+    assert agents.tick()["errors"] == 0
+    row = agent_runs.step(step["id"])
+    assert (row["status"], row["error_code"]) == (STEP_FAILED, "lost")
+    assert "step_succeeded" not in [e["event_type"] for e in agent_runs.events(run["id"])]

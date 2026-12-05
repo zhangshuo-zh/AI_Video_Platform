@@ -216,6 +216,16 @@ def migrate(*, verbose: bool = True) -> int:
                     if verbose:
                         print(f"跳过 {path.name}（另一个进程已应用）")
                     continue
+                if path.name == "0072_pipeline_unfinished_episode.sql":
+                    conflicts = conn.execute(
+                        """SELECT project_id, episode_id, GROUP_CONCAT(id) AS run_ids
+                             FROM pipeline_run WHERE cancelled = 0 AND finished_at IS NULL
+                            GROUP BY project_id, episode_id HAVING COUNT(*) > 1
+                            ORDER BY project_id, episode_id""").fetchall()
+                    if conflicts:
+                        detail = "；".join(f"项目 {r['project_id']} 集 {r['episode_id']} 运行 {r['run_ids']}"
+                                          for r in conflicts)
+                        raise RuntimeError(f"迁移 0072 发现同集多条未结束运行，请先确认保留哪一条：{detail}")
                 for statement in _split_statements(path.read_text(encoding="utf-8")):
                     conn.execute(statement)
                 _check_foreign_keys(conn, path.name)

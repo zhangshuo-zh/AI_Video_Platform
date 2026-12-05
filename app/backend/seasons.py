@@ -13,10 +13,14 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
+
+from db import transaction
+from lease_heartbeat import heartbeat
 
 import pipeline
 from config import (SEASON_MAX_ACTIVE_LIMIT, SEASON_MAX_ACTIVE_RUNS,
-                    SEASON_MAX_EPISODES)
+                    SEASON_MAX_EPISODES, WORKER_LEASE_SECONDS)
 from repositories.content import episodes
 from repositories.pipeline import pipeline_repo
 from repositories.projects import projects as project_repo
@@ -146,45 +150,55 @@ def tick(limit: int = 20) -> dict:
 
 def _schedule(season_id: int) -> int:
     """按上限补排下一集。返回本次新起的运行条数。重复调用是安全的。"""
-    season = seasons.get(season_id)
-    if season is None or season["cancelled"] or season["paused"] \
-            or season["finished_at"]:
-        return 0
-    limit = int(season["max_active_runs"] or 1)
-    active = seasons.unfinished_runs(season_id)
     started = 0
-    for item in seasons.startable_items(season_id):
-        if active >= limit:
+    while True:
+        token = uuid4().hex
+        reservation = seasons.reserve_next(season_id, token, WORKER_LEASE_SECONDS)
+        if reservation is None:
             break
+        season, item = reservation
         eid = int(item["episode_id"])
+        item_id = int(item["id"])
         key = f"season-{season_id}-ep{eid}"
-        try:
-            run = pipeline.create_run(
-                int(season["project_id"]), eid, int(season["template_id"]),
-                season["created_by"], idempotency_key=key)
-            seasons.attach_run(int(item["id"]), int(run["id"]))
-            active += 1
-            started += 1
-        except pipeline.PipelineConflict as exc:
-            # 这一集已经有一条人在跑的运行：挂到那一集上，不另起一条。
-            # 找不到就说明是别的业务闸（比如幂等键被占），照原话记下来。
-            busy = pipeline_repo.unfinished_for_episode(
-                int(season["project_id"]), eid)
-            if busy is not None:
-                seasons.attach_run(int(item["id"]), int(busy["id"]))
-                active += 1
-            else:
-                seasons.set_error(int(item["id"]), str(exc))
-        except pipeline.PipelineInvalid as exc:
-            seasons.set_error(int(item["id"]), str(exc))
-        except pipeline.PipelineMissing as exc:
-            seasons.set_error(int(item["id"]), str(exc))
+        with heartbeat(max(0.1, WORKER_LEASE_SECONDS / 3),
+                       lambda: seasons.renew_reservation(item_id, token, WORKER_LEASE_SECONDS)):
+            run_id = None
+            error = ""
+            created = False
+            try:
+                # worker 可在建成运行与挂回集之间退出。先找原运行，包括已经收尾的。
+                run = pipeline_repo.by_key(key)
+                if run is None or run["project_id"] != season["project_id"] or run["episode_id"] != eid:
+                    run = pipeline.create_run(
+                        int(season["project_id"]), eid, int(season["template_id"]),
+                        season["created_by"], idempotency_key=key)
+                    if run["project_id"] != season["project_id"] or run["episode_id"] != eid:
+                        raise pipeline.PipelineConflict("整季幂等键已被另一集占用")
+                    created = True
+                run_id = int(run["id"])
+            except pipeline.PipelineConflict as exc:
+                busy = pipeline_repo.unfinished_for_episode(int(season["project_id"]), eid)
+                if busy is None:
+                    error = str(exc)
+                else:
+                    run_id = int(busy["id"])
+            except (pipeline.PipelineInvalid, pipeline.PipelineMissing) as exc:
+                error = str(exc)
+            with transaction():
+                if not seasons.settle_reservation(item_id, token, run_id, error):
+                    continue
+                latest = seasons.get(season_id)
+            if run_id and latest["cancelled"]:
+                try:
+                    pipeline.cancel_run(run_id, latest["cancel_reason"])
+                except pipeline.PipelineConflict:
+                    pass  # 已收尾
+            started += int(created)
 
     _sync_errors(season_id)
-    # 收口：没有可排的（包括被拦下的），也没有未结束的运行
-    if not seasons.startable_items(season_id) \
-            and seasons.unfinished_runs(season_id) == 0:
-        seasons.finish(season_id)
+    with transaction():
+        if not seasons.startable_items(season_id) and seasons.occupied_slots(season_id) == 0:
+            seasons.finish(season_id)
     return started
 
 

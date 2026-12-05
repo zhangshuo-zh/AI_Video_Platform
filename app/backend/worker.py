@@ -22,6 +22,7 @@ import sys
 import time
 import traceback
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 import adapters
@@ -38,9 +39,11 @@ from composition.validators import MediaInvalid
 from config import (RESOURCE_CLASSES, WORKER_LEASE_SECONDS,
                     WORKER_MAX_GLOBAL, WORKER_MAX_PER_RESOURCE,
                     WORKER_MAX_RUNTIME_SECONDS, WORKER_POLL)
+from lease_heartbeat import heartbeat
 from log import get_logger
 from migrate import migrate
 from repositories.jobs import JobOwnershipLost, jobs
+from worker_pkg import process_groups
 from worker_pkg.output import OutputLog, private_output_values
 from worker_pkg.helpers import (
     _path_for_record,
@@ -193,6 +196,27 @@ def _pump(proc: subprocess.Popen[bytes], log, job, wid: str, deadline: float | N
         output.finish()
 
 
+def _check_composition_lease(job, wid):
+    if STOP:
+        raise JobFailure("worker_stopped", "worker 收到停止信号")
+    if jobs.renew_running(job["id"], wid, WORKER_LEASE_SECONDS):
+        return
+    row = jobs.get(job["id"])
+    if row and row["worker_id"] == wid and row["status"] == "cancel_requested":
+        raise Cancelled("收到取消请求")
+    raise JobOwnershipLost(job["id"], wid, "composition")
+
+
+def _composition_heartbeat(job, wid):
+    def renew():
+        if not jobs.renew_running(job["id"], wid, WORKER_LEASE_SECONDS):
+            return False
+        jobs.heartbeat(wid, os.getpid(), job["id"], adapters.MANIFEST_VERSION)
+        return True
+
+    return heartbeat(min(2.0, max(0.1, WORKER_LEASE_SECONDS / 3)), renew)
+
+
 def _run_postprocess(argv: list[str], label: str, log, job, wid: str, deadline: float) -> str:
     tail = bytearray()
 
@@ -202,8 +226,9 @@ def _run_postprocess(argv: list[str], label: str, log, job, wid: str, deadline: 
             del tail[:-128 * 1024]
 
     try:
-        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, start_new_session=True,
+        _check_composition_lease(job, wid)
+        with process_groups.spawn(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT,
                               env=_child_env(None)) as proc:
             try:
                 _pump(proc, log, job, wid, deadline=deadline, capture=capture)
@@ -234,11 +259,12 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
     passed_values = tuple(env.get(key, "").strip() for key in spec.pass_env)
     private_values = private_output_values(job) + passed_values
     try:
-        proc = subprocess.Popen(
+        if spec.runner == "ffmpeg":
+            _check_composition_lease(job, wid)
+        proc = process_groups.spawn(
             spec.argv, cwd=str(spec.cwd), env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, shell=False,
-            start_new_session=True,
         )
     except OSError as exc:
         raise JobFailure("adapter_start_failed",
@@ -370,14 +396,18 @@ def process(job, wid: str, limits: dict | None = None) -> None:
             jobs.set_running(job["id"], wid)
             if jobs.status_of(job["id"]) == "cancel_requested":
                 raise Cancelled("领取后立刻收到取消请求")
-            params, spec = _validate(job, outputs)
-            _write(log, f"参数通过白名单：{json.dumps(params, ensure_ascii=False)}")
-            request_id = None
-            if spec is None:
-                paths, elapsed = _run_mock(job, params, log, wid, db)
-            else:
-                child_cpu_start = _cpu_totals()[1]
-                paths, elapsed, request_id = _run_spec(job, spec, log, wid, extra)
+            composing = job["provider_code"] == "ffmpeg"
+            with _composition_heartbeat(job, wid) if composing else nullcontext():
+                params, spec = _validate(job, outputs)
+                _write(log, f"参数通过白名单：{json.dumps(params, ensure_ascii=False)}")
+                request_id = None
+                if spec is None:
+                    paths, elapsed = _run_mock(job, params, log, wid, db)
+                else:
+                    child_cpu_start = _cpu_totals()[1]
+                    paths, elapsed, request_id = _run_spec(job, spec, log, wid, extra)
+                if composing:
+                    _check_composition_lease(job, wid)
             jobs.succeed(job["id"], wid, jobfiles.relative(log_path), paths,
                          elapsed, return_code=0,
                          resources=_resources(cpu_start, elapsed,

@@ -133,3 +133,41 @@ def test_作业成功但产物抄不到时不许写成已就绪(as_role, seeded,
     assert c.patch(f"/api/audio-clips/{clip['id']}", json={
         "kind": "dialogue", "speaker": "掌灯人", "text": "换个说法再来一次",
         "notes": ""}).status_code == 200
+
+
+@pytest.mark.parametrize(("ext", "header", "mime"), [
+    ("mp3", b"ID3", "audio/mpeg"), ("wav", b"RIFF1234WAVE", "audio/wav"),
+    ("ogg", b"OggS", "audio/ogg"), ("flac", b"fLaC", "audio/flac"),
+    ("m4a", b"1234ftypM4A ", "audio/mp4"),
+])
+def test_uploaded_audio_playback(as_role, seeded, ext, header, mime):
+    owner = as_role("editor")
+    clip = _make_clip(owner, seeded["project_id"], seeded["episode_id"], seeded["shot_id"]).json()
+    data = header + bytes(32)
+    uploaded = owner.post(f"/api/audio-clips/{clip['id']}/upload",
+                          files={"file": (f"sample.{ext}", data, mime)})
+    assert uploaded.status_code == 200, uploaded.text
+    path = uploaded.json()["path"]
+    assert path.startswith(f"audio/{seeded['project_id']}/") and path.endswith("." + ext)
+    response = owner.get("/files/" + path)
+    assert response.status_code == 200 and response.content == data
+    assert response.headers["content-type"] == mime
+    assert as_role("outsider").get("/files/" + path).status_code == 404
+
+
+def test_audio_files_stay_in_project_namespace(as_role, fresh_project):
+    from config import FILES_DIR
+
+    mine, other = fresh_project(), fresh_project("outsider")
+    own_dir, other_dir = [FILES_DIR / "audio" / str(pid) for pid in (mine, other)]
+    own_dir.mkdir(parents=True)
+    other_dir.mkdir(parents=True)
+    foreign = other_dir / "sample.wav"
+    foreign.write_bytes(b"foreign")
+    (own_dir / "alias.wav").symlink_to(foreign)
+    (own_dir / "image.png").write_bytes(b"image")
+    (own_dir / "sub").mkdir()
+    (own_dir / "sub" / "sample.wav").write_bytes(b"nested")
+    owner = as_role("editor")
+    for name in ("alias.wav", "image.png", "sub/sample.wav"):
+        assert owner.get(f"/files/audio/{mine}/{name}").status_code == 404

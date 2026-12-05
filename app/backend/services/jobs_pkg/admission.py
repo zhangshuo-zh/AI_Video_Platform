@@ -1,6 +1,7 @@
 """作业服务 admission 域。"""
 from ..errors import JobInvalid, NoRoute
 from ..providers import _ProviderRoute, resolve_provider
+from composition.lip_sync import LipSyncInvalid, resolve_lip_sync_inputs
 from db import get_conn
 from repositories.content import shots
 from repositories.engine_instances import EngineInstanceError
@@ -246,6 +247,11 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
         if str(payload.params.get("operation") or "") != "lip_sync" or not str(payload.params.get("audio_path") or "").strip():
             raise JobInvalid("对口型任务缺少 operation=lip_sync 或 audio_path")
         mode = "local"
+        verify_job_links(payload.project_id, payload.episode_id, payload.shot_id)
+        try:
+            resolve_lip_sync_inputs(payload.project_id, payload.params)
+        except LipSyncInvalid as exc:
+            raise JobInvalid(str(exc)) from exc
         adapter_version = "ffmpeg"
     else:
         if explicit and not (mode and provider and model):

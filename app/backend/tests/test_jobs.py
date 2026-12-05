@@ -730,3 +730,76 @@ def test_普通建单只查一次幂等键但重放仍复用(clean_queue, seeded
     assert len(calls) == 1
     second = services.submit_job(payload, None)
     assert first["id"] == second["id"] and len(calls) == 2
+
+
+@pytest.fixture
+def lip_sync_media(as_role, fresh_project):
+    import config
+    from repositories.audio import clips
+
+    def media(role):
+        pid = fresh_project(role)
+        clip = clips.create(project_id=pid, episode_id=None, shot_id=None, kind="dialogue",
+                            speaker="", text="台词", created_by=as_role.id(role))
+        audio = f"audio/{pid}/dialogue.wav"
+        target = config.FILES_DIR / audio
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"RIFF")
+        clips.finish(clip["id"], status="ready", path=audio, duration_ms=None)
+        source = jobs.create({
+            "project_id": pid, "episode_id": None, "shot_id": None, "capability": "video",
+            "kind": "video_local", "execution_mode": "local", "provider_code": "mock",
+            "model_code": "mock-1", "adapter_version": "mock", "prompt_snapshot": "",
+            "params": {}, "input_refs": [], "created_by": as_role.id(role)})
+        _, outputs = jobfiles.ensure_dirs(source["id"])
+        video = outputs / "movie.mp4"
+        video.write_bytes(b"video")
+        rel = jobfiles.relative(video)
+        (outputs / "unlisted.mp4").write_bytes(b"unlisted")
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET status='succeeded', result_paths_json=? WHERE id=?",
+                         (json.dumps([rel]), source["id"]))
+        frame = f"shots/{pid}/frame.png"
+        image = config.FILES_DIR / frame
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"frame")
+        return pid, {"operation": "lip_sync", "clip_id": clip["id"], "audio_path": audio,
+                     "source_video": rel, "source_image": "/files/" + frame}
+
+    return media("editor"), media("outsider")
+
+
+@pytest.mark.parametrize("phase", ["submit", "execute"])
+def test_lip_sync_inputs_belong_to_job_project(as_role, lip_sync_media, phase, monkeypatch, tmp_path):
+    from composition import ffmpeg_runner
+
+    (pid, own), (_, foreign) = lip_sync_media
+    monkeypatch.setattr(ffmpeg_runner.shutil, "which", lambda _: "ffmpeg")
+    owner = as_role("editor")
+    job = {"id": 12, "project_id": pid, "model_code": "ffmpeg-lipsync-1"}
+
+    def submit(params):
+        return _submit(owner, pid, provider_code="ffmpeg", model_code=job["model_code"], params=params)
+
+    for visual in ("source_video", "source_image"):
+        valid = {k: v for k, v in own.items() if not k.startswith("source_") or k == visual}
+        if phase == "submit":
+            response = submit(valid)
+            assert response.status_code == 202, response.text
+        else:
+            spec = ffmpeg_runner.build(job, valid, tmp_path)
+            assert spec.meta["source_path"] == valid[visual]
+
+    bad_inputs = [{field: foreign[field]} for field in
+                  ("audio_path", "clip_id", "source_video", "source_image")]
+    bad_inputs.append({"source_video": own["source_video"].replace("movie.mp4", "unlisted.mp4")})
+    # 执行期重新读取归属及清单，即使作业入队时素材仍然有效。
+    for overrides in bad_inputs:
+        params = {**own, **overrides}
+        if phase == "submit":
+            response = submit(params)
+            assert response.status_code == 422, response.text
+            assert "项目" in response.json()["detail"]
+        else:
+            with pytest.raises(ffmpeg_runner.CompositionJobInvalid, match="项目"):
+                ffmpeg_runner.build(job, params, tmp_path)

@@ -34,17 +34,9 @@ def tick(limit: int = 20) -> dict:
 def advance_run(run_id: int) -> dict:
     """把一条运行推进一步。重复调用是安全的：每一步都按当前真状态现算。
 
-    **写事务只包「库内状态推进」**：读 run/节点、同步真状态、分层算出该派
-    哪些节点、给运行收尾。建 Job、建成片、跑 ffprobe 都不在事务里——它们
-    要么发 HTTP 探测、要么起子进程，最长能占住写锁几十秒；而 `db.get_conn`
-    只等 5 秒，另一条连接（包括 worker 每 0.2 秒的续租心跳）就会撞
-    `database is locked`。
-
-    派发改成两阶段：事务内用 `try_begin()` 原子转态占住这一格并把请求记下来
-    （所以两个进程同时推进时仍只有一个能派），提交后立刻把请求发出去再回写
-    job_id。中途崩了，这一格停在 running 且 job_id 为空，下一轮
-    `_sync_job_nodes` 会明说成「需要重试」——这是可见、可恢复的失败，好过
-    「Job 建好了、节点却不知道」那样重复扣费。
+    先同步状态并按层收集就绪节点。引擎预检和成片时间线探测在事务外进行；
+    节点在此期间保持 pending。随后用短写事务重新确认运行、节点状态及尝试次数，
+    同时提交 Job、节点关联和事件。
 
     派发是**分层**的：`_dispatch_ready` 拿的依赖快照是这一层开始时的状态，
     所以一层只放出"前置在本层之前就已经完成"的节点。内部检查节点是当场做完的，
@@ -237,15 +229,16 @@ def _dispatch_ready(run, nodes, *, pending_jobs=None, pending_compose=None,
     依赖状态取自传进来的那份快照，所以一层之内刚完成的节点不会立刻放出下游；
     调用方按层循环（见 `advance_run`），每层重读一次。
     `pending_jobs`／`pending_compose` 由 `advance_run` 传入：真正建 Job／成片的
-    动作要等写事务提交后再做，本函数只负责在事务里原子占住这一格。
+    动作要等写事务提交后再做，每个待派发节点在本轮只收集一次。
     """
     by_key = _node_map(nodes)
+    deferred = {item[0]["id"] for items in (pending_jobs, pending_compose) for item in (items or [])}
     dispatched = 0
     for row in nodes:
         if dispatched >= MAX_DISPATCH_PER_TICK:
             break
         node = dict(row)
-        if node["status"] != NODE_PENDING:
+        if node["status"] != NODE_PENDING or node["id"] in deferred:
             continue
         deps = _deps_of(node)
         if not all(by_key.get(d, {}).get("status") == NODE_DONE for d in deps):

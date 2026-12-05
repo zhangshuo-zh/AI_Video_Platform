@@ -238,6 +238,22 @@ def preflight(project_id: int, episode_id: int,
 
 
 
+def _existing_run_or_conflict(project_id, episode_id, idempotency_key):
+    busy = pipeline_repo.unfinished_for_episode(project_id, episode_id)
+    if idempotency_key:
+        existing = pipeline_repo.by_key(idempotency_key)
+        if existing is not None:
+            if existing["project_id"] != project_id:
+                raise PipelineConflict("这个幂等键已被别的项目占用")
+            return existing
+
+    if busy is not None:
+        raise PipelineConflict(
+            f"这一集已经有一条还没结束的生产运行（#{busy['id']}）；"
+            f"先把它取消或等它跑完，别排两套镜头作业")
+    return None
+
+
 def create_run(project_id: int, episode_id: int, template_id: int,
                created_by: int | None, idempotency_key: str | None = None) -> dict:
     """创建并立刻开始一次生产运行。
@@ -275,25 +291,16 @@ def create_run(project_id: int, episode_id: int, template_id: int,
             f"这一版产线不代发云端作业（要逐条确认费用）：{', '.join(cloud_nodes)}。"
             f"把模板里这些节点改成本地档，或到生成中心逐条提交。")
 
-    if idempotency_key:
-        existing = pipeline_repo.by_key(idempotency_key)
-        if existing is not None:
-            if existing["project_id"] != project_id:
-                raise PipelineConflict("这个幂等键已被别的项目占用")
-            return run_view(existing["id"])
-
-    busy = pipeline_repo.unfinished_for_episode(project_id, episode_id)
-    if busy is not None:
-        raise PipelineConflict(
-            f"这一集已经有一条还没结束的生产运行（#{busy['id']}）；"
-            f"先把它取消或等它跑完，别排两套镜头作业")
+    existing = _existing_run_or_conflict(project_id, episode_id, idempotency_key)
+    if existing is not None:
+        return run_view(existing["id"])
 
     # 预检的阻断项在这里一次性说完，别让人跑到第 3 镜才发现资产被删了。
     # 幂等重放已经在上面返回了，所以这一步只对"真的要新建"的运行生效。
     # 上面为了幂等与 409 那两道判断已经读过的那几行，这里直接交给预检复用——
     # 同一次"开始生产"不该把模板、集、镜头、未结束运行各问两遍（规则仍只有一份）。
     check = preflight(project_id, episode_id, template_id, rows={
-        "episode": episode, "shot_rows": shot_rows, "busy": busy, "template": template})
+        "episode": episode, "shot_rows": shot_rows, "busy": None, "template": template})
     if check["blocking"]:
         raise PipelineInvalid("生产前检查没过：" + "；".join(check["blocking"]))
 
@@ -301,6 +308,9 @@ def create_run(project_id: int, episode_id: int, template_id: int,
     nodes = expand_nodes(definition, snapshot)
     now = _now()
     with transaction():
+        existing = _existing_run_or_conflict(project_id, episode_id, idempotency_key)
+        if existing is not None:
+            return run_view(existing["id"])
         run = pipeline_repo.create_run(
             project_id=project_id, episode_id=episode_id,
             template_id=template["id"], template_version=template["version"],

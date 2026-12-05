@@ -260,7 +260,36 @@ class AgentRepository:
             grouped[int(row["run_id"])].append(row)
         return grouped
 
-    def update_step(self, step_id: int, patch: dict) -> sqlite3.Row:
+    def claim_step(self, step_id: int, expected: str, token: str, seconds: int) -> bool:
+        with get_conn() as conn:
+            return conn.execute(
+                """UPDATE agent_step SET status = 'running', execution_token = ?,
+                          lease_until = unixepoch() + ?, updated_at = datetime('now','localtime')
+                    WHERE id = ? AND status = ?
+                      AND EXISTS (SELECT 1 FROM agent_run WHERE id = agent_step.run_id
+                                   AND cancelled = 0 AND paused = 0 AND finished_at IS NULL)""",
+                (token, seconds, step_id, expected)).rowcount == 1
+
+    def renew_step(self, step_id: int, token: str, seconds: int) -> bool:
+        with get_conn() as conn:
+            return conn.execute(
+                """UPDATE agent_step SET lease_until = unixepoch() + ?
+                    WHERE id = ? AND status = 'running' AND execution_token = ?""",
+                (seconds, step_id, token)).rowcount == 1
+
+    def fail_lost_step(self, step_id: int) -> bool:
+        with get_conn() as conn:
+            return conn.execute(
+                """UPDATE agent_step SET status = 'failed', error_code = 'lost',
+                          error_message = '步骤执行中断且没有关联作业，请核对结果后重新发起',
+                          execution_token = NULL, lease_until = NULL,
+                          updated_at = datetime('now','localtime')
+                    WHERE id = ? AND status = 'running' AND job_id IS NULL
+                      AND (lease_until IS NULL OR lease_until < unixepoch())""",
+                (step_id,)).rowcount == 1
+
+    def update_step(self, step_id: int, patch: dict, *, expected: str | None = None,
+                    token: str | None = None) -> sqlite3.Row | None:
         """逐字段更新一步。列名白名单写死在这里：
         把外部传来的键直接拼进 SET 就是 SQL 注入的门，哪怕来源是 worker。
         """
@@ -285,13 +314,23 @@ class AgentRepository:
             fields["retry_count"] = int(patch["retry_count"])
         if not fields:
             return row
+        where = "id = ?"
+        params: list[int | str] = [int(step_id)]
+        if expected is not None:
+            where += " AND status = ?"
+            params.append(expected)
+        if token is not None:
+            where += " AND execution_token = ?"
+            params.append(token)
+            fields.update(execution_token=None, lease_until=None)
         sets = ", ".join(f"{key} = ?" for key in fields)
         with get_conn() as conn:
-            conn.execute(f"UPDATE agent_step SET {sets}, "
-                         "updated_at = datetime('now','localtime') WHERE id = ?",
-                         (*fields.values(), int(step_id)))
-            updated = self.step(step_id)
-            return updated if updated is not None else row
+            changed = conn.execute(f"UPDATE agent_step SET {sets}, "
+                                   f"updated_at = datetime('now','localtime') WHERE {where}",
+                                   (*fields.values(), *params))
+            if not changed.rowcount:
+                return None
+            return conn.execute("SELECT * FROM agent_step WHERE id = ?", (step_id,)).fetchone()
 
     def cancel_open_steps(self, run_id: int) -> int:
         """取消运行时代动作废。

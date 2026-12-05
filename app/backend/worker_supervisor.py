@@ -44,6 +44,7 @@ import time
 from pathlib import Path
 
 from config import BASE_DIR
+from worker_pkg import process_groups
 
 _audit_log = _get_logger(__name__)
 
@@ -292,6 +293,7 @@ def _worker_env() -> dict[str, str]:
     或部署时显式配了），以那个为准——与 `run.sh` 的 `[ -z ... ]` 判断同义。
     """
     env = dict(os.environ)
+    env[process_groups.GROUP_DIR_ENV] = str(PID_DIR)
     home = Path.home()
     if not env.get("FASTVIDEO_FASTMETAL_HOME") and (home / "FastVideo").is_dir():
         env["FASTVIDEO_FASTMETAL_HOME"] = str(home / "FastVideo")
@@ -679,10 +681,10 @@ def stop_one(pid: int, *, timeout: float = 8.0) -> dict:
     # 8 秒没退：跑着长作业时它可能正在收尾。强杀会留下 running 状态，
     # 由下一轮 `recover_stale` 收成 failed——这是既有机制，这里只如实说。
     try:
-        os.kill(pid, signal.SIGKILL)
+        process_groups.force_stop(PID_DIR, pid)
     except ProcessLookupError:
         pass
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "pid": pid,
                 "message": f"给 PID {pid} 发 SIGKILL 失败：{type(exc).__name__}"}
     # 发出信号不等于已经退出。未确认退出时保留 PID 和心跳供重试。
