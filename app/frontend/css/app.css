@@ -1681,10 +1681,10 @@ td.mono{font-family:var(--mono);font-size:11.5px}
 }
 .asset-filters .fv-pick-btn::after{top:50%;transform:translateY(-65%) rotate(45deg)}
 
-/* 列宽 232—340 之间自适应、靠左排：写成 1fr 的话，只有一条资产时
-   卡片会被拉到整行宽，指令 §3.1-D 要的"每行 3～4 张"就没了形状 */
-.asset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,340px));
-  justify-content:start;gap:16px;padding:16px}
+/* 列宽自 250px 起随容器自适应等分（auto-fill 在仅有 1 条时仍保留空列占位，不会把单卡拉成整行），
+   同时消除宽屏右侧留白；封面改用 4:3 且锚点偏上，避免角色发冠、头饰被顶部裁掉 */
+.asset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));
+  gap:16px;padding:16px}
 .asset-card{display:flex;flex-direction:column;border:1px solid var(--line-strong);
   border-radius:var(--r-card);background:var(--sheet);overflow:hidden;cursor:pointer;
   box-shadow:var(--sh-1);
@@ -1692,9 +1692,9 @@ td.mono{font-family:var(--mono);font-size:11.5px}
 .asset-card:hover{transform:translateY(-2px);border-color:var(--accent-line);box-shadow:var(--sh-2)}
 /* 卡片本身是 div，键盘靠里面那枚标题按钮；焦点要能看出整张卡被选中 */
 .asset-card:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
-.asset-cover{position:relative;aspect-ratio:16/10;background:var(--thumb);
+.asset-cover{position:relative;aspect-ratio:4/3;background:var(--thumb);
   display:flex;align-items:center;justify-content:center;overflow:hidden}
-.asset-cover img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s var(--ease)}
+.asset-cover img{width:100%;height:100%;object-fit:cover;object-position:center 12%;display:block;transition:transform .3s var(--ease)}
 .asset-card:hover .asset-cover img{transform:scale(1.03)}
 .asset-noimg{color:var(--ink-3)}
 .asset-noimg svg{width:40px;height:40px;display:block}
