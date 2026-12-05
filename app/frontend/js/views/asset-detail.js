@@ -3281,7 +3281,7 @@ export function mountDetail(root, id) {
             assetId: a.id,
             variantId: v.id,
             jobId: sub.job_id,
-            purpose: '封面定妆',
+            purpose: curKind === 'scene' ? '全景定调' : (curKind === 'prop' ? '正面全貌' : '封面定妆'),
             label: v.name,
             status: sub.status || 'queued',
             imported: false,
@@ -3291,7 +3291,14 @@ export function mountDetail(root, id) {
           pendingTurnaroundNotice = null;
           nextSection = 'profile';
           window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: { text: `已提交形态「${v.name}」保脸生图任务，完成后将自动归档到该形态`, kind: 'ok' },
+            detail: {
+              text: curKind === 'scene'
+                ? `已提交视角「${v.name}」生图任务，完成后将自动归档到该视角`
+                : (curKind === 'prop'
+                  ? `已提交形态「${v.name}」道具生图任务，完成后将自动归档到该形态`
+                  : `已提交形态「${v.name}」保脸生图任务，完成后将自动归档到该形态`),
+              kind: 'ok',
+            },
           }));
           openDetail('assets', a.id);
         } catch (err) {
@@ -3301,7 +3308,7 @@ export function mountDetail(root, id) {
         } finally {
           if (submitBtn.isConnected) {
             submitBtn.disabled = false;
-            submitBtn.textContent = '提交生成并归档到该形态';
+            submitBtn.textContent = `提交生成并归档到该${curKind === 'scene' ? '视角' : '形态'}`;
           }
         }
       });
