@@ -3058,6 +3058,9 @@ export function mountDetail(root, id) {
       const gvPromptLabel = curKind === 'scene'
         ? '视角生图提示词（提交前可微调）'
         : (curKind === 'prop' ? '形态生图提示词（提交前可微调）' : '保脸换装提示词（提交前可微调）');
+      const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
+      const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
+      const initLoraVal = tvLoraSel?.value ?? 'auto';
       const dialog = referenceDialog(gvTitle, `
         <p class="hint">${gvHint}</p>
         ${curKind === 'character' ? `
@@ -3066,6 +3069,18 @@ export function mountDetail(root, id) {
             ${renderVariantDimChecks(savedDims, 'data-gv-dim')}
           </div>` : ''}
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-gv-model>${optHtml}</select></label>
+        <div data-gv-comfy-wrap style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
+          <label data-gv-inst-wrap style="display:grid;gap:4px"><span>节点实例</span><select class="ctl" data-gv-inst>${initInstHtml}</select></label>
+          <label data-gv-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-gv-ckpt>${initCkptHtml}</select></label>
+          <label data-gv-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
+            <select class="ctl" data-gv-lora>
+              <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
+              <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
+              <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
+              <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
+            </select>
+          </label>
+        </div>
         <label style="display:grid;gap:5px">${gvPromptLabel} <textarea class="ctl" rows="4" data-gv-prompt>${escapeHtml(defaultPrompt)}</textarea></label>
         <p class="hint" data-gv-estimate></p>
         <div class="row" style="justify-content:flex-end;gap:8px">
@@ -3078,8 +3093,72 @@ export function mountDetail(root, id) {
           storageKey: 'asset_detail_image',
           healthLabel: HEALTH_LABEL,
           engineAriaLabel: '形态生图引擎',
+          requireRefImage: true,
         });
       }
+      const gvInstWrap = dialog.querySelector('[data-gv-inst-wrap]');
+      const gvCkptWrap = dialog.querySelector('[data-gv-ckpt-wrap]');
+      const gvLoraWrap = dialog.querySelector('[data-gv-lora-wrap]');
+      const gvInstSel = dialog.querySelector('[data-gv-inst]');
+      const gvCkptSel = dialog.querySelector('[data-gv-ckpt]');
+      const gvLoraSel = dialog.querySelector('[data-gv-lora]');
+      if (gvInstSel && tvInstSel?.value) gvInstSel.value = tvInstSel.value;
+      if (gvCkptSel && tvCkptSel?.value) gvCkptSel.value = tvCkptSel.value;
+      let gvComfyLoaded = false;
+      let gvInstCount = Math.max(0, (gvInstSel?.options?.length || 0) - (gvInstSel?.options?.[0]?.value === '' ? 1 : 0));
+      const applyGvComfyDisabled = (isComfy) => {
+        const instDisabled = !isComfy || gvInstCount <= 1;
+        gvInstWrap?.classList.toggle('is-disabled', instDisabled);
+        if (gvInstSel) gvInstSel.disabled = instDisabled;
+        const ckptMissing = gvComfyLoaded && checkpointData && !checkpointData.ok && !allComfyModels(checkpointData).length;
+        gvCkptWrap?.classList.toggle('is-disabled', !isComfy || ckptMissing);
+        if (gvCkptSel) gvCkptSel.disabled = !isComfy || ckptMissing;
+        gvLoraWrap?.classList.toggle('is-disabled', !isComfy);
+        if (gvLoraSel) gvLoraSel.disabled = !isComfy;
+      };
+      let gvCkptReq = 0;
+      const refreshGvCheckpoints = async (instId = null) => {
+        if (!gvCkptSel || !dialog.isConnected) return;
+        const req = ++gvCkptReq;
+        const data = await loadComfyCheckpoints({ force: false, instanceId: instId || undefined });
+        if (!dialog.isConnected || req !== gvCkptReq) return;
+        const currentInst = gvInstSel?.value ? Number(gvInstSel.value) : null;
+        if ((instId ?? null) !== currentInst) return;
+        checkpointData = data;
+        const preferred = gvCkptSel.value || tvCkptSel?.value || rememberedCheckpoint('comfyui');
+        const html = checkpointOptionsMarkup(data, preferred);
+        gvCkptSel.innerHTML = html;
+        if (preferred && [...gvCkptSel.options].some((o) => o.value === preferred)) gvCkptSel.value = preferred;
+        const [, prov] = (modelSel?.value || '').split('|');
+        applyGvComfyDisabled(prov === 'comfyui');
+      };
+      const syncGvComfy = async () => {
+        const [, prov] = (modelSel?.value || '').split('|');
+        const isComfy = prov === 'comfyui';
+        applyGvComfyDisabled(isComfy);
+        if (!isComfy || gvComfyLoaded) return;
+        gvComfyLoaded = true;
+        const instances = await loadComfyInstances();
+        if (!dialog.isConnected) return;
+        gvInstCount = instances.length;
+        if (gvInstSel) {
+          const preferredInst = gvInstSel.value || tvInstSel?.value || rememberedInstanceId();
+          gvInstSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
+          if (preferredInst && [...gvInstSel.options].some((o) => o.value === String(preferredInst))) {
+            gvInstSel.value = String(preferredInst);
+          }
+        }
+        applyGvComfyDisabled(true);
+        const chosenInst = gvInstSel?.value ? Number(gvInstSel.value) : null;
+        await refreshGvCheckpoints(chosenInst);
+      };
+      gvInstSel?.addEventListener('change', () => {
+        rememberInstanceId(gvInstSel.value);
+        void refreshGvCheckpoints(gvInstSel.value ? Number(gvInstSel.value) : null);
+      });
+      gvCkptSel?.addEventListener('change', () => {
+        if (gvCkptSel.value) rememberCheckpoint('comfyui', gvCkptSel.value);
+      });
       const promptEl = dialog.querySelector('[data-gv-prompt]');
       dialog.querySelectorAll('[data-gv-dim]').forEach((cb) => {
         cb.addEventListener('change', () => {
@@ -3104,6 +3183,7 @@ export function mountDetail(root, id) {
       const updateEstimate = () => {
         const [mode, prov, mod] = (modelSel?.value || '').split('|');
         const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
+        void syncGvComfy();
         if (mode !== 'cloud') estEl.textContent = '预计提交 1 条本地生图任务 · 无云端计费';
         else if (est?.unit_price_micros != null) estEl.textContent = `预计提交 1 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros, est.currency)}`;
         else estEl.textContent = `预计提交 1 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
@@ -3118,12 +3198,22 @@ export function mountDetail(root, id) {
         const [execMode, providerCode, modelCode] = picked;
         const estimate = estimateForImage(execMode, providerCode, modelCode);
         const isComfy = execMode === 'local' && providerCode === 'comfyui';
-        const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
-        const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
+        const chosenInstanceId = isComfy && (gvInstSel?.value || tvInstSel?.value)
+          ? Number(gvInstSel?.value || tvInstSel?.value)
+          : null;
+        const chosenCheckpoint = isComfy
+          ? String((gvCkptSel && !gvCkptSel.disabled ? gvCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : '')).trim()
+          : '';
+        const rawLora = isComfy
+          ? (gvLoraSel ? gvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
+          : '';
         const tvStyle = store.current?.art_style || '2d';
         const chosenLora = rawLora === 'auto'
           ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
           : rawLora;
+        const gvSize = curKind === 'scene'
+          ? { width: 1280, height: 720 }
+          : (curKind === 'prop' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 });
         submitBtn.disabled = true;
         submitBtn.textContent = '正在提交…';
         try {
@@ -3135,10 +3225,10 @@ export function mountDetail(root, id) {
             execution_mode: execMode,
             provider_code: providerCode,
             model_code: modelCode,
+            ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
             params: {
               image: refPath,
-              width: 768,
-              height: 1024,
+              ...gvSize,
               ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
               ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
             },
