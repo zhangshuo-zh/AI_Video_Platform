@@ -3681,7 +3681,7 @@ export function mountDetail(root, id) {
       }).join('')
       : `<option value="${escapeHtml(rawPick)}" selected>${escapeHtml(rawPick.replace(/\|/g, ' / '))}</option>`;
     const checksHtml = preFollowSpecs.map((sp) => `
-      <label class="chk" style="min-width:140px">
+      <label class="chk">
         <input type="checkbox" data-cc-purpose="${escapeHtml(sp.purpose)}" checked>
         <span>${escapeHtml(sp.label)}</span>
       </label>`).join('');
@@ -3705,7 +3705,7 @@ export function mountDetail(root, id) {
       </div>
       <div>
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
-        <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${checksHtml}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 20px">${checksHtml}</div>
       </div>
       <p class="hint" data-cc-estimate></p>
       <div class="row" style="justify-content:flex-end;gap:8px">
@@ -3778,9 +3778,11 @@ export function mountDetail(root, id) {
       if (!dialog.isConnected) return;
       ccInstCount = instances.length;
       if (ccInstSel) {
-        const instMarkup = instanceOptionsMarkup(instances, ccInstSel.value || tvInstSel?.value || rememberedInstanceId());
-        ccInstSel.innerHTML = instMarkup.html;
-        if (instMarkup.value) ccInstSel.value = instMarkup.value;
+        const preferredInst = ccInstSel.value || tvInstSel?.value || rememberedInstanceId();
+        ccInstSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
+        if (preferredInst && [...ccInstSel.options].some((o) => o.value === String(preferredInst))) {
+          ccInstSel.value = String(preferredInst);
+        }
       }
       applyComfyDisabledState(true);
       const chosenInst = ccInstSel?.value ? Number(ccInstSel.value) : null;
