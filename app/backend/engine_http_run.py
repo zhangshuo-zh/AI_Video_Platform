@@ -302,7 +302,7 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
             ),
             timeout=timeout,
             max_bytes=MAX_JSON_BYTES,
-            retries=1,  # 断连时 ComfyUI 可能已接单，提交只发一次。
+            retries=3,  # 本地/自建 ComfyUI 遇到隧道瞬断/超时默认重试 3 次；云端计费仍走手动核对/重试。
         )
         submitted = json.loads(raw.decode("utf-8", "replace"))
         if not isinstance(submitted, dict):

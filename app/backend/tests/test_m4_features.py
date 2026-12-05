@@ -358,7 +358,8 @@ def test_m4_comfyui_submit_failure_does_not_requeue(tmp_path, monkeypatch, reply
     )
 
     assert code == 1
-    assert requests_seen == [("POST", "/prompt")]
+    expected_attempts = 1 if reply == "invalid-shape" else 3
+    assert requests_seen == [("POST", "/prompt")] * expected_attempts
     receipt = json.loads(receipt_path.read_text())
     assert receipt["error"] == "comfyui_submit_failed"
     assert receipt["submission_uncertain"] is True
