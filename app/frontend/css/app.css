@@ -2261,7 +2261,7 @@ td input[type="checkbox"],td input[type="radio"]{accent-color:var(--accent);curs
 .modal{
   position:fixed;inset:0;background:var(--scrim);
   -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
-  display:flex;align-items:center;justify-content:center;z-index:var(--z-pop);padding:24px;
+  display:flex;align-items:center;justify-content:center;z-index:var(--z-top);padding:24px;
   animation:fade-in .12s var(--ease);
 }
 .modal[hidden]{display:none}

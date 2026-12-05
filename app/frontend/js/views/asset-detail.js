@@ -1363,10 +1363,11 @@ export function mountDetail(root, id) {
         if (!ok || !jobDrawer.isConnected) return;
         const created = await run('重试', () => api.retryJob(job.id, { confirmUncertain: !!preview?.submission_uncertain }), { btn: retryBtn });
         if (!created) return;
+        closeAdJobDrawer();
         window.dispatchEvent(new CustomEvent('app:toast', {
           detail: { text: `已提交重试作业${created.id ? ` #${created.id}` : ''}`, kind: 'ok' },
         }));
-        if (created.id && jobDrawer.isConnected) void openAdJobDrawer(created.id);
+        if (root.isConnected) refresh();
       });
       jobDrawerBody.querySelector('[data-ad-open-comfy-graph]')?.addEventListener('click', () => {
         void openComfyGraphModal(job, {
