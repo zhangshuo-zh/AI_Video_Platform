@@ -468,9 +468,9 @@ function renderCharacterTools(data, isNew, hidden) {
             ${leadOptHtml}
           </select>
         </label>
-        <label class="ad-character-field" id="ad-tv-lead-ckpt-wrap" hidden><span>首图 Checkpoint</span>
-          <select class="ctl" id="ad-tv-lead-ckpt" aria-label="首图 ComfyUI Checkpoint">
-            <option value="">自动匹配（加载中…）</option>
+        <label class="ad-character-field is-disabled" id="ad-tv-lead-ckpt-wrap"><span>首图 Checkpoint</span>
+          <select class="ctl" id="ad-tv-lead-ckpt" aria-label="首图 ComfyUI Checkpoint" disabled>
+            <option value="">未选择接力 ComfyUI</option>
           </select>
         </label>
         <label class="ad-character-field" id="ad-tv-tpl-wrap" hidden><span>工作流模板</span>
@@ -2092,10 +2092,22 @@ export function mountDetail(root, id) {
 
   let leadCheckpointRequest = 0;
   const syncLeadCheckpoint = async () => {
-    const show = tvModeSel?.value !== 'single' && leadSel?.value.split('|')[1] === 'comfyui';
-    leadCkptWrap.hidden = !show;
+    const inQuad = tvModeSel?.value !== 'single';
+    const isComfyLead = leadSel?.value.split('|')[1] === 'comfyui';
+    const enabled = inQuad && isComfyLead;
+    if (leadCkptWrap) {
+      leadCkptWrap.hidden = !inQuad;
+      leadCkptWrap.classList.toggle('is-disabled', !enabled);
+    }
+    if (leadCkptSel) leadCkptSel.disabled = !enabled;
     const request = ++leadCheckpointRequest;
-    if (!show) return;
+    if (!enabled) {
+      if (leadCkptSel && !leadCkptSel.value) {
+        leadCkptSel.innerHTML = '<option value="">未选择接力 ComfyUI</option>';
+      }
+      renderTvPreview();
+      return;
+    }
     const data = await loadComfyCheckpoints({ instanceId: isComfySelected() && tvInstSel?.value ? Number(tvInstSel.value) : null });
     if (request !== leadCheckpointRequest || !leadCkptSel.isConnected) return;
     const previous = leadCkptSel.value;
@@ -2210,7 +2222,7 @@ export function mountDetail(root, id) {
     const isQuad = (tvModeSel?.value || 'quad') === 'quad';
     const leadPicked = (isQuad && leadSel && !leadWrap?.hidden && leadSel.value) ? leadSel.value.split('|') : null;
     const [leadExecMode, leadProviderCode, leadModelCode] = leadPicked?.length === 3 ? leadPicked : [execMode, providerCode, modelCode];
-    const leadCkpt = leadCkptSel?.value.trim() || '';
+    const leadCkpt = (leadCkptSel && !leadCkptSel.disabled) ? leadCkptSel.value.trim() : '';
     const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled)
       ? tvCkptSel.value.trim() : '';
     const isHybrid = Boolean(leadPicked?.length === 3 && (leadSel.value !== tvModelSel.value
