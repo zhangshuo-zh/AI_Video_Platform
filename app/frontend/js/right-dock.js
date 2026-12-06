@@ -356,8 +356,12 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     }, delay);
   };
 
+  const hasBlockingOverlay = () => Boolean(
+    document.querySelector('dialog[open], .modal:not([hidden]), .drawer:not([hidden])'),
+  );
+
   const openDock = () => {
-    if (!isEnabled()) return;
+    if (!isEnabled() || hasBlockingOverlay()) return;
     clearTimeout(closeTimer); closeTimer = 0;
     const wasOpen = dock.classList.contains('open');
     if (!wasOpen) {
@@ -428,6 +432,10 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
 
   document.addEventListener('pointermove', (e) => {
     if (!isEnabled()) return;
+    if (hasBlockingOverlay()) {
+      if (dock.classList.contains('open')) closeDock();
+      return;
+    }
     const gate = document.getElementById('gate');
     if (gate && !gate.hidden) return;
     lastDx = e.clientX - lastX;
@@ -519,4 +527,15 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
   window.addEventListener('resize', () => {
     if (window.innerWidth <= 860) closeDock();
   });
+
+  if (typeof MutationObserver === 'function' && document.body) {
+    new MutationObserver(() => {
+      if (dock.classList.contains('open') && hasBlockingOverlay()) closeDock();
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open', 'hidden'],
+    });
+  }
 }
