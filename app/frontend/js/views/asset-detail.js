@@ -2634,8 +2634,8 @@ export function mountDetail(root, id) {
             purpose: '材质细节',
             label: '材质细节',
             prompt: buildSlotPrompt(
-              `${styleEn}, macro close-up of prop surface textures, engravings, wear marks and mechanical joints, clean neutral background`,
-              `${styleZh}【道具材质与工艺细节特写，无人物】微距展示表面质感、刻纹、磨损痕迹与结构部件细节：`,
+              `${styleEn}, extreme 10x macro close-up of prop surface textures, engravings, clasp craftsmanship, patina and joints, cropped tightly so full prop is NOT visible, shallow depth of field, clean neutral background`,
+              `${styleZh}【道具材质与工艺超近景微距特写，无人物，严禁拍出完整道具全貌】10倍微距聚焦局部表面质感、刻纹、包角金属锈迹与机关接缝：`,
               singleAnchorSource,
             ),
             params: propSqParams,
@@ -2644,8 +2644,8 @@ export function mountDetail(root, id) {
             purpose: '展开状态',
             label: '展开状态',
             prompt: buildSlotPrompt(
-              `${styleEn}, isolated prop in activated or open state, glowing or unfolded functional parts, clean neutral background, no hands`,
-              `${styleZh}【道具展开或激活触发状态展示，无人物手部，干净纯色背景】展现该道具打开、发光或工作态的形态特征：`,
+              `${styleEn}, isolated prop genuinely opened into its activated/unfolded state, lid or casing swung open revealing hollow recessed interior compartment and glowing/functional inner mechanism (NOT sealed shut, NO duplicate closed lid), clean neutral background, no hands`,
+              `${styleZh}【道具真正打开/激活触发状态展示，无人物手部，干净纯色背景】盖子或外壳彻底开启，清晰露出内部凹陷空腔与核心机关/发光结构（严禁出现双层盖子或顶面仍闭合）：`,
               singleAnchorSource,
             ),
             params: propSqParams,
@@ -3632,15 +3632,15 @@ export function mountDetail(root, id) {
           ? [
             {
               key: 'multi', purpose: '比例对照', label: '比例对照', width: 1024, height: 768,
-              prompt: `Keep the exact same prop object, materials, silhouette, and markings from the reference prop image (no characters, no hands); generate front, side, and back orthographic views for "${v.name}" on clean white background: ${viewDesc}`,
+              prompt: `Change layout from the single angled view in the reference prop image into a 3-view orthographic turnaround sheet for "${v.name}" (no characters, no hands, NO single-object copy): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale bar on a pure solid white background, preserving the exact prop materials and markings`,
             },
             {
               key: 'detail', purpose: '材质细节', label: '材质细节', width: 1024, height: 1024,
-              prompt: `Keep the exact same prop object, materials, and markings from the reference prop image (no characters, no hands); render a macro close-up of surface textures and mechanical details for "${v.name}": ${viewDesc}`,
+              prompt: `Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp craftsmanship, patina, and material grain of "${v.name}" from the reference prop image (crop tightly so the full prop is NOT visible; shallow depth of field, clean neutral background, no characters, no hands)`,
             },
             {
               key: 'state', purpose: '展开状态', label: '展开状态', width: 1024, height: 1024,
-              prompt: `Keep the exact same prop object from the reference prop image (no characters, no hands); render the activated or unfolded state for "${v.name}" on clean neutral background: ${viewDesc}`,
+              prompt: `Transform the closed prop "${v.name}" from the reference prop image into its genuinely open / activated state while preserving the exact same materials and ornamentation (no characters, no hands): swing the lid/cover completely open to reveal the hollow recessed interior compartment and functional inner mechanism (do NOT leave a closed flat lid sealed on top; single unified open object on clean neutral background)`,
             },
           ]
           : [
@@ -3896,17 +3896,17 @@ export function mountDetail(root, id) {
           },
           {
             purpose: '比例对照', label: '比例对照',
-            prompt: 'Keep the exact same single prop object, proportions, and materials from the reference image; generate a clean prop turnaround sheet showing front, side, and back orthographic views with a clean minimal scale reference bar alongside on a pure solid white background, NO characters or hands',
+            prompt: 'Change layout from the single angled view in the reference image into a 3-view orthographic prop turnaround sheet (NO single-object copy): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale reference bar on a pure solid white background, preserving the exact prop materials and markings, NO characters or hands',
             params: propRatioParams,
           },
           {
             purpose: '材质细节', label: '材质细节',
-            prompt: 'Keep the exact same prop object, materials, and engravings from the reference image; generate a macro close-up of surface textures, craftsmanship, wear marks, and mechanical joints on a clean neutral background, NO characters or hands',
+            prompt: 'Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp/hinge craftsmanship, wear marks, and material grain from the reference image (crop tightly so the full prop is NOT visible; shallow depth of field on a clean neutral background, NO characters or hands)',
             params: propSqParams,
           },
           {
             purpose: '展开状态', label: '展开状态',
-            prompt: 'Keep the exact same prop object, silhouette, and materials from the reference image; show the isolated prop in its activated or open state with glowing or unfolded functional parts on a clean neutral background, NO characters or hands',
+            prompt: 'Transform the closed prop from the reference image into its genuinely open / activated state while preserving the exact same materials and ornamentation: swing the lid/cover completely open to reveal the hollow recessed interior compartment and glowing or functional inner mechanism (do NOT leave a closed flat lid sealed on top; single unified open object on a clean neutral background, NO characters or hands)',
             params: propSqParams,
           },
         ];
