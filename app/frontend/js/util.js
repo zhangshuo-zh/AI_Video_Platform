@@ -160,16 +160,27 @@ export function confirmDanger({ title = '确认操作', body = '', okText = '确
       document.body.appendChild(dangerHost);
       const done = (v) => { const r = dangerResolve; hideDanger(); if (r) r(v); };
       dangerHost.addEventListener('click', (e) => {
-        if (e.target === dangerHost || e.target.closest('[data-d-cancel]')) done(false);
-        else if (e.target.closest('[data-d-ok]')) done(true);
+        if (e.target === dangerHost || e.target.closest('[data-d-cancel]')) {
+          e.stopPropagation();
+          done(false);
+        } else if (e.target.closest('[data-d-ok]')) {
+          e.stopPropagation();
+          done(true);
+        }
       });
       dangerHost.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') done(false);
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          done(false);
+        }
       });
       // 也登记进全局 Escape 表：确认钮虽然抢了焦点，但人可能 Tab 到取消钮，
       // 那时 keydown 仍在这个弹窗里——两条路都指向同一个 done(false)
       bindModalDismiss(dangerHost, () => done(false));
     }
+    const openDialog = [...document.querySelectorAll('dialog[open]')].pop();
+    const mountTarget = openDialog || document.body;
+    if (dangerHost.parentNode !== mountTarget) mountTarget.appendChild(dangerHost);
     dangerResolve = resolve;
     dangerHost.querySelector('[data-d-title]').textContent = title;
     dangerHost.querySelector('[data-d-body]').innerHTML = body;   // 调用方负责转义
@@ -185,6 +196,9 @@ export function confirmDanger({ title = '确认操作', body = '', okText = '确
 function hideDanger() {
   if (!dangerHost) return;
   dangerHost.hidden = true;
+  if (dangerHost.parentNode !== document.body) {
+    document.body.appendChild(dangerHost);
+  }
   dangerResolve = null;
 }
 
