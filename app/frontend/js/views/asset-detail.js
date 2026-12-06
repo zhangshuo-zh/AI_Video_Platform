@@ -169,7 +169,7 @@ let nextSection = null;
 let keepDrawCardAssetId = null; // 生成角色设定集后保持抽卡面板展开，方便连续重抽或再抽新角色
 let basicDraft = null;
 
-const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt';
+const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt, #ad-prompt-en';
 const PROMPT_HISTORY_LIMIT = 8;
 const COMPLETE_COVER_META = {
   character: {
@@ -813,6 +813,10 @@ export async function renderDetail(id) {
                 <textarea id="ad-prompt" class="ctl" rows="5" maxlength="1000"
                           placeholder="可先写几个关键特征词，再点下方「AI 完善提示词」扩写润色"${canEdit ? '' : ' disabled'}
                     >${escapeHtml(a.consistency_prompt)}</textarea>
+                <label class="ad-prompt-en-label" for="ad-prompt-en" style="display:block;font-size:12px;color:var(--ink-2);margin-top:8px;margin-bottom:4px">英文生图提示词（本地 ComfyUI / FLUX 自动使用英文，云端模型自动使用上方中文）</label>
+                <textarea id="ad-prompt-en" class="ctl" rows="3" maxlength="1000"
+                          placeholder="留空时在本地 ComfyUI / FLUX 生图前会自动翻译；也可点击右侧「译为英文」或手动微调"${canEdit ? '' : ' disabled'}
+                    >${escapeHtml(a.consistency_prompt_en || '')}</textarea>
                 ${canEdit ? `<div class="ad-ai-bar">
                 ${store.can('job:submit') && store.currentId ? (() => {
                   const textOpts = data.textOptions || [];
@@ -835,6 +839,7 @@ export async function renderDetail(id) {
                         ${optHtml || '<option value="">暂无可用文本模型</option>'}
                       </select>
                       <button type="button" class="btn sm" id="ad-ai-refine">✨ AI 完善提示词</button>
+                      <button type="button" class="btn sm" id="ad-ai-translate" title="将上方中文一致性提示词提炼翻译为 FLUX/ComfyUI 专用英文短语">🌐 译为英文</button>
                     </div>
                   `;
                 })() : ''}
@@ -1540,6 +1545,7 @@ export function mountDetail(root, id) {
       name,
       summary: root.querySelector('#ad-summary').value.trim(),
       consistency_prompt: root.querySelector('#ad-prompt').value.trim(),
+      consistency_prompt_en: root.querySelector('#ad-prompt-en')?.value.trim() || '',
       tags: split(root.querySelector('#ad-tags').value),
       aliases: split(root.querySelector('#ad-aliases').value),
       appearance_attrs: collectAppearanceAttrs(),
@@ -1835,6 +1841,8 @@ export function mountDetail(root, id) {
       root.querySelector('#ad-aliases').value = (out.aliases || []).join(', ');
       fillAppearanceAttrs(out.appearance_attrs || {});
       root.querySelector('#ad-prompt').value = out.consistency_prompt || '';
+      const promptEnEl = root.querySelector('#ad-prompt-en');
+      if (promptEnEl && out.image_prompt_en) promptEnEl.value = out.image_prompt_en.trim();
       if (attrsStatus) attrsStatus.textContent = '';
       randImagePromptEn = (out.image_prompt_en || '').trim();
       randPromptZhSnapshot = (out.consistency_prompt || '').trim();
@@ -2406,8 +2414,9 @@ export function mountDetail(root, id) {
       || (leadProviderCode === 'comfyui' && leadCkpt && leadCkpt !== chosenCheckpoint)));
     const coreDesc = payload.consistency_prompt || payload.summary || payload.name;
     const isLocalImg = execMode === 'local';
-    const hasFreshEn = Boolean(randImagePromptEn && payload.consistency_prompt.trim() === randPromptZhSnapshot);
-    const enCore = hasFreshEn ? randImagePromptEn : coreDesc;
+    const persistedEn = (payload.consistency_prompt_en || '').trim();
+    const hasFreshEn = Boolean(persistedEn || (randImagePromptEn && payload.consistency_prompt.trim() === randPromptZhSnapshot));
+    const enCore = persistedEn || (hasFreshEn ? randImagePromptEn : coreDesc);
     const isMflux = providerCode === 'mflux';
 
     const buildSlotPrompt = (enPrefix, zhPrefix, sourceText = null) => {
@@ -2863,6 +2872,43 @@ export function mountDetail(root, id) {
   root.querySelector('#ad-tv-settings')?.addEventListener('change', renderTvPreview);
   if (imageCard && !imageCard.hidden) void syncComfyCheckpoint();
 
+  const ensureEnglishPrompt = async (payload, { silent = false } = {}) => {
+    if (!payload || (payload.consistency_prompt_en || '').trim() || !payload.consistency_prompt || !store.currentId) {
+      return payload?.consistency_prompt_en || '';
+    }
+    const modelSel = root.querySelector('#ad-ai-model') || root.querySelector('#ad-rand-model');
+    const picked = modelSel?.value ? modelSel.value.split('|') : null;
+    const mode = picked && picked.length === 3 ? picked[0] : 'auto';
+    const providerCode = picked && picked.length === 3 ? picked[1] : null;
+    const modelCode = picked && picked.length === 3 ? picked[2] : null;
+    if (!silent) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: '正在将中文提示词自动翻译为 FLUX 英文短语…', kind: 'info' },
+      }));
+    }
+    try {
+      const res = await api.assetTranslatePrompt(store.currentId, {
+        kind: payload.kind || currentKind(),
+        consistency_prompt: payload.consistency_prompt,
+        execution_mode: mode,
+        provider_code: providerCode,
+        model_code: modelCode,
+      });
+      const en = String(res?.image_prompt_en || '').trim().slice(0, 1000);
+      if (en) {
+        const promptEnEl = root.querySelector('#ad-prompt-en');
+        if (promptEnEl && promptEnEl.isConnected) {
+          promptEnEl.value = en;
+          onBasicFieldsChanged();
+        }
+        payload.consistency_prompt_en = en;
+      }
+      return en;
+    } catch {
+      return '';
+    }
+  };
+
   saveTvBtn?.addEventListener('click', async () => {
     if (savingAsset) return;
     const payload = buildAssetPayload();
@@ -2874,6 +2920,11 @@ export function mountDetail(root, id) {
           detail: { text: '正在连接 ComfyUI 并核验权重…', kind: 'info' },
         }));
         await syncComfyCheckpointsOnly({ force: true, notify: true });
+        if (unmounted || !saveTvBtn.isConnected) return;
+      }
+      const pickedMode = tvModelSel?.value.split('|')[0] || '';
+      if (pickedMode === 'local' && !payload.consistency_prompt_en && payload.consistency_prompt) {
+        await ensureEnglishPrompt(payload);
         if (unmounted || !saveTvBtn.isConnected) return;
       }
       const plan = buildTurnaroundPlan(payload);
@@ -4369,6 +4420,7 @@ export function mountDetail(root, id) {
   }
 
   const aiBtn = root.querySelector('#ad-ai-refine');
+  const aiTranslateBtn = root.querySelector('#ad-ai-translate');
   const aiStatus = root.querySelector('#ad-ai-status');
   const aiUndo = root.querySelector('#ad-ai-undo');
   let prevPromptBeforeAi = null;
@@ -4380,6 +4432,34 @@ export function mountDetail(root, id) {
       prevPromptBeforeAi = null;
       aiUndo.hidden = true;
       if (aiStatus) aiStatus.textContent = '已还原为润色前的关键词';
+    }
+  });
+  aiTranslateBtn?.addEventListener('click', async () => {
+    const zh = root.querySelector('#ad-prompt')?.value.trim() || '';
+    if (!zh) {
+      if (aiStatus) aiStatus.textContent = '请先填写中文一致性提示词，再翻译为英文。';
+      root.querySelector('#ad-prompt')?.focus();
+      return;
+    }
+    aiTranslateBtn.disabled = true;
+    const prevText = aiTranslateBtn.textContent;
+    aiTranslateBtn.textContent = '翻译中…';
+    if (aiStatus) aiStatus.textContent = '正在翻译提炼为 FLUX 英文短语…';
+    try {
+      const en = await ensureEnglishPrompt({
+        kind: currentKind(),
+        consistency_prompt: zh,
+        consistency_prompt_en: '',
+      }, { silent: true });
+      if (!aiTranslateBtn.isConnected) return;
+      if (aiStatus) {
+        aiStatus.textContent = en ? '已生成英文生图提示词，可直接微调或点保存。' : '翻译结果为空，请检查文本模型配置。';
+      }
+    } finally {
+      if (aiTranslateBtn.isConnected) {
+        aiTranslateBtn.disabled = false;
+        aiTranslateBtn.textContent = prevText;
+      }
     }
   });
   aiBtn?.addEventListener('click', async () => {
@@ -4490,6 +4570,17 @@ export function mountDetail(root, id) {
             recordFormSnapshot('扩写前');
             prevPromptBeforeAi = promptEl.value;
             promptEl.value = cleaned.slice(0, 1000);
+            const refinedEn = String(res.fields?.image_prompt_en || '').trim();
+            const promptEnEl = root.querySelector('#ad-prompt-en');
+            if (promptEnEl && refinedEn) {
+              promptEnEl.value = refinedEn.slice(0, 1000);
+            } else if (promptEnEl && store.currentId) {
+              void ensureEnglishPrompt({
+                kind: currentKind(),
+                consistency_prompt: promptEl.value,
+                consistency_prompt_en: '',
+              }, { silent: true });
+            }
             promptEl.focus();
             onBasicFieldsChanged();
             recordFormSnapshot('AI扩写');

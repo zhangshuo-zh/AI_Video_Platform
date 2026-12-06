@@ -608,7 +608,15 @@ def test_refine_asset_prompt_chatgpt_and_guards(client, as_role, seeded, monkeyp
 
     def fake_chatgpt(user_id, project_id, instruction, model, deadline):
         captured.append((instruction, model))
-        return json.dumps({"prompt": "玄色破损道袍，衣摆撕裂，肩甲微裂带灰尘痕迹"}, ensure_ascii=False), "gpt-6.1-terra"
+        return json.dumps({
+            "prompt": "玄色破损道袍，衣摆撕裂，肩甲微裂带灰尘痕迹",
+            "image_prompt_en": (
+                "dark charcoal robe with a torn lower hem, distinct layers of frayed fabric along the edge, "
+                "a narrow crack across the shoulder plate, fine traces of pale dust settled in the crack, "
+                "the same dark fabric and damaged armor visible from every angle, consistent placement of the tear "
+                "in front and side views"
+            ),
+        }, ensure_ascii=False), "gpt-6.1-terra"
 
     monkeypatch.setattr(asset_random, "_run_chatgpt", fake_chatgpt)
     with as_role("editor") as ed:

@@ -7,8 +7,10 @@
   NULL 比不中，所以这条测的是"我没写错注释"。
 - 被镜头引用的资产不给删，且不给 force 旁路。
 """
+import json
 import uuid
 
+import pytest
 
 from db import get_conn
 
@@ -106,6 +108,110 @@ def test_删项目不会删掉全局资产(as_role, fresh_project):
 
 
 # ---------------------------------------------------------------- 编辑
+def test_asset_english_prompt_round_trip(as_role, fresh_project):
+    pid = fresh_project("editor")
+    editor = as_role("editor")
+    assert _mk_asset(editor, pid)["consistency_prompt_en"] == ""
+    chinese = "黄铜表壳，边缘磨损"
+    english = "brushed brass case, worn rim"
+    asset = _mk_asset(editor, pid, consistency_prompt=chinese, consistency_prompt_en="  " + english + "  ")
+    path = f"/api/assets/{asset['id']}"
+    assert asset["consistency_prompt_en"] == english
+    assert editor.get(path).json()["consistency_prompt_en"] == english
+
+    payload = {"kind": asset["kind"], "name": asset["name"], "consistency_prompt": chinese}
+    long_prompt = "antique brass, " * 70
+    updated = editor.put(path, json={**payload, "consistency_prompt_en": long_prompt})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["consistency_prompt_en"] == long_prompt[:1000]
+    assert updated.json()["version"] != asset["version"]
+    listed = editor.get(f"/api/projects/{pid}/assets").json()
+    stored = next(row for row in listed if row["id"] == asset["id"])
+    assert (stored["consistency_prompt"], stored["consistency_prompt_en"]) == (chinese, long_prompt[:1000])
+    assert editor.put(path, json=payload).json()["consistency_prompt_en"] == long_prompt[:1000]
+    assert editor.put(path, json={**payload, "consistency_prompt_en": ""}).status_code == 200
+    assert editor.get(path).json()["consistency_prompt_en"] == ""
+    assert _mk_asset(editor, pid, consistency_prompt_en=long_prompt)["consistency_prompt_en"] == long_prompt[:1000]
+
+
+def test_refine_returns_both_prompts(as_role, fresh_project, monkeypatch):
+    from services import asset_random
+
+    english = (
+        "round brass pocket watch with a narrow raised rim, hinged lid engraved with three concentric rings, "
+        "small winding crown set above the face, fine scratches along the edge of the case, "
+        "brushed metal catching a soft warm reflection, matching proportions and placement of every visible part "
+        "across front and side views"
+    )
+    chinese = "圆形黄铜怀表，窄凸缘，翻盖刻有三圈同心纹，顶部旋钮，边缘有细划痕，拉丝金属反射暖光，各视角比例一致"
+
+    def ollama(instruction, model, deadline):
+        assert "怀表" in instruction and "image_prompt_en" in instruction
+        return json.dumps({"prompt": chinese, "image_prompt_en": english}), "local-model"
+
+    monkeypatch.setattr(asset_random, "_run_ollama", ollama)
+    pid = fresh_project("editor")
+    response = as_role("editor").post(f"/api/projects/{pid}/assets/refine-prompt", json={
+        "kind": "prop", "draft_prompt": "怀表", "execution_mode": "local",
+    })
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert (data["prompt"], data["image_prompt_en"]) == (chinese, english)
+    assert (data["provider"], data["model"]) == ("ollama", "local-model")
+
+
+def test_translate_prompt_routes_and_checks_write_access(client, as_role, fresh_project, monkeypatch):
+    from services import asset_random
+
+    pid = fresh_project("editor")
+    path = f"/api/projects/{pid}/assets/translate-prompt"
+    chinese = "黄铜表壳，边缘磨损"
+    english = "brass watch case, worn rim"
+    payload = {"kind": "prop", "consistency_prompt": chinese, "execution_mode": "cloud",
+               "provider_code": "gemini", "model_code": "test-model"}
+    calls = []
+
+    def gemini(instruction, model, deadline):
+        calls.append(model)
+        assert chinese in instruction and "道具" in instruction and "FLUX/SDXL" in instruction
+        return json.dumps({"image_prompt_en": english}), model
+
+    monkeypatch.setattr(asset_random, "_run_gemini", gemini)
+    assert client.post(path, json=payload).status_code == 401
+    assert as_role("viewer").post(path, json=payload).status_code == 403
+    assert as_role("outsider").post(path, json=payload).status_code == 404
+    editor = as_role("editor")
+    assert editor.post(path, json={**payload, "consistency_prompt": "   "}).status_code == 422
+    assert not calls
+    response = editor.post(path, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"image_prompt_en": english, "provider": "gemini", "model": "test-model"}
+    assert calls == ["test-model"]
+
+
+@pytest.mark.parametrize(("route", "english"), [
+    ("refine-prompt", None),
+    ("refine-prompt", "brass " * 49),
+    ("refine-prompt", "brass " * 141),
+    ("refine-prompt", "brass " * 50 + "黄铜"),
+    ("translate-prompt", "brass case, 黄铜"),
+    ("translate-prompt", "brass case with a worn edge"),
+])
+def test_invalid_model_prompt_is_rejected(as_role, fresh_project, monkeypatch, route, english):
+    from services import asset_random
+
+    reply = {"prompt": "黄铜外壳"}
+    if english is not None:
+        reply["image_prompt_en"] = english
+    monkeypatch.setattr(asset_random, "_run_ollama", lambda *_: (json.dumps(reply), "local-model"))
+    pid = fresh_project("editor")
+    source_field = "draft_prompt" if route == "refine-prompt" else "consistency_prompt"
+    response = as_role("editor").post(f"/api/projects/{pid}/assets/{route}", json={
+        "execution_mode": "local", source_field: "黄铜外壳",
+    })
+    assert response.status_code == 502, response.text
+
+
 def test_整体编辑生效并带标签别名(as_role, fresh_project):
     pid = fresh_project("editor")
     a = _mk_asset(as_role("editor"), pid)

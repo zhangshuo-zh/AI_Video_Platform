@@ -19,6 +19,8 @@ from schemas.assets import (
     AssetRefinePromptOut,
     AssetRerollAttrIn,
     AssetRerollAttrOut,
+    AssetTranslatePromptIn,
+    AssetTranslatePromptOut,
 )
 
 import asset_studio
@@ -250,18 +252,19 @@ def import_asset_inbox(project_id: int, user=Depends(require_permission("asset:w
     return _content_call(asset_media.import_inbox_images, project_id, int(user["id"]), is_manager(user))
 
 
+def _asset_text_call(operation, project_id: int, payload, request: Request, user):
+    ensure(user, project_id, "write")
+    client = request.client.host if request.client else ""
+    allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
+    return _content_call(operation, project_id, int(user["id"]), payload, allow_auto_start=allow_auto_start)
+
+
 @router.post("/projects/{project_id}/assets/random-character",
              response_model=AssetRandomCharacterOut)
 def random_character_asset(project_id: int, payload: AssetRandomCharacterIn,
                            request: Request,
                            user=Depends(require_permission("asset:write"))) -> AssetRandomCharacterOut:
-    ensure(user, project_id, "write")
-    client = request.client.host if request.client else ""
-    allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
-    return _content_call(
-        asset_random.random_character, project_id, int(user["id"]), payload,
-        allow_auto_start=allow_auto_start,
-    )
+    return _asset_text_call(asset_random.random_character, project_id, payload, request, user)
 
 
 @router.post("/projects/{project_id}/assets/reroll-attribute",
@@ -269,13 +272,7 @@ def random_character_asset(project_id: int, payload: AssetRandomCharacterIn,
 def reroll_character_attribute_asset(project_id: int, payload: AssetRerollAttrIn,
                                      request: Request,
                                      user=Depends(require_permission("asset:write"))) -> AssetRerollAttrOut:
-    ensure(user, project_id, "write")
-    client = request.client.host if request.client else ""
-    allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
-    return _content_call(
-        asset_random.reroll_character_attribute, project_id, int(user["id"]), payload,
-        allow_auto_start=allow_auto_start,
-    )
+    return _asset_text_call(asset_random.reroll_character_attribute, project_id, payload, request, user)
 
 
 @router.post("/projects/{project_id}/assets/refine-prompt",
@@ -283,13 +280,13 @@ def reroll_character_attribute_asset(project_id: int, payload: AssetRerollAttrIn
 def refine_asset_prompt_route(project_id: int, payload: AssetRefinePromptIn,
                               request: Request,
                               user=Depends(require_permission("asset:write"))) -> AssetRefinePromptOut:
-    ensure(user, project_id, "write")
-    client = request.client.host if request.client else ""
-    allow_auto_start = client in engine_launch.LOOPBACK and is_manager(user)
-    return _content_call(
-        asset_random.refine_asset_prompt, project_id, int(user["id"]), payload,
-        allow_auto_start=allow_auto_start,
-    )
+    return _asset_text_call(asset_random.refine_asset_prompt, project_id, payload, request, user)
+
+
+@router.post("/projects/{project_id}/assets/translate-prompt", response_model=AssetTranslatePromptOut)
+def translate_asset_prompt_route(project_id: int, payload: AssetTranslatePromptIn, request: Request,
+                                 user=Depends(require_permission("asset:write"))) -> AssetTranslatePromptOut:
+    return _asset_text_call(asset_random.translate_asset_prompt, project_id, payload, request, user)
 
 
 @router.get("/assets/{asset_id}", response_model=AssetOut)

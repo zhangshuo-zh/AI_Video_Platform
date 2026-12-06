@@ -171,6 +171,7 @@ from .asset_vision import reverse_prompt
 from .asset_random import (
     APPEARANCE_ATTR_SPECS, ATTR_SPECS_BY_KIND, PROP_ATTR_SPECS, SCENE_ATTR_SPECS,
     compose_consistency_prompt, random_character, refine_asset_prompt, reroll_character_attribute,
+    translate_asset_prompt,
 )
 from .asset_upscale import upscale_asset_image
 from .cloud_models import (
@@ -241,6 +242,7 @@ __all__ = [
     'reverse_prompt',
     'random_character',
     'refine_asset_prompt',
+    'translate_asset_prompt',
     'APPEARANCE_ATTR_SPECS',
     'ATTR_SPECS_BY_KIND',
     'PROP_ATTR_SPECS',

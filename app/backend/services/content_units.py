@@ -260,7 +260,7 @@ def create_asset(project_id: int, payload: AssetIn) -> AssetOut:
     row = assets.create(target, payload.kind, name, payload.summary.strip(),
                         payload.consistency_prompt.strip(),
                         _clean_aliases(payload.aliases), clean_tags(payload.tags),
-                        appearance_attrs=clean_attrs)
+                        appearance_attrs=clean_attrs, consistency_prompt_en=payload.consistency_prompt_en)
     return AssetOut.from_row(row)
 
 
@@ -304,6 +304,8 @@ def update_asset(asset_id: int, payload: AssetIn, current) -> AssetOut:
     row = assets.update(asset_id, kind=payload.kind, name=name,
                         summary=payload.summary.strip(),
                         consistency_prompt=payload.consistency_prompt.strip(),
+                        consistency_prompt_en=(payload.consistency_prompt_en
+                                               if "consistency_prompt_en" in payload.model_fields_set else None),
                         aliases=_clean_aliases(payload.aliases),
                         tags=clean_tags(payload.tags), project_id=target,
                         appearance_attrs=clean_attrs)

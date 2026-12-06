@@ -28,6 +28,8 @@ from schemas.assets import (
     AssetRefinePromptOut,
     AssetRerollAttrIn,
     AssetRerollAttrOut,
+    AssetTranslatePromptIn,
+    AssetTranslatePromptOut,
 )
 from schemas.content import clean_appearance_attrs
 from schemas.enums import ASSET_KINDS, AssetKind
@@ -475,7 +477,7 @@ def _run_chatgpt(user_id: int, project_id: int, instruction: str,
         result = _request(f"{chatgpt_plan.RESOURCE}/responses", label="ChatGPT", deadline=deadline,
                           idle=60, responses=True, token=token, metrics=metrics, body={
             "model": chosen, "store": False, "stream": True,
-            "instructions": "根据用户提示创作动漫角色设定，只输出严格 JSON 对象。",
+            "instructions": "按用户指定的任务处理动漫资产设定，只输出要求的 JSON 对象。",
             "input": [{"role": "user", "content": [{"type": "input_text", "text": instruction}]}],
         })
         state = "ready"
@@ -786,23 +788,25 @@ def reroll_character_attribute(project_id: int, user_id: int,
     )
 
 
-def _parse_refine_prompt_json(raw: str, kind: AssetKind = "character") -> str:
-    text = (raw or "").strip()
-    if not text:
-        raise _VisionError(502, "模型返回为空")
-    try:
-        parsed = _decode_json_object(text, kind)
-    except _VisionError:
-        if _CREDENTIAL.search(text):
-            raise
-        cleaned = re.sub(r"^```[\w-]*\n|\n```$", "", text).strip()
-        if cleaned:
-            return cleaned[:1000]
-        raise
-    prompt = str(parsed.get("prompt") or parsed.get("value") or parsed.get("consistency_prompt") or "").strip()
-    if not prompt:
+def _english_prompt(parsed: dict) -> str:
+    value = parsed.get("image_prompt_en")
+    if not isinstance(value, str):
+        raise _VisionError(502, "模型未返回英文生图提示词")
+    prompt = " ".join(value.split())
+    if not re.search(r"[A-Za-z]", prompt) or any(c.isalpha() and not c.isascii() for c in prompt):
+        raise _VisionError(502, "模型须返回纯英文生图提示词")
+    return prompt
+
+
+def _parse_refine_prompt_json(raw: str, kind: AssetKind) -> tuple[str, str]:
+    parsed = _decode_json_object(raw, kind)
+    prompt = parsed.get("prompt") or parsed.get("value") or parsed.get("consistency_prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
         raise _VisionError(502, "模型未返回有效的提示词内容")
-    return prompt[:1000]
+    english = _english_prompt(parsed)
+    if not 50 <= len(re.findall(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*", english)) <= 140:
+        raise _VisionError(502, "润色后的英文生图提示词须为 50–140 词")
+    return prompt.strip()[:1000], english
 
 
 def refine_asset_prompt(project_id: int, user_id: int,
@@ -829,9 +833,11 @@ def refine_asset_prompt(project_id: int, user_id: int,
         f"{f'资产背景简介：{payload.summary.strip()}' + chr(10) if payload.summary.strip() else ''}"
         f"{f'已有关键词/草稿：{payload.draft_prompt.strip()}' + chr(10) if payload.draft_prompt.strip() else ''}"
         f"具体写作要求：{req_instr}\n"
-        '请只输出 JSON：{"prompt": "扩写后的纯中文视觉描述文本"}'
+        '请只输出 JSON：{"prompt": "扩写后的纯中文视觉描述文本", '
+        '"image_prompt_en": "与润色后的中文逐项对应的 FLUX/SDXL 生图提示词，50-140 个英文词，'
+        '使用英文逗号分隔短语，不含中文或说明"}'
     )
-    prompt, used_provider, used_model, auto_started = _execute_text_json(
+    (prompt, english), used_provider, used_model, auto_started = _execute_text_json(
         project_id, user_id, prompt_body,
         execution_mode=payload.execution_mode,
         provider_code=payload.provider_code,
@@ -841,7 +847,32 @@ def refine_asset_prompt(project_id: int, user_id: int,
         kind=payload.kind,
     )
     return AssetRefinePromptOut(
-        prompt=prompt,
+        prompt=prompt, image_prompt_en=english,
         provider=used_provider, model=used_model,
         ollama_auto_started=auto_started,
     )
+
+
+def translate_asset_prompt(project_id: int, user_id: int, payload: AssetTranslatePromptIn,
+                           *, allow_auto_start: bool = False) -> AssetTranslatePromptOut:
+    kind = payload.kind
+    instruction = (
+        f"将以下{ASSET_KINDS[kind]}的中文一致性提示词翻译并提炼成适合 FLUX/SDXL 的纯英文生图短语。"
+        "忠实保留原文的视觉细节与画风，用英文逗号分隔短语，不添加新设定。"
+        '只输出 JSON 对象 {"image_prompt_en": "..."}，不要附说明。\n'
+        f"中文一致性提示词：{payload.consistency_prompt}"
+    )
+
+    def parse(raw: str) -> str:
+        english = _english_prompt(_decode_json_object(raw, kind))
+        phrases = english.split(",")
+        if len(phrases) < 2 or not all(phrase.strip() for phrase in phrases):
+            raise _VisionError(502, "英文生图提示词须使用英文逗号分隔短语")
+        return english
+
+    english, provider, model, _ = _execute_text_json(
+        project_id, user_id, instruction, execution_mode=payload.execution_mode,
+        provider_code=payload.provider_code, model_code=payload.model_code,
+        allow_auto_start=allow_auto_start, parser=parse, kind=kind,
+    )
+    return AssetTranslatePromptOut(image_prompt_en=english, provider=provider, model=model)

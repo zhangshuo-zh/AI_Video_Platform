@@ -312,13 +312,16 @@ class AssetReversePromptOut(BaseModel):
     used_images: list[str] = []
 
 
-class AssetRandomCharacterIn(BaseModel):
-    """随机生成角色、场景或道具设定的请求参数。"""
+class _AssetTextModelIn(BaseModel):
     kind: AssetKind = "character"
-    theme: str = Field(default="", max_length=200)
     execution_mode: Literal["auto", "local", "cloud"] = "auto"
     provider_code: str | None = Field(default=None, max_length=60)
     model_code: str | None = Field(default=None, max_length=120)
+
+
+class AssetRandomCharacterIn(_AssetTextModelIn):
+    """随机生成角色、场景或道具设定的请求参数。"""
+    theme: str = Field(default="", max_length=200)
 
 
 class AssetRandomCharacterOut(BaseModel):
@@ -334,17 +337,13 @@ class AssetRandomCharacterOut(BaseModel):
     ollama_auto_started: bool = False
 
 
-class AssetRerollAttrIn(BaseModel):
+class AssetRerollAttrIn(_AssetTextModelIn):
     """单项重骰资产视觉属性的请求参数。"""
-    kind: AssetKind = "character"
     field: AssetAttrKey
     current_attrs: dict[str, str] = Field(default_factory=dict)
     name: str = Field(default="", max_length=60)
     summary: str = Field(default="", max_length=500)
     theme: str = Field(default="", max_length=200)
-    execution_mode: Literal["auto", "local", "cloud"] = "auto"
-    provider_code: str | None = Field(default=None, max_length=60)
-    model_code: str | None = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
     def _check_field_kind(self) -> "AssetRerollAttrIn":
@@ -361,20 +360,24 @@ class AssetRerollAttrOut(BaseModel):
     ollama_auto_started: bool = False
 
 
-class AssetRefinePromptIn(BaseModel):
+class AssetRefinePromptIn(_AssetTextModelIn):
     """通用文本补全 / 提示词扩写请求（支持 ChatGPT 套餐与全文本通道）。"""
-    kind: AssetKind = "character"
     name: str = Field(default="", max_length=120)
     summary: str = Field(default="", max_length=600)
     draft_prompt: str = Field(default="", max_length=1000)
     instruction: str = Field(default="", max_length=600)
-    execution_mode: Literal["auto", "local", "cloud"] = "auto"
-    provider_code: str | None = Field(default=None, max_length=60)
-    model_code: str | None = Field(default=None, max_length=120)
 
 
-class AssetRefinePromptOut(BaseModel):
-    prompt: str
+class AssetTranslatePromptIn(_AssetTextModelIn):
+    consistency_prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class AssetTranslatePromptOut(BaseModel):
+    image_prompt_en: str
     provider: str
     model: str
+
+
+class AssetRefinePromptOut(AssetTranslatePromptOut):
+    prompt: str
     ollama_auto_started: bool = False

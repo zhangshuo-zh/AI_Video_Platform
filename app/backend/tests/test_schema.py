@@ -163,3 +163,28 @@ def test_0072_reports_existing_conflicts_and_can_resume(tmp_path, monkeypatch):
         conn.execute("UPDATE pipeline_run SET cancelled = 1 WHERE id = 2")
     assert migrate.migrate(verbose=False) >= 1
     assert migrate.migrate(verbose=False) == 0
+
+
+def test_0074_existing_asset_gets_empty_english_prompt(tmp_path, monkeypatch):
+    import sqlite3
+
+    import migrate
+
+    path = tmp_path / "assets.db"
+    monkeypatch.setattr(migrate, "DB_PATH", path)
+    migrations = migrate._discover()
+    monkeypatch.setattr(migrate, "_discover", lambda: [(v, p) for v, p in migrations if v < 74])
+    migrate.migrate(verbose=False)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO asset(kind, name, consistency_prompt) VALUES ('prop', '怀表', '黄铜表壳')")
+    monkeypatch.setattr(migrate, "_discover", lambda: [(v, p) for v, p in migrations if v <= 74])
+    assert migrate.migrate(verbose=False) == 1
+    assert migrate.migrate(verbose=False) == 0
+    with sqlite3.connect(path) as conn:
+        column = conn.execute(
+            "SELECT type, [notnull], dflt_value FROM pragma_table_info('asset') WHERE name='consistency_prompt_en'"
+        ).fetchone()
+        assert column == ("TEXT", 1, "''")
+        assert conn.execute("SELECT consistency_prompt, consistency_prompt_en FROM asset").fetchall() == [
+            ("黄铜表壳", ""),
+        ]
