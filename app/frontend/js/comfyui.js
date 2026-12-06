@@ -28,11 +28,18 @@ function writeStorage(key, value) {
 }
 
 export function rememberedCheckpoint() {
-  return readStorage(CKPT_STORAGE_KEY);
+  const val = readStorage(CKPT_STORAGE_KEY);
+  if (val === 'comfyui' || val === '__unused__') {
+    writeStorage(CKPT_STORAGE_KEY, '');
+    return '';
+  }
+  return val;
 }
 
 export function rememberCheckpoint(name) {
-  writeStorage(CKPT_STORAGE_KEY, name);
+  const val = String(name || '').trim();
+  if (val === 'comfyui' || val === '__unused__') return;
+  writeStorage(CKPT_STORAGE_KEY, val);
 }
 
 export function rememberedInstanceId() {

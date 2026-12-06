@@ -2129,7 +2129,7 @@ export function mountDetail(root, id) {
       const currentInst = instSel?.value ? Number(instSel.value) : null;
       if ((instId ?? null) !== currentInst) return;
       checkpointData = data;
-      const preferred = ckptSel.value || initCkptVal || rememberedCheckpoint('comfyui');
+      const preferred = ckptSel.value || initCkptVal || rememberedCheckpoint();
       const html = checkpointOptionsMarkup(data, preferred);
       ckptSel.innerHTML = html;
       if (preferred && [...ckptSel.options].some((o) => o.value === preferred)) ckptSel.value = preferred;
@@ -2167,7 +2167,7 @@ export function mountDetail(root, id) {
       void refreshCheckpoints(instSel.value ? Number(instSel.value) : null);
     });
     ckptSel?.addEventListener('change', () => {
-      if (ckptSel.value) rememberCheckpoint('comfyui', ckptSel.value);
+      if (ckptSel.value && ckptSel.value !== '__unused__') rememberCheckpoint(ckptSel.value);
       if (syncTv && ckptSel.value && tvCkptSel && [...tvCkptSel.options].some((o) => o.value === ckptSel.value)) tvCkptSel.value = ckptSel.value;
     });
     if (syncTv) {
