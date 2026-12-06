@@ -380,3 +380,31 @@ def test_comfyui_qwen_image_21_t2i_and_turbo_edit():
     assert wf_turbo["10"]["class_type"] == "ManualSigmas"
     assert wf_turbo["12"]["class_type"] == "SamplerCustomAdvanced"
     assert wf_turbo["12"]["inputs"]["latent_image"] == ["5", 2]
+
+
+def test_comfyui_flux2_klein_workflow():
+    from runners_pkg.image import _comfyui_workflow_payload
+
+    wf_distill = _comfyui_workflow_payload(
+        "仙侠青衣女修，立于云海古亭前",
+        {"checkpoint": "flux-2-klein-4b.safetensors", "seed": 77, "width": 1024, "height": 1024},
+        init_filename="hero.png",
+    )
+    assert wf_distill["1"]["inputs"]["unet_name"] == "flux-2-klein-4b.safetensors"
+    assert wf_distill["2"]["inputs"]["clip_name"] == "qwen_3_4b.safetensors"
+    assert wf_distill["2"]["inputs"]["type"] == "flux2"
+    assert wf_distill["3"]["inputs"]["vae_name"] == "flux2-vae.safetensors"
+    assert wf_distill["5"]["class_type"] == "ConditioningZeroOut"
+    assert wf_distill["8"]["class_type"] == "ReferenceLatent"
+    assert wf_distill["9"]["class_type"] == "EmptyFlux2LatentImage"
+    assert wf_distill["12"]["class_type"] == "Flux2Scheduler"
+    assert wf_distill["12"]["inputs"]["steps"] == 4
+    assert wf_distill["13"]["inputs"]["cfg"] == 1.0
+
+    wf_base = _comfyui_workflow_payload(
+        "仙侠青衣女修，侧身特写",
+        {"checkpoint": "flux-2-klein-base-4b.safetensors", "seed": 88},
+    )
+    assert wf_base["5"]["class_type"] == "CLIPTextEncode"
+    assert wf_base["12"]["inputs"]["steps"] == 20
+    assert wf_base["13"]["inputs"]["cfg"] == 5.0

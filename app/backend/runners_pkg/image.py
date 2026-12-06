@@ -184,6 +184,74 @@ def _qwen_image_21_workflow(
     return wf
 
 
+def _flux2_klein_workflow(
+    ckpt_name: str,
+    prompt_text: str,
+    negative: str,
+    params: dict,
+    *,
+    width: int,
+    height: int,
+    seed: int,
+    image_val: str,
+    has_init_image: bool,
+) -> dict:
+    """组装 ComfyUI 官方 FLUX.2 [Klein]（4B 蒸馏 / Base）文生图或参考图编辑工作流。"""
+    is_base = "base" in ckpt_name.lower()
+    raw_steps = params.get("steps")
+    klein_steps = int((20 if is_base else 4) if raw_steps is None else raw_steps)
+    klein_cfg = float((5.0 if is_base else 1.0) if params.get("cfg") is None else params["cfg"])
+
+    wf: dict[str, dict] = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": ckpt_name, "weight_dtype": "default"}},
+        "2": {
+            "class_type": "CLIPLoader",
+            "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2", "device": "default"},
+        },
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_text, "clip": ["2", 0]}},
+    }
+    model_ref = _attach_comfyui_lora(wf, params, ["1", 0], node_id="14")
+
+    if is_base:
+        wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["2", 0]}}
+    else:
+        wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
+
+    positive_ref: list = ["4", 0]
+    negative_ref: list = ["5", 0]
+    if has_init_image:
+        wf["6"] = {"class_type": "LoadImage", "inputs": {"image": image_val}}
+        wf["7"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6", 0], "vae": ["3", 0]}}
+        wf["8"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["4", 0], "latent": ["7", 0]}}
+        positive_ref = ["8", 0]
+        if is_base:
+            wf["17"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["5", 0], "latent": ["7", 0]}}
+            negative_ref = ["17", 0]
+
+    wf["9"] = {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+    wf["10"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}}
+    wf["11"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+    wf["12"] = {"class_type": "Flux2Scheduler", "inputs": {"steps": klein_steps, "width": width, "height": height}}
+    wf["13"] = {
+        "class_type": "CFGGuider",
+        "inputs": {"model": model_ref, "positive": positive_ref, "negative": negative_ref, "cfg": klein_cfg},
+    }
+    wf["15"] = {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+            "noise": ["10", 0],
+            "guider": ["13", 0],
+            "sampler": ["11", 0],
+            "sigmas": ["12", 0],
+            "latent_image": ["9", 0],
+        },
+    }
+    wf["16"] = {"class_type": "VAEDecode", "inputs": {"samples": ["15", 0], "vae": ["3", 0]}}
+    wf["18"] = {"class_type": "SaveImage", "inputs": {"images": ["16", 0], "filename_prefix": f"job_{seed}"}}
+    return wf
+
+
 def _comfyui_workflow_payload(
     prompt_text: str,
     params: dict,
@@ -254,6 +322,18 @@ def _comfyui_workflow_payload(
         return injected
 
     ckpt_name = checkpoint or "__AUTO_CHECKPOINT__"
+    if re.search(r"flux[-_.]?2[-_.]?klein", ckpt_name, re.I):
+        return _flux2_klein_workflow(
+            ckpt_name,
+            prompt_text,
+            negative,
+            params,
+            width=width,
+            height=height,
+            seed=seed,
+            image_val=image_val,
+            has_init_image=bool(init_filename),
+        )
     if re.search(r"qwen[-_]?image[-_.]?2[._]?1", ckpt_name, re.I):
         return _qwen_image_21_workflow(
             ckpt_name,
