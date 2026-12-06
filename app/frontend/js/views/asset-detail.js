@@ -57,9 +57,14 @@ function saveTurnaroundPending(list) {
 }
 const ACTIVE_GEN_STATUSES = new Set(['queued', 'starting', 'running', 'cancel_requested']);
 
-function resolveAutoLora(rawLora, kind, artStyle) {
+function resolveAutoLora(rawLora, kind, artStyle, checkpoint = '') {
   if (!rawLora || rawLora === '__unused__') return '';
   if (rawLora !== 'auto') return rawLora;
+  const ckpt = String(checkpoint || '').trim();
+  if (/qwen[-_]?image/i.test(ckpt)) return '';
+  if (/flux[-_.]?2[-_.]?klein/i.test(ckpt)) {
+    return /base/i.test(ckpt) ? '' : 'f2k_4B_consist_20260314.safetensors';
+  }
   if (kind !== 'character') return '';
   return artStyle === '3d'
     ? 'FLUX-dev-lora-live_3D.safetensors'
@@ -103,9 +108,10 @@ function renderDialogComfyFields(prefix, initInstHtml, initCkptHtml, initLoraVal
           <label data-${prefix}-ckpt-wrap style="display:grid;gap:4px"><span>Checkpoint 权重</span><select class="ctl" data-${prefix}-ckpt>${initCkptHtml}</select></label>
           <label data-${prefix}-lora-wrap style="display:grid;gap:4px"><span>风格 LoRA</span>
             <select class="ctl" data-${prefix}-lora>
-              <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（3D/动漫美型）</option>
-              <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG</option>
-              <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘</option>
+              <option value="auto"${initLoraVal === 'auto' ? ' selected' : ''}>自动匹配（按底模智能适配）</option>
+              <option value="f2k_4B_consist_20260314.safetensors"${initLoraVal === 'f2k_4B_consist_20260314.safetensors' ? ' selected' : ''}>Klein 4B 一致性编辑（f2k_4B_consist）</option>
+              <option value="FLUX-dev-lora-live_3D.safetensors"${initLoraVal === 'FLUX-dev-lora-live_3D.safetensors' ? ' selected' : ''}>Live-3D 国漫精致 CG（仅 FLUX.1）</option>
+              <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors"${initLoraVal === 'Flux_1_Dev_LoRA_AestheticAnime.safetensors' ? ' selected' : ''}>AestheticAnime 精致立绘（仅 FLUX.1）</option>
               <option value=""${initLoraVal === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>
             </select>
           </label>
@@ -596,9 +602,10 @@ function renderCharacterTools(data, isNew, hidden) {
         </label>
         <label class="ad-character-field" id="ad-tv-lora-wrap"><span>风格 LoRA</span>
           <select class="ctl" id="ad-tv-lora" aria-label="FLUX 风格 LoRA">
-            <option value="auto">自动匹配（3D/动漫美型）</option>
-            <option value="FLUX-dev-lora-live_3D.safetensors">Live-3D 国漫精致 CG</option>
-            <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors">AestheticAnime 精致立绘</option>
+            <option value="auto">自动匹配（按底模智能适配）</option>
+            <option value="f2k_4B_consist_20260314.safetensors">Klein 4B 一致性编辑（f2k_4B_consist）</option>
+            <option value="FLUX-dev-lora-live_3D.safetensors">Live-3D 国漫精致 CG（仅 FLUX.1）</option>
+            <option value="Flux_1_Dev_LoRA_AestheticAnime.safetensors">AestheticAnime 精致立绘（仅 FLUX.1）</option>
             <option value="">不使用 LoRA（裸底模）</option>
           </select>
         </label>
@@ -2531,9 +2538,12 @@ export function mountDetail(root, id) {
     const autoCkptLabel = (!chosenCheckpoint && tvCkptSel && !tvCkptSel.disabled)
       ? (tvCkptSel.selectedOptions[0]?.textContent || '')
       : '';
+    const effCkptName = chosenCheckpoint || autoCkptLabel;
     const isKontext = providerCode === 'comfyui'
       && ((/flux/i.test(chosenCheckpoint) && /kontext/i.test(chosenCheckpoint))
         || (/flux/i.test(autoCkptLabel) && /kontext/i.test(autoCkptLabel)));
+    const isRefCapableComfy = providerCode === 'comfyui'
+      && (isKontext || /flux[-_.]?2[-_.]?klein|qwen[-_]?image[-_.]?2[._]?1/i.test(effCkptName));
     const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, ';
     const styleEn = isScenePlan
       ? (tvStyle === '3d'
@@ -2759,8 +2769,9 @@ export function mountDetail(root, id) {
       ? cachedImgProfiles.find((p) => String(p.id) === tvTplSel.value)
       : null;
     const tplParams = (chosenTpl?.params && typeof chosenTpl.params === 'object') ? chosenTpl.params : {};
-    const rawLora = (isKontext && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
-    const chosenLora = resolveAutoLora(rawLora, planKind, tvStyle);
+    const canUseLora = providerCode === 'comfyui' && (isKontext || /flux[-_.]?2[-_.]?klein/i.test(effCkptName));
+    const rawLora = (canUseLora && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
+    const chosenLora = resolveAutoLora(rawLora, planKind, tvStyle, effCkptName);
     const buildFollowupList = (extraSpecs) => extraSpecs.map((sp) => ({
       purpose: sp.purpose,
       label: sp.label,
@@ -2785,7 +2796,7 @@ export function mountDetail(root, id) {
       ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
       estimate,
     }));
-    const supportsRefFollowup = isKontext || providerCode === 'volcengine' || providerCode === 'openai' || providerCode === 'gemini';
+    const supportsRefFollowup = isRefCapableComfy || providerCode === 'volcengine' || providerCode === 'openai' || providerCode === 'gemini';
     const useTwoStage = isQuad && (supportsRefFollowup || isHybrid);
     const followupSpecs = useTwoStage ? buildFollowupList(specs.slice(1)) : [];
     const submitSpecs = (useTwoStage ? specs.slice(0, 1) : specs).map((spec, idx) => {
@@ -3354,7 +3365,7 @@ export function mountDetail(root, id) {
           ? (gvLoraSel ? gvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';
         const tvStyle = store.current?.art_style || '2d';
-        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle);
+        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle, chosenCheckpoint);
         const gvSize = curKind === 'scene'
           ? { width: 1280, height: 720 }
           : (curKind === 'prop' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 });
@@ -3541,7 +3552,7 @@ export function mountDetail(root, id) {
       const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
       const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
       const tvStyle = store.current?.art_style || '2d';
-      const chosenLora = resolveAutoLora(rawLora, 'character', tvStyle);
+      const chosenLora = resolveAutoLora(rawLora, 'character', tvStyle, chosenCheckpoint);
       submitBtn.disabled = true;
       submitBtn.textContent = '正在提交…';
       const stamp = Date.now();
@@ -3794,7 +3805,7 @@ export function mountDetail(root, id) {
           ? (vvLoraSel ? vvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';
         const tvStyle = store.current?.art_style || '2d';
-        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle);
+        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle, chosenCheckpoint);
         submitBtn.disabled = true;
         submitBtn.textContent = '正在提交…';
         const stamp = Date.now();
@@ -4132,7 +4143,7 @@ export function mountDetail(root, id) {
         const rawLora = providerCode === 'comfyui'
           ? (ccLoraSel ? ccLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';
-        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle);
+        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle, chosenCheckpoint);
 
         let coverRefPath = !isNew ? pickCoverPath(a) : '';
         if (isNew) {
