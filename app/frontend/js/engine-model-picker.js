@@ -92,11 +92,15 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
     engineAriaLabel = '选择引擎',
     wrapClass = '',
     requireRefImage = false,
+    emptyOptionLabel = '',
+    emptyModelLabel = '同主引擎',
   } = cfg;
 
-  const remembered = readRememberedModel(storageKey);
-  const initialOption = pickPreferredOption(options, remembered, requireRefImage)
-    || pickPreferredOption(options, modelSel.value, requireRefImage);
+  const remembered = emptyOptionLabel ? '' : readRememberedModel(storageKey);
+  const initialOption = emptyOptionLabel && !modelSel.value
+    ? null
+    : (pickPreferredOption(options, remembered, requireRefImage)
+      || pickPreferredOption(options, modelSel.value, requireRefImage));
   const initialVal = initialOption
     ? `${initialOption.backend}|${initialOption.provider}|${initialOption.model}`
     : modelSel.value;
@@ -125,14 +129,15 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
   engineSel.className = `${baseCls} emp-engine`;
   engineSel.setAttribute('aria-label', engineAriaLabel);
   engineSel.innerHTML = [
+    emptyOptionLabel ? `<option value="">${escapeHtml(emptyOptionLabel)}</option>` : '',
     localEngines.length ? `<optgroup label="本地引擎">${localEngines.map(engineOptMarkup).join('')}</optgroup>` : '',
     cloudEngines.length ? `<optgroup label="云端引擎">${cloudEngines.map(engineOptMarkup).join('')}</optgroup>` : '',
   ].join('');
 
   const initialEngineKey = initialOption
     ? `${initialOption.backend}|${initialOption.provider}`
-    : (engines[0]?.key || '');
-  if (initialEngineKey) engineSel.value = initialEngineKey;
+    : (emptyOptionLabel ? '' : (engines[0]?.key || ''));
+  engineSel.value = initialEngineKey;
 
   const wrap = document.createElement('span');
   wrap.className = `emp-pair${wrapClass ? ` ${wrapClass}` : ''}`;
@@ -144,6 +149,16 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
 
   const syncModels = (targetVal = '', dispatchChange = false) => {
     const engineKey = engineSel.value;
+    if (emptyOptionLabel && !engineKey) {
+      modelSel.innerHTML = `<option value="">${escapeHtml(emptyModelLabel)}</option>`;
+      modelSel.value = '';
+      modelSel.disabled = true;
+      if (dispatchChange) {
+        modelSel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+    modelSel.disabled = false;
     const filtered = options.filter((o) => `${o.backend}|${o.provider}` === engineKey);
     const chosen = pickPreferredOption(filtered, targetVal || readRememberedModel(storageKey), requireRefImage);
     const chosenVal = chosen ? `${chosen.backend}|${chosen.provider}|${chosen.model}` : '';

@@ -47,7 +47,8 @@ MAX_JSON_BYTES = 1024 * 1024
 MAX_HISTORY_BYTES = 4 * 1024 * 1024
 # Draw Things 的 JSON 包含一张 base64 编码图片及少量元数据。
 MAX_DRAW_RESPONSE_BYTES = 4 * ((imagetypes.MAX_IMAGE_BYTES + 2) // 3) + MAX_JSON_BYTES
-COMFYUI_LOADERS = {"CheckpointLoaderSimple": "ckpt_name", "UNETLoader": "unet_name"}
+COMFYUI_CHECKPOINT_LOADERS = {"CheckpointLoaderSimple": "ckpt_name", "UNETLoader": "unet_name"}
+COMFYUI_LOADERS = {**COMFYUI_CHECKPOINT_LOADERS, "LoraLoaderModelOnly": "lora_name"}
 
 
 class ResponseTooLarge(ValueError):
@@ -124,10 +125,11 @@ def _comfyui_model_options(node_info: dict, field: str) -> list | None:
 def _comfyui_loader_models(endpoint: str, headers: dict[str, str], timeout: float,
                          loader: str) -> list[str]:
     field = COMFYUI_LOADERS[loader]
+    optional = loader in ("UNETLoader", "LoraLoaderModelOnly")
     try:
         raw = _comfyui_get(f"{endpoint.rstrip('/')}/object_info/{loader}", headers, timeout)
     except HTTPError as exc:
-        if loader == "UNETLoader" and exc.code == 404:
+        if optional and exc.code == 404:
             exc.close()
             return []
         raise
@@ -135,7 +137,7 @@ def _comfyui_loader_models(endpoint: str, headers: dict[str, str], timeout: floa
         data = json.loads(raw)
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"ComfyUI {loader} 响应不是有效的 JSON") from exc
-    if loader == "UNETLoader" and data == {}:
+    if optional and data == {}:
         return []  # 旧实例没有这个可选节点。
     options = _comfyui_model_options(data.get(loader, {}), field) if isinstance(data, dict) else None
     if options is None:
@@ -239,9 +241,9 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
         if not isinstance(inputs, dict):
             continue
         ctype = node.get("class_type")
-        if not isinstance(ctype, str) or ctype not in COMFYUI_LOADERS:
+        if not isinstance(ctype, str) or ctype not in COMFYUI_CHECKPOINT_LOADERS:
             continue
-        field = COMFYUI_LOADERS[ctype]
+        field = COMFYUI_CHECKPOINT_LOADERS[ctype]
         name = inputs.get(field)
         if name in (None, "", "__AUTO_CHECKPOINT__"):
             if ctype not in selected:

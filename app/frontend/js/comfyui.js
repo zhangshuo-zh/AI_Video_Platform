@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { escapeHtml } from './util.js';
 
 const CKPT_STORAGE_KEY = 'avp.comfyui.checkpoint';
+const LORA_STORAGE_KEY = 'avp.comfyui.lora';
 const INST_STORAGE_KEY = 'avp.comfyui.instance_id';
 const CACHE_TTL_MS = 15_000;
 
@@ -40,6 +41,19 @@ export function rememberCheckpoint(name) {
   const val = String(name || '').trim();
   if (val === 'comfyui' || val === '__unused__') return;
   writeStorage(CKPT_STORAGE_KEY, val);
+}
+
+export function rememberedLora() {
+  const val = readStorage(LORA_STORAGE_KEY);
+  if (!val || val === '__unused__') return null;
+  if (val === '__none__') return '';
+  return val;
+}
+
+export function rememberLora(name) {
+  const val = String(name ?? '').trim();
+  if (val === '__unused__') return;
+  writeStorage(LORA_STORAGE_KEY, val === '' ? '__none__' : val);
 }
 
 export function rememberedInstanceId() {
@@ -85,6 +99,8 @@ export async function loadComfyCheckpoints({ instanceId = null, force = false } 
         display_name: res?.display_name || '',
         checkpoints: Array.isArray(res?.checkpoints) ? res.checkpoints : [],
         unets: Array.isArray(res?.unets) ? res.unets : [],
+        loras: Array.isArray(res?.loras) ? res.loras : [],
+        loras_probed: Boolean(res?.loras_probed),
         recommended: res?.recommended || '',
         recommended_unet: res?.recommended_unet || '',
         error: res?.error || '',
@@ -98,6 +114,8 @@ export async function loadComfyCheckpoints({ instanceId = null, force = false } 
       display_name: '',
       checkpoints: [],
       unets: [],
+      loras: [],
+      loras_probed: false,
       recommended: '',
       recommended_unet: '',
       error: err?.message || '查询 ComfyUI 模型列表失败',
@@ -148,4 +166,65 @@ export function checkpointOptionsMarkup(data, selected = '') {
     ? `<option value="${KONTEXT_MODEL}"${picked === KONTEXT_MODEL ? ' selected' : ''}>${KONTEXT_MODEL}（L4 FLUX Kontext 一致性模式）</option>`
     : '';
   return head + rows + kontextOpt;
+}
+
+const KNOWN_LORA_LABELS = {
+  'f2k_4B_consist_20260314.safetensors': 'Klein 4B 一致性编辑（f2k_4B_consist）',
+  'FLUX-dev-lora-live_3D.safetensors': 'Live-3D 国漫精致 CG（仅 FLUX.1）',
+  'Flux_1_Dev_LoRA_AestheticAnime.safetensors': 'AestheticAnime 精致立绘（仅 FLUX.1）',
+};
+
+export function allComfyLoras(data) {
+  return Array.isArray(data?.loras) ? [...new Set(data.loras.filter(Boolean))] : [];
+}
+
+export function loraOptionsMarkup(data, selected = 'auto', { allowAuto = true } = {}) {
+  const picked = String(selected ?? (allowAuto ? 'auto' : '')).trim();
+  const list = allComfyLoras(data);
+  const probed = Boolean(data?.ok && data?.loras_probed);
+  const autoOpt = allowAuto
+    ? `<option value="auto"${picked === 'auto' ? ' selected' : ''}>自动匹配（按底模智能适配）</option>`
+    : '';
+  const noneOpt = `<option value=""${picked === '' ? ' selected' : ''}>不使用 LoRA（裸底模）</option>`;
+  const rows = list.map((name) => {
+    const label = KNOWN_LORA_LABELS[name] || name;
+    return `<option value="${escapeHtml(name)}"${name === picked ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+  const fallbackNames = probed ? [] : Object.keys(KNOWN_LORA_LABELS);
+  const fallbackRows = fallbackNames.map((name) => {
+    const label = `${KNOWN_LORA_LABELS[name]}（未核验）`;
+    return `<option value="${escapeHtml(name)}"${name === picked ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+  const extra = picked && (picked !== 'auto' || !allowAuto) && !list.includes(picked) && !fallbackNames.includes(picked)
+    ? `<option value="${escapeHtml(picked)}" selected>${escapeHtml(picked === 'auto' ? '自动匹配（旧配置）' : `${picked}（未核验）`)}</option>`
+    : '';
+  return allowAuto
+    ? (autoOpt + rows + fallbackRows + extra + noneOpt)
+    : (noneOpt + rows + fallbackRows + extra);
+}
+
+export function resolveComfyAutoLora(rawLora, {
+  kind = '',
+  artStyle = '2d',
+  checkpoint = '',
+  installedLoras = null,
+  lorasProbed = false,
+} = {}) {
+  if (!rawLora || rawLora === '__unused__') return '';
+  if (rawLora !== 'auto') return rawLora;
+  const ckpt = String(checkpoint || '').trim();
+  if (/qwen[-_]?image/i.test(ckpt)) return '';
+  let candidate = '';
+  if (/flux[-_.]?2[-_.]?klein/i.test(ckpt)) {
+    candidate = /base/i.test(ckpt) ? '' : 'f2k_4B_consist_20260314.safetensors';
+  } else if (kind === 'character') {
+    candidate = artStyle === '3d'
+      ? 'FLUX-dev-lora-live_3D.safetensors'
+      : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors';
+  }
+  if (!candidate) return '';
+  if (lorasProbed && Array.isArray(installedLoras) && !installedLoras.includes(candidate)) {
+    return '';
+  }
+  return candidate;
 }

@@ -1046,6 +1046,12 @@ html:not([data-theme-mode])[data-theme="night"] [data-theme-toggle] .i-moon{disp
 .ad-character-tools .emp-pair>:is(select.ctl,.fv-pick){width:100% !important;min-width:0 !important;max-width:none}
 .ad-generation-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px}
 .ad-generation-wide{grid-column:1 / -1}
+.ad-engine-group{grid-column:1 / -1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px;
+  padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--surface,var(--panel))}
+.ad-engine-group-title{grid-column:1 / -1;font-size:12px;font-weight:600;color:var(--ink-2);
+  display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ad-engine-group-title small{font-weight:400;color:var(--ink-3)}
+@media(max-width:640px){.ad-engine-group{grid-template-columns:minmax(0,1fr)}}
 .ad-character-note,.ad-character-status,.ad-checkpoint-feedback p{margin:0}
 .ad-character-status{min-height:20px;line-height:20px}
 .ad-character-status:empty{display:none}

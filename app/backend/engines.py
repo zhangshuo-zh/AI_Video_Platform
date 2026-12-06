@@ -41,7 +41,7 @@ from urllib.request import Request
 
 import safenet
 from engine_http_run import (
-    COMFYUI_LOADERS, MAX_JSON_BYTES, _comfyui_loader_models, _comfyui_get,
+    COMFYUI_CHECKPOINT_LOADERS, MAX_JSON_BYTES, _comfyui_loader_models, _comfyui_get,
     _comfyui_headers, _comfyui_model_options, _comfyui_pick_model,
     draw_things_model, read_bounded,
 )
@@ -238,12 +238,20 @@ def comfyui_checkpoints(instance_id: int | None = None) -> dict:
     except (OSError, HTTPException, ValueError) as exc:
         reason = str(exc) or type(exc).__name__
         return {**instance_info, "ok": False, "error": f"查询 ComfyUI 已安装模型失败：{reason}"}
+    loras_probed = True
+    try:
+        loras = _comfyui_loader_models(endpoint, headers, _TIMEOUT_SECONDS, "LoraLoaderModelOnly")
+    except (OSError, HTTPException, ValueError):
+        loras = []
+        loras_probed = False
     return {
         **instance_info,
         "ok": True,
         "checkpoints": names,
         "recommended": _comfyui_pick_model(names, "CheckpointLoaderSimple") or "",
         "unets": unets,
+        "loras": loras,
+        "loras_probed": loras_probed,
         "recommended_unet": _comfyui_pick_model(unets, "UNETLoader") or "",
     }
 
@@ -328,7 +336,7 @@ def comfyui_preflight(workflow_json: str, instance_id: int | None = None,
             continue
         for field in _COMFYUI_MODEL_INPUTS:
             name = inputs.get(field)
-            loader_input = COMFYUI_LOADERS.get(class_type) == field
+            loader_input = COMFYUI_CHECKPOINT_LOADERS.get(class_type) == field
             if override and class_type == "CheckpointLoaderSimple" and field == "ckpt_name" and field in inputs:
                 name = override
             elif isinstance(name, str):

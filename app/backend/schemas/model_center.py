@@ -432,6 +432,8 @@ class ComfyUICheckpointsOut(BaseModel):
     recommended: str = ""
     unets: list[str] = Field(default_factory=list)
     recommended_unet: str = ""
+    loras: list[str] = Field(default_factory=list)
+    loras_probed: bool = False
     error: str = ""
 
 

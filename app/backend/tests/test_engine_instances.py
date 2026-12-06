@@ -22,7 +22,7 @@ import json
 import socket
 import ssl
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from unittest.mock import Mock
 
 import pytest
@@ -576,7 +576,7 @@ def test_ComfyUI模型列表普通用户可读(as_role, comfyui_instance, monkey
         payload = {"CheckpointLoaderSimple": {
             "input": {"required": {"ckpt_name": [checkpoints, {}]}},
         }}
-        if req.selector.endswith("/UNETLoader"):
+        if req.selector.endswith(("/UNETLoader", "/LoraLoaderModelOnly")):
             payload = {}
         return io.BytesIO(json.dumps(payload).encode("utf-8"))
 
@@ -591,11 +591,14 @@ def test_ComfyUI模型列表普通用户可读(as_role, comfyui_instance, monkey
         "recommended": recommended,
         "unets": [],
         "recommended_unet": "",
+        "loras": [],
+        "loras_probed": True,
         "error": "",
     }
     assert requests_seen == [
         f"{comfyui_instance['endpoint']}/object_info/CheckpointLoaderSimple",
         f"{comfyui_instance['endpoint']}/object_info/UNETLoader",
+        f"{comfyui_instance['endpoint']}/object_info/LoraLoaderModelOnly",
     ]
 
 
@@ -605,6 +608,8 @@ def test_ComfyUI模型列表识别UNETLoader中的Kontext模型(as_role, comfyui
             payload = {"UNETLoader": {"input": {"required": {"unet_name": [
                 ["flux1-dev-kontext_fp8_scaled.safetensors"], {},
             ]}}}}
+        elif req.full_url.endswith("/object_info/LoraLoaderModelOnly"):
+            payload = {}
         else:
             payload = {"CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [
                 ["anime_v1.safetensors"], {},
@@ -620,6 +625,33 @@ def test_ComfyUI模型列表识别UNETLoader中的Kontext模型(as_role, comfyui
     assert body["recommended"] == "anime_v1.safetensors"
     assert body["unets"] == ["flux1-dev-kontext_fp8_scaled.safetensors"]
     assert body["recommended_unet"] == body["unets"][0]
+
+
+@pytest.mark.parametrize("mode", ["installed", "404", "error"])
+def test_comfyui_checkpoints_loras(comfyui_instance, monkeypatch, mode):
+    loras = ["styles/anime.safetensors", "ink.safetensors"]
+
+    def get_models(url, headers, timeout):
+        loader = url.rsplit("/", 1)[-1]
+        if loader == "LoraLoaderModelOnly":
+            if mode == "404":
+                raise HTTPError(url, 404, "Not Found", {}, None)
+            if mode == "error":
+                raise HTTPError(url, 502, "Bad Gateway", {}, None)
+            field, names = "lora_name", loras
+        elif loader == "CheckpointLoaderSimple":
+            field, names = "ckpt_name", ["base.safetensors"]
+        else:
+            assert loader == "UNETLoader"
+            return b"{}"
+        return json.dumps({loader: {"input": {"required": {field: [names]}}}}).encode()
+
+    monkeypatch.setattr(engine_http_run, "_comfyui_get", get_models)
+    result = engines.comfyui_checkpoints(comfyui_instance["id"])
+    assert result["ok"] is True
+    assert result["checkpoints"] == ["base.safetensors"]
+    assert result["loras"] == (loras if mode == "installed" else [])
+    assert result["loras_probed"] is (mode != "error")
 
 
 def test_ComfyUI模型列表无启用实例(as_role, comfyui_instance, monkeypatch):
@@ -639,6 +671,8 @@ def test_ComfyUI模型列表无启用实例(as_role, comfyui_instance, monkeypat
         "recommended": "",
         "unets": [],
         "recommended_unet": "",
+        "loras": [],
+        "loras_probed": False,
         "error": "没有启用中的 ComfyUI 引擎实例",
     }
 

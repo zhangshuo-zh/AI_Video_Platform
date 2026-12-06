@@ -16,7 +16,7 @@ import { api } from '../api.js';
 import { mountComfyGraphEditor, openComfyGraphModal } from '../comfyui-graph.js';
 import {
   checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
-  loadComfyInstances, rememberInstanceId, rememberedInstanceId,
+  loadComfyInstances, loraOptionsMarkup, rememberInstanceId, rememberedInstanceId,
 } from '../comfyui.js';
 import { escapeHtml, run, errorBox, emptyBox, confirmDanger, bindModalDismiss, formatMoney,
          animateRows, skeleton } from '../util.js';
@@ -1375,6 +1375,17 @@ export default {
       select.innerHTML = checkpointOptionsMarkup(null, input.value);
       input.replaceWith(select);
 
+      const loraInput = paramsHost?.querySelector('[data-param="lora"]');
+      let loraSelect = null;
+      if (loraInput) {
+        loraSelect = document.createElement('select');
+        loraSelect.className = 'ctl';
+        loraSelect.dataset.param = 'lora';
+        loraSelect.dataset.type = 'str';
+        loraSelect.innerHTML = loraOptionsMarkup(null, loraInput.value || '', { allowAuto: false });
+        loraInput.replaceWith(loraSelect);
+      }
+
       let checkpointRequest = 0;
       const syncCheckpoints = async () => {
         const request = ++checkpointRequest;
@@ -1383,6 +1394,9 @@ export default {
         select.innerHTML = checkpointOptionsMarkup(data, select.value);
         select.title = data.ok ? `节点：${data.display_name || data.endpoint}`
           : (data.error || '未能拉取 ComfyUI 模型列表');
+        if (loraSelect?.isConnected) {
+          loraSelect.innerHTML = loraOptionsMarkup(data, loraSelect.value || '', { allowAuto: false });
+        }
       };
 
       let preflightRequest = 0;

@@ -2,9 +2,10 @@ import { referenceActions, bindReferenceActions, referenceDialog } from './asset
 import { store } from '../store.js';
 import { api } from '../api.js';
 import {
-  checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
-  loadComfyInstances, rememberCheckpoint, rememberInstanceId, rememberedCheckpoint,
-  rememberedInstanceId,
+  allComfyLoras, checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
+  loadComfyInstances, loraOptionsMarkup, rememberCheckpoint, rememberInstanceId,
+  rememberLora, rememberedCheckpoint, rememberedInstanceId, rememberedLora,
+  resolveComfyAutoLora,
 } from '../comfyui.js';
 import { bindSubChips, confirmDanger, escapeHtml, formatMoney, run, safeOpenUrl, subChipRow } from '../util.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
@@ -665,6 +666,8 @@ function imagePanel(d) {
             <select id="as-comfy-instance" class="ctl" hidden></select>
             <label for="as-comfy-checkpoint">Checkpoint</label>
             <select id="as-comfy-checkpoint" class="ctl"><option value="">自动匹配（加载中…）</option></select>
+            <label for="as-comfy-lora">风格 LoRA</label>
+            <select id="as-comfy-lora" class="ctl">${loraOptionsMarkup(null, d.imageParams?.lora ?? (rememberedLora() || 'auto'))}</select>
           </div>` : ''}
         ${paramRows(d, 'image')}
         ${variantOpts}
@@ -1146,16 +1149,41 @@ export default {
       const instLabel = root.querySelector('#as-comfy-inst-label');
       const instSel = root.querySelector('#as-comfy-instance');
       const ckptSel = root.querySelector('#as-comfy-checkpoint');
+      const loraSel = root.querySelector('#as-comfy-lora');
+      let latestComfyData = null;
       let checkpointRequest = 0;
+      const syncStudioLoraParam = () => {
+        if (!loraSel) return;
+        const resolved = resolveComfyAutoLora(loraSel.value, {
+          kind: d.target?.kind || 'character',
+          artStyle: store.current?.art_style || '2d',
+          checkpoint: ckptSel?.value || d.imageParams?.checkpoint || '',
+          installedLoras: allComfyLoras(latestComfyData),
+          lorasProbed: Boolean(latestComfyData?.ok && latestComfyData?.loras_probed),
+        });
+        if (resolved) {
+          (d.imageParams ||= {}).lora = resolved;
+        } else if (d.imageParams && 'lora' in d.imageParams) {
+          delete d.imageParams.lora;
+        }
+      };
       const syncStudioCheckpoints = async () => {
         if (!ckptSel) return;
         const request = ++checkpointRequest;
         const instId = d.imageInstanceId || (instSel?.value ? Number(instSel.value) : null);
         const data = await loadComfyCheckpoints({ instanceId: instId });
         if (!ckptSel.isConnected || request !== checkpointRequest) return;
+        latestComfyData = data;
         const picked = d.imageParams?.checkpoint ?? rememberedCheckpoint();
         ckptSel.innerHTML = checkpointOptionsMarkup(data, picked);
         if (picked) (d.imageParams ||= {}).checkpoint = ckptSel.value;
+        if (loraSel) {
+          const pickedLora = loraSel.dataset.touched === '1'
+            ? loraSel.value
+            : (d.imageParams?.lora ?? rememberedLora() ?? 'auto');
+          loraSel.innerHTML = loraOptionsMarkup(data, pickedLora);
+          syncStudioLoraParam();
+        }
       };
       void (async () => {
         const instances = await loadComfyInstances();
@@ -1177,8 +1205,14 @@ export default {
       ckptSel?.addEventListener('change', () => {
         (d.imageParams ||= {}).checkpoint = ckptSel.value;
         rememberCheckpoint(ckptSel.value);
+        syncStudioLoraParam();
         const advInput = root.querySelector('[data-param="image|checkpoint"]');
         if (advInput) advInput.value = ckptSel.value;
+      });
+      loraSel?.addEventListener('change', () => {
+        loraSel.dataset.touched = '1';
+        rememberLora(loraSel.value);
+        syncStudioLoraParam();
       });
     }
     root.querySelector('[data-sync-consistency]')?.addEventListener('click', () => {
