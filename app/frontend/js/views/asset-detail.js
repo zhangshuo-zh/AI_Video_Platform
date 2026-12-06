@@ -57,6 +57,15 @@ function saveTurnaroundPending(list) {
 }
 const ACTIVE_GEN_STATUSES = new Set(['queued', 'starting', 'running', 'cancel_requested']);
 
+function resolveAutoLora(rawLora, kind, artStyle) {
+  if (!rawLora || rawLora === '__unused__') return '';
+  if (rawLora !== 'auto') return rawLora;
+  if (kind !== 'character') return '';
+  return artStyle === '3d'
+    ? 'FLUX-dev-lora-live_3D.safetensors'
+    : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors';
+}
+
 function setComfySelectUnused(sel, isUsed, label = '无需填写') {
   if (!sel) return;
   const unusedVal = '__unused__';
@@ -211,6 +220,11 @@ const SCENE_FOLLOWUP_PROMPTS = {
   '机位结构': 'Transform the camera viewpoint into an elevated high-angle bird\'s-eye aerial shot looking down at 45 degrees over the entire courtyard, layered dark-tile roofs, stone pathways, and surrounding mountain cliffs of the exact same architecture from the reference image; clearly reveal the full top-down spatial layout and relative positions of halls and towers, empty scene with NO characters or people',
   '光影时段': 'Relight the exact same architecture and environment from the reference image into a balanced golden twilight dusk atmosphere: warm low-angle sunlight breaking diagonally through mist, cool blue-slate shadow fill across the stone surfaces, gentle warm lanterns with volumetric light, and natural filmic color balance (avoid oversaturated orange or red cast), empty scene with NO characters or people',
   '材质细节': 'Zoom in tightly for a macro close-up detail shot focusing ONLY on the carved weathered stone steps, mossy flagstones, aged dark-wood pillar joints, and bronze architectural ornaments from the reference image; shallow depth of field, NO wide view, NO sky, NO full buildings, empty scene with NO characters or people',
+};
+const PROP_FOLLOWUP_PROMPTS = {
+  '比例对照': 'Change layout from the single angled view in the reference image into a 3-view orthographic prop turnaround sheet (still life product render): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale reference bar on a pure solid white background, preserving the exact prop materials and markings',
+  '材质细节': 'Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp/hinge craftsmanship, patina, and material grain from the reference image (crop tightly so the full prop is NOT visible; shallow depth of field, still life macro photography on a clean neutral background)',
+  '展开状态': 'Transform the closed prop from the reference image into its genuinely open / activated state while preserving the exact same materials and ornamentation: swing the lid/cover completely open to reveal the hollow recessed interior compartment and glowing or functional inner mechanism (do NOT leave a closed flat lid sealed on top; single unified open object on a clean neutral background)',
 };
 const VARIANT_CHANGE_DIMS = [
   { key: 'outfit', label: '服饰', en: 'outfit and clothing', lockEn: 'outfit', defaultOn: true },
@@ -2736,16 +2750,14 @@ export function mountDetail(root, id) {
       : null;
     const tplParams = (chosenTpl?.params && typeof chosenTpl.params === 'object') ? chosenTpl.params : {};
     const rawLora = (isKontext && tvLoraSel && !tvLoraSel.disabled) ? tvLoraSel.value : '';
-    const chosenLora = rawLora === 'auto'
-      ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
-      : rawLora;
+    const chosenLora = resolveAutoLora(rawLora, planKind, tvStyle);
     const buildFollowupList = (extraSpecs) => extraSpecs.map((sp) => ({
       purpose: sp.purpose,
       label: sp.label,
       prompt: isScenePlan
         ? (SCENE_FOLLOWUP_PROMPTS[sp.purpose] || SCENE_FOLLOWUP_PROMPTS['机位结构'])
         : (isPropPlan
-          ? `Keep the exact same prop object, materials, silhouette, colors, and markings from the reference prop image (no characters, no hands); render the "${sp.purpose}" view: ${sp.prompt}`
+          ? (PROP_FOLLOWUP_PROMPTS[sp.purpose] || sp.prompt)
           : (sp.purpose === '面部特写'
             ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`
             : (sp.purpose === '背面细节'
@@ -3290,9 +3302,7 @@ export function mountDetail(root, id) {
           ? (gvLoraSel ? gvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';
         const tvStyle = store.current?.art_style || '2d';
-        const chosenLora = rawLora === 'auto'
-          ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
-          : rawLora;
+        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle);
         const gvSize = curKind === 'scene'
           ? { width: 1280, height: 720 }
           : (curKind === 'prop' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 });
@@ -3479,9 +3489,7 @@ export function mountDetail(root, id) {
       const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
       const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
       const tvStyle = store.current?.art_style || '2d';
-      const chosenLora = rawLora === 'auto'
-        ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
-        : rawLora;
+      const chosenLora = resolveAutoLora(rawLora, 'character', tvStyle);
       submitBtn.disabled = true;
       submitBtn.textContent = '正在提交…';
       const stamp = Date.now();
@@ -3734,9 +3742,7 @@ export function mountDetail(root, id) {
           ? (vvLoraSel ? vvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';
         const tvStyle = store.current?.art_style || '2d';
-        const chosenLora = rawLora === 'auto'
-          ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
-          : rawLora;
+        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle);
         submitBtn.disabled = true;
         submitBtn.textContent = '正在提交…';
         const stamp = Date.now();
@@ -4074,9 +4080,7 @@ export function mountDetail(root, id) {
         const rawLora = providerCode === 'comfyui'
           ? (ccLoraSel ? ccLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';
-        const chosenLora = rawLora === 'auto'
-          ? (tvStyle === '3d' ? 'FLUX-dev-lora-live_3D.safetensors' : 'Flux_1_Dev_LoRA_AestheticAnime.safetensors')
-          : rawLora;
+        const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle);
 
         let coverRefPath = !isNew ? pickCoverPath(a) : '';
         if (isNew) {
