@@ -1764,12 +1764,16 @@ export function mountDetail(root, id) {
     const mode = picked && picked.length === 3 ? picked[0] : 'auto';
     const providerCode = picked && picked.length === 3 ? picked[1] : null;
     const modelCode = picked && picked.length === 3 ? picked[2] : null;
+    const randKind = currentKind();
+    const randKindLabel = ASSET_KIND_LABELS[randKind] || '角色';
+    const randConcept = CONCEPT_BY_KIND[randKind] || CONCEPT_BY_KIND.character;
+    const randSettingWord = randKind === 'character' ? '角色人设' : (randKind === 'scene' ? '场景设定' : '道具设定');
     if (mode === 'cloud') {
       const go = await confirmDanger({
-        title: '使用云端文本模型生成随机角色',
+        title: `使用云端文本模型生成随机${randKindLabel}`,
         danger: false,
         okText: '确认生成',
-        body: `<p>当前将使用云端文本模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 随机生成角色人设，可能产生少量云端调用费用。</p>`,
+        body: `<p>当前将使用云端文本模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 随机生成${randSettingWord}，可能产生少量云端调用费用。</p>`,
       });
       if (!go || !randBtn.isConnected) return;
     }
@@ -1783,9 +1787,6 @@ export function mountDetail(root, id) {
       timedOut = true;
       ctl.abort();
     }, 120_000);
-    const randKind = currentKind();
-    const randKindLabel = ASSET_KIND_LABELS[randKind] || '角色';
-    const randConcept = CONCEPT_BY_KIND[randKind] || CONCEPT_BY_KIND.character;
     const updateWaiting = () => {
       if (!randStatus || !randBtn.isConnected) return;
       const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
