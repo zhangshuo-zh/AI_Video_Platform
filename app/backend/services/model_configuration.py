@@ -10,7 +10,7 @@ import validations
 from models import CAPABILITIES, BACKENDS, REG_SOURCES, POLICY_PREFERENCES, ModelPolicyIn
 from repositories.model_center import model_center
 from repositories.engine_instances import (
-    engine_instances, engine_probe_log, SUPPORTED_CONNECTION_TYPES, CONNECTION_TYPES)
+    GPU_FIELDS, engine_instances, engine_probe_log, SUPPORTED_CONNECTION_TYPES, CONNECTION_TYPES)
 from repositories.config_log import record as config_log_record
 
 
@@ -232,6 +232,7 @@ def engines_payload() -> dict:
     # 与 `latest_matrix()` 同一个理由。**只读不写**：读路径不做副作用。
     last_probe = engine_probe_log.latest_by_instance()
     for row in engine_instances.instances():
+        gpu = {key: row[key] for key in GPU_FIELDS}
         adapter = _adapter_for(row["engine_code"])
         # 连接方式不是 HTTP 的那几行**不探测**：`engines.probe()` 只会按 HTTP 打端点，
         # 打出来的结论不是这一行配的那个东西的结论。原来这里不判断，于是库里若有
@@ -239,7 +240,7 @@ def engines_payload() -> dict:
         # 编结论。现在如实说"这一档连接方式还没有探测分支"。
         if row["connection_type"] not in SUPPORTED_CONNECTION_TYPES:
             items.append({
-                "id": row["id"], "engine_code": row["engine_code"],
+                **gpu, "id": row["id"], "engine_code": row["engine_code"],
                 "engine_label": adapter.label if adapter else "",
                 "display_name": row["display_name"],
                 "connection_type": row["connection_type"],
@@ -270,7 +271,7 @@ def engines_payload() -> dict:
         recipe = engine_launch.recipe_for(row["engine_code"])
         is_local = engine_launch.is_local_endpoint(row["endpoint"])
         items.append({
-            "id": row["id"], "engine_code": row["engine_code"],
+            **gpu, "id": row["id"], "engine_code": row["engine_code"],
             "engine_label": adapter.label if adapter else "",
             "display_name": row["display_name"],
             "connection_type": row["connection_type"],

@@ -56,7 +56,17 @@ class ModelRegistrationPatch(BaseModel):
 
 
 
-class EngineInstanceIn(BaseModel):
+class EngineGPUConfig(BaseModel):
+    cloud_provider: Literal["manual", "colab", "autodl", "runpod", "vast", "local"] = "manual"
+    gpu_name: str = ""
+    vram_gb: int | None = Field(default=None, strict=True, gt=0, le=2**63 - 1)
+    hourly_price_micros: int | None = Field(default=None, strict=True, ge=0, le=2**63 - 1)
+    currency: Literal["CNY", "USD"] = "CNY"
+    external_instance_id: str = ""
+    idle_stop_minutes: int | None = Field(default=None, strict=True, gt=0, le=2**63 - 1)
+
+
+class EngineInstanceIn(EngineGPUConfig):
     """新增引擎实例。只收配置字段——健康、版本、探测时间是现查值，
     在这里开字段就等于邀请人把它们写进库（0040 表头把这条边界写死了）。"""
     engine_code: str
@@ -70,7 +80,7 @@ class EngineInstanceIn(BaseModel):
 
 
 
-class EngineInstancePatch(BaseModel):
+class EngineInstancePatch(EngineGPUConfig):
     """逐字段更新。`engine_code` 与 `endpoint` 是这一行的键，改不了——
     与登记弹窗那两格同一口径：改键＝换一台机器，应该新建一条再停旧的。"""
     display_name: str | None = None
@@ -82,7 +92,7 @@ class EngineInstancePatch(BaseModel):
 
 
 
-class EngineInstanceOut(BaseModel):
+class EngineInstanceOut(EngineGPUConfig):
     id: int
     engine_code: str
     engine_label: str = ""

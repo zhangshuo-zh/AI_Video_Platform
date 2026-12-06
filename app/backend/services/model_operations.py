@@ -183,12 +183,7 @@ def create_engine(payload: EngineInstanceIn, user) -> dict:
             detail=f"清单里没有这一档引擎：{code}。加引擎是改规格（`adapters.py`），"
                    "实例表不能凭空发明一个 provider")
     try:
-        row = engine_instances.create({
-            "engine_code": code, "display_name": payload.display_name,
-            "connection_type": payload.connection_type, "endpoint": payload.endpoint,
-            "shared_secret_env": payload.shared_secret_env,
-            "enabled": payload.enabled, "note": payload.note,
-            "created_by": user["id"]})
+        row = engine_instances.create({**payload.model_dump(), "created_by": user["id"]})
     except EngineInstanceError as exc:
         raise ModelOperationError(status_code=422, detail=str(exc)) from exc
     return {"id": row["id"], "warning": _probe_warning(row, user["id"])}
@@ -197,7 +192,8 @@ def create_engine(payload: EngineInstanceIn, user) -> dict:
 def patch_engine(instance_id: int, payload: EngineInstancePatch) -> dict:
     if engine_instances.instance(instance_id) is None:
         raise ModelOperationError(status_code=404, detail=f"没有这条引擎实例：#{instance_id}")
-    patch = {k: v for k, v in payload.model_dump().items() if v is not None}
+    patch = {key: value for key, value in payload.model_dump(exclude_unset=True).items()
+             if value is not None or key in ("vram_gb", "hourly_price_micros", "idle_stop_minutes")}
     try:
         row = engine_instances.update(instance_id, patch)
     except EngineInstanceError as exc:

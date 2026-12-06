@@ -45,8 +45,28 @@ CONNECTION_TYPES = ("local_http", "grpc", "cli")
 SUPPORTED_CONNECTION_TYPES = ("local_http",)
 
 
+GPU_FIELDS = ("cloud_provider", "gpu_name", "vram_gb", "hourly_price_micros",
+              "currency", "external_instance_id", "idle_stop_minutes")
+
+
 class EngineInstanceError(ValueError):
     """实例层的业务拒绝。路由层统一转 422，把原话给人看。"""
+
+
+def _gpu_fields(data: dict) -> dict:
+    fields = {key: data[key] for key in GPU_FIELDS if key in data}
+    for key, choices in (("cloud_provider", ("manual", "colab", "autodl", "runpod", "vast", "local")),
+                         ("currency", ("CNY", "USD"))):
+        if key in fields and fields[key] not in choices:
+            raise EngineInstanceError(f"{key} 只能是 {'、'.join(choices)}")
+    for key in ("gpu_name", "external_instance_id"):
+        if key in fields and not isinstance(fields[key], str):
+            raise EngineInstanceError(f"{key} 必须是字符串")
+    for key, minimum in (("vram_gb", 1), ("idle_stop_minutes", 1), ("hourly_price_micros", 0)):
+        value = fields.get(key)
+        if value is not None and (type(value) is not int or not minimum <= value <= 2**63 - 1):
+            raise EngineInstanceError(f"{key} 必须是大于等于 {minimum} 的 64 位整数")
+    return fields
 
 
 def _check_connection_type(value: str) -> None:
@@ -149,22 +169,25 @@ class EngineInstanceRepository:
         code = (data.get("engine_code") or "").strip()
         if not code:
             raise EngineInstanceError("engine_code 不能空")
+        gpu = _gpu_fields(data)
         dup = self.find(code, endpoint)
         if dup is not None:
             raise EngineInstanceError(
                 f"这一档引擎的这个端点已经登记过了（#{dup['id']}）；"
                 "要改就编辑那一条，别再来一行——两行会让「现在用哪个」变成猜")
         with get_conn() as conn:
+            fields = {
+                "engine_code": code, "display_name": (data.get("display_name") or "").strip(),
+                "connection_type": connection_type, "endpoint": endpoint,
+                "shared_secret_env": (data.get("shared_secret_env") or "").strip(),
+                "enabled": int(bool(data.get("enabled", True))),
+                "note": (data.get("note") or "").strip(), "created_by": data.get("created_by"),
+                **gpu,
+            }
+            placeholders = ", ".join("?" for _ in fields)
             cursor = conn.execute(
-                """INSERT INTO engine_instance
-                        (engine_code, display_name, connection_type, endpoint,
-                         shared_secret_env, enabled, note, created_by)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (code, (data.get("display_name") or "").strip(), connection_type,
-                 endpoint, (data.get("shared_secret_env") or "").strip(),
-                 1 if data.get("enabled", True) else 0,
-                 (data.get("note") or "").strip(), data.get("created_by")),
-            )
+                f"INSERT INTO engine_instance ({', '.join(fields)}) VALUES ({placeholders})",
+                tuple(fields.values()))
             return conn.execute("SELECT * FROM engine_instance WHERE id = ?",
                                 (cursor.lastrowid,)).fetchone()
 
@@ -175,7 +198,7 @@ class EngineInstanceRepository:
         if row is None:
             raise EngineInstanceError(f"没有这条引擎实例：#{instance_id}")
         allowed = {"display_name", "connection_type", "shared_secret_env",
-                   "enabled", "note"}
+                   "enabled", "note", *GPU_FIELDS}
         unknown = set(patch) - allowed - {"endpoint"}
         if unknown:
             raise EngineInstanceError(f"这些字段不能改：{'、'.join(sorted(unknown))}")
@@ -183,7 +206,7 @@ class EngineInstanceRepository:
             raise EngineInstanceError("端点改不了：那一格连同 engine_code 是这一行的键。"
                                       "要换地址请新建一条，旧的停用，"
                                       "否则历史作业的「当时打的是哪台」就说不清了")
-        fields: dict = {}
+        fields = _gpu_fields(patch)
         if "connection_type" in patch:
             connection_type = (patch["connection_type"] or "").strip()
             _check_connection_type(connection_type)

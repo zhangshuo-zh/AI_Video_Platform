@@ -868,6 +868,8 @@ export default {
         ${kv('定价来源', escapeHtml(job.pricing_snapshot?.source || '—'))}
         ${kv('确认时间', escapeHtml(job.pricing_snapshot?.confirmed_at || '—'))}` : `
         ${kv('计费', '本地作业不计费（记 0 元）')}
+        ${job.rental_cost_micros != null ? kv('参考算力成本',
+          `${money(job.rental_cost_micros, job.rental_currency || 'CNY')}（${escapeHtml(job.rental_gpu_name || '算力节点')} · ${money(job.rental_hourly_price_micros, job.rental_currency || 'CNY')}/h）`) : ''}
         ${kv('机时', duration(res.wall_ms ?? job.elapsed_ms))}
         ${kv('worker CPU', res.cpu_ms == null ? '—' : duration(res.cpu_ms))}
         ${kv('模型子进程 CPU', res.child_cpu_ms == null ? '—' : duration(res.child_cpu_ms))}

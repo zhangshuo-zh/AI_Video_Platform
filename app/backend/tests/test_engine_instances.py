@@ -1166,3 +1166,85 @@ def test_comfyui_upload_retries_transient_ssl_error_up_to_3_times(monkeypatch, t
     name = engine_http_run._comfyui_upload_image("https://example.ngrok-free.dev", img, {}, 30)
     assert name == "ref-uploaded.png"
     assert attempts == 3
+
+
+def test_gpu_config_create_and_patch(as_role):
+    client = as_role("admin")
+    initial = dict(cloud_provider="runpod", gpu_name="A100", vram_gb=80,
+                   hourly_price_micros=1_250_000, currency="USD",
+                   external_instance_id="pod-12", idle_stop_minutes=15)
+    updated = dict(cloud_provider="autodl", gpu_name="L4", vram_gb=24,
+                   hourly_price_micros=0, currency="CNY",
+                   external_instance_id="gpu-34", idle_stop_minutes=30)
+    response = client.post("/api/engines", json={
+        "engine_code": "comfyui", "endpoint": SLOT, "enabled": False, **initial})
+    assert response.status_code == 201, response.text
+    instance_id = response.json()["id"]
+
+    def read_config():
+        items = client.get("/api/engines").json()["items"]
+        item = next(item for item in items if item["id"] == instance_id)
+        return {key: item[key] for key in initial}
+
+    try:
+        assert read_config() == initial
+        path = f"/api/engines/{instance_id}"
+        assert client.patch(path, json=updated).status_code == 200
+        assert read_config() == updated
+        cleared = dict(vram_gb=None, hourly_price_micros=None, idle_stop_minutes=None)
+        assert client.patch(path, json=cleared).status_code == 200
+        assert read_config() == {**updated, **cleared}
+    finally:
+        engine_instances.delete(instance_id)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("cloud_provider", "unknown"), ("currency", "EUR"), ("vram_gb", 0),
+    ("idle_stop_minutes", -1), ("hourly_price_micros", -1), ("vram_gb", True),
+    ("idle_stop_minutes", 1.5), ("hourly_price_micros", 2**63),
+    ("gpu_name", None), ("external_instance_id", None),
+])
+def test_gpu_config_invalid_returns_422(as_role, comfyui_instance, key, value):
+    client = as_role("admin")
+    bad = {key: value}
+    created = client.post("/api/engines", json={
+        "engine_code": "comfyui", "endpoint": SLOT, "enabled": False, **bad})
+    patched = client.patch(f"/api/engines/{comfyui_instance['id']}", json=bad)
+    assert created.status_code == patched.status_code == 422
+    assert key in created.text and key in patched.text
+
+
+def test_job_detail_gpu_rental_cost(as_role, fresh_project, comfyui_instance):
+    from db import get_conn
+
+    iid = comfyui_instance["id"]
+    engine_instances.update(iid, {"hourly_price_micros": 1_000_000,
+                                  "currency": "USD", "gpu_name": "L4"})
+    job = job_repo.create({
+        "project_id": fresh_project(), "capability": "image", "kind": "image",
+        "execution_mode": "local", "provider_code": "comfyui", "model_code": "comfyui-workflow",
+        "engine_instance_id": iid, "adapter_version": "test", "prompt_snapshot": "test"})
+    path = f"/api/jobs/{job['id']}"
+    client = as_role("admin")
+
+    def detail():
+        response = client.get(path)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert detail()["rental_cost_micros"] is None
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET status='succeeded', started_at=?, finished_at=? WHERE id=?",
+                     ("2026-01-01 10:00:00", "2026-01-01 10:00:05", job["id"]))
+    result = detail()
+    assert result["rental_cost_micros"] == 1389
+    assert result["rental_hourly_price_micros"] == 1_000_000
+    assert (result["rental_currency"], result["rental_gpu_name"]) == ("USD", "L4")
+    assert result["cost_micros"] == job["cost_micros"]
+    assert result["billable_status"] == "not_billable"
+
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET finished_at='2026-01-01 09:59:59' WHERE id=?", (job["id"],))
+    assert detail()["rental_cost_micros"] == 0
+    engine_instances.update(iid, {"hourly_price_micros": 0})
+    assert detail()["rental_cost_micros"] is None

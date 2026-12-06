@@ -1,8 +1,10 @@
 """作业服务 views 域。"""
-from datetime import datetime
+from datetime import datetime, timedelta
+from fractions import Fraction
 from typing import TypedDict
 from sqlite3 import Row
 from db import read_snapshot
+from repositories.engine_instances import engine_instances
 from repositories.jobs import clamp_limit
 from models import JOB_STATUSES
 from repositories.jobs import jobs as job_repo
@@ -60,6 +62,18 @@ def job_detail_view(job) -> dict:
         "running_seconds": _seconds_since(job["started_at"])
         if job["status"] in ("starting", "running", "cancel_requested") else None,
     })
+    if out["engine_instance_id"] and job["started_at"] and job["finished_at"]:
+        instance = engine_instances.instance(out["engine_instance_id"])
+        if instance is not None and (instance["hourly_price_micros"] or 0) > 0:
+            try:
+                duration = datetime.fromisoformat(job["finished_at"]) - datetime.fromisoformat(job["started_at"])
+            except (ValueError, TypeError):
+                return out
+            duration_us = max(0, duration // timedelta(microseconds=1))
+            rate = instance["hourly_price_micros"]
+            out.update(rental_cost_micros=round(Fraction(rate * duration_us, 3_600_000_000)),
+                       rental_currency=instance["currency"], rental_gpu_name=instance["gpu_name"],
+                       rental_hourly_price_micros=rate)
     return out
 
 

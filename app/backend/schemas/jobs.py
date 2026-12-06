@@ -185,6 +185,10 @@ class JobOut(BaseModel):
 
 
 class JobDetailOut(JobOut):
+    rental_cost_micros: int | None = None
+    rental_currency: str = ""
+    rental_gpu_name: str = ""
+    rental_hourly_price_micros: int | None = None
     adapter_version: str
     prompt_snapshot: str
     params: dict

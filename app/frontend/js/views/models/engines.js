@@ -1198,7 +1198,47 @@ export function engineInstStatusCell(it) {
   </div>`;
 }
 
-/** 引擎实例那一张卡（0040 端点表 ＋ 0042 探测留痕）。 */
+const CLOUD_PROVIDER_LABELS = {
+  manual: '手动远程',
+  colab: 'Google Colab',
+  autodl: 'AutoDL',
+  runpod: 'RunPod',
+  vast: 'Vast.ai',
+  local: '本机硬件',
+};
+
+function gpuSpecSummary(it) {
+  const parts = [];
+  const provLabel = CLOUD_PROVIDER_LABELS[it.cloud_provider] || it.cloud_provider || '';
+  if (provLabel && (it.cloud_provider !== 'manual' || it.gpu_name || it.vram_gb || it.hourly_price_micros != null)) {
+    parts.push(provLabel);
+  }
+  if (it.gpu_name) parts.push(it.gpu_name);
+  if (it.vram_gb) parts.push(`${it.vram_gb}GB`);
+  if (it.hourly_price_micros != null) {
+    const sym = it.currency === 'USD' ? '$' : '¥';
+    parts.push(`${sym}${(Number(it.hourly_price_micros) / 1_000_000).toFixed(2)}/h`);
+  }
+  if (it.idle_stop_minutes) parts.push(`闲置 ${it.idle_stop_minutes}m`);
+  return parts.join(' · ');
+}
+
+function parseOptionalPosInt(raw) {
+  const t = String(raw ?? '').trim();
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function parseOptionalHourlyMicros(raw) {
+  const t = String(raw ?? '').trim();
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 1_000_000);
+}
+
+/** 引擎实例那一张卡（0040 端点表 ＋ 0042 探测留痕 ＋ P0 算力规格/时薪）。 */
 export function engineInstancesCard() {
   const inst = cache.engines
     || { items: [], connection_types: ['local_http'], service_engines: [] };
@@ -1226,9 +1266,11 @@ export function engineInstancesCard() {
          ${it.secret_present ? '<span class="chip green">有值</span>'
                             : '<span class="chip amber">变量没值</span>'}`
       : '<span class="hint">—</span>';
+    const specText = gpuSpecSummary(it);
     return `<tr class="engine-inst" data-inst="${it.id}">
       <td class="t-strong" title="引擎标识：${escapeHtml(it.engine_code)}">
-        ${escapeHtml(name)}${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;font-size:10px;vertical-align:middle">非服务型</span>' : ''}
+        <div>${escapeHtml(name)}${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;font-size:10px;vertical-align:middle">非服务型</span>' : ''}</div>
+        ${specText ? `<div class="t-dim" style="font-size:11px;font-weight:400;margin-top:3px">${escapeHtml(specText)}</div>` : ''}
       </td>
       <td>
         <div class="inst-endpoint-cell">
@@ -1287,6 +1329,7 @@ export function engineInstancesCard() {
           <div class="inst-actions-subgrid">
             <button type="button" class="btn xs" data-act-probe="${it.id}" title="对该端点发起 HTTP 探活并记录探测留痕">探测</button>
             <button type="button" class="btn xs ghost" data-act-probes="${it.id}" title="查看最近探测留痕记录">看历史</button>
+            <button type="button" class="btn xs ghost" data-act-edit-gpu="${it.id}" title="配置 GPU 型号、显存、算力来源与小时租赁单价">算力单价</button>
             <button type="button" class="btn xs ghost" data-act-toggle="${it.id}" data-to="${it.enabled ? 0 : 1}"
                     title="${it.enabled ? '暂停该实例调度（不终止后台运行中的进程）' : '恢复该实例接入模型中心调度'}">${
               it.enabled ? '暂停调度' : '恢复调度'}</button>
@@ -1367,6 +1410,41 @@ export function engineInstancesCard() {
         <div class="field-item">
           <label>共享密钥变量名 <span class="help-tip" data-tip="操作系统进程环境变量名（如 COMFYUI_SECRET）。密钥值永不存库，仅从环境读取；本机引擎留空即可">?</span></label>
           <input class="ctl sm mono" id="eng-secret" maxlength="60" placeholder="例如：COMFYUI_SECRET">
+        </div>
+        <div class="field-item">
+          <label>算力来源</label>
+          <select class="ctl sm" id="eng-cloud-provider">
+            <option value="manual">手动远程</option>
+            <option value="colab">Google Colab</option>
+            <option value="autodl">AutoDL</option>
+            <option value="runpod">RunPod</option>
+            <option value="vast">Vast.ai</option>
+            <option value="local">本机硬件</option>
+          </select>
+        </div>
+        <div class="field-item">
+          <label>GPU 型号 / 显存 (GB)</label>
+          <div class="field-action-row">
+            <input class="ctl sm" id="eng-gpu-name" maxlength="60" placeholder="例如：RTX 5090 / Colab L4">
+            <input class="ctl sm" id="eng-vram-gb" type="number" min="1" step="1" placeholder="显存 GB" style="max-width:96px">
+          </div>
+        </div>
+        <div class="field-item">
+          <label>租赁单价 (/小时)</label>
+          <div class="field-action-row">
+            <input class="ctl sm" id="eng-hourly-price" type="number" min="0" step="0.01" placeholder="如 2.78（免费填 0）">
+            <select class="ctl sm" id="eng-currency" style="max-width:84px">
+              <option value="CNY">CNY ¥</option>
+              <option value="USD">USD $</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-item">
+          <label>外部实例 ID / 闲置关机(分)</label>
+          <div class="field-action-row">
+            <input class="ctl sm mono" id="eng-ext-id" maxlength="100" placeholder="可选：Pod/实例 ID">
+            <input class="ctl sm" id="eng-idle-stop" type="number" min="1" step="1" placeholder="闲置分" style="max-width:96px">
+          </div>
         </div>
         <div class="field-item span-full">
           <label>备注说明 <span class="help-tip" data-tip="记录此实例的用途、宿主机硬件型号或换机历史归档原因">?</span></label>
@@ -1717,12 +1795,37 @@ export function mountEngineInstances(root) {
 
   const addBtn = root.querySelector('#eng-add');
   addBtn?.addEventListener('click', async () => {
+    const rawPrice = root.querySelector('#eng-hourly-price')?.value ?? '';
+    const hourlyMicros = parseOptionalHourlyMicros(rawPrice);
+    if (String(rawPrice).trim() && hourlyMicros == null) {
+      alertNotify('小时单价必须是大于等于 0 的数字。', 'err');
+      return;
+    }
+    const rawVram = root.querySelector('#eng-vram-gb')?.value ?? '';
+    const vramGb = parseOptionalPosInt(rawVram);
+    if (String(rawVram).trim() && vramGb == null) {
+      alertNotify('显存必须是正整数（单位 GB）。', 'err');
+      return;
+    }
+    const rawIdle = root.querySelector('#eng-idle-stop')?.value ?? '';
+    const idleMin = parseOptionalPosInt(rawIdle);
+    if (String(rawIdle).trim() && idleMin == null) {
+      alertNotify('闲置关机分钟数必须是正整数。', 'err');
+      return;
+    }
     const body = {
       engine_code: root.querySelector('#eng-code').value,
       endpoint: root.querySelector('#eng-endpoint').value.trim(),
       display_name: root.querySelector('#eng-name').value.trim(),
       shared_secret_env: root.querySelector('#eng-secret').value.trim(),
       note: root.querySelector('#eng-note').value.trim(),
+      cloud_provider: root.querySelector('#eng-cloud-provider')?.value || 'manual',
+      gpu_name: root.querySelector('#eng-gpu-name')?.value.trim() || '',
+      vram_gb: vramGb,
+      hourly_price_micros: hourlyMicros,
+      currency: root.querySelector('#eng-currency')?.value || 'CNY',
+      external_instance_id: root.querySelector('#eng-ext-id')?.value.trim() || '',
+      idle_stop_minutes: idleMin,
     };
     if (!body.engine_code) { alertNotify('先选一个引擎：清单里现在没有可选的一档。', 'err'); return; }
     if (!body.endpoint) { alertNotify('端点不能空——这一行的全部意义就是「这一档引擎在哪个地址」。', 'err'); return; }
@@ -1847,6 +1950,99 @@ export function mountEngineInstances(root) {
     });
   });
 
+  root.querySelectorAll('[data-act-edit-gpu]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.actEditGpu);
+      const item = (cache.engines?.items || []).find((x) => Number(x.id) === id);
+      if (!item) return;
+      const dlg = document.createElement('dialog');
+      dlg.className = 'dlg';
+      const priceVal = item.hourly_price_micros != null ? String(Number(item.hourly_price_micros) / 1_000_000) : '';
+      dlg.innerHTML = `<form method="dialog" class="dlg-body" style="min-width:360px;max-width:480px;display:grid;gap:10px">
+        <h3 style="margin:0">算力规格与租赁单价 · ${escapeHtml(item.display_name || item.engine_code)}</h3>
+        <label style="display:grid;gap:4px"><span>算力来源</span>
+          <select class="ctl sm" data-gpu-provider>
+            ${Object.entries(CLOUD_PROVIDER_LABELS).map(([k, v]) => (
+              `<option value="${k}"${(item.cloud_provider || 'manual') === k ? ' selected' : ''}>${escapeHtml(v)}</option>`
+            )).join('')}
+          </select>
+        </label>
+        <div style="display:grid;grid-template-columns:1fr 110px;gap:8px">
+          <label style="display:grid;gap:4px"><span>GPU 型号</span>
+            <input class="ctl sm" data-gpu-name maxlength="60" value="${escapeHtml(item.gpu_name || '')}" placeholder="例如 RTX 5090">
+          </label>
+          <label style="display:grid;gap:4px"><span>显存 (GB)</span>
+            <input class="ctl sm" data-gpu-vram type="number" min="1" step="1" value="${item.vram_gb ?? ''}" placeholder="32">
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 90px;gap:8px">
+          <label style="display:grid;gap:4px"><span>小时单价（留空清空）</span>
+            <input class="ctl sm" data-gpu-price type="number" min="0" step="0.01" value="${escapeHtml(priceVal)}" placeholder="如 2.78">
+          </label>
+          <label style="display:grid;gap:4px"><span>币种</span>
+            <select class="ctl sm" data-gpu-currency>
+              <option value="CNY"${(item.currency || 'CNY') === 'CNY' ? ' selected' : ''}>CNY ¥</option>
+              <option value="USD"${item.currency === 'USD' ? ' selected' : ''}>USD $</option>
+            </select>
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 110px;gap:8px">
+          <label style="display:grid;gap:4px"><span>外部实例 ID（可选）</span>
+            <input class="ctl sm mono" data-gpu-ext maxlength="100" value="${escapeHtml(item.external_instance_id || '')}">
+          </label>
+          <label style="display:grid;gap:4px"><span>闲置关机(分)</span>
+            <input class="ctl sm" data-gpu-idle type="number" min="1" step="1" value="${item.idle_stop_minutes ?? ''}" placeholder="60">
+          </label>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+          <button type="button" class="btn sm ghost" data-gpu-cancel>取消</button>
+          <button type="button" class="btn sm primary" data-gpu-save>保存规格</button>
+        </div>
+      </form>`;
+      document.body.appendChild(dlg);
+      dlg.showModal();
+      dlg.addEventListener('close', () => dlg.remove());
+      dlg.querySelector('[data-gpu-cancel]').addEventListener('click', () => dlg.close());
+      dlg.querySelector('[data-gpu-save]').addEventListener('click', async () => {
+        const rawP = dlg.querySelector('[data-gpu-price]').value;
+        const pMicros = parseOptionalHourlyMicros(rawP);
+        if (String(rawP).trim() && pMicros == null) {
+          alertNotify('小时单价必须是大于等于 0 的数字。', 'err');
+          return;
+        }
+        const rawV = dlg.querySelector('[data-gpu-vram]').value;
+        const vGb = parseOptionalPosInt(rawV);
+        if (String(rawV).trim() && vGb == null) {
+          alertNotify('显存必须是正整数。', 'err');
+          return;
+        }
+        const rawI = dlg.querySelector('[data-gpu-idle]').value;
+        const idleM = parseOptionalPosInt(rawI);
+        if (String(rawI).trim() && idleM == null) {
+          alertNotify('闲置关机分钟数必须是正整数。', 'err');
+          return;
+        }
+        const saveBtn = dlg.querySelector('[data-gpu-save]');
+        saveBtn.disabled = true;
+        const ok = await run('更新算力规格', () => api.patchEngine(id, {
+          cloud_provider: dlg.querySelector('[data-gpu-provider]').value,
+          gpu_name: dlg.querySelector('[data-gpu-name]').value.trim(),
+          vram_gb: vGb,
+          hourly_price_micros: pMicros,
+          currency: dlg.querySelector('[data-gpu-currency]').value,
+          external_instance_id: dlg.querySelector('[data-gpu-ext]').value.trim(),
+          idle_stop_minutes: idleM,
+        }), { btn: saveBtn });
+        if (ok) {
+          dlg.close();
+          repaint();
+        } else {
+          saveBtn.disabled = false;
+        }
+      });
+    });
+  });
+
   root.querySelectorAll('[data-act-toggle]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const on = btn.dataset.to === '1';
@@ -1877,6 +2073,13 @@ export function mountEngineInstances(root) {
           display_name: item.display_name || '',
           shared_secret_env: item.shared_secret_env || '',
           note: item.note || '',
+          cloud_provider: item.cloud_provider || 'manual',
+          gpu_name: item.gpu_name || '',
+          vram_gb: item.vram_gb ?? null,
+          hourly_price_micros: item.hourly_price_micros ?? null,
+          currency: item.currency || 'CNY',
+          external_instance_id: item.external_instance_id || '',
+          idle_stop_minutes: item.idle_stop_minutes ?? null,
         });
         if (!item.enabled && created?.id) {
           await api.patchEngine(created.id, { enabled: false });
