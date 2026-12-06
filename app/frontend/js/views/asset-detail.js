@@ -1430,6 +1430,7 @@ export function mountDetail(root, id) {
         let preview;
         const ready = await run('读取重试预览', async () => { preview = await api.retryPreview(job.id); }, { btn: retryBtn });
         if (!ready || !jobDrawer.isConnected) return;
+        closeAdJobDrawer();
         const ok = await confirmDanger({
           title: preview?.may_charge_again
             ? '重试会再走一次云端调用'
