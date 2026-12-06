@@ -174,9 +174,13 @@ def _safe_read_with_retry(
             reason = exc.reason if isinstance(exc, URLError) else exc
             if attempt + 1 >= retries or isinstance(reason, (ConnectionRefusedError, ssl.SSLCertVerificationError)):
                 raise
-            if handshake_only and not (safenet.is_transport_timeout(reason) and "handshake" in str(reason).lower()):
+            is_transient_handshake = (
+                (safenet.is_transport_timeout(reason) and "handshake" in str(reason).lower())
+                or isinstance(reason, (ssl.SSLError, ConnectionResetError, BrokenPipeError))
+            )
+            if handshake_only and not is_transient_handshake:
                 raise
-            time.sleep(delay)
+            time.sleep(delay * (attempt + 1))
     raise RuntimeError("unreachable")
 
 

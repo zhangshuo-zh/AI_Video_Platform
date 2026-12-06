@@ -1109,3 +1109,26 @@ def test_preflight_unet_placeholder_uses_unet_inventory(monkeypatch, comfyui_ins
     result = engines.comfyui_preflight(json.dumps(workflow), comfyui_instance["id"], checkpoint)
     assert result["missing_models"] == missing and result["ok"] == (not missing)
     assert lookup.call_args.args[-1] == "UNETLoader"
+
+
+def test_comfyui_upload_retries_transient_ssl_error_up_to_3_times(monkeypatch, tmp_path):
+    import engine_http_run
+
+    img = tmp_path / "ref.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+    attempts = 0
+
+    def flaky_urlopen(req, *, timeout):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise URLError(ssl.SSLError("[SYS] unknown error (_ssl.c:2570)"))
+        return io.BytesIO(json.dumps({"name": "ref-uploaded.png"}).encode())
+
+    monkeypatch.setattr(engine_http_run.safenet, "check_url", lambda url: None)
+    monkeypatch.setattr(engine_http_run.safenet, "safe_urlopen", flaky_urlopen)
+    monkeypatch.setattr(engine_http_run.time, "sleep", Mock())
+
+    name = engine_http_run._comfyui_upload_image("https://example.ngrok-free.dev", img, {}, 30)
+    assert name == "ref-uploaded.png"
+    assert attempts == 3
