@@ -65,6 +65,125 @@ _DEFAULT_COMFYUI_NEGATIVE = (
 )
 
 
+def _attach_comfyui_lora(
+    workflow: dict[str, dict],
+    params: dict,
+    model_ref: list,
+    *,
+    node_id: str = "14",
+) -> list:
+    """按参数挂载可选 LoraLoaderModelOnly，未传 lora 时原样透传模型引用。"""
+    lora_name = str(params.get("lora") or "").strip()
+    if not lora_name:
+        return model_ref
+    lora_strength = float(0.75 if params.get("lora_strength") is None else params["lora_strength"])
+    workflow[node_id] = {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {
+            "model": model_ref,
+            "lora_name": lora_name,
+            "strength_model": lora_strength,
+        },
+    }
+    return [node_id, 0]
+
+
+def _qwen_image_21_workflow(
+    ckpt_name: str,
+    prompt_text: str,
+    negative: str,
+    params: dict,
+    *,
+    width: int,
+    height: int,
+    seed: int,
+    image_val: str,
+    has_init_image: bool,
+) -> dict:
+    """组装 ComfyUI 官方 Qwen-Image-2.1 / 2.1-Turbo 文生图或参考图编辑工作流。"""
+    wf: dict[str, dict] = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": ckpt_name, "weight_dtype": "default"}},
+        "2": {
+            "class_type": "CLIPLoader",
+            "inputs": {
+                "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+                "type": "qwen_image",
+                "device": "default",
+            },
+        },
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_2.1_vae_bf16.safetensors"}},
+    }
+    model_ref = _attach_comfyui_lora(wf, params, ["1", 0], node_id="14")
+    wf["4"] = {
+        "class_type": "QwenImage21Cache",
+        "inputs": {"model": model_ref, "device": "auto", "dtype": "default"},
+    }
+    edit_resolution = max(32, min(4096, round(max(width, height, 1024) / 32) * 32))
+    encode_inputs: dict[str, object] = {
+        "clip": ["2", 0],
+        "prompt": prompt_text,
+        "negative_prompt": negative,
+        "resolution": edit_resolution,
+    }
+    if has_init_image:
+        wf["6"] = {"class_type": "LoadImage", "inputs": {"image": image_val}}
+        encode_inputs["vae"] = ["3", 0]
+        encode_inputs["images.image_1"] = ["6", 0]
+        latent_ref = ["5", 2]
+    else:
+        wf["7"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+        latent_ref = ["7", 0]
+    wf["5"] = {"class_type": "TextEncodeQwenImage21", "inputs": encode_inputs}
+
+    cfg_val = float(1.0 if params.get("cfg") is None else params["cfg"])
+    is_turbo = "turbo" in ckpt_name.lower()
+    raw_steps = params.get("steps")
+    if is_turbo and (raw_steps is None or int(raw_steps) == 8):
+        wf["8"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}}
+        wf["9"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+        wf["10"] = {
+            "class_type": "ManualSigmas",
+            "inputs": {"sigmas": "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"},
+        }
+        wf["11"] = {
+            "class_type": "CFGGuider",
+            "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["5", 1], "cfg": cfg_val},
+        }
+        wf["12"] = {
+            "class_type": "SamplerCustomAdvanced",
+            "inputs": {
+                "noise": ["8", 0],
+                "guider": ["11", 0],
+                "sampler": ["9", 0],
+                "sigmas": ["10", 0],
+                "latent_image": latent_ref,
+            },
+        }
+        samples_ref = ["12", 0]
+    else:
+        qwen21_steps = int((8 if is_turbo else 25) if raw_steps is None else raw_steps)
+        wf["8"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["4", 0],
+                "positive": ["5", 0],
+                "negative": ["5", 1],
+                "latent_image": latent_ref,
+                "seed": seed,
+                "steps": qwen21_steps,
+                "cfg": cfg_val,
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "denoise": 1.0,
+            },
+        }
+        samples_ref = ["8", 0]
+
+    wf["13"] = {"class_type": "VAEDecode", "inputs": {"samples": samples_ref, "vae": ["3", 0]}}
+    wf["15"] = {"class_type": "SaveImage", "inputs": {"images": ["13", 0], "filename_prefix": f"job_{seed}"}}
+    return wf
+
+
 def _comfyui_workflow_payload(
     prompt_text: str,
     params: dict,
@@ -135,6 +254,18 @@ def _comfyui_workflow_payload(
         return injected
 
     ckpt_name = checkpoint or "__AUTO_CHECKPOINT__"
+    if re.search(r"qwen[-_]?image[-_.]?2[._]?1", ckpt_name, re.I):
+        return _qwen_image_21_workflow(
+            ckpt_name,
+            prompt_text,
+            negative,
+            params,
+            width=width,
+            height=height,
+            seed=seed,
+            image_val=image_val,
+            has_init_image=bool(init_filename),
+        )
     if re.search(r"qwen[-_]?image", ckpt_name, re.I):
         if init_filename:
             raise RunnerUnavailable("Qwen Image 带参考图时需要指定支持图生图的工作流")
@@ -173,19 +304,7 @@ def _comfyui_workflow_payload(
             wf_kontext["8"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["7", 0], "vae": ["3", 0]}}
             wf_kontext["9"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["6", 0], "latent": ["8", 0]}}
             positive_ref = ["9", 0]
-        lora_name = str(params.get("lora") or "").strip()
-        model_ref = ["1", 0]
-        if lora_name:
-            lora_strength = float(0.75 if params.get("lora_strength") is None else params["lora_strength"])
-            wf_kontext["14"] = {
-                "class_type": "LoraLoaderModelOnly",
-                "inputs": {
-                    "model": ["1", 0],
-                    "lora_name": lora_name,
-                    "strength_model": lora_strength,
-                },
-            }
-            model_ref = ["14", 0]
+        model_ref = _attach_comfyui_lora(wf_kontext, params, ["1", 0], node_id="14")
         wf_kontext["11"] = {
             "class_type": "KSampler",
             "inputs": {

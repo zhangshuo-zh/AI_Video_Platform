@@ -349,3 +349,34 @@ def test_comfyui_qwen_image_workflow():
     assert wf["8"]["inputs"]["steps"] == 30
     assert wf["8"]["inputs"]["cfg"] == 4.0
     assert wf["4"]["inputs"]["text"] == "角色定妆"
+
+
+def test_comfyui_qwen_image_21_t2i_and_turbo_edit():
+    from runners_pkg.image import _comfyui_workflow_payload
+
+    wf_t2i = _comfyui_workflow_payload(
+        "古风木质案几，桌面摆着青花茶盏",
+        {"checkpoint": "qwen_image_2.1_int8_convrot.safetensors", "seed": 11, "width": 1280, "height": 720},
+    )
+    assert wf_t2i["1"]["inputs"]["unet_name"] == "qwen_image_2.1_int8_convrot.safetensors"
+    assert wf_t2i["2"]["inputs"]["clip_name"] == "qwen3vl_8b_int8_convrot.safetensors"
+    assert wf_t2i["3"]["inputs"]["vae_name"] == "qwen_image_2.1_vae_bf16.safetensors"
+    assert wf_t2i["4"]["class_type"] == "QwenImage21Cache"
+    assert wf_t2i["5"]["class_type"] == "TextEncodeQwenImage21"
+    assert wf_t2i["7"]["class_type"] == "EmptyLatentImage"
+    assert wf_t2i["8"]["class_type"] == "KSampler"
+    assert wf_t2i["8"]["inputs"]["steps"] == 25
+    assert wf_t2i["8"]["inputs"]["cfg"] == 1.0
+
+    wf_turbo = _comfyui_workflow_payload(
+        "保持主体金属质感不变，改为展开状态",
+        {"checkpoint": "qwen_image_2.1_turbo_int8_convrot.safetensors", "seed": 22},
+        init_filename="ref.png",
+    )
+    assert wf_turbo["6"]["class_type"] == "LoadImage"
+    assert wf_turbo["6"]["inputs"]["image"] == "ref.png"
+    assert wf_turbo["5"]["inputs"]["images.image_1"] == ["6", 0]
+    assert wf_turbo["5"]["inputs"]["vae"] == ["3", 0]
+    assert wf_turbo["10"]["class_type"] == "ManualSigmas"
+    assert wf_turbo["12"]["class_type"] == "SamplerCustomAdvanced"
+    assert wf_turbo["12"]["inputs"]["latent_image"] == ["5", 2]
