@@ -2810,7 +2810,7 @@ export function mountDetail(root, id) {
             ),
             params: isMflux
               ? { width: 768, height: 512 }
-              : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+              : { width: 1536, height: 864, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
           },
           {
             purpose: '面部特写',
@@ -2846,7 +2846,7 @@ export function mountDetail(root, id) {
             ),
             params: isMflux
               ? { width: 768, height: 512 }
-              : { width: 1152, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+              : { width: 1536, height: 864, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
           },
         ]));
 
@@ -2872,7 +2872,7 @@ export function mountDetail(root, id) {
             ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`
             : (sp.purpose === '背面细节'
               ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
-              : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`))),
+              : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous wide empty white space separating each silhouette so sleeves and robes never touch or overlap, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`))),
       params: {
         ...tplParams,
         ...sp.params,
@@ -3809,7 +3809,7 @@ export function mountDetail(root, id) {
           ]
           : [
             {
-              key: 'turnaround', purpose: '三视图', label: '三视图（正/侧/背）', width: 1152, height: 768,
+              key: 'turnaround', purpose: '三视图', label: '三视图（正/侧/背）', width: 1536, height: 864,
               prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
             },
             {
@@ -4081,8 +4081,8 @@ export function mountDetail(root, id) {
         },
         {
           purpose: '三视图', label: '三视图',
-          prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image${ancientLowerEn}; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
-          params: useMflux ? { width: 768, height: 512 } : { width: 1152, height: 768, ...(ck === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+          prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image${ancientLowerEn}; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous wide empty white space separating each silhouette so sleeves and robes never touch or overlap, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
+          params: useMflux ? { width: 768, height: 512 } : { width: 1536, height: 864, ...(ck === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
         },
         {
           purpose: '面部特写', label: '面部特写',

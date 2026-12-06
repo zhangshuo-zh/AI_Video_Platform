@@ -381,6 +381,16 @@ def test_comfyui_qwen_image_21_t2i_and_turbo_edit():
     assert wf_turbo["12"]["class_type"] == "SamplerCustomAdvanced"
     assert wf_turbo["12"]["inputs"]["latent_image"] == ["5", 2]
 
+    wf_wide_edit = _comfyui_workflow_payload(
+        "wide 16:9 turnaround sheet",
+        {"checkpoint": "qwen_image_2.1_turbo_int8_convrot.safetensors", "seed": 23, "width": 1536, "height": 864},
+        init_filename="cover.png",
+    )
+    assert wf_wide_edit["7"]["class_type"] == "EmptyLatentImage"
+    assert wf_wide_edit["7"]["inputs"]["width"] == 1536
+    assert wf_wide_edit["7"]["inputs"]["height"] == 864
+    assert wf_wide_edit["12"]["inputs"]["latent_image"] == ["7", 0]
+
 
 def test_comfyui_flux2_klein_workflow():
     from runners_pkg.image import _comfyui_workflow_payload
