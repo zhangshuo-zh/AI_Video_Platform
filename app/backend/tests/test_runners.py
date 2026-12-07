@@ -418,3 +418,63 @@ def test_comfyui_flux2_klein_workflow():
     assert wf_base["5"]["class_type"] == "CLIPTextEncode"
     assert wf_base["12"]["inputs"]["steps"] == 20
     assert wf_base["13"]["inputs"]["cfg"] == 5.0
+
+
+def test_comfyui_view_retry_uses_5s_10s_backoff(tmp_path, monkeypatch):
+    import http.client
+    import engine_http_run
+
+    sleeps: list[float] = []
+    calls = {"view": 0}
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"0" * 128
+
+    class _Resp:
+        def __init__(self, data: bytes):
+            self._data = data
+            self._pos = 0
+            self.length = None
+
+        def read(self, n=-1):
+            if n < 0:
+                out = self._data[self._pos:]
+                self._pos = len(self._data)
+                return out
+            out = self._data[self._pos:self._pos + n]
+            self._pos += len(out)
+            return out
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "/prompt" in url:
+            return _Resp(b'{"prompt_id": "pid-1"}')
+        if "/history/" in url:
+            return _Resp(b'{"pid-1": {"status": {"completed": true}, "outputs": {"9": {"images": [{"filename": "a.png", "subfolder": "", "type": "output"}]}}}}')
+        if "/view?" in url:
+            calls["view"] += 1
+            if calls["view"] < 3:
+                raise http.client.RemoteDisconnected("Remote end closed connection without response")
+            return _Resp(png_bytes)
+        raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setattr(engine_http_run.safenet, "check_url", lambda url: None)
+    monkeypatch.setattr(engine_http_run.safenet, "safe_urlopen", fake_urlopen)
+    monkeypatch.setattr(engine_http_run.time, "sleep", lambda sec: sleeps.append(sec))
+
+    out_path = tmp_path / "out.png"
+    receipt_path = tmp_path / "receipt.json"
+    code = engine_http_run._run_comfyui(
+        {"workflow": {"1": {"class_type": "SaveImage", "inputs": {}}}},
+        "https://example.com",
+        out_path,
+        receipt_path,
+    )
+    assert code == 0
+    assert calls["view"] == 3
+    assert sleeps == [5.0, 10.0]
+    assert out_path.read_bytes() == png_bytes

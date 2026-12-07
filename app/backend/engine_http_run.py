@@ -434,6 +434,8 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
         blob = _safe_read_with_retry(
             lambda: Request(view_url, headers=headers),
             timeout=timeout,
+            retries=3,
+            delay=5.0,
             max_bytes=limit,
         )
     except ResponseTooLarge as exc:
