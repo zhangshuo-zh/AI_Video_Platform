@@ -371,7 +371,7 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
     started = time.monotonic()
     secret_env = (request.get("secret_env") or "").strip()
     timeout = int(request.get("timeout") or 120)
-    poll_timeout = float(request.get("poll_timeout") or 300)
+    poll_timeout = float(request.get("poll_timeout") or 600)
     poll_interval = max(0.02, float(request.get("poll_interval") or 0.8))
     if not endpoint:
         return _finish(receipt_path, ok=False, code="endpoint_missing",

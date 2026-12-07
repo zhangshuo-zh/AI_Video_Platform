@@ -575,7 +575,7 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
         "output": str(out),
         "receipt": str(receipt),
         "poll_interval": 0.8,
-        "poll_timeout": 300,
+        "poll_timeout": 600,
         **resume,
     }
     if secret_env:
