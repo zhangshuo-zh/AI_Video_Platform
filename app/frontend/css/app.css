@@ -1708,6 +1708,8 @@ td.mono{font-family:var(--mono);font-size:11.5px}
 .asset-card:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
 .asset-cover{position:relative;aspect-ratio:4/3;background:var(--thumb);
   display:flex;align-items:center;justify-content:center;overflow:hidden}
+.asset-cover.is-scene{aspect-ratio:16/9}
+.asset-cover.is-prop img{object-fit:contain;background:#fff;padding:6px}
 .asset-cover img{width:100%;height:100%;object-fit:cover;object-position:center 12%;display:block;transition:transform .3s var(--ease)}
 .asset-card:hover .asset-cover img{transform:scale(1.03)}
 .asset-noimg{color:var(--ink-3)}
@@ -1737,6 +1739,8 @@ td.mono{font-family:var(--mono);font-size:11.5px}
 .asset-row:focus-within{background:var(--accent-tint);outline:2px solid var(--ring);outline-offset:-2px}
 .asset-row-thumb{width:52px;height:52px;flex-shrink:0;border-radius:var(--r-ctl);overflow:hidden;
   background:var(--thumb);border:1px solid var(--line);display:flex;align-items:center;justify-content:center}
+.asset-row-thumb.is-scene{width:88px;height:50px}
+.asset-row-thumb.is-prop img{object-fit:contain;background:#fff}
 .asset-row-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .asset-row-thumb .asset-noimg svg{width:24px;height:24px}
 .asset-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}

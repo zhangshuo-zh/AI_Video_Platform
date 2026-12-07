@@ -51,7 +51,20 @@ const INBOX_SLOT_KEYS = Object.keys(INBOX_SLOTS_BY_KIND.character);
 
 // 筛选状态放模块级：切分类不清空搜索词（指令 §3.1-B 明写"保留搜索词与其他条件"），
 // 批量操作后整页重画也要还在。和项目中心 v0.57 同一条纪律。
-let kind = '';            // 类型：以前它住在二级导航里，现在只是本页的查询条件
+const KIND_STORAGE_KEY = 'fv.assets.kind';
+let kind = (() => {
+  try {
+    const saved = window.localStorage.getItem(KIND_STORAGE_KEY) || '';
+    return ['character', 'scene', 'prop'].includes(saved) ? saved : '';
+  } catch { return ''; }
+})();
+const saveKindFilter = (next) => {
+  kind = ['character', 'scene', 'prop'].includes(next) ? next : '';
+  try {
+    if (kind) window.localStorage.setItem(KIND_STORAGE_KEY, kind);
+    else window.localStorage.removeItem(KIND_STORAGE_KEY);
+  } catch { /* ignore */ }
+};
 let keyword = '';
 let scope = 'all';
 let complete = '';
@@ -110,6 +123,26 @@ function kindIcon(kind) {
     stroke-linecap="round" aria-hidden="true">${paths[kind] || paths.prop}</svg>`;
 }
 
+function slotStatText(a) {
+  const imgs = a.ref_images || [];
+  const purposes = a.image_purposes || {};
+  const coreNames = new Set(Object.values(INBOX_SLOTS_BY_KIND[a.kind] || INBOX_SLOTS_BY_KIND.character));
+  const filledCore = new Set(Object.values(purposes).filter((p) => coreNames.has(p))).size;
+  const exprCount = Object.values(purposes).filter((p) => /^表情·/.test(String(p || ''))).length;
+  const parts = [];
+  if (a.kind === 'character') {
+    parts.push(`主槽 ${filledCore}/4`);
+    if (exprCount) parts.push(`表情 ${exprCount}`);
+  } else {
+    parts.push(`视角 ${filledCore}/4`);
+  }
+  if (imgs.length > filledCore + exprCount) {
+    parts.push(`共 ${imgs.length} 图`);
+  }
+  parts.push(`关联 ${a.ref_shot_count} 镜`);
+  return parts.join(' · ');
+}
+
 function assetViewMeta(a, { showGlobalChip = false } = {}) {
   const g = gaps(a);
   const isGlobal = a.project_id === null;
@@ -119,20 +152,22 @@ function assetViewMeta(a, { showGlobalChip = false } = {}) {
         : g.noImg ? '缺参考图' : '缺提示词'}</span>`
     : '<span class="chip green">完整</span>';
   const cover = coverOf(a);
+  const kindClass = ['character', 'scene', 'prop'].includes(a.kind) ? `is-${a.kind}` : '';
+  const statText = slotStatText(a);
   const tagsHtml = `
     <span class="chip plain">${escapeHtml(a.kind_label || '')}</span>
     ${showGlobalChip && isGlobal ? '<span class="chip gray">全局</span>' : ''}
     ${(a.tags || []).slice(0, 3).map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join('')}
     ${(a.tags || []).length > 3 ? `<span class="chip gray">＋${a.tags.length - 3}</span>` : ''}`;
   const sumText = a.summary || (a.aliases.length ? `别名 ${a.aliases.join('、')}` : '还没有简介');
-  return { isGlobal, canStudio, badge, cover, tagsHtml, sumText };
+  return { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText };
 }
 
 function cardHtml(a) {
-  const { isGlobal, canStudio, badge, cover, tagsHtml, sumText } = assetViewMeta(a);
+  const { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText } = assetViewMeta(a);
   return `
     <div class="asset-card" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
-      <div class="asset-cover">
+      <div class="asset-cover ${kindClass}">
         ${cover
           ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
                  data-preview="${escapeHtml(cover)}">`
@@ -145,7 +180,7 @@ function cardHtml(a) {
         <p class="asset-sum">${escapeHtml(sumText)}</p>
       </div>
       <div class="asset-foot">
-        <span class="t-dim">${a.ref_images.length} 图 · 关联 ${a.ref_shot_count} 镜</span>
+        <span class="t-dim">${escapeHtml(statText)}</span>
         <span class="asset-foot-right">
           ${badge}
           ${canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
@@ -155,10 +190,10 @@ function cardHtml(a) {
 }
 
 function rowHtml(a) {
-  const { canStudio, badge, cover, tagsHtml, sumText } = assetViewMeta(a, { showGlobalChip: true });
+  const { canStudio, badge, cover, kindClass, statText, tagsHtml, sumText } = assetViewMeta(a, { showGlobalChip: true });
   return `
     <div class="asset-row" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
-      <div class="asset-row-thumb">
+      <div class="asset-row-thumb ${kindClass}">
         ${cover
           ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
                  data-preview="${escapeHtml(cover)}">`
@@ -172,7 +207,7 @@ function rowHtml(a) {
         <p class="asset-row-sum">${escapeHtml(sumText)}</p>
       </div>
       <div class="asset-row-meta">
-        <span class="t-dim asset-row-stat">${a.ref_images.length} 图 · 关联 ${a.ref_shot_count} 镜</span>
+        <span class="t-dim asset-row-stat">${escapeHtml(statText)}</span>
         ${badge}
         ${canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
       </div>
@@ -543,7 +578,7 @@ export default {
     // 范围与状态同理，三个都留在模块变量里，切页回来还在。
     // 这三个要走整页刷新：范围与类型是**服务端**的过滤条件，不是本地筛筛就完事。
     filters?.querySelectorAll('[data-kind]').forEach((el) => {
-      el.addEventListener('click', () => { kind = el.dataset.kind; refresh(); });
+      el.addEventListener('click', () => { saveKindFilter(el.dataset.kind); refresh(); });
     });
     filters?.querySelectorAll('[data-scope]').forEach((el) => {
       el.addEventListener('click', () => { scope = el.dataset.scope; refresh(); });
@@ -556,7 +591,7 @@ export default {
       refresh();
     });
     root.querySelector('[data-clear-inline]')?.addEventListener('click', () => {
-      keyword = ''; complete = ''; scope = 'all'; kind = '';
+      keyword = ''; complete = ''; scope = 'all'; saveKindFilter('');
       refresh();
     });
 
