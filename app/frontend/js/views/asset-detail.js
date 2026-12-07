@@ -3562,16 +3562,11 @@ export function mountDetail(root, id) {
     const destText = variant ? `形态「${escapeHtml(variant.name)}」图库` : '「补充参考图」';
     const initExprInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
     const initExprCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
-    const initExprInstVal = (tvInstSel && !tvInstSel.disabled && tvInstSel.value !== '__unused__')
-      ? tvInstSel.value : (rememberedInstanceId() || '');
-    const initExprCkptVal = (tvCkptSel && !tvCkptSel.disabled && tvCkptSel.value !== '__unused__')
-      ? tvCkptSel.value : (rememberedCheckpoint() || '');
-    const initExprLoraVal = (tvLoraSel && !tvLoraSel.disabled && tvLoraSel.value !== '__unused__')
-      ? tvLoraSel.value : (rememberedLora() ?? 'auto');
+    const initExprLoraVal = (tvLoraSel?.value === '__unused__' ? tvLoraSel?.dataset.lastComfyValue : tvLoraSel?.value) ?? 'auto';
     const dialog = referenceDialog(title, `
       <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（自动锁定脸型五官、发饰与领口服装不变，生成 1:1 高清表情特写并归档到${destText}）。</p>
       <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-expr-model>${optHtml}</select></label>
-      ${renderComfyFieldsHtml('expr', initExprInstHtml, initExprCkptHtml, initExprLoraVal)}
+      ${renderDialogComfyFields('expr', initExprInstHtml, initExprCkptHtml, initExprLoraVal)}
       <div>
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要生成的表情（已默认全选，可取消勾选以节省费用）</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${exprChecksHtml}</div>
@@ -3604,14 +3599,7 @@ export function mountDetail(root, id) {
       initInstVal: exprInitInstVal,
       initCkptVal: exprInitCkptVal,
       syncComfy: syncExprComfy,
-    } = wireComfyDialogControls({
-      dialog,
-      prefix: 'expr',
-      modelSel,
-      initInstVal: initExprInstVal,
-      initCkptVal: initExprCkptVal,
-      syncTv: true,
-    });
+    } = mountDialogComfyController(dialog, 'expr', modelSel, { syncTv: true });
     const estEl = dialog.querySelector('[data-expr-estimate]');
     const submitBtn = dialog.querySelector('[data-expr-submit]');
     const promptPreviewEl = dialog.querySelector('[data-expr-prompt-preview]');
