@@ -205,7 +205,7 @@ def _flux_klein_workflow(
     """组装 ComfyUI FLUX.2 / FLUX.3 [Klein]（蒸馏 / Base）文生图或参考图编辑工作流。"""
     is_base = "base" in ckpt_name.lower()
     if is_flux3:
-        clip_name = "flux-3-image-klein-text_encoder-INT8-ConvRot.safetensors"
+        clip_name = "qwen3vl_4b_int8_convrot.safetensors"
         default_steps = 50 if is_base else 16
         default_cfg = 3.5 if is_base else 1.0
     else:
@@ -244,23 +244,44 @@ def _flux_klein_workflow(
             negative_ref = ["17", 0]
 
     wf["9"] = {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
-    wf["10"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}}
-    wf["11"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
-    wf["12"] = {"class_type": "Flux2Scheduler", "inputs": {"steps": klein_steps, "width": width, "height": height}}
-    wf["13"] = {
-        "class_type": "CFGGuider",
-        "inputs": {"model": model_ref, "positive": positive_ref, "negative": negative_ref, "cfg": klein_cfg},
-    }
-    wf["15"] = {
-        "class_type": "SamplerCustomAdvanced",
-        "inputs": {
-            "noise": ["10", 0],
-            "guider": ["13", 0],
-            "sampler": ["11", 0],
-            "sigmas": ["12", 0],
-            "latent_image": ["9", 0],
-        },
-    }
+    if is_flux3:
+        wf["19"] = {
+            "class_type": "ModelSamplingFlux",
+            "inputs": {"model": model_ref, "max_shift": 2.77259, "base_shift": 2.77259, "width": width, "height": height},
+        }
+        wf["15"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["19", 0],
+                "positive": positive_ref,
+                "negative": negative_ref,
+                "latent_image": ["9", 0],
+                "seed": seed,
+                "steps": klein_steps,
+                "cfg": klein_cfg,
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "denoise": 1.0,
+            },
+        }
+    else:
+        wf["10"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}}
+        wf["11"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+        wf["12"] = {"class_type": "Flux2Scheduler", "inputs": {"steps": klein_steps, "width": width, "height": height}}
+        wf["13"] = {
+            "class_type": "CFGGuider",
+            "inputs": {"model": model_ref, "positive": positive_ref, "negative": negative_ref, "cfg": klein_cfg},
+        }
+        wf["15"] = {
+            "class_type": "SamplerCustomAdvanced",
+            "inputs": {
+                "noise": ["10", 0],
+                "guider": ["13", 0],
+                "sampler": ["11", 0],
+                "sigmas": ["12", 0],
+                "latent_image": ["9", 0],
+            },
+        }
     wf["16"] = {"class_type": "VAEDecode", "inputs": {"samples": ["15", 0], "vae": ["3", 0]}}
     wf["18"] = {"class_type": "SaveImage", "inputs": {"images": ["16", 0], "filename_prefix": f"job_{seed}"}}
     return wf
