@@ -147,7 +147,10 @@ def _comfyui_loader_models(endpoint: str, headers: dict[str, str], timeout: floa
 
 def _comfyui_pick_model(names: list[str], loader: str) -> str | None:
     if loader == "UNETLoader":
-        for keyword in ("qwen_image_2.1_turbo", "qwen_image_2.1", "flux-2-klein-4b", "flux-2-klein", "kontext"):
+        for keyword in (
+            "flux-3-image-klein", "flux3-image-klein", "qwen_image_2.1_turbo", "qwen_image_2.1",
+            "flux-2-klein-4b", "flux-2-klein", "kontext",
+        ):
             for name in names:
                 if keyword in name.lower():
                     return name

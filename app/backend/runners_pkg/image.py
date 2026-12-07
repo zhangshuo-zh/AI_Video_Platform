@@ -189,29 +189,38 @@ def _qwen_image_21_workflow(
     return wf
 
 
-def _flux2_klein_workflow(
+def _flux_klein_workflow(
     ckpt_name: str,
     prompt_text: str,
     negative: str,
     params: dict,
     *,
+    is_flux3: bool,
     width: int,
     height: int,
     seed: int,
     image_val: str,
     has_init_image: bool,
 ) -> dict:
-    """组装 ComfyUI 官方 FLUX.2 [Klein]（4B 蒸馏 / Base）文生图或参考图编辑工作流。"""
+    """组装 ComfyUI FLUX.2 / FLUX.3 [Klein]（蒸馏 / Base）文生图或参考图编辑工作流。"""
     is_base = "base" in ckpt_name.lower()
-    raw_steps = params.get("steps")
-    klein_steps = int((20 if is_base else 4) if raw_steps is None else raw_steps)
-    klein_cfg = float((5.0 if is_base else 1.0) if params.get("cfg") is None else params["cfg"])
+    if is_flux3:
+        clip_name = "flux-3-image-klein-text_encoder-INT8-ConvRot.safetensors"
+        default_steps = 50 if is_base else 16
+        default_cfg = 3.5 if is_base else 1.0
+    else:
+        clip_name = "qwen_3_4b.safetensors"
+        default_steps = 20 if is_base else 4
+        default_cfg = 5.0 if is_base else 1.0
+
+    klein_steps = int(default_steps if params.get("steps") is None else params["steps"])
+    klein_cfg = float(default_cfg if params.get("cfg") is None else params["cfg"])
 
     wf: dict[str, dict] = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": ckpt_name, "weight_dtype": "default"}},
         "2": {
             "class_type": "CLIPLoader",
-            "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2", "device": "default"},
+            "inputs": {"clip_name": clip_name, "type": "flux3" if is_flux3 else "flux2", "device": "default"},
         },
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_text, "clip": ["2", 0]}},
@@ -327,12 +336,14 @@ def _comfyui_workflow_payload(
         return injected
 
     ckpt_name = checkpoint or "__AUTO_CHECKPOINT__"
-    if re.search(r"flux[-_.]?2[-_.]?klein", ckpt_name, re.I):
-        return _flux2_klein_workflow(
+    is_flux3 = bool(re.search(r"flux[-_.]?3[-_.]?(?:image[-_.]?)?klein", ckpt_name, re.I))
+    if is_flux3 or re.search(r"flux[-_.]?2[-_.]?klein", ckpt_name, re.I):
+        return _flux_klein_workflow(
             ckpt_name,
             prompt_text,
             negative,
             params,
+            is_flux3=is_flux3,
             width=width,
             height=height,
             seed=seed,

@@ -420,6 +420,31 @@ def test_comfyui_flux2_klein_workflow():
     assert wf_base["13"]["inputs"]["cfg"] == 5.0
 
 
+def test_comfyui_flux3_klein_workflow():
+    from runners_pkg.image import _comfyui_workflow_payload
+
+    distilled = "flux-3-image-klein-INT8-ConvRot.safetensors"
+    wf = _comfyui_workflow_payload("角色特写", {"checkpoint": distilled}, init_filename="hero.png")
+    assert wf["1"]["inputs"]["unet_name"] == distilled
+    assert wf["2"]["class_type"] == "CLIPLoader"
+    assert wf["2"]["inputs"]["clip_name"] == "flux-3-image-klein-text_encoder-INT8-ConvRot.safetensors"
+    assert wf["2"]["inputs"]["type"] == "flux3"
+    assert wf["3"]["inputs"]["vae_name"] == "flux2-vae.safetensors"
+    assert wf["6"]["inputs"]["image"] == "hero.png"
+    assert wf["7"]["inputs"]["pixels"] == ["6", 0]
+    assert wf["8"]["class_type"] == "ReferenceLatent"
+    assert wf["8"]["inputs"]["latent"] == ["7", 0]
+    assert wf["13"]["inputs"]["positive"] == ["8", 0]
+    assert wf["12"]["inputs"]["steps"] == 16
+    assert wf["13"]["inputs"]["cfg"] == 1.0
+
+    base = "flux3-image-klein-base-int8-convrot.safetensors"
+    wf_base = _comfyui_workflow_payload("角色特写", {"checkpoint": base})
+    assert wf_base["2"]["inputs"]["type"] == "flux3"
+    assert wf_base["12"]["inputs"]["steps"] == 50
+    assert wf_base["13"]["inputs"]["cfg"] == 3.5
+
+
 def test_comfyui_view_retry_uses_5s_10s_backoff(tmp_path, monkeypatch):
     import http.client
     import engine_http_run

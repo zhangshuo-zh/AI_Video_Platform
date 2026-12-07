@@ -1158,9 +1158,15 @@ def test_comfyui_resume_lost_without_workflow(monkeypatch, tmp_path):
     assert data["message"] == "原 ComfyUI 任务已不在队列或历史中，请重新发起生成"
 
 
-def test_comfyui_unet_loader_prefers_qwen_turbo():
-    names = ["flux-kontext.safetensors", "qwen_image_2.1.safetensors", "qwen_image_2.1_turbo.safetensors"]
-    assert engine_http_run._comfyui_pick_model(names, "UNETLoader") == "qwen_image_2.1_turbo.safetensors"
+def test_comfyui_unet_loader_priority():
+    names = ["other.safetensors"]
+    for checkpoint in (
+        "flux-kontext", "flux-2-klein", "flux-2-klein-4b", "qwen_image_2.1",
+        "qwen_image_2.1_turbo", "flux3-image-klein", "flux-3-image-klein",
+    ):
+        name = f"{checkpoint}.safetensors"
+        names.append(name)
+        assert engine_http_run._comfyui_pick_model(names, "UNETLoader") == name
 
 
 def test_comfyui_mixed_workflow_selects_once_per_loader(tmp_path, monkeypatch):

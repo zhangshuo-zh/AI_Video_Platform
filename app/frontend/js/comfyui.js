@@ -209,6 +209,7 @@ export function pickRecommendedComfyCheckpoint(data, { artStyle = '2d', sourceCh
   const isAnime = /2d|anime|cel|comic|manga|ghibli|ink|guoman/.test(style);
   const prefs = isAnime
     ? [
+      /flux[-_.]?3[-_.]?(?:image[-_.]?)?klein/i,
       /qwen[_-]?image[_-]?2\.1[_-]?turbo/i,
       /qwen[_-]?image[_-]?2\.1/i,
       /flux[-_.]?2[-_.]?klein[-_.]?4b/i,
@@ -218,6 +219,7 @@ export function pickRecommendedComfyCheckpoint(data, { artStyle = '2d', sourceCh
       /illustrious|noobai/i,
     ]
     : [
+      /flux[-_.]?3[-_.]?(?:image[-_.]?)?klein/i,
       /qwen[_-]?image[_-]?2\.1[_-]?turbo/i,
       /qwen[_-]?image[_-]?2\.1/i,
       /flux[-_.]?2[-_.]?klein[-_.]?4b/i,
@@ -298,7 +300,7 @@ export function isLoraCompatibleWithCheckpoint(loraName, checkpoint) {
     return /flux[-_.]?2[-_.]?klein/i.test(ckpt) && !/base/i.test(ckpt);
   }
   if (/flux[-_.]?1?[-_.]?dev[-_.]?lora|AestheticAnime/i.test(lora)) {
-    return /flux/i.test(ckpt) && !/flux[-_.]?2|qwen|animagine|illustrious|noobai/i.test(ckpt);
+    return /flux/i.test(ckpt) && !/flux[-_.]?[23]|qwen|animagine|illustrious|noobai/i.test(ckpt);
   }
   return true;
 }
@@ -315,7 +317,7 @@ export function resolveComfyAutoLora(rawLora, {
   if (rawLora !== 'auto') {
     return isLoraCompatibleWithCheckpoint(rawLora, ckpt) ? rawLora : '';
   }
-  if (/qwen[-_]?image/i.test(ckpt)) return '';
+  if (/qwen[-_]?image|flux[-_.]?3/i.test(ckpt)) return '';
   let candidate = '';
   if (/flux[-_.]?2[-_.]?klein/i.test(ckpt)) {
     candidate = /base/i.test(ckpt) ? '' : 'f2k_4B_consist_20260314.safetensors';
