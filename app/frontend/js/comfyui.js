@@ -4,13 +4,34 @@ import { escapeHtml } from './util.js';
 const CKPT_STORAGE_KEY = 'avp.comfyui.checkpoint';
 const LORA_STORAGE_KEY = 'avp.comfyui.lora';
 const INST_STORAGE_KEY = 'avp.comfyui.instance_id';
-const CACHE_TTL_MS = 15_000;
+const INST_CACHE_KEY = 'avp.comfyui.cache.instances';
+const CKPT_CACHE_PREFIX = 'avp.comfyui.cache.ckpt.';
+const CACHE_TTL_MS = 120_000;
+const STALE_TTL_MS = 1_800_000;
 
 const ckptCache = new Map();
 const ckptInflight = new Map();
 let instCache = null;
 let instCachedAt = 0;
 let instInflight = null;
+
+function readJsonCache(key) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.at !== 'number') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonCache(key, data) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify({ at: Date.now(), data }));
+  } catch { /* ignore storage restrictions */ }
+}
 
 function readStorage(key) {
   try {
@@ -66,65 +87,95 @@ export function rememberInstanceId(id) {
 
 export async function loadComfyInstances({ force = false } = {}) {
   const now = Date.now();
-  if (!force && instCache && now - instCachedAt < CACHE_TTL_MS) {
-    return instCache;
+  if (!instCache) {
+    const stored = readJsonCache(INST_CACHE_KEY);
+    if (stored && Array.isArray(stored.data) && now - stored.at < STALE_TTL_MS) {
+      instCache = stored.data;
+      instCachedAt = stored.at;
+    }
   }
-  if (!force && instInflight) return instInflight;
-  instInflight = api.comfyuiInstances()
-    .then((rows) => {
-      instCache = Array.isArray(rows) ? rows : [];
-      instCachedAt = Date.now();
+  const fetchFresh = () => {
+    if (instInflight) return instInflight;
+    instInflight = api.comfyuiInstances()
+      .then((rows) => {
+        instCache = Array.isArray(rows) ? rows : [];
+        instCachedAt = Date.now();
+        writeJsonCache(INST_CACHE_KEY, instCache);
+        return instCache;
+      })
+      .catch(() => instCache || [])
+      .finally(() => {
+        instInflight = null;
+      });
+    return instInflight;
+  };
+  if (!force && instCache) {
+    if (now - instCachedAt < CACHE_TTL_MS) return instCache;
+    if (now - instCachedAt < STALE_TTL_MS) {
+      void fetchFresh();
       return instCache;
-    })
-    .catch(() => [])
-    .finally(() => {
-      instInflight = null;
-    });
-  return instInflight;
+    }
+  }
+  return fetchFresh();
 }
 
 export async function loadComfyCheckpoints({ instanceId = null, force = false } = {}) {
   const key = instanceId ? String(instanceId) : '';
   const now = Date.now();
-  const hit = ckptCache.get(key);
-  if (!force && hit && now - hit.at < CACHE_TTL_MS) {
-    return hit.data;
+  let hit = ckptCache.get(key);
+  if (!hit) {
+    const stored = readJsonCache(`${CKPT_CACHE_PREFIX}${key || 'default'}`);
+    if (stored && stored.data && stored.data.ok && now - stored.at < STALE_TTL_MS) {
+      hit = { at: stored.at, data: stored.data };
+      ckptCache.set(key, hit);
+    }
   }
-  if (!force && ckptInflight.has(key)) return ckptInflight.get(key);
-  const req = api.comfyuiCheckpoints(instanceId || null)
-    .then((res) => {
-      const data = {
-        ok: Boolean(res?.ok),
-        endpoint: res?.endpoint || '',
-        display_name: res?.display_name || '',
-        checkpoints: Array.isArray(res?.checkpoints) ? res.checkpoints : [],
-        unets: Array.isArray(res?.unets) ? res.unets : [],
-        loras: Array.isArray(res?.loras) ? res.loras : [],
-        loras_probed: Boolean(res?.loras_probed),
-        recommended: res?.recommended || '',
-        recommended_unet: res?.recommended_unet || '',
-        error: res?.error || '',
-      };
-      ckptCache.set(key, { at: Date.now(), data });
-      return data;
-    })
-    .catch((err) => ({
-      ok: false,
-      endpoint: '',
-      display_name: '',
-      checkpoints: [],
-      unets: [],
-      loras: [],
-      loras_probed: false,
-      recommended: '',
-      recommended_unet: '',
-      error: err?.message || '查询 ComfyUI 模型列表失败',
-    }))
-    .finally(() => {
-      ckptInflight.delete(key);
-    });
-  ckptInflight.set(key, req);
-  return req;
+  const fetchFresh = () => {
+    if (ckptInflight.has(key)) return ckptInflight.get(key);
+    const req = api.comfyuiCheckpoints(instanceId || null)
+      .then((res) => {
+        const data = {
+          ok: Boolean(res?.ok),
+          endpoint: res?.endpoint || '',
+          display_name: res?.display_name || '',
+          checkpoints: Array.isArray(res?.checkpoints) ? res.checkpoints : [],
+          unets: Array.isArray(res?.unets) ? res.unets : [],
+          loras: Array.isArray(res?.loras) ? res.loras : [],
+          loras_probed: Boolean(res?.loras_probed),
+          recommended: res?.recommended || '',
+          recommended_unet: res?.recommended_unet || '',
+          error: res?.error || '',
+        };
+        ckptCache.set(key, { at: Date.now(), data });
+        if (data.ok) writeJsonCache(`${CKPT_CACHE_PREFIX}${key || 'default'}`, data);
+        return data;
+      })
+      .catch((err) => ({
+        ok: false,
+        endpoint: '',
+        display_name: '',
+        checkpoints: [],
+        unets: [],
+        loras: [],
+        loras_probed: false,
+        recommended: '',
+        recommended_unet: '',
+        error: err?.message || '查询 ComfyUI 模型列表失败',
+      }))
+      .finally(() => {
+        ckptInflight.delete(key);
+      });
+    ckptInflight.set(key, req);
+    return req;
+  };
+  if (!force && hit) {
+    if (now - hit.at < CACHE_TTL_MS) return hit.data;
+    if (hit.data?.ok && now - hit.at < STALE_TTL_MS) {
+      void fetchFresh();
+      return hit.data;
+    }
+  }
+  return fetchFresh();
 }
 
 export function instanceOptionsMarkup(instances, selectedId = '') {

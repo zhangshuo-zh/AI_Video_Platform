@@ -2210,7 +2210,12 @@ export function mountDetail(root, id) {
       applyDisabled(isComfy);
       if (!isComfy || comfyLoaded) return;
       comfyLoaded = true;
-      const instances = await loadComfyInstances();
+      const hintInstVal = instSel?.value || initInstVal || rememberedInstanceId();
+      const hintInstNum = hintInstVal ? Number(hintInstVal) : null;
+      const [instances] = await Promise.all([
+        loadComfyInstances(),
+        hintInstNum ? refreshCheckpoints(hintInstNum) : Promise.resolve(null),
+      ]);
       if (!dialog.isConnected) return;
       instCount = instances.length;
       if (instSel) {
@@ -2222,7 +2227,9 @@ export function mountDetail(root, id) {
       }
       applyDisabled(true);
       const chosenInst = instSel?.value ? Number(instSel.value) : null;
-      await refreshCheckpoints(chosenInst);
+      if (!hintInstNum || chosenInst !== hintInstNum) {
+        await refreshCheckpoints(chosenInst);
+      }
     };
     instSel?.addEventListener('change', () => {
       rememberInstanceId(instSel.value);
