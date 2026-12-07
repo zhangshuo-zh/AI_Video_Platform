@@ -210,7 +210,7 @@ function completeCoverMeta(kind) {
 }
 const SCENE_FOLLOWUP_PROMPTS = {
   '全景定调': 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, empty scene with NO characters or people',
-  '机位结构': 'Transform the camera viewpoint into an elevated high-angle bird\'s-eye aerial shot looking down at 45 degrees over the entire courtyard, layered dark-tile roofs, stone pathways, and surrounding mountain cliffs of the exact same architecture from the reference image; clearly reveal the full top-down spatial layout and relative positions of halls and towers, empty scene with NO characters or people',
+  '机位结构': 'Dramatically relocate the camera far above and diagonally to the side (do NOT keep the ground-level eye-level frontal framing or centered symmetry of the reference image): render an elevated 45-degree high-angle bird\'s-eye aerial shot looking diagonally down over the entire courtyard, layered dark-tile roofs, stone pathways, and surrounding mountain cliffs of the same architectural complex; clearly show top-down spatial layout, roof silhouettes, and relative positions of halls and towers, empty scene with NO characters or people',
   '光影时段': 'Relight the exact same architecture and environment from the reference image into a balanced golden twilight dusk atmosphere: warm low-angle sunlight breaking diagonally through mist, cool blue-slate shadow fill across the stone surfaces, gentle warm lanterns with volumetric light, and natural filmic color balance (avoid oversaturated orange or red cast), empty scene with NO characters or people',
   '材质细节': 'Zoom in tightly for a macro close-up detail shot focusing ONLY on the carved weathered stone steps, mossy flagstones, aged dark-wood pillar joints, and bronze architectural ornaments from the reference image; shallow depth of field, NO wide view, NO sky, NO full buildings, empty scene with NO characters or people',
 };
@@ -2717,11 +2717,13 @@ export function mountDetail(root, id) {
           purpose: '机位结构',
           label: '机位结构',
           prompt: buildSlotPrompt(
-            `${styleEn}, medium wide shot from alternate angle, clear spatial depth, pathways, entrances and relative landmark positions consistent`,
-            `${styleZh}【纯环境空镜机位结构，无人物】中远景机位展示空间动线、前后景建筑相对位置与结构尺度，核心地标与材质完全保持一致：`,
+            `${styleEn}, high-angle 45-degree diagonal bird's-eye aerial overview looking down across the courtyard, layered roofs, pathways and relative landmark positions consistent, NOT eye-level frontal framing`,
+            `${styleZh}【纯环境空镜机位结构，无人物】高位 45 度斜向俯瞰航拍视角，清晰展示院落屋顶层次、石阶动线与前后景建筑相对位置，核心地标与材质完全保持一致：`,
             singleAnchorSource,
           ),
-          params: sceneWideParams,
+          params: providerCode === 'comfyui'
+            ? { ...sceneWideParams, negative_prompt: `${negCommon}, eye-level view, ground-level straight-on view, identical framing, same camera angle, centered frontal gate` }
+            : sceneWideParams,
         },
         {
           purpose: '光影时段',
@@ -4091,10 +4093,13 @@ export function mountDetail(root, id) {
       const propRatioParams = useMflux
         ? { width: 768, height: 576 }
         : { width: 1024, height: 768, ...(ck === 'comfyui' ? { negative_prompt: propNegCommon } : {}) };
+      const sceneLayoutParams = useMflux
+        ? { width: 1024, height: 576 }
+        : { width: 1280, height: 720, ...(ck === 'comfyui' ? { negative_prompt: `${sceneNegCommon}, eye-level view, ground-level straight-on view, identical framing, same camera angle, centered frontal gate` } : {}) };
       if (curKind === 'scene') {
         return [
           { purpose: '全景定调', label: '全景定调', prompt: SCENE_FOLLOWUP_PROMPTS['全景定调'], params: sceneWideParams },
-          { purpose: '机位结构', label: '机位结构', prompt: SCENE_FOLLOWUP_PROMPTS['机位结构'], params: sceneWideParams },
+          { purpose: '机位结构', label: '机位结构', prompt: SCENE_FOLLOWUP_PROMPTS['机位结构'], params: sceneLayoutParams },
           { purpose: '光影时段', label: '光影时段', prompt: SCENE_FOLLOWUP_PROMPTS['光影时段'], params: sceneWideParams },
           { purpose: '材质细节', label: '材质细节', prompt: SCENE_FOLLOWUP_PROMPTS['材质细节'], params: sceneSqParams },
         ];
