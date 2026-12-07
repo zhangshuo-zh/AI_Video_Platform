@@ -3560,9 +3560,18 @@ export function mountDetail(root, id) {
       </label>`).join('');
     const title = variant ? `为形态「${variant.name}」生成表情差分` : '云端生成角色表情差分';
     const destText = variant ? `形态「${escapeHtml(variant.name)}」图库` : '「补充参考图」';
+    const initExprInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
+    const initExprCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
+    const initExprInstVal = (tvInstSel && !tvInstSel.disabled && tvInstSel.value !== '__unused__')
+      ? tvInstSel.value : (rememberedInstanceId() || '');
+    const initExprCkptVal = (tvCkptSel && !tvCkptSel.disabled && tvCkptSel.value !== '__unused__')
+      ? tvCkptSel.value : (rememberedCheckpoint() || '');
+    const initExprLoraVal = (tvLoraSel && !tvLoraSel.disabled && tvLoraSel.value !== '__unused__')
+      ? tvLoraSel.value : (rememberedLora() ?? 'auto');
     const dialog = referenceDialog(title, `
       <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（自动锁定脸型五官、发饰与领口服装不变，生成 1:1 高清表情特写并归档到${destText}）。</p>
       <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-expr-model>${optHtml}</select></label>
+      ${renderComfyFieldsHtml('expr', initExprInstHtml, initExprCkptHtml, initExprLoraVal)}
       <div>
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要生成的表情（已默认全选，可取消勾选以节省费用）</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${exprChecksHtml}</div>
@@ -3588,6 +3597,21 @@ export function mountDetail(root, id) {
         requireRefImage: true,
       });
     }
+    const {
+      instSel: exprInstSel,
+      ckptSel: exprCkptSel,
+      loraSel: exprLoraSel,
+      initInstVal: exprInitInstVal,
+      initCkptVal: exprInitCkptVal,
+      syncComfy: syncExprComfy,
+    } = wireComfyDialogControls({
+      dialog,
+      prefix: 'expr',
+      modelSel,
+      initInstVal: initExprInstVal,
+      initCkptVal: initExprCkptVal,
+      syncTv: true,
+    });
     const estEl = dialog.querySelector('[data-expr-estimate]');
     const submitBtn = dialog.querySelector('[data-expr-submit]');
     const promptPreviewEl = dialog.querySelector('[data-expr-prompt-preview]');
@@ -3631,9 +3655,13 @@ export function mountDetail(root, id) {
         }));
       }
     });
-    modelSel?.addEventListener('change', updateEstimate);
+    modelSel?.addEventListener('change', () => {
+      updateEstimate();
+      void syncExprComfy();
+    });
     dialog.querySelectorAll('[data-expr-key]').forEach((cb) => cb.addEventListener('change', updateEstimate));
     updateEstimate();
+    void syncExprComfy();
     dialog.querySelector('[data-expr-cancel]')?.addEventListener('click', () => dialog.close());
     submitBtn?.addEventListener('click', async () => {
       const picked = (modelSel?.value || '').split('|');
@@ -3642,10 +3670,22 @@ export function mountDetail(root, id) {
       const [execMode, providerCode, modelCode] = picked;
       const estimate = estimateForImage(execMode, providerCode, modelCode);
       const isComfy = execMode === 'local' && providerCode === 'comfyui';
-      const chosenCheckpoint = isComfy ? (tvCkptSel?.value.trim() || '') : '';
-      const rawLora = isComfy && tvLoraSel ? tvLoraSel.value : '';
+      const rawInstId = isComfy ? (exprInstSel?.value || exprInitInstVal) : '';
+      const chosenInstanceId = rawInstId && rawInstId !== '__unused__' ? Number(rawInstId) : null;
+      const chosenCheckpoint = isComfy
+        ? String((exprCkptSel && !exprCkptSel.disabled ? exprCkptSel.value : '') || exprInitCkptVal || '').trim()
+        : '';
+      const rawLora = isComfy
+        ? (exprLoraSel ? exprLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
+        : '';
       const tvStyle = store.current?.art_style || '2d';
-      const chosenLora = resolveAutoLora(rawLora, 'character', tvStyle, chosenCheckpoint);
+      const chosenLora = resolveComfyAutoLora(rawLora, {
+        kind: 'character',
+        artStyle: tvStyle,
+        checkpoint: chosenCheckpoint,
+        installedLoras: allComfyLoras(checkpointData),
+        lorasProbed: Boolean(checkpointData?.ok && checkpointData?.loras_probed),
+      });
       submitBtn.disabled = true;
       submitBtn.textContent = '正在提交…';
       const stamp = Date.now();
@@ -3675,6 +3715,7 @@ export function mountDetail(root, id) {
               execution_mode: execMode,
               provider_code: providerCode,
               model_code: modelCode,
+              ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
               params: {
                 image: refPath,
                 width: 1024,
