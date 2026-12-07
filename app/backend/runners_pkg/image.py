@@ -131,12 +131,12 @@ def _qwen_image_21_workflow(
         encode_inputs["vae"] = ["3", 0]
         encode_inputs["images.image_1"] = ["6", 0]
         if explicit_canvas:
-            wf["7"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+            wf["7"] = {"class_type": "EmptyQwenImage21LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
             latent_ref = ["7", 0]
         else:
             latent_ref = ["5", 2]
     else:
-        wf["7"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+        wf["7"] = {"class_type": "EmptyQwenImage21LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
         latent_ref = ["7", 0]
     wf["5"] = {"class_type": "TextEncodeQwenImage21", "inputs": encode_inputs}
 

@@ -147,7 +147,11 @@ def _comfyui_loader_models(endpoint: str, headers: dict[str, str], timeout: floa
 
 def _comfyui_pick_model(names: list[str], loader: str) -> str | None:
     if loader == "UNETLoader":
-        return next((name for name in names if "kontext" in name.lower()), next(iter(names), None))
+        for keyword in ("qwen_image_2.1_turbo", "qwen_image_2.1", "flux-2-klein-4b", "flux-2-klein", "kontext"):
+            for name in names:
+                if keyword in name.lower():
+                    return name
+        return names[0] if names else None
     anime_keywords = ("animagine", "illustrious", "noobai", "pony", "anime")
     for name in names:
         if any(keyword in name.lower() for keyword in anime_keywords):

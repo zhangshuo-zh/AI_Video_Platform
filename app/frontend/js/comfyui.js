@@ -149,14 +149,49 @@ export function allComfyModels(data) {
   return [...new Set([...ckpts, ...unets])];
 }
 
-export function checkpointOptionsMarkup(data, selected = '') {
+export function pickRecommendedComfyCheckpoint(data, { artStyle = '2d', sourceCheckpoint = '' } = {}) {
+  const list = allComfyModels(data);
+  if (!list.length) return data?.recommended || data?.recommended_unet || '';
+  const src = String(sourceCheckpoint || '').trim();
+  if (src && list.includes(src)) return src;
+  const style = String(artStyle || '2d').toLowerCase();
+  const isAnime = /2d|anime|cel|comic|manga|ghibli|ink|guoman/.test(style);
+  const prefs = isAnime
+    ? [
+      /qwen[_-]?image[_-]?2\.1[_-]?turbo/i,
+      /qwen[_-]?image[_-]?2\.1/i,
+      /flux[-_.]?2[-_.]?klein[-_.]?4b/i,
+      /flux[-_.]?2[-_.]?klein/i,
+      /kontext/i,
+      /animagine/i,
+      /illustrious|noobai/i,
+    ]
+    : [
+      /qwen[_-]?image[_-]?2\.1[_-]?turbo/i,
+      /qwen[_-]?image[_-]?2\.1/i,
+      /flux[-_.]?2[-_.]?klein[-_.]?4b/i,
+      /flux[-_.]?2[-_.]?klein/i,
+      /kontext/i,
+      /flux1[-_.]?dev/i,
+    ];
+  for (const re of prefs) {
+    const hit = list.find((name) => re.test(name));
+    if (hit) return hit;
+  }
+  return data?.recommended_unet || data?.recommended || list[0] || '';
+}
+
+export function checkpointOptionsMarkup(data, selected = '', context = {}) {
   const picked = (selected || '').trim();
   const list = allComfyModels(data);
   if (picked && !list.includes(picked)) {
     list.unshift(picked);
   }
-  const autoLabel = data?.recommended
-    ? `自动匹配（推荐：${data.recommended}）`
+  const smartRec = pickRecommendedComfyCheckpoint(data, context);
+  const src = String(context?.sourceCheckpoint || '').trim();
+  const matchedSource = Boolean(src && smartRec === src);
+  const autoLabel = smartRec
+    ? (matchedSource ? `自动匹配（沿用设定图：${smartRec}）` : `自动匹配（推荐：${smartRec}）`)
     : (data?.ok === false ? '自动匹配（节点离线，按默认）' : '自动匹配（按节点默认）');
   const head = `<option value=""${picked === '' ? ' selected' : ''}>${escapeHtml(autoLabel)}</option>`;
   const rows = list.map((name) => (

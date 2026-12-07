@@ -7,9 +7,9 @@ import { store } from '../store.js';
 import { api } from '../api.js';
 import {
   allComfyLoras, allComfyModels, checkpointOptionsMarkup, instanceOptionsMarkup,
-  loadComfyCheckpoints, loadComfyInstances, loraOptionsMarkup, rememberCheckpoint,
-  rememberInstanceId, rememberLora, rememberedCheckpoint, rememberedInstanceId,
-  rememberedLora, resolveComfyAutoLora,
+  loadComfyCheckpoints, loadComfyInstances, loraOptionsMarkup, pickRecommendedComfyCheckpoint,
+  rememberCheckpoint, rememberInstanceId, rememberLora, rememberedCheckpoint,
+  rememberedInstanceId, rememberedLora, resolveComfyAutoLora,
 } from '../comfyui.js';
 import { bindModalDismiss, confirmDanger, errorBox, escapeHtml, formatMoney, run, safeOpenUrl, skeleton } from '../util.js';
 import { diagnosisHtml } from './diagnosis.js';
@@ -2124,6 +2124,20 @@ export function mountDetail(root, id) {
   let checkpointData = null;
   let leadCheckpointData = null;
   let leadInstanceId = null;
+  const resolveAssetSourceCheckpoint = () => {
+    const gens = Array.isArray(cache?.gens) ? cache.gens : [];
+    const hit = gens.find((j) => j?.status === 'succeeded' && j?.checkpoint);
+    return String(hit?.checkpoint || '').trim();
+  };
+  const getComfyRecommendContext = () => ({
+    artStyle: store.current?.art_style || '2d',
+    sourceCheckpoint: resolveAssetSourceCheckpoint(),
+  });
+  const resolveSmartComfyCheckpoint = (rawCkpt, data = checkpointData) => {
+    const val = String(rawCkpt || '').trim();
+    if (val && val !== '__unused__') return val;
+    return pickRecommendedComfyCheckpoint(data, getComfyRecommendContext()) || '';
+  };
   const mountDialogComfyController = (dialog, prefix, modelSel, { syncTv = false } = {}) => {
     const comfyWrap = dialog.querySelector(`[data-${prefix}-comfy-wrap]`);
     const instWrap = dialog.querySelector(`[data-${prefix}-inst-wrap]`);
@@ -2164,7 +2178,7 @@ export function mountDetail(root, id) {
       if ((instId ?? null) !== currentInst) return;
       checkpointData = data;
       const preferred = ckptSel.value || initCkptVal || rememberedCheckpoint();
-      const html = checkpointOptionsMarkup(data, preferred);
+      const html = checkpointOptionsMarkup(data, preferred, getComfyRecommendContext());
       ckptSel.innerHTML = html;
       if (preferred && [...ckptSel.options].some((o) => o.value === preferred)) ckptSel.value = preferred;
       if (loraSel) {
@@ -2348,7 +2362,7 @@ export function mountDetail(root, id) {
     const previous = leadCkptSel.value;
     const models = allComfyModels(data);
     const qwen = models.find((name) => /qwen[-_]?image/i.test(name)) || '';
-    leadCkptSel.innerHTML = checkpointOptionsMarkup(data, previous || qwen);
+    leadCkptSel.innerHTML = checkpointOptionsMarkup(data, previous || qwen, getComfyRecommendContext());
     if (previous && models.includes(previous)) leadCkptSel.value = previous;
     else if (qwen) leadCkptSel.value = qwen;
     if (leadLoraSel) {
@@ -2376,7 +2390,7 @@ export function mountDetail(root, id) {
     if (!tvCkptSel.isConnected || request !== checkpointRequest || !isComfySelected()) return null;
     checkpointData = data;
     const remembered = rememberedCheckpoint();
-    tvCkptSel.innerHTML = checkpointOptionsMarkup(data, remembered);
+    tvCkptSel.innerHTML = checkpointOptionsMarkup(data, remembered, getComfyRecommendContext());
     if (!data.ok) tvCkptSel.options[0].textContent = '自动匹配（未核验）';
     const models = allComfyModels(data);
     for (const option of tvCkptSel.options) {
@@ -2493,7 +2507,7 @@ export function mountDetail(root, id) {
     const planKind = payload.kind || a.kind || 'character';
     const tvStyle = store.current?.art_style || '2d';
     const chosenCheckpoint = (providerCode === 'comfyui' && tvCkptSel && !tvCkptSel.disabled)
-      ? tvCkptSel.value.trim() : '';
+      ? resolveSmartComfyCheckpoint(tvCkptSel.value) : '';
     const autoCkptLabel = (!chosenCheckpoint && tvCkptSel && !tvCkptSel.disabled)
       ? (tvCkptSel.selectedOptions[0]?.textContent || '')
       : '';
@@ -3452,7 +3466,7 @@ export function mountDetail(root, id) {
           ? Number(gvInstSel?.value || tvInstSel?.value)
           : null;
         const chosenCheckpoint = isComfy
-          ? String((gvCkptSel && !gvCkptSel.disabled ? gvCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : '')).trim()
+          ? resolveSmartComfyCheckpoint((gvCkptSel && !gvCkptSel.disabled ? gvCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : ''))
           : '';
         const rawLora = isComfy
           ? (gvLoraSel ? gvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
@@ -3661,7 +3675,7 @@ export function mountDetail(root, id) {
       const rawInstId = isComfy ? (exprInstSel?.value || exprInitInstVal) : '';
       const chosenInstanceId = rawInstId && rawInstId !== '__unused__' ? Number(rawInstId) : null;
       const chosenCheckpoint = isComfy
-        ? String((exprCkptSel && !exprCkptSel.disabled ? exprCkptSel.value : '') || exprInitCkptVal || '').trim()
+        ? resolveSmartComfyCheckpoint((exprCkptSel && !exprCkptSel.disabled ? exprCkptSel.value : '') || exprInitCkptVal)
         : '';
       const rawLora = isComfy
         ? (exprLoraSel ? exprLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
@@ -3921,7 +3935,7 @@ export function mountDetail(root, id) {
         const rawInstId = isComfy ? (vvInstSel?.value || initVvInstVal) : '';
         const chosenInstanceId = rawInstId && rawInstId !== '__unused__' ? Number(rawInstId) : null;
         const chosenCheckpoint = isComfy
-          ? String((vvCkptSel && !vvCkptSel.disabled ? vvCkptSel.value : '') || initVvCkptVal || '').trim()
+          ? resolveSmartComfyCheckpoint((vvCkptSel && !vvCkptSel.disabled ? vvCkptSel.value : '') || initVvCkptVal)
           : '';
         const rawLora = isComfy
           ? (vvLoraSel ? vvLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
@@ -4255,13 +4269,9 @@ export function mountDetail(root, id) {
         const chosenInstanceId = providerCode === 'comfyui' && (ccInstSel?.value || tvInstSel?.value)
           ? Number(ccInstSel?.value || tvInstSel?.value)
           : null;
-        let chosenCheckpoint = providerCode === 'comfyui'
-          ? String((ccCkptSel && !ccCkptSel.disabled ? ccCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : '')).trim()
+        const chosenCheckpoint = providerCode === 'comfyui'
+          ? resolveSmartComfyCheckpoint((ccCkptSel && !ccCkptSel.disabled ? ccCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : ''))
           : '';
-        const ccModels = allComfyModels(checkpointData);
-        if (providerCode === 'comfyui' && !chosenCheckpoint && ccModels.length) {
-          chosenCheckpoint = ccModels.find((c) => /flux.*kontext/i.test(c)) || ccModels[0];
-        }
         const rawLora = providerCode === 'comfyui'
           ? (ccLoraSel ? ccLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';

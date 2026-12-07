@@ -1101,6 +1101,11 @@ def test_comfyui_history_incomplete_read_keeps_original_id(monkeypatch, tmp_path
     assert [call.args[0].selector for call in opened.call_args_list] == ["/history/original"] * 5
 
 
+def test_comfyui_unet_loader_prefers_qwen_turbo():
+    names = ["flux-kontext.safetensors", "qwen_image_2.1.safetensors", "qwen_image_2.1_turbo.safetensors"]
+    assert engine_http_run._comfyui_pick_model(names, "UNETLoader") == "qwen_image_2.1_turbo.safetensors"
+
+
 def test_comfyui_mixed_workflow_selects_once_per_loader(tmp_path, monkeypatch):
     from runners_pkg.image import _comfyui_workflow_payload
 
