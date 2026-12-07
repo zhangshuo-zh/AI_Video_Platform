@@ -189,6 +189,30 @@ def _qwen_image_21_workflow(
     return wf
 
 
+def _polish_flux3_prompt(prompt_text: str, art_style: str) -> str:
+    """为 FLUX.3 Klein（Qwen3-VL-4B 且蒸馏版无负向词）清理 Danbooru 标签并注入东方国漫美学引导。"""
+    if not prompt_text:
+        return prompt_text
+    noisy_tags = ("1boy", "1girl", "male focus", "female focus", "masculine jawline", "masterpiece", "solo")
+    parts = [p.strip() for p in prompt_text.replace("，", ",").split(",")]
+    cleaned = [p for p in parts if p and p.lower() not in noisy_tags]
+    body = ", ".join(cleaned) if cleaned else prompt_text
+    if art_style in ("25d", "3d"):
+        prefix = (
+            "Chinese 3D donghua CG aesthetic (like A Record of a Mortal's Journey to Immortality), "
+            "refined East Asian Chinese facial features with soft gentle jawline, smooth fair porcelain skin, "
+            "delicate phoenix eyes and fine brows (NOT Western, NOT Caucasian, avoid deep-set eye sockets or square Western jaw). "
+        )
+    else:
+        prefix = (
+            "Refined East Asian 2D anime illustration style, delicate Chinese/Japanese anime facial features, "
+            "clean crisp lineart and luminous cel-shading (NOT Western, NOT Caucasian, NOT 3D photorealistic). "
+        )
+    if "NOT Western" in body:
+        return body
+    return prefix + body
+
+
 def _flux_klein_workflow(
     ckpt_name: str,
     prompt_text: str,
@@ -208,6 +232,7 @@ def _flux_klein_workflow(
         clip_name = "qwen3vl_4b_int8_convrot.safetensors"
         default_steps = 50 if is_base else 16
         default_cfg = 3.5 if is_base else 1.0
+        prompt_text = _polish_flux3_prompt(prompt_text, str(params.get("_art_style") or "2d"))
     else:
         clip_name = "qwen_3_4b.safetensors"
         default_steps = 20 if is_base else 4
@@ -490,8 +515,7 @@ def _comfyui_workflow_payload(
 
 
 
-def _apply_project_art_style(prompt_text: str, negative: str, job) -> tuple[str, str]:
-    """按项目 art_style（2d / 25d / 3d）剥离互斥词并补齐画风负向词。"""
+def _project_art_style(job) -> str:
     pid = job["project_id"] if job is not None and "project_id" in job.keys() else None
     art_style = "2d"
     if pid is not None:
@@ -502,6 +526,12 @@ def _apply_project_art_style(prompt_text: str, negative: str, job) -> tuple[str,
                 art_style = str(proj["art_style"])
         except (sqlite3.Error, TypeError, ValueError):
             pass
+    return art_style
+
+
+def _apply_project_art_style(prompt_text: str, negative: str, job) -> tuple[str, str]:
+    """按项目 art_style（2d / 25d / 3d）剥离互斥词并补齐画风负向词。"""
+    art_style = _project_art_style(job)
     if art_style in ("25d", "3d"):
         banned = ("cel-shaded", "cel shaded", "flat colors", "flat color", "clean crisp lineart", "lineart", "2d")
         parts = [p.strip() for p in prompt_text.replace("，", ",").split(",")]
@@ -590,6 +620,7 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
     prompt_text = str(job["prompt_snapshot"] or "")
     eff_params = dict(params)
     if not raw_wf:
+        eff_params["_art_style"] = _project_art_style(job)
         prompt_text, neg = _apply_project_art_style(prompt_text, str(eff_params.get("negative_prompt") or "").strip(), job)
         if neg:
             eff_params["negative_prompt"] = neg

@@ -424,12 +424,18 @@ def test_comfyui_flux3_klein_workflow():
     from runners_pkg.image import _comfyui_workflow_payload
 
     distilled = "flux3-image-klein-int8-convrot.safetensors"
-    wf = _comfyui_workflow_payload("角色特写", {"checkpoint": distilled}, init_filename="hero.png")
+    wf = _comfyui_workflow_payload(
+        "1boy, masculine jawline, 角色特写",
+        {"checkpoint": distilled, "_art_style": "3d"},
+        init_filename="hero.png",
+    )
     assert wf["1"]["inputs"]["unet_name"] == distilled
     assert wf["2"]["class_type"] == "CLIPLoader"
     assert wf["2"]["inputs"]["clip_name"] == "qwen3vl_4b_int8_convrot.safetensors"
     assert wf["2"]["inputs"]["type"] == "flux3"
     assert wf["3"]["inputs"]["vae_name"] == "flux2-vae.safetensors"
+    assert "Chinese 3D donghua CG aesthetic" in wf["4"]["inputs"]["text"]
+    assert "masculine jawline" not in wf["4"]["inputs"]["text"]
     assert wf["6"]["inputs"]["image"] == "hero.png"
     assert wf["7"]["inputs"]["pixels"] == ["6", 0]
     assert wf["8"]["class_type"] == "ReferenceLatent"
