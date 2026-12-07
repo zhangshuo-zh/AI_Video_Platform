@@ -125,12 +125,12 @@ def _qwen_image_21_workflow(
         "negative_prompt": negative,
         "resolution": edit_resolution,
     }
-    explicit_landscape = bool(params.get("width") and params.get("height") and width > height)
+    explicit_canvas = bool(params.get("width") and params.get("height"))
     if has_init_image:
         wf["6"] = {"class_type": "LoadImage", "inputs": {"image": image_val}}
         encode_inputs["vae"] = ["3", 0]
         encode_inputs["images.image_1"] = ["6", 0]
-        if explicit_landscape:
+        if explicit_canvas:
             wf["7"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
             latent_ref = ["7", 0]
         else:

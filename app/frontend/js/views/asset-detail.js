@@ -2568,7 +2568,7 @@ export function mountDetail(root, id) {
       : (isPropPlan
         ? `lowres, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text, characters, people, person, hands, holding${negAntiChibi}`
         : `lowres, bad anatomy, bad hands, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, blurry, text${negAntiChibi}${negGender}`);
-    const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen, high angle, top-down view`;
+    const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, comic, small portraits, insets, border, split screen, high angle, top-down view, two people, two figures, 2girls, 2boys, multiple people, duplicate, clone, back view, side view`;
     const negThreeView = `${negCommon}, (four views, 4 views, four figures, 4 figures, duplicate view, 2 front views:1.4), 5 views, 6 views, 4koma, comic, crowded, overlapping, floating heads, insets, close-up bubble, high angle, top-down view, bird's eye view`;
     const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, looking back, over shoulder, profile, side view, portrait, palms facing viewer, front-facing hands, front torso, front collar`;
 
@@ -2793,7 +2793,7 @@ export function mountDetail(root, id) {
             purpose: '封面定妆',
             label: '封面定妆',
             prompt: buildSlotPrompt(
-              `${styleEn}, solo, wide full-length shot, head-to-toe full body from crown to footwear, standing feet and traditional boots/shoes clearly visible, front view, straight-on, standing pose, looking at viewer, pure solid white background, do not crop at waist or thighs`,
+              `${styleEn}, solo, strictly 1 person only, single full-length figure centered, head-to-toe full body from crown to footwear, standing feet and traditional boots/shoes clearly visible, front view, straight-on, standing pose, looking at viewer, pure solid white background, do not crop at waist or thighs, not two figures, no back view, no side view`,
               `${styleZh}【严格单人全身照，画面中只能出现1个人物，严禁多视角拼图或分格】角色正面全身立绘（从头顶发饰到双脚鞋履必须100%完整入镜，完整露出脚部与古风靴履/绣鞋，严禁半身或到大腿裁切），单人居中，站姿清晰，面向镜头，干净纯白无杂色背景，保持五官发型服装配色完全一致：`,
               singleAnchorSource,
             ),
@@ -4076,7 +4076,7 @@ export function mountDetail(root, id) {
       return [
         {
           purpose: '封面定妆', label: '封面定妆',
-          prompt: `Keep the exact same East Asian ${genderWord}character, face, hair, hairpin, outfit fabric, and accessories from the reference image; show ${genderPronoun} head-to-toe full body front view standing straight facing viewer${ancientLowerEn}, traditional boots clearly visible, clean solid white background`,
+          prompt: `Keep the exact same East Asian ${genderWord}character, face, hair, hairpin, outfit fabric, and accessories from the reference image; generate STRICTLY ONE single full-body figure centered facing viewer (exact count = 1 person ONLY, NOT two figures, NO duplicate, NO back view, NO side view, NO split screen); show ${genderPronoun} head-to-toe full body front view standing straight facing viewer${ancientLowerEn}, traditional boots clearly visible, clean solid white background`,
           params: useMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, cropped, half-body, waist-up, thigh-up` } : {}) },
         },
         {
