@@ -472,9 +472,14 @@ def test_comfyui_重试恢复原任务并复核原端点(tmp_path, monkeypatch, 
         with pytest.raises(runners.RunnerUnavailable, match="端点无法匹配"):
             runner_image._comfyui(retry, {}, outputs, "test")
         selected[0] = endpoint
-        spec = runner_image._comfyui(retry, {"image": "expired-input.png"}, outputs, "test")
+        monkeypatch.setattr(runner_inputs, "JOBS_DIR", jobfiles.JOBS_DIR)
+        init_image = outputs / "input.png"
+        init_image.write_bytes(image)
+        spec = runner_image._comfyui(retry, {"image": str(init_image)}, outputs, "test")
         request = json.loads(Path(spec.meta["request_path"]).read_text())
         assert request["resume_prompt_id"] == prompt_id
+        assert request["init_image"] == str(init_image.resolve())
+        assert any(node["class_type"] == "LoadImage" for node in request["workflow"].values())
         assert engine_http_run._run_comfyui(
             request, endpoint, spec.expected[0], Path(spec.meta["result_path"])) == 0
         assert spec.expected[0].read_bytes() == image

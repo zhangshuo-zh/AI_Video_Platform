@@ -550,24 +550,22 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
     request_path = outputs / f"{job['id']}-comfyui-request.json"
 
     resume = _comfyui_resume(job, endpoint, outputs=outputs)
-    workflow: dict = {}
     init_target: Path | None = None
-    if not resume:
-        init_image = str(params.get("image") or "").strip()
-        if init_image:
-            init_target = _resolve_input_image(init_image, job, label="参考底图")
-        raw_wf = str(params.get("workflow_json") or "").strip()
-        prompt_text = str(job["prompt_snapshot"] or "")
-        eff_params = dict(params)
-        if not raw_wf:
-            prompt_text, neg = _apply_project_art_style(prompt_text, str(eff_params.get("negative_prompt") or "").strip(), job)
-            if neg:
-                eff_params["negative_prompt"] = neg
-        workflow = _comfyui_workflow_payload(
-            prompt_text,
-            eff_params,
-            init_filename="__UPLOADED_IMAGE__" if init_target is not None else None,
-        )
+    init_image = str(params.get("image") or "").strip()
+    if init_image:
+        init_target = _resolve_input_image(init_image, job, label="参考底图")
+    raw_wf = str(params.get("workflow_json") or "").strip()
+    prompt_text = str(job["prompt_snapshot"] or "")
+    eff_params = dict(params)
+    if not raw_wf:
+        prompt_text, neg = _apply_project_art_style(prompt_text, str(eff_params.get("negative_prompt") or "").strip(), job)
+        if neg:
+            eff_params["negative_prompt"] = neg
+    workflow = _comfyui_workflow_payload(
+        prompt_text,
+        eff_params,
+        init_filename="__UPLOADED_IMAGE__" if init_target is not None else None,
+    )
     request: dict = {
         "engine": "comfyui",
         "endpoint": endpoint,

@@ -232,6 +232,27 @@ def _comfyui_first_image(history_entry: dict) -> dict | None:
     return None
 
 
+def _comfyui_prompt_in_queue(endpoint: str, prompt_id: str, headers: dict[str, str],
+                             timeout: float) -> bool | None:
+    url = f"{endpoint.rstrip('/')}/queue"
+    try:
+        safenet.check_url(url)
+        with safenet.safe_urlopen(Request(url, headers=headers), timeout=timeout) as resp:
+            queue = json.loads(read_bounded(resp, MAX_HISTORY_BYTES))
+    except HTTPError as exc:
+        exc.close()
+        return None
+    except (OSError, HTTPException, ValueError, RecursionError):
+        return None
+    if not isinstance(queue, dict):
+        return None
+    groups = (queue.get("queue_running"), queue.get("queue_pending"))
+    if not all(isinstance(group, list) for group in groups):
+        return None
+    return any(isinstance(item, list) and len(item) >= 2 and str(item[1]) == prompt_id
+               for group in groups for item in group)
+
+
 def _valid_prompt_id(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is not None
 
@@ -360,66 +381,77 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
     except ValueError as exc:
         return _finish(receipt_path, ok=False, code="secret_env_missing", message=str(exc))
 
-    if "resume_prompt_id" in request:
-        prompt_id = request["resume_prompt_id"]
-        if not _valid_prompt_id(prompt_id):
-            return _finish(receipt_path, ok=False, code="comfyui_invalid_resume",
-                           message="原 ComfyUI 任务 ID 无效，请核对引擎队列")
-        used_checkpoints = request.get("resume_checkpoints") or []
-    else:
-        workflow = request.get("workflow")
-        if not isinstance(workflow, dict) or not workflow:
-            return _finish(receipt_path, ok=False, code="workflow_missing",
-                           message="ComfyUI workflow 定义为空")
-        submitted = _submit_comfyui(request, workflow, endpoint, receipt_path, headers, timeout)
-        if isinstance(submitted, int):
-            return submitted
-        prompt_id, used_checkpoints = submitted
-
-    _write_receipt(receipt_path, {"ok": False, "error": "", "prompt_id": prompt_id,
-                                 "engine": "comfyui", "checkpoints": used_checkpoints})
-    history_url = f"{endpoint}/history/{prompt_id}"
-    try:
-        safenet.check_url(history_url)
-    except safenet.UnsafeTarget as exc:
-        return _finish(receipt_path, ok=False, code="unsafe_target", message=str(exc), endpoint=endpoint)
-
-    deadline = time.monotonic() + poll_timeout
+    check_resume_queue = "resume_prompt_id" in request
+    prompt_id = request.get("resume_prompt_id")
+    if check_resume_queue and not _valid_prompt_id(prompt_id):
+        return _finish(receipt_path, ok=False, code="comfyui_invalid_resume",
+                       message="原 ComfyUI 任务 ID 无效，请核对引擎队列")
+    used_checkpoints = request.get("resume_checkpoints") or []
     image_meta: dict | None = None
     consecutive_errors = 0
-    while time.monotonic() <= deadline:
+    while True:
+        if prompt_id is None:
+            workflow = request.get("workflow")
+            if not isinstance(workflow, dict) or not workflow:
+                return _finish(receipt_path, ok=False, code="workflow_missing",
+                               message="ComfyUI workflow 定义为空")
+            submitted = _submit_comfyui(request, workflow, endpoint, receipt_path, headers, timeout)
+            if isinstance(submitted, int):
+                return submitted
+            prompt_id, used_checkpoints = submitted
+
+        _write_receipt(receipt_path, {"ok": False, "error": "", "prompt_id": prompt_id,
+                                     "engine": "comfyui", "checkpoints": used_checkpoints})
+        history_url = f"{endpoint}/history/{prompt_id}"
         try:
-            with safenet.safe_urlopen(Request(history_url, headers=headers), timeout=timeout) as resp:
-                history_raw = json.loads(read_bounded(resp, MAX_HISTORY_BYTES))
-            if not isinstance(history_raw, dict):
-                raise ValueError("ComfyUI /history 应为任务映射对象")
-            entry = history_raw.get(prompt_id, {})
-            if not isinstance(entry, dict):
-                raise ValueError("ComfyUI /history 的任务记录应为对象")
-            status = entry.get("status", {})
-            if (not isinstance(status, dict)
-                    or ("status_str" in status and not isinstance(status["status_str"], str))
-                    or ("completed" in status and not isinstance(status["completed"], bool))):
-                raise ValueError("ComfyUI /history 的 status 格式无效")
-            consecutive_errors = 0
-        except (ValueError, RecursionError) as exc:
-            return _finish(receipt_path, ok=False, code="comfyui_history_failed",
-                           message=f"查询 ComfyUI /history 失败：{exc}", prompt_id=prompt_id)
-        except (OSError, HTTPException) as exc:
-            consecutive_errors += 1
-            if consecutive_errors >= 5 or time.monotonic() + poll_interval > deadline:
+            safenet.check_url(history_url)
+        except safenet.UnsafeTarget as exc:
+            return _finish(receipt_path, ok=False, code="unsafe_target", message=str(exc), endpoint=endpoint)
+
+        deadline = time.monotonic() + poll_timeout
+        while time.monotonic() <= deadline:
+            try:
+                with safenet.safe_urlopen(Request(history_url, headers=headers), timeout=timeout) as resp:
+                    history_raw = json.loads(read_bounded(resp, MAX_HISTORY_BYTES))
+                if not isinstance(history_raw, dict):
+                    raise ValueError("ComfyUI /history 应为任务映射对象")
+                entry = history_raw.get(prompt_id, {})
+                if not isinstance(entry, dict):
+                    raise ValueError("ComfyUI /history 的任务记录应为对象")
+                status = entry.get("status", {})
+                if (not isinstance(status, dict)
+                        or ("status_str" in status and not isinstance(status["status_str"], str))
+                        or ("completed" in status and not isinstance(status["completed"], bool))):
+                    raise ValueError("ComfyUI /history 的 status 格式无效")
+                consecutive_errors = 0
+            except (ValueError, RecursionError) as exc:
                 return _finish(receipt_path, ok=False, code="comfyui_history_failed",
                                message=f"查询 ComfyUI /history 失败：{exc}", prompt_id=prompt_id)
+            except (OSError, HTTPException) as exc:
+                consecutive_errors += 1
+                if consecutive_errors >= 5 or time.monotonic() + poll_interval > deadline:
+                    return _finish(receipt_path, ok=False, code="comfyui_history_failed",
+                                   message=f"查询 ComfyUI /history 失败：{exc}", prompt_id=prompt_id)
+                time.sleep(poll_interval)
+                continue
+            if status.get("status_str") == "error":
+                return _finish(receipt_path, ok=False, code="comfyui_exec_error",
+                               message="ComfyUI 工作流执行失败", prompt_id=prompt_id)
+            if check_resume_queue or status.get("completed") is not False:
+                image_meta = _comfyui_first_image(entry)
+                if image_meta is not None:
+                    break
+            if check_resume_queue:
+                check_resume_queue = False
+                if _comfyui_prompt_in_queue(endpoint, prompt_id, headers, timeout) is False:
+                    if not isinstance(request.get("workflow"), dict) or not request["workflow"]:
+                        return _finish(receipt_path, ok=False, code="comfyui_resume_lost",
+                                       message="原 ComfyUI 任务已不在队列或历史中，请重新发起生成")
+                    prompt_id = None
+                    break
             time.sleep(poll_interval)
-            continue
-        if status.get("status_str") == "error":
-            return _finish(receipt_path, ok=False, code="comfyui_exec_error",
-                           message="ComfyUI 工作流执行失败", prompt_id=prompt_id)
-        if status.get("completed") is not False:
-            image_meta = _comfyui_first_image(entry)
-            if image_meta is not None:
-                break
-        time.sleep(poll_interval)
+        if prompt_id is not None:
+            break
 
     if image_meta is None:
         return _finish(receipt_path, ok=False, code="comfyui_timeout",

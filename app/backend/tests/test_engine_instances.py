@@ -1101,6 +1101,63 @@ def test_comfyui_history_incomplete_read_keeps_original_id(monkeypatch, tmp_path
     assert [call.args[0].selector for call in opened.call_args_list] == ["/history/original"] * 5
 
 
+@pytest.mark.parametrize("queue_state", ["queue_pending", "queue_running", "missing", "unavailable"])
+def test_comfyui_resume_checks_queue_before_resubmitting(monkeypatch, tmp_path, queue_state):
+    workflow = {"1": {"class_type": "SaveImage"}}
+    request = {"workflow": workflow, "resume_prompt_id": "old", "resume_checkpoints": ["old.ckpt"]}
+    prompt_id = "new" if queue_state == "missing" else "old"
+    queue = {"queue_running": [[1, "other"]], "queue_pending": []}
+    if queue_state in queue:
+        queue[queue_state].append([2, "old"])
+    history = {prompt_id: {"outputs": {"1": {"images": [{"filename": "out.png"}]}}}}
+    png = b"\x89PNG\r\n\x1a\n" + bytes(64)
+    calls = []
+
+    def open_request(req, *, timeout):
+        path = req.selector.split("?")[0]
+        calls.append((req.get_method(), path))
+        if calls == [("GET", "/history/old")]:
+            return io.BytesIO(b"{}")
+        if path == "/queue":
+            if queue_state == "unavailable":
+                raise TimeoutError()
+            return io.BytesIO(json.dumps(queue).encode())
+        if path == "/prompt":
+            assert json.loads(req.data)["prompt"] == workflow
+            return io.BytesIO(b'{"prompt_id":"new"}')
+        if path == f"/history/{prompt_id}":
+            return io.BytesIO(json.dumps(history).encode())
+        assert path == "/view"
+        return io.BytesIO(png)
+
+    monkeypatch.setattr(safenet, "safe_urlopen", open_request)
+    sleep = Mock()
+    monkeypatch.setattr(engine_http_run.time, "sleep", sleep)
+    receipt = tmp_path / "receipt.json"
+    output = tmp_path / "out.png"
+    assert engine_http_run._run_comfyui(request, SLOT, output, receipt) == 0
+    expected = [("GET", "/history/old"), ("GET", "/queue")]
+    if queue_state == "missing":
+        expected.append(("POST", "/prompt"))
+        sleep.assert_not_called()
+    assert calls == expected + [("GET", f"/history/{prompt_id}"), ("GET", "/view")]
+    data = json.loads(receipt.read_text())
+    assert data["prompt_id"] == prompt_id
+    assert data["checkpoints"] == ([] if queue_state == "missing" else ["old.ckpt"])
+    assert output.read_bytes() == png
+
+
+def test_comfyui_resume_lost_without_workflow(monkeypatch, tmp_path):
+    opened = Mock(side_effect=[
+        io.BytesIO(b"{}"), io.BytesIO(b'{"queue_running":[],"queue_pending":[]}')])
+    monkeypatch.setattr(safenet, "safe_urlopen", opened)
+    receipt = tmp_path / "receipt.json"
+    assert engine_http_run._run_comfyui({"resume_prompt_id": "old"}, SLOT, tmp_path / "out.png", receipt) == 1
+    data = json.loads(receipt.read_text())
+    assert data["error"] == "comfyui_resume_lost"
+    assert data["message"] == "原 ComfyUI 任务已不在队列或历史中，请重新发起生成"
+
+
 def test_comfyui_unet_loader_prefers_qwen_turbo():
     names = ["flux-kontext.safetensors", "qwen_image_2.1.safetensors", "qwen_image_2.1_turbo.safetensors"]
     assert engine_http_run._comfyui_pick_model(names, "UNETLoader") == "qwen_image_2.1_turbo.safetensors"
