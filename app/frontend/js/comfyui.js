@@ -289,6 +289,20 @@ export function loraOptionsMarkup(data, selected = 'auto', { allowAuto = true } 
     : (noneOpt + rows + fallbackRows + extra);
 }
 
+export function isLoraCompatibleWithCheckpoint(loraName, checkpoint) {
+  const lora = String(loraName || '').trim();
+  if (!lora || lora === 'auto' || lora === '__unused__') return true;
+  const ckpt = String(checkpoint || '').trim();
+  if (!ckpt) return true;
+  if (/f2k[_-]?4b/i.test(lora)) {
+    return /flux[-_.]?2[-_.]?klein/i.test(ckpt) && !/base/i.test(ckpt);
+  }
+  if (/flux[-_.]?1?[-_.]?dev[-_.]?lora|AestheticAnime/i.test(lora)) {
+    return /flux/i.test(ckpt) && !/flux[-_.]?2|qwen|animagine|illustrious|noobai/i.test(ckpt);
+  }
+  return true;
+}
+
 export function resolveComfyAutoLora(rawLora, {
   kind = '',
   artStyle = '2d',
@@ -297,8 +311,10 @@ export function resolveComfyAutoLora(rawLora, {
   lorasProbed = false,
 } = {}) {
   if (!rawLora || rawLora === '__unused__') return '';
-  if (rawLora !== 'auto') return rawLora;
   const ckpt = String(checkpoint || '').trim();
+  if (rawLora !== 'auto') {
+    return isLoraCompatibleWithCheckpoint(rawLora, ckpt) ? rawLora : '';
+  }
   if (/qwen[-_]?image/i.test(ckpt)) return '';
   let candidate = '';
   if (/flux[-_.]?2[-_.]?klein/i.test(ckpt)) {

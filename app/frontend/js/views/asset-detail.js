@@ -7,9 +7,10 @@ import { store } from '../store.js';
 import { api } from '../api.js';
 import {
   allComfyLoras, allComfyModels, checkpointOptionsMarkup, instanceOptionsMarkup,
-  loadComfyCheckpoints, loadComfyInstances, loraOptionsMarkup, pickRecommendedComfyCheckpoint,
-  rememberCheckpoint, rememberInstanceId, rememberLora, rememberedCheckpoint,
-  rememberedInstanceId, rememberedLora, resolveComfyAutoLora,
+  isLoraCompatibleWithCheckpoint, loadComfyCheckpoints, loadComfyInstances,
+  loraOptionsMarkup, pickRecommendedComfyCheckpoint, rememberCheckpoint,
+  rememberInstanceId, rememberLora, rememberedCheckpoint, rememberedInstanceId,
+  rememberedLora, resolveComfyAutoLora,
 } from '../comfyui.js';
 import { bindModalDismiss, confirmDanger, errorBox, escapeHtml, formatMoney, run, safeOpenUrl, skeleton } from '../util.js';
 import { diagnosisHtml } from './diagnosis.js';
@@ -2138,6 +2139,27 @@ export function mountDetail(root, id) {
     if (val && val !== '__unused__') return val;
     return pickRecommendedComfyCheckpoint(data, getComfyRecommendContext()) || '';
   };
+  const syncLoraForCheckpoint = (loraSel, rawCheckpoint, ckptData = checkpointData, { forceAuto = false } = {}) => {
+    if (!loraSel) return;
+    const effCkpt = resolveSmartComfyCheckpoint(rawCheckpoint, ckptData);
+    const curLora = loraSel.value === '__unused__' ? '' : String(loraSel.value || '').trim();
+    const compatible = isLoraCompatibleWithCheckpoint(curLora, effCkpt);
+    if (!forceAuto && curLora && curLora !== 'auto' && loraSel.dataset.touched === '1' && compatible) {
+      return;
+    }
+    const rec = resolveComfyAutoLora('auto', {
+      kind: a.kind || 'character',
+      artStyle: store.current?.art_style || '2d',
+      checkpoint: effCkpt,
+      installedLoras: allComfyLoras(ckptData),
+      lorasProbed: Boolean(ckptData?.ok && ckptData?.loras_probed),
+    });
+    const targetVal = rec && [...loraSel.options].some((o) => o.value === rec) ? rec : '';
+    if ([...loraSel.options].some((o) => o.value === targetVal)) {
+      loraSel.value = targetVal;
+    }
+    loraSel.dataset.touched = '0';
+  };
   const mountDialogComfyController = (dialog, prefix, modelSel, { syncTv = false } = {}) => {
     const comfyWrap = dialog.querySelector(`[data-${prefix}-comfy-wrap]`);
     const instWrap = dialog.querySelector(`[data-${prefix}-inst-wrap]`);
@@ -2186,6 +2208,7 @@ export function mountDetail(root, id) {
           ? loraSel.value
           : (rememberedLora() ?? 'auto');
         loraSel.innerHTML = loraOptionsMarkup(data, preferredLora);
+        syncLoraForCheckpoint(loraSel, ckptSel.value, data);
       }
       if (syncTv && tvCkptSel) {
         tvCkptSel.innerHTML = html;
@@ -2238,8 +2261,14 @@ export function mountDetail(root, id) {
     });
     ckptSel?.addEventListener('change', () => {
       if (ckptSel.value && ckptSel.value !== '__unused__') rememberCheckpoint(ckptSel.value);
-      if (syncTv && ckptSel.value && tvCkptSel && [...tvCkptSel.options].some((o) => o.value === ckptSel.value)) {
+      syncLoraForCheckpoint(loraSel, ckptSel.value, checkpointData, { forceAuto: true });
+      if (loraSel && loraSel.value !== '__unused__') rememberLora(loraSel.value);
+      if (syncTv && tvCkptSel && [...tvCkptSel.options].some((o) => o.value === ckptSel.value)) {
         tvCkptSel.value = ckptSel.value;
+        if (tvLoraSel && loraSel && [...tvLoraSel.options].some((o) => o.value === loraSel.value)) {
+          tvLoraSel.value = loraSel.value;
+          tvLoraSel.dataset.touched = '0';
+        }
         syncImageSummary();
         renderTvPreview();
       }
@@ -2410,6 +2439,7 @@ export function mountDetail(root, id) {
         ? tvLoraSel.value
         : (rememberedLora() ?? 'auto');
       tvLoraSel.innerHTML = loraOptionsMarkup(data, prevLora);
+      syncLoraForCheckpoint(tvLoraSel, tvCkptSel.value, data);
     }
     paintCheckpointStatus({ notify });
     syncImageSummary();
@@ -2477,6 +2507,8 @@ export function mountDetail(root, id) {
   });
   tvCkptSel?.addEventListener('change', () => {
     rememberCheckpoint(tvCkptSel.value);
+    syncLoraForCheckpoint(tvLoraSel, tvCkptSel.value, checkpointData, { forceAuto: true });
+    if (tvLoraSel && tvLoraSel.value !== '__unused__') rememberLora(tvLoraSel.value);
     paintCheckpointStatus();
     syncImageSummary();
   });
