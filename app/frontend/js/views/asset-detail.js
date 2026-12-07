@@ -2688,7 +2688,7 @@ export function mountDetail(root, id) {
       ? Number(tvInstSel.value)
       : null;
     const isRefCapableComfy = providerCode === 'comfyui'
-      && (isKontext || /flux[-_.]?2[-_.]?klein|qwen[-_]?image[-_.]?2[._]?1/i.test(effCkptName));
+      && (isKontext || /flux[-_.]?[23][-_.]?(?:image[-_.]?)?klein|qwen[-_]?image[-_.]?2[._]?1/i.test(effCkptName));
     const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, ';
     const styleEn = isScenePlan
       ? (tvStyle === '3d'
