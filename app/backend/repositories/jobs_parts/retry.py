@@ -8,6 +8,13 @@ from db import get_conn, transaction
 
 class JobsRetryMixin:
 
+    def unavailable_retry_candidates(self, project_id: int) -> list[sqlite3.Row]:
+        with get_conn() as conn:
+            return conn.execute(
+                """SELECT * FROM job WHERE project_id = ? AND status = 'failed'
+                     AND error_code = 'adapter_unavailable' AND superseded_by_job_id IS NULL
+                   ORDER BY id ASC""", (project_id,)).fetchall()
+
     def retry(self, original: sqlite3.Row, created_by: int | None,
               *, confirm_uncertain: bool = False) -> sqlite3.Row:
         """重试＝新建一行，原行的日志／成本／错误一个字段都不动。

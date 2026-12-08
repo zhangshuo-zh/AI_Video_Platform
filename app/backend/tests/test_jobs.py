@@ -803,3 +803,54 @@ def test_lip_sync_inputs_belong_to_job_project(as_role, lip_sync_media, phase, m
         else:
             with pytest.raises(ffmpeg_runner.CompositionJobInvalid, match="项目"):
                 ffmpeg_runner.build(job, params, tmp_path)
+
+
+def test_项目重投离线作业_筛选排序与剩余数(as_role, fresh_project):
+    editor = as_role("editor")
+    project_id = fresh_project()
+    other_project_id = fresh_project("outsider")
+    url = f"/api/projects/{project_id}/jobs/retry-unavailable"
+
+    def seed(client, pid, *, mode="local", status="failed", code="adapter_unavailable"):
+        response = _submit(client, pid)
+        assert response.status_code == 202, response.text
+        job_id = response.json()["id"]
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET status=?, error_code=?, execution_mode=? WHERE id=?",
+                         (status, code, mode, job_id))
+        return job_id
+
+    cloud = seed(editor, project_id, mode="cloud")
+    first = seed(editor, project_id)
+    second = seed(editor, project_id)
+    wrong_code = seed(editor, project_id, code="worker_lost")
+    cancelled = seed(editor, project_id, status="cancelled")
+    superseded = seed(editor, project_id)
+    previous_retry = jobs.retry(jobs.get(superseded), None)["id"]
+    other = seed(as_role("outsider"), other_project_id)
+
+    assert as_role("outsider").post(url).status_code == 404
+    assert as_role("viewer").post(url).status_code == 403
+    for invalid in (0, 501):
+        response = editor.post(url, json={"limit": invalid})
+        assert response.status_code == 422
+        assert response.json()["detail"] == "一次最多重投 500 条离线失败作业"
+    assert jobs.retry_count(first) == jobs.retry_count(second) == 0
+
+    for original, remaining, kwargs in [(first, 1, {"json": {"limit": 1}}), (second, 0, {})]:
+        response = editor.post(url, **kwargs)
+        assert response.status_code == 200, response.text
+        new_id = jobs.get(original)["superseded_by_job_id"]
+        assert response.json() == {"project_id": project_id, "retried_count": 1,
+                                   "skipped_count": 1, "remaining_count": remaining,
+                                   "job_ids": [new_id]}
+        new_job = jobs.get(new_id)
+        assert new_job["retry_of_job_id"] == original
+        assert new_job["created_by"] == as_role.id("editor")
+        assert new_job["status"] == "queued"
+
+    assert editor.post(url).json()["job_ids"] == []
+    assert jobs.get(superseded)["superseded_by_job_id"] == previous_retry
+    assert jobs.retry_count(superseded) == 1
+    for untouched in (cloud, wrong_code, cancelled, other):
+        assert jobs.retry_count(untouched) == 0

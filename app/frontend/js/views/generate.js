@@ -367,6 +367,7 @@ export default {
           <span class="gen-worker" id="gen-worker"><span class="dot idle"></span> 正在读取 worker 状态</span>
           <span class="sse-live-badge" id="gen-sse-badge"><span class="sse-dot"></span> 实时待命</span>
           <button class="btn" id="gen-profiles">参数模板</button>
+          ${canSubmit && store.currentId ? '<button class="btn" id="gen-retry-unavailable" title="把当前项目里因引擎离线（adapter_unavailable）失败且尚未重试过的本地作业批量重投">🔄 重投离线失败</button>' : ''}
           ${canSubmit ? '<button class="btn primary" id="gen-new">提交作业</button>' : ''}
         </div>
       </div>
@@ -2585,6 +2586,25 @@ export default {
     });
 
     root.querySelector('#gen-new')?.addEventListener('click', () => { if (!submitBusy) openJobModal(); });
+    root.querySelector('#gen-retry-unavailable')?.addEventListener('click', async (e) => {
+      const pid = store.currentId;
+      if (!pid) return;
+      const btn = e.currentTarget;
+      const go = await confirmDanger({
+        title: '一键重投引擎离线失败作业',
+        danger: false,
+        okText: '确认重投',
+        body: '<p>将把当前项目里因引擎离线（<code>adapter_unavailable</code>）失败、且尚未重试过的本地作业重新放回队列（单次最多 200 条，跳过云端计费作业）。</p><p class="t-dim">请先确认远端 ComfyUI 引擎已恢复在线。</p>',
+      });
+      if (!go) return;
+      const res = await run('重投离线失败', () => api.retryUnavailableJobs(pid, 200), { btn });
+      if (!res) return;
+      const msg = res.retried_count
+        ? `已重投 ${res.retried_count} 条离线失败作业${res.remaining_count ? `（还有 ${res.remaining_count} 条可继续点一次重投）` : ''}`
+        : '当前项目没有需要重投的离线失败作业';
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: res.retried_count ? 'ok' : 'info' } }));
+      if (res.retried_count) await loadAll();
+    });
     root.querySelector('#jm-cancel').addEventListener('click', () => { if (!submitBusy) closeJobModal(); });
     root.querySelector('#jm-submit').addEventListener('click', submitJob);
     root.querySelector('#jm-capability').addEventListener('change', () => {

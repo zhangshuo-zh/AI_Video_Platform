@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status as http_status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status as http_status
 from fastapi.responses import FileResponse
 from image_previews import thumbnail_response
 
@@ -251,6 +251,16 @@ def retry_job(job_id: int, confirm_uncertain: bool = False,
         raise HTTPException(status_code=409, detail=reason)
     # 新行复制参数快照，原行的日志/耗时/错误一个字段都不动
     return JobOut.from_row(jobs.retry(row, user["id"], confirm_uncertain=confirm_uncertain))
+
+
+@router.post("/projects/{project_id}/jobs/retry-unavailable")
+def retry_unavailable_jobs(project_id: int, limit: int = Body(200, embed=True),
+                           user=Depends(require_permission("job:submit"))) -> dict:
+    access.ensure(user, project_id, "write")
+    try:
+        return services.retry_unavailable_jobs(project_id, user_id=user["id"], limit=limit)
+    except services.JobInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/jobs/retry-batch", response_model=JobRetryBatchOut)

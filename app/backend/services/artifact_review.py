@@ -4,6 +4,7 @@ import jobfiles
 import json
 import reviewgate
 
+from db import transaction
 from models import CAPABILITIES, JOB_STATUSES
 from repositories.audio import clips as audio_clips
 from repositories.content import shots
@@ -179,6 +180,33 @@ def job_checklist_save(job, payload, user) -> dict:
     return job_checklist(job)
 
 
+
+
+def retry_unavailable_jobs(project_id: int, *, user_id: int | None = None,
+                           limit: int = 200) -> dict:
+    """按原作业 ID 顺序重投本项目的离线失败作业。"""
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise JobInvalid("一次最多重投 500 条离线失败作业") from exc
+    if not 1 <= limit <= 500:
+        raise JobInvalid("一次最多重投 500 条离线失败作业")
+
+    retried: list[int] = []
+    skipped_count = remaining_count = 0
+    # 同一事务内选取并重投，避免并发请求把同一条新作业各计一次。
+    with transaction():
+        for row in job_repo.unavailable_retry_candidates(int(project_id)):
+            if retry_reason(row, allow_cloud=False, allow_attention=False):
+                skipped_count += 1
+            elif len(retried) >= limit:
+                remaining_count += 1
+            else:
+                fresh = job_repo.retry(row, user_id)
+                retried.append(int(fresh["id"]))
+    return {"project_id": int(project_id), "retried_count": len(retried),
+            "skipped_count": skipped_count, "remaining_count": remaining_count,
+            "job_ids": retried}
 
 
 def job_retry_batch(project_id: int, episode_id: int, *, user_id: int | None = None,
