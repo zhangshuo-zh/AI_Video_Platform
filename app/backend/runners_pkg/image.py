@@ -131,12 +131,12 @@ def _qwen_image_21_workflow(
         encode_inputs["vae"] = ["3", 0]
         encode_inputs["images.image_1"] = ["6", 0]
         if explicit_canvas:
-            wf["7"] = {"class_type": "EmptyQwenImage21LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+            wf["7"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
             latent_ref = ["7", 0]
         else:
             latent_ref = ["5", 2]
     else:
-        wf["7"] = {"class_type": "EmptyQwenImage21LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+        wf["7"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
         latent_ref = ["7", 0]
     wf["5"] = {"class_type": "TextEncodeQwenImage21", "inputs": encode_inputs}
 
@@ -189,7 +189,16 @@ def _qwen_image_21_workflow(
     return wf
 
 
-def _polish_flux3_prompt(prompt_text: str, art_style: str) -> str:
+_NON_CHAR_FLUX3_RE = re.compile(
+    r"\b(?:environment render|environment concept art|background art|uninhabited|"
+    r"establishing shot|aerial shot|architectural|still-life|still life|"
+    r"prop render|prop concept art|prop design sheet|prop turnaround|closed prop|"
+    r"surface engravings|reference scene|reference prop)\b",
+    re.I,
+)
+
+
+def _polish_flux3_prompt(prompt_text: str, art_style: str, asset_kind: str = "") -> str:
     """为 FLUX.3 Klein（Qwen3-VL-4B 且蒸馏版无负向词）清理 Danbooru 标签并注入东方国漫美学引导。"""
     if not prompt_text:
         return prompt_text
@@ -197,6 +206,18 @@ def _polish_flux3_prompt(prompt_text: str, art_style: str) -> str:
     parts = [p.strip() for p in prompt_text.replace("，", ",").split(",")]
     cleaned = [p for p in parts if p and p.lower() not in noisy_tags]
     body = ", ".join(cleaned) if cleaned else prompt_text
+    is_non_character = asset_kind in ("scene", "prop") or bool(_NON_CHAR_FLUX3_RE.search(body))
+    if is_non_character:
+        if art_style in ("25d", "3d"):
+            prefix = (
+                "Chinese 3D donghua CG aesthetic (like A Record of a Mortal's Journey to Immortality), "
+                "refined Oriental architectural and material craftsmanship, realistic textures and volumetric lighting. "
+            )
+        else:
+            prefix = "Refined 2D anime illustration style, clean crisp lineart and luminous cel-shading. "
+        if "Chinese 3D donghua CG aesthetic" in body or "Refined 2D anime illustration style" in body:
+            return body
+        return prefix + body
     if art_style in ("25d", "3d"):
         prefix = (
             "Chinese 3D donghua CG aesthetic (like A Record of a Mortal's Journey to Immortality), "
@@ -232,7 +253,11 @@ def _flux_klein_workflow(
         clip_name = "qwen3vl_4b_int8_convrot.safetensors"
         default_steps = 50 if is_base else 16
         default_cfg = 3.5 if is_base else 1.0
-        prompt_text = _polish_flux3_prompt(prompt_text, str(params.get("_art_style") or "2d"))
+        prompt_text = _polish_flux3_prompt(
+            prompt_text,
+            str(params.get("_art_style") or "2d"),
+            str(params.get("_asset_kind") or ""),
+        )
     else:
         clip_name = "qwen_3_4b.safetensors"
         default_steps = 20 if is_base else 4
@@ -515,6 +540,19 @@ def _comfyui_workflow_payload(
 
 
 
+def _project_asset_kind(job) -> str:
+    aid = job["target_asset_id"] if job is not None and "target_asset_id" in job.keys() else None
+    if aid is not None:
+        try:
+            from repositories.content import assets as asset_repo
+            row = asset_repo.get(int(aid))
+            if row is not None and "kind" in row.keys() and row["kind"]:
+                return str(row["kind"])
+        except (sqlite3.Error, TypeError, ValueError):
+            pass
+    return ""
+
+
 def _project_art_style(job) -> str:
     pid = job["project_id"] if job is not None and "project_id" in job.keys() else None
     art_style = "2d"
@@ -621,6 +659,9 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
     eff_params = dict(params)
     if not raw_wf:
         eff_params["_art_style"] = _project_art_style(job)
+        asset_kind = _project_asset_kind(job)
+        if asset_kind:
+            eff_params["_asset_kind"] = asset_kind
         prompt_text, neg = _apply_project_art_style(prompt_text, str(eff_params.get("negative_prompt") or "").strip(), job)
         if neg:
             eff_params["negative_prompt"] = neg

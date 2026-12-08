@@ -363,7 +363,7 @@ def test_comfyui_qwen_image_21_t2i_and_turbo_edit():
     assert wf_t2i["3"]["inputs"]["vae_name"] == "qwen_image_2.1_vae_bf16.safetensors"
     assert wf_t2i["4"]["class_type"] == "QwenImage21Cache"
     assert wf_t2i["5"]["class_type"] == "TextEncodeQwenImage21"
-    assert wf_t2i["7"]["class_type"] == "EmptyQwenImage21LatentImage"
+    assert wf_t2i["7"]["class_type"] == "EmptyLatentImage"
     assert wf_t2i["8"]["class_type"] == "KSampler"
     assert wf_t2i["8"]["inputs"]["steps"] == 25
     assert wf_t2i["8"]["inputs"]["cfg"] == 1.0
@@ -386,7 +386,7 @@ def test_comfyui_qwen_image_21_t2i_and_turbo_edit():
         {"checkpoint": "qwen_image_2.1_turbo_int8_convrot.safetensors", "seed": 23, "width": 1536, "height": 864},
         init_filename="cover.png",
     )
-    assert wf_wide_edit["7"]["class_type"] == "EmptyQwenImage21LatentImage"
+    assert wf_wide_edit["7"]["class_type"] == "EmptyLatentImage"
     assert wf_wide_edit["7"]["inputs"]["width"] == 1536
     assert wf_wide_edit["7"]["inputs"]["height"] == 864
     assert wf_wide_edit["12"]["inputs"]["latent_image"] == ["7", 0]
@@ -451,6 +451,17 @@ def test_comfyui_flux3_klein_workflow():
     assert wf_base["2"]["inputs"]["type"] == "flux3"
     assert wf_base["15"]["inputs"]["steps"] == 50
     assert wf_base["15"]["inputs"]["cfg"] == 3.5
+
+    wf_scene = _comfyui_workflow_payload(
+        "Zoom in tightly for a macro close-up still-life detail shot focusing strictly on architectural surface textures",
+        {"checkpoint": distilled, "_art_style": "3d", "_asset_kind": "scene"},
+        init_filename="scene.png",
+    )
+    scene_text = wf_scene["4"]["inputs"]["text"]
+    assert "facial features" not in scene_text
+    assert "porcelain skin" not in scene_text
+    assert "phoenix eyes" not in scene_text
+    assert "architectural and material craftsmanship" in scene_text
 
 
 def test_comfyui_view_retry_uses_5s_10s_backoff(tmp_path, monkeypatch):

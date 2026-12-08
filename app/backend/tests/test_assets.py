@@ -120,18 +120,18 @@ def test_asset_english_prompt_round_trip(as_role, fresh_project):
     assert editor.get(path).json()["consistency_prompt_en"] == english
 
     payload = {"kind": asset["kind"], "name": asset["name"], "consistency_prompt": chinese}
-    long_prompt = "antique brass, " * 70
+    long_prompt = "antique brass, " * 220
     updated = editor.put(path, json={**payload, "consistency_prompt_en": long_prompt})
     assert updated.status_code == 200, updated.text
-    assert updated.json()["consistency_prompt_en"] == long_prompt[:1000]
+    assert updated.json()["consistency_prompt_en"] == long_prompt[:3000]
     assert updated.json()["version"] != asset["version"]
     listed = editor.get(f"/api/projects/{pid}/assets").json()
     stored = next(row for row in listed if row["id"] == asset["id"])
-    assert (stored["consistency_prompt"], stored["consistency_prompt_en"]) == (chinese, long_prompt[:1000])
-    assert editor.put(path, json=payload).json()["consistency_prompt_en"] == long_prompt[:1000]
+    assert (stored["consistency_prompt"], stored["consistency_prompt_en"]) == (chinese, long_prompt[:3000])
+    assert editor.put(path, json=payload).json()["consistency_prompt_en"] == long_prompt[:3000]
     assert editor.put(path, json={**payload, "consistency_prompt_en": ""}).status_code == 200
     assert editor.get(path).json()["consistency_prompt_en"] == ""
-    assert _mk_asset(editor, pid, consistency_prompt_en=long_prompt)["consistency_prompt_en"] == long_prompt[:1000]
+    assert _mk_asset(editor, pid, consistency_prompt_en=long_prompt)["consistency_prompt_en"] == long_prompt[:3000]
 
 
 def test_refine_returns_both_prompts(as_role, fresh_project, monkeypatch):

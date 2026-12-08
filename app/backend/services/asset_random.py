@@ -188,6 +188,33 @@ _CONCEPT_GUIDANCE = {
     "prop": "主体为单个道具，描述可辨识的轮廓、尺寸参照、材质和部件关系，避免持有者、动作和背景。",
 }
 
+_IMAGE_PROMPT_DETAILS = {
+    "character": (
+        "交代年龄段与头身比例、符合题材的脸型骨相、眉眼轮廓与瞳色，再写发色、长度、分缝与发冠发饰。"
+        "说明内外层服装各自的剪裁与布料材质，以及随身配饰固定在角色自身左侧或右侧的具体位置。"
+        "只描述稳定外观，省略背景与一次性动作。"
+    ),
+    "scene": (
+        "串联前景、中景与远景，让道路、河流或视线动线通向核心地标，交代地标与周边景物的相对位置。"
+        "写明建筑形制与时代（自然环境写地貌），将石、木、金属或植被的表面肌理落实到具体位置。"
+        "结合天气与时段说明主光源方向、投影和色温。只用正向空境表述，如描写静谧庭院中延伸的石阶，"
+        "严禁在正文中列出否定人物词。"
+    ),
+    "prop": (
+        "以孤立静物展示构图呈现单件道具，先写整体轮廓、尺寸参照与部位比例，再写主辅材质及其工艺，"
+        "如合金边框上的刻纹、铜面包浆或漆面。将配色、表面光洁度与磨损刻痕对应到具体部位，"
+        "说明功能部件的连接位置关系。只用正向表述，严禁在正文中列出否定人物或手部的词语。"
+    ),
+}
+
+
+def _image_prompt_guidance(kind: AssetKind) -> str:
+    return (
+        "面向 FLUX/SDXL、Flux-Klein 与 Qwen-Image-2.1，目标为 80-180 词。"
+        "使用英文逗号分隔的完整自然语言描述短语，每个短语写清主体与其属性或位置关系，避免堆砌单词标签。"
+        + _IMAGE_PROMPT_DETAILS[kind]
+    )
+
 
 def compose_consistency_prompt(attrs: dict[str, str], kind: AssetKind = "character") -> str:
     """按该资产类型的字段顺序将视觉属性拼装为一致性提示词。"""
@@ -234,8 +261,7 @@ def _concept_seed_hint(theme: str, existing_names: list[str], art_style: str,
         f"{attr_lines}\n"
         '- "consistency_prompt": 用于跨镜头绘图的中文一致性提示词，按顺序串联上述视觉属性，'
         f'并明确“{_CONSISTENCY_SUFFIX[kind]}”\n'
-        '- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词（50-140 词，'
-        '用英文逗号分隔短语，遵守项目画风与题材）。\n'
+        f'- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词，遵守项目画风与题材。{_image_prompt_guidance(kind)}\n'
         f"创作灵感种子：{base}{avoid_line}"
     )
 
@@ -289,7 +315,7 @@ def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
         f"{attr_lines}\n"
         '- "consistency_prompt": 用于 AI 绘图的跨镜头角色一致性提示词（120-320 字，中文），'
         "必须与 appearance_attrs 保持一致并按顺序串联上述 8 项，补齐正面/侧面/背面一致的全身比例特征，不要包含一次性动作或背景。\n"
-        '- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词（50-140 词，英文逗号分隔短语，供 FLUX/SDXL 等英文生图模型使用，必须严格遵守本项目画风与题材，包含相同的年龄段与头身比例、发色发型、骨相五官与瞳色、服装配色材质与配饰，不要包含中文或背景）。\n'
+        f'- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词，遵守项目画风与题材。{_image_prompt_guidance(kind)}\n'
         f"创作灵感种子：{base}{avoid_line}"
     )
 
@@ -519,7 +545,7 @@ def _parse_character_json(raw: str, kind: AssetKind = "character") -> dict:
     prompt = str(obj.get("consistency_prompt") or "").strip()[:1000]
     if not prompt and attrs:
         prompt = compose_consistency_prompt(attrs, kind)[:1000]
-    prompt_en = str(obj.get("image_prompt_en") or "").strip()[:1000]
+    prompt_en = str(obj.get("image_prompt_en") or "").strip()[:3000]
     maybe_tags = obj.get("tags")
     raw_tags: list = maybe_tags if isinstance(maybe_tags, list) else []
     tags = [str(t).strip()[:20] for t in raw_tags if str(t).strip()][:10]
@@ -798,14 +824,24 @@ def _english_prompt(parsed: dict) -> str:
     return prompt
 
 
+def _check_comma_phrases(english: str) -> None:
+    phrases = english.split(",")
+    if len(phrases) < 2 or not all(phrase.strip() for phrase in phrases):
+        raise _VisionError(502, "英文生图提示词须使用英文逗号分隔短语")
+
+
 def _parse_refine_prompt_json(raw: str, kind: AssetKind) -> tuple[str, str]:
     parsed = _decode_json_object(raw, kind)
     prompt = parsed.get("prompt") or parsed.get("value") or parsed.get("consistency_prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise _VisionError(502, "模型未返回有效的提示词内容")
     english = _english_prompt(parsed)
-    if not 50 <= len(re.findall(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*", english)) <= 140:
-        raise _VisionError(502, "润色后的英文生图提示词须为 50–140 词")
+    words = len(re.findall(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*", english))
+    if not 50 <= words <= 180:
+        raise _VisionError(502, "润色后的英文生图提示词须为 50–180 词")
+    # 旧版润色结果允许非逗号格式；扩展词数区间沿用翻译接口的短语格式。
+    if words > 140:
+        _check_comma_phrases(english)
     return prompt.strip()[:1000], english
 
 
@@ -834,8 +870,7 @@ def refine_asset_prompt(project_id: int, user_id: int,
         f"{f'已有关键词/草稿：{payload.draft_prompt.strip()}' + chr(10) if payload.draft_prompt.strip() else ''}"
         f"具体写作要求：{req_instr}\n"
         '请只输出 JSON：{"prompt": "扩写后的纯中文视觉描述文本", '
-        '"image_prompt_en": "与润色后的中文逐项对应的 FLUX/SDXL 生图提示词，50-140 个英文词，'
-        '使用英文逗号分隔短语，不含中文或说明"}'
+        f'"image_prompt_en": "与润色后的中文逐项对应的纯英文生图提示词。{_image_prompt_guidance(kind)}"}}'
     )
     (prompt, english), used_provider, used_model, auto_started = _execute_text_json(
         project_id, user_id, prompt_body,
@@ -857,17 +892,15 @@ def translate_asset_prompt(project_id: int, user_id: int, payload: AssetTranslat
                            *, allow_auto_start: bool = False) -> AssetTranslatePromptOut:
     kind = payload.kind
     instruction = (
-        f"将以下{ASSET_KINDS[kind]}的中文一致性提示词翻译并提炼成适合 FLUX/SDXL 的纯英文生图短语。"
-        "忠实保留原文的视觉细节与画风，用英文逗号分隔短语，不添加新设定。"
+        f"将以下{ASSET_KINDS[kind]}的中文一致性提示词翻译为纯英文生图提示词。{_image_prompt_guidance(kind)}"
+        "上述要素仅翻译原文已有的内容，忠实保留视觉细节与画风，不为凑词数添加新设定。"
         '只输出 JSON 对象 {"image_prompt_en": "..."}，不要附说明。\n'
         f"中文一致性提示词：{payload.consistency_prompt}"
     )
 
     def parse(raw: str) -> str:
         english = _english_prompt(_decode_json_object(raw, kind))
-        phrases = english.split(",")
-        if len(phrases) < 2 or not all(phrase.strip() for phrase in phrases):
-            raise _VisionError(502, "英文生图提示词须使用英文逗号分隔短语")
+        _check_comma_phrases(english)
         return english
 
     english, provider, model, _ = _execute_text_json(

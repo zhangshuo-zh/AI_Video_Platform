@@ -106,12 +106,42 @@ function renderDialogComfyFields(prefix, initInstHtml, initCkptHtml, initLoraVal
         </div>`;
 }
 
-function renderRecentGensMarkup(gens) {
+const turnaroundJobLabels = new Map();
+function rememberTurnaroundJobLabels(items) {
+  for (const item of items || []) {
+    const label = item?.label || item?.purpose;
+    if (item?.jobId && label) turnaroundJobLabels.set(Number(item.jobId), label);
+  }
+}
+
+function getPendingFollowupsForAsset(assetId) {
+  if (!assetId) return [];
+  const items = [];
+  for (const item of pendingTurnaroundJobs) {
+    if (item.assetId !== assetId || item.imported) continue;
+    if (item.status === 'failed' || item.status === 'canceled') continue;
+    if (!Array.isArray(item.followupSpecs) || !item.followupSpecs.length) continue;
+    for (const spec of item.followupSpecs) {
+      items.push({ parent: item, spec });
+    }
+  }
+  return items;
+}
+
+function formatRecentGensCount(gensCount, assetId) {
+  const pendingCount = getPendingFollowupsForAsset(assetId).length;
+  return pendingCount ? `${gensCount} 条（+${pendingCount} 待接力） · 只读` : `${gensCount} 条 · 只读`;
+}
+
+function renderRecentGensMarkup(gens, assetId = null) {
   const allGens = Array.isArray(gens) ? gens : [];
+  const pendingFollowups = getPendingFollowupsForAsset(assetId);
   const isOldRetry = (j) => j.superseded_by_job_id != null && j.status !== 'succeeded';
   const activeGens = allGens.filter((j) => !isOldRetry(j));
   const oldGens = allGens.filter(isOldRetry);
   const genRowHtml = (j) => {
+    const slotLabel = turnaroundJobLabels.get(Number(j.job_id)) || '';
+    const titleText = `${j.operation_label || j.operation}${slotLabel ? ` · ${slotLabel}` : ''}`;
     const when = j.finished_at || j.created_at || '';
     const metaParts = [
       `作业 #${j.job_id}`,
@@ -126,20 +156,41 @@ function renderRecentGensMarkup(gens) {
     return `
     <div class="ad-ref">
       <div>
-        <div class="t-strong">${escapeHtml(j.operation_label || j.operation)}
+        <div class="t-strong">${escapeHtml(titleText)}
           <span class="chip ${jobTone(j.status)}" title="${escapeHtml(j.status_label || j.status)}">${escapeHtml(publicStatus(j.status))}</span></div>
         <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
       </div>
       <button type="button" class="btn xs" data-ad-job-open="${j.job_id}">查看</button>
     </div>`;
   };
-  const summaryText = allGens.length
+  const pendingRowHtml = ({ parent, spec }) => {
+    const p = spec.params || {};
+    const metaParts = [
+      `依赖作业 #${parent.jobId} 完成后自动提交`,
+      `${spec.execution_mode === 'cloud' ? '云端' : '本地'} ${spec.provider_code || ''}/${spec.model_code || ''}`,
+      p.checkpoint ? `权重 ${p.checkpoint}` : '',
+      p.lora ? `风格 ${p.lora}` : '',
+      parent.variantId ? `形态 #${parent.variantId}` : '',
+    ].filter(Boolean);
+    return `
+    <div class="ad-ref">
+      <div>
+        <div class="t-strong">资产图像候选 · ${escapeHtml(spec.label || spec.purpose || '接力视角')}
+          <span class="chip gray" title="等待前置参考图生成完成后自动入队">等待前置完成</span></div>
+        <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
+      </div>
+      <span class="t-dim" style="font-size:12px">待自动接力</span>
+    </div>`;
+  };
+  const pendingSuffix = pendingFollowups.length ? ` · 另有 ${pendingFollowups.length} 条待接力任务` : '';
+  const summaryText = allGens.length || pendingFollowups.length
     ? (oldGens.length
-      ? `共 ${activeGens.length} 条记录（另有 ${oldGens.length} 条已重投的旧失败记录）`
-      : `共 ${allGens.length} 条生成记录`)
+      ? `共 ${activeGens.length} 条记录（另有 ${oldGens.length} 条已重投的旧失败记录）${pendingSuffix}`
+      : `共 ${allGens.length} 条生成记录${pendingSuffix}`)
     : '暂无生成记录（产物需在「资产创作」显式存入）';
-  const bodyHtml = allGens.length
-    ? `${activeGens.map(genRowHtml).join('')}
+  const bodyHtml = allGens.length || pendingFollowups.length
+    ? `${pendingFollowups.map(pendingRowHtml).join('')}
+       ${activeGens.map(genRowHtml).join('')}
        ${oldGens.length ? `<details class="ad-fold" data-ad-old-gens style="margin-top:8px">
          <summary class="ad-fold-sum">已重投的旧失败记录（${oldGens.length} 条）</summary>
          <div class="ad-fold-body">${oldGens.map(genRowHtml).join('')}</div>
@@ -149,9 +200,11 @@ function renderRecentGensMarkup(gens) {
 }
 
 let pendingTurnaroundJobs = loadTurnaroundPending(); // [{ assetId, jobId, purpose, label, status, imported, importError, error }] 创建角色后待自动挂入标准槽位的生成作业
+rememberTurnaroundJobLabels(pendingTurnaroundJobs);
 const importingTurnaroundJobIds = new Set(); // 跨挂载实例去重，避免重渲染/重复路由后并发入槽同一 jobId
 let activeDetailMountToken = 0;
 function trackTurnaroundJobs(submitted) {
+  rememberTurnaroundJobLabels(submitted);
   const slotKey = ({ assetId, variantId, purpose }) => `${assetId}:${variantId || 0}:${purpose}`;
   const slots = new Set(submitted.map(slotKey));
   saveTurnaroundPending([...pendingTurnaroundJobs.filter((item) => !slots.has(slotKey(item))), ...submitted]);
@@ -209,11 +262,18 @@ const COMPLETE_COVER_META = {
 function completeCoverMeta(kind) {
   return COMPLETE_COVER_META[kind] || COMPLETE_COVER_META.character;
 }
+function isSceneRelightOnlyVariant(name) {
+  const title = String(name || '').trim();
+  const hasLightingCue = /(黄昏|傍晚|日落|夕阳|清晨|黎明|拂晓|夜|月|雪|雨|雾|阴天|晴|暴风|逆光|侧光|光影|灯光|火光|星夜|dusk|twilight|sunset|dawn|night|rain|snow|fog|mist|relight|backlit|lighting)/i.test(title);
+  const hasCameraCue = /(俯瞰|鸟瞰|航拍|仰视|低机位|高机位|远景|近景|特写|内景|外景|室内|室外|背面|侧面|斜视|aerial|bird|top-down|low angle|high angle|close-up|wide|interior|exterior|side view|back view)/i.test(title);
+  return hasLightingCue && !hasCameraCue;
+}
+
 const SCENE_FOLLOWUP_PROMPTS = {
-  '全景定调': 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, empty scene with NO characters or people',
-  '机位结构': 'Dramatically relocate the camera far above and diagonally to the side (do NOT keep the ground-level eye-level frontal framing or centered symmetry of the reference image): render an elevated 45-degree high-angle bird\'s-eye aerial shot looking diagonally down over the entire courtyard, layered dark-tile roofs, stone pathways, and surrounding mountain cliffs of the same architectural complex; clearly show top-down spatial layout, roof silhouettes, and relative positions of halls and towers, empty scene with NO characters or people',
-  '光影时段': 'Relight the exact same architecture and environment from the reference image into a balanced golden twilight dusk atmosphere: warm low-angle sunlight breaking diagonally through mist, cool blue-slate shadow fill across the stone surfaces, gentle warm lanterns with volumetric light, and natural filmic color balance (avoid oversaturated orange or red cast), empty scene with NO characters or people',
-  '材质细节': 'Zoom in tightly for a macro close-up detail shot focusing ONLY on the carved weathered stone steps, mossy flagstones, aged dark-wood pillar joints, and bronze architectural ornaments from the reference image; shallow depth of field, NO wide view, NO sky, NO full buildings, empty scene with NO characters or people',
+  '全景定调': 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, quiet uninhabited architectural environment',
+  '机位结构': 'Dramatically relocate the camera far above and diagonally to the side (do NOT keep the ground-level eye-level frontal framing or centered symmetry of the reference image): render an elevated 45-degree high-angle bird\'s-eye aerial shot looking diagonally down over the exact same environment, architecture, structures, pathways, and focal landmarks from the reference image, clearly showing top-down spatial layout and relative positions, quiet uninhabited architectural environment',
+  '光影时段': 'Relight the exact same architecture and environment from the reference image into a balanced golden twilight dusk atmosphere: warm low-angle sunlight breaking diagonally through mist, cool blue-slate shadow fill across the stone surfaces, gentle warm lanterns with volumetric light, and natural filmic color balance (avoid oversaturated orange or red cast), quiet uninhabited architectural environment',
+  '材质细节': 'Zoom in tightly for a macro close-up still-life detail shot focusing strictly on the architectural surface textures, stone, wood, metal craftsmanship, floor materials, and signature environmental props from the reference image; shallow depth of field, tight framing, quiet uninhabited environment',
 };
 const PROP_FOLLOWUP_PROMPTS = {
   '比例对照': 'Change layout from the single angled view in the reference image into a 3-view orthographic prop turnaround sheet (still life product render): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale reference bar on a pure solid white background, preserving the exact prop materials and markings',
@@ -1033,12 +1093,12 @@ export async function renderDetail(id) {
       <div class="ad-panel" data-ad-panel="usage"${activeSection === 'usage' ? '' : ' hidden'}>
         <div class="card">
           <div class="card-head"><h2>最近生成记录</h2>
-            <span class="sub" data-ad-gens-count>${(data.gens || []).length} 条 · 只读</span>
+            <span class="sub" data-ad-gens-count>${formatRecentGensCount((data.gens || []).length, a.id)}</span>
             <div class="right"><button class="btn sm" data-goto-studio>去生成</button></div></div>
           <div class="card-body">
             ${data.gensError ? `<div class="bar bad">生成记录读不到：${escapeHtml(data.gensError)}</div>` : ''}
             <details class="ad-fold" open data-ad-gens-fold>
-              ${renderRecentGensMarkup(data.gens)}
+              ${renderRecentGensMarkup(data.gens, a.id)}
             </details>
           </div>
         </div>
@@ -2584,9 +2644,9 @@ export function mountDetail(root, id) {
     const buildSlotPrompt = (enPrefix, zhPrefix, sourceText = null) => {
       const enText = sourceText ?? enCore;
       const rawText = sourceText ?? coreDesc;
-      if (isLocalImg && hasFreshEn) return `${enPrefix}, ${enText}`.slice(0, 1000);
-      if (isLocalImg) return `${enPrefix}, ${rawText}`.slice(0, 1000);
-      return `${zhPrefix}${rawText}`.slice(0, 1000);
+      if (isLocalImg && hasFreshEn) return `${enPrefix}, ${enText}`.slice(0, 3800);
+      if (isLocalImg) return `${enPrefix}, ${rawText}`.slice(0, 3800);
+      return `${zhPrefix}${rawText}`.slice(0, 3800);
     };
     const stripFacialTraits = (text) => String(text || '')
       .split(/[,，]/)
@@ -2692,16 +2752,16 @@ export function mountDetail(root, id) {
     const matureEn = wantsYouth ? '' : 'adult, slender 1:7.5 head-to-body ratio, ';
     const styleEn = isScenePlan
       ? (tvStyle === '3d'
-        ? `masterpiece, 3D donghua CG environment render, ${genreEn}, Unreal Engine 5, volumetric lighting, realistic textures, no lineart, no characters, empty scene`
+        ? `masterpiece, 3D donghua CG environment render, ${genreEn}, Unreal Engine 5, volumetric lighting, realistic textures, no lineart, quiet uninhabited empty environment`
         : (tvStyle === '25d'
-          ? `masterpiece, 2.5D semi-realistic painted environment concept art, ${genreEn}, rich dimensional lighting, no crisp lineart, no characters, empty scene`
-          : `masterpiece, best quality, 2D anime cel-shaded background art, ${genreEn}, clean environmental layout, no characters, empty scene`))
+          ? `masterpiece, 2.5D semi-realistic painted environment concept art, ${genreEn}, rich dimensional lighting, no crisp lineart, quiet uninhabited empty environment`
+          : `masterpiece, best quality, 2D anime cel-shaded background art, ${genreEn}, clean environmental layout, quiet uninhabited empty environment`))
       : (isPropPlan
         ? (tvStyle === '3d'
-          ? `masterpiece, 3D donghua CG prop render, ${genreEn}, Unreal Engine 5, studio lighting, clean PBR materials, no lineart, no characters`
+          ? `masterpiece, 3D donghua CG prop render, ${genreEn}, Unreal Engine 5, studio lighting, clean PBR materials, no lineart, isolated still life object`
           : (tvStyle === '25d'
-            ? `masterpiece, 2.5D semi-realistic painted prop concept art, ${genreEn}, studio lighting, no crisp lineart, no characters`
-            : `masterpiece, best quality, 2D anime cel-shaded prop design sheet, ${genreEn}, clean lineart, no characters`))
+            ? `masterpiece, 2.5D semi-realistic painted prop concept art, ${genreEn}, studio lighting, no crisp lineart, isolated still life object`
+            : `masterpiece, best quality, 2D anime cel-shaded prop design sheet, ${genreEn}, clean lineart, isolated still life object`))
         : (isKontext && isNon2D
           ? `${genderAnchorEn}masterpiece, modern 3D digital character art, ${genreEn}, ${matureEn}subsurface scattering, soft rim lighting, eye-level camera, no lineart`
           : (tvStyle === '3d'
@@ -2825,7 +2885,7 @@ export function mountDetail(root, id) {
             purpose: '展开状态',
             label: '展开状态',
             prompt: buildSlotPrompt(
-              `${styleEn}, isolated prop genuinely opened into its activated/unfolded state, lid or casing swung open revealing hollow recessed interior compartment and glowing/functional inner mechanism (NOT sealed shut, NO duplicate closed lid), clean neutral background, no hands`,
+              `${styleEn}, isolated prop genuinely opened into its activated/unfolded state, lid or casing swung open revealing hollow recessed interior compartment and glowing/functional inner mechanism (NOT sealed shut, NO duplicate closed lid), clean neutral background, isolated still life object`,
               `${styleZh}【道具真正打开/激活触发状态展示，无人物手部，干净纯色背景】盖子或外壳彻底开启，清晰露出内部凹陷空腔与核心机关/发光结构（严禁出现双层盖子或顶面仍闭合）：`,
               singleAnchorSource,
             ),
@@ -2906,7 +2966,7 @@ export function mountDetail(root, id) {
         ]));
 
     if (planKind === 'character' && isHybrid && leadProviderCode === 'comfyui' && /qwen[-_]?image/i.test(leadCkpt)) {
-      specs[0].prompt = `${styleZh}角色正面全身立绘，远景完整构图，从头顶发饰到双脚鞋履必须100%完整入镜，脚踏纯白地面、严禁半身或到大腿裁切，单人居中站立面向镜头，清晰展示东亚面容、指定发色发型、服装、古风靴履与配饰，纯白无杂色背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 1000);
+      specs[0].prompt = `${styleZh}角色正面全身立绘，远景完整构图，从头顶发饰到双脚鞋履必须100%完整入镜，脚踏纯白地面、严禁半身或到大腿裁切，单人居中站立面向镜头，清晰展示东亚面容、指定发色发型、服装、古风靴履与配饰，纯白无杂色背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 3800);
     }
 
     const estimate = estimateForImage(execMode, providerCode, modelCode);
@@ -2916,6 +2976,18 @@ export function mountDetail(root, id) {
       ? cachedImgProfiles.find((p) => String(p.id) === tvTplSel.value)
       : null;
     const tplParams = (chosenTpl?.params && typeof chosenTpl.params === 'object') ? chosenTpl.params : {};
+    const applyComfyLoraChoice = (params, runProv, activeLora, strength) => {
+      if (runProv !== 'comfyui') return params;
+      const next = { ...params };
+      if (activeLora) {
+        next.lora = activeLora;
+        next.lora_strength = strength;
+      } else {
+        delete next.lora;
+        delete next.lora_strength;
+      }
+      return next;
+    };
     const buildFollowupList = (extraSpecs) => extraSpecs.map((sp) => ({
       purpose: sp.purpose,
       label: sp.label,
@@ -2928,12 +3000,16 @@ export function mountDetail(root, id) {
             : (sp.purpose === '背面细节'
               ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
               : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous wide empty white space separating each silhouette so sleeves and robes never touch or overlap, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`))),
-      params: {
-        ...tplParams,
-        ...sp.params,
-        ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
-        ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
-      },
+      params: applyComfyLoraChoice(
+        {
+          ...tplParams,
+          ...sp.params,
+          ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+        },
+        providerCode,
+        chosenLora,
+        0.55,
+      ),
       execution_mode: execMode,
       provider_code: providerCode,
       model_code: modelCode,
@@ -2955,20 +3031,16 @@ export function mountDetail(root, id) {
           const { negative_prompt: _dropNeg, ...rest } = spec.params || {};
           return runProv === 'draw_things' ? { ...spec.params } : rest;
         })()
-        : {
-          ...tplParams,
-          ...spec.params,
-          ...(runProv === 'comfyui' && (useLead ? leadCkpt : chosenCheckpoint) ? { checkpoint: useLead ? leadCkpt : chosenCheckpoint } : {}),
-          ...(() => {
-            if (runProv !== 'comfyui') return {};
-            const activeLora = useLead ? leadLora : chosenLora;
-            return activeLora ? { lora: activeLora, lora_strength: 0.75 } : {};
-          })(),
-        };
-      if (useLead && runProv === 'comfyui' && !leadLora) {
-        delete submitParams.lora;
-        delete submitParams.lora_strength;
-      }
+        : applyComfyLoraChoice(
+          {
+            ...tplParams,
+            ...spec.params,
+            ...(runProv === 'comfyui' && (useLead ? leadCkpt : chosenCheckpoint) ? { checkpoint: useLead ? leadCkpt : chosenCheckpoint } : {}),
+          },
+          runProv,
+          useLead ? leadLora : chosenLora,
+          0.75,
+        );
       return {
         ...spec,
         params: submitParams,
@@ -3054,7 +3126,7 @@ export function mountDetail(root, id) {
         provider_code: providerCode,
         model_code: modelCode,
       });
-      const en = String(res?.image_prompt_en || '').trim().slice(0, 1000);
+      const en = String(res?.image_prompt_en || '').trim().slice(0, 3000);
       if (en) {
         const promptEnEl = root.querySelector('#ad-prompt-en');
         if (promptEnEl && promptEnEl.isConnected) {
@@ -3273,14 +3345,19 @@ export function mountDetail(root, id) {
       const dimNote = checkedDims.length
         ? `重点变化部位为【${checkedDims.join('、')}】，请重点围绕这些部位展开描述，未勾选的部位保持原角色设定不要改动。`
         : '';
+      const isRelightScene = curKind === 'scene' && isSceneRelightOnlyVariant(vName);
       const instr = curKind === 'character'
         ? `请综合【形态名称】、【重点变化部位】和【已有变化描述草稿】，结合角色背景扩写为一段用于角色形态生图的纯视觉描述（60～180字中文）。${dimNote}突出款式、材质纹理、配色或视觉变化细节，不要包含动作或背景。`
         : (curKind === 'scene'
-          ? '请严格保持原场景的建筑形制、台阶数量、核心地标与空间结构完全不变，仅围绕【视角名称】与【已有变化描述草稿】带来的机位角度、景别或时段光影变化，扩写为一段纯视觉构图描述（60～180字中文），绝不篡改或增删原场景的固定建筑与地标。'
+          ? (isRelightScene
+            ? '本次属于【纯时段/天气/光影变化】，请严格锁死原场景的构图机位、地形路径与所有固定建筑地标完全不变，仅围绕【形态名称】与【已有变化描述草稿】描述光线方向、色温明暗、阴影、水汽/天气粒子与氛围变化（60～160字中文），严禁重写、改换机位或新增地形建筑。'
+            : '请严格参照【原场景基础设定】保持建筑形制、台阶路径、核心地标与空间结构完全不变，仅围绕【形态名称】与【已有变化描述草稿】带来的机位角度、景别或时段光影变化，扩写为一段纯视觉构图描述（60～180字中文），绝不篡改或增删原场景的固定建筑与地标。')
           : '请严格保持道具的主体材质、基本轮廓与核心标识不变，仅围绕【形态名称】带来的开启、展开、充能发光或损毁等形态差异，扩写为一段纯视觉变化描述（60～180字中文），重点写清动起来的部件、光效颜色与表面细节变化，不要重复整段基础设定，也不要包含人物或手部。');
+      const baseScenePrompt = curKind === 'scene' ? (a.consistency_prompt || '').trim() : '';
       const combinedDraft = [
         vName ? `形态名称：${vName}` : '',
         checkedDims.length ? `重点变化部位：${checkedDims.join('、')}` : '',
+        baseScenePrompt ? `原场景基础设定（固定不可篡改）：${baseScenePrompt}` : '',
         vPrompt ? `变化描述草稿：${vPrompt}` : '',
       ].filter(Boolean).join('\n');
       aiBtnEl.disabled = true;
@@ -3420,8 +3497,10 @@ export function mountDetail(root, id) {
       const buildCurPrompt = (dims) => (curKind === 'character'
         ? buildVariantLockPrompt(dims, genderWord, variantDesc)
         : (curKind === 'scene'
-          ? `Keep the exact same architecture, landmarks, spatial layout, materials, and art style from the reference scene image (no characters, empty environment); render the "${v.name}" view: ${variantDesc}`
-          : `Keep the exact same prop object, materials, silhouette, colors, and markings from the reference prop image (no characters, no hands); render the "${v.name}" form: ${variantDesc}`));
+          ? (isSceneRelightOnlyVariant(v.name)
+            ? `Keep the exact same camera angle, framing, composition, architecture, terrain, landmarks, and materials from the reference scene image (quiet uninhabited empty environment); ONLY relight and change the atmosphere/weather for "${v.name}" without altering any structures or camera position: ${variantDesc}`
+            : `Keep the exact same architecture, landmarks, spatial layout, materials, and art style from the reference scene image (quiet uninhabited empty environment); render the "${v.name}" view: ${variantDesc}`)
+          : `Keep the exact same prop object, materials, silhouette, colors, and markings from the reference prop image (isolated still life object); render the "${v.name}" form: ${variantDesc}`));
       const defaultPrompt = buildCurPrompt(savedDims);
       const gvTitle = curKind === 'scene'
         ? `为视角「${v.name}」生成场景图`
@@ -3864,31 +3943,31 @@ export function mountDetail(root, id) {
           {
             key: 'layout', purpose: '机位结构', label: '机位结构', width: 1280, height: 720,
             prompt: isAerialVariant
-              ? `Dramatically change camera height and framing while preserving the exact same architecture, landmarks, and materials of "${a.name}" from the reference scene image (no characters, empty scene): descend from the aerial viewpoint to a ground-level 45-degree oblique low angle standing right before the main stone gate/entrance, looking forward and slightly upward through the space`
-              : `Change the camera perspective dramatically while preserving the exact same architecture, materials, and landmarks of "${a.name}" from the reference scene image (no characters, empty scene): move the camera forward into the space and shoot from a distinct 45-degree oblique low angle looking upward`,
+              ? `Dramatically change camera height and framing while preserving the exact same architecture, landmarks, and materials of "${a.name}" from the reference scene image (quiet uninhabited environment): descend from the aerial viewpoint to a ground-level 45-degree oblique low angle standing right before the main stone gate/entrance, looking forward and slightly upward through the space`
+              : `Change the camera perspective dramatically while preserving the exact same architecture, materials, and landmarks of "${a.name}" from the reference scene image (quiet uninhabited environment): move the camera forward into the space and shoot from a distinct 45-degree oblique low angle looking upward`,
           },
           {
             key: 'lighting', purpose: '光影时段', label: '光影时段', width: 1280, height: 720,
-            prompt: `Relight the exact same architecture, framing, and environment of "${a.name}" from the reference scene image into a balanced golden twilight / dusk atmosphere with warm low-angle sunlight, cool blue-slate shadow fill, subtle atmospheric haze, and natural filmic color balance (avoid oversaturated orange or red color cast; no characters, empty scene)`,
+            prompt: `Relight the exact same architecture, framing, and environment of "${a.name}" from the reference scene image into a balanced golden twilight / dusk atmosphere with warm low-angle sunlight, cool blue-slate shadow fill, subtle atmospheric haze, and natural filmic color balance (avoid oversaturated orange or red color cast; quiet uninhabited environment)`,
           },
           {
             key: 'detail', purpose: '材质细节', label: '材质细节', width: 1024, height: 1024,
-            prompt: `Zoom in tightly for a macro close-up detail shot focusing ONLY on weathered stone, carved wood, and metal surface textures from the reference scene image of "${a.name}" (shallow depth of field, NO sky, NO full buildings, no characters, empty scene)`,
+            prompt: `Zoom in tightly for a macro close-up still-life detail shot focusing strictly on the architectural surface textures, stone, wood, and metal craftsmanship from the reference scene image of "${a.name}" (shallow depth of field, tight framing, quiet uninhabited environment)`,
           },
         ]
         : (curKind === 'prop'
           ? [
             {
               key: 'multi', purpose: '比例对照', label: '比例对照', width: 1024, height: 768,
-              prompt: `Change layout from the single angled view in the reference prop image into a 3-view orthographic turnaround sheet for "${v.name}" (no characters, no hands, NO single-object copy): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale bar on a pure solid white background, preserving the exact prop materials and markings`,
+              prompt: `Change layout from the single angled view in the reference prop image into a 3-view orthographic turnaround sheet for "${v.name}" (isolated still life object, NO single-object copy): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale bar on a pure solid white background, preserving the exact prop materials and markings`,
             },
             {
               key: 'detail', purpose: '材质细节', label: '材质细节', width: 1024, height: 1024,
-              prompt: `Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp craftsmanship, patina, and material grain of "${v.name}" from the reference prop image (crop tightly so the full prop is NOT visible; shallow depth of field, clean neutral background, no characters, no hands)`,
+              prompt: `Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp craftsmanship, patina, and material grain of "${v.name}" from the reference prop image (crop tightly so the full prop is NOT visible; shallow depth of field, clean neutral background, isolated still life object)`,
             },
             {
               key: 'state', purpose: '展开状态', label: '展开状态', width: 1024, height: 1024,
-              prompt: `Transform the closed prop "${v.name}" from the reference prop image into its genuinely open / activated state while preserving the exact same materials and ornamentation (no characters, no hands): swing the lid/cover completely open to reveal the hollow recessed interior compartment and functional inner mechanism (do NOT leave a closed flat lid sealed on top; single unified open object on clean neutral background)`,
+              prompt: `Transform the closed prop "${v.name}" from the reference prop image into its genuinely open / activated state while preserving the exact same materials and ornamentation (isolated still life object): swing the lid/cover completely open to reveal the hollow recessed interior compartment and functional inner mechanism (do NOT leave a closed flat lid sealed on top; single unified open object on clean neutral background)`,
             },
           ]
           : [
@@ -4140,22 +4219,22 @@ export function mountDetail(root, id) {
         return [
           {
             purpose: '正面全貌', label: '正面全貌',
-            prompt: 'Keep the exact same isolated prop object, shape, engravings, and materials from the reference image; centered three-quarter product view on a pure solid white background, NO characters or hands',
+            prompt: 'Keep the exact same isolated prop object, shape, engravings, and materials from the reference image; centered three-quarter still-life product view on a pure solid white background',
             params: propSqParams,
           },
           {
             purpose: '比例对照', label: '比例对照',
-            prompt: 'Change layout from the single angled view in the reference image into a 3-view orthographic prop turnaround sheet (NO single-object copy): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale reference bar on a pure solid white background, preserving the exact prop materials and markings, NO characters or hands',
+            prompt: PROP_FOLLOWUP_PROMPTS['比例对照'],
             params: propRatioParams,
           },
           {
             purpose: '材质细节', label: '材质细节',
-            prompt: 'Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp/hinge craftsmanship, wear marks, and material grain from the reference image (crop tightly so the full prop is NOT visible; shallow depth of field on a clean neutral background, NO characters or hands)',
+            prompt: PROP_FOLLOWUP_PROMPTS['材质细节'],
             params: propSqParams,
           },
           {
             purpose: '展开状态', label: '展开状态',
-            prompt: 'Transform the closed prop from the reference image into its genuinely open / activated state while preserving the exact same materials and ornamentation: swing the lid/cover completely open to reveal the hollow recessed interior compartment and glowing or functional inner mechanism (do NOT leave a closed flat lid sealed on top; single unified open object on a clean neutral background, NO characters or hands)',
+            prompt: PROP_FOLLOWUP_PROMPTS['展开状态'],
             params: propSqParams,
           },
         ];
@@ -4358,13 +4437,24 @@ export function mountDetail(root, id) {
               provider_code: providerCode,
               model_code: modelCode,
               ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
-              params: {
-                ...tplParams,
-                ...sp.params,
-                image: coverRefPath,
-                ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
-                ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
-              },
+              params: (() => {
+                const next = {
+                  ...tplParams,
+                  ...sp.params,
+                  image: coverRefPath,
+                  ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
+                };
+                if (providerCode === 'comfyui') {
+                  if (chosenLora) {
+                    next.lora = chosenLora;
+                    next.lora_strength = 0.55;
+                  } else {
+                    delete next.lora;
+                    delete next.lora_strength;
+                  }
+                }
+                return next;
+              })(),
               estimate,
               user_confirmed_cloud: execMode === 'cloud',
               idempotency_key: `ad-cover-fu-${targetAsset.id}-${i}-${stamp}`,
@@ -4595,12 +4685,12 @@ export function mountDetail(root, id) {
           prevSig = nextSig;
           cache.gens = nextGens;
           const oldWasOpen = Boolean(gensFoldEl.querySelector('[data-ad-old-gens]')?.open);
-          gensFoldEl.innerHTML = renderRecentGensMarkup(nextGens);
+          gensFoldEl.innerHTML = renderRecentGensMarkup(nextGens, a.id);
           if (oldWasOpen) {
             const innerOld = gensFoldEl.querySelector('[data-ad-old-gens]');
             if (innerOld) innerOld.open = true;
           }
-          if (gensCountEl) gensCountEl.textContent = `${nextGens.length} 条 · 只读`;
+          if (gensCountEl) gensCountEl.textContent = formatRecentGensCount(nextGens.length, a.id);
         }
         if (!nextGens.some((j) => ACTIVE_GEN_STATUSES.has(j.status))) return;
       }

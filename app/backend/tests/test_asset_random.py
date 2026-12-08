@@ -644,4 +644,43 @@ def test_refine_asset_prompt_chatgpt_and_guards(client, as_role, seeded, monkeyp
         assert "厚涂立绘" not in captured[-1][0]
 
 
+@pytest.mark.parametrize(("kind", "details"), [
+    ("character", ("头身比例", "脸型骨相", "眉眼轮廓", "瞳色", "分缝", "发冠发饰",
+                   "内外层服装", "剪裁与布料", "左侧或右侧", "省略背景与一次性动作")),
+    ("scene", ("前景", "中景", "远景", "动线", "建筑形制与时代", "表面肌理", "主光源方向",
+               "天气与时段", "色温", "核心地标", "相对位置", "正向空境", "否定人物词")),
+    ("prop", ("整体轮廓", "尺寸参照", "主辅材质", "工艺", "配色", "表面光洁度", "磨损刻痕",
+              "功能部件", "连接位置", "孤立静物", "正向表述", "否定人物或手部")),
+])
+def test_asset_image_instructions(as_role, seeded, monkeypatch, kind, details):
+    from services import asset_random
 
+    # 180 词且超过 1000 字符，覆盖随机生成和润色原有的截断与拒绝边界。
+    english = ", ".join(["delicate engravings follow the contours of the polished surface"] * 20)
+    captured = []
+
+    def ollama(instruction, model, deadline):
+        captured.append(instruction)
+        return json.dumps({
+            "name": "设定", "consistency_prompt": "视觉设定", "prompt": "视觉设定",
+            "image_prompt_en": english,
+        }), "local-model"
+
+    monkeypatch.setattr(asset_random, "_run_ollama", ollama)
+    base = f"/api/projects/{seeded['project_id']}/assets"
+    with as_role("editor") as client:
+        for route, source in [
+            ("random-character", {"theme": "视觉设定"}),
+            ("refine-prompt", {"draft_prompt": "视觉设定"}),
+            ("translate-prompt", {"consistency_prompt": "视觉设定"}),
+        ]:
+            response = client.post(f"{base}/{route}", json={
+                "kind": kind, "execution_mode": "local", **source,
+            })
+            assert response.status_code == 200, response.text
+            assert response.json()["image_prompt_en"] == english
+            instruction = captured.pop()
+            for element in ("80-180 词", "英文逗号分隔的完整自然语言描述短语", *details):
+                assert element in instruction, (route, element)
+            for negative in ("no characters", "no people", "no hands"):
+                assert negative not in instruction.lower()

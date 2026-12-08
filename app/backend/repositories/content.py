@@ -349,7 +349,7 @@ class AssetRepository:
                    (project_id, kind, name, aliases, summary, consistency_prompt, consistency_prompt_en, appearance_attrs)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (project_id, kind, name, json.dumps(aliases or [], ensure_ascii=False),
-                 summary, consistency_prompt, consistency_prompt_en.strip()[:1000],
+                 summary, consistency_prompt, consistency_prompt_en.strip()[:3000],
                  json.dumps(appearance_attrs or {}, ensure_ascii=False)),
             )
             asset_id = cursor.lastrowid
@@ -379,7 +379,7 @@ class AssetRepository:
                           updated_at = datetime('now','localtime')
                    WHERE id = ?""",
                 (kind, name, summary, consistency_prompt,
-                 consistency_prompt_en.strip()[:1000] if consistency_prompt_en is not None else None,
+                 consistency_prompt_en.strip()[:3000] if consistency_prompt_en is not None else None,
                  json.dumps(aliases, ensure_ascii=False),
                  json.dumps(appearance_attrs, ensure_ascii=False) if appearance_attrs is not None else None,
                  project_id, asset_id),
