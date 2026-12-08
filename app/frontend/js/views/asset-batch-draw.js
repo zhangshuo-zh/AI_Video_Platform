@@ -416,7 +416,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
         <button type="button" class="btn xs" id="bd-close-x">关闭</button>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+      <div class="bd-top-grid">
         <label class="bd-field">
           <span>角色数量</span>
           <input type="number" id="bd-cnt-char" class="ctl sm" min="0" value="2">
@@ -429,62 +429,63 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
           <span>道具数量</span>
           <input type="number" id="bd-cnt-prop" class="ctl sm" min="0" value="1">
         </label>
+        <label class="bd-field bd-span-3">
+          <span>统一主题 / 灵感词 <small class="t-dim">选填，留空则全随机抽卡</small></span>
+          <input type="text" id="bd-theme" class="ctl sm" maxlength="120" placeholder="例如：雨夜仙门、荒漠商队、红衣剑客…">
+        </label>
       </div>
 
-      <label class="bd-field">
-        <span>统一主题 / 灵感词 <small class="t-dim">选填，留空则全随机抽卡</small></span>
-        <input type="text" id="bd-theme" class="ctl sm" maxlength="120" placeholder="例如：雨夜仙门、荒漠商队、红衣剑客…">
-      </label>
-
-      <div class="bd-box">
-        <div class="bd-field">
-          <span class="bd-title">文本设定模型</span>
+      <div class="bd-engines">
+        <div class="bd-box">
+          <div class="bd-title">文本设定模型</div>
           <select id="bd-text-model" class="ctl sm"></select>
         </div>
-        <label class="bd-field">
-          <span class="bd-title">出图范围</span>
+        <div class="bd-box">
+          <div class="bd-title">出图范围</div>
           <select id="bd-mode" class="ctl sm">
             <option value="full" selected>完整设定集（角色 4 图 / 场景 4 图 / 道具 3 图）</option>
             <option value="single">仅首图快速试卡（每资产 1 张）</option>
           </select>
-        </label>
-      </div>
-
-      <div class="bd-box">
-        <div class="bd-title">主力生图模型 <small class="t-dim">负责单图或接力其余视角</small></div>
-        <select id="bd-main-model" class="ctl sm"></select>
-        <div id="bd-main-comfy" class="bd-comfy-grid">
-          <label class="bd-field bd-field-wide">
-            <span>ComfyUI 实例 <small class="t-dim" id="bd-main-comfy-hint"></small></span>
-            <select id="bd-main-inst" class="ctl sm"></select>
-          </label>
-          <label class="bd-field">
-            <span>主力权重</span>
-            <select id="bd-main-ckpt" class="ctl sm"></select>
-          </label>
-          <label class="bd-field">
-            <span>主力 LoRA</span>
-            <select id="bd-main-lora" class="ctl sm"></select>
-          </label>
         </div>
       </div>
 
-      <div class="bd-box">
-        <div class="bd-title">首卡生图模型 <small class="t-dim">可选 · 留空则与主力一致</small></div>
-        <select id="bd-lead-model" class="ctl sm"></select>
-        <div id="bd-lead-comfy" class="bd-comfy-grid">
-          <label class="bd-field bd-field-wide">
-            <span>首卡实例 <small class="t-dim" id="bd-lead-comfy-hint"></small></span>
-            <select id="bd-lead-inst" class="ctl sm"></select>
-          </label>
-          <label class="bd-field">
-            <span>首卡权重</span>
-            <select id="bd-lead-ckpt" class="ctl sm"></select>
-          </label>
-          <label class="bd-field">
-            <span>首卡 LoRA</span>
-            <select id="bd-lead-lora" class="ctl sm"></select>
-          </label>
+      <div class="bd-engines">
+        <div class="bd-box">
+          <div class="bd-title">主力生图模型 <small class="t-dim">负责单图或接力其余视角</small></div>
+          <select id="bd-main-model" class="ctl sm"></select>
+          <div id="bd-main-comfy" class="bd-comfy-grid">
+            <label class="bd-field bd-field-wide">
+              <span>ComfyUI 实例 <small class="t-dim" id="bd-main-comfy-hint"></small></span>
+              <select id="bd-main-inst" class="ctl sm"></select>
+            </label>
+            <label class="bd-field">
+              <span>主力权重</span>
+              <select id="bd-main-ckpt" class="ctl sm"></select>
+            </label>
+            <label class="bd-field">
+              <span>主力 LoRA</span>
+              <select id="bd-main-lora" class="ctl sm"></select>
+            </label>
+          </div>
+        </div>
+
+        <div class="bd-box">
+          <div class="bd-title">首卡生图模型 <small class="t-dim">可选 · 留空则与主力一致</small></div>
+          <select id="bd-lead-model" class="ctl sm"></select>
+          <div id="bd-lead-comfy" class="bd-comfy-grid">
+            <label class="bd-field bd-field-wide">
+              <span>首卡实例 <small class="t-dim" id="bd-lead-comfy-hint"></small></span>
+              <select id="bd-lead-inst" class="ctl sm"></select>
+            </label>
+            <label class="bd-field">
+              <span>首卡权重</span>
+              <select id="bd-lead-ckpt" class="ctl sm"></select>
+            </label>
+            <label class="bd-field">
+              <span>首卡 LoRA</span>
+              <select id="bd-lead-lora" class="ctl sm"></select>
+            </label>
+          </div>
         </div>
       </div>
 
