@@ -869,3 +869,24 @@ def test_项目重投离线作业_筛选排序与剩余数(as_role, fresh_projec
     assert jobs.retry_count(superseded) == 1
     for untouched in (cloud, wrong_code, cancelled, other):
         assert jobs.retry_count(untouched) == 0
+
+
+def test_作业列表offset分页(as_role, fresh_project):
+    editor = as_role("editor")
+    project_id = fresh_project()
+    created = [_submit(editor, project_id).json()["id"] for _ in range(5)]
+
+    p1 = editor.get(f"/api/jobs?project_id={project_id}&limit=2&offset=0")
+    assert p1.status_code == 200
+    assert int(p1.headers["X-Total-Count"]) >= 5
+    assert [j["id"] for j in p1.json()] == [created[4], created[3]]
+
+    p2 = editor.get(f"/api/jobs?project_id={project_id}&limit=2&offset=2")
+    assert p2.status_code == 200
+    assert p2.headers["X-Total-Count"] == p1.headers["X-Total-Count"]
+    assert [j["id"] for j in p2.json()] == [created[2], created[1]]
+
+    p3 = editor.get(f"/api/jobs?project_id={project_id}&limit=2&offset=4")
+    assert p3.status_code == 200
+    assert p3.headers["X-Total-Count"] == p1.headers["X-Total-Count"]
+    assert [j["id"] for j in p3.json()][0] == created[0]

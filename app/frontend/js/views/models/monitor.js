@@ -248,8 +248,8 @@ function liveCards() {
   // 一眼看过去像是"执行中 0，但有 2 个 failed 正在跑"。念成中文并点明是累计。
   const statusChips = Object.entries(w.by_status || {}).map(([k, v]) => {
     const label = (JOB_STATUS[k] || [])[1] || k;
-    const statusParam = ['queued', 'starting', 'running', 'cancel_requested'].includes(k)
-      ? 'queued,starting,running,cancel_requested' : k;
+    const statusParam = ['starting', 'running', 'cancel_requested'].includes(k)
+      ? 'starting,running,cancel_requested' : k;
     return `<button type="button" class="chip plain" data-job-status="${escapeHtml(statusParam)}"
       title="前往生成中心查看「${escapeHtml(label)}」作业">${escapeHtml(label)} ${v} ↗</button>`;
   }).join('') || '<span class="t-dim">—</span>';

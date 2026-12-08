@@ -134,7 +134,8 @@ class JobsCrudMixin:
              keyword: str | None = None, episode_id: int | None = None,
              shot_id: int | None = None,
              refs_prefix: str | None = None,
-             before_id: int | None = None, *,
+             before_id: int | None = None,
+             offset: int = 0, *,
              conn: sqlite3.Connection | None = None) -> list[sqlite3.Row]:
         """project_ids=None 表示管理员看全部；空列表表示一个都看不见。
 
@@ -164,6 +165,10 @@ class JobsCrudMixin:
             where += " AND id < ?"
             args.append(before_id)
         args.append(clamp_limit(limit))
+        offset_sql = ""
+        if before_id is None and offset > 0:
+            offset_sql = " OFFSET ?"
+            args.append(int(offset))
         with get_conn() if conn is None else nullcontext(conn) as conn:
             # retry_count / reconciled_by_name 是列表要直接显示的派生值。
             # 用相关子查询一次带出，而不是前端拿到 200 行后再逐行问"你被重试过几次"。
@@ -174,7 +179,7 @@ class JobsCrudMixin:
                           (SELECT u.display_name FROM app_user u
                             WHERE u.id = j.reconciled_by) AS reconciled_by_name
                      FROM job j WHERE {where}
-                     ORDER BY j.id DESC LIMIT ?""", args).fetchall()
+                     ORDER BY j.id DESC LIMIT ?{offset_sql}""", args).fetchall()
 
 
     def count_listed(self, project_ids: builtins.list[int] | None, status: str | None = None,

@@ -35,16 +35,23 @@ import { diagnosisHtml } from './diagnosis.js';
 // 别让同一个 ok 在两屏一个叫"就绪"一个叫"可用"。
 // 一页取多少条。100 与从前的硬上限一致，所以「第一页」的观感没变；
 // 区别在于超出的部分现在**有路可走**（往下点「更早」），而不是消失。
-const PAGE_SIZE = 100;
+const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
+const DEFAULT_PAGE_SIZE = 100;
+function loadSavedPageSize() {
+  try {
+    const n = Number(localStorage.getItem('gen_page_size'));
+    if (PAGE_SIZE_OPTIONS.includes(n)) return n;
+  } catch { /* ignore */ }
+  return DEFAULT_PAGE_SIZE;
+}
 
 // 筛选条件和模块级状态放在外面：轮询重画、切走再回来都还在
 const state = {
   projectId: '', status: '', capability: '', mode: '', q: '',
   jobs: [], costs: null, worker: null, error: null,
-  // 翻页：total 是**与当前筛选同口径**的总数（响应头 X-Total-Count），
-  // ended 表示已经翻到底（再问一次也是空页）。翻页状态放在 state 里而不是
-  // 局部变量，因为轮询每 3 秒会重跑一次 refresh——局部变量会被打回第一页。
-  total: 0, paging: false, ended: false,
+  // 分页：total 是**与当前筛选同口径**的总数（响应头 X-Total-Count），
+  // page 与 pageSize 放在 state 里，保证 3 秒轮询不会把用户打回第一页。
+  total: 0, page: 1, pageSize: loadSavedPageSize(), paging: false,
   options: [], current: [], profiles: [],
   // 九个任务场景的只读骨架（`/model-policies/scenes`，登录即可）。
   // 读不到时留空数组——提交框照旧可用，只是少一格"按场景看候选"。
@@ -218,14 +225,29 @@ function emptyHtml() {
  * 分母用 state.total（响应头里的同口径总数），不是数组长度——
  * 数组长度只是「这一屏装了几条」，拿它当分母就是这个缺口最初的样子。
  */
+function pageButtons(current, totalPages) {
+  if (totalPages <= 1) return [1];
+  const pages = new Set([1, totalPages]);
+  for (let p = current - 2; p <= current + 2; p++) {
+    if (p >= 1 && p <= totalPages) pages.add(p);
+  }
+  const sorted = [...pages].sort((a, b) => a - b);
+  const out = [];
+  let prev = 0;
+  for (const p of sorted) {
+    if (p - prev > 1) out.push('…');
+    out.push(p);
+    prev = p;
+  }
+  return out;
+}
+
 function pagerHtml() {
   const loaded = state.jobs.length;
   const total = state.total || loaded;
-  if (!loaded) return '';
-  // 分母是**筛完的总数**，但这个数里含无主作业（所属项目已删除），
-  // 而它们在表格里默认是折叠的。所以「已显示」必须按真正列出来的行算，
-  // 否则会出现「已显示 146」但屏幕上只有 133 行——那是我这版最不该犯的错，
-  // 与原来那格停在 100 的假数字是同一类。
+  if (!total && !loaded) return '';
+  const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+  const current = Math.min(Math.max(1, state.page), totalPages);
   const auditOnly = state.projectId === '__orphan__';
   const baseRows = auditOnly
     ? state.jobs.filter((j) => j.project_id == null)
@@ -234,20 +256,34 @@ function pagerHtml() {
   const visible = hideSuperseded
     ? baseRows.filter((j) => !isSupersededOldJob(j)).length
     : baseRows.length;
-  const more = total > loaded;
-  const left = Math.max(0, total - loaded);
   const hiddenOrphans = auditOnly ? 0 : loaded - visible;
-  const count = (auditOnly ? `<span class="t-desc">已找到 ${visible} 条无主作业 · 已读取 ${loaded} / ${total} 条作业`
-    : `<span class="t-desc">已显示 ${visible} / 共 ${total} 条`)
+  const count = (auditOnly
+    ? `<span class="t-desc">第 ${current} / ${totalPages} 页 · 本页 ${visible} 条无主作业 · 共 ${total} 条`
+    : `<span class="t-desc">第 ${current} / ${totalPages} 页 · 本页显示 ${visible} / 共 ${total} 条`)
     + (hiddenOrphans > 0 ? `（另有 ${hiddenOrphans} 条无主作业折叠中）` : '')
     + '</span>';
-  if (!more && !state.ended && loaded <= PAGE_SIZE) return '';
-  if (state.paging) {
-    return `<div class="gen-more-row"><span class="gen-more-spin">正在取更早的</span>${count}</div>`;
-  }
-  return `<div class="gen-more-row">${more
-    ? `<button class="btn" id="gen-more-btn" data-more>更早的 ${Math.min(left, PAGE_SIZE)} 条</button>`
-    : '<span class="t-desc">已经到底了</span>'}${count}</div>`;
+  const sizeOpts = PAGE_SIZE_OPTIONS.map((n) =>
+    `<option value="${n}" ${n === state.pageSize ? 'selected' : ''}>${n} 条/页</option>`).join('');
+  const navBtns = pageButtons(current, totalPages).map((item) => {
+    if (item === '…') return '<span class="gen-page-ellipsis">…</span>';
+    return `<button type="button" class="btn xs ${item === current ? 'primary' : ''}" data-page="${item}" ${item === current ? 'aria-current="page"' : ''}>${item}</button>`;
+  }).join('');
+  const statusMark = state.paging ? '<span class="gen-more-spin">翻页中</span>' : '';
+  return `<div class="gen-more-row gen-pager">
+    <div class="gen-pager-nav">
+      <button type="button" class="btn xs" data-page="1" ${current <= 1 || state.paging ? 'disabled' : ''}>首页</button>
+      <button type="button" class="btn xs" data-page="${current - 1}" ${current <= 1 || state.paging ? 'disabled' : ''}>上一页</button>
+      ${navBtns}
+      <button type="button" class="btn xs" data-page="${current + 1}" ${current >= totalPages || state.paging ? 'disabled' : ''}>下一页</button>
+      <button type="button" class="btn xs" data-page="${totalPages}" ${current >= totalPages || state.paging ? 'disabled' : ''}>末页</button>
+    </div>
+    <div class="gen-pager-ctrl">
+      <select id="gen-page-size" class="ctl xs" aria-label="每页展示条数">${sizeOpts}</select>
+      <label class="gen-page-jump">跳至 <input id="gen-page-input" class="ctl xs" type="number" min="1" max="${totalPages}" value="${current}" aria-label="页码"> 页</label>
+      ${statusMark}
+    </div>
+    ${count}
+  </div>`;
 }
 
 function statsHtml() {
@@ -336,8 +372,12 @@ function filtersHtml() {
   const projectOpts = [`<option value="">全部项目</option>`, orphanOpt]
     .concat(store.projects.map((p) => `<option value="${p.id}" ${String(p.id) === state.projectId ? 'selected' : ''}>${escapeHtml(p.name)}${p.status === 'archived' ? '（已归档）' : ''}</option>`));
   const statusOpts = [
-    ['', '全部状态'], ['queued,starting,running,cancel_requested', '进行中'],
-    ['succeeded', '成功'], ['failed', '失败'], ['cancelled', '已取消'],
+    ['', '全部状态'],
+    ['queued', '等待中'],
+    ['starting,running,cancel_requested', '进行中'],
+    ['succeeded', '已成功'],
+    ['failed', '已失败'],
+    ['cancelled', '已取消'],
     ['needs_attention', '待核对'],
   ].map(([v, l]) => `<option value="${v}" ${v === state.status ? 'selected' : ''}>${l}</option>`);
   const capOpts = [['', '全部能力']].concat(Object.entries(CAPS))
@@ -356,7 +396,11 @@ function filtersHtml() {
 export default {
   async render() {
     const listStatus = takeJobListStatus();
-    if (listStatus) Object.assign(state, { status: listStatus, projectId: '', capability: '', mode: '', q: '' });
+    if (listStatus) {
+      const normalized = listStatus === 'queued,starting,running,cancel_requested'
+        ? 'starting,running,cancel_requested' : listStatus;
+      Object.assign(state, { status: normalized, projectId: '', capability: '', mode: '', q: '', page: 1 });
+    }
     const canSubmit = store.can('job:submit');
     return `
     <section class="view on gen-view">
@@ -678,32 +722,26 @@ export default {
     function resetPaging() {
       filterRevision++;
       pagingError = '';
-      state.ended = false;
+      state.page = 1;
       state.paging = false;
       state.total = 0;
-      // 行也要清：只清标志的话，下一次 refresh 会把「第一页 + 旧筛选翻出来的更早行」
-      // 拼在一起，屏幕上出现一批根本不符合新筛选条件的作业。
       state.jobs = [];
     }
 
     async function refresh({ quiet = false } = {}) {
-      // 轮询 3 秒一次，慢请求会叠在一起；后回来的旧结果会把新结果盖掉，
-      // 所以同一时刻只允许一轮在飞。但**丢请求比叠请求更糟**：在飞的那一轮里
-      // 人改了筛选或按了「重试」，原来这里直接 return，那一次意图就永远不会再发——
-      // 列表停在旧筛选上，最长要等下一次轮询（3 秒）才像"自己好了"。
-      // 改成补一轮：只记"还欠一次"，不排队滚出一串请求。
       if (!alive()) return;
       if (refreshing) { pendingRefresh = true; return; }
       refreshing = true;
       const revision = filterRevision;
       try {
+        const offset = Math.max(0, (state.page - 1) * state.pageSize);
         const [jobsResult, costsResult, workerResult] = await Promise.allSettled([
           api.jobs({
             // __orphan__ 是前端哨兵值，别传给后端（它不认识，会当成项目 id）
             project_id: state.projectId === '__orphan__' ? '' : state.projectId,
             status: state.status,
             capability: state.capability, execution_mode: state.mode,
-            q: state.q, limit: PAGE_SIZE,
+            q: state.q, limit: state.pageSize, offset,
           }),
           // 成本汇总同样不能吃哨兵值：__orphan__ 传给后端会 404。
           // 无主作业不进任何项目的账（迁移 0039 的口径），所以这里传 undefined。
@@ -716,21 +754,18 @@ export default {
         costError = costsResult.status === 'rejected' ? (costsResult.reason?.message || '连接失败') : '';
         if (jobsResult.status === 'rejected') throw jobsResult.reason;
         const page = jobsResult.value;
-        // 轮询只重取**第一页**。已经翻出来的更早那些页要留着——否则人翻到第 3 页，
-        // 3 秒后轮询一跑就把他弹回第一页，等于翻页根本不能用。
-        // 第一页的行按 id 覆盖刷新（状态会从 queued 变 running 再变成功），
-        // 更早那些行原样留着；两段都按 id 倒序，拼接顺序天然正确。
-        const first = page.items;
-        // 只保留「比第一页更早」的行：第一页本身按 id 覆盖刷新。
-        // 这里同时起到筛选切换后的清场作用——旧筛选的行不会被拼进来，
-        // 因为 resetPaging 会把它们从 state.jobs 里剔掉（见 resetPaging 调用点）。
-        const oldest = first.at(-1)?.id;
-        const older = first.length === PAGE_SIZE ? state.jobs.filter((j) => j.id < oldest) : [];
-        state.jobs = first.concat(older);
-        state.total = page.total || state.jobs.length;
-        // 第一页没取满，说明本来就没有更多了
-        state.ended = state.jobs.length >= state.total;
-        if (state.ended) pagingError = '';
+        const total = Number(page.total || 0);
+        const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+        if (state.page > totalPages) {
+          state.page = totalPages;
+          refreshing = false;
+          await refresh({ quiet });
+          return;
+        }
+        state.jobs = page.items;
+        state.total = total || state.jobs.length;
+        state.paging = false;
+        pagingError = '';
         state.error = null;
         paint();
         if (openJobId && !drawer.hidden && jobModal.hidden && profileModal.hidden
@@ -2409,46 +2444,15 @@ export default {
     }
 
     /* ---------- 翻页 ---------- */
-    /** 取更早的一页并**追加**到列表后面。
-     *
-     * 为什么追加而不是整块替换：轮询每 3 秒重画一次，替换式翻页会让人刚翻到
-     * 第 3 页就被打回第 1 页。追加则只往后长，第一页由轮询负责保鲜。
-     *
-     * 游标取「当前列表最后一条的 id」——列表本来就是 id 倒序，所以它正是
-     * 「已经看到哪儿」的边界。用 id 而不是 offset：这段过程中还有人不断提交
-     * 新作业，offset 会让新行把整页往下挤，第二页会重复第一页末尾那几条。
-     */
-    async function loadMore() {
-      if (state.paging || state.ended) return;
-      const last = state.jobs[state.jobs.length - 1];
-      if (!last) return;
-      const revision = filterRevision;
-      pagingError = '';
+    async function goToPage(targetPage) {
+      const totalPages = Math.max(1, Math.ceil((state.total || 0) / state.pageSize));
+      const next = Math.min(Math.max(1, Number(targetPage) || 1), totalPages);
+      if (next === state.page && state.jobs.length) return;
+      filterRevision++;
+      state.page = next;
       state.paging = true;
-      if (moreHost) moreHost.innerHTML = pagerHtml();   // 立刻显示「正在取」
-      try {
-        const page = await api.jobs({
-          project_id: state.projectId === '__orphan__' ? '' : state.projectId,
-          status: state.status,
-          capability: state.capability, execution_mode: state.mode,
-          q: state.q, limit: PAGE_SIZE, before_id: last.id,
-        });
-        if (!alive() || revision !== filterRevision) return;
-        // 去重：翻页期间可能有作业被删（或游标边界正好落在并发写入上），
-        // 列表里出现两行同一个 id 会让人以为重复入库了。
-        const seen = new Set(state.jobs.map((j) => j.id));
-        const fresh = page.items.filter((j) => !seen.has(j.id));
-        state.jobs = state.jobs.concat(fresh);
-        state.total = page.total || state.total;
-        if (page.items.length < PAGE_SIZE) state.ended = true;
-        state.paging = false;
-        paint();
-      } catch (err) {
-        if (!alive() || revision !== filterRevision) return;
-        state.paging = false;
-        pagingError = err.message || '连接失败';
-        paint();
-      }
+      if (moreHost) moreHost.innerHTML = pagerHtml();
+      await refresh();
     }
 
     /* ---------- 事件绑定 ---------- */
@@ -2500,7 +2504,32 @@ export default {
 
     // 委托绑在容器上：翻页条每次都是重画出来的，直接绑按钮点一次就失效。
     moreHost?.addEventListener('click', (e) => {
-      if (e.target.closest('[data-more]')) loadMore();
+      const btn = e.target.closest('[data-page]');
+      if (btn && !btn.disabled) {
+        goToPage(Number(btn.dataset.page));
+        return;
+      }
+      if (e.target.closest('[data-more]')) refresh();
+    });
+    moreHost?.addEventListener('change', (e) => {
+      if (e.target.id === 'gen-page-size') {
+        const size = Number(e.target.value);
+        if (!PAGE_SIZE_OPTIONS.includes(size) || size === state.pageSize) return;
+        state.pageSize = size;
+        try { localStorage.setItem('gen_page_size', String(size)); } catch { /* ignore */ }
+        resetPaging();
+        refresh();
+        return;
+      }
+      if (e.target.id === 'gen-page-input') {
+        goToPage(Number(e.target.value));
+      }
+    });
+    moreHost?.addEventListener('keydown', (e) => {
+      if (e.target.id === 'gen-page-input' && e.key === 'Enter') {
+        e.preventDefault();
+        goToPage(Number(e.target.value));
+      }
     });
 
     rows.addEventListener('click', (e) => {
