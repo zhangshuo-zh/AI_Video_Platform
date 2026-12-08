@@ -1,12 +1,13 @@
 """按项目或资产的读取权限提供上传的音频、镜头截帧和定妆图。"""
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from access import ensure, ensure_asset
 from config import FILES_DIR
 from deps import require_user
+from image_previews import thumbnail_response
 from paths import resolve_within
 from services.audio import AUDIO_MIME_TYPES
 
@@ -15,7 +16,7 @@ _IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "
 
 
 @router.get("/{rel:path}")
-def get_file(rel: str, user=Depends(require_user)) -> FileResponse:
+def get_file(rel: str, request: Request, thumb: bool = False, user=Depends(require_user)) -> Response:
     parts = rel.split("/")
     missing = HTTPException(status_code=404, detail="文件不存在")
     if len(parts) < 2 or any(p in ("", ".", "..") for p in parts) or "\\" in rel or "\x00" in rel:
@@ -42,4 +43,6 @@ def get_file(rel: str, user=Depends(require_user)) -> FileResponse:
             raise missing
     except (OSError, RuntimeError):
         raise missing from None
+    if thumb and media in _IMAGE_TYPES.values():
+        return thumbnail_response(target, request)
     return FileResponse(target, media_type=media, headers={"Cache-Control": "no-store"})

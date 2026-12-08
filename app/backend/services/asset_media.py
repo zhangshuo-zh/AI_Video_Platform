@@ -288,14 +288,6 @@ def delete_asset_image(asset_id: int, path: str) -> AssetOut:
     return AssetOut.from_row(row)
 
 
-def delete_variant(variant_id: int) -> None:
-    images = asset_studio.delete_variant(variant_id)
-    # 文件在库提交之后再清：事务里只做库内写（db.transaction 的边界），
-    # 反过来"文件没了、记录还在"会在画廊里留下一张打不开的图
-    for rel in images:
-        asset_studio.remove_imported_file(rel)
-
-
 def upload_variant_image(variant_id: int, asset_id: int, stream: BinaryIO, content_type: str | None) -> VariantOut:
     """为某个资产形态上传一张本地参考图，复用资产图片安全校验并写入所属资产目录。"""
     data = stream.read(MAX_IMAGE_BYTES + 1)

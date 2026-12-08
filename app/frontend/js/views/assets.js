@@ -4,9 +4,9 @@ import { api } from '../api.js';
 import { bindSubChips, escapeHtml, subChipRow } from '../util.js';
 import { getParam } from '../navstate.js';
 import { currentViewId, openDetail, renderView } from '../router.js';
-import { renderDetail, mountDetail, setNewAssetKind } from './asset-detail.js';
-import { referenceDialog } from './asset-reference-actions.js';
-import { slotsForKind } from './asset-reference-slots.js';
+import { renderDetail, mountDetail, setAssetGapTarget, setNewAssetKind } from './asset-detail.js';
+import { openReferenceImage, referenceDialog } from './asset-reference-actions.js';
+import { assignReferenceSlots, PROP_USE_STATE_SLOT, slotsForKind } from './asset-reference-slots.js';
 import studio from './asset-studio.js';
 import triage from './asset-triage.js';
 import { WS_LABELS, setStudioTarget, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
@@ -77,9 +77,23 @@ let lastList = [];        // 本次渲染拿到的那一批资产：搜索只重
 
 const kindCode = () => kind;
 
-/** 完善状态：缺图／缺提示词。口径只在这里算一次，卡片与统计共用。 */
 function gaps(a) {
-  return { noImg: !a.ref_images.length, noPrompt: !a.consistency_prompt.trim() };
+  const slots = assignReferenceSlots(a.kind, a.ref_images, a.image_purposes).slots;
+  const core = slots.filter((slot) => slot.key !== PROP_USE_STATE_SLOT.key);
+  const missing = core.filter((slot) => !slot.path);
+  return { missing, noImg: missing.length > 0, noPrompt: !a.consistency_prompt.trim(),
+    filled: core.length - missing.length, total: core.length,
+    useState: slots.find((slot) => slot.key === PROP_USE_STATE_SLOT.key)?.path,
+    requested: a.missingPurposes || [] };
+}
+
+function gapHtml(a, g) {
+  const jump = (purpose, text, variant = '') => `<button type="button" class="btn xs"
+    data-gap-asset="${a.id}" data-gap-purpose="${escapeHtml(purpose)}" data-gap-variant="${variant}">${escapeHtml(text)}</button>`;
+  return `<div class="asset-gap-list">
+    ${g.missing.map((slot) => jump(slot.key, `缺${slot.key}`)).join('')}
+    ${g.requested.map((row) => jump(row.purpose, `分镜缺${row.variant_name ? `${row.variant_name} · ` : ''}${row.purpose}`, row.variant_id ?? '')).join('')}
+  </div>`;
 }
 
 function matches(a) {
@@ -90,9 +104,9 @@ function matches(a) {
     if (!hay.includes(kw)) return false;
   }
   const g = gaps(a);
-  if (complete === 'ready' && (g.noImg || g.noPrompt)) return false;
-  if (complete === 'incomplete' && !g.noImg && !g.noPrompt) return false;
-  if (complete === 'used_incomplete' && !(a.ref_shot_count > 0 && (g.noImg || g.noPrompt))) return false;
+  if (complete === 'ready' && (g.noImg || g.noPrompt || g.requested.length)) return false;
+  if (complete === 'incomplete' && !g.noImg && !g.noPrompt && !g.requested.length) return false;
+  if (complete === 'used_incomplete' && !(a.ref_shot_count > 0 && (g.noImg || g.noPrompt || g.requested.length))) return false;
   if (complete === 'noimg' && !g.noImg) return false;
   if (complete === 'noprompt' && !g.noPrompt) return false;
   return true;
@@ -123,53 +137,33 @@ function kindIcon(kind) {
     stroke-linecap="round" aria-hidden="true">${paths[kind] || paths.prop}</svg>`;
 }
 
-function slotStatText(a) {
-  const imgs = a.ref_images || [];
-  const purposes = a.image_purposes || {};
-  const coreNames = new Set(Object.values(INBOX_SLOTS_BY_KIND[a.kind] || INBOX_SLOTS_BY_KIND.character));
-  const filledCore = new Set(Object.values(purposes).filter((p) => coreNames.has(p))).size;
-  const exprCount = Object.values(purposes).filter((p) => /^表情·/.test(String(p || ''))).length;
-  const parts = [];
-  if (a.kind === 'character') {
-    parts.push(`主槽 ${filledCore}/4`);
-    if (exprCount) parts.push(`表情 ${exprCount}`);
-  } else {
-    parts.push(`视角 ${filledCore}/4`);
-  }
-  if (imgs.length > filledCore + exprCount) {
-    parts.push(`共 ${imgs.length} 图`);
-  }
-  parts.push(`关联 ${a.ref_shot_count} 镜`);
-  return parts.join(' · ');
-}
-
 function assetViewMeta(a, { showGlobalChip = false } = {}) {
   const g = gaps(a);
   const isGlobal = a.project_id === null;
   const canStudio = store.can('asset:write') && (!isGlobal || store.isManager);
-  const badge = g.noImg || g.noPrompt
-    ? `<span class="chip amber">${g.noImg && g.noPrompt ? '缺图与提示词'
-        : g.noImg ? '缺参考图' : '缺提示词'}</span>`
-    : '<span class="chip green">完整</span>';
+  const badge = g.noPrompt
+    ? '<span class="chip amber">资料 · 缺提示词</span>'
+    : '<span class="chip green">资料 · 已有提示词</span>';
   const cover = coverOf(a);
   const kindClass = ['character', 'scene', 'prop'].includes(a.kind) ? `is-${a.kind}` : '';
-  const statText = slotStatText(a);
+  const statText = `基础图 ${g.filled}/${g.total}${a.kind === 'prop'
+    ? ` · 使用状态${g.useState ? '已有图' : '可选'}` : ''} · 关联 ${a.ref_shot_count} 镜`;
   const tagsHtml = `
     <span class="chip plain">${escapeHtml(a.kind_label || '')}</span>
     ${showGlobalChip && isGlobal ? '<span class="chip gray">全局</span>' : ''}
     ${(a.tags || []).slice(0, 3).map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join('')}
     ${(a.tags || []).length > 3 ? `<span class="chip gray">＋${a.tags.length - 3}</span>` : ''}`;
   const sumText = a.summary || (a.aliases.length ? `别名 ${a.aliases.join('、')}` : '还没有简介');
-  return { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText };
+  return { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText, gapsHtml: gapHtml(a, g) };
 }
 
 function cardHtml(a) {
-  const { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText } = assetViewMeta(a);
+  const { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText, gapsHtml } = assetViewMeta(a);
   return `
     <div class="asset-card" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-cover ${kindClass}">
         ${cover
-          ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
+          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
                  data-preview="${escapeHtml(cover)}">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
         ${isGlobal ? '<span class="asset-scope">全局</span>' : ''}
@@ -178,6 +172,7 @@ function cardHtml(a) {
         <button class="asset-title" data-open="${a.id}">${escapeHtml(a.name)}</button>
         <div class="asset-tags">${tagsHtml}</div>
         <p class="asset-sum">${escapeHtml(sumText)}</p>
+        ${gapsHtml}
       </div>
       <div class="asset-foot">
         <span class="t-dim">${escapeHtml(statText)}</span>
@@ -190,12 +185,12 @@ function cardHtml(a) {
 }
 
 function rowHtml(a) {
-  const { canStudio, badge, cover, kindClass, statText, tagsHtml, sumText } = assetViewMeta(a, { showGlobalChip: true });
+  const { canStudio, badge, cover, kindClass, statText, tagsHtml, sumText, gapsHtml } = assetViewMeta(a, { showGlobalChip: true });
   return `
     <div class="asset-row" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-row-thumb ${kindClass}">
         ${cover
-          ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
+          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
                  data-preview="${escapeHtml(cover)}">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
       </div>
@@ -205,6 +200,7 @@ function rowHtml(a) {
           <div class="asset-tags">${tagsHtml}</div>
         </div>
         <p class="asset-row-sum">${escapeHtml(sumText)}</p>
+        ${gapsHtml}
       </div>
       <div class="asset-row-meta">
         <span class="t-dim asset-row-stat">${escapeHtml(statText)}</span>
@@ -399,6 +395,20 @@ function openCodexBatch() {
 
 /** 卡片点开的绑定。网格重画后要再来一次，所以单独一条。 */
 function bindCards(root) {
+  root.querySelectorAll('[data-gap-asset]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const id = Number(btn.dataset.gapAsset);
+      setAssetGapTarget(id, btn.dataset.gapPurpose, Number(btn.dataset.gapVariant) || null);
+      openDetail('assets', id);
+    });
+  });
+  root.querySelectorAll('[data-preview]').forEach((image) => {
+    image.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openReferenceImage(image.dataset.preview, image.alt);
+    });
+  });
   root.querySelectorAll('[data-studio]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -435,15 +445,24 @@ export default {
         </div></div></section>`;
     }
 
-    let list = [];
-    lastError = '';
-    try {
-      list = await api.assets(project.id, kindCode() || undefined, scope);
-    } catch (err) {
-      // 不再 catch 成空列表：那会把"读不到"演成"还没有"，看着像数据丢了
-      lastError = err.message || '未知错误';
-      list = [];
+    const episodeId = store.currentEpisodeId;
+    const [assetResult, needsResult] = await Promise.allSettled([
+      api.assets(project.id, kindCode() || undefined, scope),
+      episodeId && store.can('doc:read') ? api.assetPreparation(episodeId) : Promise.resolve(null),
+    ]);
+    lastError = assetResult.status === 'rejected' ? (assetResult.reason?.message || '未知错误') : '';
+    const needs = needsResult.status === 'fulfilled' ? needsResult.value : null;
+    const variantNames = new Map((needs?.variants || []).map((row) => [row.id, row.name]));
+    const byAsset = new Map();
+    for (const row of needs?.missing_purposes || []) {
+      if (!byAsset.has(row.asset_id)) byAsset.set(row.asset_id, new Map());
+      byAsset.get(row.asset_id).set(`${row.variant_id}/${row.purpose_key}`, {
+        ...row, variant_name: variantNames.get(row.variant_id),
+      });
     }
+    const list = assetResult.status === 'fulfilled' ? assetResult.value.map((asset) => ({
+      ...asset, missingPurposes: [...(byAsset.get(asset.id)?.values() || [])],
+    })) : [];
     const shown = sortShown(list);
     lastList = list;
     const stats = {
@@ -451,7 +470,7 @@ export default {
       character: list.filter((a) => a.kind === 'character').length,
       scene: list.filter((a) => a.kind === 'scene').length,
       prop: list.filter((a) => a.kind === 'prop').length,
-      incomplete: list.filter((a) => { const g = gaps(a); return g.noImg || g.noPrompt; }).length,
+      incomplete: list.filter((a) => { const g = gaps(a); return g.noImg || g.noPrompt || g.requested.length; }).length,
       global: list.filter((a) => a.project_id === null).length,
     };
     const canWrite = store.can('asset:write');
@@ -517,6 +536,7 @@ export default {
             <option value="name"${sortBy === 'name' ? ' selected' : ''}>名称</option>
           </select>
         </div>
+        ${needsResult.status === 'rejected' ? '<p class="hint">当前集用途缺项暂无法读取。</p>' : ''}
         <div id="asset-active-host">${activeFiltersHtml()}</div>
         <div class="card-body" id="asset-grid-box">
           ${gridHtml(shown, list.length, filtering, canWrite)}

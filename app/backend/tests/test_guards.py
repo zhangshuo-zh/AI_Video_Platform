@@ -93,6 +93,7 @@ ROUTES = [
     ("PUT", "/api/asset-variants/{v}",
      {"variant_type": "outfit", "name": "改名", "prompt": "", "sort_order": 0}, 404),
     ("DELETE", "/api/asset-variants/{v}", None, 404),
+    ("GET", "/api/asset-variants/{v}/impact", None, 404),
     # v0.99：形态的图也要有删除出口（0033 只有"删整个形态"，导错一张就得全删）。
     # 同样先撞"形态不存在"＝404，不因为多了个 query 参数就变成另一套显隐规则。
     ("POST", "/api/asset-variants/{v}/images", "FILE", 404),

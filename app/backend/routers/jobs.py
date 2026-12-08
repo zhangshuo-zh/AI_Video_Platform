@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status as http_status
 from fastapi.responses import FileResponse
+from image_previews import thumbnail_response
 
 import access
 import error_catalog
@@ -288,7 +289,7 @@ def job_artifacts(job_id: int,
 
 
 @router.get("/jobs/{job_id}/artifacts/{index}")
-def job_artifact_file(job_id: int, index: int,
+def job_artifact_file(job_id: int, index: int, request: Request, thumb: bool = False,
                       user=Depends(require_permission("job:read"))):
     """取一件产物。路径在库里只是相对写法，读之前再比对一次真实边界；
     越界或已不在都回 404，不泄露文件系统结构。"""
@@ -297,6 +298,8 @@ def job_artifact_file(job_id: int, index: int,
     if target is None:
         raise HTTPException(status_code=404, detail="产物不存在或已清理")
     media = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    if thumb and media in {"image/png", "image/jpeg", "image/webp"}:
+        return thumbnail_response(target, request)
     return FileResponse(target, media_type=media, filename=target.name)
 
 

@@ -1,3 +1,4 @@
+import { deleteNamedVariant } from './asset-variant-delete.js';
 import { openCharacterAppearances } from './asset-appearances.js';
 import { openReferenceUsage } from './asset-reference-usage.js';
 import { referenceActions, bindReferenceActions, referenceDialog } from './asset-reference-actions.js';
@@ -434,6 +435,13 @@ export function setAssetDetailSection(sec) {
   nextSection = sec;
 }
 
+let pendingGapTarget = null;
+
+export function setAssetGapTarget(assetId, purpose, variantId) {
+  pendingGapTarget = { assetId, purpose, variantId };
+  setAssetDetailSection(variantId ? 'profile' : 'refs');
+}
+
 const split = (v) => v.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
 
 async function load(id) {
@@ -783,6 +791,15 @@ export async function renderDetail(id) {
   const signedCount = impactShots.filter((item) => item.signed).length;
   // 能不能改：全局要管理员，项目要 asset:write（服务端同样判一遍）
   const canEdit = isNew ? store.can('asset:write') : (store.can('asset:write') && (!isGlobal || store.isManager));
+  const gap = pendingGapTarget?.assetId === a.id ? pendingGapTarget : null;
+  const gapUpload = (target) => `<div class="ad-slot-bar" data-ad-gap-destination>
+    <b>待补 · ${escapeHtml(target.purpose)}</b>
+    ${canEdit ? `<label class="btn xs primary">上传此用途参考图
+      <input type="file" accept="image/png,image/jpeg,image/webp" data-ad-gap-upload
+        data-purpose="${escapeHtml(target.purpose)}" data-variant="${target.variantId ?? ''}" hidden>
+    </label>` : ''}
+  </div>`;
+
   // 译名从 enums.js 取（2026-11-10 统一为「角色」）：这里原来又抄了一份，
   // 三处副本迟早会和 `ASSET_KINDS` 分叉。
   const kindOptions = Object.entries(ASSET_KIND_LABELS)
@@ -1030,7 +1047,7 @@ export async function renderDetail(id) {
                   </figure>`;
                 };
                 const slotsHtml = slots.map((s) => (s.path ? renderCard(s.path, s) : `
-                  <div class="ad-slot-empty">
+                  <div class="ad-slot-empty" data-ad-gap-slot="${escapeHtml(s.key)}">
                     <div class="ad-slot-bar">
                       <b class="ad-slot-title">${escapeHtml(s.label)}</b>
                       <span class="ad-slot-ratio">${escapeHtml(s.spec)}</span>
@@ -1057,7 +1074,8 @@ export async function renderDetail(id) {
                       ? `<div class="ad-imgs" data-ad-imgs>${extra.map((p) => renderCard(p, null)).join('')}</div>`
                       : '<div class="ad-extra-empty">暂无补充参考图，点击右上角「+ 上传补充参考图」即可添加（支持交互式裁剪与自定义用途名称）。</div>'}
                   </div>`;
-                return `<div class="ad-slots">${slotsHtml}</div>${extraHtml}`;
+                const customGap = gap && !gap.variantId && !slots.some((slot) => slot.key === gap.purpose && !slot.path);
+                return `${customGap ? gapUpload(gap) : ''}<div class="ad-slots">${slotsHtml}</div>${extraHtml}`;
               })()}
               ${canEdit ? `<p class="modal-meta">短边 ≥ 512px，支持 PNG / JPEG / WebP（≤20MB），按槽位上传可对齐推荐比例。</p>` : ''}
             </div>
@@ -1117,6 +1135,7 @@ export async function renderDetail(id) {
                       <button type="button" class="btn xs danger" data-del-variant="${v.id}"
                         aria-label="删除形态「${escapeHtml(v.name)}」">删除形态</button>
                     </div>` : ''}</div>
+                ${gap?.variantId === v.id ? gapUpload(gap) : ''}
                 ${v.prompt ? `<p class="t-desc">${escapeHtml(v.prompt)}</p>` : ''}
                 ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((ip) => {
                   const pLabel = v.image_purposes?.[ip] || '';
@@ -1426,6 +1445,23 @@ export function mountDetail(root, id) {
     btn.addEventListener('click', () => applySection(btn.dataset.switchTab));
   });
   applySection(activeSection);
+  if (pendingGapTarget?.assetId === a.id) {
+    const target = pendingGapTarget;
+    pendingGapTarget = null;
+    const destination = root.querySelector('[data-ad-gap-destination]')
+      || root.querySelector(`[data-ad-gap-slot="${CSS.escape(target.purpose)}"]`);
+    if (destination) {
+      destination.classList.add('asset-gap-focus');
+      destination.tabIndex = -1;
+      requestAnimationFrame(() => {
+        if (destination.isConnected) {
+          destination.scrollIntoView({ block: 'center' });
+          destination.focus({ preventScroll: true });
+        }
+      });
+    }
+  }
+
 
   if (isNew) {
     root.querySelector('#ad-name')?.focus({ preventScroll: true });
@@ -3687,13 +3723,7 @@ export function mountDetail(root, id) {
     btn.addEventListener('click', async () => {
       const variant = cache.variants.find((item) => item.id === Number(btn.dataset.delVariant));
       if (!variant) return;
-      const ok = await confirmDanger({
-        title: '删除这个形态',
-        body: `「${escapeHtml(variant.name)}」及其 ${variant.image_count} 张参考图将被删除。资产本体和基础参考图会保留。`,
-        okText: '删除形态',
-      });
-      if (!ok || !btn.isConnected) return;
-      const deleted = await run('删除形态', () => api.deleteAssetVariant(variant.id), { btn });
+      const deleted = await deleteNamedVariant(variant, cache.variants, btn);
       if (!deleted) return;
       const remaining = pendingTurnaroundJobs.filter((job) => job.variantId !== variant.id);
       if (remaining.length !== pendingTurnaroundJobs.length) saveTurnaroundPending(remaining);
@@ -5021,7 +5051,7 @@ export function mountDetail(root, id) {
   };
   bindDimBadges(root);
 
-  const uploadOneFile = async (file, slot = null, triggerEl = null) => {
+  const uploadOneFile = async (file, slot = null, triggerEl = null, purpose = slot?.key) => {
     const prepared = await prepareSlotUpload(file, slot);
     if (!prepared) return;
     if (isNew) {
@@ -5045,8 +5075,8 @@ export function mountDetail(root, id) {
       uploadedPath = (updated?.ref_images || []).find((p) => !prevSet.has(p))
         || (updated?.ref_images || [])[(updated?.ref_images?.length || 1) - 1]
         || '';
-      if (uploadedPath && slot?.key) {
-        await api.setAssetImagePurpose(id, { path: uploadedPath, variant_id: null, purpose: slot.key });
+      if (uploadedPath && purpose) {
+        await api.setAssetImagePurpose(id, { path: uploadedPath, variant_id: null, purpose });
       }
       if (uploadedPath && slot?.isCover && (a.ref_images || []).length > 0) {
         await api.setAssetCover(id, uploadedPath);
@@ -5163,6 +5193,26 @@ export function mountDetail(root, id) {
       return;
     }
     await uploadOneFile(files[0], null, e.target);
+  });
+
+  root.querySelector('[data-ad-gap-upload]')?.addEventListener('change', async (event) => {
+    const input = event.target;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const { purpose } = input.dataset;
+    const variantId = Number(input.dataset.variant);
+    const trigger = input.closest('label');
+    if (!variantId) {
+      await uploadOneFile(file, null, trigger, purpose);
+      return;
+    }
+    const ok = await run('上传用途参考图', async () => {
+      const updated = await api.uploadVariantImage(variantId, file);
+      const path = updated.ref_images.at(-1);
+      await api.setAssetImagePurpose(id, { path, variant_id: variantId, purpose });
+    }, { btn: trigger });
+    if (ok) refresh();
   });
 
   root.querySelectorAll('[data-cover]').forEach((btn) => {

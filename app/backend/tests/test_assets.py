@@ -442,7 +442,9 @@ def test_asset_preparation_lists_only_referenced_assets_and_variants(as_role, fr
     assert out["shots"] == [{key: shot.json()[key] for key in ("id", "seq", "asset_ids", "variant_ids")}]
 
 
-def test_episode_asset_presets_validate_references_and_handle_deleted_variants(as_role, fresh_project):
+def test_episode_asset_presets_and_shots_migrate_before_deleting_variant(as_role, fresh_project):
+    from repositories.content import shots
+
     client = as_role("editor")
     pid = fresh_project("editor")
     aid = _mk_asset(client, pid)["id"]
@@ -457,9 +459,29 @@ def test_episode_asset_presets_validate_references_and_handle_deleted_variants(a
     assert client.post(url, json=body).status_code == 409
     assert client.get(url).json() == [{"name": "雨夜车站", "asset_ids": [aid],
                                       "variant_ids": [variant["id"]], "missing": 0}]
-    assert client.delete(f"/api/asset-variants/{variant['id']}").status_code == 204
+    old = variant["id"]
+    target = client.post(f"/api/assets/{aid}/variants",
+                         json={"variant_type": "outfit", "name": "冬衣"}).json()["id"]
+    variant_url = f"/api/asset-variants/{old}"
+    path = client.post(f"{variant_url}/images", files={"file": ("old.png", _png(), "image/png")}).json()["ref_images"][0]
+    requirement = {"asset_id": aid, "variant_id": old, "purpose": "湿布料"}
+    shot = shots.create(episode["id"], "雨夜镜头", "", 3, [aid], [old, target],
+                        first_frame_image=f"/files/{path}", reference_requirements=[requirement])
+    assert client.delete(variant_url).status_code == 409
+    assert as_role("outsider").get(f"{variant_url}/impact").status_code == 404
+    impact = client.get(f"{variant_url}/impact").json()
+    assert impact["shots"][0]["frames"] == ["first_frame_image"]
+    assert impact["presets"][0]["name"] == "雨夜车站"
+    assert client.delete(variant_url, params={"replacement_id": target, "seen_impact": "old"}).status_code == 409
+    assert client.delete(variant_url, params={"replacement_id": old, "seen_impact": impact["version"]}).status_code == 422
+    assert client.delete(variant_url, params={"replacement_id": target, "seen_impact": impact["version"]}).status_code == 204
+    current = shots.get(shot["id"])
+    assert json.loads(current["variant_ids"]) == [target]
+    assert json.loads(current["reference_requirements"]) == [{**requirement, "variant_id": target}]
+    assert current["first_frame_image"] == f"/files/{path}"
+    assert client.get(f"/files/{path}").content == _png()
     assert client.get(url).json() == [{"name": "雨夜车站", "asset_ids": [aid],
-                                      "variant_ids": [], "missing": 1}]
+                                      "variant_ids": [target], "missing": 0}]
     assert client.delete(url, params={"name": "雨夜车站"}).status_code == 204
     assert client.get(url).json() == []
 

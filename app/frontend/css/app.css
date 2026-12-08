@@ -5074,3 +5074,7 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
   line-height: 1.5;
   color: var(--ink-2);
 }
+
+.asset-gap-list{display:flex;flex-wrap:wrap;gap:4px}
+.asset-gap-list:empty{display:none}
+.asset-gap-focus{outline:2px solid var(--accent);outline-offset:3px}

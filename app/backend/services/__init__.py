@@ -160,10 +160,11 @@ from .content_units import (
     list_variants, asset_row, asset_reference_rows,
 )
 from .asset_media import (
-    INBOX_DIR, delete_asset, import_inbox_images, upload_asset_image, delete_asset_image, delete_variant,
+    INBOX_DIR, delete_asset, import_inbox_images, upload_asset_image, delete_asset_image,
     upload_variant_image, delete_variant_image, set_image_purpose,
     asset_reference_usage, replace_asset_references, character_appearances,
 )
+from .variant_usage import delete_variant, variant_deletion_impact
 
 from .asset_candidates import asset_candidate_review, update_asset_candidate_review, import_asset_candidates
 
@@ -235,9 +236,10 @@ __all__ = [
     'import_inbox_images',
     'upload_asset_image',
     'delete_asset_image',
-    'delete_variant',
     'upload_variant_image',
     'delete_variant_image',
+    'delete_variant',
+    'variant_deletion_impact',
     'set_image_purpose',
     'reverse_prompt',
     'random_character',

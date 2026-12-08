@@ -568,7 +568,9 @@ export const api = {
   createAssetVariant: (id, body) => send('POST', `/api/assets/${id}/variants`, body),
   updateAssetVariant: (vid, body) => send('PUT', `/api/asset-variants/${vid}`, body),
   // 204 没有响应体，toJson 已经认这个情况（回 null）
-  deleteAssetVariant: (vid) => send('DELETE', `/api/asset-variants/${vid}`),
+  assetVariantImpact: (vid) => get(`/api/asset-variants/${vid}/impact`),
+  deleteAssetVariant: (vid, replacement, version) => send('DELETE', `/api/asset-variants/${vid}`
+    + (replacement ? `?replacement_id=${replacement}&seen_impact=${encodeURIComponent(version)}` : '')),
   // 摘掉形态名下的**一张**图（v0.99）。以前只有"删整个形态"这一个出口，
   // 导错一张就得把其余的图一起扔了——基础参考图有这条删除路，形态也必须要有。
   uploadVariantImage: (vid, file) => {

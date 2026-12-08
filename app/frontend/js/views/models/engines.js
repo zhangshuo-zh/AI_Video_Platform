@@ -7,7 +7,7 @@
 import { api } from '../../api.js';
 import { store } from '../../store.js';
 import {
-  agoText, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow,
+  agoText, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, formatMoney, run, subChipRow,
 } from '../../util.js';
 import { getSub, setSub } from '../../navstate.js';
 import { enhanceSelect } from '../../pick.js';
@@ -1216,8 +1216,7 @@ function gpuSpecSummary(it) {
   if (it.gpu_name) parts.push(it.gpu_name);
   if (it.vram_gb) parts.push(`${it.vram_gb}GB`);
   if (it.hourly_price_micros != null) {
-    const sym = it.currency === 'USD' ? '$' : '¥';
-    parts.push(`${sym}${(Number(it.hourly_price_micros) / 1_000_000).toFixed(2)}/h`);
+    parts.push(`${formatMoney(it.hourly_price_micros, it.currency)}/h`);
   }
   if (it.idle_stop_minutes) parts.push(`闲置 ${it.idle_stop_minutes}m`);
   return parts.join(' · ');
@@ -2023,7 +2022,6 @@ export function mountEngineInstances(root) {
           return;
         }
         const saveBtn = dlg.querySelector('[data-gpu-save]');
-        saveBtn.disabled = true;
         const ok = await run('更新算力规格', () => api.patchEngine(id, {
           cloud_provider: dlg.querySelector('[data-gpu-provider]').value,
           gpu_name: dlg.querySelector('[data-gpu-name]').value.trim(),
@@ -2036,8 +2034,6 @@ export function mountEngineInstances(root) {
         if (ok) {
           dlg.close();
           repaint();
-        } else {
-          saveBtn.disabled = false;
         }
       });
     });

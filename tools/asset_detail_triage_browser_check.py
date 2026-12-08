@@ -339,6 +339,7 @@ def check_variant_delete(cdp, asset_id: int, check) -> None:
     })()""")
     dialog = '.modal:not([hidden])'
     cdp.eval(f"document.querySelector({json.dumps(button)})?.click()")
+    assert wait_css(cdp, f"{dialog} [data-d-cancel]")
     warning = cdp.eval(f"document.querySelector('{dialog} [data-d-body]')?.textContent") or ""
     check("详情可删除空形态，有图时确认框提示形态名、图片数和保留范围",
           empty_can_delete and "折叠油纸伞" in warning and "1 张参考图" in warning and "基础参考图会保留" in warning,
@@ -352,6 +353,7 @@ def check_variant_delete(cdp, asset_id: int, check) -> None:
           and variants.get(target["id"]) is not None and (FILES_DIR / variant_path).is_file())
 
     cdp.eval(f"document.querySelector({json.dumps(button)})?.click()")
+    assert wait_css(cdp, f"{dialog} [data-d-ok]")
     cdp.eval(f"document.querySelector('{dialog} [data-d-ok]')?.click()")
     refreshed = wait_css(cdp, f'[data-ad-panel="profile"]:not([hidden]):not(:has({button}))')
     check("确认删除后停在形态页，清除所选形态和图片，保留同资产的其他形态及基础图",
@@ -740,6 +742,83 @@ def check_reference_history(cdp, project_id: int, check) -> None:
           shown and shots.get(shot_id)["first_frame_image"] == old)
 
 
+def check_second_batch(cdp, project_id: int, check) -> None:
+    from PIL import Image
+
+    from config import FILES_DIR
+    from repositories.content import assets, episodes, shots, variants
+
+    aid = assets.create(project_id, "prop", "三槽验收道具", "", "白玉盘")["id"]
+    source = variants.create(asset_id=aid, variant_type="prop_form", name="旧形态")["id"]
+    target = variants.create(asset_id=aid, variant_type="prop_form", name="新形态")["id"]
+    eid = episodes.create(project_id, "第二批验收")["id"]
+    shots.create(eid, "两种用途", "", 3, [aid], [source], reference_requirements=[
+        {"asset_id": aid, "variant_id": None, "purpose": "玉蕊发光"},
+        {"asset_id": aid, "variant_id": source, "purpose": "匣内机位"},
+    ])
+    episodes.set_asset_presets(eid, {"夜戏搭配": {"asset_ids": [aid], "variant_ids": [source]}})
+    (FILES_DIR / str(aid)).mkdir(parents=True, exist_ok=True)
+    for index, purpose in enumerate(("正面全貌", "比例对照", "材质细节")):
+        path = f"{aid}/{index}.png"
+        Image.effect_noise((1600, 1200), 45).convert("RGB").save(FILES_DIR / path)
+        assets.replace_image_slot(aid, path, purpose)
+    go(cdp, f"{BASE}/#assets/0")
+    cdp.eval(f"""(async () => {{
+      const {{store}} = await import('/js/store.js');
+      const {{renderView}} = await import('/js/router.js');
+      await store.selectEpisode({eid});
+      await renderView('assets');
+    }})()""")
+    row = f'.asset-row[data-open="{aid}"],.asset-card[data-open="{aid}"]'
+    assert wait_css(cdp, row)
+    listing = cdp.eval(f"""(() => {{
+      const row = document.querySelector({json.dumps(row)});
+      const image = row.querySelector('img');
+      return {{text: row.innerText, thumb: new URL(image.src).searchParams.get('thumb'),
+        original: !row.querySelector('img').dataset.preview.includes('?')}};
+    }})()""")
+    check("道具基础图 3/3，分镜要求和可选状态分别展示",
+          all(word in listing["text"] for word in ("基础图 3/3", "使用状态可选", "分镜缺玉蕊发光", "分镜缺旧形态 · 匣内机位")),
+          listing["text"].replace("\n", " ")[:125])
+    check("总览列表首屏读取缩略图，保留原图入口", listing["thumb"] == "true" and listing["original"])
+    payloads = cdp.eval(f"""(async () => {{
+      const image = document.querySelector({json.dumps(row)}).querySelector('img');
+      const responses = await Promise.all([fetch(image.src), fetch(image.dataset.preview)]);
+      return await Promise.all(responses.map(async (res) => (await res.arrayBuffer()).byteLength));
+    }})()""")
+    check("同一封面的缩略图响应小于原图并可打开原图",
+          0 < payloads[0] < payloads[1] / 4, f"缩略图 {payloads[0]} B · 原图 {payloads[1]} B")
+    cdp.eval(f"document.querySelector({json.dumps(row)}).querySelector('img').click()")
+    assert wait_css(cdp, f'dialog[open] [download][href$="/files/{aid}/0.png"]')
+    cdp.eval("document.querySelector('dialog[open]').close()")
+    base_gap = f'[data-gap-asset="{aid}"][data-gap-purpose="玉蕊发光"]'
+    cdp.eval(f"document.querySelector({json.dumps(base_gap)}).click()")
+    check("点击分镜缺项直达按用途上传入口",
+          wait_css(cdp, '[data-ad-panel="refs"]:not([hidden]) [data-ad-gap-upload][data-purpose="玉蕊发光"]'))
+    cdp.eval(f"""(() => {{
+      document.querySelector('[data-ad-tab="profile"]').click();
+      document.querySelector('[data-del-variant="{source}"]').click();
+    }})()""")
+    assert wait_css(cdp, "dialog[open] [data-replacement]")
+    info = cdp.eval("""(() => {
+      const dialog = document.querySelector('dialog[open]');
+      return {text: dialog.innerText, blocked: dialog.querySelector('[data-variant-replace]').disabled};
+    })()""")
+    check("形态删除弹窗展示受影响的分镜和搭配，选替代项前禁用删除",
+          info["blocked"] and "第 1 镜" in info["text"] and "夜戏搭配" in info["text"])
+    cdp.eval(f"""(() => {{
+      const select = document.querySelector('[data-replacement]');
+      select.value = '{target}';
+      select.dispatchEvent(new Event('change'));
+      document.querySelector('[data-variant-replace]').click();
+    }})()""")
+    check("确认替换后刷新形态页并迁移搭配",
+          wait_css(cdp, f'[data-ad-panel="profile"]:not([hidden]):not(:has([data-del-variant="{source}"]))')
+          and json.loads(episodes.get(eid)["asset_presets"])["夜戏搭配"]["variant_ids"] == [target]
+          and variants.get(source) is None)
+    cdp.eval("(async () => {const {store} = await import('/js/store.js'); await store.selectEpisode(null);})()")
+
+
 def main() -> int:
     prepare_env()
     seed = seed_db()
@@ -770,6 +849,12 @@ def main() -> int:
         cdp.cmd("Network.enable")
         cdp.cmd("Network.setCookie", name="fv_session", value=token,
                 url=BASE, path="/", httpOnly=True)
+
+        check_second_batch(cdp, seed["project_id"], check)
+        if "--second-batch-only" in sys.argv:
+            passed = sum(ok for _, ok, _ in results)
+            print(f"\n{passed}/{len(results)} 通过")
+            return int(passed != len(results))
 
         # ── 详情页 · 已填档案 ───────────────────────────────────────────
         # 深链 `#assets/0/a<id>`：assets.js 的 render 先看 getParam('assets')，
@@ -1439,6 +1524,10 @@ MUTATIONS = """
      → 从主图和形态补全时使用状态默认不勾选              红
 20. assets.js  批图清单重新列入可选使用状态槽位
      → Codex 批图清单按基础槽位列出道具图片              红
+21. assets.js  将可选使用状态计入基础槽、或改回原图链接
+     → 道具基础图统计、总览列表首屏读取缩略图             红
+22. asset-variant-delete.js  默认启用替换确认或隐藏搭配行
+     → 形态删除弹窗展示受影响的分镜和搭配                  红
 """
 
 

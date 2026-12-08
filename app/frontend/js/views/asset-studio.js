@@ -1,4 +1,5 @@
-import { referenceActions, bindReferenceActions, referenceDialog } from './asset-reference-actions.js';
+import { deleteNamedVariant } from './asset-variant-delete.js';
+import { openReferenceImage, referenceActions, bindReferenceActions, referenceDialog } from './asset-reference-actions.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import {
@@ -7,7 +8,7 @@ import {
   rememberLora, rememberedCheckpoint, rememberedInstanceId, rememberedLora,
   resolveComfyAutoLora,
 } from '../comfyui.js';
-import { bindSubChips, confirmDanger, escapeHtml, formatMoney, run, safeOpenUrl, subChipRow } from '../util.js';
+import { bindSubChips, confirmDanger, escapeHtml, formatMoney, run, subChipRow } from '../util.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
 import { JOB_ACTIVE, jobTone, publicStatus, validationText } from '../validation.js';
 import { ASSET_KIND_LABELS, unitLabel } from '../enums.js';
@@ -581,7 +582,7 @@ function candidatesHtml(d) {
     return `
       <figure class="${cls}" data-cand-card="${i}">
         <div class="as-cand-media">
-          <img src="${escapeHtml(`/api/jobs/${cand.job_id}/artifacts/${i}`)}" alt="候选 ${i + 1}"
+          <img src="${escapeHtml(`/api/jobs/${cand.job_id}/artifacts/${i}?thumb=true`)}" alt="候选 ${i + 1}"
                loading="lazy" data-preview-img="${escapeHtml(`/api/jobs/${cand.job_id}/artifacts/${i}`)}"
                ${a.exists ? '' : 'style="opacity:.35"'}>
           ${mark === 'favorite' ? '<span class="as-cand-badge fav">★ 已收藏</span>'
@@ -1432,13 +1433,7 @@ export default {
       btn.addEventListener('click', async () => {
         const v = d.variants.find((x) => x.id === Number(btn.dataset.delVariant));
         if (!v) return;
-        if (!(await confirmDanger({
-          title: '删除这个形态',
-          body: `「${escapeHtml(v.name)}」的记录与它登记过的 ${v.image_count} 张图都会清掉；`
-              + '基础参考图不受影响。',
-          okText: '删除形态',
-        }))) return;
-        const ok = await run('删除形态', () => api.deleteAssetVariant(v.id));
+        const ok = await deleteNamedVariant(v, d.variants, btn);
         if (ok) {
           if (d.imageVariantId === v.id) d.imageVariantId = 0;
           refresh();
@@ -1781,12 +1776,7 @@ function bindLive(root, d) {
   root.querySelectorAll('[data-preview-img]').forEach((img) => {
     if (img.dataset.bound) return;          // 候选区会被重画（新节点照绑），形态区不会（防累加）
     img.dataset.bound = '1';
-    // dataset 读回来的是解转义后的值，交给 window.open 之前必须再过一次
-    // 同源白名单（util.safeOpenUrl 是唯一出处，别在视图里另写一份）。
-    img.addEventListener('click', () => {
-      const url = safeOpenUrl(img.dataset.previewImg);
-      if (url) window.open(url, '_blank', 'noopener,noreferrer');
-    });
+    img.addEventListener('click', () => openReferenceImage(img.dataset.previewImg, img.alt));
   });
   // 冲突横条住在 #as-notice 里，每 tick 被 put() 重画一次——所以它的关闭钮也只能
   // 在这里绑。绑在 mount() 里等于"有作业在飞时冲突条关不掉"（本轮修的第二条）。

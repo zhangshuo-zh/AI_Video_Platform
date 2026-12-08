@@ -40,7 +40,7 @@ from models import (AssetCandidateReviewIn, AssetImageBatchIn, AssetReferenceRep
                     VariantIn, VariantOut, VariantUpdateIn)
 from repositories.content import variants as variant_repo
 from asset_studio_pkg import batches as asset_batches
-from services import (JobInvalid, NoRoute)
+from services import JobInvalid, NoRoute, delete_variant as delete_asset_variant, variant_deletion_impact
 
 router = APIRouter(prefix="/api", tags=["content"])
 
@@ -518,15 +518,27 @@ def update_variant(variant_id: int, payload: VariantUpdateIn,
     return VariantOut.from_row(asset_studio.update_variant(variant_id, payload))
 
 
+@router.get("/asset-variants/{variant_id}/impact")
+@studio_errors
+def variant_impact(variant_id: int, user=Depends(require_permission("asset:write"))) -> dict:
+    row = variant_repo.get(variant_id)
+    if row is None:
+        raise asset_studio.VariantMissing("形态不存在")
+    ensure_asset(row["asset_id"], user, "write")
+    return variant_deletion_impact(variant_id, user)
+
+
 @router.delete("/asset-variants/{variant_id}", status_code=http_status.HTTP_204_NO_CONTENT)
 @studio_errors
 def delete_variant(variant_id: int,
+                   replacement_id: int | None = Query(default=None, gt=0, le=2**63 - 1),
+                   seen_impact: str = Query(default="", max_length=64),
                    user=Depends(require_permission("asset:write"))) -> None:
     row = variant_repo.get(variant_id)
     if row is None:
         raise asset_studio.VariantMissing("形态不存在")
     ensure_asset(row["asset_id"], user, "write")
-    return _content_call(asset_media.delete_variant, variant_id)
+    return _content_call(delete_asset_variant, variant_id, user, replacement_id, seen_impact)
 
 
 @router.post("/asset-variants/{variant_id}/images", response_model=VariantOut)

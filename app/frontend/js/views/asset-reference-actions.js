@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { setJobPrefill } from '../navstate.js';
 import { renderView } from '../router.js';
 import { store } from '../store.js';
-import { escapeHtml, run } from '../util.js';
+import { escapeHtml, run, safeOpenUrl } from '../util.js';
 
 export function referenceActions(path, purpose, canEdit, canUse, fixedSlot = false) {
   const encoded = escapeHtml(path);
@@ -16,6 +16,14 @@ export function referenceActions(path, purpose, canEdit, canUse, fixedSlot = fal
   const useHtml = canUse ? `<button class="btn xs" data-reference-use="${encoded}">用作镜头首帧</button>` : '';
   if (!purposeHtml && !useHtml) return '';
   return `<div class="asset-ref-actions">${purposeHtml}${useHtml}</div>`;
+}
+
+export function openReferenceImage(path, alt) {
+  const url = safeOpenUrl(path);
+  if (!url) return;
+  const encoded = escapeHtml(url);
+  referenceDialog('参考原图', `<p><a download href="${encoded}">下载原图</a></p>
+    <img class="asset-reference-preview" src="${encoded}" alt="${escapeHtml(alt)}">`);
 }
 
 export function referenceDialog(title, body) {
