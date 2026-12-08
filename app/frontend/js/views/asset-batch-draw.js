@@ -453,9 +453,9 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
       <div class="bd-box">
         <div class="bd-title">主力生图模型 <small class="t-dim">负责单图或接力其余视角</small></div>
         <select id="bd-main-model" class="ctl sm"></select>
-        <div id="bd-main-comfy" style="display:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
-          <label class="bd-field">
-            <span>ComfyUI 实例</span>
+        <div id="bd-main-comfy" class="bd-comfy-grid">
+          <label class="bd-field bd-field-wide">
+            <span>ComfyUI 实例 <small class="t-dim" id="bd-main-comfy-hint"></small></span>
             <select id="bd-main-inst" class="ctl sm"></select>
           </label>
           <label class="bd-field">
@@ -472,9 +472,9 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
       <div class="bd-box">
         <div class="bd-title">首卡生图模型 <small class="t-dim">可选 · 留空则与主力一致</small></div>
         <select id="bd-lead-model" class="ctl sm"></select>
-        <div id="bd-lead-comfy" style="display:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
-          <label class="bd-field">
-            <span>首卡实例</span>
+        <div id="bd-lead-comfy" class="bd-comfy-grid">
+          <label class="bd-field bd-field-wide">
+            <span>首卡实例 <small class="t-dim" id="bd-lead-comfy-hint"></small></span>
             <select id="bd-lead-inst" class="ctl sm"></select>
           </label>
           <label class="bd-field">
@@ -529,10 +529,12 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
   const withExprsChk = dialog.querySelector('#bd-with-exprs');
   const exprListEl = dialog.querySelector('#bd-expr-list');
   const mainComfyBox = dialog.querySelector('#bd-main-comfy');
+  const mainComfyHint = dialog.querySelector('#bd-main-comfy-hint');
   const mainInstSel = dialog.querySelector('#bd-main-inst');
   const mainCkptSel = dialog.querySelector('#bd-main-ckpt');
   const mainLoraSel = dialog.querySelector('#bd-main-lora');
   const leadComfyBox = dialog.querySelector('#bd-lead-comfy');
+  const leadComfyHint = dialog.querySelector('#bd-lead-comfy-hint');
   const leadInstSel = dialog.querySelector('#bd-lead-inst');
   const leadCkptSel = dialog.querySelector('#bd-lead-ckpt');
   const leadLoraSel = dialog.querySelector('#bd-lead-lora');
@@ -571,13 +573,20 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
   const refreshComfyControls = async (isLead) => {
     const modelSel = isLead ? leadSel : mainSel;
     const box = isLead ? leadComfyBox : mainComfyBox;
+    const hintEl = isLead ? leadComfyHint : mainComfyHint;
     const instSel = isLead ? leadInstSel : mainInstSel;
     const ckptSel = isLead ? leadCkptSel : mainCkptSel;
     const loraSel = isLead ? leadLoraSel : mainLoraSel;
     const parsed = parseModelVal(modelSel.value);
     const isComfy = parsed?.provider_code === 'comfyui';
-    box.style.display = isComfy ? 'grid' : 'none';
-    if (!isComfy) return;
+    box.classList.toggle('is-disabled', !isComfy);
+    [instSel, ckptSel, loraSel].forEach((el) => { el.disabled = !isComfy; });
+    if (hintEl) hintEl.textContent = isComfy ? '' : '（仅选 ComfyUI 时可用）';
+    if (!isComfy) {
+      if (!ckptSel.options.length) ckptSel.innerHTML = '<option value="">仅 ComfyUI 可选</option>';
+      if (!loraSel.options.length) loraSel.innerHTML = '<option value="">仅 ComfyUI 可选</option>';
+      return;
+    }
     const instId = instSel.value ? Number(instSel.value) : null;
     try {
       const data = await loadComfyCheckpoints({ instanceId: instId });
@@ -775,6 +784,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     running = false;
     abortCtl = null;
     controls.forEach((el) => { el.disabled = false; });
+    await Promise.all([refreshComfyControls(false), refreshComfyControls(true)]);
     cancelBtn.disabled = false;
     cancelBtn.textContent = '完成并关闭';
     startBtn.textContent = '再抽一批';
