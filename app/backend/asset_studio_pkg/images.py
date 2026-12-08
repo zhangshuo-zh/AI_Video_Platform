@@ -177,29 +177,41 @@ def _clean_replaced_images(asset_id: int, paths: list[str]) -> None:
             continue
         target = FILES_DIR.joinpath(*parts)
         try:
-            if (not target.parent.is_symlink() and not target.is_symlink()
-                    and asset_repo.image_reference_state(path) is False):
-                target.unlink(missing_ok=True)
+            if not target.parent.is_symlink() and not target.is_symlink():
+                remove_imported_file(path)
         except (OSError, sqlite3.Error) as exc:
             _logger.warning("asset_slot_cleanup_failed asset=%s error=%s", asset_id, type(exc).__name__)
 
 
-def import_generated_image_tx(asset, payload: AssetImageImportIn) -> dict:
+def _complete_generation_step(conn: sqlite3.Connection, step_id: int | None, path: str) -> None:
+    if step_id is not None:
+        updated = conn.execute(
+            "UPDATE asset_generation_step SET status = 'imported', imported_path = ? WHERE id = ? AND status = 'pending'",
+            (path, step_id),
+        )
+        if updated.rowcount != 1:
+            raise ImportUnusable("生成步骤已变更")
+
+
+def import_generated_image_tx(asset, payload: AssetImageImportIn, *, generation_step_id: int | None = None) -> dict:
     """文件准备与补偿均在数据库事务外，持锁协调恢复进程。"""
     with asset_import_recovery.import_lock():
         purpose = payload.replace_purpose
         if purpose:
-            reused = _reused_slot_image(asset["id"], payload)
-            if reused is not None:
-                return reused
+            with transaction() as conn:
+                reused = _reused_slot_image(asset["id"], payload)
+                if reused is not None:
+                    _complete_generation_step(conn, generation_step_id, reused["path"])
+                    return reused
         prepared = _prepare_generated_image(asset, payload)
         stale_paths: list[str] = []
         try:
-            with transaction():
+            with transaction() as conn:
                 if purpose:
                     out, stale_paths = _register_slot_image(prepared, purpose, payload.artifact_index)
                 else:
                     out = _register_generated_image(prepared)
+                _complete_generation_step(conn, generation_step_id, out["path"])
         except Exception as exc:
             # 任意登记失败都须撤销已复制的文件／恢复意图，再抛回原错误。
             _logger.warning("asset_image_register_failed error=%s", type(exc).__name__)
@@ -219,6 +231,9 @@ def remove_imported_file(rel_path: str) -> bool:
     """
     target = resolve_within(FILES_DIR, rel_path)
     if target is not None and target.is_file():
-        target.unlink()
-        return True
+        # 只在短写锁内复查引用和清理，避免查到无引用后同时被写入分镜或作业。
+        with transaction():
+            if asset_repo.image_reference_state(rel_path) is False:
+                target.unlink(missing_ok=True)
+                return True
     return False

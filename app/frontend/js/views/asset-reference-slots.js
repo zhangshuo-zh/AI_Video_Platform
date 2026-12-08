@@ -5,6 +5,15 @@ import { api } from '../api.js';
 import { escapeHtml } from '../util.js';
 
 export const MIN_SHORT_SIDE = 512;
+export const PROP_USE_STATE_SLOT = {
+  key: '展开状态', // 兼容原有图片与作业的用途码。
+  label: '使用状态（可选）',
+  spec: '1:1 · ≥768px',
+  ratio: 1,
+  minPx: 768,
+  hint: '展示设定中明确存在的外观变化',
+  optional: true,
+};
 
 export const SLOT_DEFS = {
   character: [
@@ -23,7 +32,7 @@ export const SLOT_DEFS = {
     { key: '正面全貌', label: '正面全貌（封面）', spec: '1:1 · ≥1024px', ratio: 1, minPx: 1024, hint: '道具完整造型与配色', isCover: true },
     { key: '材质细节', label: '材质 / 纹理特写', spec: '1:1 · ≥768px', ratio: 1, minPx: 768, hint: '铭文、材质反光细节' },
     { key: '比例对照', label: '持握 / 比例对照', spec: '4:3 · ≥768px', ratio: 4 / 3, minPx: 768, hint: '与手部或常规物体比例对照' },
-    { key: '展开状态', label: '展开 / 触发状态', spec: '1:1 · ≥768px', ratio: 1, minPx: 768, hint: '变形、发光或开启态' },
+    PROP_USE_STATE_SLOT,
   ],
 };
 

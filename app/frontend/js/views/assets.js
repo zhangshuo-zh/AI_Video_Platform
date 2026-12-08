@@ -307,7 +307,7 @@ function openCodexBatch() {
     <div>
       <p>收件箱 <code data-inbox-dir>${inboxDir}</code></p>
       <p class="hint">命名规则 ${INBOX_SLOT_KEYS.map((slot) =>
-        `<code>&lt;资产ID&gt;_${slot}.png</code>`).join('、')}（系统按资产类型自动识别为角色／场景／道具对应槽位）</p>
+        `<code>&lt;资产ID&gt;_${slot}.png</code>`).join('、')}（系统按资产类型识别槽位，道具的使用状态可按需提供）</p>
     </div>
     <label>导出范围 <select class="ctl" data-export-scope>
       <option value="missing">仅导出缺封面/待补图资产</option>
@@ -337,12 +337,12 @@ function openCodexBatch() {
     const tasks = sortShown(lastList).flatMap((asset) => {
       if (asset.project_id !== projectId && !(asset.project_id === null && store.isManager)) return [];
       const filled = new Set(asset.ref_images.map((path) => asset.image_purposes[path]));
-      const slotMap = new Map(slotsForKind(asset.kind).map((s) => [s.key, s.spec]));
+      const slotMap = new Map(slotsForKind(asset.kind).map((slot) => [slot.key, slot]));
       const slotPurposes = INBOX_SLOTS_BY_KIND[asset.kind] || INBOX_SLOTS_BY_KIND.character;
       const files = Object.entries(slotPurposes)
-        .filter(([, purpose]) => mode.value === 'all' || !filled.has(purpose))
+        .filter(([, purpose]) => !slotMap.get(purpose)?.optional && (mode.value === 'all' || !filled.has(purpose)))
         .map(([slot, purpose]) => {
-          const spec = slotMap.get(purpose);
+          const spec = slotMap.get(purpose)?.spec;
           return `${asset.id}_${slot}.png（${purpose}${spec ? ` · ${spec}` : ''}）`;
         });
       if (!files.length) return [];

@@ -33,6 +33,7 @@ import pipeline
 import runners
 import seasons
 import validations
+from asset_studio_pkg import batches as asset_batches
 from composition import ffmpeg_runner, interpolate
 from composition.service import record_success as record_composition
 from composition.validators import MediaInvalid
@@ -593,6 +594,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             logger.warning("worker_agents_tick_failed err=%s",
                            type(exc).__name__)
+        try:
+            asset_batches.tick()
+        except (OSError, RuntimeError, sqlite3.Error) as exc:
+            logger.warning("worker_asset_generation_tick_failed err=%s", type(exc).__name__)
         try:
             limits = _limits_for_round(cli_limits, cli_explicit)
         except Exception as exc:

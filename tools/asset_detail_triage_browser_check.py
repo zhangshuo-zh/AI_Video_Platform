@@ -25,8 +25,9 @@
     并禁用确认钮；不被引用的必须**真的可点**（只验前半句的话，一个"永远禁用"
     的实现也能绿——那是假绿）。
 
-所有写入都在临时库。保存道具和场景形态，并用假适配器登记一张表情作业的产物。
-文本提取和删除弹窗只读验证。
+所有写入都在临时库。保存道具和场景形态，验证取消和确认删除形态，检查场景形态
+AI 补全的队列快照与生图请求，并用假适配器登记一张表情作业的产物。文本提取和资产本体
+删除弹窗只读验证。
 
 反向验证记录见脚本底部的 `MUTATIONS`。
 
@@ -309,8 +310,309 @@ def item_text(cdp, item_id: int):
     return cdp.eval(f"document.querySelector('#as-item-{item_id}')?.innerText")
 
 
-def check_expression_slot(cdp, asset_id: int, check) -> None:
+def check_variant_delete(cdp, asset_id: int, check) -> None:
+    from config import FILES_DIR
+    from repositories.content import assets, variants
+
+    target = next(row for row in variants.list_by_asset(asset_id) if row["name"] == "折叠油纸伞")
+    button = f'[data-del-variant="{target["id"]}"]'
+    empty_can_delete = bool(cdp.eval(f"document.querySelector({json.dumps(button)})?.offsetWidth"))
+    sibling = variants.create(asset_id=asset_id, variant_type="prop_form", name="展开油纸伞")
+    base_path = f"{asset_id}/base.png"
+    variant_path = f"{asset_id}/folded.png"
+    (FILES_DIR / str(asset_id)).mkdir(parents=True, exist_ok=True)
+    for path in (base_path, variant_path):
+        (FILES_DIR / path).write_bytes(PNG)
+    assets.add_image(asset_id, base_path)
+    variants.add_image(target["id"], variant_path)
+
+    go(cdp, f"{BASE}/#assets/0/a{asset_id}")
+    assert wait_css(cdp, '[data-ad-tab="profile"]')
+    cdp.eval("""(() => {
+      const fetch = window.fetch;
+      window.__variantDeletes = [];
+      window.fetch = (url, options) => {
+        if (options?.method === 'DELETE') window.__variantDeletes.push(String(url));
+        return fetch(url, options);
+      };
+      document.querySelector('[data-ad-tab="profile"]').click();
+    })()""")
+    dialog = '.modal:not([hidden])'
+    cdp.eval(f"document.querySelector({json.dumps(button)})?.click()")
+    warning = cdp.eval(f"document.querySelector('{dialog} [data-d-body]')?.textContent") or ""
+    check("详情可删除空形态，有图时确认框提示形态名、图片数和保留范围",
+          empty_can_delete and "折叠油纸伞" in warning and "1 张参考图" in warning and "基础参考图会保留" in warning,
+          warning)
+
+    cdp.eval(f"document.querySelector('{dialog} [data-d-cancel]')?.click()")
+    check("取消删除会关闭确认框并保留形态和图片",
+          not cdp.eval(f"!!document.querySelector('{dialog}')")
+          and cdp.eval("window.__variantDeletes") == []
+          and bool(cdp.eval(f"document.querySelector({json.dumps(button)})?.offsetWidth"))
+          and variants.get(target["id"]) is not None and (FILES_DIR / variant_path).is_file())
+
+    cdp.eval(f"document.querySelector({json.dumps(button)})?.click()")
+    cdp.eval(f"document.querySelector('{dialog} [data-d-ok]')?.click()")
+    refreshed = wait_css(cdp, f'[data-ad-panel="profile"]:not([hidden]):not(:has({button}))')
+    check("确认删除后停在形态页，清除所选形态和图片，保留同资产的其他形态及基础图",
+          refreshed and cdp.eval("""document.querySelector('[data-ad-tab="profile"] .ad-sec-cnt')?.textContent""") == "1"
+          and cdp.eval("window.__variantDeletes") == [f"/api/asset-variants/{target['id']}"]
+          and "展开油纸伞" in (card_text(cdp, "命名形态") or "")
+          and variants.get(target["id"]) is None and not (FILES_DIR / variant_path).exists()
+          and variants.get(sibling["id"]) is not None
+          and json.loads(assets.get(asset_id)["ref_images"]) == [base_path] and (FILES_DIR / base_path).is_file())
+
+
+def check_prop_use_state(cdp, project_id: int, check) -> None:
+    from config import FILES_DIR
+    from repositories.content import assets, variants
+
+    function = "中央玉蕊随周遭灵息明暗显色"
+    form_hint = "玉蕊呈浅蓝色"
+    asset = assets.create(project_id, "prop", "纳灵仪", function, "扁圆铜盘，中央有玉蕊",
+                          consistency_prompt_en="black bronze plate",
+                          consistency_prompt_en_source="扁圆铜盘，中央有玉蕊")
+    asset_id = asset["id"]
+    cover = f"{asset_id}/front.png"
+    (FILES_DIR / cover).parent.mkdir(parents=True, exist_ok=True)
+    (FILES_DIR / cover).write_bytes(PNG)
+    assets.replace_image_slot(asset_id, cover, "正面全貌")
+    variant = variants.create(asset_id=asset_id, variant_type="prop_form", name="清辉", prompt=form_hint)
+    variants.add_image(variant["id"], cover)
+    go(cdp, f"{BASE}/#assets/0/a{asset_id}")
+    assert wait_css(cdp, "#ad-tv-mode")
+    cdp.eval("""(() => {
+      if (document.querySelector('#ad-gen-studio-body')?.hidden) document.querySelector('#ad-studio-collapse').click();
+      document.querySelector('#ad-tv-prompt-preview').open = true;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: {writeText: async value => { window.__propCopied = value; }},
+      });
+    })()""")
+    assert wait_css(cdp, '#ad-tv-prompt-preview .ad-tv-preview-job pre')
+    prompt_version = cdp.eval("""(() => {
+      const zh = document.querySelector('#ad-prompt');
+      const original = zh.value;
+      const read = () => document.querySelector('.ad-tv-preview-job pre').textContent;
+      const before = read().includes('black bronze plate');
+      zh.value = '白玉盘';
+      zh.dispatchEvent(new Event('input', {bubbles: true}));
+      const stale = read().includes('白玉盘') && !read().includes('black bronze plate');
+      document.querySelector('#ad-keep-prompt-en').click();
+      const manual = read().includes('black bronze plate');
+      zh.value = original;
+      document.querySelector('#ad-prompt-en-source').value = JSON.stringify(original);
+      zh.dispatchEvent(new Event('input', {bubbles: true}));
+      return {before, stale, manual};
+    })()""")
+    check("修改中文后停用旧译稿，明确沿用时才作为独立英文稿使用",
+          prompt_version == {"before": True, "stale": True, "manual": True}, str(prompt_version))
+    previews = cdp.eval("""(() => {
+      const mode = document.querySelector('#ad-tv-mode');
+      const read = () => [...document.querySelectorAll('.ad-tv-preview-job')]
+        .map(node => [node.querySelector('strong').textContent, node.querySelector('pre').textContent]);
+      const initial = read();
+      document.querySelector('#ad-copy-gpt').click();
+      const copiedDefault = window.__propCopied;
+      mode.value = 'with-state';
+      mode.dispatchEvent(new Event('change', {bubbles: true}));
+      document.querySelector('#ad-copy-gpt').click();
+      return {initial, withState: read(), copiedDefault, copiedWithState: window.__propCopied};
+    })()""")
+    initial, with_state = previews["initial"], previews["withState"]
+    check("道具基础设定集默认三张，明确选择后第四张才使用道具功能设定",
+          [label.split(" · ")[0] for label, _ in initial] == ["正面全貌", "比例对照", "材质细节"]
+          and len(with_state) == 4 and with_state[-1][0].startswith("使用状态")
+          and function in with_state[-1][1] and "Do not invent components" in with_state[-1][1]
+          and "lid" not in with_state[-1][1].lower(),
+          str([len(initial), len(with_state)]))
+    check("复制道具设定图提示词时按所选范围输出基本图或使用状态",
+          "使用状态" not in previews["copiedDefault"] and "生成 3 张" in previews["copiedDefault"]
+          and "第 4 张【使用状态】" in previews["copiedWithState"] and "禁止补造部件" in previews["copiedWithState"])
+
+    submitted_prompt = cdp.eval("""(async () => {
+      const zh = document.querySelector('#ad-prompt');
+      zh.value = '白玉盘，浅青色玉蕊';
+      zh.dispatchEvent(new Event('input', {bubbles: true}));
+      const expected = document.querySelector('.ad-tv-preview-job pre').textContent;
+      const original = window.fetch;
+      const requests = new Promise(resolve => {
+        window.fetch = (url, options) => {
+          if (options?.method !== 'POST' || !String(url).endsWith('/generation-steps')) return original(url, options);
+          window.fetch = original;
+          resolve(JSON.parse(options.body).steps[0].image_prompt);
+          return Promise.resolve(new Response('[{"id":8811,"status":"waiting"}]', {
+            status: 202, headers: {'Content-Type':'application/json'},
+          }));
+        };
+      });
+      document.querySelector('#ad-save-tv').click();
+      const actual = await Promise.race([requests, new Promise(resolve => setTimeout(() => resolve(''), 5000))]);
+      window.fetch = original;
+      return {matches: expected === actual, fresh: actual.includes('白玉盘') && !actual.includes('black bronze plate')};
+    })()""")
+    check("中文更新后的设定图提交与预览采用同一份提示词",
+          submitted_prompt == {"matches": True, "fresh": True}, str(submitted_prompt))
+
+    def open_and_submit_state(opener, panel, prefix, state_value):
+        cdp.eval(f"""(() => {{
+          document.querySelector('[data-ad-tab="{panel}"]').click();
+          document.querySelector({json.dumps(opener)}).click();
+        }})()""")
+        state = f'[data-{prefix}-{"purpose" if prefix == "cc" else "key"}="{state_value}"]'
+        assert wait_css(cdp, f"dialog[open] {state}")
+        return cdp.eval(f"""(async () => {{
+          const dialog = document.querySelector('dialog[open]');
+          const state = dialog.querySelector({json.dumps(state)});
+          const defaults = [...dialog.querySelectorAll('input[type="checkbox"]:checked')].length;
+          const optional = !state.checked;
+          const engine = dialog.querySelector('.emp-engine');
+          engine.value = 'local|mock';
+          engine.dispatchEvent(new Event('change', {{bubbles: true}}));
+          if (dialog.querySelector('[data-{prefix}-model]').value !== 'local|mock|mock-1') return null;
+          for (const input of dialog.querySelectorAll('input[type="checkbox"]:checked')) input.click();
+          state.click();
+          const original = window.fetch;
+          const submitted = new Promise(resolve => {{
+            window.fetch = (url, options) => {{
+              if (options?.method !== 'POST' || !String(url).endsWith('/generation-steps')) return original(url, options);
+              window.fetch = original;
+              const body = JSON.parse(options.body);
+              resolve({{...body.steps[0], target_variant_id: body.variant_id}});
+              return Promise.resolve(new Response(JSON.stringify([{{id: 8811, status: 'waiting'}}]), {{
+                status: 202, headers: {{'Content-Type': 'application/json'}},
+              }}));
+            }};
+          }});
+          dialog.querySelector('[data-{prefix}-submit]').click();
+          return {{defaults, optional, body: await submitted}};
+        }})()""")
+
+    go(cdp, f"{BASE}/#assets/0/a{asset_id}")
+    assert wait_css(cdp, "#ad-name")
+    cover_result = open_and_submit_state('[data-complete-from-cover]', 'refs', 'cc', '展开状态')
+    go(cdp, f"{BASE}/#assets/0/a{asset_id}")
+    assert wait_css(cdp, "#ad-name")
+    variant_result = open_and_submit_state(f'[data-gen-variant-views="{variant["id"]}"]', 'profile', 'vv', 'state')
+    check("从主图和形态补全时使用状态默认不勾选，选中后按目标的真实设定提交",
+          cover_result and variant_result
+          and all(item["defaults"] == 2 and item["optional"] and item["body"]["params"]["image"] == cover
+                  and function in item["body"]["image_prompt"] and "lid" not in item["body"]["image_prompt"].lower()
+                  for item in (cover_result, variant_result))
+          and variant_result["body"]["target_variant_id"] == variant["id"]
+          and form_hint in variant_result["body"]["image_prompt"])
+
+    go(cdp, f"{BASE}/#assets/0")
+    assert wait_css(cdp, "#asset-codex-batch")
+    inbox = cdp.eval("""(() => {
+      document.querySelector('#asset-codex-batch').click();
+      const dialog = document.querySelector('dialog[open]');
+      const mode = dialog.querySelector('[data-export-scope]');
+      mode.value = 'all';
+      mode.dispatchEvent(new Event('change', {bubbles: true}));
+      return dialog.querySelector('textarea').value;
+    })()""")
+    check("Codex 批图清单按基础槽位列出道具图片",
+          all(f"{asset_id}_{slot}.png" in inbox for slot in ("front", "turnaround", "closeup"))
+          and f"{asset_id}_back.png" not in inbox)
+
+
+def check_scene_variant_prompt(cdp, asset_id: int, check) -> None:
     import jobfiles
+    from config import FILES_DIR
+    from repositories.content import assets, variants
+    from repositories.jobs import jobs
+
+    cover = f"{asset_id}/scene-cover.png"
+    (FILES_DIR / cover).parent.mkdir(parents=True, exist_ok=True)
+    (FILES_DIR / cover).write_bytes(PNG)
+    assets.replace_image_slot(asset_id, cover, "全景定调")
+    go(cdp, f"{BASE}/#assets/0/a{asset_id}")
+    assert wait_css(cdp, '[data-ad-tab="profile"]')
+    cdp.eval("""(() => {
+      document.querySelector('[data-ad-tab="profile"]').click();
+      document.querySelector('[data-quick-variant]').click();
+    })()""")
+    assert wait_css(cdp, 'dialog[open] [data-qv-ai]')
+    result = cdp.eval(r"""(async () => {
+      const dialog = document.querySelector('dialog[open]');
+      const engine = dialog.querySelector('.emp-engine');
+      engine.value = 'local|mock';
+      engine.dispatchEvent(new Event('change', {bubbles: true}));
+      if (dialog.querySelector('[data-qv-model]').value !== 'local|mock|mock-1') return null;
+      const original = window.fetch;
+      const queued = new Promise(resolve => {
+        window.fetch = async (url, options) => {
+          if (options?.method === 'POST' && String(url).endsWith('/generation-steps')) {
+            const body = JSON.parse(options.body);
+            window.__sceneVariantImage = {...body.steps[0], target_variant_id: body.variant_id};
+            return new Response(JSON.stringify([{id: 8806, status: 'waiting'}]), {
+              status: 202, headers: {'Content-Type': 'application/json'},
+            });
+          }
+          if (options?.method !== 'POST' || !String(url).endsWith('/asset-generations')) {
+            return original(url, options);
+          }
+          const response = await original(url, options);
+          resolve(await response.clone().json());
+          return response;
+        };
+      });
+      dialog.querySelector('[data-qv-name]').value = '战损火光';
+      dialog.querySelector('[data-qv-prompt]').value = '点燃左侧香炉并显示橙色火苗，从石台上方俯瞰。';
+      dialog.querySelector('[data-qv-ai]').click();
+      return queued;
+    })()""")
+    assert result and "job_id" in result, result
+    job_id = result["job_id"]
+    snapshot = jobs.get(job_id)["prompt_snapshot"]
+    check("场景 AI 补全的队列快照保留形态名和草稿，并要求写出可见火源与机位变化",
+          all(word in snapshot for word in (
+              "战损火光", "点燃左侧香炉并显示橙色火苗，从石台上方俯瞰。",
+              "开头先写必须画出的变化", "画内可见的火源或火焰", "明确新的机位",
+              "石阶通向旧木栈桥",
+          )), snapshot[-410:])
+
+    worker = "scene-variant-browser-check"
+    claimed = jobs.claim_next(worker, 60)
+    assert claimed and claimed["id"] == job_id
+    jobs.set_running(job_id, worker)
+    output = jobfiles.job_dir(job_id) / "outputs" / "scene-variant.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    edited = "点燃左侧香炉，炉口上方有橙色火苗，照亮裂石；从石台上方俯瞰，保留石径和木栈桥。"
+    output.write_text(f"【一致性提示词】\n{edited}", encoding="utf-8")
+    jobs.succeed(job_id, worker, "", [jobfiles.relative(output)], 0)
+    assert wait_css(cdp, 'dialog[open] [data-qv-ai]:not([disabled])')
+    assert cdp.eval("document.querySelector('[data-qv-prompt]').value") == edited
+    cdp.eval("document.querySelector('[data-qv-save]').click()")
+    assert wait_css(cdp, '[data-ad-panel="profile"] .as-variant ~ .as-variant [data-gen-variant]')
+    variant = next(row for row in variants.list_by_asset(asset_id) if row["name"] == "战损火光")
+    button = f'[data-gen-variant="{variant["id"]}"]'
+    assert wait_css(cdp, button)
+    cdp.eval(f"document.querySelector({json.dumps(button)}).click()")
+    assert wait_css(cdp, 'dialog[open] [data-gv-prompt]')
+    preview = cdp.eval("document.querySelector('[data-gv-prompt]').value")
+    body = cdp.eval("""(() => {
+      const dialog = document.querySelector('dialog[open]');
+      const engine = dialog.querySelector('.emp-engine');
+      engine.value = 'local|mock';
+      engine.dispatchEvent(new Event('change', {bubbles: true}));
+      if (dialog.querySelector('[data-gv-model]').value !== 'local|mock|mock-1') return null;
+      dialog.querySelector('[data-gv-submit]').click();
+      return window.__sceneVariantImage;
+    })()""")
+    check("视角生图先送出 AI 的可见变化，再保留场景结构并允许指定的新机位",
+          body and body["image_prompt"] == preview and body["target_variant_id"] == variant["id"]
+          and body["params"]["image"] == cover
+          and 0 <= preview.find(edited) < preview.find("Preserve the architecture")
+          and "unless the requested edit specifies a new viewpoint" in preview,
+          preview)
+
+
+def check_expression_slot(cdp, asset_id: int, check) -> None:
+    from unittest.mock import patch
+
+    import jobfiles
+    from asset_studio_pkg import batches
     from config import FILES_DIR
     from repositories.content import assets
     from repositories.jobs import jobs
@@ -326,23 +628,15 @@ def check_expression_slot(cdp, asset_id: int, check) -> None:
     assert wait_css(cdp, "#ad-name")
     cdp.eval("""(() => {
       const original = window.fetch;
-      window.__slotPosts = 0;
       window.fetch = async (url, options) => {
-        if (String(url).endsWith('/asset-generations') && options?.method === 'POST') {
+        if (String(url).endsWith('/generation-steps') && options?.method === 'POST') {
           const body = JSON.parse(options.body);
-          if (body.provider_code !== 'mock') throw new Error('验收必须使用假适配器');
+          if (body.steps[0].provider_code !== 'mock') throw new Error('验收必须使用假适配器');
           // 假适配器没有参考图参数；本用例验证排队、状态更新和真实入槽接口。
-          const result = await original(url, {...options, body: JSON.stringify({...body, params: {}})});
+          body.steps[0].params = {};
+          const result = await original(url, {...options, body: JSON.stringify(body)});
           window.__slotSubmit = await result.clone().json();
           return result;
-        }
-        if (String(url).endsWith('/generated-images') && options?.method === 'POST') {
-          window.__slotPosts += 1;
-          if (window.__slotPosts === 1) {
-            return new Response(JSON.stringify({detail: '浏览器验收模拟一次入槽失败'}), {
-              headers: {'Content-Type': 'application/json'}, status: 503,
-            });
-          }
         }
         return original(url, options);
       };
@@ -360,12 +654,13 @@ def check_expression_slot(cdp, asset_id: int, check) -> None:
       dialog.querySelector('[data-expr-submit]').click();
       return true;
     })()""")
-    assert submitted and wait_css(cdp, "#ad-tv-watch:not([hidden])"), cdp.eval("window.__slotSubmit || window.__fvErrors")
+    assert submitted and wait_css(cdp, '[data-ad-durable-watch="base"]:not([hidden])'), cdp.eval("window.__slotSubmit || window.__fvErrors")
     check("表情任务排队时旧表情和定妆照仍可用",
           json.loads(assets.get(asset_id)["ref_images"]) == [cover, old]
           and (FILES_DIR / cover).is_file() and (FILES_DIR / old).is_file())
 
     worker = "asset-browser-check"
+    batches.tick()
     claimed = jobs.claim_next(worker, 60)
     assert claimed and claimed["provider_code"] == "mock"
     job_id = claimed["id"]
@@ -375,11 +670,18 @@ def check_expression_slot(cdp, asset_id: int, check) -> None:
     output.write_bytes(PNG)
     jobs.succeed(job_id, worker, "", [jobfiles.relative(output)], 0)
 
-    can_retry = wait_css(cdp, "#ad-tv-watch [data-retry-watch]")
+    with patch.object(batches, "import_generated_image_tx", side_effect=OSError("模拟后台入槽失败")):
+        batches.tick()
+    can_retry = wait_css(cdp, '[data-ad-durable-watch="base"] [data-retry-asset-step]')
     check("入槽失败保留旧图并显示重试",
-          can_retry and (FILES_DIR / old).is_file() and cdp.eval("window.__slotPosts") == 1)
+          can_retry and (FILES_DIR / old).is_file())
     if can_retry:
-        cdp.eval("document.querySelector('#ad-tv-watch [data-retry-watch]').click()")
+        cdp.eval("document.querySelector('[data-retry-asset-step]').click()")
+        for _ in range(20):
+            batches.tick()
+            if old not in json.loads(assets.get(asset_id)["ref_images"]):
+                break
+            time.sleep(0.15)
         wait_css(cdp, f'[data-ref-path^="{asset_id}/"]:not([data-ref-path="{cover}"]):not([data-ref-path="{old}"])')
     row = assets.get(asset_id)
     images = json.loads(row["ref_images"])
@@ -387,8 +689,55 @@ def check_expression_slot(cdp, asset_id: int, check) -> None:
           len(images) == 2 and images[0] == cover and images[1] != old
           and json.loads(row["image_purposes"]).get(images[1]) == "表情·自然微笑"
           and not (FILES_DIR / old).exists() and output.is_file()
-          and not cdp.eval("!!document.querySelector('#ad-tv-watch')")
-          and cdp.eval("window.__slotPosts") == 2, str(images))
+          and not cdp.eval("!!document.querySelector('[data-retry-asset-step]')"), str(images))
+
+
+def check_reference_history(cdp, project_id: int, check) -> None:
+    from config import FILES_DIR
+    from db import get_conn
+    from repositories.content import assets, episodes, shots
+    from repositories.jobs import jobs
+
+    asset_id = assets.create(project_id, "scene", "历史机位", "", "")["id"]
+    old, current = f"{asset_id}/retired.png", f"{asset_id}/current.png"
+    (FILES_DIR / old).parent.mkdir(parents=True, exist_ok=True)
+    for path in (old, current):
+        (FILES_DIR / path).write_bytes(PNG)
+    assets.add_image(asset_id, current)
+    ep_id = episodes.create(project_id, "历史用图验证")["id"]
+    shot_id = shots.create(ep_id, "回看机位", "", 3, [asset_id], first_frame_image=current)["id"]
+    for path in (old, current):
+        job_id = jobs.create({
+            "project_id": project_id, "episode_id": ep_id, "shot_id": shot_id,
+            "capability": "video", "kind": "video_local", "execution_mode": "local", "provider_code": "mlx-video",
+            "model_code": "fixture", "created_by": _admin_id(),
+        })["id"]
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET status = 'succeeded', resources_json = ? WHERE id = ?",
+                         (json.dumps({"runner": "mlx-video", "image": path}), job_id))
+
+    go(cdp, f"{BASE}/#assets/0/a{asset_id}")
+    assert wait_css(cdp, '[data-ad-tab="usage"]')
+    cdp.eval("""(() => {
+      document.querySelector('[data-ad-tab="usage"]').click();
+      document.querySelector('[data-reference-usage-open]').click();
+    })()""")
+    assert wait_css(cdp, f'dialog[open] [data-usage-new] option[value="{old}"]')
+    cdp.eval(f"""(() => {{
+      const selection = document.querySelector('[data-usage-new]');
+      selection.value = {json.dumps(old)};
+      selection.dispatchEvent(new Event('change'));
+    }})()""")
+    shown = wait_css(cdp, f'dialog[open] [data-usage-previews] [download][href="/files/{old}"]')
+    cdp.eval("""(() => {
+      document.querySelector('[data-usage-frame]:enabled').click();
+      document.querySelector('[data-usage-apply]').click();
+    })()""")
+    deadline = time.monotonic() + 5
+    while shots.get(shot_id)["first_frame_image"] != old and time.monotonic() < deadline:
+        time.sleep(0.1)
+    check("实际用图可预览和下载已换下的旧图，并恢复到原来的分镜帧",
+          shown and shots.get(shot_id)["first_frame_image"] == old)
 
 
 def main() -> int:
@@ -518,8 +867,8 @@ def main() -> int:
               "Taoist robes" not in ppt and "head-to-body" not in ppt and "empty scene" not in ppt
               and ("正面全貌" in ppt or "isolated prop" in ppt)
               and (prop_prompt_check or {}).get("addBtnText") == "+ 新建道具形态"
-              and "补全3视角" in (prop_prompt_check or {}).get("coverBtnText", "")
-              and "比例对照、材质细节、展开状态" in (prop_prompt_check or {}).get("coverBtnTitle", ""),
+              and "补全设定图" in (prop_prompt_check or {}).get("coverBtnText", "")
+              and "比例对照、材质细节，可按需生成使用状态" in (prop_prompt_check or {}).get("coverBtnTitle", ""),
               f"btn={(prop_prompt_check or {}).get('addBtnText')} · cover={(prop_prompt_check or {}).get('coverBtnText')} · preview={ppt[:100]}")
         P.eval_js(cdp, r"""(() => {
           document.querySelector('[data-ad-tab="profile"]')?.click();
@@ -558,6 +907,9 @@ def main() -> int:
         created = wait_css(cdp, '.as-variant-head b') and "折叠油纸伞" in (card_text(cdp, "命名形态") or "")
         check("快速新建保存时显示进行中态，成功后回显形态",
               busy == [True, "true", "新建形态中…"] and created, f"进行中 {busy} · 回显 {created}")
+        if created:
+            check_variant_delete(cdp, seed["prop"], check)
+        check_prop_use_state(cdp, seed["project_id"], check)
 
         # ── 详情页 · 场景资产属性拆解与视角变体 ──────────────────────────
         go(cdp, f"{BASE}/#assets/0/a{seed['scene']}")
@@ -716,7 +1068,7 @@ def main() -> int:
                   "emptyHidden": True,
                   "visibleAfterPick": True,
                   "sceneText": "✨ 保存并按全景定调补全3视角",
-                  "propText": "✨ 保存并按正面全貌补全3视角",
+                  "propText": "✨ 保存并按正面全貌补全设定图",
               },
               str(new_cover_check))
 
@@ -752,13 +1104,12 @@ def main() -> int:
             if (m === 'GET' && /\/api\/assets\/9999(\?|$)/.test(u)) {
               return new Response(JSON.stringify({ id: 9999, kind: 'scene', name: '灵山古刹', cover_path: 'mock/scene-cover.png', ref_images: ['mock/scene-cover.png'], image_purposes: { 'mock/scene-cover.png': '全景定调' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
             }
-            if (m === 'POST' && /\/api\/projects\/\d+\/asset-generations$/.test(u)) {
+            if (m === 'POST' && String(u).endsWith('/generation-steps')) {
               const body = JSON.parse(options?.body || '{}');
-              window.__coverGenCalls.push(body);
-              if (window.__coverGenCalls.length >= 3) {
-                window.fetch = origFetch;
-              }
-              return new Response(JSON.stringify({ job_id: 8800 + window.__coverGenCalls.length, status: 'queued' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+              window.__coverGenCalls.push(...body.steps);
+              window.fetch = origFetch;
+              return new Response(JSON.stringify(body.steps.map((_, index) => ({id: 8800 + index, status: 'waiting'}))),
+                { status: 202, headers: { 'Content-Type': 'application/json' } });
             }
             return origFetch(url, options);
           };
@@ -834,7 +1185,7 @@ def main() -> int:
           image: c.params?.image,
           w: c.params?.width,
           h: c.params?.height,
-          hasEmptyScene: /empty scene/i.test(c.image_prompt || ''),
+          hasEmptyScene: /empty scene|uninhabited (?:architectural )?environment/i.test(c.image_prompt || ''),
           hasCharWord: /\\bcharacter\\b|portrait|head-to-toe/i.test(c.image_prompt || ''),
         })))()""")
         check("场景按全景定调补全提交 3 条无角色参考图任务且材质细节为 1:1",
@@ -846,7 +1197,9 @@ def main() -> int:
               str(submitted_calls))
         time.sleep(0.3)
 
+        check_scene_variant_prompt(cdp, seed["scene"], check)
         check_expression_slot(cdp, seed["empty"], check)
+        check_reference_history(cdp, seed["project_id"], check)
 
         # ── 详情页 · 全局资产 ──────────────────────────────────────────
         go(cdp, f"{BASE}/#assets/0/a{seed['global']}")
@@ -1070,6 +1423,22 @@ MUTATIONS = """
      → 表情任务排队时旧表情和定妆照仍可用、入槽失败保留旧图并显示重试  红
 12. asset-detail.js  入槽请求省略 replace_purpose
      → 重试成功只替换同用途的图并撤下进度提示             红
+13. asset-detail.js  删除形态时忽略取消结果
+     → 取消删除会关闭确认框并保留形态和图片               红
+14. asset-detail.js  删除形态成功后不刷新当前详情
+     → 确认删除后停在形态页，清除所选形态和图片           红
+15. asset-detail.js  从队列指令里移除形态名称和变化草稿
+     → 场景 AI 补全的队列快照保留形态名和草稿            红
+16. asset-detail.js  视角生图时把场景保留要求放回变化之前
+     → 视角生图先送出 AI 的可见变化，再保留场景结构      红
+17. asset-detail.js  默认道具设定集重新包含使用状态
+     → 道具基础设定集默认三张                           红
+18. asset-detail.js  使用状态模板重新要求掀盖
+     → 整套、主图和形态的使用状态提示词检查              红
+19. asset-detail.js  按主图补全时默认勾选使用状态
+     → 从主图和形态补全时使用状态默认不勾选              红
+20. assets.js  批图清单重新列入可选使用状态槽位
+     → Codex 批图清单按基础槽位列出道具图片              红
 """
 
 

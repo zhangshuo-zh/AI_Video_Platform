@@ -230,6 +230,39 @@ class AssetGenOut(BaseModel):
     note: str = ""
 
 
+class AssetGenerationStepIn(BaseModel):
+    purpose: str = Field(min_length=1, max_length=30)
+    label: str = Field(default="", max_length=120)
+    image_prompt: str = Field(min_length=1, max_length=4000)
+    execution_mode: Literal["local", "cloud"]
+    provider_code: str = Field(min_length=1, max_length=80)
+    model_code: str = Field(min_length=1, max_length=120)
+    engine_instance_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    params: dict = Field(default_factory=dict)
+    estimate: JobEstimateIn | None = None
+    user_confirmed_cloud: bool = False
+    depends_on_first: bool = False
+
+
+class AssetGenerationBatchIn(BaseModel):
+    request_key: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._:-]+$")
+    variant_id: int | None = Field(default=None, gt=0)
+    steps: list[AssetGenerationStepIn] = Field(min_length=1, max_length=32)
+
+
+class AssetGenerationStepOut(BaseModel):
+    id: int
+    batch_id: int
+    variant_id: int | None
+    purpose: str
+    label: str
+    status: Literal["waiting", "blocked", "queued", "starting", "running", "cancel_requested",
+                   "pending_import", "imported", "failed", "superseded"]
+    job_id: int | None = None
+    error: str = ""
+    retryable: bool = False
+
+
 
 
 class AssetGenPreviewOut(BaseModel):

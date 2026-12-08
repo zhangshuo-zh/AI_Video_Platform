@@ -25,16 +25,18 @@ export async function openReferenceUsage(asset) {
       }
     }
     const usedPaths = [...new Set(uses.map((use) => use.path))];
+    const available = new Set(uses.filter((use) => use.image_available).map((use) => use.path));
+    const historyLabel = (path) => `历史用图 · 作业 #${uses.find((use) => use.path === path).job_id}`;
     const canEdit = store.can('doc:write');
     host.innerHTML = `
       <p class="hint">仅列当前项目中成功的视频作业，帧输入以执行器回执为准。</p>
       <label>旧图 <select class="ctl" data-usage-old>${usedPaths.map((path) =>
-        `<option value="${escapeHtml(path)}">${escapeHtml(images.get(path) || path.split('/').at(-1))}</option>`).join('')}</select></label>
+        `<option value="${escapeHtml(path)}">${escapeHtml(images.get(path) || historyLabel(path))}</option>`).join('')}</select></label>
       <div class="asset-reference-compare" data-usage-previews></div>
       <div data-usage-list></div>
       ${canEdit ? `<label>替换为 <select class="ctl" data-usage-new></select></label>
         <button type="button" class="btn primary" data-usage-apply>更新所选镜头帧输入</button>
-        <p class="hint" role="status" data-usage-note>勾选要采用新图的镜头。保存后的帧输入用于下一次生成。</p>` : ''}`;
+        <p class="hint" role="status" data-usage-note>帧输入用于下一次生成。选历史图时，只能勾选此前用过它的帧位置。</p>` : ''}`;
     const old = host.querySelector('[data-usage-old]');
     const list = host.querySelector('[data-usage-list]');
     const replacement = host.querySelector('[data-usage-new]');
@@ -44,10 +46,19 @@ export async function openReferenceUsage(asset) {
     function showPreviews() {
       const paths = [['旧图', old.value], ['新图', replacement?.value]];
       host.querySelector('[data-usage-previews]').innerHTML = paths.filter(([, path]) => path)
-        .map(([label, path]) => images.has(path)
+        .map(([label, path]) => available.has(path) || images.has(path)
           ? `<figure><img class="asset-reference-preview" src="/files/${escapeHtml(path)}" alt="${label}">
-              <figcaption>${label}</figcaption></figure>`
-          : `<p class="hint">${label}已从资产移除，仍可查看历史作业。</p>`).join('');
+              <figcaption>${label}${images.has(path) ? '' : ' · 已换下'}
+              <a href="/files/${escapeHtml(path)}" download>下载</a></figcaption></figure>`
+          : `<p class="hint">${label}文件已不可读取，仍可查看历史作业。</p>`).join('');
+      if (!replacement) return;
+      const historicalPath = !images.has(replacement.value) ? replacement.value : '';
+      for (const input of list.querySelectorAll('[data-usage-frame]')) {
+        const frame = eligible[Number(input.dataset.usageFrame)];
+        input.disabled = Boolean(historicalPath) && !uses.some((use) => use.path === historicalPath
+          && use.shot_id === frame.shot_id && use.field === frame.field);
+        if (input.disabled) input.checked = false;
+      }
     }
     function showUses() {
       const matches = uses.filter((use) => use.path === old.value);
@@ -69,7 +80,10 @@ export async function openReferenceUsage(asset) {
             `<button type="button" class="btn xs" data-usage-job="${item.job_id}">作业 #${item.job_id} · ${item.signed ? '已签审通过' : '暂无通过签审'}</button>`).join(' ')}</div></li>`;
       }).join('')}</ul>`;
       if (replacement) {
-        replacement.innerHTML = '<option value="">请选择新图</option>' + [...images]
+        const prior = [...available].filter((path) => !images.has(path) && eligible.some((frame) =>
+          frame.replaceable && uses.some((use) => use.path === path && use.shot_id === frame.shot_id && use.field === frame.field)));
+        const choices = [...images, ...prior.map((path) => [path, historyLabel(path)])];
+        replacement.innerHTML = '<option value="">请选择替换图</option>' + choices
           .filter(([path]) => path !== old.value)
           .map(([path, label]) => `<option value="${escapeHtml(path)}">${escapeHtml(label)}</option>`).join('');
       }

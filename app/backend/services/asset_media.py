@@ -179,7 +179,12 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
         for old_path in stale_paths:
             parts = Path(old_path).parts
             if len(parts) == 2 and parts[0] == str(asset_id) and parts[1] != "..":
-                _cleanup_inbox_image(folder_fd, parts[1], asset_id)
+                try:
+                    with transaction():
+                        if assets.image_reference_state(old_path) is False:
+                            _cleanup_inbox_image(folder_fd, parts[1], asset_id)
+                except (OSError, sqlite3.Error) as exc:
+                    _logger.warning("inbox_image_cleanup_failed asset=%s error=%s", asset_id, type(exc).__name__)
     finally:
         os.close(folder_fd)
     return relative_path, asset["name"], purpose
@@ -279,9 +284,7 @@ def delete_asset_image(asset_id: int, path: str) -> AssetOut:
         raise ContentOperationError(status_code=404, detail="这张图不在该资产下")
 
     # 只删 FILES_DIR 里的文件：path 来自调用方，拼完解析后必须仍在上传目录内
-    target = resolve_within(FILES_DIR, path)
-    if target is not None and target.is_file():
-        target.unlink()
+    asset_studio.remove_imported_file(path)
     return AssetOut.from_row(row)
 
 
@@ -373,10 +376,10 @@ def _asset_frame_path(value: str, asset_id: int) -> str | None:
             break
     path = Path(value)
     if path.is_absolute():
-        try:
-            path = path.relative_to(FILES_DIR.resolve())
-        except ValueError:
+        parent = next((root for root in (FILES_DIR.absolute(), FILES_DIR.resolve()) if path.is_relative_to(root)), None)
+        if parent is None:
             return None
+        path = path.relative_to(parent)
     if len(path.parts) != 2 or path.parts[0] != str(asset_id) or path.name == "..":
         return None
     return path.as_posix()
@@ -401,7 +404,10 @@ def _reference_uses(project_id: int, asset_id: int) -> list[dict]:
 def asset_reference_usage(project_id: int, asset_id: int) -> list[dict]:
     uses = _reference_uses(project_id, asset_id)
     signs = reviews.signs_by_targets("job", {row["job_id"] for row in uses})
-    return [{**row, "signed": any(sign["decision"] == "approved"
+    available = {path for path in {row["path"] for row in uses}
+                 if (target := resolve_within(FILES_DIR, path)) is not None and target.is_file()}
+    return [{**row, "image_available": row["path"] in available,
+             "signed": any(sign["decision"] == "approved"
                                  for sign in signs.get(row["job_id"], []))}
             for row in uses]
 
@@ -420,16 +426,20 @@ def replace_asset_references(project_id: int, asset_id: int,
         for variant in variant_repo.list_by_asset(asset_id):
             registered.update(_images_of(variant))
         target = resolve_within(FILES_DIR, payload.new_path)
-        if (payload.new_path not in registered or target is None or not target.is_file()
+        if (target is None or not target.is_file()
                 or _asset_frame_path(payload.new_path, asset_id) != payload.new_path):
-            raise ContentOperationError(422, "新图必须是这条资产中已登记且仍可读取的图片")
+            raise ContentOperationError(422, "替换图必须属于这条资产且仍可读取")
+        uses = _reference_uses(project_id, asset_id)
+        prior_frames = {(row["shot_id"], row["field"]) for row in uses if row["path"] == payload.new_path}
         eligible = {(row["shot_id"], row["field"], row["current"])
-                    for row in _reference_uses(project_id, asset_id)
+                    for row in uses
                     if row["path"] == payload.old_path and row["replaceable"]}
         changes: dict[int, dict[str, str]] = {}
         for change in payload.changes:
             if (change.shot_id, change.field, change.expected) not in eligible:
                 raise ContentOperationError(409, "镜头帧输入已变化，请刷新影响清单后重试")
+            if payload.new_path not in registered and (change.shot_id, change.field) not in prior_frames:
+                raise ContentOperationError(422, "已换下的历史图只能恢复到用过该图的帧位置")
             changes.setdefault(change.shot_id, {})[change.field] = payload.new_path
         for shot_id, fields in changes.items():
             shots.set_frame_image(shot_id, **fields)

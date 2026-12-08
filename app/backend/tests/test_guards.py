@@ -101,6 +101,11 @@ ROUTES = [
      {"operation": "asset_image", "image_prompt": "越权提交"}, 404),
     ("GET", "/api/projects/{p}/asset-generations", None, 404),
     ("GET", "/api/projects/{p}/asset-generations/{j}", None, 404),
+    ("GET", "/api/projects/{p}/assets/{a}/generation-steps", None, 404),
+    ("POST", "/api/projects/{p}/assets/{a}/generation-steps",
+     {"request_key": "guard-test", "steps": [{"purpose": "正脸", "image_prompt": "角色正脸",
+       "execution_mode": "local", "provider_code": "draw-things", "model_code": "mock"}]}, 404),
+    ("POST", "/api/projects/{p}/assets/{a}/generation-steps/{i}/retry", None, 404),
     ("POST", "/api/assets/{a}/generated-images", {"job_id": "{j}", "artifact_index": 0}, 404),
     # ---------- 文档（W05：元数据在库、正文在工作区、历史在 Git） ----------
     # 全部 404：文档一定挂项目，别人看不见这个项目时连"这份文档存在"都不该知道。

@@ -267,6 +267,7 @@ class AssetIn(BaseModel):
     summary: str = Field(default="", max_length=500)
     consistency_prompt: str = Field(default="", max_length=1000)
     consistency_prompt_en: str = ""
+    consistency_prompt_en_source: str | None = Field(default=None, max_length=1000)
     aliases: list[str] = []
     tags: list[str] = []
     appearance_attrs: dict[str, str] = Field(default_factory=dict)
@@ -293,6 +294,7 @@ class AssetOut(BaseModel):
     summary: str
     consistency_prompt: str
     consistency_prompt_en: str
+    consistency_prompt_en_source: str | None = None
     aliases: list[str] = []
     tags: list[str] = []
     appearance_attrs: dict[str, str] = {}
@@ -321,6 +323,8 @@ class AssetOut(BaseModel):
                    name=row["name"], summary=row["summary"],
                    consistency_prompt=row["consistency_prompt"],
                    consistency_prompt_en=row["consistency_prompt_en"],
+                   consistency_prompt_en_source=row["consistency_prompt_en_source"]
+                   if "consistency_prompt_en_source" in keys else None,
                    aliases=json.loads(row["aliases"] or "[]") if "aliases" in keys else [],
                    tags=json.loads(row["tags"] or "[]") if "tags" in keys else [],
                    appearance_attrs=_appearance_attrs_of(row),

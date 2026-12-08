@@ -319,6 +319,21 @@ def test_reference_usage_comes_from_execution_and_replacement_is_selective(as_ro
     assert client.post(url, json={"old_path": old, "new_path": new, "changes": [item]}).status_code == 409
     assert as_role("outsider").get(url).status_code == 404
 
+    # 旧图摘出图库后，回执仍能打开同一个文件，并仅允许恢复到用过它的帧位置。
+    assert client.delete(f"/api/assets/{aid}/images", params={"path": old}).status_code == 200
+    assert client.get(f"/files/{old}").content == b"test"
+    new_receipt = {"runner": "mlx-video", "image": new}
+    _video_job(pid, eid, selected, client, resources=new_receipt)
+    _video_job(pid, eid, other, client, resources=new_receipt)
+    history = client.get(url).json()
+    assert any(row["path"] == old and row["image_available"] for row in history)
+    rollback = {"old_path": new, "new_path": old, "changes": [{**item, "expected": new}]}
+    wrong_shot = {**item, "shot_id": other, "expected": ""}
+    assert client.post(url, json={**rollback, "changes": [wrong_shot]}).status_code == 422
+    assert client.post(url, json=rollback).json() == {"updated": 1}
+    assert shots.get(selected)["first_frame_image"] == old
+    assert shots.get(other)["first_frame_image"] == ""
+
 
 def test_character_appearances_select_signed_job_per_referencing_shot(as_role, clean_queue):
     c = as_role("editor")

@@ -7,6 +7,7 @@
 import json
 import sqlite3
 
+from config import FILES_DIR
 from db import get_conn, transaction
 from repositories.projects import touch
 
@@ -342,14 +343,15 @@ class AssetRepository:
                consistency_prompt: str, aliases: list[str] | None = None,
                tags: list[str] | None = None,
                appearance_attrs: dict[str, str] | None = None, *,
-               consistency_prompt_en: str = "") -> sqlite3.Row:
+               consistency_prompt_en: str = "", consistency_prompt_en_source: str | None = None) -> sqlite3.Row:
         with get_conn() as conn:
             cursor = conn.execute(
                 """INSERT INTO asset
-                   (project_id, kind, name, aliases, summary, consistency_prompt, consistency_prompt_en, appearance_attrs)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (project_id, kind, name, aliases, summary, consistency_prompt,
+                    consistency_prompt_en, consistency_prompt_en_source, appearance_attrs)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (project_id, kind, name, json.dumps(aliases or [], ensure_ascii=False),
-                 summary, consistency_prompt, consistency_prompt_en.strip()[:3000],
+                 summary, consistency_prompt, consistency_prompt_en.strip()[:3000], consistency_prompt_en_source,
                  json.dumps(appearance_attrs or {}, ensure_ascii=False)),
             )
             asset_id = cursor.lastrowid
@@ -364,7 +366,8 @@ class AssetRepository:
                consistency_prompt: str, aliases: list[str], tags: list[str],
                project_id: int | None,
                appearance_attrs: dict[str, str] | None = None,
-               consistency_prompt_en: str | None = None) -> sqlite3.Row | None:
+               consistency_prompt_en: str | None = None,
+               consistency_prompt_en_source: str | None = None, update_prompt_en_source: bool = False) -> sqlite3.Row | None:
         """整体提交：名称／类型／简介／提示词／别名／标签／外貌属性／归属范围一次改完。
 
         同一个字段不留两个入口（指令 §4.1），所以这里也不接受部分更新。
@@ -375,11 +378,13 @@ class AssetRepository:
             conn.execute(
                 """UPDATE asset SET kind = ?, name = ?, summary = ?, consistency_prompt = ?,
                           consistency_prompt_en = COALESCE(?, consistency_prompt_en),
+                          consistency_prompt_en_source = CASE WHEN ? THEN ? ELSE consistency_prompt_en_source END,
                           aliases = ?, appearance_attrs = COALESCE(?, appearance_attrs), project_id = ?,
                           updated_at = datetime('now','localtime')
                    WHERE id = ?""",
                 (kind, name, summary, consistency_prompt,
                  consistency_prompt_en.strip()[:3000] if consistency_prompt_en is not None else None,
+                 update_prompt_en_source, consistency_prompt_en_source,
                  json.dumps(aliases, ensure_ascii=False),
                  json.dumps(appearance_attrs, ensure_ascii=False) if appearance_attrs is not None else None,
                  project_id, asset_id),
@@ -413,9 +418,47 @@ class AssetRepository:
             return conn.execute(f"{self._SELECT} WHERE a.id = ?", (asset_id,)).fetchone(), True
 
     def image_reference_state(self, relative_path: str) -> bool | None:
-        """全库基础图及形态图是否引用此路径；脏清单无法判定时禁止恢复器删除。"""
+        """图片清单、分镜首尾帧、作业快照或未完成接力是否仍引用此文件。"""
         unknown = False
         with get_conn() as conn:
+            candidates = tuple(dict.fromkeys((relative_path, f"/files/{relative_path}", f"files/{relative_path}",
+                                              f"/api/files/{relative_path}", str(FILES_DIR.absolute() / relative_path),
+                                              str(FILES_DIR.resolve() / relative_path))))
+            marks = ",".join("?" for _ in candidates)
+            if conn.execute(
+                f"""SELECT 1 FROM shot WHERE first_frame_image IN ({marks})
+                   OR last_frame_image IN ({marks}) LIMIT 1""", (*candidates, *candidates)
+            ).fetchone():
+                return True
+            if conn.execute(
+                f"""SELECT 1 FROM job
+                   JOIN json_tree(CASE WHEN json_valid(job.params_json) THEN job.params_json END) AS param
+                   WHERE instr(job.params_json, ?) > 0 AND param.atom IN ({marks}) LIMIT 1""",
+                (relative_path.rsplit("/", 1)[-1], *candidates),
+            ).fetchone():
+                return True
+            if conn.execute(
+                f"""SELECT 1 FROM job
+                   JOIN json_tree(CASE WHEN json_valid(job.resources_json) THEN job.resources_json END) AS receipt
+                   WHERE job.capability = 'video' AND job.status = 'succeeded'
+                     AND receipt.key IN ('image', 'last_frame_image') AND receipt.atom IN ({marks}) LIMIT 1""",
+                candidates,
+            ).fetchone():
+                return True
+            if conn.execute(
+                """SELECT 1 FROM asset_generation_step lead
+                   JOIN asset_generation_step child ON child.batch_id = lead.batch_id
+                   WHERE lead.position = 0 AND lead.imported_path = ? AND child.depends_on_first = 1
+                     AND child.job_id IS NULL AND child.status IN ('pending', 'failed') LIMIT 1""", (relative_path,)
+            ).fetchone():
+                return True
+            if conn.execute(
+                f"""SELECT 1 FROM asset_generation_step s JOIN json_tree(s.request_json, '$.params') AS param
+                   WHERE s.status IN ('pending', 'failed') AND s.job_id IS NULL
+                     AND instr(s.request_json, ?) > 0 AND param.atom IN ({marks}) LIMIT 1""",
+                (relative_path.rsplit("/", 1)[-1], *candidates),
+            ).fetchone():
+                return True
             rows = conn.execute(
                 "SELECT ref_images FROM asset UNION ALL SELECT ref_images FROM asset_variant")
             for row in rows:

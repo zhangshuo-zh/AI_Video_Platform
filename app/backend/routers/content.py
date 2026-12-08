@@ -10,6 +10,8 @@ from fastapi import (APIRouter, Depends, File, HTTPException, Query, Request, Up
 
 from services import asset_candidates, content_operations, content_units, asset_media, asset_random, asset_vision, asset_upscale
 from schemas.assets import (
+    AssetGenerationBatchIn,
+    AssetGenerationStepOut,
     AssetImageUpscaleIn,
     AssetImageUpscaleOut,
     AssetInboxImportOut,
@@ -37,6 +39,7 @@ from models import (AssetCandidateReviewIn, AssetImageBatchIn, AssetReferenceRep
                     EpisodeStatusIn, ShotExtractFrameIn, ShotExtractFrameOut, ShotIn, ShotOut,
                     VariantIn, VariantOut, VariantUpdateIn)
 from repositories.content import variants as variant_repo
+from asset_studio_pkg import batches as asset_batches
 from services import (JobInvalid, NoRoute)
 
 router = APIRouter(prefix="/api", tags=["content"])
@@ -559,6 +562,28 @@ def create_asset_generation(project_id: int, payload: AssetGenIn,
     if payload.target_asset_id is not None:
         ensure_asset(payload.target_asset_id, user, "read")
     return AssetGenOut(**asset_studio.submit_generation(project_id, payload, user["id"]))
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/generation-steps",
+             response_model=list[AssetGenerationStepOut], status_code=http_status.HTTP_202_ACCEPTED)
+def enqueue_asset_batch(project_id: int, asset_id: int, payload: AssetGenerationBatchIn,
+                        user=Depends(require_permission("job:submit"))) -> list[AssetGenerationStepOut]:
+    return asset_batches.create_batch(project_id, asset_id, payload, user)
+
+
+@router.get("/projects/{project_id}/assets/{asset_id}/generation-steps",
+            response_model=list[AssetGenerationStepOut])
+def list_asset_steps(project_id: int, asset_id: int,
+                     user=Depends(require_permission("job:read"))) -> list[AssetGenerationStepOut]:
+    asset_batches.require_scope(project_id, asset_id, user, write=False)
+    return asset_batches.list_steps(project_id, asset_id)
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/generation-steps/{step_id}/retry",
+             status_code=http_status.HTTP_204_NO_CONTENT)
+def retry_asset_step(project_id: int, asset_id: int, step_id: int,
+                     user=Depends(require_permission("job:submit"))) -> None:
+    asset_batches.retry_step(project_id, asset_id, step_id, user)
 
 
 @router.get("/projects/{project_id}/asset-generations", response_model=list[AssetGenOut])

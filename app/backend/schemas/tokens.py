@@ -57,7 +57,8 @@ def asset_version(row) -> str:
         return (row[k] if k in keys else "") or ""
     return _digest(str(get("updated_at")), str(get("kind")), str(get("name")),
                    str(get("summary")), str(get("consistency_prompt")),
-                   str(get("aliases")), str(get("ref_images")), str(get("consistency_prompt_en")))
+                   str(get("aliases")), str(get("ref_images")), str(get("consistency_prompt_en")),
+                   repr(row["consistency_prompt_en_source"] if "consistency_prompt_en_source" in keys else None))
 
 
 

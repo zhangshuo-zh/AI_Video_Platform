@@ -260,7 +260,8 @@ def create_asset(project_id: int, payload: AssetIn) -> AssetOut:
     row = assets.create(target, payload.kind, name, payload.summary.strip(),
                         payload.consistency_prompt.strip(),
                         _clean_aliases(payload.aliases), clean_tags(payload.tags),
-                        appearance_attrs=clean_attrs, consistency_prompt_en=payload.consistency_prompt_en)
+                        appearance_attrs=clean_attrs, consistency_prompt_en=payload.consistency_prompt_en,
+                        consistency_prompt_en_source=payload.consistency_prompt_en_source)
     return AssetOut.from_row(row)
 
 
@@ -301,11 +302,15 @@ def update_asset(asset_id: int, payload: AssetIn, current) -> AssetOut:
         raise ContentOperationError(status_code=409,
                             detail="同一范围、同一类型里已经有这个名字，去合并而不是新建")
     clean_attrs = clean_appearance_attrs(payload.appearance_attrs, payload.kind)
+    english = payload.consistency_prompt_en.strip() if "consistency_prompt_en" in payload.model_fields_set else None
+    source_provided = "consistency_prompt_en_source" in payload.model_fields_set
+    english_changed = english is not None and english != current["consistency_prompt_en"]
     row = assets.update(asset_id, kind=payload.kind, name=name,
                         summary=payload.summary.strip(),
                         consistency_prompt=payload.consistency_prompt.strip(),
-                        consistency_prompt_en=(payload.consistency_prompt_en
-                                               if "consistency_prompt_en" in payload.model_fields_set else None),
+                        consistency_prompt_en=english,
+                        consistency_prompt_en_source=payload.consistency_prompt_en_source,
+                        update_prompt_en_source=source_provided or english_changed,
                         aliases=_clean_aliases(payload.aliases),
                         tags=clean_tags(payload.tags), project_id=target,
                         appearance_attrs=clean_attrs)
