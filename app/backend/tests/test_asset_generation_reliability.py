@@ -181,3 +181,48 @@ def test_late_first_image_cannot_replace_a_newer_batch(as_role, fresh_project, c
     steps = client.get(url).json()
     assert [step["status"] for step in steps] == ["imported", "superseded", "superseded"]
     assert steps[2]["job_id"] is None
+
+
+def test_new_batch_supersedes_only_unsubmitted_old_work(as_role, fresh_project, clean_queue, monkeypatch):
+    client = as_role("editor")
+    project, asset, body = _scene(client, fresh_project)
+    url = f"/api/projects/{project}/assets/{asset['id']}/generation-steps"
+    other = client.post(f"/api/projects/{project}/assets", json={**body, "name": "铜镜"}).json()
+    other_url = f"/api/projects/{project}/assets/{other['id']}/generation-steps"
+    variant = client.post(f"/api/assets/{asset['id']}/variants",
+                          json={"variant_type": "prop_form", "name": "展开"}).json()
+
+    def enqueue(key, steps, endpoint=url, variant_id=None):
+        result = client.post(endpoint, json={"request_key": key, "variant_id": variant_id, "steps": steps})
+        assert result.status_code == 202, result.text
+        return result.json()
+
+    submitted = enqueue("submitted", [_step("材质细节")])[0]
+    batches.tick()
+    queued = client.get(url).json()[0]
+    assert queued["job_id"] and queued["status"] == "queued"
+
+    old_steps = [_step("正面全貌"), _step("比例对照", depends_on_first=True), _step("背面")]
+    lead, dependent, unrelated = enqueue("older", old_steps)
+    other_variant = enqueue("variant", old_steps[:1], variant_id=variant["id"])[0]
+    enqueue("other-asset", old_steps[:1], other_url)
+    advance = batches._advance
+    new_steps = [_step("正面全貌"), _step("材质细节")]
+
+    def replace_before_dispatch(step):
+        if step["id"] == lead["id"]:
+            enqueue("newer", new_steps)
+        advance(step)
+
+    monkeypatch.setattr(batches, "_advance", replace_before_dispatch)
+    batches.tick()
+    current = {row["id"]: row for row in client.get(url).json()}
+    for row in (lead, dependent):
+        assert current[row["id"]]["status"] == "superseded"
+        assert current[row["id"]]["job_id"] is None
+    assert current[submitted["id"]] == queued
+    assert current[unrelated["id"]]["status"] == "queued"
+    assert current[other_variant["id"]]["status"] == "queued"
+    assert client.get(other_url).json()[0]["status"] == "queued"
+    assert enqueue("older", old_steps) == [current[row["id"]] for row in (lead, dependent, unrelated)]
+    assert all(row["status"] == "waiting" for row in enqueue("newer", new_steps))

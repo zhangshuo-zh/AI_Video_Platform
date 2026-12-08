@@ -116,9 +116,33 @@ function rememberTurnaroundJobLabels(items) {
   }
 }
 
-function getPendingFollowupsForAsset(assetId) {
+function getPendingFollowupsForAsset(assetId, steps = null, gens = null) {
   if (!assetId) return [];
   const items = [];
+  const stepList = Array.isArray(steps) ? steps : [];
+  if (stepList.length) {
+    const genMap = new Map((Array.isArray(gens) ? gens : []).map((g) => [Number(g.job_id), g]));
+    const leadByBatch = new Map();
+    for (const s of stepList) {
+      if (s.job_id && !leadByBatch.has(s.batch_id)) leadByBatch.set(s.batch_id, s);
+    }
+    for (const step of stepList) {
+      if (step.status !== 'waiting' || step.job_id) continue;
+      const lead = leadByBatch.get(step.batch_id);
+      const leadGen = lead?.job_id ? genMap.get(Number(lead.job_id)) : null;
+      items.push({
+        parent: { jobId: lead?.job_id || null, variantId: step.variant_id || null },
+        spec: {
+          label: step.label,
+          purpose: step.purpose,
+          execution_mode: leadGen?.execution_mode || '',
+          provider_code: leadGen?.provider_code || '',
+          model_code: leadGen?.model_code || '',
+          params: { checkpoint: leadGen?.checkpoint || '', lora: leadGen?.lora || '' },
+        },
+      });
+    }
+  }
   for (const item of pendingTurnaroundJobs) {
     if (item.assetId !== assetId || item.imported) continue;
     if (item.status === 'failed' || item.status === 'canceled') continue;
@@ -130,14 +154,17 @@ function getPendingFollowupsForAsset(assetId) {
   return items;
 }
 
-function formatRecentGensCount(gensCount, assetId) {
-  const pendingCount = getPendingFollowupsForAsset(assetId).length;
+function formatRecentGensCount(gensCount, assetId, steps = null) {
+  const pendingCount = getPendingFollowupsForAsset(assetId, steps).length;
   return pendingCount ? `${gensCount} 条（+${pendingCount} 待接力） · 只读` : `${gensCount} 条 · 只读`;
 }
 
-function renderRecentGensMarkup(gens, assetId = null) {
+function renderRecentGensMarkup(gens, assetId = null, steps = null) {
   const allGens = Array.isArray(gens) ? gens : [];
-  const pendingFollowups = getPendingFollowupsForAsset(assetId);
+  if (Array.isArray(steps) && steps.length) {
+    rememberTurnaroundJobLabels(steps.map((s) => ({ jobId: s.job_id, label: s.label, purpose: s.purpose })));
+  }
+  const pendingFollowups = getPendingFollowupsForAsset(assetId, steps, allGens);
   const isOldRetry = (j) => j.superseded_by_job_id != null && j.status !== 'succeeded';
   const activeGens = allGens.filter((j) => !isOldRetry(j));
   const oldGens = allGens.filter(isOldRetry);
@@ -168,8 +195,8 @@ function renderRecentGensMarkup(gens, assetId = null) {
   const pendingRowHtml = ({ parent, spec }) => {
     const p = spec.params || {};
     const metaParts = [
-      `依赖作业 #${parent.jobId} 完成后自动提交`,
-      `${spec.execution_mode === 'cloud' ? '云端' : '本地'} ${spec.provider_code || ''}/${spec.model_code || ''}`,
+      parent.jobId ? `依赖作业 #${parent.jobId} 完成后自动提交` : '等待前置作业完成后自动提交',
+      spec.provider_code ? `${spec.execution_mode === 'cloud' ? '云端' : '本地'} ${spec.provider_code || ''}/${spec.model_code || ''}` : '',
       p.checkpoint ? `权重 ${p.checkpoint}` : '',
       p.lora ? `风格 ${p.lora}` : '',
       parent.variantId ? `形态 #${parent.variantId}` : '',
@@ -1158,12 +1185,12 @@ export async function renderDetail(id) {
       <div class="ad-panel" data-ad-panel="usage"${activeSection === 'usage' ? '' : ' hidden'}>
         <div class="card">
           <div class="card-head"><h2>最近生成记录</h2>
-            <span class="sub" data-ad-gens-count>${formatRecentGensCount((data.gens || []).length, a.id)}</span>
+            <span class="sub" data-ad-gens-count>${formatRecentGensCount((data.gens || []).length, a.id, data.steps)}</span>
             <div class="right"><button class="btn sm" data-goto-studio>去生成</button></div></div>
           <div class="card-body">
             ${data.gensError ? `<div class="bar bad">生成记录读不到：${escapeHtml(data.gensError)}</div>` : ''}
             <details class="ad-fold" open data-ad-gens-fold>
-              ${renderRecentGensMarkup(data.gens, a.id)}
+              ${renderRecentGensMarkup(data.gens, a.id, data.steps)}
             </details>
           </div>
         </div>
@@ -1421,7 +1448,7 @@ export function mountDetail(root, id) {
     if (isNew && saveBtn) {
       saveBtn.hidden = !dirty && activeSection === 'basic' && imageCard?.hidden === false;
       if (!saveBtn.hasAttribute('aria-busy')) {
-        saveBtn.textContent = kindSel?.value === 'character' && imageCard ? '仅保存' : '保存并创建';
+        saveBtn.textContent = imageCard ? '仅保存' : '保存并创建';
       }
     }
   }
@@ -3437,8 +3464,9 @@ export function mountDetail(root, id) {
       if (aiStatusEl) aiStatusEl.textContent = `正在用 ${providerCode} / ${modelCode} 补全描述…`;
       try {
         if (providerCode === 'chatgpt') {
-          const baseScenePrompt = curKind === 'scene' ? (a.consistency_prompt || '').trim() : '';
-          const draft = baseScenePrompt ? `${variantDraft}\n原场景基础设定：${baseScenePrompt}` : variantDraft;
+          const baseAssetPrompt = (a.consistency_prompt || '').trim();
+          const baseLabel = curKind === 'scene' ? '原场景基础设定' : (curKind === 'prop' ? '原道具基础设定' : '原角色基础设定');
+          const draft = baseAssetPrompt ? `${variantDraft}\n${baseLabel}（固定不可篡改）：${baseAssetPrompt}` : variantDraft;
           const out = await api.assetRefinePrompt(store.currentId, {
             kind: curKind,
             name: `${a.name} · ${vName || '新形态'}`,
@@ -4529,27 +4557,44 @@ export function mountDetail(root, id) {
     const settledStep = (step) => ['imported', 'failed', 'blocked', 'superseded'].includes(step.status);
     const paintDurableSteps = () => {
       rememberTurnaroundJobLabels(steps.map((step) => ({ jobId: step.job_id, label: step.label })));
+      const renderStepRow = (step, hasVariant) => {
+        const vName = hasVariant && variantNames.has(step.variant_id) ? variantNames.get(step.variant_id) : '';
+        const title = vName && vName !== step.label ? `${vName} · ${step.label}` : step.label;
+        return `<div>${escapeHtml(title)} · ${escapeHtml(jobLabel(step.status, labels[step.status]))}
+        ${step.error ? ` · ${escapeHtml(step.error)}` : ''}
+        ${step.retryable && saveBtn && store.can('job:submit')
+          ? `<button type="button" class="btn xs" data-retry-asset-step="${step.id}">重试这一步</button>`
+          : (step.status === 'failed' && step.job_id
+            ? `<button type="button" class="btn xs" data-asset-step-job="${step.job_id}">处理作业 #${step.job_id}</button>` : '')}
+      </div>`;
+      };
       for (const box of durableWatches) {
         const hasVariant = box.dataset.adDurableWatch === 'variant';
         const matching = steps.filter((step) => Boolean(step.variant_id) === hasVariant);
-        const activeBatches = new Set(matching.filter((step) => !['imported', 'superseded'].includes(step.status))
-          .map((step) => step.batch_id));
-        if (!activeBatches.size && matching.length) activeBatches.add(matching[0].batch_id);
-        const shown = matching.filter((step) => activeBatches.has(step.batch_id));
+        const batchIds = [];
+        for (const step of matching) {
+          if (!batchIds.includes(step.batch_id)) batchIds.push(step.batch_id);
+        }
+        const activeBatchIds = batchIds.filter((bid) => matching.some(
+          (step) => step.batch_id === bid && !['imported', 'superseded'].includes(step.status),
+        ));
+        const primaryBatchId = activeBatchIds[0] ?? null;
+        const primarySteps = primaryBatchId == null ? [] : matching.filter((step) => step.batch_id === primaryBatchId);
+        const olderActiveBatchIds = activeBatchIds.slice(1);
+        const shown = primarySteps;
         box.hidden = !shown.length && !stepsError;
         box.classList.toggle('bad', Boolean(stepsError) || shown.some((step) => step.status === 'failed'));
         box.classList.toggle('info', !box.classList.contains('bad'));
         const warning = stepsError ? `<div role="status">后台进度读取失败：${escapeHtml(stepsError)}</div>` : '';
+        const olderHtml = olderActiveBatchIds.length
+          ? `<details style="margin-top:6px"><summary class="t-dim" style="cursor:pointer">另有 ${olderActiveBatchIds.length} 个旧批次正在后台收尾</summary>${olderActiveBatchIds.map((bid) => {
+            const oldSteps = matching.filter((step) => step.batch_id === bid);
+            return `<div style="margin-top:4px"><span class="t-dim">旧批次 #${bid}（已入槽 ${oldSteps.filter((step) => step.status === 'imported').length}/${oldSteps.length}）</span>${oldSteps.map((step) => renderStepRow(step, hasVariant)).join('')}</div>`;
+          }).join('')}</details>`
+          : '';
         const progress = shown.length ? `
           <b>${hasVariant ? '形态图' : '设定图'}后台进度（已入槽 ${shown.filter((step) => step.status === 'imported').length}/${shown.length}）</b>
-          ${shown.map((step) => `<div>${escapeHtml(hasVariant && variantNames.has(step.variant_id)
-            ? `${variantNames.get(step.variant_id)} · ${step.label}` : step.label)} · ${escapeHtml(jobLabel(step.status, labels[step.status]))}
-            ${step.error ? ` · ${escapeHtml(step.error)}` : ''}
-            ${step.retryable && saveBtn && store.can('job:submit')
-              ? `<button type="button" class="btn xs" data-retry-asset-step="${step.id}">重试这一步</button>`
-              : (step.status === 'failed' && step.job_id
-                ? `<button type="button" class="btn xs" data-asset-step-job="${step.job_id}">处理作业 #${step.job_id}</button>` : '')}
-          </div>`).join('')}` : '';
+          ${shown.map((step) => renderStepRow(step, hasVariant)).join('')}${olderHtml}` : '';
         box.innerHTML = warning + progress;
       }
     };
@@ -4584,6 +4629,7 @@ export function mountDetail(root, id) {
           }
           if (stepsError || JSON.stringify(steps) !== JSON.stringify(next)) {
             steps = next;
+            cache.steps = next;
             stepsError = '';
             paintDurableSteps();
           }
@@ -4744,9 +4790,11 @@ export function mountDetail(root, id) {
     })();
   }
 
-  // 进行中的最近生成记录自动轮询刷新（如抽屉里手动重试后的新作业），2.5s 检查一次直到全部终态
-  if (!isNew && projectId && gensFoldEl && (cache.gens || []).some((j) => ACTIVE_GEN_STATUSES.has(j.status))) {
-    let prevSig = (cache.gens || []).map((j) => `${j.job_id}:${j.status}:${j.superseded_by_job_id || ''}`).join(',');
+  // 进行中的最近生成记录自动轮询刷新（含后台批次刚创建、尚未由 Worker 派单出 job_id 的窗口期），2.5s 检查一次直到全部终态
+  const hasActiveSteps = () => (cache.steps || []).some((s) => !['imported', 'failed', 'blocked', 'superseded'].includes(s.status));
+  if (!isNew && projectId && gensFoldEl && ((cache.gens || []).some((j) => ACTIVE_GEN_STATUSES.has(j.status)) || hasActiveSteps())) {
+    const buildGensSig = (gens) => `${(gens || []).map((j) => `${j.job_id}:${j.status}:${j.superseded_by_job_id || ''}`).join(',')}|${(cache.steps || []).map((s) => `${s.id}:${s.status}:${s.job_id || ''}`).join(',')}`;
+    let prevSig = buildGensSig(cache.gens);
     void (async () => {
       for (let round = 0; round < 180 && !unmounted && myMountToken === activeDetailMountToken && root.isConnected; round += 1) {
         await new Promise((r) => setTimeout(r, 2500));
@@ -4759,19 +4807,19 @@ export function mountDetail(root, id) {
           continue;
         }
         if (unmounted || myMountToken !== activeDetailMountToken || !root.isConnected || !Array.isArray(nextGens)) return;
-        const nextSig = nextGens.map((j) => `${j.job_id}:${j.status}:${j.superseded_by_job_id || ''}`).join(',');
+        const nextSig = buildGensSig(nextGens);
         if (nextSig !== prevSig) {
           prevSig = nextSig;
           cache.gens = nextGens;
           const oldWasOpen = Boolean(gensFoldEl.querySelector('[data-ad-old-gens]')?.open);
-          gensFoldEl.innerHTML = renderRecentGensMarkup(nextGens, a.id);
+          gensFoldEl.innerHTML = renderRecentGensMarkup(nextGens, a.id, cache.steps);
           if (oldWasOpen) {
             const innerOld = gensFoldEl.querySelector('[data-ad-old-gens]');
             if (innerOld) innerOld.open = true;
           }
-          if (gensCountEl) gensCountEl.textContent = formatRecentGensCount(nextGens.length, a.id);
+          if (gensCountEl) gensCountEl.textContent = formatRecentGensCount(nextGens.length, a.id, cache.steps);
         }
-        if (!nextGens.some((j) => ACTIVE_GEN_STATUSES.has(j.status))) return;
+        if (!nextGens.some((j) => ACTIVE_GEN_STATUSES.has(j.status)) && !hasActiveSteps()) return;
       }
     })();
   }

@@ -5,7 +5,7 @@ import { bindSubChips, escapeHtml, subChipRow } from '../util.js';
 import { getParam } from '../navstate.js';
 import { currentViewId, openDetail, renderView } from '../router.js';
 import { renderDetail, mountDetail, setAssetGapTarget, setNewAssetKind } from './asset-detail.js';
-import { openReferenceImage, referenceDialog } from './asset-reference-actions.js';
+import { referenceDialog } from './asset-reference-actions.js';
 import { assignReferenceSlots, PROP_USE_STATE_SLOT, slotsForKind } from './asset-reference-slots.js';
 import studio from './asset-studio.js';
 import triage from './asset-triage.js';
@@ -163,8 +163,7 @@ function cardHtml(a) {
     <div class="asset-card" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-cover ${kindClass}">
         ${cover
-          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
-                 data-preview="${escapeHtml(cover)}">`
+          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
         ${isGlobal ? '<span class="asset-scope">全局</span>' : ''}
       </div>
@@ -190,8 +189,7 @@ function rowHtml(a) {
     <div class="asset-row" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-row-thumb ${kindClass}">
         ${cover
-          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
-                 data-preview="${escapeHtml(cover)}">`
+          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
       </div>
       <div class="asset-row-main">
@@ -401,12 +399,6 @@ function bindCards(root) {
       const id = Number(btn.dataset.gapAsset);
       setAssetGapTarget(id, btn.dataset.gapPurpose, Number(btn.dataset.gapVariant) || null);
       openDetail('assets', id);
-    });
-  });
-  root.querySelectorAll('[data-preview]').forEach((image) => {
-    image.addEventListener('click', (event) => {
-      event.stopPropagation();
-      openReferenceImage(image.dataset.preview, image.alt);
     });
   });
   root.querySelectorAll('[data-studio]').forEach((btn) => {

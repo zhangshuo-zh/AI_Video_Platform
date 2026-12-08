@@ -88,6 +88,19 @@ def create_batch(project_id: int, asset_id: int, payload: AssetGenerationBatchIn
                 [(batch_id, i, purpose, step.label.strip() or purpose, step.depends_on_first,
                   step.model_dump_json()) for i, (purpose, step) in enumerate(zip(purposes, steps))],
             )
+            conn.execute(
+                """UPDATE asset_generation_step SET status = 'superseded'
+                   WHERE status = 'pending' AND job_id IS NULL AND id IN (
+                       SELECT s.id FROM asset_generation_batch b
+                       JOIN asset_generation_step matched ON matched.batch_id = b.id
+                       JOIN asset_generation_step s ON s.batch_id = b.id
+                       WHERE b.asset_id = ? AND b.variant_id IS ? AND b.id < ?
+                         AND matched.status = 'pending' AND matched.job_id IS NULL
+                         AND matched.purpose IN (SELECT purpose FROM asset_generation_step WHERE batch_id = ?)
+                         AND (s.id = matched.id OR (matched.position = 0 AND s.depends_on_first = 1))
+                   )""",
+                (asset_id, payload.variant_id, batch_id, batch_id),
+            )
         return _views(conn, "b.id = ?", (batch_id,))
 
 
@@ -208,6 +221,12 @@ def _advance(step: sqlite3.Row) -> None:
         )
         # Job 与关联 ID 原子提交。崩溃恢复无需猜这一笔是否已派发。
         with transaction() as conn:
+            # tick 取快照后可能创建了新批次，在派单事务的写锁内确认此步仍待提交。
+            if conn.execute(
+                "SELECT 1 FROM asset_generation_step WHERE id = ? AND status = 'pending' AND job_id IS NULL",
+                (step["id"],),
+            ).fetchone() is None:
+                return
             job_id = submit_generation(project_id, request, user["id"])["job_id"]
             conn.execute("UPDATE asset_generation_step SET job_id = ? WHERE id = ?", (job_id, step["id"]))
         return
@@ -271,5 +290,5 @@ def tick(limit: int = 16) -> None:
                     else "后台生成或入槽失败，请重试当前步骤")
                 logger.warning("asset_generation_step_failed step=%s error=%s", step["id"], type(exc).__name__)
                 with get_conn() as conn:
-                    conn.execute("UPDATE asset_generation_step SET status = 'failed', error = ? WHERE id = ?",
-                                 (str(detail)[:500], step["id"]))
+                    conn.execute("UPDATE asset_generation_step SET status = 'failed', error = ? WHERE id = ? AND status = ?",
+                                 (str(detail)[:500], step["id"], step["status"]))
