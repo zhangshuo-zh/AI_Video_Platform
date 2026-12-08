@@ -4,7 +4,7 @@
  * 随后立即提交服务端持久化生图批次（asset_generation_batch），关页也能继续在后台出图入槽。
  */
 import { api } from '../api.js';
-import { escapeHtml, confirmDanger } from '../util.js';
+import { escapeHtml } from '../util.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import {
   loadComfyInstances,
@@ -499,6 +499,13 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
       </div>
 
       <div class="bar info" id="bd-summary" style="font-size:12px"></div>
+      <div class="bar warn" id="bd-cloud-confirm" style="display:none;font-size:12px;align-items:center;justify-content:space-between;gap:10px">
+        <span id="bd-cloud-confirm-text"></span>
+        <span style="display:inline-flex;gap:6px;flex:none">
+          <button type="button" class="btn xs" id="bd-cloud-no">取消</button>
+          <button type="button" class="btn xs primary" id="bd-cloud-yes">确认开始</button>
+        </span>
+      </div>
       <div id="bd-log" style="display:none;max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.6"></div>
 
       <div style="display:flex;justify-content:flex-end;gap:8px;align-items:center">
@@ -530,6 +537,10 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
   const leadCkptSel = dialog.querySelector('#bd-lead-ckpt');
   const leadLoraSel = dialog.querySelector('#bd-lead-lora');
   const summaryEl = dialog.querySelector('#bd-summary');
+  const cloudConfirmEl = dialog.querySelector('#bd-cloud-confirm');
+  const cloudConfirmText = dialog.querySelector('#bd-cloud-confirm-text');
+  const cloudYesBtn = dialog.querySelector('#bd-cloud-yes');
+  const cloudNoBtn = dialog.querySelector('#bd-cloud-no');
   const logEl = dialog.querySelector('#bd-log');
   const startBtn = dialog.querySelector('#bd-start');
   const cancelBtn = dialog.querySelector('#bd-cancel');
@@ -661,11 +672,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     logEl.scrollTop = logEl.scrollHeight;
   };
 
-  startBtn.addEventListener('click', async () => {
-    if (running) {
-      if (abortCtl) abortCtl.abort();
-      return;
-    }
+  const executeBatch = async () => {
     const counts = readCounts();
     const queue = [
       ...Array.from({ length: counts.character }, () => 'character'),
@@ -679,17 +686,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     const leadModel = parseModelVal(leadSel.value);
     if (!textModel || !mainModel) return;
 
-    const hasCloud = [textModel, mainModel, leadModel].some((m) => m?.execution_mode === 'cloud');
-    if (hasCloud) {
-      const ok = await confirmDanger({
-        title: '确认使用云端模型进行批量抽卡',
-        danger: false,
-        okText: '确认开始',
-        body: `<p>${escapeHtml(summaryEl.textContent)}</p><p class="t-dim">将产生对应云端 API 调用费用，是否继续？</p>`,
-      });
-      if (!ok || !dialog.isConnected) return;
-    }
-
+    cloudConfirmEl.style.display = 'none';
     const theme = themeInput.value.trim();
     const mode = modeSel.value;
     const exprs = selectedExprs();
@@ -788,5 +785,30 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     startBtn.classList.remove('danger');
     startBtn.classList.add('primary');
     summaryEl.textContent = `本轮结束：成功建档 ${createdCount} 个资产，提交 ${submittedJobs} 条后台生图任务${failedCount ? `（失败 ${failedCount} 个）` : ''}。生图已在后台排队，关闭弹窗即可在列表查看进度。`;
+  };
+
+  cloudNoBtn.addEventListener('click', () => {
+    cloudConfirmEl.style.display = 'none';
+  });
+  cloudYesBtn.addEventListener('click', () => {
+    void executeBatch();
+  });
+  startBtn.addEventListener('click', () => {
+    if (running) {
+      if (abortCtl) abortCtl.abort();
+      return;
+    }
+    const textModel = parseModelVal(textSel.value);
+    const mainModel = parseModelVal(mainSel.value);
+    const leadModel = parseModelVal(leadSel.value);
+    if (!textModel || !mainModel) return;
+    const hasCloud = [textModel, mainModel, leadModel].some((m) => m?.execution_mode === 'cloud');
+    if (hasCloud) {
+      cloudConfirmText.textContent = '本次包含云端模型调用，将产生对应云端费用，确认开始批量抽卡吗？';
+      cloudConfirmEl.style.display = 'flex';
+      cloudYesBtn.focus();
+      return;
+    }
+    void executeBatch();
   });
 }
