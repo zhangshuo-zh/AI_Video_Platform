@@ -154,6 +154,15 @@ function getPendingFollowupsForAsset(assetId, steps = null, gens = null) {
   return items;
 }
 
+function countUnsubmittedSteps(assetId, steps = null) {
+  const stepList = Array.isArray(steps) ? steps : [];
+  const durablePending = stepList.filter(
+    (s) => !s.job_id && !['imported', 'failed', 'blocked', 'superseded'].includes(s.status),
+  ).length;
+  const legacyPending = getPendingFollowupsForAsset(assetId, null).length;
+  return durablePending + legacyPending;
+}
+
 function formatRecentGensCount(gensCount, assetId, steps = null) {
   const pendingCount = getPendingFollowupsForAsset(assetId, steps).length;
   return pendingCount ? `${gensCount} 条（+${pendingCount} 待接力） · 只读` : `${gensCount} 条 · 只读`;
@@ -841,7 +850,7 @@ export async function renderDetail(id) {
   const validSections = isNew ? ['basic', 'refs'] : ['basic', 'refs', 'profile', 'usage'];
   if (!validSections.includes(activeSection)) activeSection = 'basic';
   const refCount = isNew ? pendingImages.length : (a.ref_images || []).length;
-  const usageCount = (data.gens || []).length + localRefs.length;
+  const usageCount = (data.gens || []).length + countUnsubmittedSteps(a.id, data.steps) + localRefs.length;
   const secTabs = isNew
     ? [
       { key: 'basic', label: '基本信息' },
@@ -4818,6 +4827,10 @@ export function mountDetail(root, id) {
             if (innerOld) innerOld.open = true;
           }
           if (gensCountEl) gensCountEl.textContent = formatRecentGensCount(nextGens.length, a.id, cache.steps);
+          const usageTabCnt = root.querySelector('[data-ad-tab="usage"] .ad-sec-cnt');
+          if (usageTabCnt) {
+            usageTabCnt.textContent = String(nextGens.length + countUnsubmittedSteps(a.id, cache.steps) + (cache.shots || []).length);
+          }
         }
         if (!nextGens.some((j) => ACTIVE_GEN_STATUSES.has(j.status)) && !hasActiveSteps()) return;
       }

@@ -31,7 +31,7 @@ from schemas.assets import (
     AssetTranslatePromptIn,
     AssetTranslatePromptOut,
 )
-from schemas.content import clean_appearance_attrs
+from schemas.content import _appearance_attrs_of, clean_appearance_attrs
 from schemas.enums import ASSET_KINDS, AssetKind
 
 from .asset_vision_transport import _VisionError, _request
@@ -47,47 +47,47 @@ _DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 _DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 _CREDENTIAL = re.compile(r"\b(?:authorization\s*[:=]|bearer\s+|sk-[a-z0-9_-]{12,})", re.I)
 
-# 每组依次抽取世界观场景、角色身份与视觉特征。
+# 每组依次抽取世界观场景、角色身份与服饰廓形。
 _GENRE_SEEDS = {
     "xianxia": (
-        ("云海剑宗", "灵脉秘境", "山门药谷", "古仙洞府"),
-        ("清冷剑修", "游历丹师", "落魄阵法师", "失忆剑灵"),
-        ("青玉发冠与交领道袍", "流苏玉佩与束袖", "随身丹炉与绣云腰封", "古剑匣与玄色道袍"),
+        ("云海剑宗", "灵脉秘境", "山门药谷", "古仙洞府", "潮汐灵渡", "地底碑林", "风雷窑场", "天河盐井"),
+        ("清冷剑修", "游历丹师", "落魄阵法师", "失忆剑灵", "爱唱山歌的守碑人", "暴脾气的灵蚕织工", "不识路的渡魂舟子", "健谈的驭兽医", "沉默的司雷鼓手", "谨慎的补天陶匠"),
+        ("广袖祭衣", "束腿短褂", "叠襟织锦长衫", "鳞片轻甲", "羽织斗篷", "围裳扎袖工装"),
     ),
     "guofeng_wuxia": (
-        ("江南水寨", "边关驿站", "宫廷内苑", "山城武馆"),
-        ("寡言镖师", "隐姓剑客", "机敏女官", "沉稳捕快"),
-        ("竹纹发簪与短披风", "革带与束袖劲装", "织锦汉服与银钗", "皂靴与皮质护腕"),
+        ("江南水寨", "边关驿站", "宫廷内苑", "山城武馆", "塞外马市", "水上戏台", "雪岭茶棚", "海隅灯塔"),
+        ("寡言镖师", "隐姓剑客", "机敏掌案官", "沉稳捕快", "晕船的掌舵人", "嘴硬的皮影艺人", "爱花的铁匠", "健谈的仵作", "好客的守烽人", "寡言的采珠客"),
+        ("束袖短打", "对襟长袄", "分片皮甲", "织锦裙裾", "毡披风", "翻领骑装"),
     ),
     "anime_fantasy": (
-        ("浮岛魔法学院", "异世界港城", "森林精灵王国", "日式妖怪街"),
-        ("困倦召唤师", "冒失的骑士学徒", "外冷内热的元素法师", "旅行魔药师"),
-        ("缎带领结与学院斗篷", "星纹魔杖与短靴", "水晶胸针与奇幻礼装", "褶边袖口与护符袋"),
+        ("浮岛魔法学院", "异世界港城", "森林精灵王国", "日式妖怪街", "倒悬灯塔", "龙骨邮局", "月面剧团", "行走的钟楼"),
+        ("困倦召唤师", "冒失的骑士学徒", "外冷内热的元素法师", "旅行魔药师", "恐高的飞龙邮差", "爱打扮的石像园丁", "严谨的梦境裁缝", "怕黑的灯塔精灵", "豪爽的云鲸驯养员"),
+        ("分层短斗篷", "泡袖工装", "背带灯笼裤", "拼片轻甲", "不对称礼服", "宽摆旅行外套"),
     ),
     "urban_romance": (
-        ("雨夜都市", "写字楼商圈", "老街公寓", "深夜咖啡店"),
-        ("克制的律师", "敏锐的调查记者", "随和的建筑师", "独来独往的编辑"),
-        ("长风衣与细框眼镜", "利落西装与金属腕表", "针织衫与通勤包", "牛仔外套与银质耳钉"),
+        ("雨夜都市", "写字楼商圈", "老街公寓", "深夜咖啡店", "城郊观测站"),
+        ("克制的律师", "敏锐的调查记者", "随和的建筑师", "独来独往的编辑", "爱听老歌的攀岩教练"),
+        ("长风衣", "双排扣西装", "短牛仔夹克", "宽松针织衫", "背带工装裤"),
     ),
     "cyberpunk": (
-        ("霓虹地下街", "轨道空间站", "全息数据城", "义体改装工坊"),
-        ("冷静的义体技师", "叛逆的数据潜行者", "失业的仿生警探", "寡言的星舰领航员"),
-        ("荧光缝线机能服与露指手套", "碳纤维义肢与模块腰带", "目镜与合金耳饰", "夜光接口与高领机能夹克"),
+        ("霓虹地下街", "轨道空间站", "全息数据城", "义体改装工坊", "高空磁轨码头"),
+        ("冷静的义体技师", "叛逆的数据潜行者", "失业的仿生警探", "寡言的星舰领航员", "念旧的霓虹招牌修理工"),
+        ("硬壳短夹克", "模块化护甲", "反光长雨披", "拼接连体服"),
     ),
     "apocalypse": (
-        ("风蚀废土", "废弃水库", "沙暴前哨", "迁徙车队"),
-        ("谨慎的物资搜寻员", "沉默的游医", "机警的巡路员", "稳重的车队技师"),
-        ("磨损护膝与防尘围巾", "帆布战术背心与水壶", "补缀护肩与工具包", "滤尘面罩与旧皮手套"),
+        ("风蚀废土", "废弃水库", "沙暴前哨", "迁徙车队", "荒漠种子库"),
+        ("谨慎的物资搜寻员", "沉默的游医", "机警的巡路员", "稳重的车队技师", "乐观的种子保管员"),
+        ("多袋背心", "防沙长披", "分片护甲", "补缀连体工装"),
     ),
     "western_fantasy": (
-        ("北境石堡", "维多利亚齿轮城", "山地炼金工坊", "雾港飞艇码头"),
-        ("守信的游侠", "顽固的钟表匠", "古怪的炼金学徒", "敏锐的飞艇领航员"),
-        ("雕花皮甲与斗篷扣", "齿轮怀表与呢料马甲", "铜框护目镜与皮手套", "束腰长外套与铜饰腰带"),
+        ("北境石堡", "维多利亚齿轮城", "山地炼金工坊", "雾港飞艇码头", "风车群岛"),
+        ("守信的游侠", "顽固的钟表匠", "古怪的炼金学徒", "敏锐的飞艇领航员", "腼腆的狮鹫饲育员"),
+        ("铆接皮甲", "呢料马甲", "厚绒斗篷", "束腰长外套"),
     ),
     "cute_comedy": (
-        ("社区烘焙坊", "公寓屋顶菜园", "街角杂货店", "放学后的社团教室"),
-        ("冒失的烘焙学徒", "较真的小园丁", "爱讲冷笑话的店员", "害羞的手工社成员"),
-        ("圆领毛衣与动物发夹", "口袋围裙与果冻色发绳", "软绒开衫与圆框眼镜", "彩色背带裤与毛毡徽章"),
+        ("社区烘焙坊", "公寓屋顶菜园", "街角杂货店", "放学后的社团教室", "移动玩具摊"),
+        ("冒失的烘焙学徒", "较真的小园丁", "爱讲冷笑话的店员", "害羞的手工社成员", "一板一眼的气球艺人"),
+        ("圆领毛衣", "口袋围裙", "软绒开衫", "彩色背带裤"),
     ),
 }
 
@@ -138,14 +138,14 @@ _ART_STYLE_GUIDANCE = {
 
 
 APPEARANCE_ATTR_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("vibe_render", "画风质感与体态", "符合本项目画风的质感与气质，如：电影级 UE5 写实向 3D 国漫 CG 渲染，清冷克制"),
-    ("body_age", "年龄段与体型", "年龄段、头身比例与体型，如：成年女性，约 7.5 头身清瘦修长"),
-    ("face_shape", "脸型与骨相", "骨相与面部轮廓，如：东亚清雅美型骨相，鹅蛋脸，下颌线清晰收敛"),
-    ("eyes_makeup", "眉眼与眼妆", "眉眼轮廓、瞳色与眼妆，如：眼型狭长微垂，淡霜灰蓝瞳，眼尾淡绯晕染"),
-    ("hair_style", "发型与发色", "发色、长度与发型细节，如：银灰近白长发，中分垂顺及腰，额前碎发微散"),
-    ("hair_accessory", "发饰与头饰", "发冠、发簪或头饰，若无特色发饰可简写无发饰，如：头顶素银小莲冠，白绢松系"),
-    ("outfit", "主服饰与材质", "全身服装层次、配色与材质，如：月白窄袖道袍，外罩半透霜青长披，束绣云腰封"),
-    ("accessories", "随身配饰与器物", "腰饰、佩剑或手持器物，如：左腰青铜小丹炉，右腰素鞘长剑"),
+    ("vibe_render", "画风质感与体态", "描述项目画风下的渲染质感、姿态和整体气质"),
+    ("body_age", "年龄段与体型", "说明年龄段、头身比例、肩背宽度和体型"),
+    ("face_shape", "脸型与骨相", "描述额颧比例、脸部轮廓与下颌转折"),
+    ("eyes_makeup", "眉眼与眼妆", "描述眉形、眼型、瞳色与妆感"),
+    ("hair_style", "发型与发色", "写明发色、长度、分区及束发轮廓"),
+    ("hair_accessory", "发饰与头饰", "说明头饰的位置、固定方式与材质，无头饰可注明"),
+    ("outfit", "主服饰与材质", "写明主辅色、内外层剪裁、衣摆轮廓与面料"),
+    ("accessories", "随身配饰与器物", "写明标志性随身物件的形状、材质与佩带位置"),
 )
 SCENE_ATTR_SPECS: tuple[tuple[str, str, str], ...] = (
     ("vibe_render", "画风质感与氛围", "符合项目画风的渲染质感与环境氛围，如：赛璐璐线稿，幽静而空旷"),
@@ -174,9 +174,9 @@ _CONSISTENCY_SUFFIX = {
     "prop": "不同视角下道具比例、材质与部件位置保持一致。",
 }
 _PROP_SEEDS = {
-    "xianxia": ("引灵罗盘", "封灵玉匣"),
-    "guofeng_wuxia": ("竹制令牌", "雕花酒壶"),
-    "anime_fantasy": ("星纹魔杖", "旅行药瓶"),
+    "xianxia": ("引灵罗盘", "封灵玉匣", "叠片风铃", "镂空星砂漏", "兽纹骨哨", "织梦梭"),
+    "guofeng_wuxia": ("竹制令牌", "雕花酒壶", "漆皮鼓", "走马灯", "刻度绳尺", "折骨纸鸢"),
+    "anime_fantasy": ("星纹魔杖", "旅行药瓶", "浮游沙漏", "发条鸟", "琉璃音叉", "折叠星图"),
     "urban_romance": ("旧胶片相机", "通勤腕表"),
     "cyberpunk": ("全息记录仪", "便携数据终端"),
     "apocalypse": ("修补过的水壶", "手摇收音机"),
@@ -266,17 +266,46 @@ def _concept_seed_hint(theme: str, existing_names: list[str], art_style: str,
     )
 
 
+# 独立识别相邻维度，让“白发”仍能抽发型，“红衣”仍能抽剪裁。
+_COLOR_WORD = r"(?:红|赤|绯|朱|绛|橙|黄|金|绿|碧|翠|青|蓝|靛|紫|粉|黑|墨|玄|白|银|灰|棕|褐|栗|茶)(?:色)?"
+_CHARACTER_DICE = (
+    ("年龄段", r"少年|少女|少男|青年|年轻|幼年|孩童|儿童|小孩|成年|中年|成熟|大叔|大妈|老爷爷|老奶奶|长者|老[人者年妇翁]|年迈|婆婆|爷爷|奶奶|萝莉|正太|御姐|壮年|少年期|\b(?:child|teenager|elderly|middle-aged|young adult|boy|girl)\b|[零一二三四五六七八九十百0-9]+岁",
+     ("少年期", "青年期", "壮年", "中年", "老年")),
+    ("体型", r"体型|头身|修长|纤细|苗条|娇小|瘦|胖|壮|魁梧|高挑|矮小|敦实|结实|宽肩|健硕|丰满|丰腴|矫健|\b(?:slim|stocky|muscular|petite)\b",
+     ("修长轻盈", "宽肩魁梧", "矮壮敦实", "圆润丰腴", "紧实矫健", "瘦削挺拔")),
+    ("脸型与眉眼", r"脸型|脸|方颌|下颌|眉|眼|瞳|颧骨|面庞",
+     ("圆脸弯眉、杏眼明亮", "高颧窄颌、桃花眼凌厉", "方颌浓眉、目光沉稳", "长脸舒眉、瑞凤眼温润", "短脸平眉、眼尾微扬")),
+    ("发色", _COLOR_WORD + r"(?:长|短|卷|直|碎)?发|(?:银白|赤棕|茶褐|乌黑|灰褐|白|黑|红|金|蓝|紫|粉)色?(?:马尾|辫|寸头)|发色|染发|雪发|霜发|青丝|白头|鹤发|光头|秃|无发|\b(?:white|black|silver|red|blond[e]?|brown|blue|pink)[ -](?:(?:long|short) )?hair",
+     ("银白", "赤棕", "茶褐", "乌黑", "灰褐")),
+    ("发型", r"发型|长发|短发|卷发|直发|寸头|光头|秃|无发|马尾|辫|编发|束发|披发|发髻|鬟|中分|刘海|盘发|\b(?:ponytail|braids?|bald|(?:long|short|curly) hair)\b",
+     ("高马尾", "齐耳短发", "侧编发辫", "高束发髻", "蓬松卷发", "低束长辫")),
+    ("服饰主色", _COLOR_WORD + r"(?:系|调|相间|窄袖|广袖|长|短|道|战|轻|重|连衣)?(?:[衣袍衫裙装甲服裳披裤]|斗篷|夹克|外套)|主色|色调|配色|一身" + _COLOR_WORD + r"|\b(?:red|white|black|blue|green|pink) (?:robe|dress|coat|shirt)",
+     ("绛红鎏金", "靛蓝银纹", "松绿竹青", "暖棕", "紫棠", "玄黑", "杏黄")),
+)
+_OUTFIT_WORDS = r"袍|裙|甲胄|轻甲|重甲|铠甲|披风|斗篷|短打|劲装|广袖|窄袖|制服|西装|外套|夹克|背心|连体服|风衣|毛衣|汉服|工装"
+_PROP_WORDS = r"随身|手持|手执|佩戴|佩剑|背负|腰挂|拿着|无配饰|器物|丹炉|长剑|罗盘|折扇|魔杖|药瓶|怀表|法杖|葫芦"
+
+
+def _character_visual_constraints(theme: str, genre: str) -> str:
+    dice = (*_CHARACTER_DICE,
+            ("服饰廓形", _OUTFIT_WORDS, _GENRE_SEEDS[genre][2]),
+            ("特色器物", "|".join((_PROP_WORDS, *_PROP_SEEDS[genre])), _PROP_SEEDS[genre]))
+    rolls = [f"{label}：{secrets.choice(pool)}" for label, pattern, pool in dice
+             if not re.search(pattern, theme, re.I)]
+    return "本次随机角色视觉约束（灵感词明确的细节优先，其余落实到中英文设定）：" + "；".join(rolls)
+
+
 def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
                genre_style: str = "anime_fantasy", style_notes: str = "",
-               kind: AssetKind = "character") -> str:
+               kind: AssetKind = "character", *, existing_visuals: list[str] | None = None) -> str:
     if genre_style not in _GENRE_SEEDS:
         genre_style = "anime_fantasy"
     clean = theme.strip()
     if kind != "character":
         return _concept_seed_hint(clean, existing_names, art_style, genre_style, style_notes, kind)
-    base = clean or " · ".join(secrets.choice(pool) for pool in _GENRE_SEEDS[genre_style])
+    base = clean or " · ".join(secrets.choice(pool) for pool in _GENRE_SEEDS[genre_style][:2])
     has_explicit_gender = bool(re.search(
-        r"(男|女|少女|少男|少年|师妹|师姐|师兄|师弟|姑娘|公子|大叔|御姐|萝莉|正太|1girl|1boy|\bfemale\b|\bmale\b|\bwoman\b|\bman\b|\bgirl\b|\bboy\b)",
+        r"(男|女|少女|少男|少年|师妹|师姐|师兄|师弟|姑娘|公子|大叔|大妈|爷爷|奶奶|婆婆|老翁|老妇|御姐|萝莉|正太|1girl|1boy|\bfemale\b|\bmale\b|\bwoman\b|\bman\b|\bgirl\b|\bboy\b)",
         clean,
         re.I,
     ))
@@ -286,13 +315,16 @@ def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
         gender_line = f"本次随机性别锁定为【{picked_gender}】，姓名、体态特征、面容、发饰与服饰必须完全契合{picked_gender}设定。\n"
     avoid = "、".join(existing_names[:20])
     avoid_line = f"\n避免与已有角色重名：{avoid}" if avoid else ""
+    if existing_visuals:
+        avoid_line += ("\n已有角色视觉特征：" + "；".join(existing_visuals[:8])
+                       + "。保留灵感词明示的特征，在发色、主色调、体型和服饰轮廓上与已有角色明显区分。")
     style_rule = _ART_STYLE_GUIDANCE.get(art_style, _ART_STYLE_GUIDANCE["2d"])
     notes = style_notes.strip()
     notes_line = f"项目风格备注：{notes}\n" if notes else ""
     proportions = (
         "头身比例可采用圆润的Q萌比例，保留项目画风要求的材质和渲染。"
         if genre_style == "cute_comedy"
-        else "默认使用成年写实头身比例（7–7.5 头身），少年或幼年角色采用符合年龄的比例。"
+        else "按设定的年龄与体型描写比例；仅成年角色默认使用成年写实头身比例。"
     )
     attr_lines = "\n".join(
         f'  - "{key}": {label}（{hint}）' for key, label, hint in APPEARANCE_ATTR_SPECS
@@ -305,6 +337,7 @@ def _seed_hint(theme: str, existing_names: list[str], art_style: str = "2d",
         "用灵感词确定角色主题，用风格备注细化中英文生图提示词，发生冲突时以项目题材与画风为准。\n"
         f"{proportions}\n"
         f"{gender_line}"
+        f"{_character_visual_constraints(clean, genre_style)}\n"
         f"{notes_line}"
         "JSON 字段要求：\n"
         '- "name": 简短好记的角色名（2-12 字）\n'
@@ -677,11 +710,20 @@ def random_character(project_id: int, user_id: int,
                      payload: AssetRandomCharacterIn,
                      *, allow_auto_start: bool = False) -> AssetRandomCharacterOut:
     kind = payload.kind
-    existing = [str(r["name"]) for r in assets.list_visible(project_id, kind=kind)
-                if r["name"]]
+    rows = assets.list_visible(project_id, kind=kind)
+    existing = [str(row["name"]) for row in rows if row["name"]]
+    visuals = []
+    if kind == "character":
+        project_rows = (row for row in rows if row["project_id"] == project_id)
+        recent = sorted(project_rows, key=lambda row: (row["updated_at"], row["id"]), reverse=True)
+        for row in recent[:8]:
+            attrs = _appearance_attrs_of(row)
+            parts = [attrs[key][:32] for key in ("hair_style", "outfit") if key in attrs]
+            if parts:
+                visuals.append(" / ".join(parts))
     art_style, genre_style, style_notes = _project_style(project_id)
     instruction = _seed_hint(
-        payload.theme, existing,
+        payload.theme, existing, existing_visuals=visuals,
         art_style=art_style, genre_style=genre_style, style_notes=style_notes, kind=kind,
     )
     parsed, used_provider, used_model, auto_started = _execute_text_json(

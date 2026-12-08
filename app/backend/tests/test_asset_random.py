@@ -684,3 +684,95 @@ def test_asset_image_instructions(as_role, seeded, monkeypatch, kind, details):
                 assert element in instruction, (route, element)
             for negative in ("no characters", "no people", "no hands"):
                 assert negative not in instruction.lower()
+
+
+def test_character_attribute_contract_has_dimension_only_hints():
+    from services.asset_random import APPEARANCE_ATTR_SPECS
+
+    assert [(key, label) for key, label, _ in APPEARANCE_ATTR_SPECS] == [
+        ("vibe_render", "画风质感与体态"), ("body_age", "年龄段与体型"),
+        ("face_shape", "脸型与骨相"), ("eyes_makeup", "眉眼与眼妆"),
+        ("hair_style", "发型与发色"), ("hair_accessory", "发饰与头饰"),
+        ("outfit", "主服饰与材质"), ("accessories", "随身配饰与器物"),
+    ]
+    hints = "".join(hint for _, _, hint in APPEARANCE_ATTR_SPECS)
+    for template in ("如：", "7.5", "鹅蛋脸", "中分", "道袍", "丹炉", "长剑"):
+        assert template not in hints
+
+
+@pytest.mark.parametrize("genre", ["xianxia", "guofeng_wuxia", "anime_fantasy"])
+def test_character_draw_varies_all_dimensions_with_genre(genre, monkeypatch):
+    from services import asset_random
+
+    worlds, roles, outfits = asset_random._GENRE_SEEDS[genre]
+    props = asset_random._PROP_SEEDS[genre]
+    assert all(len(set(pool)) >= 6 for pool in (worlds, roles, outfits, props))
+    draws = []
+    for index in (0, -1):
+        monkeypatch.setattr(asset_random.secrets, "choice", lambda pool: pool[index])
+        hint = asset_random._seed_hint("", [], "2d", genre, "", "character")
+        assert f"创作灵感种子：{worlds[index]} · {roles[index]}" in hint
+        line = next(s for s in hint.splitlines() if s.startswith("本次随机角色视觉约束"))
+        fields = dict(item.split("：") for item in line.split("）：")[1].split("；"))
+        assert fields["服饰廓形"] == outfits[index]
+        assert fields["特色器物"] == props[index]
+        draws.append(fields)
+
+    assert draws[0].keys() == draws[1].keys() == {
+        "年龄段", "体型", "脸型与眉眼", "发色", "发型", "服饰主色", "服饰廓形", "特色器物",
+    }
+    assert all(draws[0][key] != draws[1][key] for key in draws[0])
+
+
+@pytest.mark.parametrize("age", ["少年", "大叔"])
+def test_theme_overrides_only_explicit_dimensions(age):
+    from services.asset_random import _seed_hint
+
+    theme = f"白发红衣{age}，方颌浓眉，手持折扇"
+    hint = _seed_hint(theme, [])
+    assert f"创作灵感种子：{theme}" in hint
+    assert "本次随机性别锁定" not in hint
+    line = next(s for s in hint.splitlines() if s.startswith("本次随机角色视觉约束"))
+    for label in ("年龄段", "发色", "服饰主色", "脸型与眉眼", "特色器物"):
+        assert f"{label}：" not in line
+    for label in ("体型", "发型", "服饰廓形"):
+        assert f"{label}：" in line
+
+
+def test_character_prompt_includes_recent_project_visuals(as_role, seeded, monkeypatch):
+    from services import asset_random
+
+    pid = seeded["project_id"]
+    rows = [
+        dict(project_id=pid, kind="character", id=i, updated_at=f"2026-01-{i:02}",
+             name=f"姓名{i}", appearance_attrs=json.dumps({
+                 "hair_style": f"发式{i}号", "outfit": f"服装{i}号" + "锦" * 60 + "长文末尾",
+             }))
+        for i in range(1, 11)
+    ]
+    rows[-2]["appearance_attrs"] = "{"
+    rows[-1]["appearance_attrs"] = '{"outfit":"单字段戏服"}'
+    rows.append(dict(rows[0], project_id=None, updated_at="2027", name="全局角色",
+                     appearance_attrs='{"hair_style":"全局发式"}'))
+    captured = []
+
+    def visible(project_id, kind):
+        assert (project_id, kind) == (pid, "character")
+        return rows
+
+    def generate(instruction, model, deadline):
+        captured.append(instruction)
+        return '{"name":"新角色","consistency_prompt":"视觉设定"}', "local"
+
+    monkeypatch.setattr(asset_random.assets, "list_visible", visible)
+    monkeypatch.setattr(asset_random, "_run_ollama", generate)
+    response = as_role("editor").post(f"/api/projects/{pid}/assets/random-character", json={})
+    assert response.status_code == 200, response.text
+    [hint] = captured
+    assert "全局角色" in hint
+    assert "全局发式" not in hint and "长文末尾" not in hint
+    assert "发式1号" not in hint and "发式2号" not in hint
+    assert "单字段戏服" in hint
+    for i in range(3, 9):
+        assert f"发式{i}号 / 服装{i}号" in hint
+    assert "发色、主色调、体型和服饰轮廓" in hint
