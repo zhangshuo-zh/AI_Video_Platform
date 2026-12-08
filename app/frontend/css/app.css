@@ -5078,3 +5078,25 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .asset-gap-list{display:flex;flex-wrap:wrap;gap:4px}
 .asset-gap-list:empty{display:none}
 .asset-gap-focus{outline:2px solid var(--accent);outline-offset:3px}
+
+/* 批量抽卡工作台弹窗 */
+dialog.bd-dialog{
+  margin:auto;padding:0;width:min(680px,94vw);max-height:90vh;overflow-y:auto;
+  border-radius:14px;border:1px solid var(--line-strong,var(--line));
+  background:var(--bg,#fff);color:var(--ink);
+  box-shadow:0 24px 64px rgba(15,23,42,.26);
+}
+dialog.bd-dialog::backdrop{background:rgba(15,23,42,.48);backdrop-filter:blur(3px)}
+.bd-form{padding:20px 22px;display:grid;gap:14px}
+.bd-box{
+  padding:12px 14px;border:1px solid var(--line);border-radius:10px;
+  background:var(--panel-2,var(--panel));display:grid;gap:10px;min-width:0;
+}
+.bd-field{display:grid;gap:5px;font-size:12px;min-width:0}
+.bd-title{font-size:12px;font-weight:600;color:var(--ink)}
+.bd-dialog .emp-pair{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+  flex:none;width:100%;min-width:0;
+}
+.bd-dialog .emp-pair>:is(select.ctl,.fv-pick){width:100% !important;min-width:0 !important;max-width:none !important}
+@media(max-width:600px){.bd-dialog .emp-pair{grid-template-columns:minmax(0,1fr)}}

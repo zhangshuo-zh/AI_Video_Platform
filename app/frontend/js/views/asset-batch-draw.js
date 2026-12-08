@@ -397,8 +397,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
 
   const artStyle = project?.art_style || '2d';
   const dialog = document.createElement('dialog');
-  dialog.className = 'modal-dialog';
-  dialog.style.cssText = 'max-width:680px;width:94vw;padding:0;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink)';
+  dialog.className = 'bd-dialog';
 
   const exprChecksHtml = EXPRESSION_PRESETS.map((e) => `
     <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer">
@@ -408,7 +407,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
   `).join('');
 
   dialog.innerHTML = `
-    <form method="dialog" style="padding:18px 20px;display:flex;flex-direction:column;gap:14px">
+    <form method="dialog" class="bd-form">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
         <div>
           <h3 style="margin:0;font-size:16px">🎲 批量抽卡工作台</h3>
@@ -417,33 +416,33 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
         <button type="button" class="btn xs" id="bd-close-x">关闭</button>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
-        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px">
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+        <label class="bd-field">
           <span>角色数量（0–10）</span>
           <input type="number" id="bd-cnt-char" class="ctl sm" min="0" max="10" value="2">
         </label>
-        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px">
+        <label class="bd-field">
           <span>场景数量（0–10）</span>
           <input type="number" id="bd-cnt-scene" class="ctl sm" min="0" max="10" value="1">
         </label>
-        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px">
+        <label class="bd-field">
           <span>道具数量（0–10）</span>
           <input type="number" id="bd-cnt-prop" class="ctl sm" min="0" max="10" value="1">
         </label>
       </div>
 
-      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px">
+      <label class="bd-field">
         <span>统一主题 / 灵感词 <small class="t-dim">选填，留空则全随机抽卡</small></span>
         <input type="text" id="bd-theme" class="ctl sm" maxlength="120" placeholder="例如：雨夜仙门、荒漠商队、红衣剑客…">
       </label>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px">
-          <span>文本设定模型</span>
+      <div class="bd-box">
+        <div class="bd-field">
+          <span class="bd-title">文本设定模型</span>
           <select id="bd-text-model" class="ctl sm"></select>
-        </label>
-        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px">
-          <span>出图范围</span>
+        </div>
+        <label class="bd-field">
+          <span class="bd-title">出图范围</span>
           <select id="bd-mode" class="ctl sm">
             <option value="full" selected>完整设定集（角色 4 图 / 场景 4 图 / 道具 3 图）</option>
             <option value="single">仅首图快速试卡（每资产 1 张）</option>
@@ -451,45 +450,45 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
         </label>
       </div>
 
-      <div style="padding:10px 12px;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:10px">
-        <div style="font-size:12px;font-weight:600">主力生图模型（负责单图或接力其余视角）</div>
+      <div class="bd-box">
+        <div class="bd-title">主力生图模型 <small class="t-dim">负责单图或接力其余视角</small></div>
         <select id="bd-main-model" class="ctl sm"></select>
-        <div id="bd-main-comfy" style="display:none;grid-template-columns:repeat(3,1fr);gap:8px">
-          <label style="display:flex;flex-direction:column;gap:3px;font-size:12px">
+        <div id="bd-main-comfy" style="display:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+          <label class="bd-field">
             <span>ComfyUI 实例</span>
             <select id="bd-main-inst" class="ctl sm"></select>
           </label>
-          <label style="display:flex;flex-direction:column;gap:3px;font-size:12px">
+          <label class="bd-field">
             <span>主力权重</span>
             <select id="bd-main-ckpt" class="ctl sm"></select>
           </label>
-          <label style="display:flex;flex-direction:column;gap:3px;font-size:12px">
+          <label class="bd-field">
             <span>主力 LoRA</span>
             <select id="bd-main-lora" class="ctl sm"></select>
           </label>
         </div>
       </div>
 
-      <div style="padding:10px 12px;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:10px">
-        <div style="font-size:12px;font-weight:600">首卡生图模型 <small class="t-dim">可选 · 留空则与主力一致</small></div>
+      <div class="bd-box">
+        <div class="bd-title">首卡生图模型 <small class="t-dim">可选 · 留空则与主力一致</small></div>
         <select id="bd-lead-model" class="ctl sm"></select>
-        <div id="bd-lead-comfy" style="display:none;grid-template-columns:repeat(3,1fr);gap:8px">
-          <label style="display:flex;flex-direction:column;gap:3px;font-size:12px">
+        <div id="bd-lead-comfy" style="display:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+          <label class="bd-field">
             <span>首卡实例</span>
             <select id="bd-lead-inst" class="ctl sm"></select>
           </label>
-          <label style="display:flex;flex-direction:column;gap:3px;font-size:12px">
+          <label class="bd-field">
             <span>首卡权重</span>
             <select id="bd-lead-ckpt" class="ctl sm"></select>
           </label>
-          <label style="display:flex;flex-direction:column;gap:3px;font-size:12px">
+          <label class="bd-field">
             <span>首卡 LoRA</span>
             <select id="bd-lead-lora" class="ctl sm"></select>
           </label>
         </div>
       </div>
 
-      <div style="padding:10px 12px;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:8px">
+      <div class="bd-box">
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer">
           <input type="checkbox" id="bd-with-exprs">
           为每个抽出的角色顺带生成表情差分（自动接力挂在角色首图后）
