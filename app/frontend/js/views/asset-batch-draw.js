@@ -418,16 +418,16 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
 
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
         <label class="bd-field">
-          <span>角色数量（0–10）</span>
-          <input type="number" id="bd-cnt-char" class="ctl sm" min="0" max="10" value="2">
+          <span>角色数量</span>
+          <input type="number" id="bd-cnt-char" class="ctl sm" min="0" value="2">
         </label>
         <label class="bd-field">
-          <span>场景数量（0–10）</span>
-          <input type="number" id="bd-cnt-scene" class="ctl sm" min="0" max="10" value="1">
+          <span>场景数量</span>
+          <input type="number" id="bd-cnt-scene" class="ctl sm" min="0" value="1">
         </label>
         <label class="bd-field">
-          <span>道具数量（0–10）</span>
-          <input type="number" id="bd-cnt-prop" class="ctl sm" min="0" max="10" value="1">
+          <span>道具数量</span>
+          <input type="number" id="bd-cnt-prop" class="ctl sm" min="0" value="1">
         </label>
       </div>
 
@@ -597,7 +597,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     : []);
 
   const readCounts = () => {
-    const clamp = (el) => Math.max(0, Math.min(10, parseInt(el.value || '0', 10) || 0));
+    const clamp = (el) => Math.max(0, parseInt(el.value || '0', 10) || 0);
     return {
       character: clamp(cntChar),
       scene: clamp(cntScene),
@@ -622,13 +622,9 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
       startBtn.disabled = true;
       return;
     }
-    if (totalAssets > 15) {
-      summaryEl.textContent = `当前合计 ${totalAssets} 个资产，单次批量抽卡最多 15 个，请适当调小数量。`;
-      startBtn.disabled = true;
-      return;
-    }
     startBtn.disabled = false;
-    summaryEl.textContent = `预计创建 ${totalAssets} 个资产（角色 ${counts.character} · 场景 ${counts.scene} · 道具 ${counts.prop}），提交约 ${totalImages} 条生图任务${hasCloud ? '（含云端模型，开始前会二次确认费用）' : '（全本地运行）'}。`;
+    const largeHint = totalAssets > 20 || totalImages > 80 ? ' · 数量较多，后台将按队列依次跑完，可随时中止' : '';
+    summaryEl.textContent = `预计创建 ${totalAssets} 个资产（角色 ${counts.character} · 场景 ${counts.scene} · 道具 ${counts.prop}），提交约 ${totalImages} 条生图任务${hasCloud ? '（含云端模型，开始前会二次确认费用）' : '（全本地运行）'}${largeHint}。`;
   };
 
   withExprsChk.addEventListener('change', () => {
@@ -679,7 +675,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
       ...Array.from({ length: counts.scene }, () => 'scene'),
       ...Array.from({ length: counts.prop }, () => 'prop'),
     ];
-    if (!queue.length || queue.length > 15) return;
+    if (!queue.length) return;
 
     const textModel = parseModelVal(textSel.value);
     const mainModel = parseModelVal(mainSel.value);
