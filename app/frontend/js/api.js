@@ -463,7 +463,7 @@ export const api = {
   jobReviewBatch: (body) => send('POST', '/api/jobs/review-batch', body),
   /** 批量重投：把这一集卡在失败／已取消的镜头一次重投（服务端逐条判，界面不自己筛）。*/
   jobRetryBatch: (episodeId, capability = 'video') => send('POST', '/api/jobs/retry-batch', { episode_id: Number(episodeId), capability }),
-  retryUnavailableJobs: (pid, limit = 200) => send('POST', `/api/projects/${pid}/jobs/retry-unavailable`, { limit }),
+  retryUnavailableJobs: (pid, limit = null) => send('POST', `/api/projects/${pid}/jobs/retry-unavailable`, limit == null ? {} : { limit }),
 
   // 产线中心（0026／阶段 C）：只做编排。不建第二条队列、不记第二本账——
   // 这里拿到的 job_id／review_id 都是引用，成本与产物仍去生成中心读。

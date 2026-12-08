@@ -831,10 +831,10 @@ def test_项目重投离线作业_筛选排序与剩余数(as_role, fresh_projec
 
     assert as_role("outsider").post(url).status_code == 404
     assert as_role("viewer").post(url).status_code == 403
-    for invalid in (0, 501):
+    for invalid in (0, -1):
         response = editor.post(url, json={"limit": invalid})
         assert response.status_code == 422
-        assert response.json()["detail"] == "一次最多重投 500 条离线失败作业"
+        assert response.json()["detail"] == "重投数量上限须为正整数"
     assert jobs.retry_count(first) == jobs.retry_count(second) == 0
 
     for original, remaining, kwargs in [(first, 1, {"json": {"limit": 1}}), (second, 0, {})]:
@@ -848,6 +848,21 @@ def test_项目重投离线作业_筛选排序与剩余数(as_role, fresh_projec
         assert new_job["retry_of_job_id"] == original
         assert new_job["created_by"] == as_role.id("editor")
         assert new_job["status"] == "queued"
+
+    # 若原作业绑定了已禁用或已删除的引擎实例，重投时自动切换到同引擎最新启用的实例
+    third = seed(editor, project_id)
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO engine_instance (id, engine_code, display_name, connection_type, endpoint, enabled) VALUES (901, 'mock', '旧实例', 'local_http', 'http://127.0.0.1:9901', 0)"
+        )
+        conn.execute(
+            "INSERT INTO engine_instance (id, engine_code, display_name, connection_type, endpoint, enabled) VALUES (902, 'mock', '新实例', 'local_http', 'http://127.0.0.1:9902', 1)"
+        )
+        conn.execute("UPDATE job SET engine_instance_id = 901 WHERE id = ?", (third,))
+    res_switch = editor.post(url)
+    assert res_switch.status_code == 200, res_switch.text
+    switched_id = res_switch.json()["job_ids"][0]
+    assert jobs.get(switched_id)["engine_instance_id"] == 902
 
     assert editor.post(url).json()["job_ids"] == []
     assert jobs.get(superseded)["superseded_by_job_id"] == previous_retry

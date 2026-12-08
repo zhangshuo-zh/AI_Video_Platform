@@ -2594,10 +2594,10 @@ export default {
         title: '一键重投引擎离线失败作业',
         danger: false,
         okText: '确认重投',
-        body: '<p>将把当前项目里因引擎离线（<code>adapter_unavailable</code>）失败、且尚未重试过的本地作业重新放回队列（单次最多 200 条，跳过云端计费作业）。</p><p class="t-dim">请先确认远端 ComfyUI 引擎已恢复在线。</p>',
+        body: '<p>将把当前项目里因引擎离线（<code>adapter_unavailable</code>）失败、且尚未重试过的本地作业全部重新放回队列（跳过云端计费作业；若原引擎实例已停用或更换，将自动切至当前活跃实例）。</p><p class="t-dim">请先确认远端 ComfyUI 引擎已恢复在线。</p>',
       });
       if (!go) return;
-      const res = await run('重投离线失败', () => api.retryUnavailableJobs(pid, 200), { btn });
+      const res = await run('重投离线失败', () => api.retryUnavailableJobs(pid), { btn });
       if (!res) return;
       const msg = res.retried_count
         ? `已重投 ${res.retried_count} 条离线失败作业${res.remaining_count ? `（还有 ${res.remaining_count} 条可继续点一次重投）` : ''}`

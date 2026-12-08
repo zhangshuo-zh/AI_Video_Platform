@@ -183,26 +183,40 @@ def job_checklist_save(job, payload, user) -> dict:
 
 
 def retry_unavailable_jobs(project_id: int, *, user_id: int | None = None,
-                           limit: int = 200) -> dict:
-    """按原作业 ID 顺序重投本项目的离线失败作业。"""
-    try:
-        limit = int(limit)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise JobInvalid("一次最多重投 500 条离线失败作业") from exc
-    if not 1 <= limit <= 500:
-        raise JobInvalid("一次最多重投 500 条离线失败作业")
+                           limit: int | None = None) -> dict:
+    """按原作业 ID 顺序重投本项目的离线失败作业，若原引擎实例已失效则自动切至当前活跃实例。"""
+    if limit is not None:
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise JobInvalid("重投数量上限须为正整数") from exc
+        if limit < 1:
+            raise JobInvalid("重投数量上限须为正整数")
 
     retried: list[int] = []
     skipped_count = remaining_count = 0
     # 同一事务内选取并重投，避免并发请求把同一条新作业各计一次。
-    with transaction():
+    with transaction() as conn:
+        enabled_rows = conn.execute(
+            "SELECT id, engine_code FROM engine_instance WHERE enabled = 1 ORDER BY id DESC"
+        ).fetchall()
+        enabled_ids = {int(r["id"]) for r in enabled_rows}
+        latest_by_engine: dict[str, int] = {}
+        for r in enabled_rows:
+            latest_by_engine.setdefault(str(r["engine_code"]), int(r["id"]))
+
         for row in job_repo.unavailable_retry_candidates(int(project_id)):
             if retry_reason(row, allow_cloud=False, allow_attention=False):
                 skipped_count += 1
-            elif len(retried) >= limit:
+            elif limit is not None and len(retried) >= limit:
                 remaining_count += 1
             else:
-                fresh = job_repo.retry(row, user_id)
+                orig_inst = row["engine_instance_id"] if "engine_instance_id" in row.keys() else None
+                if orig_inst is not None and int(orig_inst) not in enabled_ids:
+                    next_inst = latest_by_engine.get(str(row["provider_code"]))
+                    fresh = job_repo.retry(row, user_id, engine_instance_id=next_inst)
+                else:
+                    fresh = job_repo.retry(row, user_id)
                 retried.append(int(fresh["id"]))
     return {"project_id": int(project_id), "retried_count": len(retried),
             "skipped_count": skipped_count, "remaining_count": remaining_count,

@@ -6,6 +6,9 @@ import uuid
 from db import get_conn, transaction
 
 
+_KEEP_INSTANCE = object()
+
+
 class JobsRetryMixin:
 
     def unavailable_retry_candidates(self, project_id: int) -> list[sqlite3.Row]:
@@ -16,7 +19,8 @@ class JobsRetryMixin:
                    ORDER BY id ASC""", (project_id,)).fetchall()
 
     def retry(self, original: sqlite3.Row, created_by: int | None,
-              *, confirm_uncertain: bool = False) -> sqlite3.Row:
+              *, confirm_uncertain: bool = False,
+              engine_instance_id: int | None | object = _KEEP_INSTANCE) -> sqlite3.Row:
         """重试＝新建一行，原行的日志／成本／错误一个字段都不动。
 
         三件事顺手补上（P0）：
@@ -61,6 +65,9 @@ class JobsRetryMixin:
                 (original["id"],)).fetchone()
             if existing is not None:
                 return existing
+            next_instance_id = (
+                original["engine_instance_id"] if "engine_instance_id" in original.keys() else None
+            ) if engine_instance_id is _KEEP_INSTANCE else engine_instance_id
             cur = conn.execute(
                 """INSERT INTO job
                        (project_id, episode_id, shot_id, capability, kind, execution_mode,
@@ -82,7 +89,7 @@ class JobsRetryMixin:
                      original["cost_micros"], original["currency"],
                      original["pricing_snapshot_json"], billable,
                      original["source_version"] if "source_version" in original.keys() else "",
-                     created_by, original["engine_instance_id"] if "engine_instance_id" in original.keys() else None),
+                     created_by, next_instance_id),
                 )
             conn.execute(
                 """UPDATE job SET superseded_by_job_id = ?,

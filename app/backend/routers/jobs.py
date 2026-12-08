@@ -254,7 +254,7 @@ def retry_job(job_id: int, confirm_uncertain: bool = False,
 
 
 @router.post("/projects/{project_id}/jobs/retry-unavailable")
-def retry_unavailable_jobs(project_id: int, limit: int = Body(200, embed=True),
+def retry_unavailable_jobs(project_id: int, limit: int | None = Body(None, embed=True),
                            user=Depends(require_permission("job:submit"))) -> dict:
     access.ensure(user, project_id, "write")
     try:
