@@ -111,6 +111,7 @@ def _cloud_key_items() -> list[dict]:
         out.append({"env_name": env_name or "", "provider": adapter.code,
                     "label": adapter.label})
     for env_name, provider, label in (
+        ("AUTODL_API_KEY", "autodl", "AutoDL 大模型 API（Kimi-K3 / 豆包生图等）"),
         ("GEMINI_API_KEY", "gemini", "Google Gemini（看图反推 / 生图）"),
         ("OPENAI_API_KEY", "openai", "OpenAI / GPT（GPT Image / 文本）"),
         ("FV_KEY_VOLC", "volcengine", "火山引擎 Volcengine（豆包 Seedream / 文本）"),

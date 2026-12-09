@@ -25,6 +25,7 @@ from db import get_conn
 # 与 migrations/0052 的 CHECK 白名单**必须一致**。两处都写是刻意的冗余：
 # 迁移管"库结构不许写错"，这里管"代码路径不许写错"，CI 有用例比对两处。
 ALLOWED_ENV: tuple[str, ...] = (
+    "AUTODL_API_KEY",
     "DEEPSEEK_API_KEY",
     "DASHSCOPE_API_KEY",
     "GEMINI_API_KEY",
