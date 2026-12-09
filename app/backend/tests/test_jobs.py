@@ -902,3 +902,24 @@ def test_作业列表offset分页(as_role, fresh_project):
     assert filtered.status_code == 200
     assert created[0] not in [j["id"] for j in filtered.json()]
     assert int(filtered.headers["X-Total-Count"]) == int(p1.headers["X-Total-Count"]) - 1
+
+
+def test_单条重试自动切换失效引擎实例(as_role, fresh_project):
+    editor = as_role("editor")
+    project_id = fresh_project()
+    job_id = _submit(editor, project_id).json()["id"]
+    from db import get_conn
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO engine_instance (id, engine_code, display_name, connection_type, endpoint, enabled) "
+            "VALUES (921, 'mock', '旧实例', 'local_http', 'http://127.0.0.1:9921', 0)"
+        )
+        conn.execute(
+            "INSERT INTO engine_instance (id, engine_code, display_name, connection_type, endpoint, enabled) "
+            "VALUES (922, 'mock', '新实例', 'local_http', 'http://127.0.0.1:9922', 1)"
+        )
+        conn.execute("UPDATE job SET status='failed', engine_instance_id=921 WHERE id=?", (job_id,))
+
+    res = editor.post(f"/api/jobs/{job_id}/retry")
+    assert res.status_code == 202, res.text
+    assert res.json()["engine_instance_id"] == 922

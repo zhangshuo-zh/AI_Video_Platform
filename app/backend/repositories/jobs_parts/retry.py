@@ -65,9 +65,25 @@ class JobsRetryMixin:
                 (original["id"],)).fetchone()
             if existing is not None:
                 return existing
-            next_instance_id = (
-                original["engine_instance_id"] if "engine_instance_id" in original.keys() else None
-            ) if engine_instance_id is _KEEP_INSTANCE else engine_instance_id
+            if engine_instance_id is _KEEP_INSTANCE:
+                orig_inst = original["engine_instance_id"] if "engine_instance_id" in original.keys() else None
+                if orig_inst is not None:
+                    active = conn.execute(
+                        "SELECT id FROM engine_instance WHERE id = ? AND enabled = 1",
+                        (int(orig_inst),),
+                    ).fetchone()
+                    if active is None:
+                        latest = conn.execute(
+                            "SELECT id FROM engine_instance WHERE engine_code = ? AND enabled = 1 ORDER BY id DESC LIMIT 1",
+                            (str(original["provider_code"]),),
+                        ).fetchone()
+                        next_instance_id = int(latest["id"]) if latest is not None else None
+                    else:
+                        next_instance_id = int(orig_inst)
+                else:
+                    next_instance_id = None
+            else:
+                next_instance_id = engine_instance_id
             cur = conn.execute(
                 """INSERT INTO job
                        (project_id, episode_id, shot_id, capability, kind, execution_mode,
