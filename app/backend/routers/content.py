@@ -10,6 +10,9 @@ from fastapi import (APIRouter, Body, Depends, File, HTTPException, Query, Reque
 
 from services import asset_candidates, content_operations, content_units, asset_media, asset_random, asset_vision, asset_upscale
 from schemas.assets import (
+    AssetBatchDeleteFailedItem,
+    AssetBatchDeleteIn,
+    AssetBatchDeleteOut,
     AssetGenerationBatchIn,
     AssetGenerationStepOut,
     AssetImageUpscaleIn,
@@ -413,6 +416,36 @@ def delete_asset(asset_id: int,
     ensure_asset(asset_id, user, "write")
     refs = _shots_visible(content_units.asset_reference_rows(asset_id), user)
     return _content_call(asset_media.delete_asset, asset_id, refs)
+
+
+@router.post("/projects/{project_id}/assets/batch-delete", response_model=AssetBatchDeleteOut)
+def batch_delete_assets(project_id: int, payload: AssetBatchDeleteIn,
+                        user=Depends(require_permission("asset:write"))) -> AssetBatchDeleteOut:
+    ensure(user, project_id, "write")
+    deleted_ids: list[int] = []
+    failed: list[AssetBatchDeleteFailedItem] = []
+    for aid in dict.fromkeys(payload.asset_ids):
+        name = ""
+        try:
+            asset_row = ensure_asset(aid, user, "write")
+            name = str(asset_row["name"] or "")
+            if asset_row["project_id"] not in (None, project_id):
+                failed.append(AssetBatchDeleteFailedItem(
+                    asset_id=aid, name=name, status_code=404, detail="资产不属于当前项目",
+                ))
+                continue
+            refs = _shots_visible(content_units.asset_reference_rows(aid), user)
+            asset_media.delete_asset(aid, refs)
+            deleted_ids.append(aid)
+        except content_operations.ContentOperationError as exc:
+            failed.append(AssetBatchDeleteFailedItem(
+                asset_id=aid, name=name, status_code=exc.status_code, detail=exc.detail,
+            ))
+        except HTTPException as exc:
+            failed.append(AssetBatchDeleteFailedItem(
+                asset_id=aid, name=name, status_code=exc.status_code, detail=str(exc.detail),
+            ))
+    return AssetBatchDeleteOut(deleted_ids=deleted_ids, failed=failed)
 
 
 # ---------- 定妆图 ----------

@@ -3,7 +3,7 @@ import { openBatchDrawDialog } from './asset-batch-draw.js';
 import { openCharacterQaDialog } from './asset-character-qa.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindSubChips, escapeHtml, subChipRow } from '../util.js';
+import { bindSubChips, confirmDanger, escapeHtml, run, subChipRow } from '../util.js';
 import { getParam } from '../navstate.js';
 import { currentViewId, openDetail, renderView } from '../router.js';
 import { renderDetail, mountDetail, setAssetGapTarget, setNewAssetKind } from './asset-detail.js';
@@ -53,6 +53,9 @@ const INBOX_SLOT_KEYS = Object.keys(INBOX_SLOTS_BY_KIND.character);
 
 // 筛选状态放模块级：切分类不清空搜索词（指令 §3.1-B 明写"保留搜索词与其他条件"），
 // 批量操作后整页重画也要还在。和项目中心 v0.57 同一条纪律。
+let batchSelectMode = false;
+const selectedAssetIds = new Set();
+
 const KIND_STORAGE_KEY = 'fv.assets.kind';
 let kind = (() => {
   try {
@@ -161,9 +164,11 @@ function assetViewMeta(a, { showGlobalChip = false } = {}) {
 
 function cardHtml(a) {
   const { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText, gapsHtml } = assetViewMeta(a);
+  const checked = selectedAssetIds.has(a.id);
   return `
-    <div class="asset-card" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
+    <div class="asset-card${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-cover ${kindClass}">
+        ${batchSelectMode ? `<label class="asset-select-box" style="position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
         ${cover
           ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
@@ -187,8 +192,10 @@ function cardHtml(a) {
 
 function rowHtml(a) {
   const { canStudio, badge, cover, kindClass, statText, tagsHtml, sumText, gapsHtml } = assetViewMeta(a, { showGlobalChip: true });
+  const checked = selectedAssetIds.has(a.id);
   return `
-    <div class="asset-row" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
+    <div class="asset-row${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
+      ${batchSelectMode ? `<label class="asset-select-box" style="display:flex;align-items:center;padding:0 6px;cursor:pointer"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
       <div class="asset-row-thumb ${kindClass}">
         ${cover
           ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy">`
@@ -269,6 +276,26 @@ function paintGrid(root, list) {
   }
   bindCards(root);
   bindGridHelp(root);
+  syncBatchBar(root, shown);
+}
+
+function syncBatchBar(root, shown) {
+  const bar = root.querySelector('#asset-batch-bar');
+  if (!bar) return;
+  bar.hidden = !batchSelectMode;
+  const delBtn = root.querySelector('#asset-batch-delete-btn');
+  const countEl = root.querySelector('#asset-batch-selected-count');
+  const n = selectedAssetIds.size;
+  if (countEl) countEl.textContent = `已选 ${n} 项`;
+  if (delBtn) {
+    delBtn.disabled = n === 0;
+    delBtn.textContent = n ? `🗑️ 删除所选 (${n})` : '🗑️ 删除所选';
+  }
+  const toggleBtn = root.querySelector('#asset-batch-toggle');
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('primary', batchSelectMode);
+    toggleBtn.textContent = batchSelectMode ? '退出批量' : '☑️ 批量管理';
+  }
 }
 
 /**
@@ -411,9 +438,30 @@ function bindCards(root) {
       window.dispatchEvent(new CustomEvent('app:refresh'));
     });
   });
+  root.querySelectorAll('[data-select-asset]').forEach((chk) => {
+    chk.addEventListener('click', (e) => e.stopPropagation());
+    chk.addEventListener('change', () => {
+      const aid = Number(chk.dataset.selectAsset);
+      if (chk.checked) selectedAssetIds.add(aid);
+      else selectedAssetIds.delete(aid);
+      chk.closest('[data-open]')?.classList.toggle('is-selected', chk.checked);
+      syncBatchBar(root, sortShown(lastList));
+    });
+  });
   root.querySelectorAll('[data-open]').forEach((el) => {
     el.addEventListener('click', (e) => {
-      if (e.target.closest('button') && e.target !== el) return;
+      if (e.target.closest('button, input, label') && e.target !== el) return;
+      if (batchSelectMode) {
+        const aid = Number(el.dataset.open);
+        const chk = el.querySelector('[data-select-asset]');
+        const next = !selectedAssetIds.has(aid);
+        if (next) selectedAssetIds.add(aid);
+        else selectedAssetIds.delete(aid);
+        if (chk) chk.checked = next;
+        el.classList.toggle('is-selected', next);
+        syncBatchBar(root, sortShown(lastList));
+        return;
+      }
       openDetail('assets', Number(el.dataset.open));
     });
   });
@@ -517,6 +565,7 @@ export default {
             </div>
             <input id="asset-search" class="ctl sm" placeholder="搜名称、标签、别名、提示词"
                    value="${escapeHtml(keyword)}">
+            ${canWrite ? `<button type="button" class="btn sm${batchSelectMode ? ' primary' : ''}" id="asset-batch-toggle">${batchSelectMode ? '退出批量' : '☑️ 批量管理'}</button>` : ''}
             ${canWrite ? '<button type="button" class="btn sm" id="asset-codex-batch">Codex 批图</button>' : ''}
             ${store.currentEpisodeId && store.can('doc:read')
               ? '<button class="btn sm" id="asset-preparation">本场待备素材</button>' : ''}
@@ -534,6 +583,13 @@ export default {
         </div>
         ${needsResult.status === 'rejected' ? '<p class="hint">当前集用途缺项暂无法读取。</p>' : ''}
         <div id="asset-active-host">${activeFiltersHtml()}</div>
+        ${canWrite ? `<div class="card-body" id="asset-batch-bar" style="padding:8px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap"${batchSelectMode ? '' : ' hidden'}>
+          <b id="asset-batch-selected-count" style="font-size:13px">已选 ${selectedAssetIds.size} 项</b>
+          <button type="button" class="btn xs" id="asset-batch-select-shown">全选当前筛出</button>
+          <button type="button" class="btn xs" id="asset-batch-clear-sel">清空选择</button>
+          <button type="button" class="btn xs danger" id="asset-batch-delete-btn"${selectedAssetIds.size ? '' : ' disabled'}>${selectedAssetIds.size ? `🗑️ 删除所选 (${selectedAssetIds.size})` : '🗑️ 删除所选'}</button>
+          <span class="t-dim" style="font-size:12px">提示：已被分镜引用的资产会自动跳过保护，不会强制删除。</span>
+        </div>` : ''}
         <div class="card-body" id="asset-grid-box">
           ${gridHtml(shown, list.length, filtering, canWrite)}
         </div>
@@ -613,6 +669,45 @@ export default {
 
     // 卡片：整块可点，标题是真按钮（键盘停得住）。卡内若有别的控件要记得 stopPropagation
     bindCards(root);
+    root.querySelector('#asset-batch-toggle')?.addEventListener('click', () => {
+      batchSelectMode = !batchSelectMode;
+      if (!batchSelectMode) selectedAssetIds.clear();
+      paintGrid(root, lastList);
+    });
+    root.querySelector('#asset-batch-select-shown')?.addEventListener('click', () => {
+      sortShown(lastList).forEach((item) => selectedAssetIds.add(item.id));
+      paintGrid(root, lastList);
+    });
+    root.querySelector('#asset-batch-clear-sel')?.addEventListener('click', () => {
+      selectedAssetIds.clear();
+      paintGrid(root, lastList);
+    });
+    root.querySelector('#asset-batch-delete-btn')?.addEventListener('click', async (e) => {
+      const ids = Array.from(selectedAssetIds);
+      if (!ids.length) return;
+      const go = await confirmDanger({
+        title: `批量删除 ${ids.length} 个资产`,
+        okText: '确认删除',
+        body: `<p>确定要删除选中的 <b>${ids.length}</b> 个资产及其参考图文件吗？此操作不可撤销。</p><p class="t-dim">正被分镜引用的资产，或您无权修改的全局资产将被安全跳过。</p>`,
+      });
+      if (!go) return;
+      let out = null;
+      const ok = await run('批量删除资产', async () => {
+        out = await api.batchDeleteAssets(store.currentId, ids);
+      }, { btn: e.currentTarget });
+      if (!ok || !out) return;
+      const delSet = new Set(out.deleted_ids || []);
+      delSet.forEach((did) => selectedAssetIds.delete(did));
+      const failList = out.failed || [];
+      const summary = failList.length
+        ? `已删除 ${delSet.size} 个资产；${failList.length} 个跳过（如 ${failList[0].name || `#${failList[0].asset_id}`}：${failList[0].detail}）`
+        : `已批量删除 ${delSet.size} 个资产`;
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: summary, kind: failList.length && !delSet.size ? 'err' : 'ok' },
+      }));
+      if (!selectedAssetIds.size) batchSelectMode = false;
+      refresh();
+    });
 
     /* ---------- 批量抽卡工作台弹窗 ---------- */
     root.querySelector('#btn-batch-draw')?.addEventListener('click', () => {

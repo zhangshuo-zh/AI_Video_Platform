@@ -63,6 +63,7 @@ ROUTES = [
     ("GET", "/api/projects/{p}/assets", None, 404),
     ("GET", "/api/projects/{p}/assets/character-qa", None, 404),
     ("POST", "/api/projects/{p}/assets", {"kind": "character", "name": "越权角色"}, 404),
+    ("POST", "/api/projects/{p}/assets/batch-delete", {"asset_ids": [1]}, 404),
     ("POST", "/api/projects/{p}/assets/import-inbox", None, 404),
     ("POST", "/api/projects/{p}/assets/random-character", {}, 404),
     ("POST", "/api/projects/{p}/assets/reroll-attribute", {"field": "hair_accessory"}, 404),

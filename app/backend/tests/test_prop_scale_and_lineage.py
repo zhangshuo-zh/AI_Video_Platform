@@ -181,3 +181,28 @@ def test_random_prop_generates_estimated_dimensions():
         "prop_dimensions": {"length_mm": 100},
     }), kind="character")
     assert char_parsed["prop_dimensions"] == {}
+
+
+def test_batch_delete_assets_partial_success_and_isolation(as_role, fresh_project):
+    client = as_role("editor")
+    p1 = fresh_project()
+    p2 = fresh_project()
+    a1 = client.post(f"/api/projects/{p1}/assets", json={"kind": "prop", "name": "可删道具1"}).json()["id"]
+    a2 = client.post(f"/api/projects/{p1}/assets", json={"kind": "prop", "name": "被引用道具2"}).json()["id"]
+    a3 = client.post(f"/api/projects/{p2}/assets", json={"kind": "prop", "name": "他项目道具3"}).json()["id"]
+
+    ep = client.post(f"/api/projects/{p1}/episodes", json={"title": "第1集", "seq": 1}).json()["id"]
+    client.post(f"/api/episodes/{ep}/shots", json={
+        "seq": 1, "summary": "镜头1", "prompt": "测试", "duration": 4, "asset_ids": [a2],
+    }).raise_for_status()
+
+    resp = client.post(f"/api/projects/{p1}/assets/batch-delete", json={"asset_ids": [a1, a2, a3, a1]})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["deleted_ids"] == [a1]
+    failed = {item["asset_id"]: item for item in body["failed"]}
+    assert set(failed) == {a2, a3}
+    assert failed[a2]["status_code"] == 409
+    assert failed[a3]["status_code"] == 404
+    assert client.get(f"/api/assets/{a1}").status_code == 404
+    assert client.get(f"/api/assets/{a3}").status_code == 200

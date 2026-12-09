@@ -556,6 +556,7 @@ export const api = {
   batchImportAssetCandidates: (aid, body) => send('POST', `/api/assets/${aid}/generated-images/batch`, body),
   assetShots: (id) => get(`/api/assets/${id}/shots`),
   deleteAsset: (id) => send('DELETE', `/api/assets/${id}`),
+  batchDeleteAssets: (pid, assetIds) => send('POST', `/api/projects/${pid}/assets/batch-delete`, { asset_ids: assetIds }),
   uploadAssetImage: (id, file) => {
     const form = new FormData();
     form.append('file', file);

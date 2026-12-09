@@ -396,6 +396,23 @@ class AssetRerollAttrOut(BaseModel):
     ollama_auto_started: bool = False
 
 
+class AssetBatchDeleteIn(BaseModel):
+    """批量删除资产请求。"""
+    asset_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+class AssetBatchDeleteFailedItem(BaseModel):
+    asset_id: int
+    name: str = ""
+    status_code: int
+    detail: str
+
+
+class AssetBatchDeleteOut(BaseModel):
+    deleted_ids: list[int] = []
+    failed: list[AssetBatchDeleteFailedItem] = []
+
+
 class AssetRefinePromptIn(_AssetTextModelIn):
     """通用文本补全 / 提示词扩写请求（支持 ChatGPT 套餐与全文本通道）。"""
     name: str = Field(default="", max_length=120)
