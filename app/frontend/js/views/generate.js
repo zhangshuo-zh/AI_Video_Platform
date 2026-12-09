@@ -630,25 +630,34 @@ export default {
      */
     const alive = () => stats.isConnected;
 
+    const lastHtmlMap = new WeakMap();
+    function setHtmlIfChanged(el, html) {
+      if (!el) return false;
+      if (lastHtmlMap.get(el) === html) return false;
+      lastHtmlMap.set(el, html);
+      el.innerHTML = html;
+      return true;
+    }
+
     function paintWorker() {
       const el = root.querySelector('#gen-worker');
       if (!el) return;
       const online = !!state.worker?.online;
-      el.innerHTML = `<span class="dot ${online ? 'live' : 'idle'}"></span>
-        ${!state.worker ? 'worker 状态读取失败' : online ? 'worker 在线' : 'worker 未接入'}`;
+      setHtmlIfChanged(el, `<span class="dot ${online ? 'live' : 'idle'}"></span>
+        ${!state.worker ? 'worker 状态读取失败' : online ? 'worker 在线' : 'worker 未接入'}`);
     }
 
     function paintError() {
-      if (!state.error) { errorHost.innerHTML = ''; return; }
-      errorHost.innerHTML = `<div class="gen-inline-err">${escapeHtml(state.error)}
-        <button class="btn xs" data-retry-load>重试</button></div>`;
+      if (!state.error) { setHtmlIfChanged(errorHost, ''); return; }
+      setHtmlIfChanged(errorHost, `<div class="gen-inline-err">${escapeHtml(state.error)}
+        <button class="btn xs" data-retry-load>重试</button></div>`);
     }
 
     function paint() {
       if (!alive()) return;
       paintWorker();
-      stats.innerHTML = statsHtml();
-      alerts.innerHTML = alertsHtml();
+      setHtmlIfChanged(stats, statsHtml());
+      setHtmlIfChanged(alerts, alertsHtml());
       paintError();
       // 按「有没有所属项目」拆两批：
       //   有项目的 —— 日常要看的那批，默认全显示；
@@ -672,35 +681,38 @@ export default {
           <span class="t-desc">作业与成本账不会随项目删除而消失（迁移 0039 改 SET NULL 就是为了保住这笔账）。
             它们不进任何项目的成本汇总，也不占日常列表——项目已经不在了，硬算进谁的账都是假账。</span>`);
         }
-        orphanBar.innerHTML = parts.join(' ');
+        setHtmlIfChanged(orphanBar, parts.join(' '));
       }
       if (state.error) {
-        rows.innerHTML = '';
-        empty.innerHTML = '';
+        setHtmlIfChanged(rows, '');
+        setHtmlIfChanged(empty, '');
       } else if (!shown.length) {
-        rows.innerHTML = '';
+        setHtmlIfChanged(rows, '');
         // 只有孤儿作业、又收着的时候，别说「队列是空的」——那是在骗人
-        empty.innerHTML = (orphans.length && !showOrphanJobs)
+        setHtmlIfChanged(empty, (orphans.length && !showOrphanJobs)
           ? emptyBox('这个范围内只有无主作业',
               `<p>${orphans.length} 条所属项目已删除的作业收在下面，点开看。</p>`)
           : auditOnly && state.jobs.length < state.total
-            ? emptyBox('已读取的作业中没有无主记录', '<p>可以继续查看更早的作业。</p>') : emptyHtml();
+            ? emptyBox('已读取的作业中没有无主记录', '<p>可以继续查看更早的作业。</p>') : emptyHtml());
       } else {
-        empty.innerHTML = '';
-        // 走 animateRows：轮询每 3 秒重画一次，新作业进来、跑完的换状态时，
-        // 新行会淡入一次（2px 位移）。没有这层的话整块重绘看着像"屏幕闪了一下
-        // 但说不出哪变了"。整批同时播，不逐条错峰。
-        animateRows(rows, () => { rows.innerHTML = shown.map(rowHtml).join(''); }, 'data-job');
+        setHtmlIfChanged(empty, '');
+        // 走 animateRows：仅当列表 HTML 真实发生变化时才重画与播淡入动画，
+        // 避免每 3 秒轮询在内容未变化时无谓闪烁跳动。
+        const nextRowsHtml = shown.map(rowHtml).join('');
+        if (lastHtmlMap.get(rows) !== nextRowsHtml) {
+          lastHtmlMap.set(rows, nextRowsHtml);
+          animateRows(rows, () => { rows.innerHTML = nextRowsHtml; }, 'data-job');
+        }
       }
       // 翻页条跟着列表一起重画：轮询改了 total（有人新提交作业）也要跟着变。
       if (moreHost) {
-        moreHost.innerHTML = state.error ? '' : pagingError
+        setHtmlIfChanged(moreHost, state.error ? '' : pagingError
           ? `<div class="gen-inline-err"><span>更早的作业读取失败 · ${escapeHtml(pagingError)}</span>
-              <button class="btn xs" data-more>重试</button></div>` : pagerHtml();
+              <button class="btn xs" data-more>重试</button></div>` : pagerHtml());
       }
-      cost.innerHTML = costError
+      setHtmlIfChanged(cost, costError
         ? `<div class="gen-inline-err"><span>成本账读取失败 · ${escapeHtml(costError)}</span>
-            <button class="btn xs" data-retry-cost>重试</button></div>` : costHtml();
+            <button class="btn xs" data-retry-cost>重试</button></div>` : costHtml());
     }
 
     /** 筛选变了就回到第一页：留着上一次翻出来的行，会让人以为新筛选有那些数据。
