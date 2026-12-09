@@ -76,6 +76,11 @@ _PROBES: dict[str, dict] = {
         "base_default": cloud_run.DEFAULT_DEEPSEEK_BASE,
         "path": "/models",
     },
+    "autodl": {
+        "base_env": "AUTODL_BASE_URL",
+        "base_default": cloud_run.DEFAULT_AUTODL_BASE,
+        "path": "/models",
+    },
     "gemini": {
         "base_env": "GEMINI_BASE_URL",
         "base_default": cloud_run.DEFAULT_GEMINI_BASE,

@@ -195,10 +195,56 @@ _GEMINI = Adapter(
 )
 
 
+_AUTODL_TEXT_PARAMS = (
+    Param("max_tokens", "int", 4096, 1, 131072,
+          note="输出上限；长文创作可按需调大"),
+    Param("temperature", "float", None, 0, 2,
+          note="不填＝供应商默认"),
+)
+
+_AUTODL = Adapter(
+    code="autodl",
+    label="AutoDL 大模型 API",
+    capability="text",
+    backend="cloud",
+    aliases=("autodl-api", "autodl.art"),
+    key_env="AUTODL_API_KEY",
+    source="AutoDL 模型广场（2026-12-09 核验）：https://www.autodl.art/large-model/market",
+    params_source="OpenAI Chat Completions 兼容端点（https://www.autodl.art/api/v1）",
+    note="共用 AutoDL 算力账户余额；支持 Kimi-K3 / DeepSeek-V4.1-Flash / GLM-5.3 等模型。",
+    models=tuple(
+        ModelSpec(
+            code=code, label=label, params=_AUTODL_TEXT_PARAMS,
+            prices=(Price(
+                label="输出 token（参考价）", unit="million_token", currency="CNY",
+                amount_micros=out_micros, default_quantity=0.002,
+                source="AutoDL 模型广场（2026-12-09）：实际扣费以 AutoDL 账单为准",
+                note=price_note,
+            ),),
+        )
+        for code, label, out_micros, price_note in (
+            ("Kimi-K3", "Kimi K3（1000K 长文写作）", 100_000_000,
+             "原价输出 ¥100/M（会员7.5折 ¥75/M），输入 ¥20/M（会员 ¥15/M）"),
+            ("DeepSeek-V4.1-Flash", "DeepSeek V4.1 Flash", 8_000_000,
+             "原价输出 ¥8/M（会员5折 ¥4/M），闲时半价"),
+            ("DeepSeek-V4-Pro", "DeepSeek V4 Pro", 24_000_000,
+             "会员 7 折参考价，实际以账单为准"),
+            ("GLM-5.3", "GLM 5.3", 28_000_000,
+             "原价输出 ¥28/M（会员7折 ¥19.6/M），输入 ¥8/M（会员 ¥5.6/M）"),
+            ("MiniMax-M4", "MiniMax M4", 20_000_000,
+             "输出 ¥20/M，输入 ¥5/M"),
+            ("qwen3.7-max", "Qwen 3.7 Max", 20_000_000,
+             "参考上限预估，实际以 AutoDL 账单为准"),
+        )
+    ),
+)
+
+
 # 火山方舟与 MiniMax 仍只登记名字：没有拿到同一口径的模型名/价格，不猜。
 _TEXT_CLOUD = (
     _DEEPSEEK,
     _GEMINI,
+    _AUTODL,
     Adapter(code="volc", label="火山方舟", capability="text", backend="cloud",
             aliases=("volces", "ark", "volcengine"),
             key_env="FV_KEY_VOLC", source="设计稿 §7.3（建议供应商）",

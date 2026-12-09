@@ -27,7 +27,7 @@ import sqlite3
 
 from .types import Param as Param, Price as Price, ModelSpec as ModelSpec, Adapter as Adapter
 from .video import _FASTMETAL as _FASTMETAL, _MLX_VIDEO as _MLX_VIDEO, _WAN as _WAN, _VIDEO_CLOUD as _VIDEO_CLOUD
-from .image import (_MFLUX as _MFLUX, _DRAW_THINGS as _DRAW_THINGS,
+from .image import (_AUTODL_IMAGE as _AUTODL_IMAGE, _MFLUX as _MFLUX, _DRAW_THINGS as _DRAW_THINGS,
                     _COMFYUI as _COMFYUI, _GEMINI_IMAGE as _GEMINI_IMAGE,
                     _OPENAI_IMAGE as _OPENAI_IMAGE, _VOLC_IMAGE as _VOLC_IMAGE)
 from .text import _OLLAMA as _OLLAMA, _DEEPSEEK as _DEEPSEEK, _TEXT_CLOUD as _TEXT_CLOUD
@@ -43,7 +43,7 @@ import runtime
 _audit_log = _get_logger(__name__)
 
 ADAPTERS: tuple[Adapter, ...] = (
-    _FASTMETAL, _MLX_VIDEO, _MFLUX, _DRAW_THINGS, _COMFYUI, _GEMINI_IMAGE, _OPENAI_IMAGE, _VOLC_IMAGE,
+    _FASTMETAL, _MLX_VIDEO, _MFLUX, _DRAW_THINGS, _COMFYUI, _GEMINI_IMAGE, _OPENAI_IMAGE, _VOLC_IMAGE, _AUTODL_IMAGE,
     _OLLAMA, _VOXCPM, _ACE_STEP, *_TEXT_CLOUD, *_VIDEO_CLOUD, *_CLOUD_OTHER,
 )
 

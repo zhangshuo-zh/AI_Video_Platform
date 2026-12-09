@@ -36,6 +36,7 @@ import safenet
 
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
 DEFAULT_GEMINI_BASE = "https://generativelanguage.googleapis.com"
+DEFAULT_AUTODL_BASE = "https://www.autodl.art/api/v1"
 DEFAULT_WAN_KEY_ENV = "DASHSCOPE_API_KEY"
 
 # 供应商 task_id 的合法形状：字母数字下划线连字符，1..128。
@@ -291,10 +292,9 @@ def _usage_text(raw) -> dict:
     return keep
 
 
-def _deepseek(request: dict, result: dict) -> int:
-    """文本：一次 chat/completions，把正文写进 output。"""
+def _openai_chat(base: str, request: dict, result: dict, *, allow_thinking: bool = False) -> int:
+    """OpenAI Chat Completions 兼容文本调用。"""
     params = request.get("params") or {}
-    base = (os.environ.get("DEEPSEEK_BASE_URL") or DEFAULT_DEEPSEEK_BASE).rstrip("/")
     body = {
         "model": request["model"],
         "messages": [{"role": "user", "content": request["prompt"]}],
@@ -304,7 +304,7 @@ def _deepseek(request: dict, result: dict) -> int:
         body["max_tokens"] = int(params["max_tokens"])
     if params.get("temperature") is not None:
         body["temperature"] = float(params["temperature"])
-    if "thinking" in params:
+    if allow_thinking and "thinking" in params:
         body["thinking"] = {"type": "enabled" if params["thinking"] else "disabled"}
 
     secret = os.environ.get(request.get("key_env") or "", "")
@@ -336,6 +336,17 @@ def _deepseek(request: dict, result: dict) -> int:
     _write_atomic_text(out, safe_text)
     result["bytes"] = out.stat().st_size
     return 0
+
+
+def _deepseek(request: dict, result: dict) -> int:
+    """文本：一次 chat/completions，把正文写进 output。"""
+    base = (os.environ.get("DEEPSEEK_BASE_URL") or DEFAULT_DEEPSEEK_BASE).rstrip("/")
+    return _openai_chat(base, request, result, allow_thinking=True)
+
+
+def _autodl_text(request: dict, result: dict) -> int:
+    base = (os.environ.get("AUTODL_BASE_URL") or DEFAULT_AUTODL_BASE).rstrip("/")
+    return _openai_chat(base, request, result, allow_thinking=False)
 
 
 _GEMINI_BLOCKED_REASONS = ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "MAX_TOKENS")
@@ -436,6 +447,47 @@ def _image_reference(request: dict, default_mime: str = "application/octet-strea
     return mimetypes.guess_type(reference.name)[0] or default_mime, data
 
 
+def _save_openai_image_data(data: object, out: Path, timeout: float,
+                            meta: dict, result: dict) -> None:
+    images = data.get("data") if isinstance(data, dict) else None
+    item = images[0] if isinstance(images, list) and images and isinstance(images[0], dict) else {}
+    if item.get("b64_json"):
+        image = base64.b64decode(item["b64_json"], validate=True)
+        if not image:
+            raise _ProviderError("empty_response", "图像接口返回空图片")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+        try:
+            tmp.write_bytes(image)
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
+        size = len(image)
+    elif item.get("url"):
+        size = _download(str(item["url"]), out, timeout)
+    else:
+        raise _ProviderError("empty_response", "图像接口未返回图片")
+    result.update(bytes=size, mime_type="image/png",
+                  response_meta={"created": data.get("created") if isinstance(data, dict) else None, **meta})
+
+
+def _autodl_image(request: dict, result: dict) -> int:
+    params = request.get("params") or {}
+    base = (os.environ.get("AUTODL_BASE_URL") or DEFAULT_AUTODL_BASE).rstrip("/")
+    secret = os.environ.get(request.get("key_env") or "", "")
+    headers = {"Authorization": f"Bearer {secret}"}
+    width = int(params.get("width") or 1024)
+    height = int(params.get("height") or 1024)
+    body = {"model": request["model"], "prompt": request["prompt"], "n": 1, "size": f"{width}x{height}"}
+    timeout = float(request.get("http_timeout") or 120)
+    started = _now_ms()
+    status, _, data = _post_json(f"{base}/images/generations", body, headers, timeout)
+    result["http_status"] = status
+    result["latency_ms"] = _now_ms() - started
+    _save_openai_image_data(data, Path(request["output"]), timeout, {"size": body["size"]}, result)
+    return 0
+
+
 def _openai_image(request: dict, result: dict) -> int:
     params = request.get("params") or {}
     base = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com").rstrip("/")
@@ -466,26 +518,8 @@ def _openai_image(request: dict, result: dict) -> int:
         status, _, data = _post_json(f"{base}/v1/images/generations", {**body, "n": 1}, headers, timeout)
     result["http_status"] = status
     result["latency_ms"] = _now_ms() - started
-    images = data.get("data") if isinstance(data, dict) else None
-    item = images[0] if isinstance(images, list) and images and isinstance(images[0], dict) else {}
-    out = Path(request["output"])
-    if item.get("b64_json"):
-        image = base64.b64decode(item["b64_json"], validate=True)
-        if not image:
-            raise _ProviderError("empty_response", "OpenAI 图像接口返回空图片")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(f".{out.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
-        try:
-            tmp.write_bytes(image)
-            os.replace(tmp, out)
-        finally:
-            tmp.unlink(missing_ok=True)
-        size = len(image)
-    elif item.get("url"):
-        size = _download(str(item["url"]), out, timeout)
-    else:
-        raise _ProviderError("empty_response", "OpenAI 图像接口未返回图片")
-    result.update(bytes=size, mime_type="image/png", response_meta={"created": data.get("created"), "size": body["size"], "quality": body["quality"]})
+    _save_openai_image_data(data, Path(request["output"]), timeout,
+                            {"size": body["size"], "quality": body["quality"]}, result)
     return 0
 
 
@@ -856,6 +890,11 @@ def run(request_path: Path) -> int:
     try:
         if provider == "deepseek":
             code = _deepseek(request, result)
+        elif provider == "autodl":
+            if request.get("capability") == "image":
+                code = _autodl_image(request, result)
+            else:
+                code = _autodl_text(request, result)
         elif provider == "gemini":
             if request.get("capability") == "image":
                 code = _gemini_image(request, result)

@@ -1006,3 +1006,52 @@ def test_cloud_image_bad_reference_fails_before_request(monkeypatch, tmp_path, p
     assert not result["ok"] and result["error"]["code"] == "reference_image_unavailable"
     assert str(tmp_path) not in result["error"]["message"]
     assert not output.exists()
+
+
+def test_autodl_text_and_image_dispatch(monkeypatch, tmp_path):
+    import base64
+    import cloud_probe
+    from adapters_pkg.core import ADAPTERS
+
+    text_adapter = next(a for a in ADAPTERS if a.code == "autodl" and a.capability == "text")
+    img_adapter = next(a for a in ADAPTERS if a.code == "autodl" and a.capability == "image")
+    assert "Kimi-K3" in {m.code for m in text_adapter.models}
+    assert "doubao-seedream-5-0-flash" in {m.code for m in img_adapter.models}
+    assert "autodl" in cloud_probe._PROBES
+
+    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+    monkeypatch.setenv("AUTODL_BASE_URL", "https://www.autodl.art/api/v1")
+
+    calls = []
+
+    def fake_post(url, body, headers, timeout):
+        calls.append((url, body, headers))
+        if url.endswith("/chat/completions"):
+            return 200, {"x-request-id": "req-kimi"}, {
+                "id": "chat-kimi-1",
+                "model": body["model"],
+                "choices": [{"message": {"content": "Kimi K3 创作测试正文"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18},
+            }
+        return 200, {}, {"created": 1, "data": [{"b64_json": base64.b64encode(b"img-bytes").decode()}]}
+
+    monkeypatch.setattr(cloud_run, "_post_json", fake_post)
+    txt_req, txt_res, txt_out = (tmp_path / n for n in ("txt_req.json", "txt_res.json", "txt.txt"))
+    txt_req.write_text(json.dumps({
+        "provider": "autodl", "key_env": "AUTODL_API_KEY", "capability": "text",
+        "model": "Kimi-K3", "prompt": "写一段仙侠开场", "params": {"max_tokens": 512},
+        "output": str(txt_out), "result": str(txt_res),
+    }), encoding="utf-8")
+    assert cloud_run.run(txt_req) == 0
+    assert txt_out.read_text(encoding="utf-8") == "Kimi K3 创作测试正文"
+    assert calls[0][0] == "https://www.autodl.art/api/v1/chat/completions"
+
+    img_req, img_res, img_out = (tmp_path / n for n in ("img_req.json", "img_res.json", "out.png"))
+    img_req.write_text(json.dumps({
+        "provider": "autodl", "key_env": "AUTODL_API_KEY", "capability": "image",
+        "model": "doubao-seedream-5-0-flash", "prompt": "仙侠飞剑", "params": {"width": 1024, "height": 1024},
+        "output": str(img_out), "result": str(img_res),
+    }), encoding="utf-8")
+    assert cloud_run.run(img_req) == 0
+    assert img_out.read_bytes() == b"img-bytes"
+    assert calls[1][0] == "https://www.autodl.art/api/v1/images/generations"

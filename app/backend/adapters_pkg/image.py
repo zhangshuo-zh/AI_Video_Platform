@@ -304,3 +304,27 @@ _VOLC_IMAGE = Adapter(
         )
     ),
 )
+
+_AUTODL_IMAGE_PARAMS = (
+    Param("width", "int", 1024, 256, 2048, required=False),
+    Param("height", "int", 1024, 256, 2048, required=False),
+)
+
+_AUTODL_IMAGE = Adapter(
+    code="autodl", label="AutoDL 大模型 API（图像）",
+    capability="image", backend="cloud", aliases=("autodl-api", "autodl.art"),
+    key_env="AUTODL_API_KEY", source="https://www.autodl.art/large-model/market",
+    params_source="AutoDL /api/v1/images/generations",
+    models=tuple(
+        ModelSpec(code=code, label=label, params=_AUTODL_IMAGE_PARAMS, prices=(
+            Price(label="单张出图（参考价）", unit="image", currency="CNY",
+                  amount_micros=amount, default_quantity=1,
+                  source="https://www.autodl.art/large-model/market"),
+        ))
+        for code, label, amount in (
+            ("doubao-seedream-5-0-flash", "豆包 Seedream 5.0 Flash（AutoDL）", 120_000),
+            ("Z-Image-Turbo", "Z-Image-Turbo（AutoDL）", 100_000),
+            ("Qwen-Image", "Qwen-Image（AutoDL）", 150_000),
+        )
+    ),
+)
