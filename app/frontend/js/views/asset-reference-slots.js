@@ -19,8 +19,9 @@ export const SLOT_DEFS = {
   character: [
     { key: '面部特写', label: '面部特写（封面）', spec: '1:1 · ≥1024px', ratio: 1, minPx: 1024, hint: '默认头像封面，保五官、发饰与眼神不崩', isCover: true },
     { key: '封面定妆', label: '正面定妆照', spec: '3:4 · ≥1024px', ratio: 3 / 4, minPx: 1024, hint: '角色全身正面造型与镜头首帧基准' },
-    { key: '三视图', label: '三视图（正/侧/背）', spec: '16:9 · ≥1536px', ratio: 16 / 9, minPx: 1536, hint: '角色全身正/侧/背一致性基准' },
-    { key: '背面细节', label: '背面高清图', spec: '3:4 · ≥768px', ratio: 3 / 4, minPx: 768, hint: '高清背面视角，补足三视图背面细节' },
+    { key: '侧面90°', label: '侧面 90°', spec: '3:4 · ≥768px', ratio: 3 / 4, minPx: 768, hint: '严格 90° 纯侧面全身照，用于拼合三视图' },
+    { key: '背面180°', aliases: ['背面细节'], label: '背面 180°', spec: '3:4 · ≥768px', ratio: 3 / 4, minPx: 768, hint: '严格 180° 背面全身照，用于拼合三视图' },
+    { key: '三视图', label: '三视图（正/侧/背）', spec: '16:9 · ≥1536px', ratio: 16 / 9, minPx: 1536, hint: '正/侧/背自动拼合标准三视图（亦可手动重拼）' },
   ],
   scene: [
     { key: '全景定调', label: '全景定调（封面）', spec: '16:9 · ≥1280px', ratio: 16 / 9, minPx: 1280, hint: '场景构图与氛围总基准', isCover: true },
@@ -88,10 +89,18 @@ export function assignReferenceSlots(kind, refImages = [], imagePurposes = {}) {
   const byKey = new Map(slots.map((s) => [s.key, null]));
   const usedPaths = new Set();
 
+  const aliasMap = new Map();
+  for (const s of slots) {
+    for (const alias of (s.aliases || [])) {
+      aliasMap.set(alias, s.key);
+    }
+  }
+
   for (const p of refImages) {
     const purpose = (imagePurposes?.[p] || '').trim();
-    if (purpose && byKey.has(purpose) && !byKey.get(purpose)) {
-      byKey.set(purpose, p);
+    const targetKey = byKey.has(purpose) ? purpose : aliasMap.get(purpose);
+    if (targetKey && !byKey.get(targetKey)) {
+      byKey.set(targetKey, p);
       usedPaths.add(p);
     }
   }

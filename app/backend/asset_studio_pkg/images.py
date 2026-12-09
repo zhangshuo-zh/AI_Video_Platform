@@ -188,36 +188,60 @@ def _clean_replaced_images(asset_id: int, paths: list[str]) -> None:
             _logger.warning("asset_slot_cleanup_failed asset=%s error=%s", asset_id, type(exc).__name__)
 
 
+def _maybe_auto_compose_turnaround(asset, variant_id: int | None, purpose: str | None) -> None:
+    if asset["kind"] != "character" or purpose not in ("封面定妆", *_SIDE, *_BACK):
+        return
+    row = asset_repo.get(asset["id"]) if variant_id is None else variant_repo.get(variant_id)
+    if row is None:
+        return
+    refs = set(_images_of(row))
+    purposes = json.loads(row["image_purposes"] or "{}")
+    active_purposes = {purposes.get(ref) for ref in refs}
+    if "三视图" in active_purposes:
+        return
+    if "封面定妆" not in active_purposes:
+        return
+    if not any(p in active_purposes for p in _SIDE) or not any(p in active_purposes for p in _BACK):
+        return
+    try:
+        compose_character_turnaround(asset["id"], variant_id=variant_id)
+    except Exception as exc:  # pragma: no cover - 拼图失败不影响主图入库
+        _logger.warning("auto_compose_turnaround_failed asset_id=%s err=%s", asset["id"], exc)
+
+
 def import_generated_image_tx(asset, payload: AssetImageImportIn, *,
                               generation_step_id: int | None = None) -> dict:
     """文件准备与补偿均在数据库事务外，持锁协调恢复进程。"""
     from .batches import complete_generation_step
 
+    purpose = payload.replace_purpose
+    out = None
     with asset_import_recovery.import_lock():
-        purpose = payload.replace_purpose
         if purpose:
             with transaction() as conn:
                 reused = _reused_slot_image(asset["id"], payload)
                 if reused is not None:
                     complete_generation_step(conn, generation_step_id, reused["path"])
-                    return reused
-        prepared = _prepare_generated_image(asset, payload)
-        stale_paths: list[str] = []
-        try:
-            with transaction() as conn:
-                if purpose:
-                    out, stale_paths = _register_slot_image(prepared, purpose, payload.artifact_index)
-                else:
-                    out = _register_generated_image(prepared)
-                complete_generation_step(conn, generation_step_id, out["path"])
-        except Exception as exc:
-            # 任意登记失败都须撤销已复制的文件／恢复意图，再抛回原错误。
-            _logger.warning("asset_image_register_failed error=%s", type(exc).__name__)
-            asset_import_recovery.discard(prepared["_import_marker"])
-            raise
-        asset_import_recovery.committed(out.pop("_import_marker"))
-        _clean_replaced_images(asset["id"], stale_paths)
-        return out
+                    out = reused
+        if out is None:
+            prepared = _prepare_generated_image(asset, payload)
+            stale_paths: list[str] = []
+            try:
+                with transaction() as conn:
+                    if purpose:
+                        out, stale_paths = _register_slot_image(prepared, purpose, payload.artifact_index)
+                    else:
+                        out = _register_generated_image(prepared)
+                    complete_generation_step(conn, generation_step_id, out["path"])
+            except Exception as exc:
+                # 任意登记失败都须撤销已复制的文件／恢复意图，再抛回原错误。
+                _logger.warning("asset_image_register_failed error=%s", type(exc).__name__)
+                asset_import_recovery.discard(prepared["_import_marker"])
+                raise
+            asset_import_recovery.committed(out.pop("_import_marker"))
+            _clean_replaced_images(asset["id"], stale_paths)
+    _maybe_auto_compose_turnaround(asset, payload.variant_id, purpose)
+    return out
 
 
 
