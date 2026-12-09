@@ -535,6 +535,7 @@ export const api = {
   // 得先搜得到它，否则"跨项目复用"这句话在界面上无处可点
   assets: (pid, kind, scope) => get(`/api/projects/${pid}/assets?` + new URLSearchParams(
       { ...(kind ? { kind } : {}), ...(scope && scope !== 'all' ? { scope } : {}) })),
+  characterQa: (pid) => get(`/api/projects/${pid}/assets/character-qa`),
   createAsset: (pid, body) => send('POST', `/api/projects/${pid}/assets`, body),
   assetImportInbox: (pid) => send('POST', `/api/projects/${pid}/assets/import-inbox`),
   asset: (id) => get(`/api/assets/${id}`),

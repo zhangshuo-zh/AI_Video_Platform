@@ -292,6 +292,14 @@ def translate_asset_prompt_route(project_id: int, payload: AssetTranslatePromptI
     return _asset_text_call(asset_random.translate_asset_prompt, project_id, payload, request, user)
 
 
+@router.get("/projects/{project_id}/assets/character-qa")
+def inspect_project_characters_route(project_id: int,
+                                     user=Depends(require_permission("asset:read"))) -> dict:
+    ensure(user, project_id, "read")
+    from asset_studio_pkg import qa as asset_qa
+    return asset_qa.inspect_project_characters(project_id)
+
+
 @router.get("/assets/{asset_id}", response_model=AssetOut)
 def get_asset(asset_id: int, user=Depends(require_permission("asset:read"))) -> AssetOut:
     ensure_asset(asset_id, user, "read")

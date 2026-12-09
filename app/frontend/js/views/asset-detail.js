@@ -395,12 +395,12 @@ function buildVariantLockPrompt(selectedSet, genderWord, variantDesc) {
   return `${keepClause}; generate a head-to-toe full-body front view standing straight facing viewer on a clean solid white background, ${changeClause} according to: ${variantDesc}`;
 }
 const EXPRESSION_PRESETS = [
-  { key: 'smile', label: '自然微笑', zh: '唇角轻扬的温柔浅笑（抿唇不露齿），眼神柔和放松', en: 'gentle, subtle closed-mouth smile (lips softly closed, no teeth showing), soft warm relaxed eyes, serene demeanor' },
-  { key: 'calm', label: '平静', zh: '日常放松的平静神态，嘴角自然微抿', en: 'calm, relaxed everyday expression with softly closed lips' },
-  { key: 'surprised', label: '惊讶', zh: '睁大双眼、微微张嘴的惊讶神态', en: 'wide-eyed surprised expression with slightly parted lips' },
-  { key: 'shy', label: '害羞', zh: '脸颊与耳尖微红、眼神略向侧下方闪躲的含蓄害羞神态', en: 'subtle shy expression with faintly blushed cheeks and ears, eyes glancing slightly aside' },
-  { key: 'serious', label: '认真', zh: '眉眼微蹙、目光专注坚定的认真/战斗神态', en: 'focused, determined serious combat expression with slightly furrowed brows' },
-  { key: 'aggrieved', label: '委屈', zh: '微微嘟嘴、眼眶湿润略带委屈的撒娇神态', en: 'slightly pouting, teary-eyed aggrieved expression' },
+  { key: 'smile', label: '自然微笑', zh: '嘴角明显上扬、眼角微弯的温柔闭口微笑（抿唇不露齿）', en: 'warm closed-mouth smile with clearly upturned mouth corners, gently raised cheeks, soft crinkling smiling eyes, relaxed cheerful gaze (lips softly closed, no teeth showing)' },
+  { key: 'calm', label: '平静', zh: '日常放松的平静神态，眉眼舒展、双唇自然微合', en: 'calm, peaceful relaxed expression with softly resting neutral lips, relaxed eyebrows, and steady serene gaze' },
+  { key: 'surprised', label: '惊讶', zh: '挑眉瞪眼、双唇明显微张的惊讶神态', en: 'wide-eyed shocked and surprised expression with raised eyebrows and clearly parted open lips' },
+  { key: 'shy', label: '害羞', zh: '脸颊与耳尖明显泛红、眼神害羞侧避的含蓄神态', en: 'noticeably shy blushing expression with rosy cheeks and red ear tips, eyes glancing bashfully aside, softly pressed lips' },
+  { key: 'serious', label: '认真', zh: '双眉紧蹙、目光锐利坚定的战斗/认真神态', en: 'intense focused combat expression with deeply furrowed angry brows, sharp narrowed determined eyes, and firm clenched jaw' },
+  { key: 'aggrieved', label: '委屈', zh: '眉梢下垂、眼眶湿润且明显嘟嘴的委屈神态', en: 'sad aggrieved expression with upturned inner eyebrows, glistening teary eyes, and noticeably pouting downturned lips' },
 ];
 const imageUrl = (path) => `/files/${path}`;
 
@@ -3140,7 +3140,7 @@ export function mountDetail(root, id) {
         : (isPropPlan
           ? (PROP_FOLLOWUP_PROMPTS[sp.purpose] || sp.prompt)
           : (sp.purpose === '面部特写'
-            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`
+            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up with generous white headroom above top of hair and hairpin so the crown is never cropped; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`
             : (sp.purpose === '背面细节'
               ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
               : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous wide empty white space separating each silhouette so sleeves and robes never touch or overlap, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`))),
@@ -3937,7 +3937,7 @@ export function mountDetail(root, id) {
         const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
         const steps = items.map((expr) => {
           const purpose = `表情·${expr.label}`;
-          const promptText = `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, clean solid white background, NO text or grid) showing expression: ${expr.en}`;
+          const promptText = `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, generous white headroom above top of hair and hairpin so the crown is never cropped, clean solid white background, NO text or grid) showing expression: ${expr.en}`;
           return {
               purpose,
               label: variant ? `${variant.name}·${expr.label}` : expr.label,
@@ -4066,7 +4066,7 @@ export function mountDetail(root, id) {
             },
             {
               key: 'closeup', purpose: '面部特写', label: '面部特写', width: 1024, height: 1024,
-              prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
+              prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up with generous white headroom above top of hair and hairpin so the crown is never cropped; do NOT show waist, belt, skirt, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
             },
             {
               key: 'back', purpose: '背面细节', label: '背面细节', width: 768, height: 1024,
@@ -4319,7 +4319,7 @@ export function mountDetail(root, id) {
         },
         {
           purpose: '面部特写', label: '面部特写',
-          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up so the face and shoulders fill most of the square frame; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
+          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up with generous white headroom above top of hair and hairpin so the crown is never cropped; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
           params: useMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
         },
         {

@@ -20,12 +20,12 @@ import {
 } from '../comfyui.js';
 
 const EXPRESSION_PRESETS = [
-  { key: 'smile', label: '自然微笑', en: 'gentle, subtle closed-mouth smile (lips softly closed, no teeth showing), soft warm relaxed eyes, serene demeanor', defaultOn: true },
-  { key: 'calm', label: '平静', en: 'calm, relaxed everyday expression with softly closed lips', defaultOn: true },
-  { key: 'surprised', label: '惊讶', en: 'wide-eyed surprised expression with slightly parted lips', defaultOn: true },
-  { key: 'shy', label: '害羞', en: 'subtle shy expression with faintly blushed cheeks and ears, eyes glancing slightly aside', defaultOn: false },
-  { key: 'serious', label: '认真', en: 'focused, determined serious combat expression with slightly furrowed brows', defaultOn: false },
-  { key: 'aggrieved', label: '委屈', en: 'slightly pouting, teary-eyed aggrieved expression', defaultOn: false },
+  { key: 'smile', label: '自然微笑', en: 'warm closed-mouth smile with clearly upturned mouth corners, gently raised cheeks, soft crinkling smiling eyes, relaxed cheerful gaze (lips softly closed, no teeth showing)', defaultOn: true },
+  { key: 'calm', label: '平静', en: 'calm, peaceful relaxed expression with softly resting neutral lips, relaxed eyebrows, and steady serene gaze', defaultOn: true },
+  { key: 'surprised', label: '惊讶', en: 'wide-eyed shocked and surprised expression with raised eyebrows and clearly parted open lips', defaultOn: true },
+  { key: 'shy', label: '害羞', en: 'noticeably shy blushing expression with rosy cheeks and red ear tips, eyes glancing bashfully aside, softly pressed lips', defaultOn: false },
+  { key: 'serious', label: '认真', en: 'intense focused combat expression with deeply furrowed angry brows, sharp narrowed determined eyes, and firm clenched jaw', defaultOn: false },
+  { key: 'aggrieved', label: '委屈', en: 'sad aggrieved expression with upturned inner eyebrows, glistening teary eyes, and noticeably pouting downturned lips', defaultOn: false },
 ];
 
 const KIND_LABELS = { character: '角色', scene: '场景', prop: '道具' };
@@ -310,8 +310,8 @@ function buildStepsForAsset({
           purpose: '面部特写',
           label: '面部特写',
           prompt: useTwoStage
-            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait facing viewer on a clean solid white background`
-            : buildLeadPrompt(`${styleEn}, tight head-and-shoulders close-up portrait facing viewer, pure solid white background`, '角色面部特写，纯白背景：'),
+            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait facing viewer with generous white headroom above top of hair and hairpin so the crown is never cropped, on a clean solid white background`
+            : buildLeadPrompt(`${styleEn}, tight head-and-shoulders close-up portrait facing viewer, generous white headroom above top of hair and hairpin, pure solid white background`, '角色面部特写，顶部留白，纯白背景：'),
           width: 1024,
           height: 1024,
           neg: negCommon,
@@ -335,7 +335,7 @@ function buildStepsForAsset({
         rawSteps.push({
           purpose: `表情·${expr.label}`,
           label: `表情·${expr.label}`,
-          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, clean solid white background, NO text or grid) showing expression: ${expr.en}`,
+          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, generous white headroom above top of hair and hairpin so the crown is never cropped, clean solid white background, NO text or grid) showing expression: ${expr.en}`,
           width: 1024,
           height: 1024,
           neg: negCommon,

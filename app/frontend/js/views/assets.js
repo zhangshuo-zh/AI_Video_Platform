@@ -1,5 +1,6 @@
 import { openAssetPreparation } from './asset-preparation.js';
 import { openBatchDrawDialog } from './asset-batch-draw.js';
+import { openCharacterQaDialog } from './asset-character-qa.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import { bindSubChips, escapeHtml, subChipRow } from '../util.js';
@@ -491,6 +492,7 @@ export default {
         <p>${escapeHtml(project.name)} · 定妆图与一致性提示词只在这里改，镜头只引用</p>
         <div class="right">
           ${canWrite && store.can('job:submit') ? '<button type="button" class="btn" id="btn-batch-draw" title="一键批量随机抽卡并提交后台生图队列">🎲 批量抽卡</button>' : ''}
+          <button type="button" class="btn" id="btn-character-qa" title="自动扫描当前项目角色图：检测表情撞脸、发冠贴顶裁切与视图缺失">🔍 形象质检</button>
           ${canWrite ? '<button class="btn primary" id="btn-new-asset">新建资产</button>' : ''}
           ${subChipRow(WS_LABELS, wsIndex())}
         </div>
@@ -619,6 +621,10 @@ export default {
         project: store.current,
         onComplete: () => refresh(),
       });
+    });
+
+    root.querySelector('#btn-character-qa')?.addEventListener('click', () => {
+      openCharacterQaDialog({ projectId: store.currentId });
     });
 
     /* ---------- 新建资产（直接进入空白详情建档页） ---------- */
