@@ -299,17 +299,14 @@ function statsHtml() {
   // 走的是 `_scope(project_ids)`），它不知道 `q`／`status`／`capability`／`mode`。
   // 所以一旦有额外筛选，两者口径就不是一回事（"共 N" 会变成项目总数，
   // 而显示的是搜索结果），那种情况下宁可不显示，也不能给假分母。
-  const shown = state.projectId === '__orphan__'
-    ? state.jobs.filter((j) => j.project_id == null).length : state.jobs.length;
-  const total = Number(costs?.total_jobs) || 0;
-  const narrowed = Boolean(state.projectId === '__orphan__' || state.q || state.status || state.capability || state.mode);
-  const totalNote = (!narrowed && total > shown)
-    ? ` <i class="t-desc">／共 ${total}</i>` : '';
+  const matched = state.projectId === '__orphan__'
+    ? state.jobs.filter((j) => j.project_id == null).length
+    : (Number.isFinite(Number(state.total)) && state.total > 0 ? state.total : state.jobs.length);
   return `
     <span class="gen-stat"><b>${q?.queued ?? '—'}</b> 等待</span>
     <span class="gen-stat"><b>${q?.running ?? '—'}</b> 运行</span>
-    <span class="gen-stat"><b>${state.error ? '—' : shown}</b> 当前筛选${state.error ? '' : totalNote}</span>
-    <span class="gen-stat"><b>${costs ? pending : '—'}</b> 笔待核对</span>
+    <span class="gen-stat" title="符合当前筛选条件的作业总数"><b>${state.error ? '—' : matched}</b> 当前匹配</span>
+    <span class="gen-stat" title="云端费用待对账笔数（与作业运行状态的「待核对」不同）"><b>${costs ? pending : '—'}</b> 笔待对账</span>
     <span class="gen-stat"><b>${costs ? machineTime(costs.local?.elapsed_ms) : '—'}</b> 本地机时</span>
     ${unpriced ? `<span class="chip amber">${unpriced} 笔云端作业没记价</span>` : ''}`;
 }
@@ -340,7 +337,7 @@ function costHtml() {
     <div class="cost-tile">
       <div class="cost-top"><span>${escapeHtml(c.currency)}</span>
         <b>${money(c.total_micros, c.currency)}</b></div>
-      <div class="cost-meta">${c.jobs} 笔 · 其中待核对 ${c.pending} 笔</div>
+      <div class="cost-meta">${c.jobs} 笔 · 其中待对账 ${c.pending} 笔</div>
       <div class="cost-caps">
         ${c.by_capability.map((x) => `<span class="cost-cap">
           <span>${escapeHtml(x.capability_label)}</span>
