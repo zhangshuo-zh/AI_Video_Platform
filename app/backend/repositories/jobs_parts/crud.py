@@ -14,7 +14,8 @@ def _listing_where(project_ids: list[int] | None, status: str | None,
                    capability: str | None, statuses: list[str] | None,
                    execution_mode: str | None, keyword: str | None,
                    episode_id: int | None, shot_id: int | None,
-                   refs_prefix: str | None) -> tuple[str, list[int | str]]:
+                   refs_prefix: str | None,
+                   hide_superseded: bool = False) -> tuple[str, list[int | str]]:
     conds: list[str] = []
     args: list[int | str] = []
     if project_ids is not None:
@@ -48,6 +49,8 @@ def _listing_where(project_ids: list[int] | None, status: str | None,
         # keyword 与 refs_prefix 守同一条纪律：通配符一律转义后再进 LIKE。
         conds.append("""(CAST(id AS TEXT) = ? OR prompt_snapshot LIKE ? ESCAPE '\\')""")
         args += [keyword, f"%{_like_escape(keyword)}%"]
+    if hide_superseded:
+        conds.append("NOT (superseded_by_job_id IS NOT NULL AND status != 'succeeded')")
     return " AND ".join(conds) or "1", args
 
 
@@ -135,7 +138,8 @@ class JobsCrudMixin:
              shot_id: int | None = None,
              refs_prefix: str | None = None,
              before_id: int | None = None,
-             offset: int = 0, *,
+             offset: int = 0,
+             hide_superseded: bool = False, *,
              conn: sqlite3.Connection | None = None) -> list[sqlite3.Row]:
         """project_ids=None 表示管理员看全部；空列表表示一个都看不见。
 
@@ -160,7 +164,8 @@ class JobsCrudMixin:
         if project_ids is not None and not project_ids:
             return []
         where, args = _listing_where(project_ids, status, capability, statuses,
-                                     execution_mode, keyword, episode_id, shot_id, refs_prefix)
+                                     execution_mode, keyword, episode_id, shot_id, refs_prefix,
+                                     hide_superseded)
         if before_id is not None:
             where += " AND id < ?"
             args.append(before_id)
@@ -187,13 +192,15 @@ class JobsCrudMixin:
                      statuses: builtins.list[str] | None = None, execution_mode: str | None = None,
                      keyword: str | None = None, episode_id: int | None = None,
                      shot_id: int | None = None,
-                     refs_prefix: str | None = None, *,
+                     refs_prefix: str | None = None,
+                     hide_superseded: bool = False, *,
                      conn: sqlite3.Connection | None = None) -> int:
         """与列表同口径的总数，覆盖当前筛选的全部页。"""
         if project_ids is not None and not project_ids:
             return 0
         where, args = _listing_where(project_ids, status, capability, statuses,
-                                     execution_mode, keyword, episode_id, shot_id, refs_prefix)
+                                     execution_mode, keyword, episode_id, shot_id, refs_prefix,
+                                     hide_superseded)
         with get_conn() if conn is None else nullcontext(conn) as conn:
             return int(conn.execute(
                 f"SELECT COUNT(*) FROM job WHERE {where}", args).fetchone()[0])

@@ -890,3 +890,15 @@ def test_作业列表offset分页(as_role, fresh_project):
     assert p3.status_code == 200
     assert p3.headers["X-Total-Count"] == p1.headers["X-Total-Count"]
     assert [j["id"] for j in p3.json()][0] == created[0]
+
+    # hide_superseded=true 应过滤掉已被重试取代的旧失败作业
+    from db import get_conn
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE job SET status = 'failed', superseded_by_job_id = ? WHERE id = ?",
+            (created[4], created[0]),
+        )
+    filtered = editor.get(f"/api/jobs?project_id={project_id}&hide_superseded=true")
+    assert filtered.status_code == 200
+    assert created[0] not in [j["id"] for j in filtered.json()]
+    assert int(filtered.headers["X-Total-Count"]) == int(p1.headers["X-Total-Count"]) - 1

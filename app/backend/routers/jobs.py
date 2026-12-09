@@ -112,6 +112,7 @@ def list_jobs(response: Response,
               q: str | None = None, limit: int = Query(100, ge=1),
               before_id: int | None = None,
               offset: int = Query(0, ge=0),
+              hide_superseded: bool = False,
               user=Depends(require_permission("job:read"))) -> list[JobOut]:
     """队列列表。episode_id／shot_id 是给创作中心分镜表用的窄筛选。
 
@@ -148,7 +149,8 @@ def list_jobs(response: Response,
               execution_mode=execution_mode,
               keyword=(q or "").strip()[:200] or None,
               episode_id=episode_id, shot_id=shot_id)
-    rows, total = services.job_page(ids, kw, limit, before_id, offset)
+    rows, total = services.job_page(ids, kw, limit, before_id, offset,
+                                    hide_superseded=hide_superseded)
     response.headers["X-Total-Count"] = str(total)
     # 跨端口取不到这个头，除非显式放行；前端同源部署时不受影响，
     # 但本地 5173 调 8000 的开发形态要靠它才能读到分母。

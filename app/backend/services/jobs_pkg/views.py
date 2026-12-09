@@ -178,7 +178,8 @@ class JobFilters(TypedDict):
 
 def job_page(project_ids: list[int] | None, filters: JobFilters,
              limit: int, before_id: int | None,
-             offset: int = 0) -> tuple[list[Row], int]:
+             offset: int = 0,
+             hide_superseded: bool = False) -> tuple[list[Row], int]:
     """分页列表与筛选总数共享同一个 WAL 读快照。"""
     if project_ids == []:
         return [], 0
@@ -186,8 +187,10 @@ def job_page(project_ids: list[int] | None, filters: JobFilters,
     offset = max(0, int(offset or 0))
     with read_snapshot() as conn:
         rows = job_repo.list(project_ids, limit=limit, before_id=before_id,
-                             offset=offset, conn=conn, **filters)
+                             offset=offset, hide_superseded=hide_superseded,
+                             conn=conn, **filters)
         if before_id is None and offset == 0 and len(rows) < limit:
             return rows, len(rows)
-        total = job_repo.count_listed(project_ids, conn=conn, **filters)
+        total = job_repo.count_listed(project_ids, hide_superseded=hide_superseded,
+                                      conn=conn, **filters)
     return rows, total

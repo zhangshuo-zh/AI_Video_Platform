@@ -249,18 +249,14 @@ function pagerHtml() {
   const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
   const current = Math.min(Math.max(1, state.page), totalPages);
   const auditOnly = state.projectId === '__orphan__';
-  const baseRows = auditOnly
-    ? state.jobs.filter((j) => j.project_id == null)
-    : (showOrphanJobs ? state.jobs : state.jobs.filter((j) => j.project_id != null));
-  const hideSuperseded = !state.status && !state.q && !showSupersededJobs;
-  const visible = hideSuperseded
-    ? baseRows.filter((j) => !isSupersededOldJob(j)).length
-    : baseRows.length;
+  const visible = auditOnly
+    ? state.jobs.filter((j) => j.project_id == null).length
+    : (showOrphanJobs ? state.jobs.length : state.jobs.filter((j) => j.project_id != null).length);
   const hiddenOrphans = auditOnly ? 0 : loaded - visible;
   const count = (auditOnly
-    ? `<span class="t-desc">第 ${current} / ${totalPages} 页 · 本页 ${visible} 条无主作业 · 共 ${total} 条`
-    : `<span class="t-desc">第 ${current} / ${totalPages} 页 · 本页显示 ${visible} / 共 ${total} 条`)
-    + (hiddenOrphans > 0 ? `（另有 ${hiddenOrphans} 条无主作业折叠中）` : '')
+    ? `<span class="t-desc gen-pager-info">第 ${current} / ${totalPages} 页 · 本页 ${visible} 条无主作业 · 共 ${total} 条`
+    : `<span class="t-desc gen-pager-info">第 ${current} / ${totalPages} 页 · 本页 ${visible} / 共 ${total} 条`)
+    + (hiddenOrphans > 0 ? `（另有 ${hiddenOrphans} 条无主折叠）` : '')
     + '</span>';
   const sizeOpts = PAGE_SIZE_OPTIONS.map((n) =>
     `<option value="${n}" ${n === state.pageSize ? 'selected' : ''}>${n} 条/页</option>`).join('');
@@ -270,19 +266,19 @@ function pagerHtml() {
   }).join('');
   const statusMark = state.paging ? '<span class="gen-more-spin">翻页中</span>' : '';
   return `<div class="gen-more-row gen-pager">
-    <div class="gen-pager-nav">
-      <button type="button" class="btn xs" data-page="1" ${current <= 1 || state.paging ? 'disabled' : ''}>首页</button>
-      <button type="button" class="btn xs" data-page="${current - 1}" ${current <= 1 || state.paging ? 'disabled' : ''}>上一页</button>
-      ${navBtns}
-      <button type="button" class="btn xs" data-page="${current + 1}" ${current >= totalPages || state.paging ? 'disabled' : ''}>下一页</button>
-      <button type="button" class="btn xs" data-page="${totalPages}" ${current >= totalPages || state.paging ? 'disabled' : ''}>末页</button>
-    </div>
-    <div class="gen-pager-ctrl">
-      <select id="gen-page-size" class="ctl xs" aria-label="每页展示条数">${sizeOpts}</select>
-      <label class="gen-page-jump">跳至 <input id="gen-page-input" class="ctl xs" type="number" min="1" max="${totalPages}" value="${current}" aria-label="页码"> 页</label>
-      ${statusMark}
-    </div>
     ${count}
+    <div class="gen-pager-controls">
+      ${statusMark}
+      <select id="gen-page-size" class="ctl xs" aria-label="每页展示条数">${sizeOpts}</select>
+      <div class="gen-pager-nav">
+        <button type="button" class="btn xs" data-page="1" ${current <= 1 || state.paging ? 'disabled' : ''}>首页</button>
+        <button type="button" class="btn xs" data-page="${current - 1}" ${current <= 1 || state.paging ? 'disabled' : ''}>上一页</button>
+        ${navBtns}
+        <button type="button" class="btn xs" data-page="${current + 1}" ${current >= totalPages || state.paging ? 'disabled' : ''}>下一页</button>
+        <button type="button" class="btn xs" data-page="${totalPages}" ${current >= totalPages || state.paging ? 'disabled' : ''}>末页</button>
+      </div>
+      <label class="gen-page-jump">跳至 <input id="gen-page-input" class="ctl xs" type="number" min="1" max="${totalPages}" value="${current}" aria-label="页码"> 页</label>
+    </div>
   </div>`;
 }
 
@@ -390,6 +386,7 @@ function filtersHtml() {
     <select id="gen-capability" aria-label="按能力筛选" class="ctl">${capOpts.join('')}</select>
     <select id="gen-mode" aria-label="按执行方式筛选" class="ctl">${modeOpts.join('')}</select>
     <input id="gen-q" aria-label="搜索作业号或提示词" class="ctl" placeholder="搜作业号或提示词" value="${escapeHtml(state.q)}">
+    <label class="gen-filter-check" title="默认隐藏已被重投取代的历史旧失败作业，勾选可查看全量"><input type="checkbox" id="gen-show-superseded" ${showSupersededJobs ? 'checked' : ''}> 显示已重投旧记录</label>
     <button class="btn xs" id="gen-refresh">刷新</button>`;
 }
 
@@ -665,19 +662,9 @@ export default {
       // 不再折叠，也不用再给一行「点开看」。
       const auditOnly = state.projectId === '__orphan__';
       if (auditOnly) showOrphanJobs = true;
-      const baseShown = auditOnly ? orphans : showOrphanJobs ? state.jobs : live;
-      const foldSuperseded = !state.status && !state.q;
-      const supersededRows = foldSuperseded ? baseShown.filter(isSupersededOldJob) : [];
-      const shown = (foldSuperseded && !showSupersededJobs)
-        ? baseShown.filter((j) => !isSupersededOldJob(j))
-        : baseShown;
+      const shown = auditOnly ? orphans : showOrphanJobs ? state.jobs : live;
       if (orphanBar) {
         const parts = [];
-        if (!state.error && supersededRows.length) {
-          parts.push(`<button class="btn xs" id="gen-superseded-toggle">
-            ${showSupersededJobs ? '收起已重投的旧失败行'
-              : `已折叠 ${supersededRows.length} 条已重投的旧失败行（点开看）`}</button>`);
-        }
         if (!state.error && orphans.length && !auditOnly) {
           parts.push(`<button class="btn xs" id="gen-orphan-toggle">
             ${showOrphanJobs ? '收起无主作业'
@@ -742,6 +729,7 @@ export default {
             status: state.status,
             capability: state.capability, execution_mode: state.mode,
             q: state.q, limit: state.pageSize, offset,
+            hide_superseded: (!state.q && !showSupersededJobs) ? 'true' : undefined,
           }),
           // 成本汇总同样不能吃哨兵值：__orphan__ 传给后端会 404。
           // 无主作业不进任何项目的账（迁移 0039 的口径），所以这里传 undefined。
@@ -2476,6 +2464,11 @@ export default {
       if (!e.target.closest('#gen-orphan-toggle')) return;
       showOrphanJobs = !showOrphanJobs;
       paint();
+    });
+    root.querySelector('#gen-show-superseded')?.addEventListener('change', (e) => {
+      showSupersededJobs = Boolean(e.target.checked);
+      resetPaging();
+      refresh();
     });
     root.querySelector('#gen-status')?.addEventListener('change', (e) => {
       resetPaging();
