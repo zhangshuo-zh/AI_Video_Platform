@@ -30,7 +30,7 @@ _DEFAULT_DASHSCOPE_MODEL = "qwen-vl-max-latest"
 _DASHSCOPE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
 _VISION_MODEL = re.compile(r"(?:qwen[\w.]*-?vl|vision|llava|minicpm-v|gemma3(?!n)|pixtral|internvl|moondream)", re.I)
 _SLOTS_BY_KIND = {
-    "character": ("封面定妆", "三视图", "面部特写", "背面细节"),
+    "character": ("封面定妆", "三视图", "面部特写", "侧面90°", "背面180°", "背面细节"),
     "scene": ("全景定调", "机位结构", "光影时段", "材质细节"),
     "prop": ("正面全貌", "材质细节", "比例对照", "展开状态"),
 }
@@ -38,6 +38,8 @@ _SLOT_FOCUS = {
     "封面定妆": "定基准造型和主配色，背景和姿势仅供观察",
     "三视图": "核对三面轮廓、比例和背部结构，正侧背是同一对象",
     "面部特写": "核对五官、瞳色和发饰，忽略临时表情",
+    "侧面90°": "核对侧面轮廓、头身比例和服装侧面层次",
+    "背面180°": "核对背面轮廓、发型和服装背部结构",
     "背面细节": "核对后部层次、饰件位置和材质",
     "全景定调": "定空间布局、常态色调和整体材质",
     "机位结构": "核对空间结构和固定物体的相对位置，忽略当前镜头方向",

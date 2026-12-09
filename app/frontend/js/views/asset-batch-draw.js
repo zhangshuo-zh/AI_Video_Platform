@@ -19,14 +19,14 @@ import {
   rememberedLora,
 } from '../comfyui.js';
 
-const EXPRESSION_PRESETS = [
-  { key: 'smile', label: '自然微笑', en: 'warm closed-mouth smile with clearly upturned mouth corners, gently raised cheeks, soft crinkling smiling eyes, relaxed cheerful gaze (lips softly closed, no teeth showing)', defaultOn: true },
-  { key: 'calm', label: '平静', en: 'calm, peaceful relaxed expression with softly resting neutral lips, relaxed eyebrows, and steady serene gaze', defaultOn: true },
-  { key: 'surprised', label: '惊讶', en: 'wide-eyed shocked and surprised expression with raised eyebrows and clearly parted open lips', defaultOn: true },
-  { key: 'shy', label: '害羞', en: 'noticeably shy blushing expression with rosy cheeks and red ear tips, eyes glancing bashfully aside, softly pressed lips', defaultOn: false },
-  { key: 'serious', label: '认真', en: 'intense focused combat expression with deeply furrowed angry brows, sharp narrowed determined eyes, and firm clenched jaw', defaultOn: false },
-  { key: 'aggrieved', label: '委屈', en: 'sad aggrieved expression with upturned inner eyebrows, glistening teary eyes, and noticeably pouting downturned lips', defaultOn: false },
-];
+import {
+  EXPRESSION_PRESETS,
+  PROP_FOLLOWUP_PROMPTS,
+  SCENE_FOLLOWUP_PROMPTS,
+  buildCharacterBackPrompt,
+  buildCharacterCloseupPrompt,
+  buildCharacterSidePrompt,
+} from '../asset-slots.js';
 
 const KIND_LABELS = { character: '角色', scene: '场景', prop: '道具' };
 
@@ -61,17 +61,6 @@ const GENRE_PROP_EN = {
   apocalypse: 'post-apocalyptic improvised gear, worn metal leather and scratches',
   western_fantasy: 'Western fantasy and steampunk artifact, brass gears etched leather and crystal',
   cute_comedy: 'charming stylized everyday prop, rounded shapes and clean pastel materials',
-};
-
-const SCENE_FOLLOWUP_PROMPTS = {
-  '机位结构': 'Dramatically relocate the camera far above and diagonally to the side (do NOT keep the ground-level eye-level frontal framing or centered symmetry of the reference image): render an elevated 45-degree high-angle bird\'s-eye aerial shot looking diagonally down over the exact same environment, architecture, structures, pathways, and focal landmarks from the reference image, clearly showing top-down spatial layout and relative positions, quiet uninhabited architectural environment',
-  '光影时段': 'Relight the exact same architecture and environment from the reference image into a balanced golden twilight dusk atmosphere: warm low-angle sunlight breaking diagonally through mist, cool blue-slate shadow fill across the stone surfaces, gentle warm lanterns with volumetric light, and natural filmic color balance (avoid oversaturated orange or red cast), quiet uninhabited architectural environment',
-  '材质细节': 'Zoom in tightly for a macro close-up still-life detail shot focusing strictly on the architectural surface textures, stone, wood, metal craftsmanship, floor materials, and signature environmental props from the reference image; shallow depth of field, tight framing, quiet uninhabited environment',
-};
-
-const PROP_FOLLOWUP_PROMPTS = {
-  '比例对照': 'Change layout from the single angled view in the reference image into a 3-view orthographic prop turnaround sheet (still life product render): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale reference bar on a pure solid white background, preserving the exact prop materials and markings',
-  '材质细节': 'Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp/hinge craftsmanship, patina, and material grain from the reference image (crop tightly so the full prop is NOT visible; shallow depth of field, still life macro photography on a clean neutral background)',
 };
 
 function parseModelVal(val) {
@@ -296,36 +285,36 @@ function buildStepsForAsset({
     if (isFull) {
       rawSteps.push(
         {
-          purpose: '三视图',
-          label: '三视图（正/侧/背）',
+          purpose: '侧面90°',
+          label: '侧面90°（单人纯侧）',
           prompt: useTwoStage
-            ? `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY: [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right; [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background`
-            : buildLeadPrompt(`${styleEn}, three-view character turnaround sheet, front side and back full body on pure white background`, '角色正/侧/背三视图设定稿，纯白背景：'),
-          width: 1536,
-          height: 864,
-          neg: negThreeView,
+            ? buildCharacterSidePrompt(genderWord)
+            : buildLeadPrompt(`${styleEn}, single full-body figure in strict 90-degree side profile facing right, pure solid white background`, '角色严格90°单人纯侧面全身图，纯白背景：'),
+          width: 768,
+          height: 1024,
+          neg: negFullBody,
+          isLead: false,
+        },
+        {
+          purpose: '背面180°',
+          label: '背面180°（单人背面）',
+          prompt: useTwoStage
+            ? buildCharacterBackPrompt(genderWord)
+            : buildLeadPrompt(`${styleEn}, full body strictly from behind, back view facing away, pure solid white background`, '角色背面全身图，纯白背景：'),
+          width: 768,
+          height: 1024,
+          neg: `${negFullBody}, face, eyes, front view`,
           isLead: false,
         },
         {
           purpose: '面部特写',
           label: '面部特写',
           prompt: useTwoStage
-            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait facing viewer with generous white headroom above top of hair and hairpin so the crown is never cropped, on a clean solid white background`
+            ? buildCharacterCloseupPrompt(genderWord, false)
             : buildLeadPrompt(`${styleEn}, tight head-and-shoulders close-up portrait facing viewer, generous white headroom above top of hair and hairpin, pure solid white background`, '角色面部特写，顶部留白，纯白背景：'),
           width: 1024,
           height: 1024,
           neg: negCommon,
-          isLead: false,
-        },
-        {
-          purpose: '背面细节',
-          label: '背面细节',
-          prompt: useTwoStage
-            ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure strictly from behind, facing away from viewer, back of head visible, no face visible, clean solid white background`
-            : buildLeadPrompt(`${styleEn}, full body strictly from behind, back view facing away, pure solid white background`, '角色背面全身图，纯白背景：'),
-          width: 768,
-          height: 1024,
-          neg: `${negFullBody}, face, eyes, front view`,
           isLead: false,
         },
       );

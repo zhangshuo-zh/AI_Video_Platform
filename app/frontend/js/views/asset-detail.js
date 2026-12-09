@@ -23,6 +23,14 @@ import { gotoEntry } from '../goto.js';
 import { closeDetail, openDetail } from '../router.js';
 import { setStudioTarget } from './asset-workspaces.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
+import {
+  EXPRESSION_PRESETS,
+  PROP_FOLLOWUP_PROMPTS,
+  SCENE_FOLLOWUP_PROMPTS,
+  buildCharacterBackPrompt,
+  buildCharacterCloseupPrompt,
+  buildCharacterSidePrompt,
+} from '../asset-slots.js';
 
 /**
  * 资产详情。由 assets.js 在地址带 `a<id>` 时调起来——它不是一个独立模块，
@@ -282,12 +290,12 @@ const COMPLETE_COVER_META = {
     newBtnText: '✨ 保存并按正视图补全3视角',
     hasPrimaryBtnText: '✨ 按正面定妆照补全3视角',
     fallbackBtnText: '✨ 按当前主图补全3视角',
-    title: '优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（三视图、面部特写、背面细节）',
+    title: '优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（侧面90°、背面180°、面部特写），再一键拼合标准三视图',
     emptyErr: '请先在第 1 格「封面定妆」导入一张正视图。',
     newEmptyErr: '请先预选一张正视图作为封面。',
     modalNewTitle: '创建角色并补全其余 3 个视角',
     modalEditTitle: '以当前封面图补全其余 3 个视角',
-    otherLabels: '三视图、面部特写、背面细节',
+    otherLabels: '侧面90°、背面180°、面部特写',
     unitWord: '视角',
   },
   scene: {
@@ -327,16 +335,6 @@ const SCENE_VARIANT_DESCRIPTION_INSTRUCTION = [
   '最后简述要保留的固定建筑、地形、地标和画风，保留原场景空间关系，避免复述整份基础设定。输出一段可直接生图的文本。',
 ].join('');
 
-const SCENE_FOLLOWUP_PROMPTS = {
-  '全景定调': 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, quiet uninhabited architectural environment',
-  '机位结构': 'Dramatically relocate the camera far above and diagonally to the side (do NOT keep the ground-level eye-level frontal framing or centered symmetry of the reference image): render an elevated 45-degree high-angle bird\'s-eye aerial shot looking diagonally down over the exact same environment, architecture, structures, pathways, and focal landmarks from the reference image, clearly showing top-down spatial layout and relative positions, quiet uninhabited architectural environment',
-  '光影时段': 'Relight the exact same architecture and environment from the reference image into a balanced golden twilight dusk atmosphere: warm low-angle sunlight breaking diagonally through mist, cool blue-slate shadow fill across the stone surfaces, gentle warm lanterns with volumetric light, and natural filmic color balance (avoid oversaturated orange or red cast), quiet uninhabited architectural environment',
-  '材质细节': 'Zoom in tightly for a macro close-up still-life detail shot focusing strictly on the architectural surface textures, stone, wood, metal craftsmanship, floor materials, and signature environmental props from the reference image; shallow depth of field, tight framing, quiet uninhabited environment',
-};
-const PROP_FOLLOWUP_PROMPTS = {
-  '比例对照': 'Change layout from the single angled view in the reference image into a 3-view orthographic prop turnaround sheet (still life product render): arrange [1] LEFT straight-on front view, [2] CENTER strict side profile view, and [3] RIGHT straight-on back view side by side with a clean minimal scale reference bar on a pure solid white background, preserving the exact prop materials and markings',
-  '材质细节': 'Extreme 10x macro close-up of the existing surface details, material grain, and craftsmanship of the reference prop (tight crop, shallow depth of field, still life macro photography on a clean neutral background)',
-};
 const PROP_GENERATION_MODES = [
   ['quad', '道具基础设定集（3 张）'],
   ['with-state', '道具设定集＋使用状态（4 张）'],
@@ -394,14 +392,6 @@ function buildVariantLockPrompt(selectedSet, genderWord, variantDesc) {
   const changeClause = changed.length ? `modifying ONLY the ${changed.join(' and ')}` : 'updating the character form';
   return `${keepClause}; generate a head-to-toe full-body front view standing straight facing viewer on a clean solid white background, ${changeClause} according to: ${variantDesc}`;
 }
-const EXPRESSION_PRESETS = [
-  { key: 'smile', label: '自然微笑', zh: '嘴角明显上扬、眼角微弯的温柔闭口微笑（抿唇不露齿）', en: 'warm closed-mouth smile with clearly upturned mouth corners, gently raised cheeks, soft crinkling smiling eyes, relaxed cheerful gaze (lips softly closed, no teeth showing)' },
-  { key: 'calm', label: '平静', zh: '日常放松的平静神态，眉眼舒展、双唇自然微合', en: 'calm, peaceful relaxed expression with softly resting neutral lips, relaxed eyebrows, and steady serene gaze' },
-  { key: 'surprised', label: '惊讶', zh: '挑眉瞪眼、双唇明显微张的惊讶神态', en: 'wide-eyed shocked and surprised expression with raised eyebrows and clearly parted open lips' },
-  { key: 'shy', label: '害羞', zh: '脸颊与耳尖明显泛红、眼神害羞侧避的含蓄神态', en: 'noticeably shy blushing expression with rosy cheeks and red ear tips, eyes glancing bashfully aside, softly pressed lips' },
-  { key: 'serious', label: '认真', zh: '双眉紧蹙、目光锐利坚定的战斗/认真神态', en: 'intense focused combat expression with deeply furrowed angry brows, sharp narrowed determined eyes, and firm clenched jaw' },
-  { key: 'aggrieved', label: '委屈', zh: '眉梢下垂、眼眶湿润且明显嘟嘴的委屈神态', en: 'sad aggrieved expression with upturned inner eyebrows, glistening teary eyes, and noticeably pouting downturned lips' },
-];
 const imageUrl = (path) => `/files/${path}`;
 
 function readPromptHistory(assetId) {
@@ -1041,6 +1031,8 @@ export async function renderDetail(id) {
                   })() : ''}
                 ${a.kind === 'character'
                   ? `${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
+                ${a.kind === 'character' && !isNew && canEdit && a.ref_images.length >= 2
+                  ? '<button type="button" class="btn sm" data-compose-turnaround title="将已入槽的封面定妆、侧面90°、背面180°自动拼合为 1536×864 标准三视图">🧩 拼合三视图</button>' : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
                   <input type="file" id="ad-upload" accept="image/png,image/jpeg,image/webp" multiple hidden>
                 </label>` : ''}
@@ -1167,6 +1159,7 @@ export async function renderDetail(id) {
                       ${canDraw && a.ref_images.length ? `
                       ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="${a.kind === 'scene' ? '以当前视角首图为参考，补全机位结构、光影时段或材质细节并归档到该视角' : a.kind === 'prop' ? '以当前形态首图为参考，补全比例对照、材质细节或使用状态并归档到该形态' : '以当前形态首图为参考，补全三视图、面部特写或背面图并归档到该形态'}">✨ 补全视角</button>` : ''}
                       ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态">✨ 表情差分</button>` : ''}
+                      ${a.kind === 'character' && v.ref_images.length >= 2 ? `<button type="button" class="btn xs" data-compose-variant-turnaround="${v.id}" title="将该形态下的正面、侧面、背面图拼合为标准三视图">🧩 拼合三视图</button>` : ''}
                       <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="${a.kind === 'scene' ? '以场景全景基础图为参考，生成该视角的场景图并自动归档' : a.kind === 'prop' ? '以道具正面全貌为参考，生成该形态的道具图并自动归档' : '以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档'}">${a.kind === 'scene' ? '✨ 视角生图' : a.kind === 'prop' ? '✨ 形态生图' : '✨ 保脸生图'}</button>` : ''}
                       <button type="button" class="btn xs danger" data-del-variant="${v.id}"
                         aria-label="删除形态「${escapeHtml(v.name)}」">删除形态</button>
@@ -3140,10 +3133,12 @@ export function mountDetail(root, id) {
         : (isPropPlan
           ? (PROP_FOLLOWUP_PROMPTS[sp.purpose] || sp.prompt)
           : (sp.purpose === '面部特写'
-            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up with generous white headroom above top of hair and hairpin so the crown is never cropped; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`
-            : (sp.purpose === '背面细节'
-              ? `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`
-              : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous wide empty white space separating each silhouette so sleeves and robes never touch or overlap, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`))),
+            ? buildCharacterCloseupPrompt(genderWord, true)
+            : (sp.purpose === '侧面90°'
+              ? buildCharacterSidePrompt(genderWord)
+              : ((sp.purpose === '背面180°' || sp.purpose === '背面细节')
+                ? buildCharacterBackPrompt(genderWord)
+                : `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous wide empty white space separating each silhouette so sleeves and robes never touch or overlap, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`)))),
       params: applyComfyLoraChoice(
         {
           ...tplParams,
@@ -3981,6 +3976,29 @@ export function mountDetail(root, id) {
     });
   };
 
+  root.querySelector('[data-compose-turnaround]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    let out = null;
+    const ok = await run('拼合三视图', async () => { out = await api.composeTurnaround(a.id); }, { btn });
+    if (ok && out) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已拼合标准三视图（1536×864）并入槽', kind: 'ok' } }));
+      if (typeof rerender === 'function') await rerender();
+    }
+  });
+
+  root.querySelectorAll('[data-compose-variant-turnaround]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const vid = Number(btn.dataset.composeVariantTurnaround);
+      if (!vid) return;
+      let out = null;
+      const ok = await run('拼合三视图', async () => { out = await api.composeTurnaround(a.id, vid); }, { btn });
+      if (ok && out) {
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已为该形态拼合标准三视图并入槽', kind: 'ok' } }));
+        if (typeof rerender === 'function') await rerender();
+      }
+    });
+  });
+
   root.querySelector('[data-gen-exprs]')?.addEventListener('click', () => {
     const refPath = (a.ref_images || []).find((p) => a.image_purposes?.[p] === '面部特写')
       || (a.ref_images || []).find((p) => a.image_purposes?.[p] === '封面定妆')
@@ -4061,16 +4079,16 @@ export function mountDetail(root, id) {
           ]
           : [
             {
-              key: 'turnaround', purpose: '三视图', label: '三视图（正/侧/背）', width: 1536, height: 864,
-              prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image; generate an eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous spacing, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
+              key: 'side', purpose: '侧面90°', label: '侧面90°（单人纯侧）', width: 768, height: 1024,
+              prompt: buildCharacterSidePrompt(genderWord),
+            },
+            {
+              key: 'back', purpose: '背面180°', label: '背面180°（单人背面）', width: 768, height: 1024,
+              prompt: buildCharacterBackPrompt(genderWord),
             },
             {
               key: 'closeup', purpose: '面部特写', label: '面部特写', width: 1024, height: 1024,
-              prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up with generous white headroom above top of hair and hairpin so the crown is never cropped; do NOT show waist, belt, skirt, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
-            },
-            {
-              key: 'back', purpose: '背面细节', label: '背面细节', width: 768, height: 1024,
-              prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of robe visible, clean solid white background`,
+              prompt: buildCharacterCloseupPrompt(genderWord, true),
             },
           ]);
       const optHtml = imgOpts.map((o) => {
@@ -4313,19 +4331,19 @@ export function mountDetail(root, id) {
           params: useMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, cropped, half-body, waist-up, thigh-up` } : {}) },
         },
         {
-          purpose: '三视图', label: '三视图',
-          prompt: `Keep the exact same East Asian ${genderWord}character, outfit, hair, and accessories from the reference image${ancientLowerEn}; generate a wide 16:9 horizontal eye-level orthographic 3-view turnaround sheet with STRICTLY THREE (3) full-body figures ONLY (exact count = 3 figures side by side with generous wide empty white space separating each silhouette so sleeves and robes never touch or overlap, NEVER draw 4 figures, NEVER draw both left and right side profiles): [1] LEFT: straight-on front view facing camera; [2] CENTER: one single strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible); [3] RIGHT: straight-on back view facing away with back of head visible; clean solid white background, do not use high-angle view`,
-          params: useMflux ? { width: 768, height: 512 } : { width: 1536, height: 864, ...(ck === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+          purpose: '侧面90°', label: '侧面90°',
+          prompt: buildCharacterSidePrompt(genderWord, ancientLowerEn),
+          params: useMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: negSingle } : {}) },
+        },
+        {
+          purpose: '背面180°', label: '背面180°',
+          prompt: buildCharacterBackPrompt(genderWord, ancientLowerEn),
+          params: useMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
         },
         {
           purpose: '面部特写', label: '面部特写',
-          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (framed tightly from upper chest/collarbone up with generous white headroom above top of hair and hairpin so the crown is never cropped; do NOT show waist, belt, skirt, censer, or hands; strictly 1 person, NOT multiple views) facing viewer on a clean solid white background`,
+          prompt: buildCharacterCloseupPrompt(genderWord, true),
           params: useMflux ? { width: 512, height: 512 } : { width: 768, height: 768, ...(ck === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
-        },
-        {
-          purpose: '背面细节', label: '背面细节',
-          prompt: `Keep the exact same ${genderWord}character, hair color, outfit, and accessories from the reference image${ancientLowerEn}; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple copies, NOT a grid) strictly from behind, facing away from viewer, back of head visible, no face visible, arms naturally at sides with back of hands facing viewer and thumbs pointing inward toward thighs, heels and back of long robe visible, clean solid white background`,
-          params: useMflux ? { width: 576, height: 768 } : { width: 768, height: 1024, ...(ck === 'comfyui' ? { negative_prompt: negBackOnly } : {}) },
         },
       ];
     };

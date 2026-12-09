@@ -1,6 +1,9 @@
 """asset_studio images 业务域。"""
 from __future__ import annotations
+from contextlib import ExitStack
 from pathlib import Path
+
+from PIL import Image, ImageOps
 
 from config import FILES_DIR
 from db import transaction
@@ -16,7 +19,7 @@ import shutil
 import sqlite3
 import uuid
 from log import get_logger
-from schemas.assets import AssetImageImportIn
+from schemas.assets import AssetImageImportIn, AssetImagePurposeIn
 from .policy import IMAGE_CAPABILITY
 from .policy import ImportArtifactBad
 from .policy import ImportImageRejected
@@ -237,3 +240,89 @@ def remove_imported_file(rel_path: str) -> bool:
                 target.unlink(missing_ok=True)
                 return True
     return False
+
+
+_SIDE = ("侧面90°", "侧面", "侧面细节")
+_BACK = ("背面180°", "背面细节", "背面")
+
+
+def _turnaround_views(asset_id: int, variant_id: int | None) -> list[str]:
+    from services.content_operations import ContentOperationError
+
+    row = asset_repo.get(asset_id)
+    if row is None:
+        raise ContentOperationError(404, "资产不存在")
+    if row["kind"] != "character":
+        raise ContentOperationError(422, "只有角色资产可以拼三视图")
+    if variant_id is not None:
+        row = variant_repo.get(variant_id)
+        if row is None or row["asset_id"] != asset_id:
+            raise ContentOperationError(404, "形态不存在")
+
+    refs = _images_of(row)
+    purposes = json.loads(row["image_purposes"] or "{}")
+    by_purpose = {}
+    for ref in refs:
+        by_purpose.setdefault(purposes.get(ref), ref)
+    front = by_purpose.get("封面定妆")
+    if not front and refs and purposes.get(refs[0]) not in (*_SIDE, *_BACK, "三视图"):
+        front = refs[0]
+    side = next((by_purpose[p] for p in _SIDE if p in by_purpose), None)
+    back = next((by_purpose[p] for p in _BACK if p in by_purpose), None)
+    if not front or not (side or back):
+        raise ContentOperationError(422, "请先生成或指定「封面定妆」「侧面90°」「背面180°」中的至少两张视角图再拼版（需含正面）")
+    return [ref for ref in (front, side, back) if ref]
+
+
+def _turnaround_canvas(views: list[str]) -> Image.Image:
+    from services.content_operations import ContentOperationError
+
+    canvas = Image.new("RGB", (1536, 864), "white")
+    cell_width = canvas.width // len(views)
+    with ExitStack() as stack:
+        images = []
+        for ref in views:
+            path = resolve_within(FILES_DIR, ref)
+            if path is None or path != FILES_DIR.resolve() / ref:
+                raise ContentOperationError(422, "视角图路径无效")
+            try:
+                source = stack.enter_context(Image.open(path))
+                images.append(stack.enter_context(ImageOps.exif_transpose(source).convert("RGBA")))
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                raise ContentOperationError(422, "视角图文件缺失或无法解码，请重新指定") from exc
+        height = min(canvas.height, *(max(1, cell_width * im.height // im.width) for im in images))
+        for index, im in enumerate(images):
+            width = max(1, min(cell_width, round(im.width * height / im.height)))
+            with im.resize((width, height), Image.Resampling.LANCZOS) as scaled:
+                x = index * cell_width + (cell_width - width) // 2
+                canvas.paste(scaled, (x, (canvas.height - height) // 2), scaled)
+    return canvas
+
+
+def compose_character_turnaround(asset_id: int, *, variant_id: int | None = None,
+                                 user_id: int | None = None) -> dict:
+    """将同一角色或形态的正、侧、背参考图拼版，追加到其参考图清单。"""
+    from services.asset_media import set_image_purpose
+    from services.content_operations import ContentOperationError
+
+    views = _turnaround_views(asset_id, variant_id)
+    rel = f"{asset_id}/{uuid.uuid4().hex}.png"
+    target = resolve_within(FILES_DIR, rel)
+    if target is None or target != FILES_DIR.resolve() / rel:
+        raise ContentOperationError(422, "资产图片目录无效")
+    with _turnaround_canvas(views) as canvas:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            canvas.save(target)
+            with transaction():
+                if _turnaround_views(asset_id, variant_id) != views:
+                    raise ContentOperationError(409, "视角图已变更，请重新拼版")
+                row = (asset_repo.add_image(asset_id, rel) if variant_id is None
+                       else variant_repo.add_image(variant_id, rel))
+                set_image_purpose(asset_id, AssetImagePurposeIn(path=rel, purpose="三视图", variant_id=variant_id))
+                refs = _images_of(row)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+    return {"asset_id": asset_id, "variant_id": variant_id, "path": rel,
+            "ref_images": refs, "image_count": len(refs)}
