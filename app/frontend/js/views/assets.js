@@ -169,6 +169,7 @@ function cardHtml(a) {
     <div class="asset-card${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-cover ${kindClass}">
         ${batchSelectMode ? `<label class="asset-select-box" style="position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
+        ${!batchSelectMode && canStudio ? `<button type="button" class="asset-card-del" data-del-asset="${a.id}" data-asset-name="${escapeHtml(a.name)}" data-asset-imgs="${(a.ref_images || []).length}" title="删除资产「${escapeHtml(a.name)}」" aria-label="删除资产「${escapeHtml(a.name)}」">🗑️</button>` : ''}
         ${cover
           ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
@@ -213,6 +214,7 @@ function rowHtml(a) {
         <span class="t-dim asset-row-stat">${escapeHtml(statText)}</span>
         ${badge}
         ${canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
+        ${!batchSelectMode && canStudio ? `<button type="button" class="btn xs danger asset-row-del" data-del-asset="${a.id}" data-asset-name="${escapeHtml(a.name)}" data-asset-imgs="${(a.ref_images || []).length}" title="删除资产「${escapeHtml(a.name)}」" aria-label="删除资产「${escapeHtml(a.name)}」">删除</button>` : ''}
       </div>
     </div>`;
 }
@@ -435,6 +437,25 @@ function bindCards(root) {
       e.stopPropagation();
       setStudioTarget(Number(btn.dataset.studio));
       setWsIndex(1);
+      window.dispatchEvent(new CustomEvent('app:refresh'));
+    });
+  });
+  root.querySelectorAll('[data-del-asset]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const aid = Number(btn.dataset.delAsset);
+      const name = btn.dataset.assetName || `#${aid}`;
+      const imgCount = Number(btn.dataset.assetImgs || 0);
+      const go = await confirmDanger({
+        title: `删除资产「${name}」`,
+        okText: '确认删除',
+        body: `<p>确定要删除资产「<b>${escapeHtml(name)}</b>」${imgCount ? `及其 <b>${imgCount}</b> 张参考图` : ''}吗？此操作不可撤销。</p><p class="t-dim">若该资产正被分镜引用，系统会自动拦截并提示对应镜头。</p>`,
+      });
+      if (!go) return;
+      const ok = await run('删除资产', () => api.deleteAsset(aid), { btn });
+      if (!ok) return;
+      selectedAssetIds.delete(aid);
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: `已删除「${name}」`, kind: 'ok' } }));
       window.dispatchEvent(new CustomEvent('app:refresh'));
     });
   });

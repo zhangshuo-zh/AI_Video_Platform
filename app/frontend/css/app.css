@@ -1717,6 +1717,16 @@ td.mono{font-family:var(--mono);font-size:11.5px}
 .asset-scope{position:absolute;top:8px;left:8px;font-size:11px;padding:2px 8px;
   border-radius:var(--capsule);background:var(--pop);color:var(--ink-2);
   border:1px solid var(--line-strong)}
+.asset-card-del{position:absolute;top:8px;right:8px;z-index:2;width:28px;height:28px;
+  border-radius:var(--r-ctl);border:1px solid rgba(255,255,255,.22);
+  background:rgba(18,20,26,.72);color:#fff;font-size:13px;line-height:1;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+  opacity:0;pointer-events:none;transition:opacity var(--fast),background var(--fast),border-color var(--fast)}
+.asset-card:hover .asset-card-del,.asset-card:focus-within .asset-card-del{opacity:1;pointer-events:auto}
+.asset-card-del:hover{background:var(--danger,#d93025);border-color:transparent}
+.asset-row-del{opacity:0;pointer-events:none;transition:opacity var(--fast)}
+.asset-row:hover .asset-row-del,.asset-row:focus-within .asset-row-del{opacity:1;pointer-events:auto}
+@media (hover:none){.asset-card-del,.asset-row-del{opacity:1;pointer-events:auto}}
 .asset-body{padding:12px;display:flex;flex-direction:column;gap:8px}
 /* 标题做成"看不出是按钮"的按钮：可点是常驻的，不需要一圈假边框 */
 .asset-title{font:inherit;font-size:var(--fs-strong);font-weight:600;color:var(--ink);text-align:left;
