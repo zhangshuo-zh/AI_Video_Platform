@@ -1316,3 +1316,36 @@ def test_job_detail_gpu_rental_cost(as_role, fresh_project, comfyui_instance):
     assert detail()["rental_cost_micros"] == 0
     engine_instances.update(iid, {"hourly_price_micros": 0})
     assert detail()["rental_cost_micros"] is None
+
+
+def test_comfyui_resume_allows_resubmit_when_old_instance_gone(as_role, fresh_project):
+    from db import get_conn
+    from repositories.jobs import jobs
+    from runners_pkg.image import _comfyui_resume
+
+    editor = as_role("editor")
+    project_id = fresh_project()
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO engine_instance (id, engine_code, display_name, connection_type, endpoint, enabled) "
+            "VALUES (911, 'comfyui', '旧节点', 'local_http', 'https://old.example', 1)"
+        )
+        conn.execute(
+            "INSERT INTO engine_instance (id, engine_code, display_name, connection_type, endpoint, enabled) "
+            "VALUES (912, 'comfyui', '新节点', 'local_http', 'https://new.example', 1)"
+        )
+        p = conn.execute(
+            "INSERT INTO job (project_id, capability, kind, execution_mode, provider_code, model_code, "
+            "prompt_snapshot, params_json, status, created_by, engine_instance_id) "
+            "VALUES (?, 'image', 'image', 'local', 'comfyui', 'comfyui-workflow', 'p', '{}', 'failed', ?, 911)",
+            (project_id, as_role.id("editor")),
+        ).lastrowid
+        conn.execute("UPDATE engine_instance SET enabled = 0 WHERE id = 911")
+        c = conn.execute(
+            "INSERT INTO job (project_id, capability, kind, execution_mode, provider_code, model_code, "
+            "prompt_snapshot, params_json, status, created_by, engine_instance_id, retry_of_job_id) "
+            "VALUES (?, 'image', 'image', 'local', 'comfyui', 'comfyui-workflow', 'p', '{}', 'queued', ?, 912, ?)",
+            (project_id, as_role.id("editor"), p),
+        ).lastrowid
+
+    assert _comfyui_resume(jobs.get(c), "https://new.example") == {}

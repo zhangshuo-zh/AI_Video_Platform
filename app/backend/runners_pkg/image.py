@@ -608,6 +608,7 @@ def _comfyui_resume(job, endpoint: str, outputs: Path | None = None) -> dict:
     if parent_id is None:
         return {}
     confirmed_resubmit = bool(outputs and (outputs / "comfyui-confirmed-resubmit.flag").is_file())
+    from repositories.engine_instances import engine_instances
     from repositories.jobs import jobs
 
     child_id = job["id"]
@@ -615,8 +616,14 @@ def _comfyui_resume(job, endpoint: str, outputs: Path | None = None) -> dict:
         original = jobs.get(parent_id)
         if (original is None or parent_id >= child_id
                 or original["project_id"] != job["project_id"]
-                or original["provider_code"] != job["provider_code"]
-                or original["engine_instance_id"] != job["engine_instance_id"]):
+                or original["provider_code"] != job["provider_code"]):
+            raise RunnerUnavailable("无法确认原 ComfyUI 作业归属，请先核对引擎队列")
+        if original["engine_instance_id"] != job["engine_instance_id"]:
+            old_id = original["engine_instance_id"]
+            old_inst = engine_instances.instance(old_id) if old_id is not None else None
+            # 原实例已删除或已停用（例如重建了新的远程隧道节点），旧队列已失效，允许在新实例重新提交。
+            if old_inst is None or not old_inst["enabled"]:
+                return {}
             raise RunnerUnavailable("无法确认原 ComfyUI 作业归属，请先核对引擎队列")
         receipt = _comfyui_retry_record(parent_id, "receipt", max_bytes=65536)
         error = receipt.get("error")
