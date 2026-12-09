@@ -145,3 +145,39 @@ def test_batch_records_non_lead_import(as_role, fresh_project, clean_queue, monk
     assert client.get(f"/api/assets/{asset}").json()["stale_derived_paths"] == []
     (FILES_DIR / parent).unlink()
     assert client.get(f"/api/assets/{asset}").json()["stale_derived_paths"] == [child]
+
+
+def test_random_prop_generates_estimated_dimensions():
+    from services.asset_random import _concept_seed_hint, _parse_character_json
+
+    hint = _concept_seed_hint("玉佩", [], "国漫厚涂", "仙侠", "", "prop")
+    assert "prop_dimensions" in hint
+
+    parsed = _parse_character_json(json.dumps({
+        "name": "青玉双鱼佩",
+        "summary": "随身佩戴的温润青玉佩。",
+        "consistency_prompt": "青玉双鱼佩，主体为单个道具",
+        "prop_dimensions": {"length_mm": 68, "width_mm": 42, "thickness_mm": 9},
+    }), kind="prop")
+    assert parsed["prop_dimensions"] == {
+        "length_mm": 68,
+        "width_mm": 42,
+        "thickness_mm": 9,
+        "is_estimated": True,
+    }
+
+    fallback = _parse_character_json(json.dumps({
+        "name": "无尺寸木匣",
+        "summary": "古朴木匣。",
+        "consistency_prompt": "古朴木匣，主体为单个道具",
+    }), kind="prop")
+    assert fallback["prop_dimensions"]["length_mm"] == 220
+    assert fallback["prop_dimensions"]["is_estimated"] is True
+
+    char_parsed = _parse_character_json(json.dumps({
+        "name": "测试角色",
+        "summary": "角色简介。",
+        "consistency_prompt": "测试角色",
+        "prop_dimensions": {"length_mm": 100},
+    }), kind="character")
+    assert char_parsed["prop_dimensions"] == {}

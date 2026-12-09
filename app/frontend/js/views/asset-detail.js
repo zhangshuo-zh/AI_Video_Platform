@@ -2084,6 +2084,15 @@ export function mountDetail(root, id) {
       root.querySelector('#ad-tags').value = (out.tags || []).join(', ');
       root.querySelector('#ad-aliases').value = (out.aliases || []).join(', ');
       fillAppearanceAttrs(out.appearance_attrs || {});
+      const propDims = randKind === 'prop' ? (out.prop_dimensions || {}) : {};
+      const lenEl = root.querySelector('#ad-prop-length');
+      const widEl = root.querySelector('#ad-prop-width');
+      const thkEl = root.querySelector('#ad-prop-thickness');
+      const estEl = root.querySelector('#ad-prop-estimated');
+      if (lenEl) lenEl.value = propDims.length_mm ?? '';
+      if (widEl) widEl.value = propDims.width_mm ?? '';
+      if (thkEl) thkEl.value = propDims.thickness_mm ?? '';
+      if (estEl) estEl.checked = Boolean(propDims.is_estimated);
       root.querySelector('#ad-prompt').value = out.consistency_prompt || '';
       setPromptEn((out.image_prompt_en || '').trim(), (out.consistency_prompt || '').trim());
       if (attrsStatus) attrsStatus.textContent = '';

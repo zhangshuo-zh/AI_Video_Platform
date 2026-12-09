@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from asset_reference_data import stale_derived_paths
+from asset_reference_data import PropDimensions, stale_derived_paths
 from .content import ATTR_KEYS_BY_KIND, AssetAttrKey, AssetOut, _image_purposes_of
 from .enums import ASSET_KINDS, AssetGenOperation, AssetKind, VARIANT_KINDS, VariantType
 from .jobs import JobEstimateIn
@@ -365,6 +365,7 @@ class AssetRandomCharacterOut(BaseModel):
     tags: list[str] = []
     aliases: list[str] = []
     appearance_attrs: dict[str, str] = {}
+    prop_dimensions: PropDimensions = Field(default_factory=PropDimensions)
     consistency_prompt: str
     image_prompt_en: str = ""
     provider: str

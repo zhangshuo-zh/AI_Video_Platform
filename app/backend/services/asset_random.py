@@ -17,6 +17,7 @@ import chatgpt_usage
 import cloud_run
 import engine_launch
 import secret_store
+from asset_reference_data import clean_prop_dimensions
 from repositories.content import assets
 from repositories.engine_instances import engine_instances
 from repositories.model_center import model_center
@@ -246,6 +247,12 @@ def _concept_seed_hint(theme: str, existing_names: list[str], art_style: str,
     notes_line = f"项目风格备注：{notes}\n" if notes else ""
     avoid_line = f"\n避免与已有{label}重名：{'、'.join(existing_names[:20])}" if existing_names else ""
     attr_lines = "\n".join(f'  - "{key}": {name}（{hint}）' for key, name, hint in specs)
+    prop_dims_line = (
+        '- "prop_dimensions": 估算该道具真实物理尺寸的 JSON 对象，含 '
+        '"length_mm"（最大长度，正数毫米）、"width_mm"（宽度，正数毫米）、"thickness_mm"（厚度，正数毫米），'
+        '例如 {"length_mm": 180, "width_mm": 45, "thickness_mm": 18}\n'
+        if kind == "prop" else ""
+    )
     return (
         f"你是一位专业动漫{label}设定师。请根据灵感随机创作一个原创{label}，只输出严格 JSON 对象，不要输出任何额外说明或 Markdown。\n"
         f"{_asset_style_rule(art_style, kind)}\n"
@@ -259,6 +266,7 @@ def _concept_seed_hint(theme: str, existing_names: list[str], art_style: str,
         '- "aliases": 1-2 个简称数组\n'
         f'- "appearance_attrs": 包含以下 {len(specs)} 项中文视觉属性（每项 6-45 字）：\n'
         f"{attr_lines}\n"
+        f"{prop_dims_line}"
         '- "consistency_prompt": 用于跨镜头绘图的中文一致性提示词，按顺序串联上述视觉属性，'
         f'并明确“{_CONSISTENCY_SUFFIX[kind]}”\n'
         f'- "image_prompt_en": 与 consistency_prompt 对应的纯英文生图提示词，遵守项目画风与题材。{_image_prompt_guidance(kind)}\n'
@@ -587,9 +595,17 @@ def _parse_character_json(raw: str, kind: AssetKind = "character") -> dict:
     aliases = [str(a).strip()[:30] for a in raw_aliases if str(a).strip()][:6]
     if not name or not prompt:
         raise _VisionError(502, f"模型生成的{ASSET_KINDS[kind]}名称或提示词为空，请点击再试一次")
+    prop_dimensions: dict = {}
+    if kind == "prop":
+        raw_dims = obj.get("prop_dimensions")
+        prop_dimensions = clean_prop_dimensions(raw_dims) if isinstance(raw_dims, dict) else {}
+        if "length_mm" not in prop_dimensions:
+            prop_dimensions = {"length_mm": 220, "width_mm": 80, "thickness_mm": 40}
+        prop_dimensions["is_estimated"] = True
     return {
         "name": name, "summary": summary, "tags": tags,
         "aliases": aliases, "appearance_attrs": attrs,
+        "prop_dimensions": prop_dimensions,
         "consistency_prompt": prompt, "image_prompt_en": prompt_en,
     }
 
