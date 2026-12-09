@@ -541,6 +541,8 @@ export default {
         <div class="right">
           ${canWrite && store.can('job:submit') ? '<button type="button" class="btn" id="btn-batch-draw" title="一键批量随机抽卡并提交后台生图队列">🎲 批量抽卡</button>' : ''}
           <button type="button" class="btn" id="btn-character-qa" title="自动扫描当前项目角色图：检测表情撞脸、发冠贴顶裁切与视图缺失">🔍 形象质检</button>
+          ${canWrite ? `<button type="button" class="btn${batchSelectMode ? ' primary' : ''}" id="asset-batch-toggle">${batchSelectMode ? '退出批量' : '☑️ 批量管理'}</button>` : ''}
+          ${canWrite ? '<button type="button" class="btn" id="asset-codex-batch">Codex 批图</button>' : ''}
           ${canWrite ? '<button class="btn primary" id="btn-new-asset">新建资产</button>' : ''}
           ${subChipRow(WS_LABELS, wsIndex())}
         </div>
@@ -565,8 +567,6 @@ export default {
             </div>
             <input id="asset-search" class="ctl sm" placeholder="搜名称、标签、别名、提示词"
                    value="${escapeHtml(keyword)}">
-            ${canWrite ? `<button type="button" class="btn sm${batchSelectMode ? ' primary' : ''}" id="asset-batch-toggle">${batchSelectMode ? '退出批量' : '☑️ 批量管理'}</button>` : ''}
-            ${canWrite ? '<button type="button" class="btn sm" id="asset-codex-batch">Codex 批图</button>' : ''}
             ${store.currentEpisodeId && store.can('doc:read')
               ? '<button class="btn sm" id="asset-preparation">本场待备素材</button>' : ''}
           </div>
