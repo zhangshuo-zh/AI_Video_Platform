@@ -108,14 +108,16 @@ class ModelCenterRepository:
                 """INSERT INTO model_registration
                    (capability, backend, provider, model_code, display_name, source,
                     engine_code, version, artifact_path, remote_model_id,
-                    capabilities_json, enabled, note, created_by)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    capabilities_json, enabled, note, created_by,
+                    license_type, license_source, license_scope, license_review_status)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (data["capability"], data["backend"], provider, code, data.get("display_name", "").strip(),
                  data.get("source", "local"), data.get("engine_code", "").strip(),
                  data.get("version", "").strip(), data.get("artifact_path", "").strip(),
                  data.get("remote_model_id", "").strip(), caps,
                  int(data.get("enabled", True)), data.get("note", "").strip(),
-                 data.get("created_by")),
+                 data.get("created_by"), data.get("license_type", "unknown"), data.get("license_source", "").strip(),
+                 data.get("license_scope", "").strip(), data.get("license_review_status", "unverified")),
             )
             row = conn.execute(
                 "SELECT * FROM model_registration WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -156,7 +158,8 @@ class ModelCenterRepository:
         一次保存全部会把别人刚加的一行连带写回旧值。
         """
         allowed = {"display_name", "source", "engine_code", "version", "artifact_path",
-                   "remote_model_id", "enabled", "note", "capabilities"}
+                   "remote_model_id", "enabled", "note", "capabilities",
+                   "license_type", "license_source", "license_scope", "license_review_status"}
         unknown = [k for k in patch if k not in allowed]
         if unknown:
             raise RegistrationError(f"这些字段不能改：{unknown}")
@@ -164,7 +167,8 @@ class ModelCenterRepository:
             return self.registration(reg_id)
         sets, vals = [], []
         for key in ("display_name", "source", "engine_code", "version",
-                    "artifact_path", "remote_model_id", "note"):
+                    "artifact_path", "remote_model_id", "note", "license_type", "license_source",
+                    "license_scope", "license_review_status"):
             if key in patch:
                 sets.append(f"{key} = ?")
                 vals.append((patch[key] or "").strip())

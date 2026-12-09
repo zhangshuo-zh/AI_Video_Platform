@@ -2,7 +2,7 @@
 from ..errors import JobInvalid, NoRoute
 from ..providers import _ProviderRoute, resolve_provider
 from composition.lip_sync import LipSyncInvalid, resolve_lip_sync_inputs
-from db import get_conn
+from db import get_conn, transaction
 from repositories.content import shots
 from repositories.engine_instances import EngineInstanceError
 from repositories.providers import providers as provider_repo
@@ -12,6 +12,7 @@ import adapters
 import config
 import engines
 import sqlite3
+from .license_gate import check_model_licenses
 from .billing import _cost_of
 from .source import shot_source_version
 
@@ -222,6 +223,9 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
     requested_instance_id = getattr(payload, "engine_instance_id", None)
     instance = None
 
+    if provider and model:
+        check_model_licenses(payload.project_id, capability, mode or "local", provider, model, payload.params)
+
     if provider == "mock":
         # 测试/演示专用：不进清单、不执行命令，只在 ALLOW_MOCK 打开时可用
         # 走 `config.ALLOW_MOCK`（模块属性）而不是 `from config import ALLOW_MOCK`
@@ -260,6 +264,8 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
                                   confirmed_cloud=payload.user_confirmed_cloud,
                                   engine_instance_id=requested_instance_id)
         provider, model, mode = route["provider"], route["model"], route["backend"]
+        if not explicit:
+            check_model_licenses(payload.project_id, capability, mode, provider, model, payload.params)
         instance = route["instance"]
         errors = adapters.validate_params(route["adapter"], model, payload.params)
         if errors:
@@ -323,7 +329,10 @@ def submit_job(payload, created_by: int | None, *, prepared: PreparedJob | None 
     row = deepcopy(prepared.row)
     row["idempotency_key"] = payload.idempotency_key
     try:
-        return job_repo.create(row)
+        with transaction():
+            check_model_licenses(row["project_id"], row["capability"], row["execution_mode"],
+                                 row["provider_code"], row["model_code"], row["params"])
+            return job_repo.create(row)
     except sqlite3.IntegrityError as exc:
         # 竞态兜底：同一个幂等键的两条请求同时走到这里，后插入的那条撞
         # `job.idempotency_key` 的 UNIQUE 约束。撞约束不是故障，是"另一边已经建好了"

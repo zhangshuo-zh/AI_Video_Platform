@@ -92,7 +92,7 @@ export function pageRepo() {
       <td><b>${escapeHtml(name)}</b>
         <div class="hint mono">${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}</div></td>
       <td>${escapeHtml(cache.catalog.capabilities[it.capability] || it.capability)}
-        <div class="param-chips">${tagChips(it.tags)}</div></td>
+        <div class="param-chips">${tagChips(it.tags)}${it.registered ? `<span class="chip ${it.license_review_status === 'approved' ? 'green' : (it.license_review_status === 'restricted' ? 'red' : 'amber')}">${escapeHtml(it.license_type || 'unknown')}</span>` : ''}</div></td>
       <td><span class="chip chip-backend ${sourceCls}">${escapeHtml(sourceLabel(it.source))}</span></td>
       <td>${escapeHtml(it.engine_label || it.engine_code || '—')}</td>
       <td>${statusHealthChips(it)}</td>
@@ -405,6 +405,10 @@ export function openForm(regId, preset) {
   set('#mf-caps', (preset?.tags || []).filter((t) => t.source === 'manual')
     .map((t) => t.tag).join(', '));
   set('#mf-note', preset?.note);
+  set('#mf-license-type', preset?.license_type || 'unknown');
+  set('#mf-license-review', preset?.license_review_status || 'unverified');
+  set('#mf-license-source', preset?.license_source);
+  set('#mf-license-scope', preset?.license_scope);
   modal.querySelector('#mf-enabled').checked = preset ? !!preset.enabled : true;
   // 编辑时能力／运行位置／provider／模型标识是登记行的键，改键等于换一档——
   // 那应该是撤了再登记。只禁用而不在提交里删字段是不够的：用户会以为改了，
@@ -460,6 +464,10 @@ export function openForm(regId, preset) {
       artifact_path: modal.querySelector('#mf-path').value.trim(),
       remote_model_id: modal.querySelector('#mf-remote').value.trim(),
       capabilities: caps, note: modal.querySelector('#mf-note').value.trim(),
+      license_type: modal.querySelector('#mf-license-type')?.value || 'unknown',
+      license_review_status: modal.querySelector('#mf-license-review')?.value || 'unverified',
+      license_source: (modal.querySelector('#mf-license-source')?.value || '').trim(),
+      license_scope: (modal.querySelector('#mf-license-scope')?.value || '').trim(),
       enabled: modal.querySelector('#mf-enabled').checked,
     };
     submit.disabled = true;

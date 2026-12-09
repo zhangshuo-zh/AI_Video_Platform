@@ -362,6 +362,26 @@ export const MODALS = `
             <p class="hint" style="margin-top:6px">人工声明未核验前，界面会标成「人工声明 · 未核验」。
               清单里已登记的参数（比如收不收参考图）不用在这里重复写。</p>
           </div>
+          <label for="mf-license-type" class="top">许可证类型</label>
+          <select id="mf-license-type" class="ctl">
+            <option value="unknown">未核验（unknown）</option>
+            <option value="apache2">Apache-2.0（可商用）</option>
+            <option value="mit">MIT（可商用）</option>
+            <option value="commercial_ok">商业授权（commercial_ok）</option>
+            <option value="comm_under_5m">条件商用（如 &lt;500 万美元）</option>
+            <option value="research_only">仅限研究评估（禁止商用）</option>
+            <option value="non_commercial">非商用（禁止商用）</option>
+          </select>
+          <label for="mf-license-review" class="top">合规审核</label>
+          <select id="mf-license-review" class="ctl">
+            <option value="unverified">待核验（unverified）</option>
+            <option value="approved">已核准商用（approved）</option>
+            <option value="restricted">受限拦截（restricted）</option>
+          </select>
+          <label for="mf-license-source" class="top">协议出处</label>
+          <input id="mf-license-source" class="ctl" maxlength="300" placeholder="HuggingFace 模型卡 / 官方协议链接">
+          <label for="mf-license-scope" class="top">适用范围</label>
+          <input id="mf-license-scope" class="ctl" maxlength="200" placeholder="如：仅限内部测试 / 商业输出可用但禁微调">
           <label for="mf-note" class="top">备注</label>
           <textarea id="mf-note" class="ctl" maxlength="500" placeholder="为什么登记它、哪天核过"></textarea>
           <span class="pf-label"></span>

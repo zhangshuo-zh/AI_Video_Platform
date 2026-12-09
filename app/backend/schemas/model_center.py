@@ -19,7 +19,19 @@ POLICY_PREFERENCES: dict[str, str] = {"local": "优先本地", "cloud": "优先�
 
 
 
-class ModelRegistrationIn(BaseModel):
+LicenseType = Literal["unknown", "apache2", "mit", "commercial_ok", "comm_under_5m",
+                      "research_only", "non_commercial"]
+LicenseReviewStatus = Literal["unverified", "approved", "restricted"]
+
+
+class ModelLicenseFields(BaseModel):
+    license_type: LicenseType = "unknown"
+    license_source: str = ""
+    license_scope: str = ""
+    license_review_status: LicenseReviewStatus = "unverified"
+
+
+class ModelRegistrationIn(ModelLicenseFields):
     """新增登记。provider/model_code 是**指向清单的键**，不是自由文本：
     路由层会拿 adapters.find() 比一遍，清单里没有就要求显式确认。"""
     capability: Capability
@@ -41,7 +53,7 @@ class ModelRegistrationIn(BaseModel):
 
 
 
-class ModelRegistrationPatch(BaseModel):
+class ModelRegistrationPatch(ModelLicenseFields):
     """逐字段更新：没出现的键不动。"""
     display_name: str | None = None
     source: HostingSource | Literal[""] | None = None

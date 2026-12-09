@@ -62,6 +62,8 @@ def create_model(payload: ModelRegistrationIn, user) -> dict:
             "source": payload.source if payload.source in REG_SOURCES else backend,
             "engine_code": payload.engine_code or (adapter.code if adapter else provider),
             "version": payload.version, "artifact_path": payload.artifact_path,
+            "license_type": payload.license_type, "license_source": payload.license_source,
+            "license_scope": payload.license_scope, "license_review_status": payload.license_review_status,
             "remote_model_id": payload.remote_model_id,
             "capabilities": payload.capabilities, "enabled": payload.enabled,
             "note": payload.note, "created_by": user["id"],
@@ -76,7 +78,7 @@ def create_model(payload: ModelRegistrationIn, user) -> dict:
 
 def patch_model(reg_id: int, payload: ModelRegistrationPatch) -> dict:
     _row_or_404(reg_id)
-    patch = {k: v for k, v in payload.model_dump().items() if v is not None}
+    patch = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
     if "source" in patch and patch["source"] not in REG_SOURCES:
         raise ModelOperationError(status_code=422,
                             detail=f"运行位置只能是 {'、'.join(REG_SOURCES.values())}")

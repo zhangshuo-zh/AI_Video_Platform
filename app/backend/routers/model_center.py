@@ -129,6 +129,7 @@ def create_model(payload: ModelRegistrationIn,
 @router.patch("/models/{reg_id}", response_model=ModelMutationOut)
 def patch_model(reg_id: int, payload: ModelRegistrationPatch,
                 _=Depends(require_permission("system:config"))) -> dict:
+    """逐字段更新模型登记，包括许可证类型、出处、适用范围和审核状态。"""
     return _model_call(model_operations.patch_model, reg_id, payload)
 
 

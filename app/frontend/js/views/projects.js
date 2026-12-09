@@ -360,6 +360,9 @@ export default {
                 <span class="pf-hint-inline">最多 200 字，会随人设与生图提示词一并生效</span>
               </div>
 
+              <span class="pf-label">商业合规</span>
+              <label class="pf-check"><input type="checkbox" id="np-commercial-mode"> 开启商业发行模式（提交作业时拦截研究/非商用权重）</label>
+
               <label for="np-tags" class="top">标签</label>
               <div class="pf-ctl">
                 <input id="np-tags" placeholder="逗号分隔，例如 神话,短剧">
@@ -469,6 +472,7 @@ export default {
             </select>
             <label class="modal-label" for="ed-style-notes">风格补充</label>
             <input id="ed-style-notes" class="ctl" maxlength="200" placeholder="选填，如：冷峻青灰仙雾色调，电影级光影质感">
+            <label class="pf-check" style="margin:6px 0"><input type="checkbox" id="ed-commercial-mode"> 开启商业发行模式（拦截未授权/非商用权重）</label>
             <label class="modal-label" for="ed-tags">标签</label>
             <input id="ed-tags" class="ctl" placeholder="逗号分隔，最多 10 个">
             <p class="modal-meta" id="ed-meta"></p>
@@ -1037,6 +1041,7 @@ export default {
             art_style: root.querySelector('#np-art-style')?.value || '2d',
             genre_style: root.querySelector('#np-genre-style')?.value || 'anime_fantasy',
             style_notes: (root.querySelector('#np-style-notes')?.value || '').trim(),
+            commercial_mode: root.querySelector('#np-commercial-mode')?.checked ? 1 : 0,
             tags, member_ids: memberIds,
           });
           await store.load();
@@ -1092,6 +1097,8 @@ export default {
       if (edGenreStyle) edGenreStyle.value = p.genre_style || 'anime_fantasy';
       const edStyleNotes = root.querySelector('#ed-style-notes');
       if (edStyleNotes) edStyleNotes.value = p.style_notes || '';
+      const edCommercial = root.querySelector('#ed-commercial-mode');
+      if (edCommercial) edCommercial.checked = !!p.commercial_mode;
       edTags.value = p.tags.join(', ');
       // 只读那一行：计数与两个时间都不可改，摆在这里是为了"所有内容一次看全"
       const costText = (p.costs || []).length
@@ -1126,6 +1133,7 @@ export default {
           art_style: root.querySelector('#ed-art-style')?.value || '2d',
           genre_style: root.querySelector('#ed-genre-style')?.value || 'anime_fantasy',
           style_notes: (root.querySelector('#ed-style-notes')?.value || '').trim(),
+          commercial_mode: root.querySelector('#ed-commercial-mode')?.checked ? 1 : 0,
           tags,
         });
         await store.load();

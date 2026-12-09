@@ -346,7 +346,7 @@ def test_清单里没有的provider允许登记但明说参数不猜(as_admin, c
     assert item["params"] == [] and item["prices"] == []
 
 
-def test_撤登记必须带confirm且不碰文件与历史(as_admin, clean_registrations, fresh_project):
+def test_撤登记必须带confirm且不碰文件与历史(as_admin, clean_queue, clean_registrations, fresh_project):
     """移除登记 ≠ 删除模型。这句话必须在接口上就成立，不能只写在界面文案里。"""
     rid = as_admin.post("/api/models", json={
         "capability": "video", "backend": "local", "provider": "fastmetal",
@@ -423,7 +423,7 @@ def test_人工声明未核验时不算已验证(as_admin, clean_registrations):
     assert manual[0]["verified"] is False
 
 
-def test_真调用与产物验收之后人工声明才升级(as_admin, clean_registrations, fresh_project,
+def test_真调用与产物验收之后人工声明才升级(as_admin, clean_queue, clean_registrations, fresh_project,
                                             provider_state, monkeypatch):
     """验证记录只到 provider 粒度，所以还要求"槽位当前用的就是这一档"，
     换档不许拿旧记录背书。"""
@@ -447,7 +447,7 @@ def test_真调用与产物验收之后人工声明才升级(as_admin, clean_reg
     assert item["health"]["state"] == "ok"
 
 
-def test_换档之后旧验证记录不背书(as_admin, clean_registrations, fresh_project,
+def test_换档之后旧验证记录不背书(as_admin, clean_queue, clean_registrations, fresh_project,
                                  provider_state, monkeypatch, tmp_path):
     """验证记录只到 provider 粒度（`model_validation` 按 capability×backend×provider 索引），
     所以槽位当前用的是哪一档必须再比一次：1.3B 验过，不等于 5B 验过。"""
@@ -1230,7 +1230,7 @@ def test_连接方式只让选真的有实现的那几档(as_admin):
     assert "还没有实现分支" not in r2.json()["detail"]
 
 
-def test_非_http_连接方式的实例不假装探过(as_admin):
+def test_非_http_连接方式的实例不假装探过(as_admin, monkeypatch):
     """库里若有历史行是 `grpc`，读路径不许拿一次 HTTP 的失败当它的结论。
 
     `engines.probe()` 只看 engine_code，不读 connection_type——它一律按 HTTP 打。
@@ -1250,7 +1250,7 @@ def test_非_http_连接方式的实例不假装探过(as_admin):
     engines.forget_probes()
     try:
         # 把探测打成"连不上"：如果读路径真的去探了，这一行就会显示连不上
-        engines.probe = lambda *a, **k: engines.EngineStatus("missing", "假的连不上", {})
+        monkeypatch.setattr(engines, "probe", lambda *a, **k: engines.EngineStatus("missing", "假的连不上", {}))
         hit = next(i for i in as_admin.get("/api/engines").json()["items"]
                    if i["id"] == iid)
         assert hit["probe_unsupported"] is True
