@@ -432,8 +432,8 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
         <div class="bd-box">
           <div class="bd-title">出图范围</div>
           <select id="bd-mode" class="ctl sm">
-            <option value="full" selected>完整设定集（角色 4 图 / 场景 4 图 / 道具 3 图）</option>
-            <option value="single">仅首图快速试卡（每资产 1 张）</option>
+            <option value="single" selected>仅首图快速试卡（每资产 1 张 · 推荐先定妆）</option>
+            <option value="full">完整设定集（角色 4 图 / 场景 4 图 / 道具 3 图）</option>
           </select>
         </div>
       </div>
