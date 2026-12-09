@@ -33,27 +33,20 @@ def _safe_file(rel: str) -> Path | None:
     return target
 
 
-def _top_non_white_ratio(path: Path) -> float | None:
-    """计算图片顶部 4/128 区域内非白像素占比，用于识别头冠/发髻贴顶裁切风险。"""
+def _analyze_portrait(path: Path) -> tuple[float, Image.Image] | None:
+    """单次解码并缩放到 128x128，同时提取顶部留白非白占比与中心五官签名。"""
     try:
         with Image.open(path) as raw:
-            top = raw.convert("RGB").resize((128, 128)).crop((0, 0, 128, 4))
+            thumb = raw.convert("RGB").resize((128, 128))
+            top = thumb.crop((0, 0, 128, 4))
             px = _pixels(top)
-    except (OSError, UnidentifiedImageError, ValueError):
-        return None
-    if not px:
-        return None
-    hit = sum(1 for r, g, b in px if r < _WHITE_CHANNEL_MIN or g < _WHITE_CHANNEL_MIN or b < _WHITE_CHANNEL_MIN)
-    return hit / len(px)
-
-
-def _face_signature(path: Path) -> Image.Image | None:
-    """提取中心五官带低频灰度签名，对发丝和 2px 对齐偏移保持稳健。"""
-    try:
-        with Image.open(path) as raw:
-            face = raw.convert("L").resize((128, 128)).crop((36, 40, 92, 92))
-            return face.filter(ImageFilter.GaussianBlur(3)).resize((24, 24))
-    except (OSError, UnidentifiedImageError, ValueError):
+            ratio = (
+                sum(1 for r, g, b in px if r < _WHITE_CHANNEL_MIN or g < _WHITE_CHANNEL_MIN or b < _WHITE_CHANNEL_MIN)
+                / len(px)
+            ) if px else 0.0
+            face = thumb.convert("L").crop((36, 40, 92, 92)).filter(ImageFilter.GaussianBlur(3)).resize((24, 24))
+            return ratio, face
+    except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError):
         return None
 
 
@@ -125,8 +118,11 @@ def inspect_project_characters(project_id: int) -> dict[str, Any]:
             fpath = _safe_file(rel)
             if fpath is None:
                 continue
-            ratio = _top_non_white_ratio(fpath)
-            if ratio is not None and ratio > TOP_CLIP_THRESHOLD:
+            analyzed = _analyze_portrait(fpath)
+            if analyzed is None:
+                continue
+            ratio, sig = analyzed
+            if ratio > TOP_CLIP_THRESHOLD:
                 counts["top_clipped"] += 1
                 issues.append({
                     "code": "top_clipped",
@@ -136,9 +132,7 @@ def inspect_project_characters(project_id: int) -> dict[str, Any]:
                     "top_fill_ratio": round(ratio, 4),
                     "detail": f"「{purpose}」顶部边缘非白像素占 {round(ratio * 100, 1)}%，发冠/发髻可能贴边",
                 })
-            sig = _face_signature(fpath)
-            if sig is not None:
-                sigs[purpose] = sig
+            sigs[purpose] = sig
 
         # 3. 表情撞脸检测：优先与「面部特写」比较，其次与「表情·平静」比较
         expr_entries = [(p, rel) for p, rel in portrait_slots if p.startswith("表情·") and p in sigs]

@@ -75,7 +75,10 @@ export async function openCharacterQaDialog({ projectId }) {
     listEl.innerHTML = filtered.map((item) => {
       const issueRows = item.issues.map((iss) => {
         const thumbs = [iss.compare_path, iss.path].filter(Boolean)
-          .map((p) => `<img src="/files/${escapeHtml(p)}" alt="" loading="lazy" style="width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--line)">`).join('');
+          .map((p) => {
+            const safeUrl = `/files/${String(p).split('/').map(encodeURIComponent).join('/')}`;
+            return `<img src="${escapeHtml(safeUrl)}" alt="" loading="lazy" style="width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--line)">`;
+          }).join('');
         return `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px dashed var(--line)">
           ${thumbs ? `<div style="display:flex;gap:4px;flex-shrink:0">${thumbs}</div>` : ''}
           <div style="flex:1;min-width:0">
