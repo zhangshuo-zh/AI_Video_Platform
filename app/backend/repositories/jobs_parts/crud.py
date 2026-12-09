@@ -171,7 +171,7 @@ class JobsCrudMixin:
             args.append(before_id)
         args.append(clamp_limit(limit))
         offset_sql = ""
-        if before_id is None and offset > 0:
+        if offset > 0:
             offset_sql = " OFFSET ?"
             args.append(int(offset))
         with get_conn() if conn is None else nullcontext(conn) as conn:

@@ -51,7 +51,7 @@ const state = {
   jobs: [], costs: null, worker: null, error: null,
   // 分页：total 是**与当前筛选同口径**的总数（响应头 X-Total-Count），
   // page 与 pageSize 放在 state 里，保证 3 秒轮询不会把用户打回第一页。
-  total: 0, page: 1, pageSize: loadSavedPageSize(), paging: false,
+  total: 0, page: 1, pageSize: loadSavedPageSize(), anchorId: null, paging: false,
   options: [], current: [], profiles: [],
   // 九个任务场景的只读骨架（`/model-policies/scenes`，登录即可）。
   // 读不到时留空数组——提交框照旧可用，只是少一格"按场景看候选"。
@@ -710,6 +710,7 @@ export default {
       filterRevision++;
       pagingError = '';
       state.page = 1;
+      state.anchorId = null;
       state.paging = false;
       state.total = 0;
       state.jobs = [];
@@ -729,6 +730,7 @@ export default {
             status: state.status,
             capability: state.capability, execution_mode: state.mode,
             q: state.q, limit: state.pageSize, offset,
+            before_id: (state.page > 1 && state.anchorId) ? state.anchorId : undefined,
             hide_superseded: (!state.q && !showSupersededJobs) ? 'true' : undefined,
           }),
           // 成本汇总同样不能吃哨兵值：__orphan__ 传给后端会 404。
@@ -749,6 +751,9 @@ export default {
           refreshing = false;
           await refresh({ quiet });
           return;
+        }
+        if (state.page === 1) {
+          state.anchorId = page.items.length ? (Number(page.items[0].id) + 1) : null;
         }
         state.jobs = page.items;
         state.total = total || state.jobs.length;

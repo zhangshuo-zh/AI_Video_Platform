@@ -903,6 +903,12 @@ def test_作业列表offset分页(as_role, fresh_project):
     assert created[0] not in [j["id"] for j in filtered.json()]
     assert int(filtered.headers["X-Total-Count"]) == int(p1.headers["X-Total-Count"]) - 1
 
+    # 动态入队新作业时，传入锚点 before_id + offset 不漂移
+    _submit(editor, project_id)
+    p2_anchored = editor.get(f"/api/jobs?project_id={project_id}&limit=2&offset=2&before_id={created[4] + 1}")
+    assert p2_anchored.status_code == 200
+    assert [j["id"] for j in p2_anchored.json()] == [created[2], created[1]]
+
 
 def test_单条重试自动切换失效引擎实例(as_role, fresh_project):
     editor = as_role("editor")
