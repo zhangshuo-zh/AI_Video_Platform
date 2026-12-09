@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from asset_reference_data import stale_derived_paths
 from .content import ATTR_KEYS_BY_KIND, AssetAttrKey, AssetOut, _image_purposes_of
 from .enums import ASSET_KINDS, AssetGenOperation, AssetKind, VARIANT_KINDS, VariantType
 from .jobs import JobEstimateIn
@@ -121,6 +122,7 @@ class VariantUpdateIn(BaseModel):
 
 
 class VariantOut(BaseModel):
+    stale_derived_paths: list[str] = Field(default_factory=list)
     id: int
     asset_id: int
     variant_type: str
@@ -150,7 +152,7 @@ class VariantOut(BaseModel):
             id=row["id"], asset_id=row["asset_id"], variant_type=row["variant_type"],
             variant_type_label=VARIANT_KINDS.get(row["variant_type"], row["variant_type"]),
             name=row["name"], prompt=row["prompt"],
-            ref_images=images, change_dims=dims,
+            ref_images=images, change_dims=dims, stale_derived_paths=stale_derived_paths(row, images),
             image_purposes=_image_purposes_of(row, images),
             image_count=len(images), source_job_id=row["source_job_id"],
             sort_order=row["sort_order"], created_at=row["created_at"],

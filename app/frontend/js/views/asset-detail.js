@@ -276,7 +276,7 @@ let nextSection = null;
 let keepDrawCardAssetId = null; // 生成角色设定集后保持抽卡面板展开，方便连续重抽或再抽新角色
 let basicDraft = null;
 
-const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt, #ad-prompt-en, #ad-prompt-en-source';
+const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt, #ad-prompt-en, #ad-prompt-en-source, #ad-prop-length, #ad-prop-width, #ad-prop-thickness, #ad-prop-estimated';
 
 function englishPromptState({ consistency_prompt, consistency_prompt_en, consistency_prompt_en_source }) {
   if (!consistency_prompt_en) return 'empty';
@@ -938,6 +938,29 @@ export async function renderDetail(id) {
                   : `<span class="modal-meta ad-scope-meta">创建于 ${a.created_at}　最后修改 ${a.updated_at}${canEdit ? '' : '　· 你对此资产只读'}</span>`}
               </div>
             </div>
+            <div class="ad-basic-meta-grid" id="ad-prop-dims-box" style="margin-top:10px"${a.kind === 'prop' ? '' : ' hidden'}>
+              <div class="ad-field">
+                <label for="ad-prop-length">道具长度 (mm)</label>
+                <input id="ad-prop-length" type="number" min="0.1" step="any" class="ctl" placeholder="例如 980"
+                       value="${a.prop_dimensions?.length_mm ?? ''}"${canEdit ? '' : ' disabled'}>
+              </div>
+              <div class="ad-field">
+                <label for="ad-prop-width">道具宽度 (mm)</label>
+                <input id="ad-prop-width" type="number" min="0.1" step="any" class="ctl" placeholder="例如 55"
+                       value="${a.prop_dimensions?.width_mm ?? ''}"${canEdit ? '' : ' disabled'}>
+              </div>
+              <div class="ad-field">
+                <label for="ad-prop-thickness">道具厚度 (mm)</label>
+                <input id="ad-prop-thickness" type="number" min="0.1" step="any" class="ctl" placeholder="例如 18"
+                       value="${a.prop_dimensions?.thickness_mm ?? ''}"${canEdit ? '' : ' disabled'}>
+              </div>
+              <div class="ad-field" style="justify-content:flex-end">
+                <label class="chk" style="margin-top:20px">
+                  <input id="ad-prop-estimated" type="checkbox"${a.prop_dimensions?.is_estimated ? ' checked' : ''}${canEdit ? '' : ' disabled'}>
+                  <span>估算尺寸（非实测）</span>
+                </label>
+              </div>
+            </div>
             ${a.ref_shot_count ? `<p class="note" style="margin-top:8px">当前被 <b>${a.ref_shot_count}</b> 条镜头引用${signedCount ? `（含 <b>${signedCount}</b> 条已签字正式产物）` : ''}${impactCounts?.stale ? `，其中 <b>${impactCounts.stale}</b> 镜源已过期` : ''}；修改一致性提示词或更换封面后，相关镜头产物将标记为源已变。</p>` : ''}
           </div>
         </div>
@@ -1033,6 +1056,8 @@ export async function renderDetail(id) {
                   ? `${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
                 ${a.kind === 'character' && !isNew && canEdit && a.ref_images.length >= 2
                   ? '<button type="button" class="btn sm" data-compose-turnaround title="将已入槽的封面定妆、侧面90°、背面180°自动拼合为 1536×864 标准三视图">🧩 拼合三视图</button>' : ''}
+                ${a.kind === 'prop' && !isNew && canEdit && a.ref_images.length
+                  ? '<button type="button" class="btn sm" data-prop-scale-card title="根据道具物理尺寸与已入槽主图，程序化合成 100mm 标尺与 180mm 成人手掌 / 1700mm 人体比例尺度卡">📏 生成尺度卡</button>' : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
                   <input type="file" id="ad-upload" accept="image/png,image/jpeg,image/webp" multiple hidden>
                 </label>` : ''}
@@ -1059,12 +1084,14 @@ export async function renderDetail(id) {
                 const coverPath = a.ref_images[0] || '';
                 const renderCard = (p, slotMeta = null) => {
                   const isCover = p === coverPath;
+                  const isStale = (a.stale_derived_paths || []).includes(p);
                   return `<figure class="ad-img${isCover ? ' cover' : ''}">
                     ${slotMeta ? `<div class="ad-slot-bar"><b class="ad-slot-title">${escapeHtml(slotMeta.label)}</b><span class="ad-slot-ratio">${escapeHtml(slotMeta.spec)}</span></div>` : ''}
                     <div class="ad-img-wrap">
                       <img src="${escapeHtml(imageUrl(p))}" alt="${escapeHtml(slotMeta ? slotMeta.label : '参考图')}" loading="lazy" data-preview="${escapeHtml(imageUrl(p))}" data-ref-path="${escapeHtml(p)}"${slotMeta ? ` data-slot-key="${escapeHtml(slotMeta.key)}"` : ''}>
                       <span class="ad-dim-badge" data-dim-badge hidden></span>
                     </div>
+                    ${isStale ? '<div class="bar warn" style="margin:4px 0 0;padding:3px 8px;font-size:11px" title="该衍生图生成后，主参考图（母图）已变更或被替换，建议重新生成或复核">⚠️ 母图已变更 · 待复核</div>' : ''}
                     <div class="ad-check-msg" data-check-msg hidden></div>
                     <figcaption>
                       ${isCover ? '<span class="chip blue">封面</span>'
@@ -1168,12 +1195,14 @@ export async function renderDetail(id) {
                 ${v.prompt ? `<p class="t-desc">${escapeHtml(v.prompt)}</p>` : ''}
                 ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((ip) => {
                   const pLabel = v.image_purposes?.[ip] || '';
+                  const isStale = (v.stale_derived_paths || []).includes(ip);
                   return `<figure class="ad-img">
                     ${pLabel ? `<div class="ad-slot-bar"><b class="ad-slot-title">${escapeHtml(pLabel)}</b></div>` : ''}
                     <div class="ad-img-wrap">
                       <img src="${escapeHtml(`/files/${ip}`)}" alt="${escapeHtml(v.name)} 的图"
                         loading="lazy" data-preview="${escapeHtml(`/files/${ip}`)}">
                     </div>
+                    ${isStale ? '<div class="bar warn" style="margin:4px 0 0;padding:3px 8px;font-size:11px" title="该衍生图生成后，主参考图（母图）已变更或被替换，建议重新生成或复核">⚠️ 母图已变更 · 待复核</div>' : ''}
                     ${canEdit ? `<figcaption><button type="button" class="btn xs danger" data-rm-variant-img="${escapeHtml(ip)}" data-variant-id="${v.id}">删除</button></figcaption>` : ''}
                   </figure>`;
                 }).join('')}</div>`
@@ -1714,6 +1743,18 @@ export function mountDetail(root, id) {
     if (!name && validate) { nameEl.focus(); return null; }
     const globalEl = root.querySelector('#ad-global');
     const kind = root.querySelector('#ad-kind').value;
+    const readDim = (sel) => {
+      const raw = root.querySelector(sel)?.value;
+      if (raw === '' || raw == null) return undefined;
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    };
+    const propDimensions = kind === 'prop' ? {
+      ...(readDim('#ad-prop-length') !== undefined ? { length_mm: readDim('#ad-prop-length') } : {}),
+      ...(readDim('#ad-prop-width') !== undefined ? { width_mm: readDim('#ad-prop-width') } : {}),
+      ...(readDim('#ad-prop-thickness') !== undefined ? { thickness_mm: readDim('#ad-prop-thickness') } : {}),
+      is_estimated: Boolean(root.querySelector('#ad-prop-estimated')?.checked),
+    } : undefined;
     return {
       kind,
       name,
@@ -1724,6 +1765,7 @@ export function mountDetail(root, id) {
       tags: split(root.querySelector('#ad-tags').value),
       aliases: split(root.querySelector('#ad-aliases').value),
       appearance_attrs: collectAppearanceAttrs(),
+      ...(propDimensions !== undefined ? { prop_dimensions: propDimensions } : {}),
       scope: globalEl?.checked ? 'global' : 'project',
     };
   };
@@ -1901,6 +1943,8 @@ export function mountDetail(root, id) {
     }
     const attrsHeading = root.querySelector('#ad-attrs-heading');
     if (attrsHeading) attrsHeading.textContent = `${k === 'character' ? '外貌' : '视觉'}属性与一致性提示词`;
+    const propDimsBox = root.querySelector('#ad-prop-dims-box');
+    if (propDimsBox) propDimsBox.hidden = k !== 'prop';
     const completeBtn = root.querySelector('[data-complete-from-cover]');
     if (completeBtn) {
       const meta = completeCoverMeta(k);
@@ -3982,6 +4026,16 @@ export function mountDetail(root, id) {
     const ok = await run('拼合三视图', async () => { out = await api.composeTurnaround(a.id); }, { btn });
     if (ok && out) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已拼合标准三视图（1536×864）并入槽', kind: 'ok' } }));
+      if (typeof rerender === 'function') await rerender();
+    }
+  });
+
+  root.querySelector('[data-prop-scale-card]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    let out = null;
+    const ok = await run('生成尺度卡', async () => { out = await api.generatePropScaleCard(a.id); }, { btn });
+    if (ok && out) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已生成道具尺度卡并入槽', kind: 'ok' } }));
       if (typeof rerender === 'function') await rerender();
     }
   });

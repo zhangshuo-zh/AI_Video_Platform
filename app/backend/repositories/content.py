@@ -7,6 +7,7 @@
 import json
 import sqlite3
 
+from asset_reference_data import clean_prop_dimensions
 from config import FILES_DIR
 from db import get_conn, transaction
 from repositories.projects import touch
@@ -343,16 +344,17 @@ class AssetRepository:
                consistency_prompt: str, aliases: list[str] | None = None,
                tags: list[str] | None = None,
                appearance_attrs: dict[str, str] | None = None, *,
+               prop_dimensions: dict | None = None,
                consistency_prompt_en: str = "", consistency_prompt_en_source: str | None = None) -> sqlite3.Row:
         with get_conn() as conn:
             cursor = conn.execute(
                 """INSERT INTO asset
                    (project_id, kind, name, aliases, summary, consistency_prompt,
-                    consistency_prompt_en, consistency_prompt_en_source, appearance_attrs)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    consistency_prompt_en, consistency_prompt_en_source, appearance_attrs, prop_dimensions_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (project_id, kind, name, json.dumps(aliases or [], ensure_ascii=False),
                  summary, consistency_prompt, consistency_prompt_en.strip()[:3000], consistency_prompt_en_source,
-                 json.dumps(appearance_attrs or {}, ensure_ascii=False)),
+                 json.dumps(appearance_attrs or {}, ensure_ascii=False), json.dumps(clean_prop_dimensions(prop_dimensions or {}))),
             )
             asset_id = cursor.lastrowid
             conn.executemany("INSERT OR IGNORE INTO asset_tag (asset_id, tag) VALUES (?, ?)",
@@ -366,6 +368,7 @@ class AssetRepository:
                consistency_prompt: str, aliases: list[str], tags: list[str],
                project_id: int | None,
                appearance_attrs: dict[str, str] | None = None,
+               prop_dimensions: dict | None = None,
                consistency_prompt_en: str | None = None,
                consistency_prompt_en_source: str | None = None, update_prompt_en_source: bool = False) -> sqlite3.Row | None:
         """整体提交：名称／类型／简介／提示词／别名／标签／外貌属性／归属范围一次改完。
@@ -379,12 +382,14 @@ class AssetRepository:
                 """UPDATE asset SET kind = ?, name = ?, summary = ?, consistency_prompt = ?,
                           consistency_prompt_en = COALESCE(?, consistency_prompt_en),
                           consistency_prompt_en_source = CASE WHEN ? THEN ? ELSE consistency_prompt_en_source END,
+                          prop_dimensions_json = COALESCE(?, prop_dimensions_json),
                           aliases = ?, appearance_attrs = COALESCE(?, appearance_attrs), project_id = ?,
                           updated_at = datetime('now','localtime')
                    WHERE id = ?""",
                 (kind, name, summary, consistency_prompt,
                  consistency_prompt_en.strip()[:3000] if consistency_prompt_en is not None else None,
                  update_prompt_en_source, consistency_prompt_en_source,
+                 json.dumps(clean_prop_dimensions(prop_dimensions)) if prop_dimensions is not None else None,
                  json.dumps(aliases, ensure_ascii=False),
                  json.dumps(appearance_attrs, ensure_ascii=False) if appearance_attrs is not None else None,
                  project_id, asset_id),
@@ -516,9 +521,9 @@ class AssetRepository:
                 images.remove(relative_path)
                 images.insert(0, relative_path)
             conn.execute(
-                """UPDATE asset SET ref_images = ?, image_purposes = ?, updated_at = datetime('now','localtime')
-                   WHERE id = ?""",
-                (json.dumps(images), json.dumps(purposes, ensure_ascii=False), asset_id),
+                """UPDATE asset SET ref_images = ?, image_purposes = ?, image_lineage_json = json_patch(image_lineage_json, ?),
+                          updated_at = datetime('now','localtime') WHERE id = ?""",
+                (json.dumps(images), json.dumps(purposes, ensure_ascii=False), json.dumps(dict.fromkeys(stale_paths)), asset_id),
             )
             touch(conn, "asset", asset_id)
         return images, stale_paths
@@ -555,8 +560,10 @@ class AssetRepository:
             if relative_path not in images:
                 purposes.pop(relative_path, None)
             conn.execute(
-                "UPDATE asset SET ref_images = ?, image_purposes = ?, updated_at = datetime('now','localtime') WHERE id = ?",
-                (json.dumps(images), json.dumps(purposes, ensure_ascii=False), asset_id),
+                """UPDATE asset SET ref_images = ?, image_purposes = ?, image_lineage_json = json_patch(image_lineage_json, ?),
+                          updated_at = datetime('now','localtime') WHERE id = ?""",
+                (json.dumps(images), json.dumps(purposes, ensure_ascii=False),
+                 json.dumps({relative_path: None} if relative_path not in images else {}), asset_id),
             )
             touch(conn, "asset", asset_id)
             return conn.execute(f"{self._SELECT} WHERE a.id = ?", (asset_id,)).fetchone(), True
@@ -819,8 +826,10 @@ class VariantRepository:
             images, purposes, stale_paths = _replace_image_slot(row, relative_path, purpose)
             conn.execute(
                 """UPDATE asset_variant SET ref_images = ?, image_purposes = ?, source_job_id = ?,
+                          image_lineage_json = json_patch(image_lineage_json, ?),
                           updated_at = datetime('now','localtime') WHERE id = ?""",
-                (json.dumps(images), json.dumps(purposes, ensure_ascii=False), source_job_id, variant_id),
+                (json.dumps(images), json.dumps(purposes, ensure_ascii=False), source_job_id,
+                 json.dumps(dict.fromkeys(stale_paths)), variant_id),
             )
             touch(conn, "asset", row["asset_id"])
         return images, stale_paths
@@ -842,9 +851,10 @@ class VariantRepository:
             if relative_path not in images:
                 purposes.pop(relative_path, None)
             conn.execute(
-                """UPDATE asset_variant SET ref_images = ?, image_purposes = ?,
+                """UPDATE asset_variant SET ref_images = ?, image_purposes = ?, image_lineage_json = json_patch(image_lineage_json, ?),
                           updated_at = datetime('now','localtime') WHERE id = ?""",
-                (json.dumps(images, ensure_ascii=False), json.dumps(purposes, ensure_ascii=False), variant_id))
+                (json.dumps(images, ensure_ascii=False), json.dumps(purposes, ensure_ascii=False),
+                 json.dumps({relative_path: None} if relative_path not in images else {}), variant_id))
             touch(conn, "asset", row["asset_id"])
             return conn.execute("SELECT * FROM asset_variant WHERE id = ?",
                                 (variant_id,)).fetchone(), True

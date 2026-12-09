@@ -1,8 +1,9 @@
 import json
 from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from asset_reference_data import PropDimensions, clean_prop_dimensions, stale_derived_paths
 from .enums import ASSET_KINDS, AssetKind, EpisodeStatus, ShotTransition
 from .tokens import asset_version
 
@@ -271,6 +272,7 @@ class AssetIn(BaseModel):
     aliases: list[str] = []
     tags: list[str] = []
     appearance_attrs: dict[str, str] = Field(default_factory=dict)
+    prop_dimensions: PropDimensions | None = None
     # 归属范围：project = 当前项目，global = 全局资产池。
     # 写全局要管理员（routers/content.py 里判），读不要——指令 §5.3「能查看不等于能修改」。
     scope: Literal["project", "global"] = "project"
@@ -282,10 +284,17 @@ class AssetIn(BaseModel):
     # （artifact review 用的 sha256），两个含义共用一个字段名是接口最难懂的那种事。
     seen_version: str = Field(default="", max_length=32)
 
+    @field_validator("prop_dimensions", mode="before")
+    @classmethod
+    def validate_prop_dimensions(cls, value):
+        return clean_prop_dimensions(value) if isinstance(value, dict) else value
+
 
 
 
 class AssetOut(BaseModel):
+    prop_dimensions: PropDimensions = Field(default_factory=PropDimensions)
+    stale_derived_paths: list[str] = Field(default_factory=list)
     id: int
     project_id: int | None
     kind: str
@@ -328,6 +337,9 @@ class AssetOut(BaseModel):
                    aliases=json.loads(row["aliases"] or "[]") if "aliases" in keys else [],
                    tags=json.loads(row["tags"] or "[]") if "tags" in keys else [],
                    appearance_attrs=_appearance_attrs_of(row),
+                   prop_dimensions=clean_prop_dimensions(json.loads(row["prop_dimensions_json"]))
+                   if "prop_dimensions_json" in keys else {},
+                   stale_derived_paths=stale_derived_paths(row, images),
                    ref_images=images, image_purposes=_image_purposes_of(row, images),
                    created_at=row["created_at"], updated_at=row["updated_at"],
                    ref_shot_count=(row["ref_shot_count"] or 0)

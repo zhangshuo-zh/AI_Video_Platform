@@ -3,7 +3,9 @@ from __future__ import annotations
 from contextlib import ExitStack
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from asset_reference_data import clean_prop_dimensions, image_sha256, record_lineage
 
 from config import FILES_DIR
 from db import transaction
@@ -186,25 +188,18 @@ def _clean_replaced_images(asset_id: int, paths: list[str]) -> None:
             _logger.warning("asset_slot_cleanup_failed asset=%s error=%s", asset_id, type(exc).__name__)
 
 
-def _complete_generation_step(conn: sqlite3.Connection, step_id: int | None, path: str) -> None:
-    if step_id is not None:
-        updated = conn.execute(
-            "UPDATE asset_generation_step SET status = 'imported', imported_path = ? WHERE id = ? AND status = 'pending'",
-            (path, step_id),
-        )
-        if updated.rowcount != 1:
-            raise ImportUnusable("生成步骤已变更")
-
-
-def import_generated_image_tx(asset, payload: AssetImageImportIn, *, generation_step_id: int | None = None) -> dict:
+def import_generated_image_tx(asset, payload: AssetImageImportIn, *,
+                              generation_step_id: int | None = None) -> dict:
     """文件准备与补偿均在数据库事务外，持锁协调恢复进程。"""
+    from .batches import complete_generation_step
+
     with asset_import_recovery.import_lock():
         purpose = payload.replace_purpose
         if purpose:
             with transaction() as conn:
                 reused = _reused_slot_image(asset["id"], payload)
                 if reused is not None:
-                    _complete_generation_step(conn, generation_step_id, reused["path"])
+                    complete_generation_step(conn, generation_step_id, reused["path"])
                     return reused
         prepared = _prepare_generated_image(asset, payload)
         stale_paths: list[str] = []
@@ -214,7 +209,7 @@ def import_generated_image_tx(asset, payload: AssetImageImportIn, *, generation_
                     out, stale_paths = _register_slot_image(prepared, purpose, payload.artifact_index)
                 else:
                     out = _register_generated_image(prepared)
-                _complete_generation_step(conn, generation_step_id, out["path"])
+                complete_generation_step(conn, generation_step_id, out["path"])
         except Exception as exc:
             # 任意登记失败都须撤销已复制的文件／恢复意图，再抛回原错误。
             _logger.warning("asset_image_register_failed error=%s", type(exc).__name__)
@@ -261,7 +256,7 @@ def _turnaround_views(asset_id: int, variant_id: int | None) -> list[str]:
 
     refs = _images_of(row)
     purposes = json.loads(row["image_purposes"] or "{}")
-    by_purpose = {}
+    by_purpose: dict[str | None, str] = {}
     for ref in refs:
         by_purpose.setdefault(purposes.get(ref), ref)
     front = by_purpose.get("封面定妆")
@@ -306,23 +301,98 @@ def compose_character_turnaround(asset_id: int, *, variant_id: int | None = None
     from services.content_operations import ContentOperationError
 
     views = _turnaround_views(asset_id, variant_id)
+    digest = image_sha256(views[0])
+    with _turnaround_canvas(views) as canvas:
+        def register(conn, rel):
+            if not digest or _turnaround_views(asset_id, variant_id) != views or image_sha256(views[0]) != digest:
+                raise ContentOperationError(409, "视角图已变更，请重新拼版")
+            row = (asset_repo.add_image(asset_id, rel) if variant_id is None
+                   else variant_repo.add_image(variant_id, rel))
+            set_image_purpose(asset_id, AssetImagePurposeIn(path=rel, purpose="三视图", variant_id=variant_id))
+            record_lineage(conn, asset_id, variant_id, rel, views[0], digest)
+            return row
+
+        return _save_reference_card(asset_id, variant_id, canvas, register)
+
+
+def _save_reference_card(asset_id, variant_id, canvas, register):
+    from services.content_operations import ContentOperationError
+
     rel = f"{asset_id}/{uuid.uuid4().hex}.png"
     target = resolve_within(FILES_DIR, rel)
     if target is None or target != FILES_DIR.resolve() / rel:
         raise ContentOperationError(422, "资产图片目录无效")
-    with _turnaround_canvas(views) as canvas:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            canvas.save(target)
-            with transaction():
-                if _turnaround_views(asset_id, variant_id) != views:
-                    raise ContentOperationError(409, "视角图已变更，请重新拼版")
-                row = (asset_repo.add_image(asset_id, rel) if variant_id is None
-                       else variant_repo.add_image(variant_id, rel))
-                set_image_purpose(asset_id, AssetImagePurposeIn(path=rel, purpose="三视图", variant_id=variant_id))
-                refs = _images_of(row)
-        except Exception:
-            target.unlink(missing_ok=True)
-            raise
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as cleanup:
+        cleanup.callback(target.unlink, missing_ok=True)
+        canvas.save(target)
+        with transaction() as conn:
+            refs = _images_of(register(conn, rel))
+        cleanup.pop_all()
     return {"asset_id": asset_id, "variant_id": variant_id, "path": rel,
             "ref_images": refs, "image_count": len(refs)}
+
+
+def _scale_card_inputs(asset_id):
+    from services.content_operations import ContentOperationError
+
+    row = asset_repo.get(asset_id)
+    if row is None:
+        raise ContentOperationError(404, "资产不存在")
+    if row["kind"] != "prop":
+        raise ContentOperationError(422, "只有道具资产可以生成尺度卡")
+    dimensions = clean_prop_dimensions(json.loads(row["prop_dimensions_json"]))
+    if "length_mm" not in dimensions:
+        raise ContentOperationError(422, "请先填写道具长度（mm）再生成尺度卡")
+    purposes = json.loads(row["image_purposes"])
+    refs = [ref for ref in _images_of(row) if purposes.get(ref) != "比例对照"]
+    front = next((ref for ref in refs if purposes.get(ref) == "正面全貌"), refs[0] if refs else None)
+    return dimensions, front
+
+
+def generate_prop_scale_card(asset_id: int, *, user_id: int | None = None) -> dict:
+    from services.asset_media import set_image_purpose
+    from services.content_operations import ContentOperationError
+
+    dimensions, front = _scale_card_inputs(asset_id)
+    with Image.new("RGB", (1024, 768), "white") as canvas:
+        draw = ImageDraw.Draw(canvas)
+        title = ImageFont.load_default(size=32)
+        label = ImageFont.load_default(size=22)
+        draw.text((48, 24), "Prop scale card", fill="black", font=title)
+        values = [str(dimensions.get(key, "?")) for key in ("length_mm", "width_mm", "thickness_mm")]
+        draw.text((48, 82), "L x W x T (mm)   " + " x ".join(values), fill="black", font=label)
+        status = {True: "Yes", False: "No", None: "Unspecified"}[dimensions.get("is_estimated")]
+        draw.text((48, 119), "Estimated: " + status, fill="black", font=label)
+        if front:
+            path = resolve_within(FILES_DIR, front)
+            if path is None or path != FILES_DIR.resolve() / front:
+                raise ContentOperationError(422, "道具主图路径无效")
+            try:
+                with Image.open(path) as original, ImageOps.exif_transpose(original).convert("RGBA") as preview:
+                    preview.thumbnail((928, 270), Image.Resampling.LANCZOS)
+                    canvas.paste(preview, ((1024 - preview.width) // 2, 156 + (270 - preview.height) // 2), preview)
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                raise ContentOperationError(422, "道具主图缺失或无法解码") from exc
+
+        length = dimensions["length_mm"]
+        scale = 920 / max(1700, length)
+        for index, (name, mm) in enumerate((("Prop length", length), ("Reference ruler", 100),
+                                            ("Adult palm", 180), ("Human height", 1700))):
+            y = 445 + index * 76
+            draw.text((48, y), f"{name}   {mm} mm", fill="black", font=label)
+            end = 48 + round(mm * scale)
+            draw.rectangle((48, y + 32, end, y + 39), fill="#324657")
+            if name == "Reference ruler":
+                for tick in range(0, 101, 10):
+                    x = 48 + round(tick * scale)
+                    draw.line((x, y + 39, x, y + 47), fill="black")
+
+        def register(conn, rel):
+            if _scale_card_inputs(asset_id) != (dimensions, front):
+                raise ContentOperationError(409, "道具主图或尺寸已变更，请重新生成")
+            row = asset_repo.add_image(asset_id, rel)
+            set_image_purpose(asset_id, AssetImagePurposeIn(path=rel, purpose="比例对照"))
+            return row
+
+        return _save_reference_card(asset_id, None, canvas, register)

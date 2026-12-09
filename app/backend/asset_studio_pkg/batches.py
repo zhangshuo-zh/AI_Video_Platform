@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from asset_reference_data import image_sha256, record_lineage
 from access import ensure, ensure_asset
 from config import FILES_DIR
 from db import get_conn, transaction
@@ -199,6 +200,42 @@ def _tick_lock() -> Iterator[bool]:
             yield True
     finally:
         os.close(fd)
+
+
+def complete_generation_step(conn, step_id: int | None, path: str) -> None:
+    if step_id is None:
+        return
+    step = conn.execute(
+        """SELECT s.position, s.batch_id, b.asset_id, b.variant_id
+           FROM asset_generation_step s JOIN asset_generation_batch b ON b.id = s.batch_id
+           WHERE s.id = ? AND s.status = 'pending'""", (step_id,),
+    ).fetchone()
+    if step is None:
+        raise HTTPException(409, detail="生成步骤已变更")
+    # 并行生成的步骤可能在首图之前入槽，后完成的一方负责补齐血缘。
+    lead = step["position"] == 0
+    digest = image_sha256(path) if lead else None
+    if lead and not digest:
+        raise HTTPException(422, detail="无法读取批次首图以记录母图血缘")
+    conn.execute(
+        """UPDATE asset_generation_step SET status = 'imported', imported_path = ?, imported_sha256 = ?
+           WHERE id = ?""", (path, digest, step_id),
+    )
+    if lead:
+        children = conn.execute(
+            """SELECT imported_path FROM asset_generation_step
+               WHERE batch_id = ? AND position > 0 AND status = 'imported'""", (step["batch_id"],))
+        parent = path
+    else:
+        first = conn.execute(
+            """SELECT imported_path, imported_sha256 FROM asset_generation_step
+               WHERE batch_id = ? AND position = 0""", (step["batch_id"],)).fetchone()
+        parent = first["imported_path"]
+        digest = first["imported_sha256"] or (image_sha256(parent) if parent else None)
+        children = [(path,)]
+    if digest:
+        for (child,) in children:
+            record_lineage(conn, step["asset_id"], step["variant_id"], child, parent, digest)
 
 
 def _advance(step: sqlite3.Row) -> None:

@@ -61,6 +61,7 @@ ROUTES = [
     ("DELETE", "/api/shots/{s}", None, 404),
     # ---------- 资产 ----------
     ("GET", "/api/projects/{p}/assets", None, 404),
+    ("GET", "/api/projects/{p}/assets/character-qa", None, 404),
     ("POST", "/api/projects/{p}/assets", {"kind": "character", "name": "越权角色"}, 404),
     ("POST", "/api/projects/{p}/assets/import-inbox", None, 404),
     ("POST", "/api/projects/{p}/assets/random-character", {}, 404),
@@ -69,6 +70,8 @@ ROUTES = [
     ("POST", "/api/projects/{p}/assets/translate-prompt", {"consistency_prompt": "黄铜表壳"}, 404),
     ("GET", "/api/assets/{a}", None, 404),
     ("PUT", "/api/assets/{a}", {"kind": "character", "name": "改名"}, 404),
+    ("POST", "/api/assets/{a}/prop-scale-card", None, 404),
+    ("POST", "/api/assets/{a}/compose-turnaround", {}, 404),
     ("PUT", "/api/assets/{a}/cover", {"path": "1/x.png"}, 404),
     ("GET", "/api/assets/{a}/candidate-review/{j}", None, 404),
     ("PUT", "/api/assets/{a}/candidate-review/{j}", {"indexes": [0], "state": "favorite"}, 404),
@@ -234,6 +237,7 @@ ROUTES = [
     ("GET", "/api/jobs/{j}/retry-preview", None, 404),
     ("POST", "/api/jobs/{j}/reconcile", {"decision": "pending"}, 404),
     ("POST", "/api/jobs/{j}/attention", {"reason": "x"}, 404),
+    ("POST", "/api/projects/{p}/jobs/retry-unavailable", {}, 404),
     # 成本账按可见项目汇总：看不见那个项目时就是空账，不是 404
     ("GET", "/api/jobs/costs", None, 200),
     ("GET", "/api/worker/status", None, 200),

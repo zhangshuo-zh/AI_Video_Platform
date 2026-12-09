@@ -545,6 +545,7 @@ export const api = {
   setAssetImagePurpose: (id, body) => send('PUT', `/api/assets/${id}/image-purpose`, body),
   composeTurnaround: (id, variantId = null) => send('POST', `/api/assets/${id}/compose-turnaround`,
     variantId == null ? {} : { variant_id: variantId }),
+  generatePropScaleCard: (id) => send('POST', `/api/assets/${id}/prop-scale-card`, {}),
   reverseAssetPrompt: (id, body, opts = {}) => send('POST', `/api/assets/${id}/reverse-prompt`, body, { timeoutMs: 180_000, ...opts }),
   setAssetCover: (id, path) => send('PUT', `/api/assets/${id}/cover`, { path }),
   assetReferenceUsage: (pid, aid) => get(`/api/projects/${pid}/assets/${aid}/reference-usage`),

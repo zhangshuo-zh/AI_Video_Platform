@@ -40,7 +40,7 @@ from models import (AssetCandidateReviewIn, AssetImageBatchIn, AssetReferenceRep
                     VariantIn, VariantOut, VariantUpdateIn)
 from repositories.content import variants as variant_repo
 from asset_studio_pkg import batches as asset_batches
-from asset_studio_pkg.images import compose_character_turnaround
+from asset_studio_pkg.images import compose_character_turnaround, generate_prop_scale_card
 from services import JobInvalid, NoRoute, delete_variant as delete_asset_variant, variant_deletion_impact
 
 router = APIRouter(prefix="/api", tags=["content"])
@@ -328,6 +328,12 @@ def set_asset_image_purpose(asset_id: int, payload: AssetImagePurposeIn,
                             user=Depends(require_permission("asset:write"))) -> None:
     ensure_asset(asset_id, user, "write")
     _content_call(asset_media.set_image_purpose, asset_id, payload)
+
+
+@router.post("/assets/{asset_id}/prop-scale-card")
+def prop_scale_card(asset_id: int, user=Depends(require_permission("asset:write"))) -> dict:
+    ensure_asset(asset_id, user, "write")
+    return _content_call(generate_prop_scale_card, asset_id, user_id=int(user["id"]))
 
 
 @router.post("/assets/{asset_id}/compose-turnaround")
