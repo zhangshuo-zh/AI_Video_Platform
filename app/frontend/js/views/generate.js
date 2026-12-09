@@ -242,10 +242,10 @@ function pageButtons(current, totalPages) {
   return out;
 }
 
-function pagerHtml() {
+function pagerData() {
   const loaded = state.jobs.length;
   const total = state.total || loaded;
-  if (!total && !loaded) return '';
+  if (!total && !loaded) return null;
   const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
   const current = Math.min(Math.max(1, state.page), totalPages);
   const auditOnly = state.projectId === '__orphan__';
@@ -253,31 +253,35 @@ function pagerHtml() {
     ? state.jobs.filter((j) => j.project_id == null).length
     : (showOrphanJobs ? state.jobs.length : state.jobs.filter((j) => j.project_id != null).length);
   const hiddenOrphans = auditOnly ? 0 : loaded - visible;
-  const count = (auditOnly
-    ? `<span class="t-desc gen-pager-info">第 ${current} / ${totalPages} 页 · 本页 ${visible} 条无主作业 · 共 ${total} 条`
-    : `<span class="t-desc gen-pager-info">第 ${current} / ${totalPages} 页 · 本页 ${visible} / 共 ${total} 条`)
-    + (hiddenOrphans > 0 ? `（另有 ${hiddenOrphans} 条无主折叠）` : '')
-    + '</span>';
-  const sizeOpts = PAGE_SIZE_OPTIONS.map((n) =>
-    `<option value="${n}" ${n === state.pageSize ? 'selected' : ''}>${n} 条/页</option>`).join('');
+  const infoText = (auditOnly
+    ? `第 ${current} / ${totalPages} 页 · 本页 ${visible} 条无主作业 · 共 ${total} 条`
+    : `第 ${current} / ${totalPages} 页 · 本页 ${visible} / 共 ${total} 条`)
+    + (hiddenOrphans > 0 ? `（另有 ${hiddenOrphans} 条无主折叠）` : '');
   const navBtns = pageButtons(current, totalPages).map((item) => {
     if (item === '…') return '<span class="gen-page-ellipsis">…</span>';
     return `<button type="button" class="btn xs ${item === current ? 'primary' : ''}" data-page="${item}" ${item === current ? 'aria-current="page"' : ''}>${item}</button>`;
   }).join('');
-  const statusMark = state.paging ? '<span class="gen-more-spin">翻页中</span>' : '';
-  return `<div class="gen-more-row gen-pager">
-    ${count}
-    <div class="gen-pager-controls">
-      ${statusMark}
-      <select id="gen-page-size" class="ctl xs" aria-label="每页展示条数">${sizeOpts}</select>
-      <div class="gen-pager-nav">
+  const navHtml = `
         <button type="button" class="btn xs" data-page="1" ${current <= 1 || state.paging ? 'disabled' : ''}>首页</button>
         <button type="button" class="btn xs" data-page="${current - 1}" ${current <= 1 || state.paging ? 'disabled' : ''}>上一页</button>
         ${navBtns}
         <button type="button" class="btn xs" data-page="${current + 1}" ${current >= totalPages || state.paging ? 'disabled' : ''}>下一页</button>
-        <button type="button" class="btn xs" data-page="${totalPages}" ${current >= totalPages || state.paging ? 'disabled' : ''}>末页</button>
-      </div>
-      <label class="gen-page-jump">跳至 <input id="gen-page-input" class="ctl xs" type="number" min="1" max="${totalPages}" value="${current}" aria-label="页码"> 页</label>
+        <button type="button" class="btn xs" data-page="${totalPages}" ${current >= totalPages || state.paging ? 'disabled' : ''}>末页</button>`;
+  return { totalPages, current, infoText, navHtml };
+}
+
+function pagerHtml() {
+  const d = pagerData();
+  if (!d) return '';
+  const sizeOpts = PAGE_SIZE_OPTIONS.map((n) =>
+    `<option value="${n}" ${n === state.pageSize ? 'selected' : ''}>${n} 条/页</option>`).join('');
+  return `<div class="gen-more-row gen-pager">
+    <span class="t-desc gen-pager-info">${d.infoText}</span>
+    <div class="gen-pager-controls">
+      <span class="gen-more-spin"${state.paging ? '' : ' hidden'}>翻页中</span>
+      <select id="gen-page-size" class="ctl xs" aria-label="每页展示条数">${sizeOpts}</select>
+      <div class="gen-pager-nav">${d.navHtml}</div>
+      <label class="gen-page-jump">跳至 <input id="gen-page-input" class="ctl xs" type="number" min="1" max="${d.totalPages}" value="${d.current}" aria-label="页码"> 页</label>
     </div>
   </div>`;
 }
@@ -704,11 +708,39 @@ export default {
           animateRows(rows, () => { rows.innerHTML = nextRowsHtml; }, 'data-job');
         }
       }
-      // 翻页条跟着列表一起重画：轮询改了 total（有人新提交作业）也要跟着变。
+      // 翻页条就地更新文字与页码按钮，避免销毁重建 <select id="gen-page-size"> 引起闪烁抽搐。
       if (moreHost) {
-        setHtmlIfChanged(moreHost, state.error ? '' : pagingError
-          ? `<div class="gen-inline-err"><span>更早的作业读取失败 · ${escapeHtml(pagingError)}</span>
-              <button class="btn xs" data-more>重试</button></div>` : pagerHtml());
+        if (state.error) {
+          setHtmlIfChanged(moreHost, '');
+        } else if (pagingError) {
+          setHtmlIfChanged(moreHost, `<div class="gen-inline-err"><span>更早的作业读取失败 · ${escapeHtml(pagingError)}</span>
+              <button class="btn xs" data-more>重试</button></div>`);
+        } else {
+          const d = pagerData();
+          const pagerEl = moreHost.querySelector('.gen-pager');
+          if (!d) {
+            setHtmlIfChanged(moreHost, '');
+          } else if (!pagerEl) {
+            lastHtmlMap.set(moreHost, '__pager__');
+            moreHost.innerHTML = pagerHtml();
+          } else {
+            const infoEl = pagerEl.querySelector('.gen-pager-info');
+            if (infoEl && infoEl.textContent !== d.infoText) infoEl.textContent = d.infoText;
+            const spinEl = pagerEl.querySelector('.gen-more-spin');
+            if (spinEl) spinEl.hidden = !state.paging;
+            const sizeEl = pagerEl.querySelector('#gen-page-size');
+            if (sizeEl && Number(sizeEl.value) !== state.pageSize) sizeEl.value = String(state.pageSize);
+            const navEl = pagerEl.querySelector('.gen-pager-nav');
+            if (navEl) setHtmlIfChanged(navEl, d.navHtml);
+            const inputEl = pagerEl.querySelector('#gen-page-input');
+            if (inputEl) {
+              if (Number(inputEl.max) !== d.totalPages) inputEl.max = String(d.totalPages);
+              if (document.activeElement !== inputEl && Number(inputEl.value) !== d.current) {
+                inputEl.value = String(d.current);
+              }
+            }
+          }
+        }
       }
       setHtmlIfChanged(cost, costError
         ? `<div class="gen-inline-err"><span>成本账读取失败 · ${escapeHtml(costError)}</span>
