@@ -719,7 +719,7 @@ def test_character_draw_varies_all_dimensions_with_genre(genre, monkeypatch):
         draws.append(fields)
 
     assert draws[0].keys() == draws[1].keys() == {
-        "年龄段", "体型", "脸型与眉眼", "发色", "发型", "服饰主色", "服饰廓形", "特色器物",
+        "年龄段", "体型", "脸型与眉眼", "发色", "发型", "服饰主色", "颜值气质与记忆点", "服饰廓形", "特色器物",
     }
     assert all(draws[0][key] != draws[1][key] for key in draws[0])
 
