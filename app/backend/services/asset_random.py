@@ -656,6 +656,10 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
                 try:
                     raw, used_model = runner()
                 except _VisionError as exc:
+                    if exc.status_code == 503 and exc.unavailable and attempt == 0 and (deadline - time.monotonic()) >= 15:
+                        last_err = exc
+                        time.sleep(0.6)
+                        continue
                     if exc.status_code != 504:
                         raise
                     if used_provider == "ollama":

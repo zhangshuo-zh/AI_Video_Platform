@@ -725,14 +725,28 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
       const kLabel = ASSET_KIND_LABELS[kind];
       summaryEl.textContent = `正在抽取第 ${i + 1} / ${queue.length} 个（${kLabel}）…`;
       try {
-        const draft = await api.assetRandomCharacter(projectId, {
-          kind,
-          theme,
-          execution_mode: textModel.execution_mode,
-          provider_code: textModel.provider_code,
-          model_code: textModel.model_code,
-        }, { signal: abortCtl.signal });
-        if (abortCtl.signal.aborted || !dialog.isConnected) break;
+        let draft;
+        for (let retry = 0; retry < 2; retry += 1) {
+          try {
+            draft = await api.assetRandomCharacter(projectId, {
+              kind,
+              theme,
+              execution_mode: textModel.execution_mode,
+              provider_code: textModel.provider_code,
+              model_code: textModel.model_code,
+            }, { signal: abortCtl.signal });
+            break;
+          } catch (reqErr) {
+            const transient = reqErr?.status === 503 || reqErr?.status === 504 || reqErr?.status === 429;
+            if (!transient || retry === 1 || reqErr?.name === 'AbortError' || abortCtl.signal.aborted) {
+              throw reqErr;
+            }
+            summaryEl.textContent = `第 ${i + 1} / ${queue.length} 个（${kLabel}）连接波动，正在自动重试…`;
+            await new Promise((r) => setTimeout(r, 1200));
+            if (abortCtl.signal.aborted || !dialog.isConnected) break;
+          }
+        }
+        if (abortCtl.signal.aborted || !dialog.isConnected || !draft) break;
 
         const created = await api.createAsset(projectId, {
           kind,
