@@ -90,11 +90,22 @@ function applyComfyParams(base, providerCode, checkpoint, lora, loraStrength) {
   return next;
 }
 
+function estimateForImage(imageOptions, mode, prov, mod) {
+  if (mode !== 'cloud' || prov === 'mock') return null;
+  const opt = (imageOptions || []).find(
+    (o) => o.backend === mode && o.provider === prov && (o.model === mod || (o.models || []).some((m) => m.code === mod)),
+  );
+  const modelPrices = opt?.models?.find((m) => m.code === mod)?.prices || opt?.models?.[0]?.prices || [];
+  const p = opt?.prices?.[0] || modelPrices[0];
+  return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
+}
+
 function buildStepsForAsset({
   kind,
   draft,
   project,
   mode,
+  imageOptions,
   mainModel,
   mainInstanceId,
   mainCheckpoint,
@@ -353,7 +364,7 @@ function buildStepsForAsset({
       model_code: runModel.model_code,
       ...(runInst ? { engine_instance_id: runInst } : {}),
       params: applyComfyParams(baseParams, runModel.provider_code, runCkpt, runLora, s.isLead ? 0.75 : 0.55),
-      estimate: null,
+      estimate: estimateForImage(imageOptions, runModel.execution_mode, runModel.provider_code, runModel.model_code),
       user_confirmed_cloud: runModel.execution_mode === 'cloud',
       depends_on_first: !s.isLead && useTwoStage,
     };
@@ -741,6 +752,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
           draft,
           project,
           mode,
+          imageOptions,
           mainModel,
           mainInstanceId,
           mainCheckpoint,
