@@ -503,20 +503,6 @@ def check_prop_use_state(cdp, project_id: int, check) -> None:
           and variant_result["body"]["target_variant_id"] == variant["id"]
           and form_hint in variant_result["body"]["image_prompt"])
 
-    go(cdp, f"{BASE}/#assets/0")
-    assert wait_css(cdp, "#asset-codex-batch")
-    inbox = cdp.eval("""(() => {
-      document.querySelector('#asset-codex-batch').click();
-      const dialog = document.querySelector('dialog[open]');
-      const mode = dialog.querySelector('[data-export-scope]');
-      mode.value = 'all';
-      mode.dispatchEvent(new Event('change', {bubbles: true}));
-      return dialog.querySelector('textarea').value;
-    })()""")
-    check("Codex 批图清单按基础槽位列出道具图片",
-          all(f"{asset_id}_{slot}.png" in inbox for slot in ("front", "turnaround", "closeup"))
-          and f"{asset_id}_back.png" not in inbox)
-
 
 def check_scene_variant_prompt(cdp, asset_id: int, check) -> None:
     import jobfiles

@@ -205,6 +205,21 @@ _GEMINI_IMAGE = Adapter(
             ),
         ),
         ModelSpec(
+            code="gemini-nano-banana-3",
+            label="Nano Banana 3",
+            params=_GEMINI_IMAGE_PARAMS,
+            prices=(
+                Price(
+                    label="标准出图（每张）",
+                    unit="image",
+                    currency="USD",
+                    amount_micros=67_000,
+                    default_quantity=1,
+                    source="Google Gemini API 官方文档参考：Nano Banana 3（gemini-nano-banana-3）",
+                ),
+            ),
+        ),
+        ModelSpec(
             code="gemini-nano-banana-2.1",
             label="Nano Banana 2.1",
             params=_GEMINI_IMAGE_PARAMS,
