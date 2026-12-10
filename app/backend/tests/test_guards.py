@@ -239,6 +239,7 @@ ROUTES = [
     ("POST", "/api/jobs/{j}/reconcile", {"decision": "pending"}, 404),
     ("POST", "/api/jobs/{j}/attention", {"reason": "x"}, 404),
     ("POST", "/api/projects/{p}/jobs/retry-unavailable", {}, 404),
+    ("POST", "/api/projects/{p}/jobs/retry-failed", {}, 404),
     # 成本账按可见项目汇总：看不见那个项目时就是空账，不是 404
     ("GET", "/api/jobs/costs", None, 200),
     ("GET", "/api/worker/status", None, 200),

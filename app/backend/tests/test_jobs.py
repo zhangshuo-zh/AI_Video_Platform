@@ -929,3 +929,40 @@ def test_单条重试自动切换失效引擎实例(as_role, fresh_project):
     res = editor.post(f"/api/jobs/{job_id}/retry")
     assert res.status_code == 202, res.text
     assert res.json()["engine_instance_id"] == 922
+
+
+def test_项目批量重试失败作业_不限错误码且跳过云端(as_role, fresh_project):
+    editor = as_role("editor")
+    project_id = fresh_project()
+    url = f"/api/projects/{project_id}/jobs/retry-failed"
+
+    def seed(mode="local", status="failed", code="provider_comfyui_submit_failed"):
+        response = _submit(editor, project_id)
+        assert response.status_code == 202, response.text
+        job_id = response.json()["id"]
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET status=?, error_code=?, execution_mode=? WHERE id=?",
+                         (status, code, mode, job_id))
+        return job_id
+
+    cloud = seed(mode="cloud", code="cloud_error")
+    j1 = seed(code="provider_comfyui_submit_failed")
+    j2 = seed(code="worker_lost")
+    cancelled = seed(status="cancelled", code="")
+    assert as_role("viewer").post(url).status_code == 403
+
+    res = editor.post(url, json={"limit": 1})
+    assert res.status_code == 200, res.text
+    assert res.json()["retried_count"] == 1
+    assert res.json()["skipped_count"] == 1
+    assert res.json()["remaining_count"] == 1
+    assert res.json()["job_ids"] == [jobs.get(j1)["superseded_by_job_id"]]
+
+    res2 = editor.post(url)
+    assert res2.status_code == 200, res2.text
+    assert res2.json()["retried_count"] == 1
+    assert res2.json()["skipped_count"] == 1
+    assert res2.json()["remaining_count"] == 0
+    assert res2.json()["job_ids"] == [jobs.get(j2)["superseded_by_job_id"]]
+    assert jobs.get(cloud)["superseded_by_job_id"] is None
+    assert jobs.get(cancelled)["superseded_by_job_id"] is None

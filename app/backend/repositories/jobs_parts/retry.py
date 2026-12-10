@@ -18,6 +18,17 @@ class JobsRetryMixin:
                      AND error_code = 'adapter_unavailable' AND superseded_by_job_id IS NULL
                    ORDER BY id ASC""", (project_id,)).fetchall()
 
+    def failed_retry_candidates(self, project_id: int, *, capability: str | None = None) -> list[sqlite3.Row]:
+        sql = """SELECT * FROM job WHERE project_id = ? AND status = 'failed'
+                   AND superseded_by_job_id IS NULL"""
+        args: list[object] = [project_id]
+        if capability:
+            sql += " AND capability = ?"
+            args.append(capability)
+        sql += " ORDER BY id ASC"
+        with get_conn() as conn:
+            return conn.execute(sql, tuple(args)).fetchall()
+
     def retry(self, original: sqlite3.Row, created_by: int | None,
               *, confirm_uncertain: bool = False,
               engine_instance_id: int | None | object = _KEEP_INSTANCE) -> sqlite3.Row:

@@ -266,6 +266,19 @@ def retry_unavailable_jobs(project_id: int, limit: int | None = Body(None, embed
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/jobs/retry-failed")
+def retry_failed_jobs(project_id: int,
+                      capability: str | None = Body(None, embed=True),
+                      limit: int | None = Body(None, embed=True),
+                      user=Depends(require_permission("job:submit"))) -> dict:
+    access.ensure(user, project_id, "write")
+    try:
+        return services.retry_failed_jobs(
+            project_id, user_id=user["id"], capability=capability or None, limit=limit)
+    except services.JobInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/jobs/retry-batch", response_model=JobRetryBatchOut)
 def jobs_retry_batch(payload: JobRetryBatchIn,
                      user=Depends(require_permission("job:submit"))) -> dict:

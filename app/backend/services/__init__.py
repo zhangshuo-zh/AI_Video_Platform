@@ -61,6 +61,7 @@ from .artifact_review import (
     artifact_version,
     artifact_version_of_manifest, _artifact_anchors, _job_id_of, _job_reviewable, job_review_state,
     job_review_queue, job_checklist, job_checklist_save, job_retry_batch,
+    retry_failed_jobs,
     retry_unavailable_jobs,
     job_review_batch, job_review_sign
 )
@@ -346,6 +347,7 @@ __all__ = [
     "job_detail_view",
     "job_cost_summary", "job_page", "JobFilters",
     "job_kind",
+    "retry_failed_jobs",
     "retry_unavailable_jobs",
     "job_retry_batch",
     "job_review_batch",

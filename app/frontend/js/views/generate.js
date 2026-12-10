@@ -409,7 +409,7 @@ export default {
           <span class="gen-worker" id="gen-worker"><span class="dot idle"></span> 正在读取 worker 状态</span>
           <span class="sse-live-badge" id="gen-sse-badge"><span class="sse-dot"></span> 实时待命</span>
           <button class="btn" id="gen-profiles">参数模板</button>
-          ${canSubmit && store.currentId ? '<button class="btn" id="gen-retry-unavailable" title="把当前项目里因引擎离线（adapter_unavailable）失败且尚未重试过的本地作业批量重投">🔄 重投离线失败</button>' : ''}
+          ${canSubmit && store.currentId ? '<button class="btn" id="gen-retry-failed" title="将当前项目里所有尚未重试过的本地失败作业批量重新放回队列">🔄 批量重试失败</button>' : ''}
           ${canSubmit ? '<button class="btn primary" id="gen-new">提交作业</button>' : ''}
         </div>
       </div>
@@ -2654,25 +2654,27 @@ export default {
     });
 
     root.querySelector('#gen-new')?.addEventListener('click', () => { if (!submitBusy) openJobModal(); });
-    root.querySelector('#gen-retry-unavailable')?.addEventListener('click', async (e) => {
+    root.querySelector('#gen-retry-failed')?.addEventListener('click', async (e) => {
       const pid = store.currentId;
       if (!pid) return;
       const btn = e.currentTarget;
       const go = await confirmDanger({
-        title: '一键重投引擎离线失败作业',
+        title: '批量重试失败作业',
         danger: false,
-        okText: '确认重投',
-        body: '<p>将把当前项目里因引擎离线（<code>adapter_unavailable</code>）失败、且尚未重试过的本地作业全部重新放回队列（跳过云端计费作业；若原引擎实例已停用或更换，将自动切至当前活跃实例）。</p><p class="t-dim">请先确认远端 ComfyUI 引擎已恢复在线。</p>',
+        okText: '确认批量重试',
+        body: '<p>将把当前项目里所有尚未重试过的<b>本地失败作业</b>重新放回队列（自动跳过云端计费作业；若原引擎实例已停用或更换，将自动切至当前活跃实例）。</p>',
       });
       if (!go) return;
       let res = null;
-      const ok = await run('重投离线失败', async () => {
-        res = await api.retryUnavailableJobs(pid);
+      const ok = await run('批量重试失败', async () => {
+        res = await api.retryFailedJobs(pid);
       }, { btn });
       if (!ok || !res) return;
-      const msg = res.retried_count
-        ? `已重投 ${res.retried_count} 条离线失败作业${res.remaining_count ? `（还有 ${res.remaining_count} 条可继续点一次重投）` : ''}`
-        : '当前项目没有需要重投的离线失败作业';
+      const parts = [];
+      if (res.retried_count) parts.push(`已重投 ${res.retried_count} 条失败作业`);
+      if (res.skipped_count) parts.push(`跳过 ${res.skipped_count} 条（如云端计费作业）`);
+      if (res.remaining_count) parts.push(`还有 ${res.remaining_count} 条可继续点一次重投`);
+      const msg = res.retried_count ? parts.join('，') : (res.skipped_count ? `无可自动重投的本地失败作业（${parts.join('，')}）` : '当前项目没有需要重投的失败作业');
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: res.retried_count ? 'ok' : 'info' } }));
       if (res.retried_count) await loadAll();
     });

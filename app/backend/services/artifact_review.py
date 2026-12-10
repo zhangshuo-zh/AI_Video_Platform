@@ -182,9 +182,9 @@ def job_checklist_save(job, payload, user) -> dict:
 
 
 
-def retry_unavailable_jobs(project_id: int, *, user_id: int | None = None,
-                           limit: int | None = None) -> dict:
-    """按原作业 ID 顺序重投本项目的离线失败作业，若原引擎实例已失效则自动切至当前活跃实例。"""
+def _retry_project_candidates(project_id: int, candidates_fn, *, user_id: int | None = None,
+                              limit: int | None = None) -> dict:
+    """按原作业 ID 顺序重投本项目的候选失败作业，若原引擎实例已失效则自动切至当前活跃实例。"""
     if limit is not None:
         try:
             limit = int(limit)
@@ -205,7 +205,7 @@ def retry_unavailable_jobs(project_id: int, *, user_id: int | None = None,
         for r in enabled_rows:
             latest_by_engine.setdefault(str(r["engine_code"]), int(r["id"]))
 
-        for row in job_repo.unavailable_retry_candidates(int(project_id)):
+        for row in candidates_fn():
             if retry_reason(row, allow_cloud=False, allow_attention=False):
                 skipped_count += 1
             elif limit is not None and len(retried) >= limit:
@@ -221,6 +221,24 @@ def retry_unavailable_jobs(project_id: int, *, user_id: int | None = None,
     return {"project_id": int(project_id), "retried_count": len(retried),
             "skipped_count": skipped_count, "remaining_count": remaining_count,
             "job_ids": retried}
+
+
+def retry_unavailable_jobs(project_id: int, *, user_id: int | None = None,
+                           limit: int | None = None) -> dict:
+    """按原作业 ID 顺序重投本项目的离线失败作业，若原引擎实例已失效则自动切至当前活跃实例。"""
+    return _retry_project_candidates(
+        project_id, lambda: job_repo.unavailable_retry_candidates(int(project_id)),
+        user_id=user_id, limit=limit,
+    )
+
+
+def retry_failed_jobs(project_id: int, *, user_id: int | None = None,
+                      capability: str | None = None, limit: int | None = None) -> dict:
+    """按原作业 ID 顺序批量重投本项目尚未重试过的本地失败作业（跳过云端计费作业）。"""
+    return _retry_project_candidates(
+        project_id, lambda: job_repo.failed_retry_candidates(int(project_id), capability=capability),
+        user_id=user_id, limit=limit,
+    )
 
 
 def job_retry_batch(project_id: int, episode_id: int, *, user_id: int | None = None,
