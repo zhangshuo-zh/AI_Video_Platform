@@ -306,7 +306,7 @@ body{
 .sidebar-toggle svg{width:17px;height:17px;display:block;transition:transform var(--mid) var(--ease)}
 
 /* 二级菜单独立图标（展开态与 Dock 浮卡共用同一套线性图标） */
-.nav-sub .sub{gap:7px}
+.nav-sub .sub{display:inline-flex;align-items:center;gap:8px}
 .sub-ico{width:15px;height:15px;flex:none;display:inline-grid;place-items:center;opacity:.82}
 .sub-ico svg{width:14px;height:14px;display:block}
 .nav-sub .sub.on .sub-ico{opacity:1;color:var(--accent)}
