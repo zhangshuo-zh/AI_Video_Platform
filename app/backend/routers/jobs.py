@@ -270,11 +270,13 @@ def retry_unavailable_jobs(project_id: int, limit: int | None = Body(None, embed
 def retry_failed_jobs(project_id: int,
                       capability: str | None = Body(None, embed=True),
                       limit: int | None = Body(None, embed=True),
+                      job_ids: list[int] | None = Body(None, embed=True),
                       user=Depends(require_permission("job:submit"))) -> dict:
     access.ensure(user, project_id, "write")
     try:
         return services.retry_failed_jobs(
-            project_id, user_id=user["id"], capability=capability or None, limit=limit)
+            project_id, user_id=user["id"], capability=capability or None,
+            limit=limit, job_ids=job_ids)
     except services.JobInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

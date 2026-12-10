@@ -951,18 +951,17 @@ def test_项目批量重试失败作业_不限错误码且跳过云端(as_role, 
     cancelled = seed(status="cancelled", code="")
     assert as_role("viewer").post(url).status_code == 403
 
-    res = editor.post(url, json={"limit": 1})
+    res = editor.post(url, json={"job_ids": [j2]})
     assert res.status_code == 200, res.text
     assert res.json()["retried_count"] == 1
-    assert res.json()["skipped_count"] == 1
-    assert res.json()["remaining_count"] == 1
-    assert res.json()["job_ids"] == [jobs.get(j1)["superseded_by_job_id"]]
+    assert res.json()["job_ids"] == [jobs.get(j2)["superseded_by_job_id"]]
+    assert jobs.get(j1)["superseded_by_job_id"] is None
 
     res2 = editor.post(url)
     assert res2.status_code == 200, res2.text
     assert res2.json()["retried_count"] == 1
     assert res2.json()["skipped_count"] == 1
     assert res2.json()["remaining_count"] == 0
-    assert res2.json()["job_ids"] == [jobs.get(j2)["superseded_by_job_id"]]
+    assert res2.json()["job_ids"] == [jobs.get(j1)["superseded_by_job_id"]]
     assert jobs.get(cloud)["superseded_by_job_id"] is None
     assert jobs.get(cancelled)["superseded_by_job_id"] is None

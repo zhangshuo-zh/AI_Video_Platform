@@ -37,6 +37,8 @@ import { diagnosisHtml } from './diagnosis.js';
 // 区别在于超出的部分现在**有路可走**（往下点「更早」），而不是消失。
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 const DEFAULT_PAGE_SIZE = 100;
+let batchSelectMode = false;
+const selectedJobIds = new Set();
 function loadSavedPageSize() {
   try {
     const n = Number(localStorage.getItem('gen_page_size'));
@@ -152,8 +154,14 @@ function rowHtml(job) {
   // 界面上写「已删除项目」的那句话和这里的标记必须同源，否则会出现
   // "写着已删除项目、却没被弱化"或反过来。
   const orphan = projectName(job.project_id) === '已删除项目';
+  const canBatchRetry = retryable && job.status === 'failed' && job.execution_mode === 'local';
+  const checked = selectedJobIds.has(job.id);
+  const selCell = batchSelectMode
+    ? `<td class="gen-sel-col"><input type="checkbox" data-select-job="${job.id}"${checked ? ' checked' : ''}${canBatchRetry ? '' : ' disabled title="仅可勾选未重投过的本地失败作业"'} aria-label="选择作业 #${job.id}"></td>`
+    : '';
   return `
-    <tr data-job="${job.id}"${orphan ? ' data-orphan="1"' : ''}>
+    <tr data-job="${job.id}"${orphan ? ' data-orphan="1"' : ''}${batchSelectMode && checked ? ' class="is-selected"' : ''}>
+      ${selCell}
       <td>
         <b class="job-id">#${job.id}</b>
         <span class="t-desc" title="${escapeHtml(job.prompt_preview || '')}">${escapeHtml(job.prompt_preview || '（无提示词）')}</span>
@@ -409,7 +417,7 @@ export default {
           <span class="gen-worker" id="gen-worker"><span class="dot idle"></span> 正在读取 worker 状态</span>
           <span class="sse-live-badge" id="gen-sse-badge"><span class="sse-dot"></span> 实时待命</span>
           <button class="btn" id="gen-profiles">参数模板</button>
-          ${canSubmit && store.currentId ? '<button class="btn" id="gen-retry-failed" title="将当前项目里所有尚未重试过的本地失败作业批量重新放回队列">🔄 批量重试失败</button>' : ''}
+          ${canSubmit ? `<button class="btn${batchSelectMode ? ' primary' : ''}" id="gen-batch-toggle">${batchSelectMode ? '退出批量' : '☑️ 批量操作'}</button>` : ''}
           ${canSubmit ? '<button class="btn primary" id="gen-new">提交作业</button>' : ''}
         </div>
       </div>
@@ -421,10 +429,18 @@ export default {
 
       <div class="card">
         <div class="gen-filters">${filtersHtml()}</div>
+        ${canSubmit ? `<div class="card-body" id="gen-batch-bar" style="padding:8px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap"${batchSelectMode ? '' : ' hidden'}>
+          <b id="gen-batch-selected-count" style="font-size:13px">已选 ${selectedJobIds.size} 项</b>
+          <button type="button" class="btn xs" id="gen-batch-select-shown">全选当前页可重试</button>
+          <button type="button" class="btn xs" id="gen-batch-clear-sel">清空选择</button>
+          <button type="button" class="btn xs primary" id="gen-batch-retry-btn"${selectedJobIds.size ? '' : ' disabled'}>${selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选'}</button>
+          <span class="t-dim" style="font-size:12px">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span>
+        </div>` : ''}
         <div id="gen-error"></div>
         <div class="table-wrap">
           <table class="gen-table">
             <thead><tr>
+              <th class="gen-sel-col" style="width:36px"${batchSelectMode ? '' : ' hidden'}></th>
               <th>作业</th><th>项目</th><th>能力</th><th>执行</th>
               <th>状态</th><th class="r">成本</th><th class="r">耗时</th>
               <th>入队</th><th class="r">操作</th>
@@ -684,6 +700,22 @@ export default {
         }
         setHtmlIfChanged(orphanBar, parts.join(' '));
       }
+      const toggleBtn = root.querySelector('#gen-batch-toggle');
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('primary', batchSelectMode);
+        toggleBtn.textContent = batchSelectMode ? '退出批量' : '☑️ 批量操作';
+      }
+      const batchBar = root.querySelector('#gen-batch-bar');
+      if (batchBar) batchBar.hidden = !batchSelectMode;
+      const selTh = root.querySelector('.gen-table thead .gen-sel-col');
+      if (selTh) selTh.hidden = !batchSelectMode;
+      const cntEl = root.querySelector('#gen-batch-selected-count');
+      if (cntEl) cntEl.textContent = `已选 ${selectedJobIds.size} 项`;
+      const retryBatchBtn = root.querySelector('#gen-batch-retry-btn');
+      if (retryBatchBtn) {
+        retryBatchBtn.disabled = !selectedJobIds.size;
+        retryBatchBtn.textContent = selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选';
+      }
       if (state.error) {
         setHtmlIfChanged(rows, '');
         setHtmlIfChanged(empty, '');
@@ -707,7 +739,23 @@ export default {
       }
       // 翻页条就地更新文字与页码按钮，避免销毁重建 <select id="gen-page-size"> 引起闪烁抽搐。
       if (moreHost) {
-        if (state.error) {
+        const toggleBtn = root.querySelector('#gen-batch-toggle');
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('primary', batchSelectMode);
+        toggleBtn.textContent = batchSelectMode ? '退出批量' : '☑️ 批量操作';
+      }
+      const batchBar = root.querySelector('#gen-batch-bar');
+      if (batchBar) batchBar.hidden = !batchSelectMode;
+      const selTh = root.querySelector('.gen-table thead .gen-sel-col');
+      if (selTh) selTh.hidden = !batchSelectMode;
+      const cntEl = root.querySelector('#gen-batch-selected-count');
+      if (cntEl) cntEl.textContent = `已选 ${selectedJobIds.size} 项`;
+      const retryBatchBtn = root.querySelector('#gen-batch-retry-btn');
+      if (retryBatchBtn) {
+        retryBatchBtn.disabled = !selectedJobIds.size;
+        retryBatchBtn.textContent = selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选';
+      }
+      if (state.error) {
           setHtmlIfChanged(moreHost, '');
         } else if (pagingError) {
           setHtmlIfChanged(moreHost, `<div class="gen-inline-err"><span>更早的作业读取失败 · ${escapeHtml(pagingError)}</span>
@@ -2654,29 +2702,82 @@ export default {
     });
 
     root.querySelector('#gen-new')?.addEventListener('click', () => { if (!submitBusy) openJobModal(); });
-    root.querySelector('#gen-retry-failed')?.addEventListener('click', async (e) => {
-      const pid = store.currentId;
-      if (!pid) return;
+    const syncBatchBar = () => {
+      const cntEl = root.querySelector('#gen-batch-selected-count');
+      if (cntEl) cntEl.textContent = `已选 ${selectedJobIds.size} 项`;
+      const retryBtn = root.querySelector('#gen-batch-retry-btn');
+      if (retryBtn) {
+        retryBtn.disabled = !selectedJobIds.size;
+        retryBtn.textContent = selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选';
+      }
+    };
+    root.querySelector('#gen-batch-toggle')?.addEventListener('click', () => {
+      batchSelectMode = !batchSelectMode;
+      if (!batchSelectMode) selectedJobIds.clear();
+      paint();
+    });
+    root.querySelector('#gen-batch-select-shown')?.addEventListener('click', () => {
+      rows.querySelectorAll('input[data-select-job]:not(:disabled)').forEach((chk) => {
+        chk.checked = true;
+        selectedJobIds.add(Number(chk.dataset.selectJob));
+        chk.closest('tr')?.classList.add('is-selected');
+      });
+      syncBatchBar();
+    });
+    root.querySelector('#gen-batch-clear-sel')?.addEventListener('click', () => {
+      selectedJobIds.clear();
+      rows.querySelectorAll('input[data-select-job]').forEach((chk) => {
+        chk.checked = false;
+        chk.closest('tr')?.classList.remove('is-selected');
+      });
+      syncBatchBar();
+    });
+    root.querySelector('#gen-batch-retry-btn')?.addEventListener('click', async (e) => {
+      const ids = [...selectedJobIds];
+      if (!ids.length) return;
       const btn = e.currentTarget;
       const go = await confirmDanger({
-        title: '批量重试失败作业',
+        title: `批量重试所选 ${ids.length} 条作业`,
         danger: false,
         okText: '确认批量重试',
-        body: '<p>将把当前项目里所有尚未重试过的<b>本地失败作业</b>重新放回队列（自动跳过云端计费作业；若原引擎实例已停用或更换，将自动切至当前活跃实例）。</p>',
+        body: `<p>将把所选的 <b>${ids.length}</b> 条本地失败作业重新放回队列（若原引擎实例已停用或更换，将自动切至当前活跃实例）。</p>`,
       });
       if (!go) return;
-      let res = null;
-      const ok = await run('批量重试失败', async () => {
-        res = await api.retryFailedJobs(pid);
+      const byProject = new Map();
+      ids.forEach((jid) => {
+        const job = state.jobs.find((j) => Number(j.id) === jid);
+        const pid = Number(job?.project_id || store.currentId || 0);
+        if (!pid) return;
+        if (!byProject.has(pid)) byProject.set(pid, []);
+        byProject.get(pid).push(jid);
+      });
+      if (!byProject.size && store.currentId) byProject.set(Number(store.currentId), ids);
+      let totalRetried = 0;
+      let totalSkipped = 0;
+      const ok = await run('批量重试所选', async () => {
+        for (const [pid, pidIds] of byProject.entries()) {
+          const res = await api.retryFailedJobs(pid, { job_ids: pidIds });
+          totalRetried += Number(res?.retried_count || 0);
+          totalSkipped += Number(res?.skipped_count || 0);
+        }
       }, { btn });
-      if (!ok || !res) return;
-      const parts = [];
-      if (res.retried_count) parts.push(`已重投 ${res.retried_count} 条失败作业`);
-      if (res.skipped_count) parts.push(`跳过 ${res.skipped_count} 条（如云端计费作业）`);
-      if (res.remaining_count) parts.push(`还有 ${res.remaining_count} 条可继续点一次重投`);
-      const msg = res.retried_count ? parts.join('，') : (res.skipped_count ? `无可自动重投的本地失败作业（${parts.join('，')}）` : '当前项目没有需要重投的失败作业');
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: res.retried_count ? 'ok' : 'info' } }));
-      if (res.retried_count) await loadAll();
+      if (!ok) return;
+      selectedJobIds.clear();
+      batchSelectMode = false;
+      const msg = totalRetried
+        ? `已重投 ${totalRetried} 条失败作业${totalSkipped ? `，跳过 ${totalSkipped} 条` : ''}`
+        : '所选作业中没有可重投的本地失败作业';
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: totalRetried ? 'ok' : 'info' } }));
+      await loadAll();
+    });
+    rows.addEventListener('change', (e) => {
+      const chk = e.target.closest('input[data-select-job]');
+      if (!chk) return;
+      const jid = Number(chk.dataset.selectJob);
+      if (chk.checked) selectedJobIds.add(jid);
+      else selectedJobIds.delete(jid);
+      chk.closest('tr')?.classList.toggle('is-selected', chk.checked);
+      syncBatchBar();
     });
     root.querySelector('#jm-cancel').addEventListener('click', () => { if (!submitBusy) closeJobModal(); });
     root.querySelector('#jm-submit').addEventListener('click', submitJob);

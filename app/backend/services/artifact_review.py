@@ -233,10 +233,12 @@ def retry_unavailable_jobs(project_id: int, *, user_id: int | None = None,
 
 
 def retry_failed_jobs(project_id: int, *, user_id: int | None = None,
-                      capability: str | None = None, limit: int | None = None) -> dict:
-    """按原作业 ID 顺序批量重投本项目尚未重试过的本地失败作业（跳过云端计费作业）。"""
+                      capability: str | None = None, limit: int | None = None,
+                      job_ids: list[int] | None = None) -> dict:
+    """按原作业 ID 顺序批量重投本项目尚未重试过的本地失败作业（可按 job_ids 指定范围，跳过云端计费作业）。"""
     return _retry_project_candidates(
-        project_id, lambda: job_repo.failed_retry_candidates(int(project_id), capability=capability),
+        project_id,
+        lambda: job_repo.failed_retry_candidates(int(project_id), capability=capability, job_ids=job_ids),
         user_id=user_id, limit=limit,
     )
 
