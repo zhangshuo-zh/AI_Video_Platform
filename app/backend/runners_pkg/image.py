@@ -337,6 +337,58 @@ def _flux_klein_workflow(
     return wf
 
 
+def _z_image_workflow(
+    ckpt_name: str,
+    prompt_text: str,
+    params: dict,
+    *,
+    width: int,
+    height: int,
+    seed: int,
+    image_val: str,
+    has_init_image: bool,
+) -> dict:
+    """组装 Z-Image / Z-Image-Turbo 的 ComfyUI 节点图（UNET + Qwen3-4B lumina2 + AE VAE）。"""
+    z_steps = int(params.get("steps", 9) or 9)
+    z_cfg = float(1.0 if params.get("cfg") is None else params["cfg"])
+    z_shift = float(params.get("shift", 3.0) or 3.0)
+    z_denoise = float(0.72 if params.get("denoise") is None else params["denoise"]) if has_init_image else 1.0
+    wf: dict[str, dict] = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": ckpt_name, "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_text, "clip": ["2", 0]}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["2", 0]}},
+    }
+    model_ref = _attach_comfyui_lora(wf, params, ["1", 0], node_id="14")
+    wf["6"] = {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": model_ref, "shift": z_shift}}
+    if has_init_image:
+        wf["7"] = {"class_type": "LoadImage", "inputs": {"image": image_val}}
+        wf["8"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["7", 0], "vae": ["3", 0]}}
+        latent_ref = ["8", 0]
+    else:
+        wf["7"] = {"class_type": "EmptySD3LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+        latent_ref = ["7", 0]
+    wf["9"] = {
+        "class_type": "KSampler",
+        "inputs": {
+            "model": ["6", 0],
+            "positive": ["4", 0],
+            "negative": ["5", 0],
+            "latent_image": latent_ref,
+            "seed": seed,
+            "steps": z_steps,
+            "cfg": z_cfg,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "denoise": z_denoise,
+        },
+    }
+    wf["10"] = {"class_type": "VAEDecode", "inputs": {"samples": ["9", 0], "vae": ["3", 0]}}
+    wf["11"] = {"class_type": "SaveImage", "inputs": {"images": ["10", 0], "filename_prefix": f"job_{seed}"}}
+    return wf
+
+
 def _comfyui_workflow_payload(
     prompt_text: str,
     params: dict,
@@ -415,6 +467,17 @@ def _comfyui_workflow_payload(
             negative,
             params,
             is_flux3=is_flux3,
+            width=width,
+            height=height,
+            seed=seed,
+            image_val=image_val,
+            has_init_image=bool(init_filename),
+        )
+    if re.search(r"z[-_]?image", ckpt_name, re.I):
+        return _z_image_workflow(
+            ckpt_name,
+            prompt_text,
+            params,
             width=width,
             height=height,
             seed=seed,

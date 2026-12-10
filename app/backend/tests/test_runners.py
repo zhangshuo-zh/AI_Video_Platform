@@ -420,6 +420,33 @@ def test_comfyui_flux2_klein_workflow():
     assert wf_base["13"]["inputs"]["cfg"] == 5.0
 
 
+def test_comfyui_z_image_turbo_workflow():
+    from runners_pkg.image import _comfyui_workflow_payload
+
+    wf = _comfyui_workflow_payload(
+        "白发仙侠少年立绘",
+        {"checkpoint": "z_image_turbo_bf16.safetensors", "width": 768, "height": 1024},
+    )
+    assert wf["1"] == {"class_type": "UNETLoader", "inputs": {"unet_name": "z_image_turbo_bf16.safetensors", "weight_dtype": "default"}}
+    assert wf["2"]["inputs"] == {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2", "device": "default"}
+    assert wf["3"]["inputs"]["vae_name"] == "ae.safetensors"
+    assert wf["6"]["class_type"] == "ModelSamplingAuraFlow"
+    assert wf["6"]["inputs"]["shift"] == 3.0
+    assert wf["7"]["class_type"] == "EmptySD3LatentImage"
+    assert wf["9"]["inputs"]["steps"] == 9
+    assert wf["9"]["inputs"]["cfg"] == 1.0
+    assert wf["9"]["inputs"]["denoise"] == 1.0
+
+    wf_i2i = _comfyui_workflow_payload(
+        "面部特写",
+        {"checkpoint": "z_image_turbo_bf16.safetensors"},
+        init_filename="lead.png",
+    )
+    assert wf_i2i["7"] == {"class_type": "LoadImage", "inputs": {"image": "lead.png"}}
+    assert wf_i2i["8"] == {"class_type": "VAEEncode", "inputs": {"pixels": ["7", 0], "vae": ["3", 0]}}
+    assert wf_i2i["9"]["inputs"]["denoise"] == 0.72
+
+
 def test_comfyui_flux3_klein_workflow():
     from runners_pkg.image import _comfyui_workflow_payload
 
