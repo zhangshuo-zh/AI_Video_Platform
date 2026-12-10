@@ -12,6 +12,23 @@ export const EXPRESSION_PRESETS = [
   { key: 'aggrieved', label: '委屈', zh: '眉梢下垂、眼眶湿润且明显嘟嘴的委屈神态', en: 'sad aggrieved expression with upturned inner eyebrows, glistening teary eyes, and noticeably pouting downturned lips', defaultOn: false },
 ];
 
+export function stripMultiViewClauses(text) {
+  // 一致性提示词结尾常带「正侧背面比例一致」「consistent … front side and back views」。
+  // 单人全身图里这类子句会把模型引向「正面＋背面并排」；Z-Image 等低 CFG 模型还会忽略负面词，只能在正向提示词里剔除。
+  const clauses = String(text || '').split(/([,，;；。])/);
+  const kept = [];
+  for (let i = 0; i < clauses.length; i += 2) {
+    const body = clauses[i] || '';
+    const sep = clauses[i + 1] || '';
+    const enMulti = /\b(?:front|side)\b/i.test(body) && /\b(?:back|rear)\b/i.test(body)
+      && /consistent|views?|proportion|across/i.test(body);
+    const zhMulti = /正侧背|正[、/]侧[、/]背|前后|三视图|多视角|各视角|背面|侧面/.test(body);
+    if (enMulti || zhMulti) continue;
+    kept.push(body + sep);
+  }
+  return kept.join('').replace(/[,，;；、\s]+$/, '').trim();
+}
+
 export const SCENE_FOLLOWUP_PROMPTS = {
   '全景定调': 'Keep the exact same environment, architecture, focal landmarks, and atmosphere from the reference image; generate a wide establishing shot showing full spatial layout and architectural perspective, quiet uninhabited architectural environment',
   '机位结构': 'Dramatically relocate the camera far above and diagonally to the side (do NOT keep the ground-level eye-level frontal framing or centered symmetry of the reference image): render an elevated 45-degree high-angle bird\'s-eye aerial shot looking diagonally down over the exact same environment, architecture, structures, pathways, and focal landmarks from the reference image, clearly showing top-down spatial layout and relative positions, quiet uninhabited architectural environment',

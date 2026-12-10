@@ -30,6 +30,7 @@ import {
   buildCharacterBackPrompt,
   buildCharacterCloseupPrompt,
   buildCharacterSidePrompt,
+  stripMultiViewClauses,
 } from '../asset-slots.js';
 
 /**
@@ -2971,7 +2972,8 @@ export function mountDetail(root, id) {
     const stripMultiViewHint = (text) => String(text || '')
       .replace(/[；;，,]?\s*(?:正面[、,，]?侧面[、,，]?背面|三视图)[^。；;]*[。；;]?/g, '')
       .trim();
-    const singleAnchorSource = stripMultiViewHint(anchorSource) || anchorSource;
+    // 背面图要保留背部细节，只去掉「正侧背」整句；正面/特写图则连同单侧描述一并剔除，避免画出多视角并排。
+    const singleAnchorSource = stripMultiViewClauses(stripMultiViewHint(anchorSource)) || stripMultiViewHint(anchorSource) || anchorSource;
     const negFullBody = `${negSingle}, cropped, half-body, upper body, waist-up, thigh-up, cowboy shot, cut off feet, cut off shoes, out of frame`;
     const sceneWideParams = isMflux
       ? { width: 1024, height: 576 }

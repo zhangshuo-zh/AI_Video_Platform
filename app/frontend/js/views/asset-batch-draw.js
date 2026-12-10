@@ -27,6 +27,7 @@ import {
   buildCharacterBackPrompt,
   buildCharacterCloseupPrompt,
   buildCharacterSidePrompt,
+  stripMultiViewClauses,
 } from '../asset-slots.js';
 
 
@@ -121,8 +122,10 @@ function buildStepsForAsset({
   const artStyle = project?.art_style || '2d';
   const genreKey = project?.genre_style || 'anime_fantasy';
   const isNon2D = artStyle === '25d' || artStyle === '3d';
-  const enCore = (draft.image_prompt_en || draft.consistency_prompt || '').trim();
-  const zhCore = (draft.consistency_prompt || '').trim();
+  const rawEn = (draft.image_prompt_en || draft.consistency_prompt || '').trim();
+  const rawZh = (draft.consistency_prompt || '').trim();
+  const enCore = kind === 'character' ? (stripMultiViewClauses(rawEn) || rawEn) : rawEn;
+  const zhCore = kind === 'character' ? (stripMultiViewClauses(rawZh) || rawZh) : rawZh;
   const isScene = kind === 'scene';
   const isProp = kind === 'prop';
   const isFull = mode === 'full';
@@ -335,7 +338,12 @@ function buildStepsForAsset({
         rawSteps.push({
           purpose: `表情·${expr.label}`,
           label: `表情·${expr.label}`,
-          prompt: `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, generous white headroom above top of hair and hairpin so the crown is never cropped, clean solid white background, NO text or grid) showing expression: ${expr.en}`,
+          prompt: useTwoStage
+            ? `Keep the exact same ${genderWord}character, face, eyes, hair, hairpin, and collar details from the reference image; generate ONLY ONE tight head-and-shoulders close-up portrait (1:1 square frame, generous white headroom above top of hair and hairpin so the crown is never cropped, clean solid white background, NO text or grid) showing expression: ${expr.en}`
+            : buildLeadPrompt(
+              `${styleEn}, solo, tight head-and-shoulders close-up portrait facing viewer, generous white headroom above top of hair and hairpin, pure solid white background, no text, showing expression: ${expr.en}`,
+              `【严格单人近景特写，头顶留白，纯白背景】像正面定妆照一样保持五官发型服饰不变，表情：${expr.zh}。角色设定：`,
+            ),
           width: 1024,
           height: 1024,
           neg: negCommon,
