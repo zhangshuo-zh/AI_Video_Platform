@@ -14,7 +14,7 @@ import { HEALTH, VAL_BADGE, VAL_KIND_LABEL, alertLabel } from '../../validation.
 import { REG_SOURCES, unitLabel } from '../../enums.js';
 import {
   SUBS, cache, stateChip, healthChip, manifestAxis, adapterOf, manifestProviders,
-  sourceLabels, sourceLabel, overviewCard, fillPicks, pickedModel,
+  sourceLabels, sourceLabel, licenseTypeLabel, overviewCard, fillPicks, pickedModel,
   pendingFilter, setPendingFilter, setViewFilter, setupValidationModal,
 } from './shared.js';
 
@@ -92,7 +92,7 @@ export function pageRepo() {
       <td><b>${escapeHtml(name)}</b>
         <div class="hint mono">${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}</div></td>
       <td>${escapeHtml(cache.catalog.capabilities[it.capability] || it.capability)}
-        <div class="param-chips">${tagChips(it.tags)}${it.registered ? `<span class="chip ${it.license_review_status === 'approved' ? 'green' : (it.license_review_status === 'restricted' ? 'red' : 'amber')}">${escapeHtml(it.license_type || 'unknown')}</span>` : ''}</div></td>
+        <div class="param-chips">${tagChips(it.tags)}${it.registered ? `<span class="chip ${it.license_review_status === 'approved' ? 'green' : (it.license_review_status === 'restricted' ? 'red' : 'amber')}" title="商用许可证：${escapeHtml(it.license_type || 'unknown')}">${escapeHtml(licenseTypeLabel(it.license_type))}</span>` : ''}</div></td>
       <td><span class="chip chip-backend ${sourceCls}">${escapeHtml(sourceLabel(it.source))}</span></td>
       <td>${escapeHtml(it.engine_label || it.engine_code || '—')}</td>
       <td>${statusHealthChips(it)}</td>

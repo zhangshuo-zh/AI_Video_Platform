@@ -92,8 +92,10 @@ def test_invalid_and_forbidden(as_role, fresh_project):
 
 
 @pytest.mark.parametrize("slots,missing", [
-    (["三视图"], "面部特写"), (["侧面90°", "背面180°"], "面部特写"),
-    (["侧面90°", "背面细节"], "面部特写"), (["侧面90°", "面部特写"], "三视图"),
+    (["封面定妆", "侧面90°", "背面180°"], "面部特写"),
+    (["封面定妆", "侧面90°", "背面细节"], "面部特写"),
+    (["封面定妆", "侧面90°", "面部特写"], "背面180°"),
+    (["侧面90°", "背面180°", "面部特写"], "封面定妆"),
 ])
 def test_missing_slots(as_role, fresh_project, slots, missing):
     editor = as_role("editor")

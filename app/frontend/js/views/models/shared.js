@@ -25,6 +25,17 @@ export const VAL_STATE = {
   failed: ['red', '失败'], never: ['gray', '没有记录'],
 };
 
+export const LICENSE_TYPE_LABELS = {
+  unknown: '未核验许可',
+  apache2: 'Apache-2.0 可商用',
+  mit: 'MIT 可商用',
+  commercial_ok: '商业授权',
+  comm_under_5m: '条件商用',
+  research_only: '仅限研究',
+  non_commercial: '非商用',
+};
+export const licenseTypeLabel = (code) => LICENSE_TYPE_LABELS[code] || LICENSE_TYPE_LABELS.unknown;
+
 /* 验证历史一页多少条：翻页与「共 N 条」都读它。 */
 export const HISTORY_PAGE = 50;
 

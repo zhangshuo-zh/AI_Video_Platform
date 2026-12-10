@@ -290,7 +290,7 @@ const COMPLETE_COVER_META = {
     newBtnText: '✨ 保存并按正视图补全3视角',
     hasPrimaryBtnText: '✨ 按正面定妆照补全3视角',
     fallbackBtnText: '✨ 按当前主图补全3视角',
-    title: '优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（侧面90°、背面180°、面部特写），再一键拼合标准三视图',
+    title: '优先以「正面定妆照（全身）」作为参考图，生成其余 3 个视角（侧面90°、背面180°、面部特写）',
     emptyErr: '请先在第 1 格「封面定妆」导入一张正视图。',
     newEmptyErr: '请先预选一张正视图作为封面。',
     modalNewTitle: '创建角色并补全其余 3 个视角',
@@ -683,8 +683,8 @@ function renderCharacterTools(data, isNew, hidden) {
               <option value="quad">场景四视角设定集（全景定调、机位结构、光影时段、材质细节）</option>
               <option value="single">仅全景定调（1 张）</option>` : kind === 'prop' ? `
               ${PROP_GENERATION_MODES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}` : `
-              <option value="quad">四格设定集（封面、三视图、特写、背面）</option>
-              <option value="single">仅三视图（1 张）</option>`}
+              <option value="quad">四格设定集（正面定妆、面部特写、侧面90°、背面180°）</option>
+              <option value="single">仅正面定妆（1 张）</option>`}
           </select>
         </label>
         <label class="ad-character-field" id="ad-tv-tpl-wrap" hidden><span>工作流模板</span>
@@ -1054,8 +1054,6 @@ export async function renderDetail(id) {
                   })() : ''}
                 ${a.kind === 'character'
                   ? `${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
-                ${a.kind === 'character' && !isNew && canEdit && a.ref_images.length >= 2
-                  ? '<button type="button" class="btn sm" data-compose-turnaround title="将已入槽的封面定妆、侧面90°、背面180°自动拼合为 1536×864 标准三视图">🧩 拼合三视图</button>' : ''}
                 ${a.kind === 'prop' && !isNew && canEdit && a.ref_images.length
                   ? '<button type="button" class="btn sm" data-prop-scale-card title="根据道具物理尺寸与已入槽主图，程序化合成 100mm 标尺与 180mm 成人手掌 / 1700mm 人体比例尺度卡">📏 生成尺度卡</button>' : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
@@ -1184,9 +1182,8 @@ export async function renderDetail(id) {
                   ${canEdit ? `
                     <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
                       ${canDraw && a.ref_images.length ? `
-                      ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="${a.kind === 'scene' ? '以当前视角首图为参考，补全机位结构、光影时段或材质细节并归档到该视角' : a.kind === 'prop' ? '以当前形态首图为参考，补全比例对照、材质细节或使用状态并归档到该形态' : '以当前形态首图为参考，补全三视图、面部特写或背面图并归档到该形态'}">✨ 补全视角</button>` : ''}
+                      ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="${a.kind === 'scene' ? '以当前视角首图为参考，补全机位结构、光影时段或材质细节并归档到该视角' : a.kind === 'prop' ? '以当前形态首图为参考，补全比例对照、材质细节或使用状态并归档到该形态' : '以当前形态首图为参考，补全面部特写、侧面90°或背面180°并归档到该形态'}">✨ 补全视角</button>` : ''}
                       ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态">✨ 表情差分</button>` : ''}
-                      ${a.kind === 'character' && v.ref_images.length >= 2 ? `<button type="button" class="btn xs" data-compose-variant-turnaround="${v.id}" title="将该形态下的正面、侧面、背面图拼合为标准三视图">🧩 拼合三视图</button>` : ''}
                       <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="${a.kind === 'scene' ? '以场景全景基础图为参考，生成该视角的场景图并自动归档' : a.kind === 'prop' ? '以道具正面全貌为参考，生成该形态的道具图并自动归档' : '以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档'}">${a.kind === 'scene' ? '✨ 视角生图' : a.kind === 'prop' ? '✨ 形态生图' : '✨ 保脸生图'}</button>` : ''}
                       <button type="button" class="btn xs danger" data-del-variant="${v.id}"
                         aria-label="删除形态「${escapeHtml(v.name)}」">删除形态</button>
@@ -1986,7 +1983,7 @@ export function mountDetail(root, id) {
         ? [['quad', '场景四视角设定集（全景定调、机位结构、光影时段、材质细节）'], ['single', '仅全景定调（1 张）']]
         : (k === 'prop'
           ? PROP_GENERATION_MODES
-          : [['quad', '四格设定集（封面、三视图、特写、背面）'], ['single', '仅三视图（1 张）']]);
+          : [['quad', '四格设定集（正面定妆、面部特写、侧面90°、背面180°）'], ['single', '仅正面定妆（1 张）']]);
       const prevMode = tvModeEl.value;
       tvModeEl.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
       if (opts.some(([v]) => v === prevMode)) tvModeEl.value = prevMode;
@@ -2277,7 +2274,7 @@ export function mountDetail(root, id) {
           `请严格按以下 4 个画面规格与比例逐张生成并输出独立图片，并确保 4 张图中的画风质感、脸型五官、瞳色、发型发色、服装配色材质、鞋履与配饰 100% 一致（强烈建议先输出第 1 张全身正面定妆照作为母版参考）：`,
           `1. 第 1 张【正面定妆照（全身母版基准）】（竖版 3:4 宽高比，高分辨率 ≥1024×1365 像素）：同一角色正面全身站姿定妆照，从头顶发冠到双脚鞋履完整入镜、面向镜头，干净纯白背景，无文字。`,
           `2. 第 2 张【面部特写（头像封面）】（正方 1:1 宽高比，高分辨率 ≥1024×1024 像素）：胸部以上面部特写，清晰展现五官、眼神光、发饰与表情细节，干净纯白背景，无文字。`,
-          `3. 第 3 张【三视图（正/侧/背）】（宽屏横版 16:9 宽高比，高分辨率 ≥1536×864 像素）：同一角色的正面、90度纯侧面、背面全身三视图，水平等高并排对齐，干净纯白背景，无文字。`,
+          `3. 第 3 张【侧面 90° 全身图】（竖版 3:4 宽高比，高分辨率 ≥768×1024 像素）：同一角色严格 90° 纯侧面全身站姿，朝向右侧，清晰展现侧颜轮廓、发髻与服饰侧面剪裁，干净纯白背景，无文字。`,
           `4. 第 4 张【背面高清图】（竖版 3:4 宽高比，高分辨率 ≥1024×1365 像素）：同一角色的背面全身图，清晰展现背部发型层次、服装剪裁、鞋履与随身配饰，干净纯白背景，无文字。`,
         ])).filter((line) => line !== '').join('\n');
     try {
@@ -2769,7 +2766,7 @@ export function mountDetail(root, id) {
     if (!saveTvBtn || savingAsset) return;
     const k = currentKind();
     const kLabel = ASSET_KIND_LABELS[k] || '角色';
-    const singleLabel = k === 'scene' ? '全景定调' : (k === 'prop' ? '正面全貌' : '三视图');
+    const singleLabel = k === 'scene' ? '全景定调' : (k === 'prop' ? '正面全貌' : '正面定妆');
     if (tvModeSel.value === 'single') {
       saveTvBtn.textContent = isNew ? `保存并生成${singleLabel}` : `为当前${kLabel}重生成${singleLabel}`;
     } else {
@@ -3105,22 +3102,23 @@ export function mountDetail(root, id) {
               : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negFullBody } : {}) },
           },
           {
-            purpose: '三视图',
-            label: '三视图',
+            purpose: '侧面90°',
+            label: '侧面90°',
             prompt: buildSlotPrompt(
-              `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
-              `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+              `${styleEn}, solo, strictly 1 person only, single full-body figure in strict 90-degree side profile facing right, pure solid white background`,
+              `${styleZh}【严格单人纯侧面全身图，画面中绝对只能出现1个人物】角色严格 90° 纯侧面全身站姿，朝向右侧，清晰展现侧颜轮廓与服饰侧面剪裁，干净纯白背景：`,
+              singleAnchorSource,
             ),
             params: isMflux
-              ? { width: 768, height: 512 }
-              : { width: 1536, height: 864, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+              ? { width: 576, height: 768 }
+              : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negSingle } : {}) },
           },
           {
             purpose: '面部特写',
             label: '面部特写',
             prompt: buildSlotPrompt(
               `${styleEn}, solo, close-up portrait, upper body, facing viewer, detailed face and eyes, simple white background, clean background`,
-              `${styleZh}【严格单人近景特写，画面中绝对只能出现1个人物，严禁出现三视图、多角度并排或分格拼图】仅画胸部以上面部与半身特写，单人居中面向镜头，清晰展现五官、眼神、发饰与表情细节，干净纯白背景：`,
+              `${styleZh}【严格单人近景特写，画面中绝对只能出现1个人物，严禁出现多角度并排或分格拼图】仅画胸部以上面部与半身特写，单人居中面向镜头，清晰展现五官、眼神、发饰与表情细节，干净纯白背景：`,
               singleAnchorSource,
             ),
             params: isMflux
@@ -3128,8 +3126,8 @@ export function mountDetail(root, id) {
               : { width: 768, height: 768, ...(providerCode === 'comfyui' ? { negative_prompt: `${negSingle}, full body` } : {}) },
           },
           {
-            purpose: '背面细节',
-            label: '背面细节',
+            purpose: '背面180°',
+            label: '背面180°',
             prompt: buildSlotPrompt(
               `${styleEn}, (from behind:1.4), (back view:1.4), solo, full body, facing away from viewer, looking away, back of head, showing back of hair and outfit, standing pose, simple white background, clean background`,
               `${styleZh}【严格单人纯背面全身图，画面中绝对只能出现1个人物，严禁出现多个人物、多张并排或九宫格】完全背对镜头不露脸，仅此1个全身背影居中站立，清晰展现后脑勺发型、背部服装剪裁与随身配饰细节，干净纯白背景：`,
@@ -3141,15 +3139,16 @@ export function mountDetail(root, id) {
           },
         ] : [
           {
-            purpose: '三视图',
-            label: '三视图',
+            purpose: '封面定妆',
+            label: '封面定妆',
             prompt: buildSlotPrompt(
-              `${styleEn}, triptych, three-view character turnaround sheet, eye-level orthographic camera, horizontal ground line, exactly three full-body figures arranged left to right: left is straight-on front view, center is strict 90-degree side profile view facing right, right is straight-on back view, standing pose, simple white background, clean background`,
-              `${styleZh}角色三视图设定稿（平视正交机位，严格仅左正面、中90度纯侧面、右背面共三个全身像并排，禁止俯视或出现第四个人物），站姿清晰，干净纯白背景，保持五官发型服装配色完全一致：`,
+              `${styleEn}, solo, strictly 1 person only, single full-length figure centered, head-to-toe full body from crown to footwear, standing feet and traditional boots/shoes clearly visible, front view, straight-on, standing pose, looking at viewer, pure solid white background, do not crop at waist or thighs`,
+              `${styleZh}【严格单人全身照，画面中只能出现1个人物】角色正面全身立绘（从头顶发饰到双脚鞋履必须100%完整入镜），单人居中站立面向镜头，干净纯白背景：`,
+              singleAnchorSource,
             ),
             params: isMflux
-              ? { width: 768, height: 512 }
-              : { width: 1536, height: 864, ...(providerCode === 'comfyui' ? { negative_prompt: negThreeView } : {}) },
+              ? { width: 576, height: 768 }
+              : { width: 768, height: 1024, ...(providerCode === 'comfyui' ? { negative_prompt: negFullBody } : {}) },
           },
         ]));
 
@@ -3353,7 +3352,7 @@ export function mountDetail(root, id) {
       const jobCount = submitSpecs.length + followupSpecs.length;
       const submittedFields = readBasicFields();
       const kLabel = ASSET_KIND_LABELS[currentKind()] || '角色';
-      const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '正面全貌' : '三视图');
+      const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '正面全貌' : '正面定妆');
       if (main.execution_mode === 'cloud' || lead.execution_mode === 'cloud') {
         const desc = isHybrid
           ? `首图将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 ${followupSpecs.length} 张视角图。`
@@ -4029,16 +4028,6 @@ export function mountDetail(root, id) {
     });
   };
 
-  root.querySelector('[data-compose-turnaround]')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    let out = null;
-    const ok = await run('拼合三视图', async () => { out = await api.composeTurnaround(a.id); }, { btn });
-    if (ok && out) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已拼合标准三视图（1536×864）并入槽', kind: 'ok' } }));
-      if (typeof rerender === 'function') await rerender();
-    }
-  });
-
   root.querySelector('[data-prop-scale-card]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     let out = null;
@@ -4047,19 +4036,6 @@ export function mountDetail(root, id) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已生成道具尺度卡并入槽', kind: 'ok' } }));
       if (typeof rerender === 'function') await rerender();
     }
-  });
-
-  root.querySelectorAll('[data-compose-variant-turnaround]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const vid = Number(btn.dataset.composeVariantTurnaround);
-      if (!vid) return;
-      let out = null;
-      const ok = await run('拼合三视图', async () => { out = await api.composeTurnaround(a.id, vid); }, { btn });
-      if (ok && out) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已为该形态拼合标准三视图并入槽', kind: 'ok' } }));
-        if (typeof rerender === 'function') await rerender();
-      }
-    });
   });
 
   root.querySelector('[data-gen-exprs]')?.addEventListener('click', () => {

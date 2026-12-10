@@ -203,9 +203,12 @@ def _maybe_auto_compose_turnaround(asset, variant_id: int | None, purpose: str |
         return
     if not any(p in active_purposes for p in _SIDE) or not any(p in active_purposes for p in _BACK):
         return
+    from fastapi import HTTPException
+    from services.content_operations import ContentOperationError
+
     try:
         compose_character_turnaround(asset["id"], variant_id=variant_id)
-    except Exception as exc:  # pragma: no cover - 拼图失败不影响主图入库
+    except (ContentOperationError, HTTPException, OSError, ValueError, sqlite3.Error) as exc:  # pragma: no cover - 拼图失败不影响主图入库
         _logger.warning("auto_compose_turnaround_failed asset_id=%s err=%s", asset["id"], exc)
 
 
@@ -240,7 +243,6 @@ def import_generated_image_tx(asset, payload: AssetImageImportIn, *,
                 raise
             asset_import_recovery.committed(out.pop("_import_marker"))
             _clean_replaced_images(asset["id"], stale_paths)
-    _maybe_auto_compose_turnaround(asset, payload.variant_id, purpose)
     return out
 
 

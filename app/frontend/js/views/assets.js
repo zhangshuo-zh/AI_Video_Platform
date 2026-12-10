@@ -7,7 +7,7 @@ import { bindSubChips, confirmDanger, escapeHtml, run, subChipRow } from '../uti
 import { getParam } from '../navstate.js';
 import { currentViewId, openDetail, renderView } from '../router.js';
 import { renderDetail, mountDetail, setAssetGapTarget, setNewAssetKind } from './asset-detail.js';
-import { referenceDialog } from './asset-reference-actions.js';
+import { openReferenceImage, referenceDialog } from './asset-reference-actions.js';
 import { assignReferenceSlots, PROP_USE_STATE_SLOT, slotsForKind } from './asset-reference-slots.js';
 import studio from './asset-studio.js';
 import triage from './asset-triage.js';
@@ -171,7 +171,8 @@ function cardHtml(a) {
         ${batchSelectMode ? `<label class="asset-select-box" style="position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
         ${!batchSelectMode && canStudio ? `<button type="button" class="asset-card-del" data-del-asset="${a.id}" data-asset-name="${escapeHtml(a.name)}" data-asset-imgs="${(a.ref_images || []).length}" title="删除资产「${escapeHtml(a.name)}」" aria-label="删除资产「${escapeHtml(a.name)}」">🗑️</button>` : ''}
         ${cover
-          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy">`
+          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
+                 data-preview="${escapeHtml(cover)}">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
         ${isGlobal ? '<span class="asset-scope">全局</span>' : ''}
       </div>
@@ -199,7 +200,8 @@ function rowHtml(a) {
       ${batchSelectMode ? `<label class="asset-select-box" style="display:flex;align-items:center;padding:0 6px;cursor:pointer"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
       <div class="asset-row-thumb ${kindClass}">
         ${cover
-          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy">`
+          ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
+                 data-preview="${escapeHtml(cover)}">`
           : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
       </div>
       <div class="asset-row-main">
@@ -484,6 +486,13 @@ function bindCards(root) {
         return;
       }
       openDetail('assets', Number(el.dataset.open));
+    });
+  });
+  root.querySelectorAll('[data-preview]').forEach((image) => {
+    image.addEventListener('click', (event) => {
+      if (batchSelectMode) return;
+      event.stopPropagation();
+      openReferenceImage(image.dataset.preview, image.alt);
     });
   });
 }

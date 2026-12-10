@@ -4,6 +4,7 @@
  * 随后立即提交服务端持久化生图批次（asset_generation_batch），关页也能继续在后台出图入槽。
  */
 import { api } from '../api.js';
+import { ASSET_KIND_LABELS } from '../enums.js';
 import { escapeHtml } from '../util.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import {
@@ -28,7 +29,6 @@ import {
   buildCharacterSidePrompt,
 } from '../asset-slots.js';
 
-const KIND_LABELS = { character: '角色', scene: '场景', prop: '道具' };
 
 const GENRE_EN = {
   xianxia: 'Chinese xianxia cultivation world, delicate East Asian facial features, graceful ancient Taoist robes and jade ornaments',
@@ -711,7 +711,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
         break;
       }
       const kind = queue[i];
-      const kLabel = KIND_LABELS[kind];
+      const kLabel = ASSET_KIND_LABELS[kind];
       summaryEl.textContent = `正在抽取第 ${i + 1} / ${queue.length} 个（${kLabel}）…`;
       try {
         const draft = await api.assetRandomCharacter(projectId, {

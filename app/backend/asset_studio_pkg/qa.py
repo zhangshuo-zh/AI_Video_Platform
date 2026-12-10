@@ -96,11 +96,11 @@ def inspect_project_characters(project_id: int) -> dict[str, Any]:
 
         issues: list[dict[str, Any]] = []
 
-        # 1. 关键视图缺失（已有定妆图但缺三视图或面部特写）
+        # 1. 关键视图缺失（已有参考图但缺标准四槽中的任一视角）
         covered = set(by_purpose)
-        if "侧面90°" in covered and covered.intersection(("背面180°", "背面细节")):
-            covered.add("三视图")
-        missing = [slot for slot in ("三视图", "面部特写") if slot not in covered]
+        if "背面细节" in covered:
+            covered.add("背面180°")
+        missing = [slot for slot in ("封面定妆", "面部特写", "侧面90°", "背面180°") if slot not in covered]
         if missing:
             counts["missing_slots"] += 1
             issues.append({

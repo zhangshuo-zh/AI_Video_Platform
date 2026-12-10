@@ -19,9 +19,8 @@ export const SLOT_DEFS = {
   character: [
     { key: '面部特写', label: '面部特写（封面）', spec: '1:1 · ≥1024px', ratio: 1, minPx: 1024, hint: '默认头像封面，保五官、发饰与眼神不崩', isCover: true },
     { key: '封面定妆', label: '正面定妆照', spec: '3:4 · ≥1024px', ratio: 3 / 4, minPx: 1024, hint: '角色全身正面造型与镜头首帧基准' },
-    { key: '侧面90°', label: '侧面 90°', spec: '3:4 · ≥768px', ratio: 3 / 4, minPx: 768, hint: '严格 90° 纯侧面全身照，用于拼合三视图' },
-    { key: '背面180°', aliases: ['背面细节'], label: '背面 180°', spec: '3:4 · ≥768px', ratio: 3 / 4, minPx: 768, hint: '严格 180° 背面全身照，用于拼合三视图' },
-    { key: '三视图', label: '三视图（正/侧/背）', spec: '16:9 · ≥1536px', ratio: 16 / 9, minPx: 1536, hint: '正/侧/背自动拼合标准三视图（亦可手动重拼）' },
+    { key: '侧面90°', label: '侧面 90°', spec: '3:4 · ≥768px', ratio: 3 / 4, minPx: 768, hint: '严格 90° 纯侧面全身照，补全人物侧面轮廓' },
+    { key: '背面180°', aliases: ['背面细节'], label: '背面 180°', spec: '3:4 · ≥768px', ratio: 3 / 4, minPx: 768, hint: '严格 180° 背面全身照，补全人物背部服饰与发型' },
   ],
   scene: [
     { key: '全景定调', label: '全景定调（封面）', spec: '16:9 · ≥1280px', ratio: 16 / 9, minPx: 1280, hint: '场景构图与氛围总基准', isCover: true },

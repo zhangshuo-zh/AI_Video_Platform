@@ -44,6 +44,7 @@ from .assets import (
     AssetRefinePromptIn, AssetRefinePromptOut,
     AssetTranslatePromptIn, AssetTranslatePromptOut,
     AssetRerollAttrIn, AssetRerollAttrOut, AssetInboxSlot, AssetInboxImageOut, AssetInboxSkippedOut, AssetInboxImportOut,
+    AssetBatchDeleteIn, AssetBatchDeleteFailedItem, AssetBatchDeleteOut,
 )
 
 from .audio import (
@@ -121,7 +122,8 @@ from .members import (
 
 from .model_center import (
     ModelPolicyRowOut, ModelSceneRowOut, ModelCandidateOut, EngineRowOut,
-    REG_SOURCES, POLICY_PREFERENCES, ModelRegistrationIn, ModelRegistrationPatch,
+    REG_SOURCES, POLICY_PREFERENCES, LicenseType, LicenseReviewStatus, ModelLicenseFields,
+    ModelRegistrationIn, ModelRegistrationPatch,
     EngineGPUConfig, EngineInstanceIn, EngineInstancePatch, EngineInstanceOut, ModelPolicyIn, AgentRunIn,
     RuntimePathIn, RuntimePathItem, RuntimePathsOut,
     SecretItem, SecretProbeOut, SecretsOut,
@@ -444,6 +446,8 @@ __all__ = [
     "AssetRerollAttrIn", "AssetRerollAttrOut", "AssetRefinePromptIn", "AssetRefinePromptOut",
     "AssetTranslatePromptIn", "AssetTranslatePromptOut",
     "AssetInboxSlot", "AssetInboxImageOut", "AssetInboxSkippedOut", "AssetInboxImportOut",
+    "AssetBatchDeleteIn", "AssetBatchDeleteFailedItem", "AssetBatchDeleteOut",
+    "LicenseType", "LicenseReviewStatus", "ModelLicenseFields",
     "AudioCapabilitiesOut",
     "AuthProfileOut", "ChatGPTAcceptOut", "ChatGPTConnectionOut", "ChatGPTDraftOut",
     "ChatGPTModelsOut", "ChatGPTUsageOut", "ComfyUICheckpointsOut", "ComfyUIInstanceOut",
