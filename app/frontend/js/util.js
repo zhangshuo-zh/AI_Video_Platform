@@ -303,6 +303,7 @@ function focusables(modal) {
 
 const inertOwners = new WeakMap();
 const modalLocks = new Set();
+let hasOpenModal = false;
 
 export function setInert(el, owner, locked) {
   if (!el) return;
@@ -327,6 +328,7 @@ export function setInert(el, owner, locked) {
  */
 function syncModalInert() {
   const open = [...document.querySelectorAll('.modal')].filter((m) => !m.hidden);
+  hasOpenModal = open.length > 0;
   const app = document.querySelector('.app');
   if (!app) return;
   // 不能简单锁 `.app`：有些弹窗就写在视图模板里（#mc-form 在 .app 内部），
@@ -512,7 +514,20 @@ export function bindModalDismiss(modal, close) {
   //
   // 用观察器跟着 `hidden` 走，而不是要求每个调用点补一句——全库 126 处直接写
   // `modal.hidden = true`，逐个改不现实，漏一个就是一个能 Tab 出去的弹窗。
-  new MutationObserver(syncModalInert).observe(document.body, {
+  // 弹窗打开时新增的兄弟也要隔离。平时仅检查变化子树，避免每次文本更新都扫描全页。
+  const containsModal = node => node.nodeType === Node.ELEMENT_NODE
+    && (node.classList.contains('modal') || node.querySelector('.modal'));
+  const affectsModal = change => {
+    if (change.type === 'attributes') return change.target.classList.contains('modal');
+    if (hasOpenModal) return true;
+    // 上一轮没有打开的弹窗，删除节点无需解锁。纯文本替换也可直接跳过。
+    if (!change.target.childElementCount) return false;
+    for (const node of change.addedNodes) if (containsModal(node)) return true;
+    return false;
+  };
+  new MutationObserver(changes => {
+    if (changes.some(affectsModal)) syncModalInert();
+  }).observe(document.body, {
     childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'],
   });
   syncModalInert();

@@ -1849,6 +1849,7 @@ function startPoll(d, projectId, patch, alive) {
         return;
       }
       if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;   // 已经切走／切目标
+      if (j.status === next.status && j.status_label === next.status_label && inflight(next)) continue;
       changed = true;
       j.status = next.status;
       j.status_label = next.status_label;
@@ -1876,7 +1877,10 @@ function startPoll(d, projectId, patch, alive) {
     }
     failures = 0;
     retryAt = 0;
-    if (pollError && d.error === pollError) d.error = '';
+    if (pollError && d.error === pollError) {
+      d.error = '';
+      changed = true;
+    }
     pollError = '';
     if (!changed) return;
     patch();

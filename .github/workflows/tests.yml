@@ -138,6 +138,10 @@ jobs:
         working-directory: .
         run: python tools/editor_state_browser_check.py
 
+      - name: 弹窗隔离与列表更新扫描次数
+        working-directory: .
+        run: python tools/modal_observer_browser_check.py
+
       - name: 引擎选择与启动等待回归
         working-directory: .
         run: python tools/engine_setup_browser_check.py
