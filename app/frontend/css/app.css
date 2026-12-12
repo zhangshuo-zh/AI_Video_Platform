@@ -1020,7 +1020,6 @@ html:not([data-theme-mode])[data-theme="night"] [data-theme-toggle] .i-moon{disp
 .page-head.ad-page-head h1 .crumb:hover{color:var(--ink)}
 .page-head.ad-page-head h1 .crumb-sep{color:var(--ink-3);font-weight:400}
 .page-head.ad-page-head p{flex-basis:100%;order:3;margin:2px 0 0}
-.ad-miss-list{display:flex;flex-wrap:wrap;gap:8px}
 .ad-prompt-col{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ad-ai-bar{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;width:100%}
 .ad-ai-group{display:flex;align-items:center;gap:8px;width:auto;flex:0 1 auto;min-width:0;max-width:100%}
@@ -1040,10 +1039,6 @@ html:not([data-theme-mode])[data-theme="night"] [data-theme-toggle] .i-moon{disp
 @media(max-width:640px){.ad-ai-group{flex-wrap:wrap;width:100%}.ad-ai-group>.emp-pair-grow{width:100%}}
 .ad-ai-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .ad-ai-feedback:has(span:empty):has(button[hidden]){display:none}
-.ad-ai-preview{border:1px solid var(--accent-line,var(--accent));background:var(--hover-soft);border-radius:var(--r-ctl);padding:10px 12px;animation:assetFadeIn .18s ease}
-.ad-ai-preview-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;margin-bottom:6px}
-.ad-ai-preview-acts{display:inline-flex;gap:6px}
-.ad-ai-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:12.5px;line-height:1.6;color:var(--ink)}
 .ad-character-tools{display:grid;gap:12px;min-width:0}
 .ad-character-tools h3{margin:0;font-size:15px}
 .ad-persona-tools,.ad-image-tools{padding:14px 16px;background:var(--hover-soft);
@@ -1846,11 +1841,6 @@ td.mono{font-family:var(--mono);font-size:11.5px}
 .ad-attr-reroll{height:24px;padding:0 8px;font-size:11.5px;line-height:1}
 @media (max-width:720px){.ad-attrs-grid{grid-template-columns:minmax(0,1fr)}}
 .ad-prompt-tip{margin:4px 0 0;font-size:12px;color:var(--ink-3);line-height:1.5}
-.ad-miss-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 16px;
-  border:1px solid var(--line);border-radius:var(--r-card);background:var(--panel)}
-.ad-miss-label{font-size:12.5px;font-weight:600;color:var(--ink-2);flex-shrink:0}
-.ad-miss-bar .ad-miss-list{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1 1 auto}
-.ad-miss-bar .btn{margin-left:auto}
 @media (max-width:720px){.ad-basic-form,.ad-profile-grid{grid-template-columns:minmax(0,1fr)}}
 .ad-imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
 .ad-img{margin:0;border:1px solid var(--line-strong);border-radius:var(--r-ctl);
@@ -1898,7 +1888,6 @@ td.mono{font-family:var(--mono);font-size:11.5px}
   border:1px solid var(--line);border-radius:10px;background:var(--bg-soft,#111)}
 .ad-fix-canvas{display:block;max-width:100%;max-height:380px;border:1px solid var(--line-strong);border-radius:4px}
 .ad-color-dot{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid rgb(128 128 128 / 60%);margin-right:4px;vertical-align:-1px}
-.ad-extra-head{margin-top:14px;margin-bottom:8px;font-size:12px;color:var(--ink-2);font-weight:600}
 .ad-extra-section{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
 .ad-extra-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .ad-extra-info{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
@@ -3358,9 +3347,6 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
    两个 `width:auto` 都必须写：`.form-grid input` 那条规则给了 `width:100%`，
    而全文 checkbox 的圈只有 15px——不覆盖宽度的话，圆圈会被拉成一个竖条
    （2026-11-11 截图里就是一根竖线，宽度 100% 的圆看着像"｜"）。 */
-.wp-check{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
-.wp-check input[type="checkbox"]{width:15px;height:15px;flex:none;margin:0}
-.wp-check > span{white-space:nowrap}
 
 /* 守护那一块：与上面的启停分开，用一条细线隔开而不是靠留白 */
 .wp-sub{
@@ -3374,7 +3360,6 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
 }
 .wp-sub-head .right{margin-left:auto}
 
-.wp-boundary{margin-top:10px;line-height:1.7}
 .wp-actions{margin:8px 0 0;padding-left:18px}
 
 /* ---------- 日志尾巴（0049）----------
@@ -3429,9 +3414,6 @@ td.shot-jobs .t-desc{max-width:180px;font-family:var(--mono);font-size:11px}
 }
 @media (max-width:1080px){.mc-dash-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:760px){.mc-dash-grid{grid-template-columns:minmax(0,1fr)}}
-/* .t-desc 默认单行省略（给表格摘要用）；这里是一段要读完的说明 */
-.mc-wrap-note{white-space:normal;max-width:none;overflow:visible;text-overflow:clip;margin-top:6px}
-.mc-chip-lead{font-size:11px;align-self:center;margin-right:2px}
 /* 告警仅在有异常时出现在顶部；可跳转按钮 */
 .mc-alert-card{border-color:rgba(245,158,11,.45)}
 .mc-alert-item{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:3px 0}
@@ -4509,7 +4491,6 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 
 /* 运行监控：筛选工具栏与完整验证说明。 */
 .mc-val-tools .inp{width:170px;max-width:100%;min-width:0}
-.mc-validation-detail{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;max-width:48rem}
 .wp-loglist > li{white-space:pre-wrap}
 .wp-loglist > li:first-child{color:var(--ink-2)}
 .wp-loglist > li:last-child{color:var(--ink)}
