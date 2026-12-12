@@ -62,17 +62,21 @@ async function toJson(res) {
  */
 const TIMEOUT_MS = 15_000;
 
-/** 给一次请求挂上超时；调用方自己传了 signal 就以调用方为准（它可能还要取消）。 */
-function withTimeout(init = {}, timeoutMs = TIMEOUT_MS) {
-  if (init.signal) return init;
-  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-    return { ...init, signal: AbortSignal.timeout(timeoutMs) };
-  }
-  // 老内核没有 AbortSignal.timeout：降级成手搓的 AbortController。
-  // 不求优雅，只求「一定会 settle」这一条性质在所有浏览器上都成立。
-  const ctl = new AbortController();
-  setTimeout(() => ctl.abort(), timeoutMs);
-  return { ...init, signal: ctl.signal };
+function requestSignal(caller, timeoutMs) {
+  const controller = new AbortController();
+  const abort = () => controller.abort(caller.reason);
+  if (caller?.aborted) abort();
+  else caller?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('请求超时', 'TimeoutError'));
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    release() {
+      clearTimeout(timer);
+      caller?.removeEventListener('abort', abort);
+    },
+  };
 }
 
 /**
@@ -84,24 +88,29 @@ function withTimeout(init = {}, timeoutMs = TIMEOUT_MS) {
 async function request(url, init, opts) {
   // 信号是调用方带进来的 ⇒ 中断是它自己的决定（换项目要作废旧请求之类），
   // 不该被包成「请求超时」；只有我们自己加的那个信号才代表超时。
-  const callerSignal = !!(init && init.signal);
+  const lifetime = requestSignal(init?.signal, opts?.timeoutMs ?? TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(url, withTimeout(init, opts?.timeoutMs));
+    res = await fetch(url, { ...init, signal: lifetime.signal });
+    if (opts?.authEndpoint) res.__authEndpoint = true;
+    const payload = await toJson(res);
+    return opts?.withTotal
+      ? { items: payload, total: Number(res.headers.get('X-Total-Count') || 0) }
+      : payload;
   } catch (err) {
-    if (!callerSignal && err
-        && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    if (err?.name === 'TimeoutError' && lifetime.signal.reason !== init?.signal?.reason) {
       const out = new Error(`请求超时（${(opts?.timeoutMs ?? TIMEOUT_MS) / 1000} 秒没有响应），后端可能仍在处理`);
       out.status = 0;
       out.outcomeUnknown = !!(init?.method && !['GET', 'HEAD'].includes(init.method));
       throw out;
     }
-    if (init?.method && !['GET', 'HEAD'].includes(init.method)) err.outcomeUnknown = true;
+    if ((!res || lifetime.signal.aborted) && init?.method && !['GET', 'HEAD'].includes(init.method)) {
+      if (err && typeof err === 'object') err.outcomeUnknown = true;
+    }
     throw err;
+  } finally {
+    lifetime.release();
   }
-  // 标记挂在这次 Response 实例上，只给 toJson 认；不进响应体、不污染全局。
-  if (opts && opts.authEndpoint) res.__authEndpoint = true;
-  return res;
 }
 
 const send = (method, url, body, opts) => {
@@ -111,9 +120,9 @@ const send = (method, url, body, opts) => {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
   }
-  return request(url, init, opts).then(toJson);
+  return request(url, init, opts);
 };
-const get = (url) => request(url).then(toJson);
+const get = (url, { signal } = {}) => request(url, { signal });
 // 登录类端点：它们的 401 是「口令错了」，要显式告诉 toJson 别挂过期闸门
 const AUTH_ENDPOINT = { authEndpoint: true };
 
@@ -161,7 +170,7 @@ export const api = {
   createProject: (body) => send('POST', '/api/projects', body),
 
   // worker 在线状态与队列长度（顶栏/侧栏/首页共用）
-  workerStatus: () => get('/api/worker/status'),
+  workerStatus: (opts) => get('/api/worker/status', opts),
 
   // 并发上限（0047）：读任何登录者都行，改要 system:config。
   // 危险档（估算撑破本机内存）必须在 body 里带 acknowledge_risk: true，
@@ -171,7 +180,7 @@ export const api = {
 
   // worker 进程启停（0048）。这是**手动启停不是守护**——崩了不会自动拉起，
   // 界面文案必须说出来（详见 worker_supervisor 模块头）。
-  workerOverview: (includeLog = false) => get(`/api/worker/overview?include_log=${includeLog}`),
+  workerOverview: (includeLog = false, opts) => get(`/api/worker/overview?include_log=${includeLog}`, opts),
   workerProcess: () => get('/api/worker/process'),
   cleanStaleWorkers: () => send('POST', '/api/worker/process/clean-stale', {}),
   startWorker: (body) => send('POST', '/api/worker/process/start', body || {}),
@@ -202,14 +211,12 @@ export const api = {
   // 为什么要带总数：原来队列写死 limit 100，超出的部分压根没取，而界面上
   // 那格数字会停在 100，看着像总共就这些。有真分母才分得开「就这些」和「还有」。
   // 这一条不能走 get()：get 已经把 body 解析成对象返回了，响应头拿不到。
-  jobs: async (params = {}) => {
+  jobs: async (params = {}, { signal } = {}) => {
     const qs = new URLSearchParams(
       Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null)));
-    const res = await request(`/api/jobs?${qs}`);
-    const items = await toJson(res);
-    return { items, total: Number(res.headers.get('X-Total-Count') || 0) };
+    return request(`/api/jobs?${qs}`, { signal }, { withTotal: true });
   },
-  job: (id) => get(`/api/jobs/${id}`),
+  job: (id, opts) => get(`/api/jobs/${id}`, opts),
   jobComfyWorkflow: (id) => get(`/api/jobs/${id}/comfyui-workflow`),
   submitJob: (body) => send('POST', '/api/jobs', body),
   cancelJob: (id) => send('POST', `/api/jobs/${id}/cancel`),
@@ -224,14 +231,14 @@ export const api = {
   // 那笔钱可能已经花了，先挂起来核对，比让系统替人决定重试更安全。
   markAttention: (id, reason) => send('POST', `/api/jobs/${id}/attention`, { reason }),
   jobLogs: (id) => get(`/api/jobs/${id}/logs`),
-  jobArtifacts: (id) => get(`/api/jobs/${id}/artifacts`),
+  jobArtifacts: (id, opts) => get(`/api/jobs/${id}/artifacts`, opts),
   // §14 异常目录在这一条作业上的诊断。单独一个请求而不是塞进详情：
   // 队列页每次刷几十行，七项解释只在点开这一条时要用。
   jobDiagnosis: (id) => get(`/api/jobs/${id}/diagnosis`),
   // 产物走浏览器直连（图片/视频能直接预览）；它不是 JSON，不能过 toJson
   jobArtifactUrl: (id, index) => `/api/jobs/${id}/artifacts/${index}`,
-  jobCosts: (projectId) => get('/api/jobs/costs'
-    + (projectId ? `?project_id=${projectId}` : '')),
+  jobCosts: (projectId, opts) => get('/api/jobs/costs'
+    + (projectId ? `?project_id=${projectId}` : ''), opts),
   providerOptions: (opts = {}) => get('/api/providers/available'
     + (opts?.includeUnregistered ? '?include_unregistered=true' : '')),
   fetchFileBlob: async (url) => {
@@ -274,9 +281,7 @@ export const api = {
     }
     // 这一条**不能走 get()**：它要读完响应头再走 toJson，
     // 而 get() 已经把 body 解析成对象返回了（headers 拿不到）。
-    const res = await request(`/api/providers/validations?${qs}`);
-    const items = await toJson(res);
-    return { items, total: Number(res.headers.get('X-Total-Count') || 0) };
+    return request(`/api/providers/validations?${qs}`, undefined, { withTotal: true });
   },
   // 环境检查：不发网络、不加载权重，所以永远不能替代真实调用验证。
   validateProvider: (body) => send('POST', '/api/providers/validate', body),
@@ -496,8 +501,7 @@ export const api = {
     const form = new FormData();
     form.append('file', file);
     // 走裸 fetch：FormData 不能被 JSON.stringify（send 是 JSON 那条路的）。
-    return request(`/api/projects/${pid}/composition-subtitles`, { method: 'POST', body: form })
-      .then(toJson);
+    return request(`/api/projects/${pid}/composition-subtitles`, { method: 'POST', body: form });
   },
   deleteCompositionSubtitle: (pid, path) => send('DELETE', `/api/projects/${pid}/composition-subtitles?path=${encodeURIComponent(path)}`),
   generateAutoSubtitles: (pid, eid) => send('POST', `/api/projects/${pid}/episodes/${eid}/composition-subtitles/auto`, {}),
@@ -520,7 +524,7 @@ export const api = {
   uploadAudioClip: (id, file) => {
     const form = new FormData();
     form.append('file', file);
-    return request(`/api/audio-clips/${id}/upload`, { method: 'POST', body: form }, { timeoutMs: 120_000 }).then(toJson);
+    return request(`/api/audio-clips/${id}/upload`, { method: 'POST', body: form }, { timeoutMs: 120_000 });
   },
   batchEpisodeTts: (pid, eid, body = {}) => send('POST', `/api/projects/${pid}/episodes/${eid}/audio/batch-tts`, body),
   deleteAudioClip: (id) => send('DELETE', `/api/audio-clips/${id}`),
@@ -562,7 +566,7 @@ export const api = {
     const form = new FormData();
     form.append('file', file);
     // 同上：multipart 不走 send。
-    return request(`/api/assets/${id}/images`, { method: 'POST', body: form }).then(toJson);
+    return request(`/api/assets/${id}/images`, { method: 'POST', body: form });
   },
   upscaleAssetImage: (id, body, opts = {}) => send('POST', `/api/assets/${id}/images/upscale`, body, { timeoutMs: 120_000, ...opts }),
   deleteAssetImage: (id, path) => send('DELETE', `/api/assets/${id}/images?path=${encodeURIComponent(path)}`),
@@ -584,7 +588,7 @@ export const api = {
     const form = new FormData();
     form.append('file', file);
     // 同上：multipart 不走 send。
-    return request(`/api/asset-variants/${vid}/images`, { method: 'POST', body: form }).then(toJson);
+    return request(`/api/asset-variants/${vid}/images`, { method: 'POST', body: form });
   },
   deleteAssetVariantImage: (vid, path) => send('DELETE', `/api/asset-variants/${vid}/images?path=${encodeURIComponent(path)}`),
   assetGenerationSubmit: (pid, body) => send('POST', `/api/projects/${pid}/asset-generations`, body),
@@ -595,7 +599,7 @@ export const api = {
   assetRerollAttribute: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/reroll-attribute`, body, { timeoutMs: 120_000, ...opts }),
   assetRefinePrompt: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/refine-prompt`, body, { timeoutMs: 120_000, ...opts }),
   assetTranslatePrompt: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/translate-prompt`, body, { timeoutMs: 120_000, ...opts }),
-  assetGeneration: (pid, jobId) => get(`/api/projects/${pid}/asset-generations/${jobId}`),
+  assetGeneration: (pid, jobId, opts) => get(`/api/projects/${pid}/asset-generations/${jobId}`, opts),
   // 刷新后把"我刚生成的那批"读回来：状态在 job 表里，不在浏览器里攒副本
   //
   // 这里**不能再挂 .then(toJson)**（`:389-391` 原来就是这么写的）：get() 已经是

@@ -38,6 +38,7 @@ let daemonDebounceTimer = null;
 // 挂上去就不随 #mc-live 回收，所以必须记住引用、和计时器一起收。
 let visHandler = null;
 const POLL_MS = 5000;
+let pollController;
 let pollGeneration = 0;
 let operationBusy = false;
 let mutationVersion = 0;
@@ -1352,6 +1353,9 @@ export function mountMonitor(root) {
   // 一拍做的事抽成函数：计时器与"回前台补一拍"共用同一份判活/写法，
   // 免得两条路径慢慢长歪（2026-11-11 审计 F-04）。
   const generation = pollGeneration;
+  const controller = new AbortController();
+  pollController = controller;
+  const options = { signal: controller.signal };
   let inFlight = false;
   const tick = async () => {
     if (!alive()) { if (generation === pollGeneration) stopPoll(); return; }
@@ -1362,7 +1366,7 @@ export function mountMonitor(root) {
       const includeLog = !!root.querySelector('#mc-log-panel')?.open;
       const failed = [];
       try {
-        const result = await api.workerOverview(includeLog);
+        const result = await api.workerOverview(includeLog, options);
         if (!alive() || generation !== pollGeneration || version !== mutationVersion) return;
         overviewRows = result.worker_rows;
         cache.worker = { ...result.status, workers: overviewRows.filter((row) => row.heartbeat_state !== 'missing') };
@@ -1381,7 +1385,7 @@ export function mountMonitor(root) {
         if (!alive() || generation !== pollGeneration || version !== mutationVersion) return;
         // 旧后端或非运维账号仍可读取公开给登录用户的状态。不开启进程操作。
         if (err.status === 404 || err.status === 403) {
-          const status = await api.workerStatus().catch(() => null);
+          const status = await api.workerStatus(options).catch(() => null);
           if (!alive() || generation !== pollGeneration || version !== mutationVersion) return;
           if (status) {
             cache.worker = status;
@@ -1429,6 +1433,8 @@ export function mountMonitor(root) {
 
 /** 计时器与 document 监听一起收。只清计时器会留下一个拿着旧 alive 闭包的监听。 */
 function stopPoll() {
+  pollController?.abort();
+  pollController = undefined;
   pollGeneration += 1;
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   if (visHandler) { document.removeEventListener('visibilitychange', visHandler); visHandler = null; }

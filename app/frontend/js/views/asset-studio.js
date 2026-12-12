@@ -93,6 +93,7 @@ let draft = null;
 let draftProjectId = null;
 let reqSeq = 0;          // 渲染与轮询的序号：迟到的响应不许盖新页面
 let pollTimer = null;
+let pollController;
 // 回前台补一拍用的闭包（与 generate.js 同一套纪律）。挂 document 的监听
 // 不随视图回收——#view-root 换页时它仍在 body 里，isConnected 挡不住，
 // 所以必须记住这一次挂的那个函数，下次 startPoll 先解掉上一份。
@@ -1799,6 +1800,8 @@ function againKey(which) {
 /* ---------- 轮询与草稿保存 ---------- */
 
 function stopPoll() {
+  pollController?.abort();
+  pollController = undefined;
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   // 计时器与 visibilitychange 是一对：只清计时器会留下一个拿着旧 patch/alive
   // 闭包的监听，每次切标签页都白跑一遍（切十个来回叠十份）。
@@ -1818,23 +1821,28 @@ function startPoll(d, projectId, patch, alive) {
   const inflightNow = () => [d.textJob, d.imageJob].filter((j) => inflight(j));
   if (!inflightNow().length) return;
   stopPoll();
+  const controller = new AbortController();
+  pollController = controller;
+  const options = { signal: controller.signal };
   // 一轮轮询做的事抽成函数：计时器与"回前台补一拍"共用同一份，
   // 免得两条路径的判活/竞态判据慢慢长歪。
   const tick = async () => {
+    if (options.signal.aborted) return;
     if (!alive('#as-cands')) { stopPoll(); return; }
     const wanted = reqSeq;
     let changed = false;
     for (const j of inflightNow()) {
       let next = null;
       try {
-        next = await api.assetGeneration(projectId, j.job_id);
+        next = await api.assetGeneration(projectId, j.job_id, options);
       } catch (e) {
+        if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;
         d.error = `作业状态读不到了：${e.message || e}`;
         stopPoll();
         patch();
         return;
       }
-      if (wanted !== reqSeq || !alive('#as-cands')) return;   // 已经切走／切目标
+      if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;   // 已经切走／切目标
       changed = true;
       j.status = next.status;
       j.status_label = next.status_label;
@@ -1844,13 +1852,16 @@ function startPoll(d, projectId, patch, alive) {
         else {
           try {
             const [items, meta] = await Promise.all([
-              api.jobArtifacts(j.job_id), api.job(j.job_id).catch(() => null)]);
-            if (wanted !== reqSeq || !alive('#as-cands')) return;
+              api.jobArtifacts(j.job_id, options), api.job(j.job_id, options).catch(() => null)]);
+            if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;
             d.candidates = { job_id: j.job_id, variant_id: next.target_variant_id, items };
             d.imageHistory = [j, ...(d.imageHistory || []).filter((job) => job.job_id !== j.job_id)];
             d.jobMeta = meta;
             d.error = '';
-          } catch (e) { d.error = `候选读不到：${e.message || e}`; }
+          } catch (e) {
+            if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;
+            d.error = `候选读不到：${e.message || e}`;
+          }
         }
       } else if (['failed', 'cancelled', 'needs_attention'].includes(next.status)) {
         if (String(d.notice || '').startsWith('已排进队列')) d.notice = '';

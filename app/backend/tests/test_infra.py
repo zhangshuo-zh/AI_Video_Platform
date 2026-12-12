@@ -296,19 +296,18 @@ def test_三个删除接口不再假成功():
 
 
 def test_统一出口之外不许直接调_toJson():
-    """反过来钉一次：get/send 之外再出现 toJson，等于绕开统一出口。
-
-    绕开的后果与当年那个 bug 同源：拿到原始 Response 却不解析，
-    或者解析了却拿不到 headers，两种都是「看起来对、错误被咽掉」。
-    例外只有 providerValidations——它要读 X-Total-Count，必须持有 Response。
-    """
+    """HTTP 响应由 request 统一解析，读取总数的端点同样走这个出口。"""
     src = (FRONTEND / "js" / "api.js").read_text()
-    body = [l for l in src.split("\n")
-            if "toJson" in l and not l.strip().startswith(("//", "*"))]
-    allowed = ("async function toJson", "const send =", "return fetch(",
-               ".then(toJson)", "const items = await toJson(res)")
-    bad = [l.strip() for l in body if not any(a in l for a in allowed)]
-    assert not bad, f"这些地方绕过统一出口直接调 toJson：{bad}"
+    before, request_and_callers = src.split("async function request(", 1)
+    request, callers = request_and_callers.split("\nconst send =", 1)
+
+    def uses_to_json(source):
+        return [line.strip() for line in source.splitlines()
+                if "toJson" in line and not line.strip().startswith(("//", "*"))]
+
+    assert uses_to_json(before) == ["async function toJson(res) {"]
+    assert uses_to_json(request) == ["const payload = await toJson(res);"]
+    assert not uses_to_json(callers)
 
 
 def test_业务视图不直接拼_url():
@@ -750,8 +749,10 @@ def test_队列行数超过一页时说出真实总数():
     """队列总数来自同筛选请求的响应头，成本汇总只按项目统计。"""
     src = (FRONTEND / "js/views/generate.js").read_text()
     api = (FRONTEND / "js/api.js").read_text()
-    jobs = api.split("jobs: async (params", 1)[1].split("job: (id)", 1)[0]
-    assert "res.headers.get('X-Total-Count')" in jobs
+    jobs = api.split("jobs: async (params", 1)[1].split("\n  job:", 1)[0]
+    request = api.split("async function request(", 1)[1].split("\nconst send =", 1)[0]
+    assert "{ withTotal: true }" in jobs
+    assert "res.headers.get('X-Total-Count')" in request
     assert "q: state.q, limit: state.pageSize, offset" in src
     assert "const page = jobsResult.value" in src and "Number(page.total" in src
     assert "state.total = total || state.jobs.length" in src

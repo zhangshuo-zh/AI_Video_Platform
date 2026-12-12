@@ -619,6 +619,7 @@ export default {
     // 上一次挂到 document 上的 visibilitychange 闭包（用来成对解绑，见下面轮询段）
     let visHandler = null;
     let filterRevision = 0;
+    let refreshController;
     let costError = '';
     let pagingError = '';
     state.paging = false;
@@ -759,6 +760,7 @@ export default {
      */
     function resetPaging() {
       filterRevision++;
+      refreshController?.abort();
       pagingError = '';
       state.page = 1;
       state.anchorId = null;
@@ -772,6 +774,9 @@ export default {
       if (refreshing) { pendingRefresh = true; return; }
       refreshing = true;
       const revision = filterRevision;
+      const controller = new AbortController();
+      refreshController = controller;
+      const options = { signal: controller.signal };
       try {
         const offset = Math.max(0, (state.page - 1) * state.pageSize);
         const [jobsResult, costsResult, workerResult] = await Promise.allSettled([
@@ -783,11 +788,11 @@ export default {
             q: state.q, limit: state.pageSize, offset,
             before_id: (state.page > 1 && state.anchorId) ? state.anchorId : undefined,
             hide_superseded: (!state.q && !showSupersededJobs) ? 'true' : undefined,
-          }),
+          }, options),
           // 成本汇总同样不能吃哨兵值：__orphan__ 传给后端会 404。
           // 无主作业不进任何项目的账（迁移 0039 的口径），所以这里传 undefined。
-          api.jobCosts(state.projectId === '__orphan__' ? undefined : (state.projectId || undefined)),
-          api.workerStatus(),
+          api.jobCosts(state.projectId === '__orphan__' ? undefined : (state.projectId || undefined), options),
+          api.workerStatus(options),
         ]);
         if (!alive() || revision !== filterRevision) return;
         state.worker = workerResult.status === 'fulfilled' ? workerResult.value : null;
@@ -799,8 +804,7 @@ export default {
         const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
         if (state.page > totalPages) {
           state.page = totalPages;
-          refreshing = false;
-          await refresh({ quiet });
+          pendingRefresh = true;
           return;
         }
         if (state.page === 1) {
@@ -825,6 +829,7 @@ export default {
         state.error = err?.message || '队列读取失败';
         paint();
       } finally {
+        if (refreshController === controller) refreshController = undefined;
         refreshing = false;
         if (pendingRefresh) {
           pendingRefresh = false;
@@ -1942,6 +1947,7 @@ export default {
       const next = Math.min(Math.max(1, Number(targetPage) || 1), totalPages);
       if (next === state.page && state.jobs.length) return;
       filterRevision++;
+      refreshController?.abort();
       state.page = next;
       state.paging = true;
       if (moreHost) moreHost.innerHTML = pagerHtml();
@@ -2291,6 +2297,7 @@ export default {
     }
 
     return () => {
+      refreshController?.abort();
       clearTimeout(searchTimer);
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = null;
