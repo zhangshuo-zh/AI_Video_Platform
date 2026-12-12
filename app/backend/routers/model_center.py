@@ -6,8 +6,7 @@
 所以本文件里没有任何接口会被提交路径自动采用，`/model-policies/resolve`
 返回的候选只是给人看的，返回值里也明写 `auto_switch: false`。
 
-配置接口沿用 `system:config`。`/model-policies/resolve/{scene}` 和
-`/engines/comfyui/checkpoints` 为业务页面提供只读选项，登录即可访问。
+配置接口要求 system:config。ComfyUI 创作接口要求 job:submit 或 system:config。
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -191,20 +190,41 @@ def create_engine(payload: EngineInstanceIn,
     return _model_call(model_operations.create_engine, payload, user)
 
 
+def _comfy_access(request: Request, _=Depends(require_user)) -> bool:
+    permissions = request.state.permissions
+    if "system:config" in permissions:
+        return True
+    if "job:submit" not in permissions:
+        raise HTTPException(status_code=403, detail="需要提交作业或配置系统的权限")
+    return False
+
+
+def _comfy_result(result: dict, admin: bool) -> dict:
+    # 上游异常可能夹带 URL、请求头及本机路径。仅保留本地输入校验信息。
+    data = dict(result)
+    if data.get("endpoint") and data.get("error"):
+        data["error"] = "ComfyUI 查询失败，请检查实例连接、模型和节点配置"
+    if not admin:
+        data["endpoint"] = ""
+    return data
+
+
 @router.get("/engines/comfyui/checkpoints", response_model=ComfyUICheckpointsOut)
 def list_comfyui_checkpoints(instance_id: int | None = Query(None, gt=0, le=2**63 - 1),
-                            _=Depends(require_user)) -> dict:
-    return engines.comfyui_checkpoints(instance_id)
+                            admin: bool = Depends(_comfy_access)) -> dict:
+    return _comfy_result(engines.comfyui_checkpoints(instance_id), admin)
 
 
 @router.post("/engines/comfyui/preflight", response_model=ComfyUIPreflightOut)
-def preflight_comfyui(payload: ComfyUIPreflightIn, _=Depends(require_user)) -> dict:
-    return engines.comfyui_preflight(payload.workflow_json, payload.instance_id, payload.checkpoint)
+def preflight_comfyui(payload: ComfyUIPreflightIn, admin: bool = Depends(_comfy_access)) -> dict:
+    result = engines.comfyui_preflight(payload.workflow_json, payload.instance_id, payload.checkpoint)
+    return _comfy_result(result, admin)
 
 
 @router.get("/engines/comfyui/instances", response_model=list[ComfyUIInstanceOut])
-def list_comfyui_instances(_=Depends(require_user)) -> list[dict]:
-    return [{key: row[key] for key in ("id", "display_name", "endpoint")}
+def list_comfyui_instances(admin: bool = Depends(_comfy_access)) -> list[dict]:
+    return [{"id": row["id"], "display_name": row["display_name"],
+             "endpoint": row["endpoint"] if admin else ""}
             for row in engine_instances.instances()
             if row["engine_code"] == "comfyui" and row["enabled"] == 1]
 

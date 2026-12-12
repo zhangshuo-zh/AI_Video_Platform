@@ -26,6 +26,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -673,12 +674,13 @@ def check_docs(facts: dict) -> int:
 
 
 def main() -> None:
-    check = "--check" in sys.argv
-    # --pytest-log 只给 --check 用：CI 里测试已经单独跑过一遍，读同一次运行的日志，
-    # 不再白等第二遍。生成模式不认这个参数——基线里的数必须是这一趟真跑出来的。
-    log = Path(sys.argv[sys.argv.index("--pytest-log") + 1]) if "--pytest-log" in sys.argv else None
+    parser = argparse.ArgumentParser(description="默认运行测试并生成发布基线。", allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="只校验说明书和基线，不写文件")
+    parser.add_argument("--pytest-log", type=Path, help="仅校验时可复用本次 pytest 日志")
+    args = parser.parse_args()
+    check, log = args.check, args.pytest_log
     if log and not check:
-        raise SystemExit("--pytest-log 只与 --check 同用；生成基线必须现场跑测试")
+        parser.error("--pytest-log 只与 --check 同用；生成基线必须现场跑测试")
     commit, branch = git_info()
     migrations = sorted((BACKEND / "migrations").glob("[0-9]" * 4 + "_*.sql"))
     latest = int(migrations[-1].name[:4])

@@ -81,14 +81,16 @@ def _discover() -> list[tuple[int, Path]]:
 
 
 def _split_statements(sql: str) -> list[str]:
-    """按分号切语句。
-
-    只支持普通的 DDL/DML：触发器体里那种带分号的语句会被切坏，别写。
-    之所以不直接 executescript，是因为它会隐式提交，
-    导致"迁移执行到一半失败"时前面的语句已经落库。
-    """
-    lines = [ln for ln in sql.splitlines() if not ln.strip().startswith("--")]
-    return [stmt.strip() for stmt in "\n".join(lines).split(";") if stmt.strip()]
+    """由 SQLite 识别触发器体和字符串中的分号，保留外层迁移事务。"""
+    statements = []
+    start = 0
+    for pos, char in enumerate(sql):
+        if char == ";" and sqlite3.complete_statement(sql[start:pos + 1]):
+            statements.append(sql[start:pos + 1])
+            start = pos + 1
+    if sql[start:].strip():
+        statements.append(sql[start:])
+    return statements
 
 
 def _ensure_version_table(conn) -> None:

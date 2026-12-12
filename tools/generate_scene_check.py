@@ -29,7 +29,7 @@
   * **不写死候选条数**仍对"面板上的数字"成立：面板里那个数必须是
     resolve 回来的真实数，不是前端写死的。
   * **只读**：全程不点「提交」，不建任何 Job。
-  * 库副本 + 独立端口 + 临时工作区（`_harness` 统一收尾），不碰开发库。
+  * 空库迁移后登记两档文本模型 + 独立端口 + 临时工作区（`_harness` 统一收尾），不碰开发库。
 
 反向计数器（2026-11-08 每条都真做过变异验红，不是口头声明）：
   * 自动预填改成不预填（`length === 1` → `false`）→ "单候选预填"＋"留痕"红；
@@ -42,7 +42,15 @@
 """
 
 from __future__ import annotations
-import http.server, json, os, shutil, socketserver, sqlite3, subprocess, sys, threading, time
+import http.server
+import json
+import os
+import socketserver
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -97,8 +105,7 @@ def prepare_env():
     os.environ["FASTVIDEO_FILES"] = str(TMP / "files")
     os.environ["FASTVIDEO_JOBS"] = str(TMP / "jobs")
     os.environ["FASTVIDEO_WORKSPACE"] = str(TMP / "workspace")
-    H.prepare_backend_db(TMP / "platform.db")
-    import sqlite3
+    H.prepare_backend_db(TMP / "platform.db", copy_live=False)
     with sqlite3.connect(TMP / "platform.db") as conn:
         conn.execute("UPDATE model_policy SET required_json=? WHERE scene_key='character_variant'",
                      (json.dumps(["图生图", "参考图", "局部重绘"], ensure_ascii=False),))
@@ -115,6 +122,7 @@ def mint_admin_session() -> str:
             """SELECT u.id FROM app_user u JOIN user_role ur ON ur.user_id = u.id
                JOIN role r ON r.id = ur.role_id WHERE r.code='admin' AND u.is_active=1
                ORDER BY u.is_superuser DESC, u.id LIMIT 1""").fetchone()
+        conn.execute("UPDATE app_user SET must_change_password = 0 WHERE id = ?", (row["id"],))
     token, token_hash = new_session_token()
     expires = (datetime.now() + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
     sessions.create(token_hash, row["id"], expires)
@@ -127,21 +135,26 @@ def go(cdp, url):
     time.sleep(1.8)
 
 def point_engine_at_fake(ollama_url: str):
-    """把副本库里那条 ollama 引擎实例指到假服务上。
+    """从空库登记两档文本模型，服务发现仅访问本机假实例。"""
+    from db import get_conn
+    from repositories.engine_instances import engine_instances
+    from repositories.model_center import model_center
+    from repositories.providers import providers
 
-    只动副本库（`FASTVIDEO_DB` 那份），开发库一个字不碰。改的是
-    `engine_instance.endpoint`——探测、列表、提交前检查走的都是这一行，
-    所以这一改动让"Ollama 在不在"这件事由本脚本说了算，而不是本机状态。
-    """
-    db = os.environ["FASTVIDEO_DB"]
-    with sqlite3.connect(db) as conn:
-        conn.execute("UPDATE engine_instance SET endpoint=? WHERE engine_code='ollama'",
-                     (ollama_url,))
-        # 顺手把 draw_things 那条禁掉：本机没开它时探测会连不上——
-        # 那个结论本身没问题，但它会把 image 场景的候选从 1 档变成 0 档，
-        # 而 ⑤ 只查"缺能力警示"，不查候选数，禁掉它让 image 那条路更短更稳。
-        conn.execute("UPDATE engine_instance SET enabled=0 WHERE engine_code='draw_things'")
-    # 不需要清探测缓存：这一句跑在后端子进程启动**之前**，那份缓存还不存在。
+    with get_conn() as conn:
+        admin = conn.execute("SELECT id FROM app_user WHERE is_superuser=1").fetchone()["id"]
+    engine_instances.create({"engine_code": "ollama", "endpoint": ollama_url,
+                             "display_name": "Ollama 本地测试", "enabled": True,
+                             "note": "门禁", "created_by": admin})
+    slots = []
+    for backend, provider, model in (("local", "ollama", "qwen3:8b"),
+                                     ("cloud", "deepseek", "deepseek-flash")):
+        model_center.create({"capability": "text", "backend": backend, "provider": provider,
+                             "model_code": model, "source": backend, "engine_code": provider,
+                             "capabilities": [], "note": "门禁", "created_by": admin})
+        slots.append({"id": providers.slot("text", backend)["id"], "provider": provider, "model": model,
+                      "enabled": 1, "is_default": int(backend == "cloud"), "key_env": "", "notes": "门禁"})
+    providers.replace_many(slots)
 
 
 def main():
@@ -157,6 +170,7 @@ def main():
     def check(name, ok, detail=""):
         results.append((name, bool(ok), detail))
         print(("  OK  " if ok else "  FAIL") + f" {name}" + (f"  · {detail}" if detail else ""), flush=True)
+    chrome = None
     try:
         H.wait_http(f"{BASE}/api/health")
         import proto_cdp_check as P
@@ -167,7 +181,6 @@ def main():
         cdp.cmd("Network.setCookie", name="fv_session", value=token,
                 url=BASE, path="/", httpOnly=True)
         cdp.cmd("Runtime.enable")
-        errs = []
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=
                 "window.__errs=[];addEventListener('error',e=>window.__errs.push(String(e.message)));")
 
@@ -242,7 +255,7 @@ def main():
         })()""")
         fo = json.loads(filled)
         check("单候选场景把这一档预填进了执行路线／槽位（storyboard 恰好一档＝ollama）",
-              fo["mode"] == "local" and "ollama" in str(fo["route"]),
+              fo["mode"] == "local" and "qwen3:8b" in str(fo["route"]),
               f"mode={fo['mode']} route={fo['route']}")
         check("预填留痕写在脸上（谁改的、能撤销）",
               "已按场景" in str(fo["trace"]) and "撤销预填" in str(fo["trace"]),
@@ -435,17 +448,92 @@ def main():
         hidden = P.eval_js(cdp, "(() => document.querySelector('#jm-scene-panel').hidden)()")
         check("不按场景时面板收起", hidden in (True, 1, "true"), f"hidden={hidden}")
 
+        late = cdp.eval("""(async () => {
+          const pick = (id, value) => {
+            const el = document.querySelector(id);
+            el.value = value;
+            el.dispatchEvent(new Event('change', {bubbles:true}));
+          };
+          pick('#jm-capability', 'text');
+          pick('#jm-mode', 'default');
+          const original = window.fetch;
+          let release;
+          const held = new Promise(resolve => { release = resolve; });
+          let intercepted = false;
+          window.fetch = async (url, init) => {
+            if (String(url).includes('/resolve/storyboard')) {
+              intercepted = true;
+              await held;
+              return Response.json({candidates: [
+                {backend:'local', provider:'ollama', model_code:'qwen3:8b'}
+              ]});
+            }
+            return original(url, init);
+          };
+          try {
+            pick('#jm-scene', 'storyboard');
+            pick('#jm-scene', '');
+            release();
+            await new Promise(resolve => setTimeout(resolve, 50));
+            return {intercepted, mode:document.querySelector('#jm-mode').value,
+              trace:document.querySelector('#jm-scene-prefill').hidden,
+              empty:document.querySelector('#jm-scene-panel').innerHTML === ''};
+          } finally { window.fetch = original; }
+        })()""")
+        check("清空场景后迟到的候选不能预填路线",
+              late == {"intercepted": True, "mode": "default", "trace": True, "empty": True}, str(late))
+
+        # 真实保存并重新读取。空选项和序号 0 是不同的用户选择。
+        profiles = cdp.eval("""(async () => {
+          const el = id => document.querySelector('#' + id);
+          const wait = async fn => {
+            for (let i=0; i<100; i++) {
+              if (fn()) return true;
+              await new Promise(resolve => setTimeout(resolve, 40));
+            }
+            return false;
+          };
+          el('jm-cancel').click();
+          el('gen-profiles').click();
+          await wait(() => el('pf-list').querySelector('.hint, .pf-row'));
+          for (const [name, index] of [['通用模板', ''], ['第一档模板', '0']]) {
+            el('pf-capability').value = 'text';
+            el('pf-capability').dispatchEvent(new Event('change', {bubbles:true}));
+            const route = el('pf-route');
+            if (route.options.length < 2) return {error:'缺少可选路线'};
+            route.value = index;
+            el('pf-name').value = name;
+            el('pf-save').click();
+            if (!await wait(() => el('pf-list').innerText.includes(name))) {
+              break;
+            }
+          }
+          const rows = await (await fetch('/api/generation-profiles')).json();
+          const saved = rows.find(r => r.name === '通用模板');
+          const first = rows.find(r => r.name === '第一档模板');
+          return {unbound:saved && !saved.provider_code && !saved.model_code && !saved.execution_mode,
+            bound:first && !!first.provider_code && !!first.model_code && !!first.execution_mode};
+        })()""")
+        check("不绑定模板保存后仍不绑定", profiles.get("unbound") is True, str(profiles))
+        check("明确选择第一档模板会保存绑定", profiles.get("bound") is True, str(profiles))
+
         # ⑦ 全程零 JS 异常
         e = P.eval_js(cdp, "JSON.stringify(window.__errs || [])")
         check("整轮零未捕获 JS 错误", str(e) in ("[]", "null", "undefined"), str(e)[:160])
     finally:
+        H.stop(chrome)
+        H.stop(proc)
         fake.shutdown()
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except Exception: proc.kill()
     ok = sum(1 for _, o, _ in results if o)
     print(f"\n{ok}/{len(results)} 通过")
     return 0 if ok == len(results) else 1
+
+MUTATIONS = {
+    "generate-scenes.js 清空场景不递增请求序号": "清空场景后迟到的候选不能预填路线",
+    "generate-profiles.js 将序号 0 当成空值": "明确选择第一档模板会保存绑定",
+    "generate-profiles.js 将空选项转换为 0": "不绑定模板保存后仍不绑定",
+}
+
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -163,7 +163,6 @@ def main() -> int:
         check("3.2 音乐提交在扣任何资源之前就被拒，并写明运行时缺哪一档",
               status == 422 and "acestep" in reason,
               f"HTTP {status}｜{reason[:140]}")
-        music_job, music_final, music_wall = None, {"id": 0}, 0.0
 
         for label, final, want in (("配音", tts_final, 0.2),):
             arts = (S.must(f"/api/jobs/{final['id']}/artifacts")

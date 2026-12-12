@@ -262,7 +262,8 @@ def _run_mock(job, params: dict, log, wid: str,
         step = min(0.2, remaining)
         time.sleep(step)
         remaining -= step
-        db(_w.jobs.renew, job["id"], wid, WORKER_LEASE_SECONDS, label="续租")
+        if db(_w.jobs.renew, job["id"], wid, WORKER_LEASE_SECONDS, label="续租") is False:
+            raise _w.JobOwnershipLost(job["id"], wid, "execution")
         # 心跳另外按 2 秒一次刷：任务跑久了顶栏不能显示 worker 离线
         if time.monotonic() - last_beat >= 2:
             db(_w.jobs.heartbeat, wid, os.getpid(), job["id"],
@@ -341,19 +342,20 @@ def _db_guard(log):
     作业被一次锁等待判成 internal_error。这里把锁冲突降级为「这一拍没读到」，
     作业继续跑；锁一释放，下一拍自动续上租约。
     """
-    state = {"misses": 0}
+    misses_by_call: dict[str, int] = {}
 
     def call(fn, *args, default=None, label="", **kwargs):
+        key = label or getattr(fn, "__name__", "db")
         try:
             value = fn(*args, **kwargs)
-            state["misses"] = 0
+            misses_by_call.pop(key, None)
             return value
-        except sqlite3.OperationalError as exc:
-            state["misses"] += 1
-            misses = state["misses"]
+        except sqlite3.Error as exc:
+            misses = misses_by_call.get(key, 0) + 1
+            misses_by_call[key] = misses
             if misses == 1 or misses % 25 == 0:
-                _write(log, f"[库锁] {label or getattr(fn, '__name__', 'db')} "
-                            f"这一拍没拿到库（连续 {misses} 拍）：{exc}；"
+                _write(log, f"[库锁] {key} "
+                            f"这一拍没拿到库（连续 {misses} 拍）：{type(exc).__name__}；"
                             "作业继续跑，不因此终止子进程")
             return default
 

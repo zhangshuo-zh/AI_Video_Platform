@@ -149,3 +149,59 @@ def test_gc_orphan_and_cache_agree(app, tmp_path, monkeypatch):
     assert diskplan.cache_usage() == dict(total_bytes=7, reclaimable_bytes=4, candidate_count=1)
     assert diskplan.gc_execute(job_ids=[jid])["reclaimed_bytes"] == 4
     assert (logs / "run.log").read_bytes() == b"log"
+
+
+def test_gc_rechecks_signatures_and_refuses_late_sign(as_role, fresh_project, clean_queue, monkeypatch):
+    from repositories.reviews import reviews
+
+    pid = fresh_project()
+    eid = episodes.create(pid, "第 1 集")["id"]
+    first, second, latest = [_job_with_artifact(pid, eid)["id"] for _ in range(3)]
+    client = as_role("editor")
+    scan = diskplan._gc_scan
+    # 另开连接探测真实写锁，单纯再查一次保护集仍然会让这条测试失败。
+    import sqlite3
+    from contextlib import closing
+    from db import DB_PATH
+
+    def check_writer_excluded():
+        with closing(sqlite3.connect(DB_PATH, timeout=0)) as competitor:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                competitor.execute("BEGIN IMMEDIATE")
+
+    upsert = reviews.upsert_sign
+    unlink = diskplan.os.unlink
+
+    def guarded_sign(**kwargs):
+        check_writer_excluded()
+        return upsert(**kwargs)
+
+    def guarded_unlink(path, **kwargs):
+        if path == "out.bin":
+            check_writer_excluded()
+        return unlink(path, **kwargs)
+
+    monkeypatch.setattr(reviews, "upsert_sign", guarded_sign)
+    monkeypatch.setattr(diskplan.os, "unlink", guarded_unlink)
+
+    def sign(jid):
+        return client.post(f"/api/jobs/{jid}/review-sign", json={"anchor": "artifact", "decision": "approved"})
+
+    def sign_after_scan(project_id):
+        result = scan(project_id)
+        assert {row["job_id"] for row in result[0]} == {first, second}
+        assert sign(first).status_code == 200
+        return result
+
+    monkeypatch.setattr(diskplan, "_gc_scan", sign_after_scan)
+    result = diskplan.gc_execute(project_id=pid)
+    assert result["skipped_job_ids"] == [first]
+    assert result["deleted_jobs"] == 1
+    for jid in (first, latest):
+        assert (jobfiles.job_dir(jid) / "outputs/out.bin").is_file()
+    assert not (jobfiles.job_dir(second) / "outputs/out.bin").exists()
+    assert sign(second).status_code == 409
+    assert not reviews.signs(reviews.JOB, second)
+    returned = client.post(f"/api/jobs/{second}/review-sign",
+                           json={"anchor": "artifact", "decision": "returned", "note": "文件缺失"})
+    assert returned.status_code == 200

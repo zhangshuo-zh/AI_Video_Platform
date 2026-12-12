@@ -11,9 +11,7 @@ import getpass
 import sys
 
 from repositories.users import users
-from security import hash_password
-
-MIN_LEN = 6
+from security import PASSWORD_MAX, PASSWORD_MIN, hash_password
 
 
 def main() -> int:
@@ -26,9 +24,9 @@ def main() -> int:
         print(f"没有这个用户：{username}", file=sys.stderr)
         return 1
 
-    password = getpass.getpass("新口令（至少 6 位）：")
-    if len(password) < MIN_LEN:
-        print(f"口令至少 {MIN_LEN} 位", file=sys.stderr)
+    password = getpass.getpass(f"新口令（{PASSWORD_MIN} 至 {PASSWORD_MAX} 个字符）：")
+    if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
+        print(f"口令须为 {PASSWORD_MIN} 至 {PASSWORD_MAX} 个字符", file=sys.stderr)
         return 1
     if password != getpass.getpass("再输一次："):
         print("两次输入不一致", file=sys.stderr)

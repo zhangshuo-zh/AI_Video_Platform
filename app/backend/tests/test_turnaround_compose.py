@@ -122,21 +122,3 @@ def test_registration_failure_removes_sheet(as_role, fresh_project, monkeypatch)
         compose_character_turnaround(asset)
     assert editor.get(f"/api/assets/{asset}").json()["ref_images"] == list(refs)
     assert set((FILES_DIR / str(asset)).iterdir()) == {FILES_DIR / ref for ref in refs}
-
-
-def test_auto_compose_after_three_views_imported(as_role, fresh_project):
-    from asset_studio_pkg.images import _maybe_auto_compose_turnaround
-
-    editor = as_role("editor")
-    project = fresh_project()
-    asset = create_asset(editor, project)
-    seed_views(asset, [("封面定妆", (10, 10), "red"), ("侧面90°", (10, 10), "green")])
-    asset_row = editor.get(f"/api/assets/{asset}").json()
-    _maybe_auto_compose_turnaround(asset_row, None, "侧面90°")
-    assert "三视图" not in editor.get(f"/api/assets/{asset}").json()["image_purposes"].values()
-
-    seed_views(asset, [("封面定妆", (10, 10), "red"), ("侧面90°", (10, 10), "green"), ("背面180°", (10, 10), "blue")])
-    asset_row = editor.get(f"/api/assets/{asset}").json()
-    _maybe_auto_compose_turnaround(asset_row, None, "背面180°")
-    purposes = editor.get(f"/api/assets/{asset}").json()["image_purposes"]
-    assert list(purposes.values()).count("三视图") == 1

@@ -83,7 +83,7 @@ app/
                        逐轮工作包在 开发/）
 设计稿.md               产品边界、关键决策与分期（修订速览＋附录详录）
 盘点/                   W09—W18 的规格差异回填与验收留档（历史）
-tools/                  验收与生成脚本：真浏览器三套（产线／模型中心／智能体中心）、
+tools/                  验收与生成脚本，包括各业务页面的浏览器回归、
                        实拍两套、专项取证四类（插帧、音频腿、整集真跑、模型体积）、
                        基线生成、文档结构门禁、JS 加载检查、基准与演练
 ```
@@ -154,25 +154,36 @@ worker 自己崩了也**不会**自动拉起，发现队列不动就回那一页
 
 ```bash
 cd app/backend
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q
+source .venv/bin/activate
+python -m pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt
+python -m pip check
+python -m ruff check .
+python -m mypy
+python -m pytest -q
+cd ../..
+python -m ruff check --config app/backend/pyproject.toml tools/*.py
 ```
+
+如果虚拟环境由 uv 创建且没有 pip，请将上述安装和依赖检查两行换成 `uv pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt` 和 `uv pip check`。升级时同步修改版本范围和精确快照。测试按当前平台与启用的 extras 递归核对传递依赖。
 
 测试用 ASGI 进程内调用，不起端口；数据库、文件、稿件工作区、作业目录全部落在临时目录
 （`tests/conftest.py` 在 import 前设置环境变量），不会污染 `data/`。
 假适配器只在测试里开启（`FASTVIDEO_ALLOW_MOCK=1`）。
 
-改完东西按这四道跑，CI（`.github/workflows/tests.yml`）跑的是同一批命令：
+以下工具从仓库根目录运行。CI 的执行清单见 `.github/workflows/tests.yml`，临时目录清理仅供本机维护。
 
 | 改了什么 | 跑什么 |
 |---|---|
-| 后端代码 | `pytest -q`；再 `python3 tools/make_release_baseline.py --check` |
+| 后端代码 | 在 `app/backend` 运行 `python -m pytest -q`，回到仓库根目录再运行 `python3 tools/make_release_baseline.py --check` |
 | 前端 JS | `python3 tools/js_load_check.py`（模块能不能加载；模块数由脚本现数，本文件不写死，一个失败都不许留） |
-| 界面行为 | `python3 tools/production_browser_check.py`、`tools/model_center_browser_check.py`、`tools/agents_browser_check.py`（各起库副本＋独立端口，不写开发库）；改了金额／单位显示另跑 `tools/money_format_check.py`（10 项：null 念「—」、小额留 4 位、千分位、币种从数据来、整季无币种不造假数） |
+| 界面行为 | CI 逐个执行 `tools/*_browser_check.py`，覆盖智能体、模型中心、产线、编辑状态、引擎设置与选择、运行监控、资产详情、写作与资产搜索。另跑 `python tools/generate_scene_check.py` 验证场景预填与云端计费确认。单独复跑示例为 `python tools/writing_assets_browser_check.py` |
+| 金额显示 | `python tools/money_format_check.py` 在浏览器直接调用页面使用的格式化函数，检查空值、小额、千分位与整季多币种显示 |
 | 文档 | `python3 tools/doc_structure_check.py`（目录、锚点、跨册引用、修订记录格式、历史不丢、留档头部、图） |
 | 清临时目录 | `python3 tools/_harness.py --prune`（收 `.pytest-tmp` 下历史残留的 `fv-*`／`fvtest-*`／`test_*` 等，`--dry-run` 先看、`--keep 前缀` 点名保留） |
 
-三套真浏览器验收各建一个 50–110MB 的 Chromium profile，跑完由 `tools/_harness.py`
+**工具维护**。公共底座为 `tools/_harness.py`。长期维护的脚本放在 `tools/` 顶层，提交时同步检查 CI 入口。一次性取证、截图和源码替换脚本放入本机忽略目录 `tools/local/`。旧脚本已移出工具清单，可从 Git 历史查阅。需要模型权重、外部服务、真实作业或会修改业务数据的工具仅按需人工执行。
+
+浏览器验收各建一个 50–110MB 的 Chromium profile，跑完由 `tools/_harness.py`
 的退出清理自动删掉（`FASTVIDEO_KEEP_TMP=1` 可留着排查）。**历史遗留的那一堆**用
 `--prune` 收一次——2026-11-07 实测收掉 1.6G／242 项。
 

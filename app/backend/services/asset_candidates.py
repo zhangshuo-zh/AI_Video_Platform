@@ -6,7 +6,8 @@ import asset_import_recovery
 from asset_generation_refs import parse_refs
 from asset_studio_pkg.images import _prepare_generated_image, _register_generated_image
 from asset_studio_pkg.policy import ImportArtifactBad, ImportUnusable, VariantMissing
-from db import get_conn, transaction
+from db import transaction
+from repositories import asset_images
 from models import AssetCandidateReviewIn, AssetImageBatchIn, AssetImageImportIn
 from repositories.content import _images_of, assets, variants
 from repositories.jobs import jobs
@@ -25,12 +26,7 @@ def _candidate_job(asset, job_id: int):
 
 def asset_candidate_review(asset, job_id: int) -> dict[int, str]:
     _candidate_job(asset, job_id)
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT artifact_index, state FROM asset_candidate_review WHERE asset_id = ? AND job_id = ?",
-            (asset["id"], job_id),
-        )
-        return {row["artifact_index"]: row["state"] for row in rows}
+    return asset_images.review_states(asset["id"], job_id)
 
 
 def update_asset_candidate_review(asset, job_id: int, payload: AssetCandidateReviewIn) -> dict[int, str]:
@@ -44,16 +40,7 @@ def update_asset_candidate_review(asset, job_id: int, payload: AssetCandidateRev
         for index in set(payload.indexes):
             if not 0 <= index < min(count, 64):
                 raise ImportArtifactBad("候选序号不在作业清单内")
-            key = (asset["id"], job_id, index)
-            if payload.state == "pending":
-                conn.execute("DELETE FROM asset_candidate_review WHERE asset_id = ? AND job_id = ? AND artifact_index = ?", key)
-            else:
-                conn.execute(
-                    """INSERT INTO asset_candidate_review(asset_id, job_id, artifact_index, state)
-                       VALUES (?, ?, ?, ?)
-                       ON CONFLICT(asset_id, job_id, artifact_index) DO UPDATE SET state = excluded.state""",
-                    (*key, payload.state),
-                )
+            asset_images.set_review_state(conn, asset["id"], job_id, index, payload.state)
         return asset_candidate_review(asset, job_id)
 
 
@@ -85,11 +72,7 @@ def import_asset_candidates(asset, payload: AssetImageBatchIn) -> dict:
                     raise VariantMissing("形态不存在或不属于这条资产")
                 if any(prior[index] not in _images_of(group) for index in indexes if index in prior):
                     raise ImportUnusable("目标参考图已变化，请重试")
-                archived = {row["artifact_index"] for row in conn.execute(
-                    """SELECT artifact_index FROM asset_candidate_review
-                       WHERE asset_id = ? AND job_id = ? AND state = 'archived'""",
-                    (asset_id, payload.job_id),
-                )}
+                archived = asset_images.archived_indexes(conn, asset_id, payload.job_id)
                 if archived.intersection(indexes):
                     raise ImportUnusable("请先恢复已淘汰的候选")
                 for index, item in prepared.items():

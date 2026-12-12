@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { gotoEntry } from '../goto.js';
 import { setAgentPrefill } from '../navstate.js';
 import { store } from '../store.js';
-import { confirmDanger, emptyBox, errorBox, escapeHtml, run } from '../util.js';
+import { bindRetryButtons, confirmDanger, emptyBox, errorBox, escapeHtml, run } from '../util.js';
 
 const AFFIX_CATS = {
   general: '全局画风',
@@ -222,8 +222,7 @@ export default {
       new CustomEvent('app:toast', { detail: { text, kind } }),
     );
 
-    root.querySelectorAll('[data-retry]').forEach((btn) =>
-      btn.addEventListener('click', refresh));
+    bindRetryButtons(root, refresh);
 
     root.querySelector('#kn-affix-cancel')?.addEventListener('click', () => {
       editingAffix = null;

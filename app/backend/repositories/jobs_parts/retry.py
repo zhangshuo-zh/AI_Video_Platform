@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from enum import Enum
 
 from db import get_conn, transaction
 
 
-_KEEP_INSTANCE = object()
+class _InstanceDefault(Enum):
+    KEEP = "keep"
 
 
 class JobsRetryMixin:
@@ -39,7 +41,7 @@ class JobsRetryMixin:
 
     def retry(self, original: sqlite3.Row, created_by: int | None,
               *, confirm_uncertain: bool = False,
-              engine_instance_id: int | None | object = _KEEP_INSTANCE) -> sqlite3.Row:
+              engine_instance_id: int | None | _InstanceDefault = _InstanceDefault.KEEP) -> sqlite3.Row:
         """重试＝新建一行，原行的日志／成本／错误一个字段都不动。
 
         三件事顺手补上（P0）：
@@ -84,7 +86,7 @@ class JobsRetryMixin:
                 (original["id"],)).fetchone()
             if existing is not None:
                 return existing
-            if engine_instance_id is _KEEP_INSTANCE:
+            if engine_instance_id is _InstanceDefault.KEEP:
                 orig_inst = original["engine_instance_id"] if "engine_instance_id" in original.keys() else None
                 if orig_inst is not None:
                     active = conn.execute(

@@ -1,40 +1,49 @@
-# 约束文件：把"验证过的那一代"钉死成确切版本（2026-11-08 补）。
-#
-# 与 requirements.txt 的分工：
-#   requirements.txt  → **范围**（>=X,<Y），说明"允许用哪些"，供人读与升级决策；
-#   constraints.txt   → **快照**（==），说明"这台机器上验证过的是哪几个"，
-#                       用 `-c` 传给 pip / uv，不改变依赖解析的"要什么"，
-#                       只把"能选哪个"收窄到这份清单。
-#
-# 用法：
-#   uv pip install --python .venv/bin/python -c constraints.txt -r requirements.txt
-#   .venv/bin/python -m pip install -c constraints.txt -r requirements.txt
-#
-# 为什么不是 uv.lock：这个仓库没有 uv 可用的 lock 生成环境（venv 由 uv 建但
-# 机器上没装 uv 命令行），而 `constraints.txt` 是 pip 与 uv **都认**的最小交集，
-# 一行命令就能复现，不必引入新的工具链依赖。将来真要上 uv.lock 时，
-# 这份文件可以直接删掉（信息是它的子集）。
-#
-# 更新方式：改完依赖或升级后，跑
-#   .venv/bin/python -m pip freeze | grep -iE '^(fastapi|starlette|pydantic|uvicorn|python-multipart|pytest|httpx)'
-# 把结果贴回来，并在提交信息里写明"在哪个 Python / 哪个平台验证过"。
+# Python 3.12 依赖快照（2026-12-11，macOS 本地回归）。范围由 requirements*.txt 声明。
+# python -m pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt
+# 升级时按目标环境更新直接依赖与传递依赖，运行 pip check 和全量回归。
+# 约束不会要求安装未启用的平台包或额外功能。
 
-# ---- 生产依赖 ----
+# 生产直接依赖
 fastapi==0.162.0
-starlette==1.10.0
-pydantic==2.14.2
-pydantic_core==2.50.2
 uvicorn==0.54.0
 python-multipart==0.0.32
+pydantic==2.14.2
+cryptography==46.0.7
+PyJWT==2.15.1
+pillow==13.0.0
 
-# ---- 上面几条的传递依赖（固定它们才能真的复现）----
-anyio==4.15.1
-typing_extensions==4.16.0
-annotated-types==0.8.0
-
-# ---- 测试/开发依赖 ----
+# 开发直接依赖
 pytest==9.2.0
 httpx==0.28.1
+ruff==0.17.4
+mypy==1.20.2
+packaging==26.3
 
-# 资产参考图预处理
-Pillow==13.0.0
+# 传递依赖（含 uvicorn[standard]）
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+certifi==2026.10.23
+cffi==2.1.1
+click==8.5.0
+h11==0.16.0
+httpcore==1.0.9
+httptools==0.9.0
+idna==3.20
+iniconfig==2.3.1
+librt==0.16.0
+mypy_extensions==1.2.0
+opentelemetry-api==1.45.2
+pathspec==1.1.1
+pluggy==1.7.0
+pycparser==3.12
+pydantic_core==2.50.2
+Pygments==2.21.0
+python-dotenv==1.2.4
+PyYAML==6.0.3
+starlette==1.10.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==17.3

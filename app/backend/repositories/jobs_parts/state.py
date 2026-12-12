@@ -6,7 +6,7 @@ import sqlite3
 
 from db import get_conn, transaction
 
-from .common import JobStateConflict, _check_terminal, _require_owned
+from .common import CLEAR_LEASE_SQL, EXPIRED_LEASE_SQL, JobStateConflict, _check_terminal, _require_owned
 
 
 class JobsStateMixin:
@@ -18,13 +18,13 @@ class JobsStateMixin:
         with get_conn() as conn:
             _check_terminal(conn, job_id, worker_id, job_state.SUCCEEDED, "succeeded")
             cur = conn.execute(
-                """UPDATE job SET status = 'succeeded', finished_at = datetime('now','localtime'),
+                f"""UPDATE job SET status = 'succeeded', finished_at = datetime('now','localtime'),
                           elapsed_ms = ?, return_code = ?, log_path = ?,
                           result_paths_json = ?, error_code = NULL, error_message = NULL,
-                          resources_json = ?, lease_until = NULL, worker_id = NULL,
+                          resources_json = ?, {CLEAR_LEASE_SQL},
                           provider_request_id = COALESCE(?, provider_request_id),
                           updated_at = datetime('now','localtime')
-                    WHERE id = ? AND worker_id = ?""",
+                    WHERE id = ? AND worker_id = ? AND NOT {EXPIRED_LEASE_SQL}""",
                 (elapsed_ms, return_code, log_path,
                  json.dumps(result_paths, ensure_ascii=False),
                  self._resources(resources), provider_request_id, job_id, worker_id),
@@ -41,13 +41,13 @@ class JobsStateMixin:
         with get_conn() as conn:
             _check_terminal(conn, job_id, worker_id, job_state.FAILED, "failed")
             cur = conn.execute(
-                """UPDATE job SET status = 'failed', finished_at = datetime('now','localtime'),
+                f"""UPDATE job SET status = 'failed', finished_at = datetime('now','localtime'),
                           error_code = ?, error_message = ?, log_path = ?,
                           return_code = ?, elapsed_ms = ?, resources_json = ?,
                           provider_request_id = COALESCE(?, provider_request_id),
-                          lease_until = NULL, worker_id = NULL,
+                          {CLEAR_LEASE_SQL},
                           updated_at = datetime('now','localtime')
-                    WHERE id = ? AND worker_id = ?""",
+                    WHERE id = ? AND worker_id = ? AND NOT {EXPIRED_LEASE_SQL}""",
                 (error_code, message[:2000], log_path, return_code, elapsed_ms,
                  self._resources(resources), provider_request_id, job_id, worker_id),
             )
@@ -70,12 +70,12 @@ class JobsStateMixin:
         with get_conn() as conn:
             _check_terminal(conn, job_id, worker_id, job_state.CANCELLED, "cancelled")
             cur = conn.execute(
-                """UPDATE job SET status = 'cancelled', finished_at = datetime('now','localtime'),
+                f"""UPDATE job SET status = 'cancelled', finished_at = datetime('now','localtime'),
                           error_code = 'cancelled', error_message = ?, log_path = ?,
-                          elapsed_ms = ?, resources_json = ?, lease_until = NULL, worker_id = NULL,
+                          elapsed_ms = ?, resources_json = ?, {CLEAR_LEASE_SQL},
                           provider_request_id = COALESCE(?, provider_request_id),
                           updated_at = datetime('now','localtime')
-                    WHERE id = ? AND worker_id = ?""",
+                    WHERE id = ? AND worker_id = ? AND NOT {EXPIRED_LEASE_SQL}""",
                 (message[:2000], log_path, elapsed_ms, self._resources(resources),
                  provider_request_id, job_id, worker_id),
             )
@@ -95,15 +95,15 @@ class JobsStateMixin:
         with get_conn() as conn:
             _check_terminal(conn, job_id, worker_id, job_state.NEEDS_ATTENTION, "needs_attention")
             cur = conn.execute(
-                """UPDATE job SET status = 'needs_attention',
+                f"""UPDATE job SET status = 'needs_attention',
                           finished_at = datetime('now','localtime'),
                           error_code = ?, error_message = ?, attention_reason = ?,
                           log_path = ?, return_code = ?, elapsed_ms = ?,
                           resources_json = ?,
                           provider_request_id = COALESCE(?, provider_request_id),
-                          lease_until = NULL, worker_id = NULL,
+                          {CLEAR_LEASE_SQL},
                           updated_at = datetime('now','localtime')
-                    WHERE id = ? AND worker_id = ?""",
+                    WHERE id = ? AND worker_id = ? AND NOT {EXPIRED_LEASE_SQL}""",
                 (error_code, message[:2000], reason[:500], log_path, return_code,
                  elapsed_ms, self._resources(resources), provider_request_id,
                  job_id, worker_id),

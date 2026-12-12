@@ -337,7 +337,7 @@ def test_别的项目的产物不能拿来当输入图(tmp_path, monkeypatch):
                       {"image": str(art)}, outputs)
 
 
-def test_comfyui_qwen_image_workflow():
+def test_comfyui_qwen_image_workflow(tmp_path, monkeypatch):
     from runners_pkg.image import _comfyui_workflow_payload
 
     wf = _comfyui_workflow_payload("角色定妆", {"checkpoint": "qwen_image_fp8_e4m3fn.safetensors", "seed": 42})
@@ -349,6 +349,19 @@ def test_comfyui_qwen_image_workflow():
     assert wf["8"]["inputs"]["steps"] == 30
     assert wf["8"]["inputs"]["cfg"] == 4.0
     assert wf["4"]["inputs"]["text"] == "角色定妆"
+
+    # 从真实分发入口读回交给 HTTP 执行器的文件，覆盖参数传递与序列化。
+    from runners_pkg import image
+    endpoint = "http://127.0.0.1:8188"
+    monkeypatch.setattr(image, "_probe_job_engine", lambda *_: (None, endpoint, ""))
+    job = _job(project_id=None, capability="image", provider_code="comfyui",
+               model_code="comfyui-workflow", prompt_snapshot="角色定妆")
+    spec = runners.build(job, {"checkpoint": "qwen_image_fp8_e4m3fn.safetensors", "seed": 42}, tmp_path)
+    request = json.loads(Path(spec.argv[-1]).read_text())
+    assert request["endpoint"] == endpoint and request["client_id"] == "fastvideo-7"
+    assert request["output"] == str(spec.expected[0])
+    for node in ("1", "4", "8"):
+        assert request["workflow"][node] == wf[node]
 
 
 def test_comfyui_qwen_image_21_t2i_and_turbo_edit():
@@ -406,6 +419,10 @@ def test_comfyui_flux2_klein_workflow():
     assert wf_distill["3"]["inputs"]["vae_name"] == "flux2-vae.safetensors"
     assert wf_distill["5"]["class_type"] == "ConditioningZeroOut"
     assert wf_distill["8"]["class_type"] == "ReferenceLatent"
+    assert wf_distill["20"]["inputs"]["megapixels"] == 1.0
+    assert wf_distill["7"]["inputs"]["pixels"] == ["20", 0]
+    assert wf_distill["13"]["inputs"]["negative"] == ["17", 0]
+    assert wf_distill["17"]["inputs"]["latent"] == wf_distill["8"]["inputs"]["latent"]
     assert wf_distill["9"]["class_type"] == "EmptyFlux2LatentImage"
     assert wf_distill["12"]["class_type"] == "Flux2Scheduler"
     assert wf_distill["12"]["inputs"]["steps"] == 4
@@ -418,6 +435,39 @@ def test_comfyui_flux2_klein_workflow():
     assert wf_base["5"]["class_type"] == "CLIPTextEncode"
     assert wf_base["12"]["inputs"]["steps"] == 20
     assert wf_base["13"]["inputs"]["cfg"] == 5.0
+
+
+def test_comfyui_krea2_turbo_front():
+    import pytest
+    from runners_pkg.image import _comfyui_workflow_payload
+    from runners_pkg.protocol import RunnerUnavailable
+
+    params = {"checkpoint": "krea2_turbo_int8_convrot.safetensors", "width": 1152, "height": 1536, "seed": 121101}
+    wf = _comfyui_workflow_payload("容织微", params)
+    assert wf["1"]["inputs"]["unet_name"] == params["checkpoint"]
+    assert wf["2"]["inputs"]["type"] == "krea2"
+    assert wf["3"]["inputs"]["vae_name"] == "qwen_image_vae.safetensors"
+    assert wf["4"]["inputs"]["text"] == "容织微"
+    assert wf["6"]["inputs"] == {"width": 1152, "height": 1536, "batch_size": 1}
+    sampler = wf["7"]["inputs"]
+    assert (sampler["steps"], sampler["cfg"], sampler["seed"]) == (8, 1.0, 121101)
+    assert wf[sampler["negative"][0]]["class_type"] == "ConditioningZeroOut"
+    with pytest.raises(RunnerUnavailable, match="仅支持文生图"):
+        _comfyui_workflow_payload("侧面", params, init_filename="hero.png")
+
+
+def test_comfyui_z_image_base_sampling_and_negative():
+    from runners_pkg.image import _comfyui_workflow_payload
+
+    params = {"checkpoint": "z_image_bf16.safetensors", "negative_prompt": " cropped, grid "}
+    wf = _comfyui_workflow_payload("正面全身", params)
+    sampler = wf["9"]["inputs"]
+    assert (sampler["steps"], sampler["cfg"]) == (40, 4.0)
+    assert sampler["sampler_name"] == "res_multistep"
+    assert wf[sampler["negative"][0]]["inputs"]["text"] == "cropped, grid"
+    override = _comfyui_workflow_payload("正面全身", {**params, "steps": 32, "cfg": 3.5})
+    assert override["9"]["inputs"]["steps"] == 32
+    assert override["9"]["inputs"]["cfg"] == 3.5
 
 
 def test_comfyui_z_image_turbo_workflow():
@@ -434,6 +484,7 @@ def test_comfyui_z_image_turbo_workflow():
     assert wf["6"]["inputs"]["shift"] == 3.0
     assert wf["7"]["class_type"] == "EmptySD3LatentImage"
     assert wf["9"]["inputs"]["steps"] == 9
+    assert wf["9"]["inputs"]["sampler_name"] == "euler"
     assert wf["9"]["inputs"]["cfg"] == 1.0
     assert wf["9"]["inputs"]["denoise"] == 1.0
 
@@ -549,3 +600,31 @@ def test_comfyui_view_retry_uses_5s_10s_backoff(tmp_path, monkeypatch):
     assert calls["view"] == 3
     assert sleeps == [5.0, 10.0]
     assert out_path.read_bytes() == png_bytes
+
+
+@pytest.mark.parametrize("checkpoint,node,kind", [
+    ("qwen_image_2.1_int8_convrot.safetensors", "5", "TextEncodeQwenImage21"),
+    ("flux-2-klein-4b.safetensors", "12", "Flux2Scheduler"),
+    ("flux3-image-klein-int8-convrot.safetensors", "2", "CLIPLoader"),
+    ("krea2_turbo_int8_convrot.safetensors", "7", "KSampler"),
+    ("z_image_turbo_bf16.safetensors", "6", "ModelSamplingAuraFlow"),
+    ("z_image_bf16.safetensors", "6", "ModelSamplingAuraFlow"),
+])
+def test_comfyui_dispatch_writes_selected_workflow(tmp_path, monkeypatch, checkpoint, node, kind):
+    from runners_pkg import image
+
+    endpoint = "http://127.0.0.1:8188"
+    monkeypatch.setattr(image, "_probe_job_engine", lambda *_: (None, endpoint, "TEST_COMFY_TOKEN"))
+    job = _job(project_id=None, capability="image", provider_code="comfyui",
+               model_code="comfyui-workflow", prompt_snapshot="青石小径")
+    spec = runners.build(job, {"checkpoint": checkpoint, "seed": 179, "width": 832, "height": 640}, tmp_path)
+    request = json.loads(Path(spec.argv[-1]).read_text())
+    assert request["secret_env"] == "TEST_COMFY_TOKEN"
+    assert request["endpoint"] == endpoint and request["output"] == str(spec.expected[0])
+    graph = request["workflow"]
+    assert graph["1"]["inputs"]["unet_name"] == checkpoint
+    assert graph[node]["class_type"] == kind
+    inputs = [item["inputs"] for item in graph.values()]
+    assert any(row.get("seed", row.get("noise_seed")) == 179 for row in inputs)
+    assert any((row.get("width"), row.get("height")) == (832, 640) for row in inputs)
+    assert "青石小径" in json.dumps(graph, ensure_ascii=False)

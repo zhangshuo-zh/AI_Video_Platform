@@ -965,3 +965,21 @@ def test_项目批量重试失败作业_不限错误码且跳过云端(as_role, 
     assert res2.json()["job_ids"] == [jobs.get(j1)["superseded_by_job_id"]]
     assert jobs.get(cloud)["superseded_by_job_id"] is None
     assert jobs.get(cancelled)["superseded_by_job_id"] is None
+
+
+def test_job_log_redacts_paths_tokens_and_partial_lines(as_role, fresh_project, clean_queue, monkeypatch):
+    client = as_role("editor")
+    jid = _submit(client, fresh_project()).json()["id"]
+    worker.run_once("log-security")
+    target = JOBS_DIR / jobs.get(jid)["log_path"]
+    monkeypatch.setenv("FV_KEY_EXAMPLE", "hidden-env-value")
+    target.write_text("token=" + "x" * 33000 + "cut-secret\n" +
+                      "step 3 /Users/private-owner/test.py hidden-env-value\n"
+                      "Authorization: Bearer hidden-bearer\nx-shared-secret: hidden-header\n"
+                      "https://internal.invalid/path?sig=hidden-signature\nfinished")
+    response = client.get(f"/api/jobs/{jid}/logs")
+    assert response.status_code == 200
+    text = response.json()["text"]
+    assert "step 3" in text and "finished" in text
+    assert not any(raw in text for raw in ("private-owner", "hidden-", "internal.invalid", "cut-secret"))
+    assert "hidden-header" in target.read_text()

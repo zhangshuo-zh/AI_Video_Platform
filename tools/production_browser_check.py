@@ -190,8 +190,9 @@ def check_review_flow(cdp, token, data):
     click_when_ready(cdp, '[data-jsign="returned"]')
     wait_for(cdp, "Boolean(document.querySelector('#sw-rework'))")
     recorded = api(f"/api/jobs/{original}/review", token)["signatures"]
+    expected_note = f"[v#{original} 0.00s] 转头时保持发型"
     check("带播放时间的退回意见写到队列所选旧版",
-          any(sig["decision"] == "returned" and sig["note"] == "[0.00s] 转头时保持发型"
+          any(sig["decision"] == "returned" and sig["note"] == expected_note
               for sig in recorded))
     click_when_ready(cdp, "#sw-back")
     check("返回审核队列恢复原行焦点",
@@ -207,9 +208,9 @@ def check_review_flow(cdp, token, data):
     click_when_ready(cdp, source)
     click_when_ready(cdp, "#sw-rework")
     check("返工草稿带入原提示词和有时间点的意见",
-          wait_for(cdp, """document.querySelector('#job-modal')?.hidden === false
+          wait_for(cdp, f"""document.querySelector('#job-modal')?.hidden === false
             && document.querySelector('#jm-prompt')?.value === '这条要成功'
-            && document.querySelector('#jm-rework-context')?.textContent.includes('[0.00s] 转头时保持发型')
+            && document.querySelector('#jm-rework-context')?.textContent.includes({json.dumps(expected_note)})
             && document.querySelector('#jm-project')?.disabled === true"""))
     check("生成预览随提示词输入更新",
           P.eval_js(cdp, """(() => {
@@ -547,7 +548,7 @@ def main():
         P.click(cdp, "#ep-menu .pm-item")
         time.sleep(1.2)
         shown = P.text_of(cdp, "#cur-episode")
-        back = api(f"/api/context", token)
+        back = api("/api/context", token)
         check("选完集：顶栏写的与服务端存的是同一集",
               shown.startswith("第 1 集") and back.get("episode_id") == ep_id,
               f"顶栏「{shown}」／接口 {back}")
@@ -684,22 +685,20 @@ def main():
         known_ok = ("还没进目录" not in drawer) or ("未登记" in drawer)
         check("未登记的码不会被编出解释（按这一条作业的实际状态判）", known_ok, "")
 
-        # ---------- 对外五档（任务书 §12.3）在真界面上的落地 ----------
-        five = ["待处理", "进行中", "需要处理", "已完成", "失败"]
-        fine = ["排队中", "启动中", "运行中", "取消中", "待核对"]
-        check("队列列表只给对外五档，不漏细粒度词", P.eval_js(cdp, """(() => {
-          const t = [...document.querySelectorAll('tr[data-job] .chip')]
-            .map(e => e.textContent.trim());
-          return t.length > 0
-            && !t.some(x => %s.some(w => x === w))
-            && t.some(x => %s.includes(x)); })()""" % (fine, five)))
-        # 一行里有好几枚 chip（能力、计费都各一枚），要挑的是"写着五档词的那一枚"
-        check("细粒度原词留在悬停里（信息不丢，只是不再抢主位）",
-              P.eval_js(cdp, """(() => {
-                const chips = [...document.querySelectorAll('tr[data-job] .chip')]
-                  .filter(e => %s.includes(e.textContent.trim()));
-                return chips.length > 0 && chips.every(e => (e.title || '').length > 0);
-              })()""" % (five,)))
+        # 每行对照真实作业，避免把能力和计费标签当成状态。
+        public = {"queued": "等待中", "starting": "进行中", "running": "进行中",
+                  "cancel_requested": "进行中", "needs_attention": "需要处理",
+                  "succeeded": "已成功", "failed": "已失败", "cancelled": "已取消"}
+        chips = P.eval_js(cdp, """[...document.querySelectorAll('#gen-rows tr[data-job]')].map(row => {
+          const chip = row.querySelector('[data-job-status]');
+          return [row.dataset.job, chip?.textContent.trim(), chip?.title];
+        })""") or []
+        jobs = [(api(f"/api/jobs/{jid}", token), text, title) for jid, text, title in chips]
+        check("队列每行展示对应的六档状态",
+              bool(jobs) and all(public[job["status"]] == text for job, text, _ in jobs), str(chips)[:180])
+        check("悬停显示接口给出的细粒度状态",
+              bool(jobs) and all(title and title == job["status_label"] for job, _, title in jobs),
+              str(chips)[:180])
 
         # ---------- 审核质量清单与批量签字（P1 第 4、5 项）----------
         good_id = data["good_job"]["id"]
@@ -784,7 +783,6 @@ def main():
               "口型" in audio_text and "清单里没有这个能力的适配器" in audio_text, "")
 
         # ---------- 问题定位到具体那一镜（任务书 §7.2／§12.1）----------
-        blocked_shot = data["shots"][2]["id"]      # 场景里没有片的那一镜（第 3 镜）
         mc.go(cdp, f"{BASE}/#composition")
         P.click(cdp, "[data-new-comp]") if P.has(cdp, "[data-new-comp]") else None
         time.sleep(0.8)

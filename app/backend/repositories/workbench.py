@@ -1,6 +1,6 @@
 """首页工作台的跨模块只读聚合。
 
-这个模块只回答两件 SQL 就能回答的事：作业按状态还剩几条、产线还有几条没收尾。
+按可见项目统计作业、产线、签字待合成镜头及本地吞吐。
 **审核待签的两个数字不在这里算**——文档要读盘取版本、产物要按清单算摘要，
 这两件事在 `services` 里已经各有一个定义（`read_content` / `artifact_version`），
 放到 SQL 里另写一遍就是第二个真相源，迟早和审核中心对不上。
@@ -52,6 +52,51 @@ class WorkbenchRepository:
                        AND finished_at IS NULL AND cancelled = 0
                      GROUP BY project_id""", project_ids).fetchall()
         return {int(row["project_id"]): int(row["n"]) for row in rows}
+
+    def signed_ready_counts(self, project_ids: list[int]):
+        if not project_ids:
+            return []
+        marks = ",".join("?" * len(project_ids))
+        with get_conn() as conn:
+            return conn.execute(
+                f"""SELECT e.project_id AS project_id, COUNT(DISTINCT s.id) AS n
+                      FROM shot s
+                      JOIN episode e ON e.id = s.episode_id
+                      JOIN job j ON j.shot_id = s.id
+                                AND j.capability = 'video'
+                                AND j.status = 'succeeded'
+                      JOIN review_item ri ON ri.target_kind = 'job'
+                                         AND ri.target_id = j.id
+                                         AND ri.decision = 'approved'
+                                         AND ri.signed_at IS NOT NULL
+                     WHERE e.project_id IN ({marks})
+                       AND NOT EXISTS (
+                            SELECT 1 FROM composition c
+                             WHERE c.episode_id = s.episode_id
+                               AND c.created_at >= ri.signed_at)
+                     GROUP BY e.project_id""",
+                project_ids).fetchall()
+
+    def throughput_rows(self, project_ids: list[int]):
+        if not project_ids:
+            return []
+        marks = ",".join("?" * len(project_ids))
+        with get_conn() as conn:
+            return conn.execute(
+                f"""SELECT j.capability AS capability,
+                           COUNT(*) AS n,
+                           SUM(j.elapsed_ms) AS total_ms,
+                           SUM(COALESCE(s.duration, 0)) AS shot_sec
+                      FROM job j LEFT JOIN shot s ON s.id = j.shot_id
+                     WHERE j.status = 'succeeded'
+                       AND j.execution_mode = 'local'
+                       AND j.retry_of_job_id IS NULL AND j.attempt = 1
+                       AND j.provider_code NOT IN ('mock', 'ffmpeg')
+                       AND (j.capability = 'image' OR (j.capability = 'video' AND s.id IS NOT NULL))
+                       AND j.elapsed_ms IS NOT NULL AND j.elapsed_ms > 0
+                       AND j.project_id IN ({marks})
+                     GROUP BY j.capability""",
+                project_ids).fetchall()
 
 
 workbench = WorkbenchRepository()

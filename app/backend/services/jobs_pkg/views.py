@@ -9,6 +9,7 @@ from repositories.jobs import clamp_limit
 from models import JOB_STATUSES
 from repositories.jobs import jobs as job_repo
 import jobfiles
+import lease_clock
 import json
 import config
 from fastapi import HTTPException
@@ -55,8 +56,9 @@ def job_detail_view(job) -> dict:
     now = datetime.now()
     out.update({
         "lease_until": job["lease_until"],
-        "lease_expired": bool(job["lease_until"]) and job["lease_until"] < now.strftime(
-            "%Y-%m-%d %H:%M:%S"),
+        "lease_expired": job["status"] in ("starting", "running", "cancel_requested")
+        and lease_clock.expired(job["lease_until"], job["lease_wall_snapshot"], job["lease_boot_id"],
+                                job["lease_deadline"], now.strftime("%Y-%m-%d %H:%M:%S")),
         "log_silent_seconds": log["silent_seconds"],
         "log_size": log["size"],
         "running_seconds": _seconds_since(job["started_at"])
@@ -103,7 +105,7 @@ def retry_preview(job_id: int) -> dict:
     submission_uncertain = False
     if job["provider_code"] == "comfyui":
         import jobfiles
-        cur_row = job
+        cur_row: Row | None = job
         seen_ids: set[int] = set()
         while cur_row is not None and int(cur_row["id"]) not in seen_ids:
             seen_ids.add(int(cur_row["id"]))

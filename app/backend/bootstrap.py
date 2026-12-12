@@ -19,7 +19,7 @@ import sys
 
 import config
 from repositories.users import users as user_repo
-from security import hash_password
+from security import LOGIN_PASSWORD_MAX, LOGIN_USERNAME_MAX, hash_password
 
 
 def _initial_password() -> tuple[str, bool]:
@@ -40,8 +40,11 @@ def ensure_admin(*, verbose: bool = True) -> bool:
         return False
 
     password, from_env = _initial_password()
+    username = config.admin_username()
+    if len(username) > LOGIN_USERNAME_MAX or len(password) > LOGIN_PASSWORD_MAX:
+        raise ValueError("初始管理员用户名或密码超过登录长度上限，请调整环境配置")
     admin = user_repo.create(
-        username=config.admin_username(),
+        username=username,
         display_name=config.admin_display(),
         password_hash=hash_password(password),
         is_superuser=True,

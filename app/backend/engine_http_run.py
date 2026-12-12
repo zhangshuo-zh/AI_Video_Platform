@@ -149,7 +149,7 @@ def _comfyui_pick_model(names: list[str], loader: str) -> str | None:
     if loader == "UNETLoader":
         for keyword in (
             "flux-3-image-klein", "flux3-image-klein", "qwen_image_2.1_turbo", "qwen_image_2.1",
-            "flux-2-klein-4b", "flux-2-klein", "z_image_turbo", "z-image", "kontext",
+            "flux-2-klein-4b", "flux-2-klein", "z_image_bf16", "z_image_turbo", "z-image", "kontext",
         ):
             for name in names:
                 if keyword in name.lower():
@@ -249,11 +249,11 @@ def _comfyui_prompt_in_queue(endpoint: str, prompt_id: str, headers: dict[str, s
         return None
     if not isinstance(queue, dict):
         return None
-    groups = (queue.get("queue_running"), queue.get("queue_pending"))
-    if not all(isinstance(group, list) for group in groups):
+    running, pending = queue.get("queue_running"), queue.get("queue_pending")
+    if not isinstance(running, list) or not isinstance(pending, list):
         return None
     return any(isinstance(item, list) and len(item) >= 2 and str(item[1]) == prompt_id
-               for group in groups for item in group)
+               for group in (running, pending) for item in group)
 
 
 def _valid_prompt_id(value: object) -> bool:
@@ -327,17 +327,11 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
     _write_receipt(receipt_path, {"ok": False, "error": "comfyui_submit_unconfirmed",
                                   "submission_uncertain": True})
     try:
-        raw = _safe_read_with_retry(
-            lambda: Request(
-                prompt_url,
-                data=payload_bytes,
-                method="POST",
-                headers={**headers, "Content-Type": "application/json", "Connection": "close"},
-            ),
-            timeout=timeout,
-            max_bytes=MAX_JSON_BYTES,
-            retries=3,  # 本地/自建 ComfyUI 遇到隧道瞬断/超时默认重试 3 次；云端计费仍走手动核对/重试。
-        )
+        # 提交后丢失回执也可能已经入队。只有查询和下载可以安全重放。
+        submit = Request(prompt_url, data=payload_bytes, method="POST",
+                         headers={**headers, "Content-Type": "application/json", "Connection": "close"})
+        with safenet.safe_urlopen(submit, timeout=timeout) as response:
+            raw = read_bounded(response, MAX_JSON_BYTES)
         submitted = json.loads(raw.decode("utf-8", "replace"))
         if not isinstance(submitted, dict):
             raise ValueError("ComfyUI /prompt 应答必须是 JSON 对象")

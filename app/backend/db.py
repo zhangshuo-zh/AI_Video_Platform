@@ -8,6 +8,7 @@
 """
 import contextvars
 import sqlite3
+import lease_clock
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -50,6 +51,8 @@ def _connect() -> sqlite3.Connection:
     """
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
+    conn.create_function("lease_expired_at", 5, lease_clock.expired)
+    conn.create_function("lease_now", 0, lease_clock.monotonic)
     # 这两条 PRAGMA 必须在 BEGIN 之前执行：外键约束是连接级的
     conn.execute("PRAGMA foreign_keys=ON")
     global _WAL_VERIFIED
@@ -98,6 +101,11 @@ def get_conn():
         raise
     finally:
         conn.close()
+
+
+def in_transaction() -> bool:
+    held = _HELD.get()
+    return held is not None and held.in_transaction
 
 
 @contextmanager

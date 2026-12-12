@@ -8,7 +8,7 @@ import {
   rememberLora, rememberedCheckpoint, rememberedInstanceId, rememberedLora,
   resolveComfyAutoLora,
 } from '../comfyui.js';
-import { bindSubChips, confirmDanger, escapeHtml, formatMoney, run, subChipRow } from '../util.js';
+import { bindRetryButtons, bindSubChips, confirmDanger, escapeHtml, formatMoney, run, subChipRow } from '../util.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
 import { JOB_ACTIVE, jobTone, publicStatus, validationText } from '../validation.js';
 import { ASSET_KIND_LABELS, unitLabel } from '../enums.js';
@@ -991,7 +991,7 @@ export default {
         });
       });
     });
-    root.querySelector('[data-retry]')?.addEventListener('click', refresh);
+    bindRetryButtons(root, refresh);
     // 页头那一排工作区 chip 必须在这里绑：≤860px 时侧栏二级导航整块隐藏，
     // 而这三个工作区各有各的页头——以前只有「资产库」自己画了切换器，
     // 人从资产库切进「资产创作」之后，窄屏上就再也回不去了（2026-11-04 实测）。

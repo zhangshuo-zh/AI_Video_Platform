@@ -3,7 +3,6 @@ from ..errors import JobInvalid, NoRoute
 from ..providers import resolve_provider
 from config import LOG_SILENCE_SECONDS, QUEUE_STALL_SECONDS, WORKER_MAX_RUNTIME_SECONDS, WORKER_ONLINE_SECONDS
 from datetime import datetime
-from db import get_conn
 from decimal import Decimal, ROUND_HALF_UP
 from models import JOB_STATUSES
 from repositories.content import assets, shots, variants
@@ -57,7 +56,6 @@ __all__ = [
     'WORKER_MAX_RUNTIME_SECONDS',
     'WORKER_ONLINE_SECONDS',
     'datetime',
-    'get_conn',
     'Decimal',
     'ROUND_HALF_UP',
     'JOB_STATUSES',

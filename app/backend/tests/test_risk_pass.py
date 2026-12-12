@@ -163,13 +163,13 @@ def test_worker_内部错误不把堆栈写进那一列():
     assert "第二行" not in long and len(long) < 300, long
 
 
-def test_落库的那条错误消息没有堆栈(app, as_role, people, fresh_project):
+def test_落库的那条错误消息没有堆栈(app, as_role, people, fresh_project, clean_queue):
     """上一条是纯函数断言，这一条把它接到真接口上：列表里读到的就是干净的。"""
     pid = fresh_project("editor")
     jid = _make_job(pid, people["editor"]["id"], "堆栈不该进这一列")
-    with get_conn() as conn:
-        conn.execute("UPDATE job SET status = 'running', worker_id = 't-worker' WHERE id = ?",
-                     (jid,))
+    claimed = job_repo.claim_next("t-worker", 60)
+    assert claimed is not None and claimed["id"] == jid
+    assert job_repo.set_running(jid, "t-worker")
     message = worker._internal_error_message(KeyError("boom"))
     job_repo.fail(jid, "t-worker", "internal_error", message, "", None, 1)
 

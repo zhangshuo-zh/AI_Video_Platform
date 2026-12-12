@@ -52,7 +52,7 @@ export const HEALTH = {
 export const HEALTH_LABEL = Object.fromEntries(
   Object.entries(HEALTH).map(([k, [, label]]) => [k, label]));
 
-/** 作业状态的对外五档（任务书 §12.3）。
+/** 作业状态的对外六档（任务书 §12.3）。
  *
  * 为什么要多这一层：制作人员真正要回答的是"这件事现在要我管吗"，
  * 而 `queued`／`starting`／`running` 三个词在界面上是三种颜色、一句话。
@@ -71,7 +71,7 @@ export const PUBLIC_STATUS = {
 const PUBLIC_OF = {};
 Object.entries(PUBLIC_STATUS).forEach(([word, list]) => list.forEach((s) => { PUBLIC_OF[s] = word; }));
 
-/** 后端状态 → 对外五档；认不出来回「需要处理」，不假装它没事。 */
+/** 后端状态 → 对外六档；认不出来回「需要处理」，不假装它没事。 */
 export function publicStatus(status) {
   return PUBLIC_OF[status] || '需要处理';
 }

@@ -17,7 +17,7 @@ import chatgpt_usage
 import cloud_run
 import engine_launch
 import secret_store
-from asset_reference_data import clean_prop_dimensions
+from asset_reference_data import PropDimensions, clean_prop_dimensions
 from repositories.content import assets
 from repositories.engine_instances import engine_instances
 from repositories.model_center import model_center
@@ -601,7 +601,7 @@ def _parse_character_json(raw: str, kind: AssetKind = "character") -> dict:
     aliases = [str(a).strip()[:30] for a in raw_aliases if str(a).strip()][:6]
     if not name or not prompt:
         raise _VisionError(502, f"模型生成的{ASSET_KINDS[kind]}名称或提示词为空，请点击再试一次")
-    prop_dimensions: dict = {}
+    prop_dimensions: PropDimensions = {}
     if kind == "prop":
         raw_dims = obj.get("prop_dimensions")
         prop_dimensions = clean_prop_dimensions(raw_dims) if isinstance(raw_dims, dict) else {}

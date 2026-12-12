@@ -17,6 +17,7 @@ from urllib.request import Request
 import safenet
 from config import FILES_DIR
 from db import transaction
+from repositories import asset_images
 from imagetypes import MAX_IMAGE_BYTES, sniff
 from paths import resolve_within
 from repositories.content import _images_of, assets
@@ -240,7 +241,7 @@ def upscale_asset_image(asset_id: int, payload: AssetImageUpscaleIn) -> AssetIma
                     purposes[new_path] = purposes.pop(old_path)
             else:
                 images.append(new_path)
-            conn.execute("UPDATE asset SET ref_images = ?, image_purposes = ?, updated_at = datetime('now','localtime') WHERE id = ?", (json.dumps(images, ensure_ascii=False), json.dumps(purposes, ensure_ascii=False), asset_id))
+            asset_images.save_upscale(conn, asset_id, images, purposes)
             updated = assets.get(asset_id)
             assert updated is not None
         committed = True

@@ -5,10 +5,17 @@ import json
 import sqlite3
 import time
 
+import lease_clock
+
 from config import RESOURCE_CLASSES, WORKER_MAX_GLOBAL, WORKER_MAX_PER_RESOURCE, WORKER_ONLINE_SECONDS
 from db import get_conn
 
-from .common import EXPIRED_LEASE_SQL, RESOURCE_CLASS_SQL, _loads
+from .common import CLEAR_LEASE_SQL, EXPIRED_LEASE_SQL, RESOURCE_CLASS_SQL, SET_LEASE_SQL, _loads
+
+
+def _lease_args(seconds: int):
+    delta = f"{int(seconds):+d} seconds"
+    return delta, delta, lease_clock.BOOT_ID, int(seconds)
 
 
 class JobsLeaseMixin:
@@ -31,7 +38,6 @@ class JobsLeaseMixin:
         if max_global == 0:
             return None
         per = {**WORKER_MAX_PER_RESOURCE, **(limits.get("per") or {})}
-        lease = f"+{int(lease_seconds)} seconds"
         with get_conn() as conn:
             # 空队列只读。探测后新来的作业由下轮领取；命中后在写锁内重查名额和候选。
             if conn.execute("SELECT 1 FROM job WHERE status = 'queued' LIMIT 1").fetchone() is None:
@@ -83,12 +89,12 @@ class JobsLeaseMixin:
             if row is None:
                 return None
             cur = conn.execute(
-                """UPDATE job SET status = 'starting', worker_id = ?,
+                f"""UPDATE job SET status = 'starting', worker_id = ?,
                           started_at = datetime('now','localtime'),
-                          lease_until = datetime('now','localtime', ?),
+                          {SET_LEASE_SQL},
                           updated_at = datetime('now','localtime')
                     WHERE id = ? AND status = 'queued'""",
-                (worker_id, lease, row["id"]),
+                (worker_id, *_lease_args(lease_seconds), row["id"]),
             )
             if cur.rowcount != 1:
                 return None
@@ -100,11 +106,12 @@ class JobsLeaseMixin:
         """续租并报告是否仍持有在途作业。"""
         with get_conn() as conn:
             return conn.execute(
-                """UPDATE job SET lease_until = datetime('now','localtime', ?),
+                f"""UPDATE job SET {SET_LEASE_SQL},
                           updated_at = datetime('now','localtime')
                     WHERE id = ? AND worker_id = ?
-                      AND status IN ('starting','running','cancel_requested')""",
-                (f"+{int(lease_seconds)} seconds", job_id, worker_id),
+                      AND status IN ('starting','running','cancel_requested')
+                      AND NOT {EXPIRED_LEASE_SQL}""",
+                (*_lease_args(lease_seconds), job_id, worker_id),
             ).rowcount == 1
 
 
@@ -112,18 +119,19 @@ class JobsLeaseMixin:
         """成片阶段边界：仅当前持有者可续有效租约，取消请求立即关闸。"""
         with get_conn() as conn:
             return conn.execute(
-                """UPDATE job SET lease_until = datetime('now','localtime', ?)
+                f"""UPDATE job SET {SET_LEASE_SQL}
                     WHERE id = ? AND worker_id = ? AND status = 'running'
-                      AND lease_until >= datetime('now','localtime')""",
-                (f"+{int(seconds)} seconds", job_id, worker_id)).rowcount == 1
+                      AND NOT {EXPIRED_LEASE_SQL}""",
+                (*_lease_args(seconds), job_id, worker_id)).rowcount == 1
 
-    def set_running(self, job_id: int, worker_id: str) -> None:
+    def set_running(self, job_id: int, worker_id: str) -> bool:
         with get_conn() as conn:
-            conn.execute(
-                """UPDATE job SET status = 'running', updated_at = datetime('now','localtime')
-                    WHERE id = ? AND worker_id = ? AND status = 'starting'""",
+            return conn.execute(
+                f"""UPDATE job SET status = 'running', updated_at = datetime('now','localtime')
+                    WHERE id = ? AND worker_id = ? AND status = 'starting'
+                      AND NOT {EXPIRED_LEASE_SQL}""",
                 (job_id, worker_id),
-            )
+            ).rowcount == 1
 
 
     def recover_stale(self) -> dict:
@@ -152,7 +160,7 @@ class JobsLeaseMixin:
                           error_message = 'worker 退出时这条云端作业还在执行，且供应商任务可能已建立；请先核对账单。',
                           attention_reason = 'worker 中断，云端调用结果未知',
                           finished_at = datetime('now','localtime'),
-                          lease_until = NULL, worker_id = NULL,
+                          {CLEAR_LEASE_SQL},
                           updated_at = datetime('now','localtime')
                     WHERE status IN ('starting','running')
                       AND execution_mode = 'cloud'
@@ -163,7 +171,7 @@ class JobsLeaseMixin:
                 f"""UPDATE job SET status = 'failed', error_code = 'worker_lost',
                           error_message = 'worker 退出时这条作业还在执行；可以重试。',
                           finished_at = datetime('now','localtime'),
-                          lease_until = NULL, worker_id = NULL,
+                          {CLEAR_LEASE_SQL},
                           updated_at = datetime('now','localtime')
                     WHERE status IN ('starting','running')
                       AND {EXPIRED_LEASE_SQL}"""
@@ -176,7 +184,7 @@ class JobsLeaseMixin:
                           error_message = '取消请求还没生效、worker 就退出了，且供应商任务可能已建立；请先核对账单。',
                           attention_reason = 'worker 中断，云端调用结果未知',
                           finished_at = datetime('now','localtime'),
-                          lease_until = NULL, worker_id = NULL,
+                          {CLEAR_LEASE_SQL},
                           updated_at = datetime('now','localtime')
                     WHERE status = 'cancel_requested'
                       AND execution_mode = 'cloud'
@@ -186,7 +194,7 @@ class JobsLeaseMixin:
                 f"""UPDATE job SET status = 'cancelled', error_code = 'cancelled',
                           error_message = '取消请求时 worker 已退出',
                           finished_at = datetime('now','localtime'),
-                          lease_until = NULL, worker_id = NULL,
+                          {CLEAR_LEASE_SQL},
                           updated_at = datetime('now','localtime')
                     WHERE status = 'cancel_requested'
                       AND {EXPIRED_LEASE_SQL}"""

@@ -39,6 +39,19 @@ def _zero_counts() -> dict:
 
 
 class PipelineRepository:
+    def update_node_input(self, node_id: int, node_input: dict) -> None:
+        with get_conn() as conn:
+            conn.execute("UPDATE pipeline_node_run SET input_json = ? WHERE id = ?",
+                         (json.dumps(node_input, ensure_ascii=False, sort_keys=True),
+                          node_id))
+
+    def has_retry(self, run_id: int) -> bool:
+        with get_conn() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM pipeline_node_run
+                    WHERE run_id = ? AND retry_count > 0 LIMIT 1""", (run_id,)).fetchone()
+        return row is not None
+
     # ---------- 模板 ----------
     def ensure_template(self, *, name: str, version: int, description: str,
                         definition: dict, builtin: bool = True) -> sqlite3.Row:

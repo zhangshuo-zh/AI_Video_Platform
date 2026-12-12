@@ -22,11 +22,10 @@ import sys
 import time
 from pathlib import Path
 
+import _harness as H
+
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "app" / "frontend"
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import _harness as H
 
 PORT = H.free_port()
 DEBUG_PORT = H.free_port()

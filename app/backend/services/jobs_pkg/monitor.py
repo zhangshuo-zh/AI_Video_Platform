@@ -5,9 +5,10 @@ from log import get_logger as _get_logger
 from ..errors import JobInvalid
 from config import LOG_SILENCE_SECONDS, QUEUE_STALL_SECONDS, WORKER_MAX_RUNTIME_SECONDS, WORKER_ONLINE_SECONDS
 from datetime import datetime
-from db import get_conn, read_snapshot, transaction
+from db import read_snapshot, transaction
 from repositories.jobs import jobs as job_repo
 import config
+from repositories.jobs_parts import observations
 import sqlite3
 
 _audit_log = _get_logger(__name__)
@@ -67,34 +68,17 @@ def concurrency_now(*, running_by_resource: dict[str, int] | None = None) -> dic
 def _concurrency_samples() -> list[dict]:
     import concurrency_plan
     try:
-        with get_conn() as conn:
-            return [dict(row) for row in conn.execute(
-                """SELECT capability, provider_code, resources_json FROM job
-                    WHERE status = 'succeeded'
-                      AND resources_json IS NOT NULL
-                      AND resources_json NOT IN ('{}', '')
-                    ORDER BY id DESC LIMIT ?""",
-                (concurrency_plan.SAMPLE_LIMIT * len(config.RESOURCE_CLASSES),)).fetchall()]
+        return observations.concurrency_samples(concurrency_plan.SAMPLE_LIMIT * len(config.RESOURCE_CLASSES))
     except sqlite3.Error:
         return []
 
 
 def _running_resources() -> dict[str, int]:
     # 正在跑的各算一类，让评估能顺带回答"现在已经在跑几条"。
-    running_now: dict[str, int] = {}
     try:
-        with get_conn() as conn:
-            from repositories.jobs_parts.common import RESOURCE_CLASS_SQL
-            for row in conn.execute(
-                f"""SELECT {RESOURCE_CLASS_SQL} AS cls, COUNT(*) AS n
-                      FROM job
-                     WHERE status IN ('starting','running','cancel_requested')
-                     GROUP BY cls""").fetchall():
-                running_now[str(row["cls"])] = int(row["n"])
+        return observations.running_resources()
     except sqlite3.Error:
-        running_now = {}
-
-    return running_now
+        return {}
 
 
 def _concurrency_out(saved: dict | None, assessment: dict) -> dict:

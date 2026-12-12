@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { bindModalDismiss, confirmDanger, escapeHtml, run } from '../util.js';
+import { stamp, bindModalDismiss, confirmDanger, escapeHtml, run } from '../util.js';
 // 页内那一排二级切换器由 system-config.js 统一画与绑：
 // 两页共用一个头部，这里再绑一次会让一次点击触发两遍重渲染
 
@@ -10,7 +10,6 @@ import { bindModalDismiss, confirmDanger, escapeHtml, run } from '../util.js';
  * 界面上按权限点收口，真正的拦截在服务端——这里只是别让人白点。
  */
 
-const stamp = (t) => (t || '').slice(0, 16);
 
 // render 里填，mount 里用：弹窗里的角色复选框要跟着同一份角色表
 let ROLES = [];
@@ -110,7 +109,7 @@ export default {
             <input id="nu-display" placeholder="例如 阿张">
 
             <label for="nu-pass">初始口令</label>
-            <input id="nu-pass" type="password" placeholder="至少 6 位"
+            <input id="nu-pass" type="password" placeholder="6 至 64 个字符"
                    autocomplete="new-password">
 
             ${canAssign ? `<span class="pf-label">角色</span>
@@ -144,7 +143,7 @@ export default {
           <div class="modal-head neutral">重置口令</div>
           <div class="modal-body">
             <p class="t-dim" id="pw-who"></p>
-            <label class="modal-label" for="pw-new">新口令（至少 6 位）</label>
+            <label class="modal-label" for="pw-new">新口令（6 至 64 个字符）</label>
             <input id="pw-new" class="ctl" type="password" autocomplete="new-password">
             <p class="modal-meta">设完对方下次登录会被要求立刻改掉，现有会话也一并作废。</p>
           </div>

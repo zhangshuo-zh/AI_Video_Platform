@@ -868,3 +868,29 @@ export async function withBusy(btn, doing, fn) {
     }
   }
 }
+
+// 文件、磁盘和清理预览使用同一套单位与精度，未知大小和空文件分开显示。
+export function fmtBytes(bytes) {
+  if (bytes == null || bytes === '') return '—';
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (i < units.length - 1 && n >= 1024 ** (i + 1)) i++;
+  return (n / 1024 ** i).toFixed(i ? 1 : 0) + ' ' + units[i];
+}
+
+export function duration(ms) {
+  if (ms == null) return '—';
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+}
+
+export const stamp = (t) => (t || '').slice(0, 16);
+
+export function bindRetryButtons(root, refresh) {
+  root.querySelectorAll('[data-retry]').forEach((btn) =>
+    btn.addEventListener('click', refresh));
+}

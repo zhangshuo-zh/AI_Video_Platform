@@ -61,24 +61,16 @@ def _job_project_of(job_id: int) -> int | None:
     但为它拉一套数据库夹具不值当（`tests/test_runners.py` 全是纯单元测试）。
     默认拒绝——查不到就是不属于。
     """
-    from db import get_conn          # 延迟导入，避免模块级回环
-    with get_conn() as conn:
-        row = conn.execute("SELECT project_id FROM job WHERE id = ?",
-                           (job_id,)).fetchone()
-    return row["project_id"] if row is not None else None
+    from repositories.job_inputs import job_project_of
+    return job_project_of(job_id)
 
 
 
 
 def _asset_project_of(asset_id: int) -> tuple[bool, int | None]:
     """查询资产是否存在及其所属 project_id（全局资产为 None）。"""
-    from db import get_conn
-    with get_conn() as conn:
-        row = conn.execute("SELECT project_id FROM asset WHERE id = ?",
-                           (asset_id,)).fetchone()
-    if row is None:
-        return False, None
-    return True, row["project_id"]
+    from repositories.job_inputs import asset_project_of
+    return asset_project_of(asset_id)
 
 
 

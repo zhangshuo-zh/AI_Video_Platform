@@ -1,19 +1,39 @@
 """登录、登出、当前用户、改密码。"""
 from datetime import datetime, timedelta
+from threading import BoundedSemaphore
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from config import COOKIE_SECURE, SESSION_HOURS
 from deps import COOKIE_NAME, require_user
 from models import AuthProfileOut, OkOut, PasswordChangeOut
 from repositories.users import login_throttle, sessions, users
-from security import (hash_password, hash_session_token, new_session_token,
+from security import (LOGIN_PASSWORD_MAX, LOGIN_USERNAME_MAX, PASSWORD_MAX, PASSWORD_MIN,
+                      hash_password, hash_session_token, new_session_token,
                       verify_password)
 
-router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-MIN_PASSWORD_LEN = 6
+class _AuthRoute(APIRoute):
+    """按实际收到的字节计数，避免分块请求绕过声明长度限制。"""
+
+    async def handle(self, scope, receive, send):
+        size = 0
+
+        async def limited_receive():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > 16 * 1024:
+                raise HTTPException(status_code=413, detail="认证请求过大")
+            return message
+
+        await super().handle(scope, limited_receive, send)
+
+
+router = APIRouter(prefix="/api/auth", tags=["auth"], route_class=_AuthRoute)
+_login_slots = BoundedSemaphore(4)
 
 # 用户不存在时也要跑一次 scrypt（对这份固定哈希），用来抹平"用户存在/不存在"
 # 两条路径的耗时差。它不是一个真口令的哈希，谁也验不过去。
@@ -21,13 +41,13 @@ _DUMMY_HASH = hash_password("dummy-password-for-constant-time-login")
 
 
 class LoginIn(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=LOGIN_USERNAME_MAX)
+    password: str = Field(max_length=LOGIN_PASSWORD_MAX)
 
 
 class ChangePasswordIn(BaseModel):
-    old_password: str
-    new_password: str = Field(min_length=MIN_PASSWORD_LEN)
+    old_password: str = Field(max_length=LOGIN_PASSWORD_MAX)
+    new_password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
 
 
 def _profile(user) -> dict:
@@ -58,24 +78,21 @@ def login(payload: LoginIn, response: Response, request: Request):
             detail=f"登录失败次数过多，请 {wait} 秒后再试",
             headers={"Retry-After": str(wait)})
 
-    user = users.get_by_username(username)
-
-    # 用户不存在、账号停用、口令不对，一律同一句话：
-    # 分开报错等于告诉别人哪些用户名存在。
-    #
-    # 用户不存在时**也走一次 scrypt**（对固定的假哈希），把两条路径的耗时抹平：
-    # 原来"不存在"直接 return，短了几十毫秒，响应时间就成了一个用户名枚举信道。
-    ok = False
-    if user is None:
-        verify_password(payload.password, _DUMMY_HASH)
-    else:
-        ok = bool(user["is_active"]) and verify_password(
-            payload.password, user["password_hash"])
-    if not ok:
-        login_throttle.record_failure(username, client)
-        raise HTTPException(status_code=401, detail="用户名或密码不对")
-    assert user is not None
-    login_throttle.reset(username, client)
+    if not _login_slots.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="登录请求繁忙，请稍后再试",
+                            headers={"Retry-After": "1"})
+    try:
+        user = users.get_by_username(username)
+        # 不存在和停用的账号也走等成本的验证，避免按耗时枚举。
+        active = user is not None and bool(user["is_active"])
+        valid = verify_password(payload.password, user["password_hash"] if user is not None and active else _DUMMY_HASH)
+        if not active or not valid:
+            login_throttle.record_failure(username, client)
+            raise HTTPException(status_code=401, detail="用户名或密码不对")
+        assert user is not None
+        login_throttle.reset(username, client)
+    finally:
+        _login_slots.release()
 
     token, token_hash = new_session_token()
     expires_at = (datetime.now() + timedelta(hours=SESSION_HOURS)).strftime("%Y-%m-%d %H:%M:%S")

@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from db import get_conn
+from repositories import access_scope, notifications as notification_repo
 from log import get_logger, sanitize_msg
 
 logger = get_logger("fastvideo.notifications")
@@ -66,27 +66,8 @@ def emit(*, kind: str, title: str, body: str = "", level: str = "info",
     if link_params is not None:
         params = link_params
 
-    with get_conn() as conn:
-        # 去重：同一 (kind, audience, dedupe_key) 已有**未结**条目就不再发。
-        # "未结"的定义＝还没人把它标记成已解决；这里用 dedupe_key 本身做判据——
-        # 有 dedupe_key 就按它去重，没有就每次都发。
-        if dedupe_key:
-            row = conn.execute(
-                """SELECT id FROM notification
-                    WHERE kind = ? AND audience = ? AND dedupe_key = ?
-                    ORDER BY id DESC LIMIT 1""",
-                (kind, audience, dedupe_key)).fetchone()
-            if row is not None:
-                return None
-        cur = conn.execute(
-            """INSERT INTO notification
-                   (kind, level, title, body, link_page, link_params,
-                    audience, dedupe_key)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (kind, level, title[:200], body[:2000], page,
-             json.dumps(params, ensure_ascii=False, sort_keys=True),
-             audience, dedupe_key[:120]))
-        return int(cur.lastrowid)
+    return notification_repo.insert(kind=kind, level=level, title=title, body=body, page=page,
+                                    params=params, audience=audience, dedupe_key=dedupe_key)
 
 
 def resolve(*, kind: str, audience: str, dedupe_key: str) -> int:
@@ -96,12 +77,7 @@ def resolve(*, kind: str, audience: str, dedupe_key: str) -> int:
     不是审计记录。留着会让人在"已恢复"之后还看到一堆过时的红条。
     真要审计，`config_change_log` 那一层才是干这个的。
     """
-    with get_conn() as conn:
-        cur = conn.execute(
-            """DELETE FROM notification
-                WHERE kind = ? AND audience = ? AND dedupe_key = ?""",
-            (kind, audience, dedupe_key))
-        return cur.rowcount
+    return notification_repo.delete(kind=kind, audience=audience, dedupe_key=dedupe_key)
 
 
 # 通知保留天数。为什么要有上限：这张表**只增不减**——`worker_daemon` 类
@@ -130,12 +106,7 @@ def prune(force: bool = False) -> int:
         return 0
     _last_prune = now
     try:
-        with get_conn() as conn:
-            cur = conn.execute(
-                f"""DELETE FROM notification
-                     WHERE created_at < datetime('now','localtime','-{NOTIFICATION_KEEP_DAYS} days')"""
-            )
-            return cur.rowcount
+        return notification_repo.prune(NOTIFICATION_KEEP_DAYS)
     except sqlite3.Error as exc:
         logger.debug("notification_prune_skip err=%s", sanitize_msg(exc))
         return 0
@@ -179,26 +150,7 @@ def inbox(user, *, limit: int = 30, unread_only: bool = False) -> dict:
         return {"items": [], "unread": 0}
     limit = max(1, min(int(limit), 100))
 
-    # 这个人的可见范围：点名的 + 所在项目的 + （有权限时）管理员类。
-    # **与 `mark_all_read` 共用一份**，理由见 `_visible_clause` 的注释。
-    where, params = _visible_clause(user, uid)
-    with get_conn() as conn:
-        rows = conn.execute(
-            f"""SELECT n.*, (r.user_id IS NOT NULL) AS is_read
-                  FROM notification n
-             LEFT JOIN notification_read r
-                    ON r.notification_id = n.id AND r.user_id = ?
-                 WHERE {where}
-                 {"AND r.user_id IS NULL" if unread_only else ""}
-              ORDER BY n.id DESC LIMIT ?""",
-            [uid] + params + [limit]).fetchall()
-        unread = conn.execute(
-            f"""SELECT COUNT(*) AS n
-                  FROM notification n
-             LEFT JOIN notification_read r
-                    ON r.notification_id = n.id AND r.user_id = ?
-                 WHERE {where} AND r.user_id IS NULL""",
-            [uid] + params).fetchone()["n"]
+    rows, unread = notification_repo.list_visible(uid, _my_project_ids(uid), _is_config_admin(user), limit, unread_only)
 
     items = []
     for row in rows:
@@ -217,17 +169,9 @@ def inbox(user, *, limit: int = 30, unread_only: bool = False) -> dict:
 
 
 def _my_project_ids(uid: int) -> list[int]:
-    """这个人拥有或参与的项目的 id。管理员不走这条（见 `inbox` 的
-    `config_admins` 判定）——但项目类通知对管理员也该可见，所以这里不判管理员。"""
+    """返回用户拥有或参与的项目 ID。管理员通知由独立的可见范围控制。"""
     try:
-        with get_conn() as conn:
-            # UNION 两边的列名不同，显式起别名成同一个名字，否则取值要靠猜。
-            rows = conn.execute(
-                """SELECT id FROM project WHERE owner_id = ?
-                   UNION
-                   SELECT project_id AS id FROM project_member WHERE user_id = ?""",
-                (uid, uid)).fetchall()
-        return [int(r["id"]) for r in rows]
+        return sorted(access_scope.user_project_ids(uid))
     except sqlite3.Error as exc:
         logger.warning("notification_projects_query_failed err=%s", sanitize_msg(exc))
         return []
@@ -265,7 +209,7 @@ def mark_read(user, notification_ids: list[int]) -> int:
     却把它标成了已读；等他后来加入项目 5，那条通知带着"已读"出现，
     未读数不增加——**他永远不知道自己错过了什么**。
 
-    修法：只对"当前可见"的 id 落库。判据就是 `_visible_clause`——
+    修法：只对"当前可见"的 id 落库。判据就是 `仓储的可见范围筛选`——
     与 `inbox` / `mark_all_read` 同一份，三处口径必须一致。
     不可见的 id 静默跳过（不回错）：前端可能拿一份稍旧的列表来标，
     那时退回 403 会让整个"点开即已读"链路断掉，而跳过它没有副作用。
@@ -276,17 +220,7 @@ def mark_read(user, notification_ids: list[int]) -> int:
     ids = [int(i) for i in (notification_ids or []) if str(i).isdigit()]
     if not ids:
         return 0
-    where, params = _visible_clause(user, uid)
-    marks = ",".join("?" for _ in ids)
-    with get_conn() as conn:
-        # 一条 INSERT ... SELECT 落库：`WHERE id IN (…)` 之外再套可见性条件，
-        # 不可见的行在 SELECT 阶段就不出现，`rowcount` 自然是"真标了几条"。
-        cur = conn.execute(
-            f"""INSERT OR IGNORE INTO notification_read (notification_id, user_id)
-                SELECT n.id, ? FROM notification n
-                 WHERE n.id IN ({marks}) AND {where}""",
-            [uid] + ids + params)
-        return cur.rowcount
+    return notification_repo.mark_visible(uid, _my_project_ids(uid), _is_config_admin(user), ids)
 
 
 def mark_all_read(user) -> int:
@@ -298,7 +232,7 @@ def mark_all_read(user) -> int:
     人会以为按钮坏了。实测：150 条未读 → 标掉 100 → 还剩 50。
 
     改成一条 `INSERT ... SELECT` 直接落库：
-      * 可见范围复用与 `inbox` 完全相同的 `_visible_clause()`，
+      * 可见范围复用与 `inbox` 完全相同的 `仓储的可见范围筛选()`，
         两边口径必须一致，否则会出现"角标显示 3、点全部已读还剩 2"。
       * `INSERT OR IGNORE` 让已读的跳过，`rowcount` 就是新增的条数。
       * 不设上限——"全部"就该是全部。
@@ -306,27 +240,4 @@ def mark_all_read(user) -> int:
     uid = _user_id(user)
     if not uid:
         return 0
-    where, params = _visible_clause(user, uid)
-    with get_conn() as conn:
-        cur = conn.execute(
-            f"""INSERT OR IGNORE INTO notification_read (notification_id, user_id)
-                SELECT n.id, ? FROM notification n WHERE {where}""",
-            [uid] + params)
-        return cur.rowcount
-
-
-def _visible_clause(user, uid: int) -> tuple[str, list]:
-    """这个人能看见哪些通知：`(WHERE 片段, 参数)`。
-
-    `inbox()` 与 `mark_all_read()` **必须共用这一份**——两处各写一遍的话，
-    任何一处后来改了范围（比如多支持一种 audience），另一处就会悄悄不一致，
-    表现为"角标数着 3 条、点全部已读还剩 2 条"这种查不出原因的怪现象。
-    """
-    clauses = ["n.audience = ?"]
-    params: list = [f"user:{uid}"]
-    for pid in _my_project_ids(uid):
-        clauses.append("n.audience = ?")
-        params.append(f"project:{pid}")
-    if _is_config_admin(user):
-        clauses.append("n.audience = 'config_admins'")
-    return "(" + " OR ".join(clauses) + ")", params
+    return notification_repo.mark_visible(uid, _my_project_ids(uid), _is_config_admin(user))

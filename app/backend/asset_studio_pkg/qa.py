@@ -8,7 +8,7 @@ from typing import Any
 from PIL import Image, ImageChops, ImageFilter, UnidentifiedImageError
 
 from config import FILES_DIR
-from db import get_conn
+from repositories.asset_images import character_images
 from paths import resolve_within
 
 TOP_CLIP_THRESHOLD = 0.04
@@ -57,14 +57,7 @@ def _face_diff(a: Image.Image, b: Image.Image) -> float:
 
 def inspect_project_characters(project_id: int) -> dict[str, Any]:
     """扫描项目下所有角色资产，返回待优化问题列表与汇总统计。"""
-    with get_conn() as conn:
-        rows = conn.execute(
-            """SELECT id, name, ref_images, image_purposes
-                 FROM asset
-                WHERE project_id = ? AND kind = 'character'
-                ORDER BY id DESC""",
-            (int(project_id),),
-        ).fetchall()
+    rows = character_images(project_id)
 
     items: list[dict[str, Any]] = []
     counts = {"expression_too_similar": 0, "top_clipped": 0, "missing_slots": 0}

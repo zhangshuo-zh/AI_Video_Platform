@@ -1,7 +1,6 @@
 import error_catalog
 import json
 
-from db import get_conn
 from models import JOB_STATUSES
 from repositories.jobs import jobs as job_repo
 from repositories.pipeline import NODE_ATTENTION, NODE_DONE, NODE_FAILED, NODE_PENDING, NODE_REVIEW, NODE_RUNNING, NODE_SKIPPED, pipeline_repo
@@ -47,11 +46,7 @@ def run_status(run, counts: dict, *, retried: bool | None = None) -> str:
 
 
 def _has_retry(run_id: int) -> bool:
-    with get_conn() as conn:
-        row = conn.execute(
-            """SELECT 1 FROM pipeline_node_run
-                WHERE run_id = ? AND retry_count > 0 LIMIT 1""", (run_id,)).fetchone()
-    return row is not None
+    return pipeline_repo.has_retry(run_id)
 
 
 

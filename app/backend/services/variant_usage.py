@@ -2,17 +2,15 @@
 
 import hashlib
 import json
-import sqlite3
 from typing import Any
 
 from fastapi import HTTPException
 
 import asset_studio
 from access import ensure
-from config import FILES_DIR
 from db import read_snapshot, transaction
 from repositories.content import _images_of, variants
-from repositories.projects import touch
+from repositories import variant_references as refs
 from repositories.users import users
 
 from .asset_media import _asset_frame_path
@@ -20,44 +18,10 @@ from .content_operations import ContentOperationError
 from .content_units import _purpose_key
 
 
-def _references(variant_id: int, conn: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
-    shot_rows = conn.execute(
-        """SELECT s.*, e.seq AS episode_seq, p.id AS project_id, p.name AS project_name
-           FROM shot s JOIN episode e ON e.id = s.episode_id JOIN project p ON p.id = e.project_id
-           WHERE EXISTS (SELECT 1 FROM json_each(s.variant_ids) j WHERE j.value = ?)
-              OR EXISTS (SELECT 1 FROM json_each(s.reference_requirements) j
-                         WHERE json_extract(j.value, '$.variant_id') = ?)
-           ORDER BY p.id, e.seq, s.seq""", (variant_id, variant_id)).fetchall()
-    presets = conn.execute(
-        """SELECT e.id, e.seq AS episode_seq, e.asset_presets, p.id AS project_id,
-                  p.name AS project_name, preset.key AS name
-           FROM episode e JOIN project p ON p.id = e.project_id JOIN json_each(e.asset_presets) preset
-           WHERE EXISTS (SELECT 1 FROM json_each(preset.value, '$.variant_ids') j WHERE j.value = ?)
-           ORDER BY e.id, preset.key""", (variant_id,)).fetchall()
-    return shot_rows, presets
-
-
-def _frame_rows(conn: sqlite3.Connection, paths: set[str]) -> list[sqlite3.Row]:
-    if not paths:
-        return []
-    roots = (FILES_DIR.absolute(), FILES_DIR.resolve())
-    candidates = {value for path in paths for value in (
-        path, f"/files/{path}", f"files/{path}", f"/api/files/{path}", *(str(root / path) for root in roots),
-    )}
-    encoded = json.dumps(sorted(candidates), ensure_ascii=False)
-    return conn.execute(
-        """SELECT s.id, s.seq, s.first_frame_image, s.last_frame_image,
-                  e.seq AS episode_seq, p.id AS project_id, p.name AS project_name
-           FROM shot s JOIN episode e ON e.id = s.episode_id JOIN project p ON p.id = e.project_id
-           WHERE s.first_frame_image IN (SELECT value FROM json_each(?))
-              OR s.last_frame_image IN (SELECT value FROM json_each(?))
-           ORDER BY p.id, e.seq, s.seq""", (encoded, encoded)).fetchall()
-
-
 def _impact(variant, shot_rows, presets, user, conn) -> dict:
     permissions = users.permissions_for(user)
     paths = set(_images_of(variant))
-    frames = _frame_rows(conn, paths)
+    frames = refs.frame_rows(conn, paths)
     rights = {}
     for row in [*shot_rows, *presets, *frames]:
         project_id = row["project_id"]
@@ -94,10 +58,10 @@ def _impact(variant, shot_rows, presets, user, conn) -> dict:
 
 def variant_deletion_impact(variant_id: int, user) -> dict:
     with read_snapshot() as conn:
-        variant = conn.execute("SELECT * FROM asset_variant WHERE id = ?", (variant_id,)).fetchone()
+        variant = refs.variant(conn, variant_id)
         if variant is None:
             raise asset_studio.VariantMissing("形态不存在")
-        shot_rows, presets = _references(variant_id, conn)
+        shot_rows, presets = refs.references(variant_id, conn)
         return _impact(variant, shot_rows, presets, user, conn)
 
 
@@ -113,22 +77,15 @@ def _update_references(conn, variant_id, replacement_id, shot_rows, presets):
                 item["variant_id"] = replacement_id
             key = (item["asset_id"], item.get("variant_id"), _purpose_key(item["purpose"]))
             requirements.setdefault(key, item)
-        conn.execute(
-            """UPDATE shot SET variant_ids = ?, reference_requirements = ?,
-                              revision = revision + 1, updated_at = datetime('now','localtime') WHERE id = ?""",
-            (json.dumps(_replaced_ids(json.loads(row["variant_ids"]), variant_id, replacement_id)),
-             json.dumps(list(requirements.values()), ensure_ascii=False), row["id"]),
-        )
-        touch(conn, "shot", row["id"])
+        ids = _replaced_ids(json.loads(row["variant_ids"]), variant_id, replacement_id)
+        refs.update_shot(conn, row["id"], ids, list(requirements.values()))
     by_episode: dict[int, dict] = {}
     for row in presets:
         data = by_episode.setdefault(row["id"], json.loads(row["asset_presets"]))
         preset = data[row["name"]]
         preset["variant_ids"] = _replaced_ids(preset["variant_ids"], variant_id, replacement_id)
     for episode_id, data in by_episode.items():
-        conn.execute("UPDATE episode SET asset_presets = ? WHERE id = ?",
-                     (json.dumps(data, ensure_ascii=False), episode_id))
-        touch(conn, "episode", episode_id)
+        refs.update_presets(conn, episode_id, data)
 
 
 def delete_variant(variant_id: int, user=None, replacement_id: int | None = None, seen_impact: str = "") -> None:
@@ -136,7 +93,7 @@ def delete_variant(variant_id: int, user=None, replacement_id: int | None = None
         variant = variants.get(variant_id)
         if variant is None:
             raise asset_studio.VariantMissing("形态不存在")
-        shot_rows, presets = _references(variant_id, conn)
+        shot_rows, presets = refs.references(variant_id, conn)
         if shot_rows or presets:
             if replacement_id is None:
                 raise ContentOperationError(409, "形态仍被分镜或搭配引用，请先选择替代形态")

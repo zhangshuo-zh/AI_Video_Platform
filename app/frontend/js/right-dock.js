@@ -4,7 +4,7 @@
  */
 import { api } from './api.js';
 import { store } from './store.js';
-import { escapeHtml } from './util.js';
+import { fmtBytes, escapeHtml } from './util.js';
 import { CAPS } from './enums.js';
 
 const JOB_STATUS = {
@@ -15,13 +15,6 @@ const JOB_STATUS = {
   canceled: ['已取消', ''],
 };
 
-function fmtBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (n >= 1024 ** 3) return `${(n / (1024 ** 3)).toFixed(1)} GB`;
-  if (n >= 1024 ** 2) return `${Math.round(n / (1024 ** 2))} MB`;
-  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
-  return `${n} B`;
-}
 
 function toneOf(pct, disabled) {
   if (disabled) return 'muted';

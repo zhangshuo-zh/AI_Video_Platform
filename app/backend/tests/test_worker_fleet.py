@@ -141,11 +141,13 @@ class TestMultiWorker:
             sup.PID_DIR.mkdir(parents=True, exist_ok=True)
             (sup.PID_DIR / f"{p1.pid}.pid").write_text(str(p1.pid))
             (sup.PID_DIR / f"{p2.pid}.pid").write_text(str(p2.pid))
+            sup._LAUNCHED.update({p.pid: p for p in (p1, p2)})
             state = sup.current()
             assert state["count"] == 2
             assert sorted(state["pids"]) == sorted([p1.pid, p2.pid])
         finally:
             for p in (p1, p2):
+                sup._LAUNCHED.pop(p.pid, None)
                 p.kill(); p.wait()
 
     def test_超上限要拒(self, env):
@@ -395,11 +397,12 @@ class TestOptimizations:
           * v1 用 `total_changes()`：影响 0 行的 DELETE 不增加计数，测不出来；
           * v2 挂 `set_trace_callback`：`resolve_offline` 内部自己开连接，
             外部那条挂的 trace 抓不到它的语句。
-        现在改成**在 `get_conn` 这一层包一层**：模块拿到的每条连接都装 trace，
+        在通知仓储真正打开连接的位置安装 trace，
         这样无论它在哪儿开连接都记录得到。
         """
         import contextlib
         import worker_notice
+        from repositories import notifications as notification_repo
         from db import get_conn
 
         statements: list[str] = []
@@ -414,11 +417,12 @@ class TestOptimizations:
         with get_conn() as conn:
             conn.execute("DELETE FROM notification")
 
-        monkeypatch.setattr(worker_notice, "get_conn", traced_conn)
+        monkeypatch.setattr(notification_repo, "get_conn", traced_conn)
         cleared = worker_notice.resolve_offline()
 
         writes = [q for q in statements
                   if q.lstrip().upper().startswith(("DELETE", "INSERT", "UPDATE"))]
+        assert any("SELECT" in q and "FROM notification" in q for q in statements), statements
         assert cleared == 0
         assert not writes, f"没有通知却执行了写语句：{writes}"
 
@@ -500,6 +504,7 @@ class TestP0Regressions:
         try:
             sup.PID_DIR.mkdir(parents=True, exist_ok=True)
             (sup.PID_DIR / f"{worker.pid}.pid").write_text(str(worker.pid))
+            sup._LAUNCHED[worker.pid] = worker
             result = sup.stop_one(worker.pid, timeout=5)
             assert result["ok"] is True
             assert "worker 已停止" in result["message"]
@@ -616,6 +621,7 @@ class TestStartRace:
                                 "ok": True, "pids": [t[0] for t in procs],
                                 "failed": failed, "message": "stub"})
         # 先占到 7（上限 8）
+        monkeypatch.setattr(sup, "_matches_worker", lambda *_: True)
         sup._FAKE_ALIVE = {p: True for p in range(1, 8)}
         for p in range(1, 8):
             (sup.PID_DIR / f"{p}.pid").write_text(str(p))
@@ -661,6 +667,7 @@ class TestStartRace:
         若放水了就会走到 Popen，被这里抓住。
         """
         sup = env["sup"]
+        monkeypatch.setattr(sup, "_matches_worker", lambda *_: True)
         monkeypatch.setattr(sup, "_pid_alive", lambda pid: True)
 
         def boom(*a, **kw):
@@ -1201,10 +1208,10 @@ class TestDaemonPartialSuccess:
 
 def test_stop_unmanaged_清理本仓独立进程但不误杀受管或无关进程(env, monkeypatch):
     """stop_unmanaged 只清未登记在本仓下的 worker.py 进程。"""
-    import subprocess
     import types
     sup = env["sup"]
     target = str((sup.BASE_DIR / "worker.py").resolve())
+    monkeypatch.setattr(sup, "_process_identity", lambda pid: ("birth", f"python {target}"))
     monkeypatch.setattr(sup, "list_workers", lambda: [{"pid": 1111, "alive": True, "stale": False}])
     monkeypatch.setattr(sup.subprocess, "run", lambda *a, **kw: types.SimpleNamespace(
         returncode=0,
@@ -1212,6 +1219,7 @@ def test_stop_unmanaged_清理本仓独立进程但不误杀受管或无关进�
             f"1111 python {target}\n"
             f"2222 python {target}\n"
             f"3333 python /tmp/other_repo/worker.py\n"
+            f"4444 editor {target}\n"
             f"{sup.os.getpid()} python {target}\n"
         ),
     ))

@@ -24,11 +24,10 @@ import sys
 import time
 from pathlib import Path
 
+import _harness as H
+
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "app" / "frontend"
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import _harness as H
 
 PORT = H.free_port()
 DEBUG_PORT = H.free_port()
@@ -58,14 +57,7 @@ PROBE = """
   out.unknown_currency = util.formatMoney(5000000, 'GBP');
 
   // 5) 整季 money()：无币种（全本地作业）念「—」
-  //    pipeline.js 的 money 没有 export，用页面上真正的输出路径验证：
-  //    直接调它导出的渲染函数不现实，所以退一步——从模块源码里取函数体求值。
-  const src = await (await fetch(%(base)s + '/js/views/pipeline.js?v=money2')).text();
-  const m = src.match(/function money\\(cost\\) \\{[\\s\\S]*?\\n\\}/);
-  if (!m) { out.pipeline_missing = true; return out; }
-  // 函数体里引用的 formatMoney 由 util 提供，其余是纯逻辑
-  const make = new Function('formatMoney', m[0] + '; return money;');
-  const pmoney = make(util.formatMoney);
+  const pmoney = pipe.money;
   // 2026-11-09：后端改成按币种分桶（`seasons.py` 的 `_season_cost`），
   // 这里跟着换成新入参 `{by_currency, cost_micros, currency, currencies}`。
   // 断言也**加强**了：原来多币种只查"没贴 ¥ 或 $"，那对"什么都不显示"
@@ -97,6 +89,10 @@ EXPECT = [
 ]
 
 
+# 仅在隔离副本执行，预期只有多币种逐桶字符串断言失败。
+MUTATIONS = {"pipeline.js 的 join(' + ') 改为 join(' / ')": "season_multi"}
+
+
 def main() -> int:
     from proto_cdp_check import CDP
 
@@ -117,10 +113,6 @@ def main() -> int:
         if not isinstance(got, dict):
             print(f"✗ 探针没返回对象：{got!r}")
             return 1
-        if got.get("pipeline_missing"):
-            print("✗ 在 pipeline.js 里找不到 money(cost) 函数")
-            return 1
-
         for key, want, desc in EXPECT:
             if key not in got:
                 print(f"  ✗  {desc}  · 探针没取到 {key}")
@@ -154,14 +146,9 @@ def main() -> int:
         print(f"\n{passed}/{passed + failed} 通过")
         return 0 if failed == 0 else 1
     finally:
-        try:
-            chrome.terminate()
-        except Exception:
-            pass
-        try:
-            httpd.shutdown()
-        except Exception:
-            pass
+        H.stop(chrome)
+        httpd.shutdown()
+        httpd.server_close()
 
 
 if __name__ == "__main__":

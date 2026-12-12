@@ -5,7 +5,6 @@ from workspace import PathError
 import access
 import jobfiles
 
-from db import get_conn
 from repositories.documents import documents as docs
 from repositories.projects import projects as project_repo
 from repositories.reviews import reviews
@@ -97,26 +96,7 @@ def _signed_ready_for(project_ids: list[int]) -> dict[int, int]:
     """
     if not project_ids:
         return {}
-    marks = ",".join("?" * len(project_ids))
-    with get_conn() as conn:
-        rows = conn.execute(
-            f"""SELECT e.project_id AS project_id, COUNT(DISTINCT s.id) AS n
-                  FROM shot s
-                  JOIN episode e ON e.id = s.episode_id
-                  JOIN job j ON j.shot_id = s.id
-                            AND j.capability = 'video'
-                            AND j.status = 'succeeded'
-                  JOIN review_item ri ON ri.target_kind = 'job'
-                                     AND ri.target_id = j.id
-                                     AND ri.decision = 'approved'
-                                     AND ri.signed_at IS NOT NULL
-                 WHERE e.project_id IN ({marks})
-                   AND NOT EXISTS (
-                        SELECT 1 FROM composition c
-                         WHERE c.episode_id = s.episode_id
-                           AND c.created_at >= ri.signed_at)
-                 GROUP BY e.project_id""",
-            project_ids).fetchall()
+    rows = workbench_repo.signed_ready_counts(project_ids)
     return {int(r["project_id"]): int(r["n"]) for r in rows}
 
 
@@ -135,23 +115,7 @@ def _throughput_for(project_ids: list[int]) -> dict:
              "caliber": caliber}
     if not project_ids:
         return empty
-    marks = ",".join("?" * len(project_ids))
-    with get_conn() as conn:
-        rows = conn.execute(
-            f"""SELECT j.capability AS capability,
-                       COUNT(*) AS n,
-                       SUM(j.elapsed_ms) AS total_ms,
-                       SUM(COALESCE(s.duration, 0)) AS shot_sec
-                  FROM job j LEFT JOIN shot s ON s.id = j.shot_id
-                 WHERE j.status = 'succeeded'
-                   AND j.execution_mode = 'local'
-                   AND j.retry_of_job_id IS NULL AND j.attempt = 1
-                   AND j.provider_code NOT IN ('mock', 'ffmpeg')
-                   AND (j.capability = 'image' OR (j.capability = 'video' AND s.id IS NOT NULL))
-                   AND j.elapsed_ms IS NOT NULL AND j.elapsed_ms > 0
-                   AND j.project_id IN ({marks})
-                 GROUP BY j.capability""",
-            project_ids).fetchall()
+    rows = workbench_repo.throughput_rows(project_ids)
     agg = {r["capability"]: dict(r) for r in rows}
     video = agg.get("video") or {}
     image = agg.get("image") or {}

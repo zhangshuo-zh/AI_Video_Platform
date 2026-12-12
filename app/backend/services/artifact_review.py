@@ -196,10 +196,10 @@ def _retry_project_candidates(project_id: int, candidates_fn, *, user_id: int | 
     retried: list[int] = []
     skipped_count = remaining_count = 0
     # 同一事务内选取并重投，避免并发请求把同一条新作业各计一次。
-    with transaction() as conn:
-        enabled_rows = conn.execute(
-            "SELECT id, engine_code FROM engine_instance WHERE enabled = 1 ORDER BY id DESC"
-        ).fetchall()
+    from repositories.jobs_parts.observations import enabled_instances
+
+    with transaction():
+        enabled_rows = enabled_instances()
         enabled_ids = {int(r["id"]) for r in enabled_rows}
         latest_by_engine: dict[str, int] = {}
         for r in enabled_rows:
@@ -342,25 +342,28 @@ def job_review_sign(job, payload, user) -> dict:
     """
     import reviewkit
 
-    manifest = jobfiles.artifacts(job["result_paths_json"])
-    reviewable, reason = _job_reviewable(job, manifest)
-    if not reviewable:
-        raise ReviewNotReviewable(reason)
-    # 清单要求默认只在批量与界面（见 `reviewkit.ENFORCE_CHECKLIST_ON_SINGLE_SIGN`）。
-    # 开关一翻，这里就是唯一需要改的地方：所有签通过都先过清单，
-    # 包括产线人工关卡与验收脚本——所以翻之前要把那两处一起改。
+    # 清单可能探测媒体，放在写锁外。临界区内再核对清单文件与签字版本。
     if (payload.decision == "approved" and reviewkit.ENFORCE_CHECKLIST_ON_SINGLE_SIGN
             and job["capability"] in reviewkit.HUMAN_ITEMS):
         checklist = job_checklist(job)
         if not checklist["can_approve"]:
             raise reviewgate.ReviewInvalid(
                 f"人工清单还没看完，不能签通过：{checklist['hint']}")
-    version = artifact_version_of_manifest(manifest)
-    if payload.anchor not in _artifact_anchors(manifest):
-        raise reviewgate.ReviewInvalid("这个锚点不在本次产物清单里")
-    reviews.upsert_sign(
-        project_id=job["project_id"], target_kind=reviews.JOB,
-        target_id=_job_id_of(job),
-        gate_id=None, base_version=version, anchor=payload.anchor,
-        decision=payload.decision, note=payload.note, user_id=user["id"])
+
+    # 与 GC 互斥，文件确认与签字之间不能插入清理。缺件仍可驳回或退回。
+    with transaction():
+        manifest = jobfiles.artifacts(job["result_paths_json"])
+        reviewable, reason = _job_reviewable(job, manifest)
+        if not reviewable:
+            raise ReviewNotReviewable(reason)
+        if payload.decision == "approved" and any(not item["exists"] for item in manifest):
+            raise ReviewNotReviewable("产物文件缺失，不能签通过，请重新生成或退回")
+        version = artifact_version_of_manifest(manifest)
+        if payload.anchor not in _artifact_anchors(manifest):
+            raise reviewgate.ReviewInvalid("这个锚点不在本次产物清单里")
+        reviews.upsert_sign(
+            project_id=job["project_id"], target_kind=reviews.JOB,
+            target_id=_job_id_of(job),
+            gate_id=None, base_version=version, anchor=payload.anchor,
+            decision=payload.decision, note=payload.note, user_id=user["id"])
     return job_review_state(job, can_sign=True)

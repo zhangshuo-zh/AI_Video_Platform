@@ -269,10 +269,8 @@ class LoginThrottle:
     要清理、要在备份里跟着走，而它全部的信息量就是"最近几分钟失败了几次"。
     进程重启后计数清零完全可以接受（局域网 2—5 人的部署，重启本身就很罕见）。
 
-    为什么按「用户名+IP」而不是只按 IP：一个办公室常共用出口 IP，
-    只按 IP 会让一个人输错三次、整个办公室一起被锁；只按用户名则挡不住
-    "换着用户名撞"的扫描。两个都算上，既能拦住针对某个账号的暴力破解，
-    又不至于让同事互相牵连。
+    同时按来源 IP 汇总，阈值为单账号的四倍。成功只清账号组合，
+    避免攻击者用一个可登录账号反复重置整个来源的失败记录。
 
     边界说清楚：进程内的字典**只覆盖本进程**。本平台是单进程 uvicorn
     （`run.sh` 起一条 API + 一条 worker，worker 不接 HTTP），所以够用；
@@ -283,15 +281,16 @@ class LoginThrottle:
     def __init__(self, max_fails: int, lock_seconds: int):
         self.max_fails = max(0, int(max_fails))
         self.lock_seconds = max(0, int(lock_seconds))
-        self._fails: dict[tuple[str, str], list[float]] = {}
-        self._locked: dict[tuple[str, str], float] = {}
+        self._fails: dict[tuple[str | None, str], list[float]] = {}
+        self._locked: dict[tuple[str | None, str], float] = {}
+        self._next_sweep = 0.0
         self._lock = threading.Lock()
 
     @staticmethod
     def _key(username: str, client: str) -> tuple[str, str]:
         return ((username or "").strip().lower(), (client or "").strip())
 
-    def _prune(self, key: tuple[str, str], now: float) -> None:
+    def _prune(self, key: tuple[str | None, str], now: float) -> None:
         """只留最近 `lock_seconds` 内的失败时刻——更早的失败不该继续累计。"""
         window = max(self.lock_seconds, 60)
         hits = [t for t in self._fails.get(key, []) if now - t < window]
@@ -307,13 +306,16 @@ class LoginThrottle:
         key = self._key(username, client)
         now = time.monotonic()
         with self._lock:
-            until = self._locked.get(key)
-            if until is not None:
-                if until > now:
-                    return max(1, int(round(until - now)))
-                self._locked.pop(key, None)
-                self._fails.pop(key, None)
-            return 0
+            wait = 0
+            for bucket in (key, (None, key[1])):
+                until = self._locked.get(bucket)
+                if until is not None:
+                    if until > now:
+                        wait = max(wait, 1, int(round(until - now)))
+                    else:
+                        self._locked.pop(bucket, None)
+                        self._fails.pop(bucket, None)
+            return wait
 
     def record_failure(self, username: str, client: str) -> None:
         if self.max_fails <= 0 or self.lock_seconds <= 0:
@@ -321,12 +323,18 @@ class LoginThrottle:
         key = self._key(username, client)
         now = time.monotonic()
         with self._lock:
-            self._prune(key, now)
-            hits = self._fails.setdefault(key, [])
-            hits.append(now)
-            if len(hits) >= self.max_fails:
-                self._locked[key] = now + self.lock_seconds
-                self._fails.pop(key, None)
+            if now >= self._next_sweep:
+                for old in list(self._fails):
+                    self._prune(old, now)
+                self._locked = {k: end for k, end in self._locked.items() if end > now}
+                self._next_sweep = now + 60
+            for bucket, limit in ((key, self.max_fails), ((None, key[1]), self.max_fails * 4)):
+                self._prune(bucket, now)
+                hits = self._fails.setdefault(bucket, [])
+                hits.append(now)
+                if len(hits) >= limit:
+                    self._locked[bucket] = now + self.lock_seconds
+                    self._fails.pop(bucket, None)
 
     def reset(self, username: str, client: str) -> None:
         """登录成功：把这个组合的失败记录清掉。"""

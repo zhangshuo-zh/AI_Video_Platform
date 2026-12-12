@@ -1,7 +1,7 @@
 import { referenceDialog } from './asset-reference-actions.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindSubChips, confirmDanger, escapeHtml, run, subChipRow } from '../util.js';
+import { bindRetryButtons, bindSubChips, confirmDanger, escapeHtml, run, subChipRow } from '../util.js';
 import { WS_LABELS, setWsIndex, wsIndex } from './asset-workspaces.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 
@@ -284,7 +284,7 @@ export default {
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     const clear = () => { notice = ''; };
 
-    root.querySelector('[data-retry]')?.addEventListener('click', refresh);
+    bindRetryButtons(root, refresh);
     // 与资产创作同一个理由：窄屏侧栏二级导航收起，这一排 chip 是唯一出口
     bindSubChips(root, (i) => { setWsIndex(i); refresh(); });
     root.querySelector('[data-goto-extract]')?.addEventListener('click', () => {

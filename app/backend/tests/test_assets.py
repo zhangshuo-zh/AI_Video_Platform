@@ -442,7 +442,7 @@ def test_asset_preparation_lists_only_referenced_assets_and_variants(as_role, fr
     assert out["shots"] == [{key: shot.json()[key] for key in ("id", "seq", "asset_ids", "variant_ids")}]
 
 
-def test_episode_asset_presets_and_shots_migrate_before_deleting_variant(as_role, fresh_project):
+def test_episode_asset_presets_and_shots_migrate_before_deleting_variant(as_role, fresh_project, monkeypatch):
     from repositories.content import shots
 
     client = as_role("editor")
@@ -474,6 +474,22 @@ def test_episode_asset_presets_and_shots_migrate_before_deleting_variant(as_role
     assert impact["presets"][0]["name"] == "雨夜车站"
     assert client.delete(variant_url, params={"replacement_id": target, "seen_impact": "old"}).status_code == 409
     assert client.delete(variant_url, params={"replacement_id": old, "seen_impact": impact["version"]}).status_code == 422
+    # 在分镜和预设都已经更新后注入故障，复核同一影响版本仍可重试。
+    from repositories import variant_references
+    save_presets = variant_references.update_presets
+
+    def fail_after_write(*args):
+        save_presets(*args)
+        raise RuntimeError("injected preset failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(variant_references, "update_presets", fail_after_write)
+        with pytest.raises(RuntimeError, match="injected preset failure"):
+            client.delete(variant_url, params={"replacement_id": target, "seen_impact": impact["version"]})
+    assert client.get(f"{variant_url}/impact").json() == impact
+    assert json.loads(shots.get(shot["id"])["variant_ids"]) == [old, target]
+    assert client.get(url).json()[0]["variant_ids"] == [old]
+    assert client.get(f"/files/{path}").content == _png()
     assert client.delete(variant_url, params={"replacement_id": target, "seen_impact": impact["version"]}).status_code == 204
     current = shots.get(shot["id"])
     assert json.loads(current["variant_ids"]) == [target]

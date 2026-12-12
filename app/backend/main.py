@@ -203,12 +203,8 @@ def create_app() -> FastAPI:
     if os.environ.get("FASTVIDEO_AUTO_START_WORKER") == "1":
         def _pending_queue_count() -> int:
             try:
-                from db import get_conn
-                with get_conn() as conn:
-                    row = conn.execute(
-                        "SELECT COUNT(*) FROM job WHERE status IN ('queued', 'starting', 'running', 'cancel_requested')"
-                    ).fetchone()
-                    return int(row[0]) if row else 0
+                from repositories.jobs_parts.observations import active_count
+                return active_count()
             except sqlite3.Error as exc:
                 logger.warning("worker_auto_start_queue_check_failed err=%s", type(exc).__name__)
                 return -1

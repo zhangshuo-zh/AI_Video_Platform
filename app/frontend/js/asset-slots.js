@@ -41,6 +41,17 @@ export const PROP_FOLLOWUP_PROMPTS = {
   '材质细节': 'Extreme 10x macro close-up detail shot zooming tightly onto ONLY the surface engravings, clasp/hinge craftsmanship, patina, and material grain from the reference image (crop tightly so the full prop is NOT visible; shallow depth of field, still life macro photography on a clean neutral background)',
 };
 
+// 只覆盖已验证的独立角色槽位，不改变三视拼图、场景、道具及其他模型的尺寸。
+export function characterComfySize(kind, checkpoint, purpose) {
+  if (kind === 'character' && purpose === '封面定妆' && /krea[-_]?2[-_]turbo/i.test(checkpoint || '')) {
+    return { width: 1152, height: 1536 };
+  }
+  if (kind !== 'character' || !/(?:^|[/\\])(?:z[-_]image[-_]bf16|flux[-_.]?2[-_.]?klein[-_.]?4b)\.safetensors$/i.test(checkpoint || '')) return {};
+  if (purpose === '面部特写') return { width: 1024, height: 1024 };
+  if (['封面定妆', '侧面90°', '背面180°', '背面细节'].includes(purpose)) return { width: 1152, height: 1536 };
+  return {};
+}
+
 export function buildCharacterSidePrompt(genderWord = '', extraLower = '') {
   return `Keep the exact same East Asian ${genderWord}character, outfit, hair, hairpin, and accessories from the reference image${extraLower}; generate ONLY ONE single full-body figure (strictly 1 person, NOT multiple views, NOT a grid) in a strict 90-degree side profile view facing right (body, nose, chest, and toes pointing strictly right, only one eye and one ear visible), arms naturally at sides, clean solid white background`;
 }

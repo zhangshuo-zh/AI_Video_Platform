@@ -76,7 +76,11 @@ def _kill_recorded_group(worker_pid: int, value: str):
         pass
 
 
-def force_stop(directory: Path, pid: int):
+def force_stop(directory: Path, pid: int, verified):
     with _registry(directory, pid) as record:
+        if not verified():
+            raise PermissionError("worker 身份已变化")
         _kill_recorded_group(pid, record.read())
+        if not verified():
+            raise PermissionError("worker 身份已变化")
         os.kill(pid, signal.SIGKILL)

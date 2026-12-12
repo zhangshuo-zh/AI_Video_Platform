@@ -1,6 +1,4 @@
-# 只在开发/测试时用；生产依赖仍是 requirements.txt 那四行。
-# 装法：uv pip install --python .venv/bin/python -r requirements-dev.txt
-#
+# 开发与测试时同时安装两份清单，使用 constraints.txt 约束版本。
 # 2026-11-08：补 ruff（静态检查）。它不是可选的"锦上添花"——
 # 这个仓库有 2.3 万行后端代码、没有任何静态检查，未用导入、
 # 未用变量、误写死的分支（比如 `x if c else x`）只能靠人眼发现，
@@ -14,3 +12,5 @@ ruff>=0.6,<1
 # mypy 已覆盖全部业务源码及未标注函数体，跨模块采用默认 normal 检查。
 # 仅测试、运行数据、迁移和虚拟环境不在业务范围；范围门禁见 tests/test_infra.py。
 mypy>=1.10,<2
+# 依赖快照测试使用 PEP 508 解析器检查 extras、环境标记和版本区间。
+packaging>=24,<27

@@ -328,7 +328,7 @@ def full_chain(shots_n: int) -> None:
     img_secs, vid_secs = [], []
     signed_jobs = set()
     wall0 = time.time()
-    gate_hit = compose_job = None
+    gate_hit = None
     try:
         for _round in range(shots_n * 40 + 120):
             view = S.must(f"/api/pipeline/runs/{run['id']}/advance", "POST", {})
@@ -367,7 +367,7 @@ def full_chain(shots_n: int) -> None:
                           f"｜{int(j.get('elapsed_ms') or 0) / 1000:.1f}s", flush=True)
                 elif n["node_type"] == "export_compose":
                     seen_vid.add(jid)
-                    compose_job = S.wait_job(jid, timeout=1200, label="运行内合成")
+                    S.wait_job(jid, timeout=1200, label="运行内合成")
             # ④ 验收格：把已成功的图像／视频作业签掉
             for n in nodes:
                 if n["node_type"] not in ("image_review", "shot_review",

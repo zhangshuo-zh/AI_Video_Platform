@@ -22,7 +22,6 @@ import services
 from access import ensure, ensure_by
 from config import LOCK_MINUTES
 from deps import actor_name, require_permission
-from paths import describe as describe_path
 from models import (DocAiApplyOut, DocAiJobOut, DocAiOptionsOut, DocAiPreviewOut,
                     DocAiSubmitIn, DocContentIn, DocContentOut, DocDiffOut, DocLockOut,
                     DocStatusIn, DocumentIn, DocumentOut, DocSaveOut, DocVersionOut,
@@ -46,7 +45,8 @@ def _git_detail(prefix: str, err: Exception) -> str:
     （`services.py` 里那条 `GitSaveFailed` 早就是这么做的；这里两处直接抛
     `gitrepo.GitError` 的路上漏了。）
     """
-    return f"{prefix}{describe_path(str(err))}"
+    from worker_supervisor import public_message
+    return prefix + public_message(err)
 
 
 router = APIRouter(prefix="/api", tags=["documents"])
@@ -291,7 +291,7 @@ def version_diff(doc_id: int, commit: str,
     try:
         return DocDiffOut(commit=commit, diff=gitrepo.diff(commit, row["rel_path"]))
     except gitrepo.GitError as err:
-        raise HTTPException(status_code=404, detail=f"看不到这一版的差异：{err}") from err
+        raise HTTPException(status_code=404, detail="看不到这一版的差异，请检查版本和文档路径") from err
 
 
 # ---------- 文档 AI 操作（W11） ----------

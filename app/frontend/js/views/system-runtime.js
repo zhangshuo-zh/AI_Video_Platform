@@ -6,7 +6,7 @@
 // "模块能加载"，验不到这个；所以本页的验收必须留在浏览器脚本里。
 import { api } from '../api.js';
 import { alertNotify, cache } from './models/shared.js';
-import { confirmDanger, escapeHtml } from '../util.js';
+import { fmtBytes, confirmDanger, escapeHtml } from '../util.js';
 
 /* ================= 供应商密钥（0052 密文存储，2026-11-11） =================
  * 管理员在页面上配密钥，值以 AES-256-GCM 密文落库，KEK 只在环境变量里。
@@ -264,12 +264,6 @@ export function mountRuntimePaths(root) {
 }
 
 /* ================= 历史废片安全清理器（M4 GC） ================= */
-function fmtBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${n} B`;
-}
 
 export function gcCleanerCard() {
   const data = cache.gcPreview || {

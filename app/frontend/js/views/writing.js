@@ -1,7 +1,7 @@
 import { guardEdit, setEditSession } from '../edit-session.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, errorBox, errorLine, formatMoney, run, subChipRow,
+import { bindRetryButtons, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, errorBox, errorLine, formatMoney, run, subChipRow,
          pulseSaved } from '../util.js';
 import { JOB_TERMINAL, jobLabel, jobTone, publicStatus } from '../validation.js';
 import { ASSET_KIND_LABELS, unitLabel } from '../enums.js';
@@ -433,8 +433,7 @@ function mountDocs(root, tab) {
   });
   // 复数：集/镜那一屏可能同时出现两张错误卡（:1346 与 :1506），
   // 只绑第一颗等于第二颗是死的（2026-11-10 自查）。
-  root.querySelectorAll('[data-retry]').forEach((btn) =>
-    btn.addEventListener('click', refresh));
+  bindRetryButtons(root, refresh);
 
   /* ---------- 列表：选一份、删一份 ---------- */
   root.querySelectorAll('[data-doc]').forEach((el) => {

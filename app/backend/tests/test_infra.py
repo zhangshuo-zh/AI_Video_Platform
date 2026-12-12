@@ -118,11 +118,24 @@ def test_没给环境变量时口令是随机生成的(monkeypatch):
     assert (pw3, from_env3) == ("给定口令", True), "环境变量优先，且要 trim"
 
 
-def test_源码里不再有硬编码回退口令():
-    src = (BACKEND / "bootstrap.py").read_text()
-    assert "os.environ.get(\"FASTVIDEO_ADMIN_PASSWORD\"" not in src.replace("'", '"') or \
-           "DEFAULT_PASSWORD = os.environ.get" not in src, \
-        "bootstrap 里不该再有 `os.environ.get(..., <字面口令>)` 这种带默认值的写法"
+def test_初始口令配置没有固定回退值(monkeypatch):
+    import config
+    import bootstrap
+
+    for value in (None, "", "  "):
+        if value is None:
+            monkeypatch.delenv("FASTVIDEO_ADMIN_PASSWORD", raising=False)
+        else:
+            monkeypatch.setenv("FASTVIDEO_ADMIN_PASSWORD", value)
+        assert config.admin_password() == ""
+        # 确认实际回退值来自安全随机源，避免依赖变量命名或源码排版。
+        with monkeypatch.context() as patch:
+            patch.setattr(bootstrap.secrets, "choice", lambda alphabet: alphabet[0])
+            first, supplied = bootstrap._initial_password()
+            patch.setattr(bootstrap.secrets, "choice", lambda alphabet: alphabet[-1])
+            second, supplied_again = bootstrap._initial_password()
+        assert not supplied and not supplied_again
+        assert first != second and min(len(first), len(second)) >= 12
 
 
 # ---------------------------------------------------------------- 会话与改密
@@ -188,10 +201,16 @@ def test_内置_admin_角色的权限点后端也拦(as_role):
         rid = conn.execute("SELECT id FROM role WHERE code='admin'").fetchone()["id"]
         # bootstrap 建的超管带着"必须改初始口令"标记，会被 deps 那道闸门挡在 403；
         # 这条测的是权限点不是改密闸门，先把标记清掉（改密闸门另有测试）
-        conn.execute("UPDATE app_user SET must_change_password = 0 WHERE is_superuser = 1")
-    r = c.put(f"/api/roles/{rid}/permissions", json={"permissions": []})
-    assert r.status_code == 422, r.text
-    assert "admin" in r.json()["detail"]
+        uid = as_role.id("superadmin")
+        old = conn.execute("SELECT must_change_password FROM app_user WHERE id=?", (uid,)).fetchone()[0]
+        conn.execute("UPDATE app_user SET must_change_password = 0 WHERE id=?", (uid,))
+    try:
+        r = c.put(f"/api/roles/{rid}/permissions", json={"permissions": []})
+        assert r.status_code == 422, r.text
+        assert "admin" in r.json()["detail"]
+    finally:
+        with get_conn() as conn:
+            conn.execute("UPDATE app_user SET must_change_password = ? WHERE id=?", (old, uid))
 
 
 def test_打开项目不推进_updated_at(as_role, seeded):
@@ -728,38 +747,17 @@ def test_金额格式化只有util一处写法():
 
 
 def test_队列行数超过一页时说出真实总数():
-    """「当前筛选」那个数字是**这一页的行数**，不是总数——超过一页必须补真数。
-
-    队列请求带着 `limit: 100`（`generate.js:562`），后端默认也是 100
-    （`routers/jobs.py:112`）。作业多于 100 条时，那个读数会停在 100，
-    看起来像"总共就这些"——恰好是在最需要知道积压多少的时候骗人。
-
-    `total_jobs` 一直是后端算好的（`jobs_parts/cost.py:59` 的 `COUNT(*)`，
-    与翻页无关，`test_cost.py:142` 已经钉住它的口径），前端却一处都没读。
-    这条守的不是"字段存在"，是"超过一页时要把它说出来"。
-    """
-    from pathlib import Path
-
-    src = (Path(__file__).resolve().parents[2]
-           / "frontend" / "js" / "views" / "generate.js").read_text()
-    # 正向：必须读 total_jobs，并且是拿它跟本页行数比
-    assert "costs?.total_jobs" in src, "「当前筛选」没读 total_jobs，超过一页时会骗人"
-    assert "total > shown" in src, "读到了 total_jobs 但没拿它跟本页行数比"
-    # 口径闸：total_jobs 只按项目过滤，不知道 q/status/capability/mode。
-    # 有额外筛选时两者不是一回事，"共 N" 会变成假分母——那种情况必须不显示。
-    assert "narrowed" in src, (
-        "没拦住「有额外筛选时不许报总数」：total_jobs 只按项目过滤，"
-        "搜索时的 total 是项目总数、shown 是搜索结果，会给出假分母")
-    # 反向：队列请求必须真的带分页参数（口径的另一半；改了这里这条判断就该重写）
-    # 原来这里钉的是字符串 "limit: 100"。加了翻页之后队列请求改由 PAGE_SIZE
-    # 驱动并带 before_id，于是这条判断按它自己的要求重写：不再盯某个字面量，
-    # 而是盯"请求带了页长、翻页带游标、取回的是带 total 的响应"。
-    assert "PAGE_SIZE_OPTIONS" in src, "队列缺少可选页长列表"
-    assert "limit: state.pageSize" in src, "队列请求没带页长"
-    assert "offset" in src, "队列分页没带 offset"
-    assert "X-Total-Count" in (
-        Path(__file__).resolve().parents[2] / "frontend" / "js" / "api.js"
-    ).read_text(), "前端没读 X-Total-Count，分母只能靠 state.jobs.length 猜"
+    """队列总数来自同筛选请求的响应头，成本汇总只按项目统计。"""
+    src = (FRONTEND / "js/views/generate.js").read_text()
+    api = (FRONTEND / "js/api.js").read_text()
+    jobs = api.split("jobs: async (params", 1)[1].split("job: (id)", 1)[0]
+    assert "res.headers.get('X-Total-Count')" in jobs
+    assert "q: state.q, limit: state.pageSize, offset" in src
+    assert "const page = jobsResult.value" in src and "Number(page.total" in src
+    assert "state.total = total || state.jobs.length" in src
+    matched = src.split("const matched =", 1)[1].split("当前匹配", 1)[0]
+    assert "state.total > 0 ? state.total : state.jobs.length" in matched
+    assert "state.error ? '—' : matched" in matched and "costs?.total_jobs" not in matched
 
 
 def test_样式表花括号配平():
@@ -937,7 +935,9 @@ def test_重绘当场就补自绘下拉():
     code = "\n".join(line for line in js.split("\n")
                       if not line.strip().startswith(("//", "*", "/*")))
     assert "applyPicks(root)" in code, "路由没在渲染里补 applyPicks"
-    i_mount = code.index("view.mount?.(root)")
+    assert "view.mount?.(root, owner.signal)" in code
+    code = code.split("export async function renderView(id)", 1)[1]
+    i_mount = code.index("mountView(view, root)")
     i_pick = code.index("applyPicks(root)")
     assert i_mount < i_pick, "applyPicks 要在 mount 之后（视图可能刚插了 select）"
 
@@ -1147,7 +1147,7 @@ def test_视图里的_window_监听必须成对解绑():
         # ES 模块只初始化一次；监听不在 mount 中注册，不随切页叠加。
         # 草稿保存在模块中，离开创作页仍可能未保存，因此关闭窗口保护须跨视图保留。
         "writing.js": "模块初始化一次的 beforeunload，保护跨视图保留的未保存草稿",
-        "asset-detail.js": "资产草稿变脏时注册 beforeunload，保存、放弃变更和视图卸载时解绑",
+        "asset-detail-form.js": "资产草稿变脏时注册 beforeunload，保存、放弃变更和视图卸载时解绑",
         "projects.js": "行菜单的 scroll/resize 由 armRowMenu 挂、disarmRowMenu 解",
         # `visibilitychange` 只在 `document` 上派发，**不冒泡到普通元素**，
         # 所以除了 document 没有别处可挂（挂 root 收不到）。成对解绑已实现：
@@ -1239,6 +1239,9 @@ def test_可点的重试按钮都必须接上线():
                 out.append((n, not (len(args) >= 3 and args[2] == "false")))
         return out
 
+    util = code_of((FRONTEND / "js" / "util.js").read_text())
+    binder = util.split("export function bindRetryButtons(", 1)[1].split("\n}", 1)[0]
+    assert plural_re.search(binder) and "addEventListener('click', refresh)" in binder
     offenders = []
     for f in files:
         code = code_of(f.read_text(encoding="utf-8"))
@@ -1263,7 +1266,7 @@ def test_可点的重试按钮都必须接上线():
         # A：模板里的可点卡 -> 必须有复数接线
         tpl = [n for n, ok in calls
                if ok and not is_async_swap(n)]
-        if tpl and not plural_re.search(code):
+        if tpl and not plural_re.search(code) and "bindRetryButtons(root, refresh)" not in code:
             offenders.append(
                 f"{f.name}: 第 {tpl} 行在模板里画了可点重试，"
                 f"但没有复数接线（单数只绑第一颗，同屏第二张卡就是死的）")
@@ -1307,7 +1310,10 @@ def test_云端提交必须入口即置busy否则连点会双份计费():
       C **不能只靠按钮 disabled**：`disabled` 在同一次事件循环里挡不住已经
         排队的第二个 handler，必须有一个模块级布尔位。
     """
-    raw = (FRONTEND / "js" / "views" / "generate.js").read_text(encoding="utf-8")
+    views = FRONTEND / "js" / "views"
+    entry = (views / "generate.js").read_text(encoding="utf-8")
+    assert "createJobSubmit({" in entry and "addEventListener('click', submitJob)" in entry
+    raw = (views / "generate-submit.js").read_text(encoding="utf-8")
     # **必须先去掉注释行**：上面那段说明里就写着 `if (submitBusy) return;` 这几个
     # 字符，不去注释的话断言会被自己的注释满足（这条测试第一版就是这么假绿的）。
     # 置空而不删行，报出来的行号才和文件一致。
@@ -2404,3 +2410,89 @@ def test_夜间自绘下拉必须彻底隐藏原生select且具备防裁切基�
         "pick.js 抄写原生 select 高度时缺少 32px 下限保护（macOS 原生 select 过矮会压扁按钮）"
     )
 
+
+
+def test_force_password_encoded_paths(client):
+    name = "gate_" + uuid.uuid4().hex[:10]
+    password = "temporary-login"
+    user_repo.create(name, name, hash_password(password), must_change_password=True, role_codes=["editor"])
+    assert client.post("/api/auth/login", json={"username": name, "password": password}).status_code == 200
+    assert client.get("/api/auth/%6de").json()["user"]["must_change_password"]
+    for path in ("/api/%70rojects", "/api%2Fprojects", "/api/projects?next=/api/auth/me"):
+        result = client.get(path)
+        assert result.status_code == 403 and result.json()["detail"] == "请先修改初始口令"
+    assert client.post("/api/auth/%70assword", json={
+        "old_password": password, "new_password": "permanent-login"}).status_code == 200
+    assert client.get("/api/%70rojects").status_code == 401
+    assert client.post("/api/auth/login", json={"username": name, "password": "permanent-login"}).status_code == 200
+    assert client.get("/api/%70rojects").status_code == 200
+
+
+def test_rank_sql_matches_role_boundaries(people, fresh_project):
+    from ranks import user_rank, row_rank
+    from repositories.projects import projects
+
+    pid = fresh_project("editor")
+    owner = people["editor"]["id"]
+    expected = {people[role]["id"]: rank for role, rank in
+                (("viewer", 0), ("outsider", 0), ("admin", 1), ("superadmin", 2))}
+    rows = {r["id"]: r for r in user_repo.list_all()}
+    for uid, rank in expected.items():
+        assert user_rank(rows[uid]) == row_rank(rows[uid]) == rank
+    for rank in (0, 1, 2):
+        for candidates in (projects.candidate_users(rank, owner), projects.member_candidates(pid, rank)):
+            ids = {r["user_id"] for r in candidates}
+            assert owner not in ids
+            assert ids.intersection(expected) == {uid for uid, level in expected.items() if level <= rank}
+
+
+def _direct_database_access(source: str) -> list[int]:
+    tree = ast.parse(source)
+    sqlite_names = {"sqlite3"}
+    violations = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            sqlite_names.update(alias.asname or alias.name for alias in node.names if alias.name == "sqlite3")
+        if isinstance(node, ast.ImportFrom) and node.module in ("db", "sqlite3"):
+            if any(alias.name in ("get_conn", "connect", "*") for alias in node.names):
+                violations.append(node.lineno)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        owner = node.value.id if isinstance(node.value, ast.Name) else None
+        # 智能体的工具分发入口与 SQLite 方法同名。
+        if owner == "agent_tools" and node.attr == "execute":
+            continue
+        if node.attr in ("execute", "executemany", "executescript", "get_conn") or (
+            node.attr == "connect" and owner in sqlite_names
+        ):
+            violations.append(node.lineno)
+    return sorted(violations)
+
+
+def test_request_and_runner_sql_stays_in_repositories():
+    # 新包与顶层模块默认纳入。业务 SQL 统一归仓储。
+    excluded = {"repositories", "tests", "data", "migrations", "__pycache__"}
+    infrastructure = {"db.py", "backup.py", "migrate.py"}
+    violations = []
+    for entry in BACKEND.iterdir():
+        if entry.name.startswith(".") or entry.name in excluded | infrastructure:
+            continue
+        for path in ([entry] if entry.is_file() else entry.rglob("*.py")):
+            if path.suffix == ".py":
+                for line in _direct_database_access(path.read_text(encoding="utf-8")):
+                    violations.append((path.relative_to(BACKEND), line))
+    assert not violations, violations
+
+
+def test_database_guard_recognizes_aliases_and_tool_dispatch():
+    assert _direct_database_access("""
+import sqlite3 as sql
+from db import get_conn as open_db
+db.get_conn()
+sql.connect(path)
+write = cursor.execute
+conn.executemany(query, values)
+conn.executescript(script)
+agent_tools.execute(code, args, ctx)
+""") == [3, 4, 5, 6, 7, 8]

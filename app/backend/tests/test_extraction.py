@@ -466,3 +466,47 @@ def test_history_reads_each_source_once_and_groups_counts(as_role, fresh_project
     assert len(summary_selects) == 2, summary_selects
     assert sorted(reads) == sorted([doc["rel_path"], other["rel_path"]])
     assert client.get(f"/api/extract/runs/{ids[2]}").json() == by_id[ids[2]]
+
+
+@pytest.mark.parametrize("action", ["accept", "merge"])
+def test_candidate_conflict_rolls_back_asset(action, as_role, text_ai, fresh_project, clean_queue, monkeypatch):
+    from repositories.extraction import runs
+
+    doc, _, pid = _make_doc(fresh_project)
+    c = as_role("editor")
+    run = _submit(c, pid, doc["id"]).json()
+    _drain(run["job_id"])
+    items = c.get(f"/api/extract/runs/{run['id']}/items").json()
+    iid = next(item["id"] for item in items if item["kind"] == "scene")
+    existing = assets.create(pid, "scene", "旧灯市", "", "", [], [])
+    before = dict(assets.get(existing["id"]))
+    body = {"asset_id": existing["id"]} if action == "merge" else {}
+    url = f"/api/extract/items/{iid}/{action}"
+    with monkeypatch.context() as patch:
+        patch.setattr(runs, "decide", lambda *args: False)
+        assert c.post(url, json=body).status_code == 409
+    assert runs.get_item(iid)["status"] == "pending"
+    assert not assets.exists_name(pid, "scene", "灯市")
+    assert dict(assets.get(existing["id"])) == before
+    assert c.post(url, json=body).status_code == 200
+
+
+def test_extract_and_git_errors_keep_local_details_private(as_role, fresh_project, monkeypatch):
+    import gitrepo
+
+    doc, _, pid = _make_doc(fresh_project)
+    client = as_role("editor")
+    private = "/Users/secret-owner/private manuscript/a.txt"
+
+    def fail_git(*args):
+        raise gitrepo.GitError(f"fatal: {private}")
+
+    def fail_read(*args):
+        raise OSError(f"无法访问 {private}")
+
+    monkeypatch.setattr(gitrepo, "diff", fail_git)
+    result = client.get(f"/api/documents/{doc['id']}/versions/{'a' * 40}/diff")
+    assert result.status_code == 404 and "差异" in result.text and "secret-owner" not in result.text
+    monkeypatch.setattr(services, "read_content", fail_read)
+    result = client.get(f"/api/projects/{pid}/extract/options?doc_id={doc['id']}")
+    assert result.status_code == 422 and "读取" in result.text and "secret-owner" not in result.text

@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 
 import config
-from db import get_conn
+from db import read_snapshot
+from repositories import lip_sync_media as media
 
 
 class LipSyncInvalid(ValueError):
@@ -17,7 +18,7 @@ _SUFFIXES = {
 }
 
 
-def _resolve_lip_sync_file(conn, project_id: int, raw: str, kind: str) -> Path:
+def _resolve_lip_sync_file(conn, project_id: int, raw: object, kind: str) -> Path:
     error = LipSyncInvalid("对口型媒体不存在、格式不符或不属于当前项目")
     if not isinstance(raw, str) or not raw.strip() or "\x00" in raw or "\\" in raw:
         raise error
@@ -38,9 +39,7 @@ def _resolve_lip_sync_file(conn, project_id: int, raw: str, kind: str) -> Path:
         root = jobs_root
         if not parts[0].isascii() or not parts[0].isdecimal():
             raise error
-        job = conn.execute(
-            "SELECT result_paths_json FROM job WHERE id = ? AND project_id = ? AND status = 'succeeded'",
-            (parts[0], project_id)).fetchone()
+        job = media.manifest(conn, project_id, parts[0])
         try:
             manifest = json.loads(job[0] or "[]") if job else []
         except ValueError:
@@ -49,12 +48,10 @@ def _resolve_lip_sync_file(conn, project_id: int, raw: str, kind: str) -> Path:
                 or (str(rel) not in manifest and str(root / rel) not in manifest)):
             raise error
     elif len(parts) == 3 and parts[:2] == ("audio", str(project_id)) and kind == "audio":
-        if not conn.execute("SELECT 1 FROM audio_clip WHERE project_id = ? AND path = ? AND status = 'ready'",
-                            (project_id, str(rel))).fetchone():
+        if not media.ready_audio(conn, project_id, str(rel)):
             raise error
     elif len(parts) == 2 and parts[0].isascii() and parts[0].isdecimal() and kind == "image":
-        if not conn.execute("SELECT 1 FROM asset WHERE id = ? AND project_id = ?",
-                            (parts[0], project_id)).fetchone():
+        if not media.project_asset(conn, project_id, parts[0]):
             raise error
     elif not (kind == "image" and len(parts) == 3 and parts[:2] == ("shots", str(project_id))):
         raise error
@@ -71,13 +68,11 @@ def _resolve_lip_sync_file(conn, project_id: int, raw: str, kind: str) -> Path:
 def resolve_lip_sync_inputs(project_id: int, params: dict) -> tuple[Path, dict[str, Path]]:
     if project_id is None:
         raise LipSyncInvalid("对口型作业缺少所属项目")
-    with get_conn() as conn:
+    with read_snapshot() as conn:
         audio = _resolve_lip_sync_file(conn, project_id, params.get("audio_path"), "audio")
         if params.get("clip_id") is not None:
             clip_id = params["clip_id"]
-            row = conn.execute(
-                "SELECT path FROM audio_clip WHERE id = ? AND project_id = ? AND status = 'ready'",
-                (str(clip_id), project_id)).fetchone()
+            row = media.audio_clip(conn, project_id, str(clip_id))
             if not row or _resolve_lip_sync_file(conn, project_id, row["path"], "audio") != audio:
                 raise LipSyncInvalid("对口型音频素材与当前项目或音频路径不匹配")
         sources = {kind: _resolve_lip_sync_file(conn, project_id, params[f"source_{kind}"], kind)

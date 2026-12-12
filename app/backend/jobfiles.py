@@ -85,7 +85,8 @@ def read_log(rel_path: str | None, limit: int = 32768) -> str:
     with target.open("rb") as fh:
         if size > limit:
             fh.seek(size - limit)
-            body = fh.read().decode("utf-8", errors="replace")
+            # 截断可能落在密钥或路径中间，不能把失去前缀的残片交给脱敏器。
+            body = fh.read().partition(b"\n")[2].decode("utf-8", errors="replace")
             return f"…（只显示最后 {limit // 1024}KB，共 {size} 字节）\n" + body
         return fh.read().decode("utf-8", errors="replace")
 

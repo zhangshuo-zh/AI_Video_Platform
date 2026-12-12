@@ -44,6 +44,21 @@ PORT = H.free_port()
 BASE = f"http://127.0.0.1:{PORT}"
 
 COLLECT_ERRORS = """
+// 只替换可选模型目录，项目、登录和页面仍走真实的临时服务。
+const originalFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input, location.href);
+  if (url.origin === location.origin && url.pathname === '/api/providers/available') {
+    const rows = ['alpha', 'beta'].flatMap(provider =>
+      ['text', 'image'].map(capability => ({
+        provider, capability, model: provider + '-' + capability,
+        backend: 'cloud', health_state: 'ok', adapter_label: provider + '（官方 API）',
+        models: [{code: provider + '-' + capability, params: [{name: 'image'}]}],
+      })));
+    return Response.json(rows);
+  }
+  return originalFetch(input, init);
+};
 window.__fvErrors = [];
 window.addEventListener('error', e => window.__fvErrors.push(String(e.message)));
 window.addEventListener('unhandledrejection',
@@ -121,7 +136,7 @@ def main() -> int:
     }.items():
         os.environ[key] = val
 
-    H.prepare_backend_db(TMP / "platform.db")
+    H.prepare_backend_db(TMP / "platform.db", copy_live=False)
     seed_db()
 
     if str(BACKEND) not in sys.path:
@@ -155,7 +170,7 @@ def main() -> int:
         wait_css(cdp, "#ad-random-card")
         wait_css(cdp, "#ad-rand-model")
 
-        picker_info = P.eval_js(cdp, """(() => {
+        picker_info = P.eval_js(cdp, r"""(() => {
           const randSel = document.querySelector('#ad-rand-model');
           const tvSel = document.querySelector('#ad-tv-model');
           const randWrap = randSel?.closest('.emp-pair');
@@ -180,8 +195,6 @@ def main() -> int:
             randEngine.dispatchEvent(new Event('change', { bubbles: true }));
             const vals = [...randSel.options].map(o => o.value);
             switchedOk = vals.length > 0 && vals.every(v => v.startsWith(targetKey + '|'));
-          } else {
-            switchedOk = Boolean(randEngine && randSel.options.length > 0);
           }
           return {
             hasRandEngine: Boolean(randEngine),
@@ -219,8 +232,7 @@ def main() -> int:
           const mode = document.querySelector('#jm-mode');
           cap.value = 'text';
           cap.dispatchEvent(new Event('change', { bubbles: true }));
-          const hasCloud = [...mode.options].some(o => o.value === 'cloud');
-          mode.value = hasCloud ? 'cloud' : ([...mode.options].find(o => o.value !== 'default')?.value || 'default');
+          mode.value = 'cloud';
           mode.dispatchEvent(new Event('change', { bubbles: true }));
 
           const eng = document.querySelector('#jm-engine');
@@ -236,13 +248,14 @@ def main() -> int:
           const promptR = prompt?.getBoundingClientRect();
           const costR = cost?.getBoundingClientRect();
 
-          let routeFilteredOk = true;
+          let routeFilteredOk = false;
           if (eng && !eng.hidden && eng.options.length >= 2) {
             const nextIdx = eng.selectedIndex === 0 ? 1 : 0;
             const nextProv = eng.options[nextIdx].value;
             eng.value = nextProv;
             eng.dispatchEvent(new Event('change', { bubbles: true }));
-            routeFilteredOk = route.options.length > 0;
+            routeFilteredOk = route.options.length === 1 &&
+              route.options[0].textContent.startsWith(nextProv + '-text');
           }
 
           return {
@@ -260,7 +273,7 @@ def main() -> int:
         })()""") or {}
 
         check("提交弹窗非默认轨展示 #jm-engine 且可联动",
-              modal_info.get("modeVal") == "default" or (modal_info.get("engVisible") and modal_info.get("routeFilteredOk")),
+              modal_info.get("modeVal") == "cloud" and (modal_info.get("engVisible") and modal_info.get("routeFilteredOk")),
               str(modal_info))
         check("提交弹窗无横向溢出",
               0 <= modal_info.get("overflowX", -1) <= 2,
@@ -274,11 +287,7 @@ def main() -> int:
         errors = P.eval_js(cdp, "(window.__fvErrors || [])")
         check("整轮没有 JS 异常", not errors, str(errors)[:220])
     finally:
-        if chrome is not None:
-            try:
-                chrome.terminate()
-            except Exception:
-                pass
+        H.stop(chrome)
         H.stop(proc)
 
     passed = sum(1 for _, ok, _ in results if ok)
@@ -293,6 +302,7 @@ MUTATIONS = """
      → 引擎下拉选项已去掉冗余括号后缀                              红
 2. app/frontend/css/app.css:4613  去掉 .gen-input-review { grid-column: 2; min-width: 0; }
      → 本次生成输入与提示词落在第 2 列（未错位进左列）              红
+3. generate.js 取消按 activeProvider 过滤 → 提交弹窗非默认轨展示 #jm-engine 且可联动 红
 """
 
 

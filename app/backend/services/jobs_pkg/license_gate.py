@@ -2,7 +2,7 @@
 import re
 
 import adapters
-from db import get_conn
+from repositories.job_inputs import commercial_licenses
 from services.errors import JobInvalid
 
 
@@ -14,24 +14,15 @@ _COMMERCIAL_TYPES = {"apache2", "mit", "commercial_ok", "comm_under_5m"}
 
 def check_model_licenses(project_id: int, capability: str, mode: str, provider: str,
                          model: str, params: dict) -> None:
-    with get_conn() as conn:
-        project = conn.execute("SELECT commercial_mode FROM project WHERE id = ?", (project_id,)).fetchone()
-        if project is None or project["commercial_mode"] != 1:
-            return
-
-        adapter = adapters.find(capability, mode, provider)
-        names = {provider}
-        if adapter:
-            names.add(adapter.code)
-            if mode == "cloud":
-                names.update(adapter.aliases)
-        placeholders = ",".join("?" for _ in names)
-        collation = "COLLATE NOCASE" if mode == "cloud" else ""
-        rows = conn.execute(
-            f"""SELECT model_code, artifact_path, remote_model_id, license_type, license_review_status
-                FROM model_registration WHERE capability = ? AND backend = ?
-                  AND provider {collation} IN ({placeholders})""", (capability, mode, *names)
-        ).fetchall()
+    adapter = adapters.find(capability, mode, provider)
+    names = {provider}
+    if adapter:
+        names.add(adapter.code)
+        if mode == "cloud":
+            names.update(adapter.aliases)
+    rows = commercial_licenses(project_id, capability, mode, names)
+    if rows is None:
+        return
 
     for selected in (model, params.get("checkpoint"), params.get("lora")):
         if not isinstance(selected, str) or not selected.strip():

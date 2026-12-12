@@ -19,7 +19,7 @@ concurrency:
 jobs:
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: app/backend
@@ -45,6 +45,7 @@ jobs:
           # 依赖版本的锅——那种红最难查，因为它跟代码毫无关系。
           python -m pip install -c constraints.txt \
             -r requirements.txt -r requirements-dev.txt
+          python -m pip check
 
       # 第 0 道门：静态检查。放在最前面是有意的——它 3 秒出结果、不需要 ffmpeg
       # 与浏览器，而它能抓到的那几类（未定义名、重复字典键、死分支、未用导入）
@@ -56,9 +57,11 @@ jobs:
       - name: 静态检查（ruff）
         run: python -m ruff check --output-format=github .
 
-      # 类型检查：范围只有 `schemas/` 与 `db.py`（见 pyproject.toml 的
-      # `[tool.mypy]`）。**不做全量**——全量是上万个错误，只能靠白名单压成
-      # "装上了但什么都没查"。这两处今天就是真绿的，所以这一步红了一定是真问题。
+      - name: 工具脚本静态检查
+        working-directory: .
+        run: python -m ruff check --config app/backend/pyproject.toml --output-format=github tools/*.py
+
+      # 范围由 pyproject.toml 与 test_infra.py 共同守护，包含未标注函数体。
       - name: 类型检查（mypy）
         run: python -m mypy
 
@@ -110,6 +113,26 @@ jobs:
       - name: 前端 JS 加载检查
         working-directory: .
         run: python tools/js_load_check.py
+
+      - name: 金额与整季多币种格式
+        working-directory: .
+        run: python tools/money_format_check.py
+
+      - name: 资产详情与文本提取
+        working-directory: .
+        run: python tools/asset_detail_triage_browser_check.py
+
+      - name: 引擎选择与生成提交弹窗
+        working-directory: .
+        run: python tools/engine_picker_modal_browser_check.py
+
+      - name: 任务场景预填与云端计费确认
+        working-directory: .
+        run: python tools/generate_scene_check.py
+
+      - name: 写作、资产搜索与文档签字
+        working-directory: .
+        run: python tools/writing_assets_browser_check.py
 
       - name: 编辑状态与提交标识回归
         working-directory: .

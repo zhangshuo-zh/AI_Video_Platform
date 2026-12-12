@@ -93,7 +93,7 @@ def prepare_env() -> None:
                      ("FASTVIDEO_JOBS", "jobs"), ("FASTVIDEO_WORKSPACE", "workspace")]:
         os.environ[key] = str(TMP / sub)
     TMP.mkdir(parents=True, exist_ok=True)
-    H.prepare_backend_db(TMP / "platform.db")
+    H.prepare_backend_db(TMP / "platform.db", copy_live=False)
 
 
 def _admin_id() -> int:
@@ -420,11 +420,7 @@ def main() -> int:
         errors = P.eval_js(cdp, "(window.__fvErrors||[])")
         check("整轮没有 JS 异常", not errors, str(errors)[:220])
     finally:
-        if chrome is not None:
-            try:
-                chrome.terminate()
-            except Exception:
-                pass
+        H.stop(chrome)
         H.stop(proc)
 
     passed = sum(1 for _, ok, _ in results if ok)

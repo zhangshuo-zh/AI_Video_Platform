@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindModalDismiss, bindOverlayDismiss, confirmDanger, escapeHtml, formatMoney, run, flipSort,
+import { stamp, bindModalDismiss, bindOverlayDismiss, confirmDanger, escapeHtml, formatMoney, run, flipSort,
          softFilter } from '../util.js';
 
 /**
@@ -40,7 +40,6 @@ let refocusRow = null;
 // 库里存的是 datetime('now','localtime') 出来的 'YYYY-MM-DD HH:MM:SS'。
 // 创建和最后修改两列必须走同一个截法：一个截 10 位、一个截 16 位，
 // 同一行摆出两种精度，看着就像两个不同的时间类型。改口径只改这一行。
-const stamp = (t) => t.slice(0, 16);
 
 // 一次性提示（新建成功、归档、批量结果）。渲染会重画整页，所以它必须存在模块里
 // 让下一次 render 带出来——直接写进当前 DOM 的话，紧接着的 refresh 就把它冲掉了。

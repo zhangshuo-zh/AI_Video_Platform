@@ -50,7 +50,9 @@ def extraction_options(project_id: int, doc_id: int,
     try:
         data = services.read_content(doc)
         route = services.text_ai_route()
-    except (docai.DocAiInvalid, PathError, OSError) as exc:
+    except (PathError, OSError) as exc:
+        raise HTTPException(status_code=422, detail="无法读取抽取原文，请检查文档文件与访问权限") from exc
+    except docai.DocAiInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     price = route["price"]
     return {

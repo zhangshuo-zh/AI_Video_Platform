@@ -670,6 +670,8 @@ def test_停止信号被拒绝保留PID与在线心跳(sup, monkeypatch):
     jobs.heartbeat(worker_id, pid, None, "v1")
     monkeypatch.setattr(sup, "_pid_alive", lambda _: True)
 
+    monkeypatch.setattr(sup, "_matches_worker", lambda *_: True)
+
     def deny(pid, sig):
         assert sig == signal.SIGTERM
         raise PermissionError
@@ -746,7 +748,8 @@ def test_force_stop_ignores_foreign_session_group(sup):
     # 暂停 worker，保证 TERM 的待处理状态持续到强停。
     os.kill(proc.pid, signal.SIGSTOP)
     try:
-        assert sup.stop_one(proc.pid, timeout=0)["ok"]
+        result = sup.stop_one(proc.pid, timeout=0)
+        assert result["ok"], result
         assert stranger.poll() is None
     finally:
         if proc.poll() is None:
@@ -754,3 +757,62 @@ def test_force_stop_ignores_foreign_session_group(sup):
         proc.wait()
         stranger.kill()
         stranger.wait()
+
+
+@pytest.mark.parametrize("mismatch", ["time", "token", "script", "legacy", "unknown"])
+def test_worker_registration_never_signals_a_reused_pid(sup, monkeypatch, mismatch):
+    pid = 934512
+    script = sup.BASE_DIR / "worker.py"
+    original = ("start", f"python {script} --supervisor-id original")
+    monkeypatch.setattr(sup, "_process_identity", lambda _: original)
+    marker = sup._write_pid_file(pid, "" if mismatch == "legacy" else "original")
+    identity = {
+        "time": ("other", original[1]),
+        "token": ("start", f"python {script} --supervisor-id other"),
+        "script": ("start", f"editor {script} --supervisor-id original"),
+        "legacy": ("start", "python /tmp/other.py"),
+        "unknown": None,
+    }[mismatch]
+    monkeypatch.setattr(sup, "_process_identity", lambda _: identity)
+    monkeypatch.setattr(sup, "_pid_alive", lambda _: True)
+    monkeypatch.setattr(sup.os, "kill", lambda *_: pytest.fail("禁止向复用的 PID 发信号"))
+    assert not sup.stop_one(pid, timeout=0)["ok"]
+    assert marker.exists()
+    if mismatch == "unknown":
+        assert sup.clean_stale() == [] and marker.exists()
+    else:
+        assert sup.current()["count"] == 0 and sup.current()["stale_pids"] == [pid]
+        assert sup.clean_stale() == [pid] and not marker.exists()
+
+
+def test_worker_stop_rechecks_identity_before_force(sup, monkeypatch):
+    pid = 923456
+    identity = ("start", f"python {sup.BASE_DIR}/worker.py --supervisor-id original")
+    monkeypatch.setattr(sup, "_process_identity", lambda _: identity)
+    sup._write_pid_file(pid, "original")
+    monkeypatch.setattr(sup, "_pid_alive", lambda _: True)
+    signals = []
+
+    def replace_after_term(target, sig):
+        signals.append((target, sig))
+        monkeypatch.setattr(sup, "_process_identity", lambda _: ("other", identity[1]))
+
+    monkeypatch.setattr(sup.os, "kill", replace_after_term)
+    assert not sup.stop_one(pid, timeout=0)["ok"]
+    assert signals == [(pid, signal.SIGTERM)]
+
+
+def test_registered_worker_verifies_after_api_restart(sup, monkeypatch):
+    monkeypatch.setattr(sup, "_heartbeat_written_since", lambda *a, **kw: True)
+    result = sup.start()
+    assert result["ok"], result
+    pid = result["pids"][0]
+    proc = sup._LAUNCHED.pop(pid)
+    try:
+        assert sup._matches_worker(pid, sup._registration(pid)) is True, sup._process_identity(pid)
+        assert sup.current()["pids"] == [pid]
+        assert sup.stop_one(pid, timeout=5)["ok"]
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()

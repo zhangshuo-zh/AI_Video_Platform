@@ -3,6 +3,7 @@ import json
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+from security import PASSWORD_MAX, PASSWORD_MIN, USERNAME_MAX
 
 
 # ---------- 用户与角色（系统设置页） ----------
@@ -33,9 +34,9 @@ class UserOut(BaseModel):
 
 class UserCreateIn(BaseModel):
     # 用户名进 URL 与日志，限成 ASCII，省掉一半的转义问题
-    username: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    username: str = Field(min_length=2, max_length=USERNAME_MAX, pattern=r"^[A-Za-z0-9_.-]+$")
     display_name: str = Field(default="", max_length=40)
-    password: str = Field(min_length=6, max_length=64)
+    password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
     roles: list[str] = []
 
 
@@ -53,7 +54,7 @@ class UserUpdateIn(BaseModel):
 
 
 class PasswordResetIn(BaseModel):
-    new_password: str = Field(min_length=6, max_length=64)
+    new_password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
 
 
 

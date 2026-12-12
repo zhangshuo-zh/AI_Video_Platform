@@ -12,6 +12,17 @@ from proto_cdp_check import CDP
 
 # Mutation mode works on an isolated static copy, never on production source.
 MUTATIONS = {
+    "--mutate-watch": ("js/views/asset-generation-watch.js", "clearTimeout(timer);", ""),
+    "--mutate-late-poll": ("js/views/asset-generation-watch.js", "!isActive() || !Array.isArray(nextGens)", "!Array.isArray(nextGens)"),
+    "--mutate-batch": ("js/views/generate-batch.js", "await refresh();", ""),
+    "--mutate-retries": ("js/util.js", "root.querySelectorAll('[data-retry]')", "[root.querySelector('[data-retry]')]"),
+    "--mutate-drawer": ("js/views/asset-job-drawer.js", "openAdJobId !== jobId || ", ""),
+    "--mutate-submit": ("js/views/generate-submit.js", "if (submitBusy) return;", ""),
+    "--mutate-bytes": ("js/util.js", "toFixed(i ? 1 : 0)", "toFixed(0)"),
+    "--mutate-comfy-cache": ("js/store.js", "window.localStorage.removeItem(key);", ""),
+    "--mutate-fallback": ("js/store.js", "this.resetProject(next);", "this.currentId = next;"),
+    "--mutate-cleanup": ("js/router.js", "if (owner.signal.aborted) fn();", "if (owner.signal.aborted) return;"),
+    "--mutate-stream": ("js/views/pipeline.js", "signal?.addEventListener('abort', closeEs, { once: true });", ""),
     "--mutate-save": (
         "js/views/writing.js",
         "setDirty(ta.value !== submitted);",
@@ -37,6 +48,178 @@ try:
     c.cmd("Runtime.enable")
     c.cmd("Page.navigate", url=f"http://127.0.0.1:{port}/css/app.css")
     time.sleep(0.5)
+    security = c.eval("""(async()=>{
+ const keys=['avp.comfyui.cache.instances','avp.comfyui.cache.ckpt.1'];
+ keys.forEach(k=>localStorage.setItem(k,'private'));
+ const {store}=await import('/js/store.js'), {api}=await import('/js/api.js');
+ const {loadComfyInstances:instances,loadComfyCheckpoints:models}=await import('/js/comfyui.js');
+ const original={...api}, clean=()=>keys.every(k=>localStorage.getItem(k)===null);
+ const login=(id,permissions)=>store.setSession({user:{id},permissions});
+ let calls=0,resolveModels,rejectInstances;
+ try {
+   const purged=clean();
+   api.comfyuiInstances=async()=>{calls++;return [{endpoint:'internal'}]};
+   api.comfyuiCheckpoints=async()=>{calls++;return {ok:true,endpoint:'internal'}};
+   login(1,['system:config']);
+   const admin=(await instances())[0].endpoint==='internal' && (await models()).endpoint==='internal' && clean();
+   api.comfyuiInstances=()=>new Promise((_,reject)=>rejectInstances=reject);
+   api.comfyuiCheckpoints=()=>new Promise(resolve=>resolveModels=resolve);
+   const a=instances({force:true}), b=models({force:true});
+   store.clearSession();login(2,[]);
+   rejectInstances(Error('offline'));resolveModels({ok:true,endpoint:'internal'});
+   const late=!(await a).length && !(await b).ok;
+   const viewer=!(await instances()).length && !(await models()).ok && calls===2;
+   login(3,['job:submit']);
+   api.comfyuiInstances=async()=>[{endpoint:''}];
+   api.comfyuiCheckpoints=async()=>({ok:true,checkpoints:['model']});
+   const editor=(await instances())[0].endpoint==='' && (await models()).checkpoints[0]==='model' && clean();
+   return {purged,admin,late,viewer,editor};
+ } finally {Object.assign(api,original);store.clearSession()}
+})()""")
+    print(json.dumps(security, ensure_ascii=False))
+    assert len(security) == 5 and all(security.values()), security
+    modules = c.eval("""(async()=>{
+ const {api}=await import('/js/api.js'), {store}=await import('/js/store.js');
+ const {fmtBytes,duration,stamp,bindRetryButtons,errorBox}=await import('/js/util.js');
+ const {watchAssetGenerations}=await import('/js/views/asset-generation-watch.js');
+ const {bindAssetJobDrawer}=await import('/js/views/asset-job-drawer.js');
+ const batch=await import('/js/views/generate-batch.js');
+ const {createJobSubmit}=await import('/js/views/generate-submit.js');
+ const old={...api}, tick=()=>new Promise(r=>setTimeout(r,0));
+ const root=document.createElement('main'); document.body.append(root);
+ const find=s=>root.querySelector(s), checks={};
+ try {
+   store.setSession({user:{id:7},permissions:['job:submit','job:read']});
+   checks.format=[null,0,512,1536,1572864,1610612736].map(fmtBytes).join('|')==='—|0 B|512 B|1.5 KB|1.5 MB|1.5 GB'
+     && duration(119999)==='2 分 0 秒' && stamp('2026-01-01 12:23:45')==='2026-01-01 12:23';
+   root.innerHTML=errorBox('A',Error('one'))+errorBox('B',Error('two'));
+   let retries=0; bindRetryButtons(root,()=>retries++);
+   root.querySelectorAll('[data-retry]').forEach(btn=>btn.click());
+   checks.retryAll=retries===2;
+   root.innerHTML='<div data-ad-gens-fold><button data-ad-job-open="7">7</button><button data-ad-job-open="8">8</button></div>'
+     +'<div id="ad-job-drawer" hidden><button id="ad-job-drawer-close"></button><div id="ad-job-drawer-body"></div></div>';
+   let finishOld;
+   api.job=id=>id===7?new Promise(r=>finishOld=r):Promise.resolve({id,status:'failed',prompt_snapshot:'latest'});
+   api.jobArtifacts=async()=>({items:[]});api.jobDiagnosis=async()=>null;
+   bindAssetJobDrawer(root,()=>{});
+   find('[data-ad-job-open="7"]').click();find('[data-ad-job-open="8"]').click();
+   await tick();finishOld({id:7,status:'running',prompt_snapshot:'stale'});await tick();
+   const body=find('#ad-job-drawer-body').textContent;
+   find('#ad-job-drawer-close').click();
+   checks.drawer=body.includes('latest')&&!body.includes('stale')&&find('#ad-job-drawer').hidden;
+   const originalTimer=window.setTimeout, originalClear=window.clearTimeout;
+   let pending=null, active=true, finish, painted=0;
+   const opts={root,projectId:1,a:{id:3},cache:{gens:[{job_id:1,status:'running'}]},
+     isActive:()=>active,pendingJobs:()=>[],renderRecentGensMarkup:()=>{painted++;return 'new'}};
+   try {
+     window.setTimeout=(fn,ms)=>{if(ms!==2500)return originalTimer(fn,ms);pending=fn;return -5};
+     window.clearTimeout=id=>{if(id===-5)pending=null;else originalClear(id)};
+     let stop=watchAssetGenerations(opts);
+     const scheduled=!!pending;active=false;stop();await Promise.resolve();
+     checks.timer=scheduled&&!pending;
+     active=true;api.assetGenerations=()=>new Promise(r=>finish=r);
+     stop=watchAssetGenerations(opts);pending();await Promise.resolve();
+     active=false;stop();finish([{job_id:1,status:'succeeded'}]);await Promise.resolve();
+     checks.latePoll=painted===0 && opts.cache.gens[0].status==='running';
+   } finally {window.setTimeout=originalTimer;window.clearTimeout=originalClear}
+   root.innerHTML='<button id="gen-batch-toggle"></button><button id="gen-batch-select-shown"></button>'
+     +'<button id="gen-batch-retry-btn"></button><div id="rows"><input type="checkbox" data-select-job="9">'
+     +'<input type="checkbox" data-select-job="10" disabled></div>';
+   let refreshed=0, sent;
+   api.retryFailedJobs=async(pid,body)=>{sent=[pid,...body.job_ids];return {retried_count:1}};
+   batch.bindJobBatch({root,rows:find('#rows'),state:{jobs:[{id:9,project_id:4}]},
+     paint:()=>batch.syncBatchBar(root),refresh:async()=>refreshed++});
+   find('#gen-batch-toggle').click();find('#gen-batch-select-shown').click();
+   find('#gen-batch-retry-btn').click();document.querySelector('[data-d-ok]').click();await tick();
+   checks.batch=sent?.join(',')==='4,9' && refreshed===1 && !batch.batchSelectMode && !batch.selectedJobIds.size;
+   root.innerHTML='<button id="jm-submit"></button><div id="jm-error"></div><input id="jm-project" value="4">'
+      +'<input id="jm-capability" value="text"><input id="jm-mode" value="default"><input id="jm-prompt" value="test">';
+   let release, submitted=0, prechecks=0;
+   api.precheckShot=()=>{prechecks++;return new Promise(r=>release=r)};
+   api.submitJob=async()=>{submitted++;return {id:1}};
+   const nop=()=>{};
+   const submit=createJobSubmit({root,readParams:()=>({}),context:()=>({linked:{shotId:1}}),
+       isCloud:()=>false,alive:()=>true,clearDraft:nop,closeJobModal:nop,paintDrafts:nop,refresh:nop,openDrawer:nop});
+   const first=submit.submitJob();void submit.submitJob();
+   const guarded=submit.busy() && find('#jm-submit').disabled && prechecks===1;
+   if(prechecks===1){release({items:[]});await first}
+   checks.doubleSubmit=guarded && submitted===1 && !submit.busy() && !find('#jm-submit').disabled;
+   return checks;
+ } finally {root.remove();store.clearSession();Object.assign(api,old)}
+})()""")
+    print(json.dumps(modules, ensure_ascii=False))
+    assert len(modules) == 7 and all(modules.values()), modules
+    lifecycle = c.eval("""(async()=>{
+ const {store}=await import('/js/store.js');
+ const {api}=await import('/js/api.js');
+ const {renderView}=await import('/js/router.js');
+ const {loadView}=await import('/js/views/index.js');
+ const original={...api}, projects=await loadView('projects'), pipeline=await loadView('pipeline');
+ const oldProjects={...projects}, oldRender=pipeline.render, oldSource=window.EventSource;
+ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+ try {
+   const a={id:1,status:'active'}, b={id:2,status:'active'};
+   api.projects=async()=>[a,b];
+   await store.load();
+   store.episodes=[{id:10}]; store.currentEpisodeId=10;
+   await store.load();
+   const same=store.currentEpisode?.id===10;
+   let resolveOld,rejectOld,resolveContext;
+   api.episodes=()=>new Promise(resolve=>resolveOld=resolve);
+   api.context=()=>new Promise(resolve=>resolveContext=resolve);
+   api.setContext=()=>new Promise((_,reject)=>rejectOld=reject);
+   const oldEpisodes=store.loadEpisodes(1);
+   await store.selectEpisode(11); await tick();
+   api.projects=async()=>[{...a,status:'archived'},b];
+   await store.load();
+   const fallback=store.currentId===2 && !store.episodes.length && store.currentEpisodeId===null;
+   resolveOld([{id:10}]); rejectOld(Error('late')); await oldEpisodes; await tick();
+   const stale=store.currentId===2 && !store.episodes.length && store.currentEpisodeId===null;
+   const context=store.loadContext();
+   store.episodes=[{id:20}]; store.currentEpisodeId=20;
+   api.projects=async()=>[]; await store.load();
+   resolveContext({project_id:2,episode_id:20}); await context;
+   const empty=store.currentId===null && !store.episodes.length && store.currentEpisodeId===null;
+   api.projects=async()=>[b]; await store.load();
+   document.body.innerHTML='<div id="view-root"></div>';
+   const streams=[];
+   window.EventSource=class extends EventTarget {
+     constructor(){super();this.closed=0;streams.push(this)}
+     close(){this.closed++}
+   };
+   let finish,late=0,sync=0;
+   projects.render=async()=>'<section>projects</section>';
+   projects.mount=()=>new Promise(resolve=>finish=()=>resolve(()=>late++));
+   pipeline.render=async()=>'<section><span id="pl-sse-badge"></span></section>';
+   await renderView('projects');
+   await renderView('pipeline');
+   finish(); await tick();
+   const lateCleanup=late===1 && streams[0].closed===0;
+   // 让真实产线 mount 等在详情请求，换页后不能等下一次 SSE 才关连接。
+   pipeline.render=async()=>'<section><span id="pl-sse-badge"></span><button data-open-run="42"></button></section>';
+   await renderView('pipeline');
+   document.querySelector('[data-open-run]').click();
+   let resolveDetail;
+   api.pipelineRun=()=>new Promise(resolve=>resolveDetail=resolve);
+   pipeline.render=async()=>'<section><span id="pl-sse-badge"></span><div id="pl-detail-host"></div></section>';
+   await renderView('pipeline');
+   pipeline.render=async()=>'<section><span id="pl-sse-badge"></span></section>';
+   await renderView('pipeline');
+   const streamClosed=streams.length===4 && streams.slice(0,3).every(es=>es.closed===1);
+   resolveDetail({}); await tick();
+   streams[2].dispatchEvent(new Event('open'));
+   const isolated=streams[3].closed===0;
+   projects.mount=()=>()=>sync++;
+   await renderView('projects'); await renderView('projects');
+   return {same,fallback,stale,empty,lateCleanup,streamClosed,isolated,
+           syncCleanup:sync===1 && streams[3].closed===1};
+ } finally {
+   Object.assign(api,original);Object.assign(projects,oldProjects);
+   pipeline.render=oldRender;window.EventSource=oldSource;
+ }
+})()""")
+    print(json.dumps(lifecycle, ensure_ascii=False))
+    assert len(lifecycle) == 8 and all(lifecycle.values()), lifecycle
     result = c.eval("""(async()=>{
  const {store}=await import('/js/store.js'); const {api}=await import('/js/api.js');
  let rejectFirst; let count=0; api.setContext=()=>++count===1?new Promise((_,r)=>rejectFirst=r):Promise.resolve({});
@@ -74,7 +257,7 @@ try:
             "projectProtected",
         ]
     )
-    print("7/7 通过")
+    print("27/27 通过")
 finally:
     chrome.terminate()
     server.shutdown()

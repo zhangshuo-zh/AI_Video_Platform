@@ -338,7 +338,7 @@ class AssetOut(BaseModel):
                    tags=json.loads(row["tags"] or "[]") if "tags" in keys else [],
                    appearance_attrs=_appearance_attrs_of(row),
                    prop_dimensions=clean_prop_dimensions(json.loads(row["prop_dimensions_json"]))
-                   if "prop_dimensions_json" in keys else {},
+                   if "prop_dimensions_json" in keys else PropDimensions(),
                    stale_derived_paths=stale_derived_paths(row, images),
                    ref_images=images, image_purposes=_image_purposes_of(row, images),
                    created_at=row["created_at"], updated_at=row["updated_at"],

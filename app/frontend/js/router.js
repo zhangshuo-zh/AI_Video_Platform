@@ -15,7 +15,33 @@ let firstPaint = true;
 // 这里是所有渲染的唯一入口，所以在这一处判一次，十四个视图一起受益。
 let renderSeq = 0;
 let disposeView = null;
-function disposeCurrent() { disposeView?.(); disposeView = null; }
+function disposeCurrent() {
+  const dispose = disposeView;
+  disposeView = null;
+  dispose?.();
+}
+
+// 以实际卸载为界。导航被编辑守卫取消时，当前页仍应保留资源。
+function mountView(view, root) {
+  const owner = new AbortController();
+  let cleanup = null;
+  disposeView = () => {
+    owner.abort();
+    cleanup?.();
+  };
+  function register(fn) {
+    if (typeof fn !== 'function') return;
+    if (owner.signal.aborted) fn();
+    else cleanup = fn;
+  }
+  const result = view.mount?.(root, owner.signal);
+  if (typeof result?.then === 'function') {
+    Promise.resolve(result).then(register).catch((err) => {
+      owner.abort();
+      console.error('[router] 视图初始化或清理失败', err);
+    });
+  } else register(result);
+}
 
 /**
  * 重绘会替换整个 `#view-root`，焦点与滚动位置默认一起丢。
@@ -197,8 +223,7 @@ export async function renderView(id) {
   if (seq !== renderSeq) { dropMoveWatch(); return; }  // 已有更晚的导航在跑，这份作废
   disposeCurrent();
   root.innerHTML = html;
-  const cleanup = view.mount?.(root);
-  disposeView = typeof cleanup === 'function' ? cleanup : null;          // 视图自己绑事件，路由不掺和
+  mountView(view, root);
   // 夜间主题的把 `<select>` 换成自绘下拉，必须**在这一次渲染里就做完**。
   // 原来只靠 `app.js` 的 MutationObserver 补，带 80ms 去抖——于是每次重绘
   // （包括切项目）都先摆出原生 select、80ms 后才换成自绘的那个，两者宽度不同

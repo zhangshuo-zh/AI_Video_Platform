@@ -445,7 +445,7 @@ def scenario_two(ctx):
     check("2.1 一屏给齐八段（设定/资产/关键帧/视频/音频/预览/审核/可合成）",
           all(k in board for k in keys), "／".join(keys))
 
-    updated = update_shot(
+    update_shot(
         shot, summary="掌灯人把灯举过头顶，等一个迟到三年的人",
         prompt="夜，灯市长街，人物居中", duration=6,
         asset_ids=[ctx["character"]["id"], ctx["scene"]["id"]],
@@ -788,7 +788,7 @@ def scenario_six(ctx=None):
         return
 
     project, episode = new_project("场景六")
-    shot = add_shot(episode["id"], "掌灯人举灯等在灯柱下", duration=5)
+    add_shot(episode["id"], "掌灯人举灯等在灯柱下", duration=5)
     templates = must("/api/pipeline/templates")
     video_only = next((t for t in templates if t["name"] == "视频生产"), None)
     check("6.1 产线模板可见", video_only is not None,

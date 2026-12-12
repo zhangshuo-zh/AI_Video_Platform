@@ -14,6 +14,13 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 KEY_LEN = 32
 
+# 新建与重置沿用既有规则。登录和原密码为早期改密、环境引导的长凭据留兼容空间。
+USERNAME_MAX = 32
+PASSWORD_MIN = 6
+PASSWORD_MAX = 64
+LOGIN_USERNAME_MAX = 128
+LOGIN_PASSWORD_MAX = 1024
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)

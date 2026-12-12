@@ -16,7 +16,7 @@ import uuid
 
 import jobfiles
 from config import (COMPOSE_FPS, COMPOSE_HEIGHT, COMPOSE_WIDTH)
-from db import get_conn, transaction
+from db import transaction
 from repositories.compositions import compositions
 from repositories.content import episodes
 from repositories.jobs import jobs as job_repo
@@ -168,11 +168,7 @@ def publish_composition(prepared, created_by: int | None, pipeline_run_id: int |
                 timeline=timeline, params=frozen, job_id=job["id"],
                 created_by=created_by)
             # 参数里的 composition_id 要等行建出来才知道；回填到同一事务里
-            with get_conn() as conn:
-                conn.execute(
-                    """UPDATE job SET params_json = ? WHERE id = ?""",
-                    (json.dumps({"composition_id": row["id"], **frozen},
-                                ensure_ascii=False, sort_keys=True), job["id"]))
+            compositions.bind_job(job["id"], {"composition_id": row["id"], **frozen})
     except sqlite3.IntegrityError as exc:
         raise CompositionConflict(
             f"这一集的成片版本刚被另一次请求占用（{exc}）；刷新后再点一次") from exc

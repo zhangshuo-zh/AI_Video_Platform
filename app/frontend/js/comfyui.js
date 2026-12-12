@@ -1,36 +1,21 @@
 import { api } from './api.js';
+import { store } from './store.js';
 import { escapeHtml } from './util.js';
 
 const CKPT_STORAGE_KEY = 'avp.comfyui.checkpoint';
 const LORA_STORAGE_KEY = 'avp.comfyui.lora';
 const INST_STORAGE_KEY = 'avp.comfyui.instance_id';
-const INST_CACHE_KEY = 'avp.comfyui.cache.instances';
-const CKPT_CACHE_PREFIX = 'avp.comfyui.cache.ckpt.';
 const CACHE_TTL_MS = 120_000;
 const STALE_TTL_MS = 1_800_000;
 
-const ckptCache = new Map();
-const ckptInflight = new Map();
-let instCache = null;
-let instCachedAt = 0;
-let instInflight = null;
-
-function readJsonCache(key) {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.at !== 'number') return null;
-    return parsed;
-  } catch {
-    return null;
+// 登录后换一份内存缓存。旧请求即使晚返回，也只能写它自己的会话。
+const sessions = new WeakMap();
+function optionsCache() {
+  if (!store.user || !(store.can('job:submit') || store.can('system:config'))) return null;
+  if (!sessions.has(store.user)) {
+    sessions.set(store.user, { checkpoints: new Map(), pending: new Map() });
   }
-}
-
-function writeJsonCache(key, data) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify({ at: Date.now(), data }));
-  } catch { /* ignore storage restrictions */ }
+  return sessions.get(store.user);
 }
 
 function readStorage(key) {
@@ -86,34 +71,28 @@ export function rememberInstanceId(id) {
 }
 
 export async function loadComfyInstances({ force = false } = {}) {
+  const cache = optionsCache();
+  if (!cache) return [];
   const now = Date.now();
-  if (!instCache) {
-    const stored = readJsonCache(INST_CACHE_KEY);
-    if (stored && Array.isArray(stored.data) && now - stored.at < STALE_TTL_MS) {
-      instCache = stored.data;
-      instCachedAt = stored.at;
-    }
-  }
   const fetchFresh = () => {
-    if (instInflight) return instInflight;
-    instInflight = api.comfyuiInstances()
+    if (cache.inflight) return cache.inflight;
+    cache.inflight = api.comfyuiInstances()
       .then((rows) => {
-        instCache = Array.isArray(rows) ? rows : [];
-        instCachedAt = Date.now();
-        writeJsonCache(INST_CACHE_KEY, instCache);
-        return instCache;
+        cache.instances = Array.isArray(rows) && cache === optionsCache() ? rows : [];
+        cache.updatedAt = Date.now();
+        return cache.instances;
       })
-      .catch(() => instCache || [])
+      .catch(() => cache === optionsCache() ? cache.instances || [] : [])
       .finally(() => {
-        instInflight = null;
+        cache.inflight = null;
       });
-    return instInflight;
+    return cache.inflight;
   };
-  if (!force && instCache) {
-    if (now - instCachedAt < CACHE_TTL_MS) return instCache;
-    if (now - instCachedAt < STALE_TTL_MS) {
+  if (!force && cache.instances) {
+    if (now - cache.updatedAt < CACHE_TTL_MS) return cache.instances;
+    if (now - cache.updatedAt < STALE_TTL_MS) {
       void fetchFresh();
-      return instCache;
+      return cache.instances;
     }
   }
   return fetchFresh();
@@ -122,18 +101,15 @@ export async function loadComfyInstances({ force = false } = {}) {
 export async function loadComfyCheckpoints({ instanceId = null, force = false } = {}) {
   const key = instanceId ? String(instanceId) : '';
   const now = Date.now();
-  let hit = ckptCache.get(key);
-  if (!hit) {
-    const stored = readJsonCache(`${CKPT_CACHE_PREFIX}${key || 'default'}`);
-    if (stored && stored.data && stored.data.ok && now - stored.at < STALE_TTL_MS) {
-      hit = { at: stored.at, data: stored.data };
-      ckptCache.set(key, hit);
-    }
-  }
+  const cache = optionsCache();
+  if (!cache) return { ok: false, error: '需要提交作业或配置系统的权限' };
+  const { checkpoints: ckptCache, pending: ckptInflight } = cache;
+  const hit = ckptCache.get(key);
   const fetchFresh = () => {
     if (ckptInflight.has(key)) return ckptInflight.get(key);
     const req = api.comfyuiCheckpoints(instanceId || null)
       .then((res) => {
+        if (cache !== optionsCache()) return { ok: false, error: '会话已切换' };
         const data = {
           ok: Boolean(res?.ok),
           endpoint: res?.endpoint || '',
@@ -147,7 +123,6 @@ export async function loadComfyCheckpoints({ instanceId = null, force = false } 
           error: res?.error || '',
         };
         ckptCache.set(key, { at: Date.now(), data });
-        if (data.ok) writeJsonCache(`${CKPT_CACHE_PREFIX}${key || 'default'}`, data);
         return data;
       })
       .catch((err) => ({
@@ -187,7 +162,7 @@ export function instanceOptionsMarkup(instances, selectedId = '') {
   const hasMatch = picked && rows.some((r) => String(r.id) === picked);
   return rows.map((r, idx) => {
     const isSel = hasMatch ? String(r.id) === picked : idx === 0;
-    const label = r.display_name ? `${r.display_name} (${r.endpoint})` : r.endpoint;
+    const label = [r.display_name, r.endpoint && `(${r.endpoint})`].filter(Boolean).join(' ') || `实例 #${r.id}`;
     return `<option value="${escapeHtml(String(r.id))}"${isSel ? ' selected' : ''}>${escapeHtml(label)}</option>`;
   }).join('');
 }
@@ -317,7 +292,7 @@ export function resolveComfyAutoLora(rawLora, {
   if (rawLora !== 'auto') {
     return isLoraCompatibleWithCheckpoint(rawLora, ckpt) ? rawLora : '';
   }
-  if (/qwen[-_]?image|flux[-_.]?3/i.test(ckpt)) return '';
+  if (/qwen[-_]?image|flux[-_.]?3|z[-_]?image|krea[-_]?2/i.test(ckpt)) return '';
   let candidate = '';
   if (/flux[-_.]?2[-_.]?klein/i.test(ckpt)) {
     candidate = /base/i.test(ckpt) ? '' : 'f2k_4B_consist_20260314.safetensors';

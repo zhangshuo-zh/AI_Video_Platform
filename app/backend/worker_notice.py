@@ -25,8 +25,8 @@ from __future__ import annotations
 from log import get_logger as _get_logger
 import sqlite3
 
-
-from db import get_conn
+from repositories import notifications as notification_repo
+from repositories.jobs_parts import observations
 
 _audit_log = _get_logger(__name__)
 
@@ -43,13 +43,7 @@ def queued_by_project() -> dict[int, int]:
     走的是"作业失败"那条通知，不是"队列停了"这条。
     """
     try:
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT project_id, COUNT(*) AS n
-                     FROM job
-                    WHERE status = 'queued' AND project_id IS NOT NULL
-                    GROUP BY project_id""").fetchall()
-        return {int(r["project_id"]): int(r["n"]) for r in rows}
+        return observations.queued_by_project()
     except (sqlite3.Error, TypeError, ValueError) as exc:
         _audit_log.debug("queued_by_project_fallback error=%s", type(exc).__name__)
         return {}
@@ -100,11 +94,7 @@ def resolve_offline() -> int:
     # `heartbeat` 里那条 prune 也是为同样的事被优化过（见 lease.py 的注释），
     # 这里犯的是同一个错。先 SELECT 一次（读不挡写），没有就直接返回。
     try:
-        with get_conn() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM notification WHERE kind = 'worker_offline'"
-            ).fetchone()
-        if not row or not row["n"]:
+        if not notification_repo.any_of_kind("worker_offline"):
             return 0
     except (sqlite3.Error, TypeError, ValueError) as exc:
         _audit_log.debug("resolve_offline_fallback error=%s", type(exc).__name__)
@@ -117,12 +107,9 @@ def resolve_offline() -> int:
             audience=f"project:{project_id}",
             dedupe_key=f"{DEDUPE_PREFIX}:{project_id}")
     # 项目后来没活了也别留着旧通知：把库里所有未结的掉线条目一并清掉。
-    # 走到这里说明确实有条目（上面 COUNT 过），所以这条 DELETE 不是空转。
+    # 前面已查到掉线通知，这里清理不再关联排队作业的条目。
     try:
-        with get_conn() as conn:
-            cur = conn.execute(
-                "DELETE FROM notification WHERE kind = 'worker_offline'")
-            cleared = max(cleared, cur.rowcount)
+        cleared = max(cleared, notification_repo.delete_kind("worker_offline"))
     except (sqlite3.Error, TypeError, ValueError) as exc:
         _audit_log.debug("resolve_offline_fallback error=%s", type(exc).__name__)
         pass

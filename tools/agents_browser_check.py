@@ -28,8 +28,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -104,7 +102,6 @@ def prepare_env():
 
 def mint_admin_session():
     """给副本库里那个 admin 账号铸一个会话：不猜口令，也不改口令。"""
-    import sqlite3
     from datetime import datetime, timedelta
 
     from db import get_conn
@@ -279,7 +276,6 @@ def main():
               chips == ["工作台", "智能体配置"], str(chips))
 
         # ---------- 总览 ----------
-        stats = P.eval_js(cdp, "[...document.querySelectorAll('.view.on .stat')]")
         stat_vals = P.eval_js(cdp, "[...document.querySelectorAll('.view.on .stat-n')]"
                                    ".map(e => e.textContent.trim())")
         check("四个数真的渲染出来", len(stat_vals or []) == 4, str(stat_vals))
@@ -347,8 +343,8 @@ def main():
         check("点「场景调用策略 →」真的落到模型中心·调用策略页",
               hash_after == "#models/2", str(hash_after))
 
-        # ---------- 工作台：ChatGPT 折叠、详情与签字 ----------
-        go(cdp, f"{BASE}/#agents")
+        # 前一步打开了配置页，裸 #agents 会恢复上次页签。明确回到工作台。
+        go(cdp, f"{BASE}/#agents/0")
         dump("agents/0")
         cg_folded = P.eval_js(cdp, "(() => { const d = document.querySelector('details[data-chatgpt-plan]');"
                                    "return d ? !d.open : null; })()")

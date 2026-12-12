@@ -54,7 +54,6 @@ const FINISHED = ['completed', 'completed_with_errors', 'failed', 'cancelled'];
  * 兜底：响应没带（老后端）就原样显示事件码，不显示空白。
  */
 let eventLabels = {};
-let pipelineEs = null;
 
 function eventLabel(eventType) {
   return eventLabels[eventType] || eventType;
@@ -314,7 +313,7 @@ function detailHtml(detail) {
  * `by_currency = {CNY: ..., USD: ...}` 且 `cost_micros` 为 `null`，
  * 这里就逐币种列出来——每个数都是真和，不再是一个既不是 A 也不是 B 的加法。
  */
-function money(cost) {
+export function money(cost) {
   const by = cost?.by_currency || {};
   const codes = Object.keys(by);
   if (!codes.length) return '—';
@@ -760,7 +759,7 @@ export default {
     </section>`;
   },
 
-  async mount(root) {
+  async mount(root, signal) {
     // 空状态里的「去项目中心选」：一条直达，别让人自己去找侧栏
     root.querySelector('#pipeline-topick')?.addEventListener('click', () => {
       window.dispatchEvent(new CustomEvent('app:go', { detail: 'projects' }));
@@ -770,10 +769,12 @@ export default {
     bindSubChips(root, (i) => { setSub('pipeline', i); refresh(); });
 
     const sseBadge = root.querySelector('#pl-sse-badge');
+    let pipelineEs = null;
     const closeEs = () => {
       if (pipelineEs) { pipelineEs.close(); pipelineEs = null; }
     };
-    closeEs();
+    // 详情可能尚未返回，路由卸载时也必须立刻断开本次挂载自己的连接。
+    signal?.addEventListener('abort', closeEs, { once: true });
     const alive = () => Boolean(sseBadge && sseBadge.isConnected);
     if (typeof EventSource !== 'undefined') {
       let lastSig = null;

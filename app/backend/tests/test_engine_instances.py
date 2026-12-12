@@ -585,7 +585,7 @@ def test_ComfyUI模型列表普通用户可读(as_role, comfyui_instance, monkey
     assert response.status_code == 200
     assert response.json() == {
         "ok": True,
-        "endpoint": comfyui_instance["endpoint"],
+        "endpoint": "",
         "display_name": comfyui_instance["display_name"],
         "checkpoints": checkpoints,
         "recommended": recommended,
@@ -694,10 +694,10 @@ def test_ComfyUI模型列表查询失败(as_role, comfyui_instance, monkeypatch,
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is False
-    assert body["endpoint"] == comfyui_instance["endpoint"]
+    assert body["endpoint"] == ""
     assert body["display_name"] == comfyui_instance["display_name"]
     assert body["checkpoints"] == [] and body["recommended"] == ""
-    assert error in body["error"]
+    assert "查询失败" in body["error"] and error not in body["error"]
 
 
 def test_comfyui_preflight_checks_selected_instance(as_role, comfyui_instance, monkeypatch):
@@ -722,7 +722,7 @@ def test_comfyui_preflight_checks_selected_instance(as_role, comfyui_instance, m
     assert response.status_code == 200, response.text
     assert response.json() == {
         "ok": True,
-        "endpoint": comfyui_instance["endpoint"],
+        "endpoint": "",
         "display_name": comfyui_instance["display_name"],
         "node_count": 3,
         "placeholders": ["{{prompt}}", "{{style}}"],
@@ -1323,7 +1323,6 @@ def test_comfyui_resume_allows_resubmit_when_old_instance_gone(as_role, fresh_pr
     from repositories.jobs import jobs
     from runners_pkg.image import _comfyui_resume
 
-    editor = as_role("editor")
     project_id = fresh_project()
     with get_conn() as conn:
         conn.execute(
@@ -1349,3 +1348,35 @@ def test_comfyui_resume_allows_resubmit_when_old_instance_gone(as_role, fresh_pr
         ).lastrowid
 
     assert _comfyui_resume(jobs.get(c), "https://new.example") == {}
+
+
+def test_comfy_roles_and_upstream_redaction(as_role, comfyui_instance, monkeypatch):
+    endpoint = comfyui_instance["endpoint"]
+    iid = comfyui_instance["id"]
+    calls = []
+
+    def offline(*args, **kwargs):
+        calls.append(True)
+        raise OSError(f"{endpoint}/private?secret=never-public")
+
+    monkeypatch.setattr(engines, "_comfyui_loader_models", offline)
+    monkeypatch.setattr(engines, "_fetch_json", offline)
+    for role in ("viewer", "editor", "admin"):
+        c = as_role(role)
+        base = "/api/engines/comfyui/"
+        results = [
+            c.get(base + "instances"),
+            c.get(base + f"checkpoints?instance_id={iid}"),
+            c.post(base + "preflight", json={"workflow_json": '{"1":{"class_type":"SaveImage"}}',
+                                            "instance_id": iid}),
+        ]
+        if role == "viewer":
+            assert [r.status_code for r in results] == [403] * 3 and not calls
+            continue
+        assert [r.status_code for r in results] == [200] * 3
+        for r in results:
+            assert "never-public" not in r.text
+            assert (endpoint in r.text) == (role == "admin")
+        assert any(row["id"] == iid for row in results[0].json())
+        assert all("查询失败" in r.json()["error"] for r in results[1:])
+    assert len(calls) == 4

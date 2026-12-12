@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """资产详情页 ＋ 文本提取分诊页 ＋ 三个工作区的公共件：真浏览器验收。
 
-为什么要补：2026-11-09 的覆盖面盘点里，`asset-detail.js`（408 行）、
+为什么要补：2026-11-09 的覆盖面盘点里，`asset-detail.js`、
 `asset-triage.js`（296 行）、`asset-workspaces.js`（102 行）从来没被任何浏览器
 门禁打开过。`assets.js` 与 `writing.js` 上一轮刚补（见
 `tools/writing_assets_browser_check.py`），这三个是同一批剩下的。后端有
@@ -728,6 +728,199 @@ def check_reference_history(cdp, project_id: int, check) -> None:
           shown and shots.get(shot_id)["first_frame_image"] == old)
 
 
+def check_asset_generation_editor(cdp, project_id: int, check) -> None:
+    from repositories.content import assets
+
+    aid = assets.create(project_id, "prop", "生成编辑验收", "", "")["id"]
+    go(cdp, f"{BASE}/#assets/0/a{aid}")
+    assert wait_css(cdp, "#ad-ai-translate")
+    translated = cdp.eval("""(async () => {
+      const {api} = await import('/js/api.js');
+      const original = api.assetTranslatePrompt;
+      const zh = document.querySelector('#ad-prompt');
+      const en = document.querySelector('#ad-prompt-en');
+      const btn = document.querySelector('#ad-ai-translate');
+      const edit = value => {
+        zh.value = value;
+        zh.dispatchEvent(new Event('input', {bubbles:true}));
+      };
+      const waitButton = async () => {
+        for (let i = 0; i < 40 && btn.disabled; i++) await new Promise(r => setTimeout(r, 50));
+      };
+      let sent;
+      try {
+        let finish;
+        api.assetTranslatePrompt = (_pid, body) => {
+          sent = body.consistency_prompt;
+          return new Promise(resolve => { finish = resolve; });
+        };
+        edit('旧中文');
+        btn.click();
+        edit('新中文');
+        finish?.({image_prompt_en: 'old translation'});
+        await waitButton();
+        const ignored = en.value === '' && sent === '旧中文';
+        api.assetTranslatePrompt = async () => ({image_prompt_en: 'new translation'});
+        btn.click();
+        await waitButton();
+        return {ignored, current: en.value === 'new translation',
+          source: JSON.parse(document.querySelector('#ad-prompt-en-source').value)};
+      } finally {
+        api.assetTranslatePrompt = original;
+      }
+    })()""")
+    check("迟到的 AI 译稿不覆盖新草稿，重译时记录最新中文来源",
+          translated == {"ignored": True, "current": True, "source": "新中文"}, str(translated))
+
+    check_setup = cdp.eval("""(async () => {
+      const {api} = await import('/js/api.js');
+      const run = window.__detailGeneration = {probeIds: []};
+      api.comfyuiInstances = async () => [
+        {id: 731, display_name: '节点一'}, {id: 732, display_name: '节点二'},
+      ];
+      api.comfyuiCheckpoints = id => {
+        run.probeIds.push(id);
+        const data = {ok:true, checkpoints:[id === 732 ? 'qwen-image-732.safetensors' : 'flux-731.safetensors']};
+        if (run.pauseProbe) return new Promise(resolve => { run.resume = () => resolve(data); });
+        return Promise.resolve(data);
+      };
+      api.enqueueAssetGeneration = async (pid, aid, body) => {
+        run.batch = {pid, aid, steps:body.steps};
+        return [{id:8831, status:'waiting'}];
+      };
+      const select = document.querySelector('#ad-tv-model');
+      if (![...select.options].some(o => o.value === 'local|comfyui|comfyui-workflow'))
+        select.add(new Option('ComfyUI', 'local|comfyui|comfyui-workflow'));
+      if (document.querySelector('#ad-gen-studio-body').hidden) document.querySelector('#ad-studio-collapse').click();
+      select.value = 'local|comfyui|comfyui-workflow';
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+      return select.value;
+    })()""")
+    assert check_setup == "local|comfyui|comfyui-workflow"
+    assert wait_css(cdp, '#ad-tv-instance option[value="732"]')
+    cdp.eval("""(() => {
+      const sel = document.querySelector('#ad-tv-instance');
+      sel.value = '732';
+      sel.dispatchEvent(new Event('change', {bubbles:true}));
+    })()""")
+    configured = wait_css(cdp, '#ad-tv-checkpoint option[value="qwen-image-732.safetensors"]')
+    check("切换 ComfyUI 节点实例后权重列表随节点更新",
+          configured and cdp.eval("window.__detailGeneration.probeIds.includes(732)"))
+    # 继续从同一资产发起真实保存，隔离模型探测与图片批次提交。
+    cdp.eval("""(() => {
+      const run = window.__detailGeneration;
+      const mode = document.querySelector('#ad-tv-mode');
+      mode.value = 'single';
+      mode.dispatchEvent(new Event('change', {bubbles:true}));
+      document.querySelector('#ad-tv-checkpoint').value = 'qwen-image-732.safetensors';
+      document.querySelector('#ad-tv-checkpoint').dispatchEvent(new Event('change', {bubbles:true}));
+      const field = document.querySelector('#ad-summary');
+      const edit = value => {
+        field.value = value;
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+      };
+      edit('发起生成时的简介');
+      field.dataset.beforeProbe = '1';
+      run.pauseProbe = true;
+      document.querySelector('#ad-save-tv').click();
+      edit('探测时继续输入的简介');
+      run.pauseProbe = false;
+      run.resume?.();
+    })()""")
+    refreshed = wait_css(cdp, '#ad-summary:not([data-before-probe])')
+    batch = cdp.eval("window.__detailGeneration.batch || null")
+    steps = (batch or {}).get("steps", [])
+    check("单张设定图批次使用选中的节点与权重",
+          batch and batch["pid"] == project_id and batch["aid"] == aid and len(steps) == 1
+          and steps[0].get("engine_instance_id") == 732
+          and steps[0]["params"].get("checkpoint") == "qwen-image-732.safetensors", str(steps)[:150])
+    check("保存并生成只确认 ComfyUI 探测前提交的字段",
+          refreshed and assets.get(aid)["summary"] == "发起生成时的简介"
+          and cdp.eval("document.querySelector('#ad-summary').value") == "探测时继续输入的简介"
+          and wait_css(cdp, '#ad-save.is-dirty'))
+
+
+def check_form_and_cover(cdp, project_id: int, check) -> None:
+    from PIL import Image
+    from config import FILES_DIR
+    from repositories.content import assets
+
+    aid = assets.create(project_id, "prop", "草稿与封面", "", "")["id"]
+    paths = [f"{aid}/{color}.png" for color in ("red", "blue")]
+    for path, color in zip(paths, ("red", "blue")):
+        (FILES_DIR / path).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (64, 64), color).save(FILES_DIR / path)
+        assets.add_image(aid, path)
+    go(cdp, f"{BASE}/#assets/0/a{aid}")
+    assert wait_css(cdp, "#ad-summary")
+    # 在同一个事件循环内继续输入，确保第二次修改发生在保存响应之前。
+    cdp.eval("""(() => {
+      const field = document.querySelector('#ad-summary');
+      const edit = value => {
+        field.value = value;
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+      };
+      field.dataset.original = '1';
+      edit('提交的简介');
+      document.querySelector('#ad-save').click();
+      edit('继续编辑的简介');
+    })()""")
+    refreshed = wait_css(cdp, '#ad-summary:not([data-original])')
+    draft = cdp.eval("document.querySelector('#ad-summary')?.value")
+    dirty = cdp.eval("!!document.querySelector('#ad-save.is-dirty')")
+    protected = cdp.eval("!window.dispatchEvent(new Event('beforeunload', {cancelable:true}))")
+    check("保存响应只确认已提交的字段，保留提交后继续输入的草稿",
+          refreshed and assets.get(aid)["summary"] == "提交的简介" and draft == "继续编辑的简介" and dirty and protected)
+    # 从独立的编辑动作开始测封面刷新，避免上一个断言失败时连带误报。
+    cdp.eval("""(() => {
+      const field = document.querySelector('#ad-summary');
+      field.value = '更换封面前的草稿';
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+    })()""")
+    cdp.eval("""(() => {
+      document.querySelector('[data-ad-tab="refs"]').click();
+      document.querySelector('[data-cover]').click();
+    })()""")
+    changed = wait_css(cdp, f'.ad-img.cover img[data-ref-path="{paths[1]}"]')
+    check("更换参考图封面后页面与入库顺序一致",
+          changed and json.loads(assets.get(aid)["ref_images"]) == paths[::-1])
+    if not changed:
+        # 已记录封面刷新失败，重新读版本再测保存，避免旧版本冲突影响后续用例。
+        cdp.eval("window.dispatchEvent(new CustomEvent('app:refresh'))")
+        wait_css(cdp, f'.ad-img.cover img[data-ref-path="{paths[1]}"]')
+    cdp.eval("""(() => {
+      document.querySelector('[data-ad-tab="basic"]').click();
+      document.querySelector('#ad-save').click();
+    })()""")
+    clean = wait_css(cdp, '#ad-save:not(.is-dirty):not([disabled])')
+    check("切换封面后仍能保存草稿并解除离开保护",
+          clean and assets.get(aid)["summary"] == "更换封面前的草稿"
+          and cdp.eval("window.dispatchEvent(new Event('beforeunload', {cancelable:true}))"))
+
+
+def check_scale_card(cdp, project_id: int, check) -> None:
+    from PIL import Image
+    from config import FILES_DIR
+    from repositories.content import assets
+
+    aid = assets.create(project_id, "prop", "尺度卡验收", "", "", prop_dimensions={"length_mm": 320})["id"]
+    cover = f"{aid}/front.png"
+    (FILES_DIR / cover).parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 64), "red").save(FILES_DIR / cover)
+    assets.replace_image_slot(aid, cover, "正面全貌")
+    go(cdp, f"{BASE}/#assets/0/a{aid}")
+    assert wait_css(cdp, "[data-prop-scale-card]")
+    cdp.eval("""(() => {
+      document.querySelector('[data-ad-tab="refs"]').click();
+      document.querySelector('[data-prop-scale-card]').click();
+    })()""")
+    wait_css(cdp, f'img[data-ref-path]:not([data-ref-path="{cover}"])')
+    purposes = json.loads(assets.get(aid)["image_purposes"])
+    cards = [path for path, purpose in purposes.items() if purpose == "比例对照"]
+    shown = cdp.eval("[...document.querySelectorAll('img[data-ref-path]')].map(img => img.dataset.refPath)")
+    check("生成尺度卡后当前道具图库直接显示新卡", len(cards) == 1 and cards[0] in shown, str(shown))
+
+
 def check_second_batch(cdp, project_id: int, check) -> None:
     from PIL import Image
 
@@ -836,6 +1029,13 @@ def main() -> int:
         cdp.cmd("Network.setCookie", name="fv_session", value=token,
                 url=BASE, path="/", httpOnly=True)
 
+        check_asset_generation_editor(cdp, seed["project_id"], check)
+        if "--generation-editor-only" in sys.argv:
+            passed = sum(ok for _, ok, _ in results)
+            print(f"\n{passed}/{len(results)} 通过")
+            return int(passed != len(results))
+        check_form_and_cover(cdp, seed["project_id"], check)
+        check_scale_card(cdp, seed["project_id"], check)
         check_second_batch(cdp, seed["project_id"], check)
         if "--second-batch-only" in sys.argv:
             passed = sum(ok for _, ok, _ in results)
@@ -1470,9 +1670,15 @@ def main() -> int:
 # 变异清单：每条都在本机真跑过一遍（改一行 → 跑 → 看到指定的那条红 → 改回）。
 # 不做这一步的"全绿"没有信息量：断言写错的绿与被测代码正确的绿长得一模一样。
 MUTATIONS = """
+asset-detail-ai.js 移除中文来源比较 → 迟到的 AI 译稿不覆盖新草稿 红
+asset-detail-models.js 权重探测忽略实例 ID → 切换 ComfyUI 节点实例后权重列表随节点更新 红
+asset-detail-generation.js 探测返回后才读取字段快照 → 保存并生成只确认 ComfyUI 探测前提交的字段 红
+asset-detail-form.js 用当前值覆盖已提交字段快照 → 保存响应只确认已提交的字段 红
+asset-detail-references.js 设封面后跳过刷新 → 更换参考图封面后页面与入库顺序一致 红
+asset-detail-references.js 移除生成尺度卡后的 refresh() → 生成尺度卡后当前道具图库直接显示新卡 红
 1. asset-detail.js  已有资产的参考图页签计数加一
      → 已填角色、空白角色的实际页签计数                   红
-2. asset-detail.js  道具快速新建的「备选方案」改为服饰类型
+2. asset-detail-variants.js  道具快速新建的「备选方案」改为服饰类型
      → 道具快速新建只提供道具形态和备选方案               红
 3. asset-triage.js:109  同名／别名那个三元改成写死 '同名'
      → 别名命中的候选在它自己那一行说「别名命中」            红
@@ -1486,27 +1692,27 @@ MUTATIONS = """
      → 详情页交棒到资产创作：工作区切过去且选中那一条资产    红
 8. asset-triage.js:110  镜头也放进"可接受"那一支（去掉 kind !== 'shot'）
      → 镜头候选只给 Markdown 导出，不给接受／拒绝／合并钮    红
-9. asset-detail.js  快速新建形态不向 run 传入保存按钮
+9. asset-detail-variants.js  快速新建形态不向 run 传入保存按钮
      → 快速新建保存时显示进行中态，成功后回显形态          红
 10. asset-detail.js  移除全局资产的不可收回提示
      → 全局资产不给「升为全局」勾选框，并说明不能收回     红
-11. asset-detail.js  表情任务提交后提前删掉相同用途的旧图
+11. asset-detail-generation.js  表情任务提交后提前删掉相同用途的旧图
      → 表情任务排队时旧表情和定妆照仍可用、入槽失败保留旧图并显示重试  红
-12. asset-detail.js  入槽请求省略 replace_purpose
+12. asset-detail-generation.js  入槽请求省略 replace_purpose
      → 重试成功只替换同用途的图并撤下进度提示             红
-13. asset-detail.js  删除形态时忽略取消结果
+13. asset-detail-variants.js  删除形态时忽略取消结果
      → 取消删除会关闭确认框并保留形态和图片               红
-14. asset-detail.js  删除形态成功后不刷新当前详情
+14. asset-detail-variants.js  删除形态成功后不刷新当前详情
      → 确认删除后停在形态页，清除所选形态和图片           红
-15. asset-detail.js  从队列指令里移除形态名称和变化草稿
+15. asset-detail-variants.js  从队列指令里移除形态名称和变化草稿
      → 场景 AI 补全的队列快照保留形态名和草稿            红
-16. asset-detail.js  视角生图时把场景保留要求放回变化之前
+16. asset-detail-variants.js  视角生图时把场景保留要求放回变化之前
      → 视角生图先送出 AI 的可见变化，再保留场景结构      红
-17. asset-detail.js  默认道具设定集重新包含使用状态
+17. asset-detail-models.js  默认道具设定集重新包含使用状态
      → 道具基础设定集默认三张                           红
-18. asset-detail.js  使用状态模板重新要求掀盖
+18. asset-detail-generation.js  使用状态模板重新要求掀盖
      → 整套、主图和形态的使用状态提示词检查              红
-19. asset-detail.js  按主图补全时默认勾选使用状态
+19. asset-detail-generation.js  按主图补全时默认勾选使用状态
      → 从主图和形态补全时使用状态默认不勾选              红
 20. assets.js  批图清单重新列入可选使用状态槽位
      → Codex 批图清单按基础槽位列出道具图片              红

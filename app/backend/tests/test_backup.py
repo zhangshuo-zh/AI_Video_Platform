@@ -69,3 +69,35 @@ def test_备份被改过就拒绝恢复(sandbox):
         backup.verify(target)
     with pytest.raises(RuntimeError):
         backup.restore(target, yes=True)
+
+
+def test_real_schema_wal_restore_and_version_mismatch(sandbox, monkeypatch):
+    from contextlib import closing
+    import json
+    import migrate
+
+    path = sandbox / "migrated.db"
+    monkeypatch.setattr(migrate, "DB_PATH", path)
+    monkeypatch.setattr(backup, "DB_PATH", path)
+    migrate.migrate(verbose=False)
+    latest = max(int(p.name.split("_")[0]) for p in migrate.MIGRATIONS_DIR.glob("*.sql"))
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("INSERT INTO app_user(username,display_name,password_hash) VALUES('wal-proof','test','test')")
+        conn.commit()
+        target = backup.create(sandbox / "copy")
+        assert backup.verify(target)["schema_version"] == latest
+        conn.execute("DELETE FROM app_user WHERE username='wal-proof'")
+        conn.commit()
+    manifest = target / backup.MANIFEST
+    original = manifest.read_text()
+    manifest.write_text(json.dumps({**json.loads(original), "schema_version": latest + 1}))
+    with pytest.raises(RuntimeError, match="schema_version"):
+        backup.restore(target, yes=True)
+    manifest.write_text(original)
+    safety = backup.restore(target, yes=True)
+    for database, expected in ((path, 1), (safety / "platform.db", 0)):
+        with closing(sqlite3.connect(database)) as conn:
+            assert conn.execute("SELECT count(*) FROM app_user WHERE username='wal-proof'").fetchone()[0] == expected
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

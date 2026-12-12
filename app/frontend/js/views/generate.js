@@ -1,8 +1,12 @@
+import { bindJobScenes } from './generate-scenes.js';
+import { bindJobProfiles } from './generate-profiles.js';
+import { batchSelectMode, selectedJobIds, bindJobBatch, syncBatchBar } from './generate-batch.js';
+import { createJobSubmit } from './generate-submit.js';
 import { episodeDrafts, readReworkDraft, reworkDraftKey, reworkPrefill, writeReworkDraft } from '../episode-work.js';
 import { gotoEntry } from '../goto.js';
 import { closeDetail } from '../router.js';
-import { newSubmissionKey, submissionIdentity } from '../submission.js';
-const jobSubmission = submissionIdentity();
+import { newSubmissionKey } from '../submission.js';
+
 /**
  * 生成中心：唯一队列 + 成本账的唯一出口。
  *
@@ -13,12 +17,12 @@ const jobSubmission = submissionIdentity();
  */
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { mountComfyGraphEditor, openComfyGraphModal } from '../comfyui-graph.js';
+import { openComfyGraphModal } from '../comfyui-graph.js';
 import {
   checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
   loadComfyInstances, loraOptionsMarkup, rememberInstanceId, rememberedInstanceId,
 } from '../comfyui.js';
-import { escapeHtml, run, errorBox, emptyBox, confirmDanger, bindModalDismiss, formatMoney,
+import { duration, escapeHtml, run, errorBox, emptyBox, confirmDanger, bindModalDismiss, formatMoney,
          animateRows, skeleton } from '../util.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
 import { HEALTH_LABEL, JOB_ACTIVE, JOB_FINISHED_BAD, alertLabel, jobLabel, jobTone, publicStatus }
@@ -37,8 +41,7 @@ import { diagnosisHtml } from './diagnosis.js';
 // 区别在于超出的部分现在**有路可走**（往下点「更早」），而不是消失。
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 const DEFAULT_PAGE_SIZE = 100;
-let batchSelectMode = false;
-const selectedJobIds = new Set();
+
 function loadSavedPageSize() {
   try {
     const n = Number(localStorage.getItem('gen_page_size'));
@@ -82,13 +85,6 @@ function projectName(id) {
   return p ? p.name : `项目 #${id}`;
 }
 
-function duration(ms) {
-  if (ms == null) return '—';
-  if (ms < 1000) return `${ms} ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)} s`;
-  return `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒`;
-}
 
 function machineTime(ms) {
   const value = Number(ms || 0);
@@ -115,12 +111,12 @@ function timeText(value) {
 }
 
 function statusChip(status, label, fine = false) {
-  /* §12.3：列表这一层只给对外五档（待处理／进行中／需要处理／完成／失败），
+  /* §12.3：列表显示六档（等待中／进行中／需要处理／已成功／已失败／已取消），
      细粒度原词留在 title 与抽屉详情里。后端状态语义一个字都没合并，
      只是不再让制作人员在六七个同义词之间自己找规律。
      `fine=true` 是详情那一处（抽屉头部与副标题），那里要的就是原词。 */
   const text = fine ? jobLabel(status, label) : publicStatus(status);
-  return `<span class="chip ${jobTone(status)}" title="${escapeHtml(jobLabel(status, label))}">`
+  return `<span data-job-status class="chip ${jobTone(status)}" title="${escapeHtml(jobLabel(status, label))}">`
     + `${escapeHtml(text)}</span>`;
 }
 
@@ -617,14 +613,11 @@ export default {
     const profileModal = root.querySelector('#profile-modal');
     const reconcileModal = root.querySelector('#reconcile-modal');
     let openJobId = null;
-    let editingProfile = null;
     let drawerBusy = false;
     // 提交中标志：挡住"从点击到按钮变灰"之间的第二下点击（云端重复计费）。
     // 与 `drawerBusy` 同层，都是这个视图的互斥位。
-    let submitBusy = false;
     // 上一次挂到 document 上的 visibilitychange 闭包（用来成对解绑，见下面轮询段）
     let visHandler = null;
-    let profileProjectId = null;
     let filterRevision = 0;
     let costError = '';
     let pagingError = '';
@@ -700,22 +693,7 @@ export default {
         }
         setHtmlIfChanged(orphanBar, parts.join(' '));
       }
-      const toggleBtn = root.querySelector('#gen-batch-toggle');
-      if (toggleBtn) {
-        toggleBtn.classList.toggle('primary', batchSelectMode);
-        toggleBtn.textContent = batchSelectMode ? '退出批量' : '☑️ 批量操作';
-      }
-      const batchBar = root.querySelector('#gen-batch-bar');
-      if (batchBar) batchBar.hidden = !batchSelectMode;
-      const selTh = root.querySelector('.gen-table thead .gen-sel-col');
-      if (selTh) selTh.hidden = !batchSelectMode;
-      const cntEl = root.querySelector('#gen-batch-selected-count');
-      if (cntEl) cntEl.textContent = `已选 ${selectedJobIds.size} 项`;
-      const retryBatchBtn = root.querySelector('#gen-batch-retry-btn');
-      if (retryBatchBtn) {
-        retryBatchBtn.disabled = !selectedJobIds.size;
-        retryBatchBtn.textContent = selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选';
-      }
+      syncBatchBar(root);
       if (state.error) {
         setHtmlIfChanged(rows, '');
         setHtmlIfChanged(empty, '');
@@ -739,23 +717,7 @@ export default {
       }
       // 翻页条就地更新文字与页码按钮，避免销毁重建 <select id="gen-page-size"> 引起闪烁抽搐。
       if (moreHost) {
-        const toggleBtn = root.querySelector('#gen-batch-toggle');
-      if (toggleBtn) {
-        toggleBtn.classList.toggle('primary', batchSelectMode);
-        toggleBtn.textContent = batchSelectMode ? '退出批量' : '☑️ 批量操作';
-      }
-      const batchBar = root.querySelector('#gen-batch-bar');
-      if (batchBar) batchBar.hidden = !batchSelectMode;
-      const selTh = root.querySelector('.gen-table thead .gen-sel-col');
-      if (selTh) selTh.hidden = !batchSelectMode;
-      const cntEl = root.querySelector('#gen-batch-selected-count');
-      if (cntEl) cntEl.textContent = `已选 ${selectedJobIds.size} 项`;
-      const retryBatchBtn = root.querySelector('#gen-batch-retry-btn');
-      if (retryBatchBtn) {
-        retryBatchBtn.disabled = !selectedJobIds.size;
-        retryBatchBtn.textContent = selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选';
-      }
-      if (state.error) {
+        if (state.error) {
           setHtmlIfChanged(moreHost, '');
         } else if (pagingError) {
           setHtmlIfChanged(moreHost, `<div class="gen-inline-err"><span>更早的作业读取失败 · ${escapeHtml(pagingError)}</span>
@@ -1126,7 +1088,7 @@ export default {
         drawerBody.querySelector('[data-open-comfy-graph]')?.addEventListener('click', () => {
           void openComfyGraphModal(job, {
             onRerunCreated: async (created) => {
-              await loadAll();
+              await refresh();
               if (created?.id) void openDrawer(created.id);
             },
           });
@@ -1942,202 +1904,9 @@ export default {
       root.querySelector(rework ? '#jm-prompt' : '#jm-project').focus();
     }
 
-    /* ---------- 任务场景：候选、挡路原因，以及"按场景预填" ---------- */
-    /**
-     * 为什么要有这一块：`/model-policies/resolve` 早就回答得了"这个场景谁可能行、
-     * 别的为什么不行"，但它只长在模型中心·调用策略那一页。于是人在提交框前面
-     * 根本不知道自己要的那一档在不在候选里——只能凭记忆翻另一页，
-     * 或者提交之后吃一句"连接失败"再回头查。
-     *
-     * 第二步（2026-11-07）加了**预填**：选场景后把第一档候选摆进「执行路线／槽位」。
-     * 但它与裁定 MC1 的关系必须说准——MC1 禁的是**平台自己换路**
-     * （`resolve_provider()` 不看 `model_policy`、备用轨不自动顶上），
-     * 不是禁"人点了一下、界面把人选的东西填好"。这里的预填全部发生在
-     * **人显式选了场景**（或从分镜／镜头工作台带着场景进来）之后：
-     *   ① 填的是**界面上的两个下拉**，不是 `provider_config` 的默认轨——
-     *      关掉弹窗、换个人提交，走的路一点没变；
-     *   ② 每一次预填都**留痕**（谁改的、从哪条改成哪条）并给一键撤销；
-     *   ③ **绝不勾「确认按供应商计费」**：云端候选可以预填路线，
-     *      但计费确认仍必须人自己勾（`user_confirmed_cloud` 那道闸门原样不动）；
-     *   ④ 服务端 `resolve_provider()` 一个字节没改。
-     * 所以准确说法是：**人点的场景，平台替人把格子填好，并且把"我填过"写在脸上。**
-     */
-    let sceneSeq = 0;
-    /** 最近一次预填的撤销信息；人手动改过任一相关下拉就作废（他接管了）。 */
-    let scenePrefill = null;
-    /** 当前面板上这批候选（「用它」按钮按行号回查它）。 */
-    let sceneCandidates = [];
-
-    /** 场景下拉按当前能力过滤：场景有能力的归属，选错能力再选场景只会得到 0 候选。 */
-    function refreshSceneSelect(keepKey, allowAuto = true) {
-      const cap = root.querySelector('#jm-capability').value;
-      const sel = root.querySelector('#jm-scene');
-      if (!sel) return;
-      const pool = state.scenes.filter((s) => s.capability === cap);
-      const keep = keepKey !== undefined ? keepKey : sel.value;
-      // "不按场景"永远是第一项：不用场景的人不该被逼着选一个。
-      sel.innerHTML = '<option value="">（不按场景）</option>' + pool.map((s) =>
-        `<option value="${escapeHtml(s.scene_key)}">${escapeHtml(s.scene_label)}`
-        + `${s.required_producible ? '' : '（清单缺能力）'}</option>`).join('');
-      sel.value = pool.some((s) => s.scene_key === keep) ? keep : '';
-      renderScenePanel(allowAuto);
-    }
-
-    /** 撤销/接管时收起预填留痕那一行。 */
-    function clearScenePrefillTrace() {
-      scenePrefill = null;
-      const el = root.querySelector('#jm-scene-prefill');
-      if (el) { el.hidden = true; el.innerHTML = ''; }
-    }
-
-    /**
-     * 把一条候选摆进「执行路线／槽位」两个下拉，并留撤销信息。
-     * 只动界面上的两个下拉——`provider_config` 的默认轨、服务端
-     * `resolve_provider()` 都不经过这里。云端候选**不碰计费勾选**：
-     * `#jm-confirm` 保持人自己勾，提交路径上 `user_confirmed_cloud`
-     * 那道闸门原样不动。
-     * 返回 false＝这一档在提交槽位池里找不到（未启用或没填 provider），
-     * 调用方要把话说清而不是假装成功。
-     */
-    function scenePrefillTo(cand, sceneLabel) {
-      const cap = root.querySelector('#jm-capability').value;
-      const modeSel = root.querySelector('#jm-mode');
-      const routeSel = root.querySelector('#jm-route');
-      // 已有留痕时保留**最初**的 before：连续换场景预填两次，撤销要回到
-      // 人打开弹窗时的那一格，而不是上一次的预填结果。
-      const before = scenePrefill ? scenePrefill.before
-        : { mode: modeSel.value, route: routeSel.value };
-      if (!modeChoices(cap).some((c) => c.value === cand.backend)) return false;
-      modeSel.value = cand.backend;
-      refreshRouteSelect(cand.provider);
-      const opts = optionsFor(cap, cand.backend);
-      const idx = opts.findIndex((o) => o.provider === cand.provider
-        && o.model === cand.model_code);
-      if (idx < 0) {
-        modeSel.value = before.mode;
-        refreshRouteSelect();
-        return false;
-      }
-      routeSel.value = String(idx);
-      renderParams();
-      renderCostSection();
-      scenePrefill = {
-        before, cap, sceneLabel, cloud: cand.backend === 'cloud',
-        candLabel: `${cand.provider} / ${cand.model_code}`,
-      };
-      renderScenePrefillTrace();
-      return true;
-    }
-
-    function renderScenePrefillTrace() {
-      const el = root.querySelector('#jm-scene-prefill');
-      if (!el || !scenePrefill) return;
-      const modeLabel = (root.querySelector('#jm-mode').selectedOptions[0] || {}).textContent || '';
-      const routeLabel = (root.querySelector('#jm-route').selectedOptions[0] || {}).textContent || '';
-      el.hidden = false;
-      el.innerHTML = `
-        <p class="hint">已按场景「${escapeHtml(scenePrefill.sceneLabel)}」预填：
-          <b>${escapeHtml(modeLabel.trim())}</b> ·
-          <b class="mono">${escapeHtml(routeLabel.trim())}</b>。
-          <button type="button" class="btn ghost sm" id="jm-scene-undo">撤销预填</button></p>
-        <p class="hint">这只改了这个弹窗里的两个下拉——能力轨的默认配置一个字没动，
-          关掉弹窗或换人提交都不受影响。${scenePrefill.cloud
-            ? '<b class="t-bad">这一档是云端：预填不会替你勾「确认按供应商计费」，提交前仍要你自己勾。</b>'
-            : ''}</p>`;
-    }
-
-    function undoScenePrefill() {
-      if (!scenePrefill) return;
-      const modeSel = root.querySelector('#jm-mode');
-      const routeSel = root.querySelector('#jm-route');
-      modeSel.value = scenePrefill.before.mode;
-      // 这一句不能省：撤销把路线改回上一档时，槽位里的**选项**也得跟着重挂，
-      // 否则 mode 回到默认轨、route 还停在预填那一档（断言由
-      // `tools/generate_scene_check.py` 的"一键撤销"那条钉住，
-      // 去掉这一句它当场红）。
-      refreshRouteSelect();
-      if ([...routeSel.options].some((o) => o.value === scenePrefill.before.route)) {
-        routeSel.value = scenePrefill.before.route;
-        renderParams();
-        renderCostSection();
-      }
-      clearScenePrefillTrace();
-    }
-
-    /** 读一次这个场景的候选，画出来。`allowAuto`＝允许单候选自动预填。 */
-    async function renderScenePanel(allowAuto = true) {
-      const panel = root.querySelector('#jm-scene-panel');
-      if (!panel) return;
-      const key = root.querySelector('#jm-scene')?.value || '';
-      if (!key) { panel.hidden = true; panel.innerHTML = ''; sceneCandidates = []; clearScenePrefillTrace(); return; }
-      const scene = state.scenes.find((s) => s.scene_key === key);
-      panel.hidden = false;
-      // 请求序号：连着换几个场景时，后到的那条未必是后点的。
-      const wanted = ++sceneSeq;
-      panel.innerHTML = '<p class="hint">正在按能力匹配……</p>';
-      let out;
-      try {
-        out = await api.resolveScene(key);
-      } catch (err) {
-        if (wanted !== sceneSeq) return;
-        // 读不到不拦人：这一段只是提示，提交路径上还有同一套服务端判据兜底。
-        panel.innerHTML = `<p class="hint">候选读不到（${escapeHtml(err.message || '未知错误')}）；
-          仍可直接在下两格显式选执行路线与槽位。</p>`;
-        return;
-      }
-      if (wanted !== sceneSeq) return;
-      sceneCandidates = out.candidates || [];
-      const recProv = out.slot_provider || scene?.slot_provider || '';
-      const recModel = out.slot_model || scene?.slot_model || '';
-      const policyEnabled = out.enabled ?? Boolean(scene?.enabled);
-      const cand = sceneCandidates.map((c, i) => {
-        const isRec = Boolean(recProv && c.provider === recProv && c.model_code === recModel);
-        return `<tr>
-        <td><b>${escapeHtml(c.label)}</b>${isRec ? ' <span class="chip blue">建议轨</span>' : ''}
-          <div class="hint mono">${escapeHtml(c.provider)}/${escapeHtml(c.model_code)}</div></td>
-        <td><span class="chip ${c.status === 'available' ? 'green' : 'amber'}">${
-          escapeHtml(c.status_label || c.status)}</span></td>
-        <td>${c.needs_cloud_confirm
-          ? '<span class="chip amber">要逐次确认计费</span>'
-          : '<span class="hint">本地</span>'}</td>
-        <td><button type="button" class="btn ghost sm" data-scene-use="${i}">用它</button></td>
-      </tr>`;
-      }).join('');
-      const blockers = (out.blockers || [])
-        .map((b) => `<li>${escapeHtml(b)}</li>`).join('');
-      const impossible = (out.impossible_tags || []);
-      panel.innerHTML = `
-        <p class="hint gen-scene-lede">
-          场景「${escapeHtml(scene?.scene_label || key)}」要的能力：
-          ${(out.required || []).map(escapeHtml).join('、') || '（没写）'}。
-          已在调用策略配置「默认预选」且开启「启用」并满足能力要求（或仅有一档候选）时会自动预填到「执行路线／槽位」并留痕可撤销；
-          多档且未指定建议轨时点那一行的「用它」——云端仍须人工勾计费确认。
-        </p>
-        ${impossible.length
-          ? `<p class="t-bad gen-scene-warn">这几项必需能力在清单里没有任何来源：
-             ${impossible.map(escapeHtml).join('、')}。要让它有解得先在 <code>adapters.py</code>
-             补这一档规格，或者在「调用策略」里把这一项从「必需」降下来——点这里没用。</p>`
-          : ''}
-        <h3 class="drawer-h">满足必需能力的候选（${sceneCandidates.length}）</h3>
-        ${sceneCandidates.length
-          ? `<div class="table-wrap"><table class="gen-scene-table">
-               <thead><tr><th>模型</th><th>状态</th><th>计费</th><th></th></tr></thead>
-               <tbody>${cand}</tbody></table></div>`
-          : '<p class="hint">一条都没有。</p>'}
-        ${blockers
-          ? `<details class="gen-scene-more"><summary>为什么别的不行（${
-              (out.blockers || []).length}）</summary><ul class="hint">${blockers}</ul></details>`
-          : ''}`;
-      // 方案 B：仅当策略已「启用」且设好「建议轨」并在合格候选里时，优先自动预填（仍保留撤销与云端手动勾计费）；
-      // 若未启用或未指定建议轨，则仅在恰好一档候选时自动预填，多档时不替人瞎挑。
-      const preferred = (policyEnabled && recProv && recModel)
-        ? sceneCandidates.find((c) => c.provider === recProv && c.model_code === recModel)
-        : null;
-      if (allowAuto && (preferred || sceneCandidates.length === 1)) {
-        scenePrefillTo(preferred || sceneCandidates[0], scene?.scene_label || key);
-      }
-    }
-
+    const { refreshSceneSelect, clearScenePrefillTrace } = bindJobScenes({
+      root, state, modeChoices, refreshRouteSelect, optionsFor, renderParams, renderCostSection,
+    });
 
     function closeJobModal() {
       jobModal.hidden = true;
@@ -2161,369 +1930,11 @@ export default {
       return out;
     }
 
-    async function submitJob() {
-      // **入口就置 busy，不是等预检回来才 disabled**（2026-11-10 审计修的真 bug）。
-      //
-      // 原来 `btn.disabled = true` 在下面 `await api.precheckShot(...)` **之后**，
-      // 也就是从点击到按钮变灰之间隔着一整趟网络往返。窗口期内连点两下，
-      // 两趟都跑到底：两次 `api.submitJob`，云端就是**两条计费作业**——
-      // 而这里恰恰是"云端要勾选确认按供应商计费"的那条路径，重复提交＝重复花钱。
-      // 本地轨重复提交只是多一条没用的作业，云端轨是钱。
-      //
-      // `submitBusy` 是模块变量而不是按钮属性：`paint()` 每 3 秒重画队列，
-      // 按钮本身不会重建（它在弹窗里，弹窗不在重画范围内），但用变量更稳——
-      // 也顺手挡住"按钮还没禁用但事件已经排在队列里"的第二下。
-      // 形状照 `writing.js` 的 `applyAi`（入口 `if (ai.busy) return; ai.busy = true;`）。
-      if (submitBusy) return;
-      submitBusy = true;
-      const submitBtn = root.querySelector('#jm-submit');
-      if (submitBtn) submitBtn.disabled = true;
-      try {
-        const errEl = root.querySelector('#jm-error');
-        errEl.textContent = '';
-        const projectId = Number(root.querySelector('#jm-project').value);
-        const capability = root.querySelector('#jm-capability').value;
-        const mode = root.querySelector('#jm-mode').value;
-        const prompt = root.querySelector('#jm-prompt').value.trim();
-        if (!projectId) { errEl.textContent = '先选一个项目。'; return; }
-        if (!prompt) { errEl.textContent = '提示词不能为空。'; return; }
-
-        const params = readParams();
-        if (requireReferenceImage && (capability !== 'video'
-            || !root.querySelector('#jm-params [data-param="image"][data-type="image"]')
-            || !params.image)) {
-          errEl.textContent = '请选择支持首帧的图生视频模型，并填写首帧。';
-          return;
-        }
-        if (requireLastFrame && (!root.querySelector('#jm-params [data-param="last_frame_image"][data-type="image"]')
-            || !params.last_frame_image)) {
-          errEl.textContent = '请选择支持尾帧的模型，并填写尾帧。';
-          return;
-        }
-        const body = {
-          project_id: projectId, capability, prompt,
-          params, input_refs: rework?.inputRefs || [],
-        };
-        if (rework) {
-          if (rework.needsRoute) { errEl.textContent = '请选择返工的执行路线和模型。'; return; }
-          body.rework_of_job_id = rework.id;
-        }
-        if (linked?.episodeId) body.episode_id = linked.episodeId;
-        if (linked?.shotId) body.shot_id = linked.shotId;
-        if (mode !== 'default') {
-          const option = selectedOption();
-          if (!option) { errEl.textContent = '这一轨没有可用槽位。'; return; }
-          body.execution_mode = mode;
-          body.provider_code = option.provider;
-          body.model_code = option.model;
-          const comfyInstId = Number(root.querySelector('#jm-comfy-instance')?.value || 0);
-          if (option.provider === 'comfyui' && comfyInstId > 0) {
-            body.engine_instance_id = comfyInstId;
-          }
-          // 健康不是门禁：本地权重没装也能提交，worker 会以 adapter_not_ready 失败，
-          // 这条失败比"界面上不让点"更容易查——但要把话说在前面。
-          if (option.health_state !== 'ok') {
-            root.querySelector('#jm-hint').textContent =
-              `提醒：这个槽位当前是「${HEALTH_LABEL[option.health_state] || option.health_state}」——${option.health_detail}`;
-          }
-        }
-
-        if (isCloud()) {
-          const rawPrice = root.querySelector('#jm-price').value.trim();
-          const qty = Number(root.querySelector('#jm-qty').value);
-          const price = Number(rawPrice);
-          const source = root.querySelector('#jm-source').value.trim();
-          if (!(qty > 0) || rawPrice === '' || !(price >= 0) || !source) {
-            errEl.textContent = '云端作业要填数量、单价和价格来源。';
-            return;
-          }
-          if (!root.querySelector('#jm-confirm').checked) {
-            errEl.textContent = '请先勾选确认按供应商计费。';
-            return;
-          }
-          body.estimate = {
-            quantity: qty, unit: root.querySelector('#jm-unit').value,
-            unit_price_micros: Math.round(price * 1_000_000),
-            currency: root.querySelector('#jm-currency').value,
-            source,
-          };
-          body.user_confirmed_cloud = true;
-        }
-
-        // 0037：提交前跑一次统一预检（有镜头才跑——纯文本/资产生成没有"这一镜"可查）。
-        // 规则只有一份：`precheck.py` 用的就是 `resolve_provider`／`validate_params`／
-        // `health` 这些服务端原判据，所以这里拦下的，提交也一定拦；这里放行的，
-        // 提交不会再因为同一类原因失败。警告不拦人，只把话说在前面。
-        if (linked?.shotId) {
-          try {
-            const q = { capability };
-            if (mode === 'local' || mode === 'cloud') q.execution_mode = mode;
-            if (body.provider_code) q.provider_code = body.provider_code;
-            if (body.model_code) q.model_code = body.model_code;
-            if (body.engine_instance_id) q.engine_instance_id = String(body.engine_instance_id);
-            if (isCloud()) q.confirmed_cloud = 'true';
-            const check = await api.precheckShot(linked.shotId, q);
-            const blockers = (check.items || []).filter((i) => i.level === '阻塞');
-            if (blockers.length) {
-              errEl.textContent = '预检阻塞：' + blockers.map((b) => b.text).join('；');
-              if (store.can('system:config') && blockers.some((b) => b.locate?.module === 'models' && b.locate.sub === 1)) {
-                const link = document.createElement('a');
-                link.className = 'btn xs';
-                link.href = '#models/1';
-                link.target = '_blank';
-                link.rel = 'noopener';
-                link.textContent = '在新标签页查看引擎';
-                errEl.append(' ', link);
-              }
-              return;
-            }
-            const warns = (check.items || []).filter((i) => i.level === '警告');
-            if (warns.length) {
-              root.querySelector('#jm-hint').textContent =
-                '预检提醒：' + warns.map((w) => w.text).join('；');
-            }
-          } catch (err) {
-            // 预检自己读不到时不拦提交：提交路径上还有同一套服务端判据兜底，
-            // 为了"检查工具坏了"就把人锁在门外是另一种不公平
-            root.querySelector('#jm-hint').textContent =
-              `预检没跑成（${err.message || '未知错误'}），仍会由服务端在提交时把关。`;
-          }
-        }
-
-        // 按钮在这里**已经**灰了（入口处），不必再 disabled 一次。
-        try {
-          const submittingDraft = draftState;
-          body.idempotency_key = submittingDraft?.data.attemptKey || jobSubmission.key(body);
-          const job = await api.submitJob(body);
-          jobSubmission.clear();
-          if (submittingDraft) writeReworkDraft(submittingDraft.key, null);
-          if (!alive()) return;
-          closeJobModal();
-          draftState = null;
-          paintDrafts();
-          await refresh();
-          openDrawer(job.id);
-        } catch (err) {
-          errEl.textContent = err.outcomeUnknown
-            ? '提交结果尚未确认，服务端可能已创建作业。请先关闭弹窗，在作业列表核对本次任务，避免重复提交。'
-            : (err.message || '提交失败');
-        }
-      } finally {
-        // **必须在这里复位**：上面有 6 处提前 return（没选项目、没写提示词、
-        // 没有可用槽位、云端数量/单价/来源没填、没勾确认、预检阻塞），
-        // 任何一条把 busy 留在 true，这个弹窗的提交按钮就**永久变灰**，
-        // 人只能刷新整页才能再提交一次。外层 try/finally 就是为这个兜的。
-        submitBusy = false;
-        if (submitBtn) submitBtn.disabled = false;
-      }
-    }
-
-    /* ---------- 参数模板 ---------- */
-    function profileScope() {
-      const id = root.querySelector('#pf-scope').value;
-      if (id === 'global') return null;
-      return Number(id) || null;
-    }
-
-    function profileRouteOptions() {
-      const cap = root.querySelector('#pf-capability').value;
-      return '<option value="">不绑定（参数留空）</option>' + optionsFor(cap, null).map((o, i) =>
-        `<option value="${i}">${escapeHtml(o.backend_label)} · ${escapeHtml(o.provider)} / ${escapeHtml(o.model)}</option>`).join('');
-    }
-
-    function refreshProfileRoute() {
-      const cap = root.querySelector('#pf-capability').value;
-      const sel = root.querySelector('#pf-route');
-      const opts = optionsFor(cap, null);
-      sel.innerHTML = '<option value="">不绑定（参数留空）</option>' + opts.map((o, i) =>
-        `<option value="${i}">${escapeHtml(o.backend_label)} · ${escapeHtml(o.provider)} / ${escapeHtml(o.model)}</option>`).join('');
-      void syncProfileComfyTools();
-    }
-
-    async function syncProfileComfyTools() {
-      const tools = root.querySelector('#pf-comfy-tools');
-      const ckptSel = root.querySelector('#pf-comfy-ckpt');
-      if (!tools || !ckptSel) return;
-      const cap = root.querySelector('#pf-capability').value;
-      const idx = root.querySelector('#pf-route').value;
-      const chosen = idx !== '' ? optionsFor(cap, null)[Number(idx)] : null;
-      const show = cap === 'image' && chosen?.provider === 'comfyui';
-      tools.hidden = !show;
-      if (!show) return;
-      let parsed = {};
-      try {
-        const raw = JSON.parse(root.querySelector('#pf-params').value || '{}');
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw;
-      } catch { /* ignore invalid draft json */ }
-      const data = await loadComfyCheckpoints();
-      if (!ckptSel.isConnected) return;
-      ckptSel.innerHTML = checkpointOptionsMarkup(data, parsed.checkpoint || '');
-    }
-
-    function mergeProfileParamJson(patch) {
-      const box = root.querySelector('#pf-params');
-      const errEl = root.querySelector('#pf-error');
-      let obj = {};
-      try {
-        const current = JSON.parse(box.value.trim() || '{}');
-        if (!current || typeof current !== 'object' || Array.isArray(current)) {
-          errEl.textContent = '当前参数框不是合法 JSON 对象，请先修正后再联动写入。';
-          return false;
-        }
-        obj = current;
-      } catch {
-        errEl.textContent = '当前参数框不是合法 JSON 对象，请先修正后再联动写入。';
-        return false;
-      }
-      errEl.textContent = '';
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === '' || v === null || v === undefined) delete obj[k];
-        else obj[k] = v;
-      }
-      box.value = JSON.stringify(obj, null, 2);
-      return true;
-    }
-
-    function resetProfileForm() {
-      editingProfile = null;
-      root.querySelector('#pf-form-title').textContent = '新建模板';
-      root.querySelector('#pf-name').value = '';
-      root.querySelector('#pf-params').value = '{}';
-      root.querySelector('#pf-default').checked = false;
-      root.querySelector('#pf-error').textContent = '';
-      root.querySelector('#pf-reset').hidden = true;
-      root.querySelector('#pf-scope').disabled = false;
-      root.querySelector('#pf-capability').disabled = false;
-      root.querySelector('#pf-route').disabled = false;
-      refreshProfileRoute();
-    }
-
-    function profileListHtml() {
-      if (!state.profiles.length) {
-        return '<p class="hint">还没有模板。下面建一个：下次提交同一类镜头就不用重填参数。</p>';
-      }
-      return state.profiles.map((p) => `
-        <div class="pf-row" data-profile="${p.id}">
-          <div class="pf-main">
-            <b>${escapeHtml(p.name)}</b>
-            <div class="pf-meta">
-              <span class="chip plain">${escapeHtml(p.capability_label)}</span>
-              <span class="chip ${p.project_id === null ? 'blue' : 'gray'}">${p.project_id === null
-                ? '全局' : escapeHtml(p.project_name || '本项目')}</span>
-              ${p.is_default ? '<span class="chip green">默认</span>' : ''}
-              <span class="t-dim">${p.provider_code
-                ? `${escapeHtml(p.provider_code)} / ${escapeHtml(p.model_code)}`
-                : '不绑定槽位'}</span>
-            </div>
-            <code class="pf-params">${escapeHtml(JSON.stringify(p.params))}</code>
-          </div>
-          <div class="pf-actions">
-            <button class="btn xs" data-pf-apply="${p.id}">应用</button>
-            <button class="btn xs" data-pf-edit="${p.id}">编辑</button>
-            <button class="btn xs danger" data-pf-del="${p.id}">删除</button>
-          </div>
-        </div>`).join('');
-    }
-
-    async function reloadProfiles() {
-      state.profiles = await api.generationProfiles(profileProjectId || undefined);
-      root.querySelector('#pf-list').innerHTML = profileListHtml();
-      refreshTemplateSelect();
-    }
-
-    async function openProfiles() {
-      profileModal.hidden = false;
-      resetProfileForm();
-      // 列表跟着这一轮打开时的项目走；保存/删除后也回到同一个项目，
-      // 不拿"当前顶栏项目"去重拉——那会把刚建的模板从列表里洗掉。
-      profileProjectId = state.projectId || store.currentId || store.projects[0]?.id || null;
-      const pid = profileProjectId || '';
-      root.querySelector('#pf-capability').innerHTML = Object.entries(CAPS)
-        .map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
-      const scopes = store.projects.map((p) =>
-        `<option value="${p.id}" ${String(p.id) === String(pid) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`);
-      if (store.isManager) scopes.unshift('<option value="global">全局（所有项目可见）</option>');
-      root.querySelector('#pf-scope').innerHTML = scopes.join('');
-      root.querySelector('#pf-list').innerHTML = skeleton(3, 'card');
-      refreshProfileRoute();
-      try {
-        await reloadProfiles();
-      } catch (err) {
-        root.querySelector('#pf-list').innerHTML = errorBox('参数模板', err, false);
-      }
-    }
-
-    function closeProfiles() {
-      profileModal.hidden = true;
-    }
-
-    function editProfile(p) {
-      editingProfile = p;
-      root.querySelector('#pf-form-title').textContent = `编辑：${p.name}`;
-      root.querySelector('#pf-name').value = p.name;
-      root.querySelector('#pf-capability').value = p.capability;
-      root.querySelector('#pf-scope').value = p.project_id === null ? 'global' : String(p.project_id);
-      root.querySelector('#pf-scope').disabled = true;
-      root.querySelector('#pf-capability').disabled = true;
-      root.querySelector('#pf-route').disabled = true;
-      refreshProfileRoute();
-      if (p.provider_code) {
-        const opts = optionsFor(p.capability, null);
-        const idx = opts.findIndex((o) => o.provider === p.provider_code
-          && o.model === p.model_code
-          && (!p.execution_mode || o.backend === p.execution_mode));
-        if (idx >= 0) root.querySelector('#pf-route').value = String(idx);
-      }
-      root.querySelector('#pf-params').value = JSON.stringify(p.params, null, 2);
-      void syncProfileComfyTools();
-      root.querySelector('#pf-default').checked = p.is_default;
-      root.querySelector('#pf-reset').hidden = false;
-      root.querySelector('#pf-name').focus();
-    }
-
-    async function saveProfile() {
-      const errEl = root.querySelector('#pf-error');
-      errEl.textContent = '';
-      const name = root.querySelector('#pf-name').value.trim();
-      if (!name) { errEl.textContent = '模板名不能为空。'; return; }
-      let params;
-      try {
-        params = JSON.parse(root.querySelector('#pf-params').value || '{}');
-      } catch {
-        errEl.textContent = '参数不是合法 JSON。'; return;
-      }
-      if (!params || typeof params !== 'object' || Array.isArray(params)) {
-        errEl.textContent = '参数必须是一个对象。'; return;
-      }
-      const isDefault = root.querySelector('#pf-default').checked;
-
-      try {
-        if (editingProfile) {
-          await api.updateGenerationProfile(editingProfile.id, { name, params, is_default: isDefault });
-        } else {
-          const capability = root.querySelector('#pf-capability').value;
-          const idx = Number(root.querySelector('#pf-route').value);
-          const option = Number.isInteger(idx) ? optionsFor(capability, null)[idx] : null;
-          if (root.querySelector('#pf-route').value !== '' && !option) {
-            errEl.textContent = '绑定的槽位已经不在了。'; return;
-          }
-          const scope = profileScope();
-          // 模板建在哪个项目，列表就切到哪个项目；建全局模板则留在当前项目
-          if (scope !== null) profileProjectId = scope;
-          await api.createGenerationProfile({
-            project_id: scope, name, capability,
-            execution_mode: option?.backend || '',
-            provider_code: option?.provider || '',
-            model_code: option?.model || '',
-            params, is_default: isDefault,
-          });
-        }
-        resetProfileForm();
-        await reloadProfiles();
-      } catch (err) {
-        errEl.textContent = err.message || '保存失败';
-      }
-    }
+    const { submitJob, busy: isSubmitting } = createJobSubmit({
+      root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts, refresh, openDrawer,
+      context: () => ({ linked, rework, draftState, requireReferenceImage, requireLastFrame }),
+      clearDraft: () => { draftState = null; },
+    });
 
     /* ---------- 翻页 ---------- */
     async function goToPage(targetPage) {
@@ -2701,85 +2112,9 @@ export default {
           && reconcileModal.hidden) closeDrawer();
     });
 
-    root.querySelector('#gen-new')?.addEventListener('click', () => { if (!submitBusy) openJobModal(); });
-    const syncBatchBar = () => {
-      const cntEl = root.querySelector('#gen-batch-selected-count');
-      if (cntEl) cntEl.textContent = `已选 ${selectedJobIds.size} 项`;
-      const retryBtn = root.querySelector('#gen-batch-retry-btn');
-      if (retryBtn) {
-        retryBtn.disabled = !selectedJobIds.size;
-        retryBtn.textContent = selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选';
-      }
-    };
-    root.querySelector('#gen-batch-toggle')?.addEventListener('click', () => {
-      batchSelectMode = !batchSelectMode;
-      if (!batchSelectMode) selectedJobIds.clear();
-      paint();
-    });
-    root.querySelector('#gen-batch-select-shown')?.addEventListener('click', () => {
-      rows.querySelectorAll('input[data-select-job]:not(:disabled)').forEach((chk) => {
-        chk.checked = true;
-        selectedJobIds.add(Number(chk.dataset.selectJob));
-        chk.closest('tr')?.classList.add('is-selected');
-      });
-      syncBatchBar();
-    });
-    root.querySelector('#gen-batch-clear-sel')?.addEventListener('click', () => {
-      selectedJobIds.clear();
-      rows.querySelectorAll('input[data-select-job]').forEach((chk) => {
-        chk.checked = false;
-        chk.closest('tr')?.classList.remove('is-selected');
-      });
-      syncBatchBar();
-    });
-    root.querySelector('#gen-batch-retry-btn')?.addEventListener('click', async (e) => {
-      const ids = [...selectedJobIds];
-      if (!ids.length) return;
-      const btn = e.currentTarget;
-      const go = await confirmDanger({
-        title: `批量重试所选 ${ids.length} 条作业`,
-        danger: false,
-        okText: '确认批量重试',
-        body: `<p>将把所选的 <b>${ids.length}</b> 条本地失败作业重新放回队列（若原引擎实例已停用或更换，将自动切至当前活跃实例）。</p>`,
-      });
-      if (!go) return;
-      const byProject = new Map();
-      ids.forEach((jid) => {
-        const job = state.jobs.find((j) => Number(j.id) === jid);
-        const pid = Number(job?.project_id || store.currentId || 0);
-        if (!pid) return;
-        if (!byProject.has(pid)) byProject.set(pid, []);
-        byProject.get(pid).push(jid);
-      });
-      if (!byProject.size && store.currentId) byProject.set(Number(store.currentId), ids);
-      let totalRetried = 0;
-      let totalSkipped = 0;
-      const ok = await run('批量重试所选', async () => {
-        for (const [pid, pidIds] of byProject.entries()) {
-          const res = await api.retryFailedJobs(pid, { job_ids: pidIds });
-          totalRetried += Number(res?.retried_count || 0);
-          totalSkipped += Number(res?.skipped_count || 0);
-        }
-      }, { btn });
-      if (!ok) return;
-      selectedJobIds.clear();
-      batchSelectMode = false;
-      const msg = totalRetried
-        ? `已重投 ${totalRetried} 条失败作业${totalSkipped ? `，跳过 ${totalSkipped} 条` : ''}`
-        : '所选作业中没有可重投的本地失败作业';
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: totalRetried ? 'ok' : 'info' } }));
-      await loadAll();
-    });
-    rows.addEventListener('change', (e) => {
-      const chk = e.target.closest('input[data-select-job]');
-      if (!chk) return;
-      const jid = Number(chk.dataset.selectJob);
-      if (chk.checked) selectedJobIds.add(jid);
-      else selectedJobIds.delete(jid);
-      chk.closest('tr')?.classList.toggle('is-selected', chk.checked);
-      syncBatchBar();
-    });
-    root.querySelector('#jm-cancel').addEventListener('click', () => { if (!submitBusy) closeJobModal(); });
+    root.querySelector('#gen-new')?.addEventListener('click', () => { if (!isSubmitting()) openJobModal(); });
+    bindJobBatch({ root, rows, state, paint, refresh });
+    root.querySelector('#jm-cancel').addEventListener('click', () => { if (!isSubmitting()) closeJobModal(); });
     root.querySelector('#jm-submit').addEventListener('click', submitJob);
     root.querySelector('#jm-capability').addEventListener('change', () => {
       refreshModeSelect();
@@ -2788,36 +2123,6 @@ export default {
       // 能力换格＝人接管了路线，上一笔预填留痕作废。
       clearScenePrefillTrace();
       refreshSceneSelect('');
-    });
-    // 注意别把 change 事件本身传进去——renderScenePanel 的头一个参数
-    // 是 allowAuto（布尔），事件对象是 truthy 会把"允许自动"变成巧合成立。
-    root.querySelector('#jm-scene').addEventListener('change', () => renderScenePanel(true));
-    // 「用它」与「撤销预填」都是动态渲染出来的，走委托。
-    //
-    // **委托不能挂在 root（#view-root）上**：那个 div 由 index.html 提供，
-    // router.js:146 每次重绘只换 innerHTML，元素本身一直在，于是挂在它身上的
-    // 监听器不随 DOM 消失。而 mount() 每次重绘都会跑（切页、保存、轮询、
-    // app:refresh 都走 router 的同一个渲染点），刷新 N 次就叠 N 个历史闭包，
-    // 一次点击会把 scenePrefillTo／撤销执行 N 遍——它们各自都读-改-写
-    // #jm-mode 与 scenePrefill，叠起来就是"点一下弹窗里的下拉跳了两次"。
-    // 挂到 .modal-box 上：它在每次 render 里都是新节点，监听器随它一起回收。
-    // （#jm-scene-panel 与 #jm-scene-prefill 都在这个 .modal-box 内。）
-    const sceneHost = root.querySelector('#job-modal .modal-box') || root;
-    sceneHost.addEventListener('click', (e) => {
-      const use = e.target.closest('[data-scene-use]');
-      if (use) {
-        const c = sceneCandidates[Number(use.dataset.sceneUse)];
-        if (!c) return;
-        const key = root.querySelector('#jm-scene').value;
-        const label = (state.scenes.find((s) => s.scene_key === key) || {}).scene_label || key;
-        if (!scenePrefillTo(c, label)) {
-          root.querySelector('#jm-hint').textContent =
-            `这一档（${c.provider}/${c.model_code}）不在提交槽位池里——`
-            + '它可能没启用或没填 provider，请到模型仓库看这一行。';
-        }
-        return;
-      }
-      if (e.target.closest('#jm-scene-undo')) undoScenePrefill();
     });
     root.querySelector('#jm-mode').addEventListener('change', () => {
       // 人自己动了这两个下拉＝他接管了，撤销信息作废（下一笔预填重新记 before）。
@@ -2868,81 +2173,8 @@ export default {
       renderReferencePreview();
     });
 
-    root.querySelector('#gen-profiles').addEventListener('click', openProfiles);
-    root.querySelector('#pf-close').addEventListener('click', closeProfiles);
-    root.querySelector('#pf-reset').addEventListener('click', resetProfileForm);
-    root.querySelector('#pf-save').addEventListener('click', saveProfile);
-    root.querySelector('#pf-capability').addEventListener('change', refreshProfileRoute);
-    root.querySelector('#pf-route').addEventListener('change', () => { void syncProfileComfyTools(); });
-    root.querySelector('#pf-comfy-ckpt')?.addEventListener('change', (e) => {
-      mergeProfileParamJson({ checkpoint: e.target.value.trim() });
-    });
-    root.querySelector('#pf-comfy-import')?.addEventListener('click', () => {
-      root.querySelector('#pf-comfy-file')?.click();
-    });
-    root.querySelector('#pf-comfy-file')?.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      const errEl = root.querySelector('#pf-error');
-      try {
-        const text = await file.text();
-        const parsed = JSON.parse(text);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          errEl.textContent = '导入失败：文件不是有效的 ComfyUI API JSON 对象。';
-          return;
-        }
-        const wfStr = JSON.stringify(parsed);
-        if (!mergeProfileParamJson({ workflow_json: wfStr })) return;
-        try {
-          const pf = await api.comfyuiPreflight({
-            workflow_json: wfStr,
-            checkpoint: root.querySelector('#pf-comfy-ckpt')?.value?.trim() || '',
-          });
-          if (pf.ok) {
-            const ph = (pf.placeholders || []).length ? `，识别占位符：${pf.placeholders.join(', ')}` : '';
-            window.dispatchEvent(new CustomEvent('app:toast', {
-              detail: { text: `已导入工作流（${pf.node_count} 个节点预检通过${ph}）`, kind: 'ok' },
-            }));
-          } else {
-            const parts = [pf.error, pf.missing_nodes?.length ? `缺节点：${pf.missing_nodes.join(', ')}` : '',
-              pf.missing_models?.length ? `缺模型：${pf.missing_models.join(', ')}` : ''].filter(Boolean);
-            errEl.textContent = `工作流已导入，但当前 ComfyUI 实例预检提示：${parts.join('；')}`;
-          }
-        } catch { /* ignore preflight error during offline edit */ }
-      } catch {
-        errEl.textContent = '导入失败：无法解析所选 JSON 文件。';
-      }
-    });
-    root.querySelector('#pf-list').addEventListener('click', async (e) => {
-      const apply = e.target.closest('[data-pf-apply]');
-      if (apply) {
-        const p = state.profiles.find((x) => String(x.id) === apply.dataset.pfApply);
-        if (!p) return;
-        closeProfiles();
-        if (jobModal.hidden) await openJobModal({ template: p, capability: p.capability });
-        else applyProfile(p);
-        return;
-      }
-      const edit = e.target.closest('[data-pf-edit]');
-      if (edit) {
-        const p = state.profiles.find((x) => String(x.id) === edit.dataset.pfEdit);
-        if (p) editProfile(p);
-        return;
-      }
-      const del = e.target.closest('[data-pf-del]');
-      if (del) {
-        const p = state.profiles.find((x) => String(x.id) === del.dataset.pfDel);
-        if (!p) return;
-        const ok = await confirmDanger({
-          title: '删除模板？', body: `「${escapeHtml(p.name)}」会被删掉；已经提交的作业不受影响。`,
-          okText: '删除', danger: true,
-        });
-        if (!ok) return;
-        if (await run('删除模板', () => api.deleteGenerationProfile(p.id))) {
-          await reloadProfiles();
-        }
-      }
+    bindJobProfiles({
+      root, state, profileModal, jobModal, optionsFor, refreshTemplateSelect, openJobModal, applyProfile,
     });
 
     jobModal.addEventListener('input', (event) => {
@@ -2952,8 +2184,7 @@ export default {
       if (event.target.matches('#jm-mode, #jm-route, [data-param]')) saveDraft();
     });
     paintDrafts();
-    bindModalDismiss(jobModal, () => { if (!submitBusy) closeJobModal(); });
-    bindModalDismiss(profileModal, closeProfiles);
+    bindModalDismiss(jobModal, () => { if (!isSubmitting()) closeJobModal(); });
     root.querySelector('#rc-cancel').addEventListener('click', closeReconcile);
     root.querySelector('#rc-submit').addEventListener('click', submitReconcile);
     reconcileModal.addEventListener('click', (e) => { if (e.target === reconcileModal) closeReconcile(); });

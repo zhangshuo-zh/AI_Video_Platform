@@ -306,7 +306,13 @@ def jobs_retry_batch(payload: JobRetryBatchIn,
 def job_logs(job_id: int, user=Depends(require_permission("job:read"))) -> JobLogOut:
     row = _load(job_id, user)
     stat = jobfiles.stat_log(row["log_path"])
-    return JobLogOut(path=row["log_path"], text=jobfiles.read_log(row["log_path"]), **stat)
+    from worker_supervisor import public_message
+
+    text = public_message(jobfiles.read_log(row["log_path"]), max_len=32768)
+    path = row["log_path"]
+    if path and (path.startswith(("/", "\\")) or ":" in path or ".." in path):
+        path = None
+    return JobLogOut(path=path, text=text, **stat)
 
 
 @router.get("/jobs/{job_id}/artifacts", response_model=list[JobArtifactOut])

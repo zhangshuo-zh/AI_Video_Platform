@@ -27,7 +27,14 @@ RESOURCE_CLASS_SQL = (
     "ELSE capability END")
 
 # A live slot is released by recovery only after its lease has expired.
-EXPIRED_LEASE_SQL = "(lease_until IS NULL OR lease_until < datetime('now','localtime'))"
+EXPIRED_LEASE_SQL = ("lease_expired_at(lease_until, lease_wall_snapshot, lease_boot_id, "
+                     "lease_deadline, datetime('now','localtime'))")
+# SQLite 在同一次 step 内固定 now。拿到写锁后再采样单调时钟，避免把等待算进新租期。
+SET_LEASE_SQL = """lease_until = datetime('now','localtime', ?),
+                   lease_wall_snapshot = datetime('now','localtime', ?),
+                   lease_boot_id = ?, lease_deadline = lease_now() + ?"""
+CLEAR_LEASE_SQL = ("lease_until = NULL, lease_wall_snapshot = NULL, "
+                   "lease_boot_id = NULL, lease_deadline = NULL, worker_id = NULL")
 
 
 

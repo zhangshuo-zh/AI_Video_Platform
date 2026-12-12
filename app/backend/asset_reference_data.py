@@ -2,11 +2,14 @@
 import hashlib
 import json
 import sys
+from collections.abc import Mapping
+from typing import Literal
 
 from typing_extensions import TypedDict
 
 from config import FILES_DIR
 from paths import resolve_within
+from repositories.asset_images import record_lineage as record_lineage
 
 
 class PropDimensions(TypedDict, total=False):
@@ -16,14 +19,16 @@ class PropDimensions(TypedDict, total=False):
     is_estimated: bool
 
 
-def clean_prop_dimensions(value: dict) -> dict:
-    dimensions = {}
+def clean_prop_dimensions(value: Mapping[str, object]) -> PropDimensions:
+    dimensions: PropDimensions = {}
+    key: Literal["length_mm", "width_mm", "thickness_mm"]
     for key in ("length_mm", "width_mm", "thickness_mm"):
         number = value.get(key)
         if isinstance(number, (int, float)) and not isinstance(number, bool) and 0 < number <= sys.float_info.max:
             dimensions[key] = number
-    if isinstance(value.get("is_estimated"), bool):
-        dimensions["is_estimated"] = value["is_estimated"]
+    estimated = value.get("is_estimated")
+    if isinstance(estimated, bool):
+        dimensions["is_estimated"] = estimated
     return dimensions
 
 
@@ -55,13 +60,3 @@ def stale_derived_paths(row, images):
     digest = image_sha256(parent) if parent else None
     return [path for path in images if path in records and
             (records[path]["parent_path"] != parent or records[path]["parent_sha256"] != digest)]
-
-
-def record_lineage(conn, asset_id, variant_id, derived, parent, digest):
-    table = "asset_variant" if variant_id is not None else "asset"
-    conn.execute(
-        f"""UPDATE {table} SET image_lineage_json = json_patch(image_lineage_json, ?)
-            WHERE id = ? AND EXISTS (SELECT 1 FROM json_each(ref_images) WHERE value = ?)""",
-        (json.dumps({derived: {"parent_path": parent, "parent_sha256": digest}}),
-         variant_id or asset_id, derived),
-    )

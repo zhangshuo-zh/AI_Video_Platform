@@ -4,7 +4,7 @@ import jobfiles
 import json
 import services
 
-from db import get_conn, transaction
+from db import in_transaction, transaction
 from repositories.audio import clips
 from repositories.content import episodes, shots
 from repositories.jobs import jobs as job_repo
@@ -324,10 +324,7 @@ def _arm_review_node(run, node: dict, by_key: dict) -> None:
 
 
 def _update_node_input(node_id: int, node_input: dict) -> None:
-    with get_conn() as conn:
-        conn.execute("UPDATE pipeline_node_run SET input_json = ? WHERE id = ?",
-                     (json.dumps(node_input, ensure_ascii=False, sort_keys=True),
-                      node_id))
+    pipeline_repo.update_node_input(node_id, node_input)
 
 
 
@@ -373,9 +370,8 @@ def _run_internal_node(run, node: dict, by_key: dict, probes=None) -> None:
     直接调用且未传 probes 时，调用方必须位于事务外。
     """
     if node["node_type"] == "export_validate" and probes is None:
-        with get_conn() as conn:
-            if conn.in_transaction:
-                raise RuntimeError("成片验收必须先在事务外准备探测结果")
+        if in_transaction():
+            raise RuntimeError("成片验收必须先在事务外准备探测结果")
     if not pipeline_repo.try_begin(node["id"]):
         return
     ntype = node["node_type"]

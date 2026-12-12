@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+from sqlite3 import Row
 from uuid import uuid4
 
 from db import transaction
@@ -167,7 +168,7 @@ def _schedule(season_id: int) -> int:
             created = False
             try:
                 # worker 可在建成运行与挂回集之间退出。先找原运行，包括已经收尾的。
-                run = pipeline_repo.by_key(key)
+                run: Row | dict | None = pipeline_repo.by_key(key)
                 if run is None or run["project_id"] != season["project_id"] or run["episode_id"] != eid:
                     run = pipeline.create_run(
                         int(season["project_id"]), eid, int(season["template_id"]),
@@ -188,7 +189,7 @@ def _schedule(season_id: int) -> int:
                 if not seasons.settle_reservation(item_id, token, run_id, error):
                     continue
                 latest = seasons.get(season_id)
-            if run_id and latest["cancelled"]:
+            if run_id and latest is not None and latest["cancelled"]:
                 try:
                     pipeline.cancel_run(run_id, latest["cancel_reason"])
                 except pipeline.PipelineConflict:

@@ -291,9 +291,6 @@ class AssetGenPreviewOut(BaseModel):
     target_asset_id: int | None = None
     target_variant_id: int | None = None
     retry_of_job_id: int | None = None
-    superseded_by_job_id: int | None = None
-
-
 
 
 class AssetImageImportIn(BaseModel):

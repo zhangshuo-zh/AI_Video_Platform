@@ -11,20 +11,10 @@ import sqlite3
 
 from fastapi import HTTPException
 
-from db import get_conn
+from db import read_snapshot
 from ranks import user_rank
+from repositories import access_scope
 
-# 间接挂靠的实体要先绕回项目：分镜经分集，资产与文档直接挂项目
-_PROJECT_OF = {
-    "episode": "SELECT project_id FROM episode WHERE id = ?",
-    "shot": """SELECT e.project_id FROM shot s
-                 JOIN episode e ON e.id = s.episode_id WHERE s.id = ?""",
-    "asset": "SELECT project_id FROM asset WHERE id = ?",
-    # 文档一定挂项目（不像资产有全局池），所以它能走 ensure_by，不需要 ensure_asset 那种特判
-    "document": "SELECT project_id FROM document WHERE id = ?",
-    # 作业一定挂项目；删项目时 Job 行随外键 CASCADE 走
-    "job": "SELECT project_id FROM job WHERE id = ?",
-}
 
 
 def is_manager(user) -> bool:
@@ -48,18 +38,11 @@ def visible_project_ids(user) -> set[int] | None:
     """
     if is_manager(user):
         return None
-    with get_conn() as conn:
-        owned = {r["id"] for r in conn.execute(
-            "SELECT id FROM project WHERE owner_id = ?", (user["id"],))}
-        member = {r["project_id"] for r in conn.execute(
-            "SELECT project_id FROM project_member WHERE user_id = ?", (user["id"],))}
-    return owned | member
+    return access_scope.user_project_ids(user["id"])
 
 
 def project_of(kind: str, target_id: int) -> int | None:
-    with get_conn() as conn:
-        row = conn.execute(_PROJECT_OF[kind], (target_id,)).fetchone()
-    return row["project_id"] if row else None
+    return access_scope.project_of(kind, target_id)
 
 
 # "这件事只有挂名的人能做"——三种情况分开写原因，别共用一句含糊的话。
@@ -102,18 +85,15 @@ def ensure(user, project_id: int, need: str = "read"):
         if not is_manager(user):
             raise HTTPException(status_code=404, detail="项目不存在")
         return None
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM project WHERE id = ?", (project_id,)).fetchone()
+    with read_snapshot() as conn:
+        row = access_scope.project(conn, project_id)
         if row is None:
             raise HTTPException(status_code=404, detail="项目不存在")
         if is_manager(user) or row["owner_id"] == user["id"]:
             return row
-        member = conn.execute(
-            "SELECT 1 FROM project_member WHERE project_id = ? AND user_id = ?",
-            (project_id, user["id"]),
-        ).fetchone()
+        member = access_scope.is_project_member(conn, project_id, user["id"])
 
-    if member is None:
+    if not member:
         raise HTTPException(status_code=404, detail="项目不存在")
     if need not in _MEMBER_OK:
         # 成员能读能改；own／delete／manage 三档都归所有人。
@@ -144,9 +124,7 @@ def ensure_asset(asset_id: int, user, need: str = "read") -> sqlite3.Row:
     全局资产回 403 而不是 404 是有意的：它本来就对所有人可见，
     藏它反而会让界面上"看得见却报不存在"，说不清。
     """
-    with get_conn() as conn:
-        row = conn.execute("SELECT id, project_id, name FROM asset WHERE id = ?",
-                           (asset_id,)).fetchone()
+    row = access_scope.asset(asset_id)
     if row is None:
         raise HTTPException(status_code=404, detail="资产不存在")
     if row["project_id"] is None:

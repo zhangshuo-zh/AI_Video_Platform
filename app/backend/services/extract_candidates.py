@@ -350,17 +350,19 @@ def extraction_accept(item_id: int, overrides, user) -> dict:
         raise extraction.ExtractInvalid("资产名不能为空")
     if len(name) > 60:
         raise extraction.ExtractInvalid("资产名最多 60 字")
-    if assets.exists_name(run["project_id"], row["kind"], name):
-        raise ExtractConflict("同一范围、同一类型里已经有这个名字；请用合并")
-    asset = assets.create(run["project_id"], row["kind"], name, summary, prompt,
-                          aliases, tags)
-    if not extraction_runs.decide(row["id"], "accepted", user["id"], asset["id"]):
-        raise ExtractConflict("这条候选已经处理过了，刷新后再看")
+    with transaction():
+        if assets.exists_name(run["project_id"], row["kind"], name):
+            raise ExtractConflict("同一范围、同一类型里已经有这个名字；请用合并")
+        asset = assets.create(run["project_id"], row["kind"], name, summary, prompt,
+                              aliases, tags)
+        if not extraction_runs.decide(row["id"], "accepted", user["id"], asset["id"]):
+            raise ExtractConflict("这条候选已经处理过了，刷新后再看")
     return {"item": extraction_runs.get_item(row["id"]), "asset": asset}
 
 
 
 
+@transaction()
 def extraction_merge(item_id: int, asset_id: int, user) -> dict:
     """把候选并进已有资产：别名、简介与提示词只补空，不覆盖人已经写的。"""
     row, run = _load_extract_item(item_id, user, "write")

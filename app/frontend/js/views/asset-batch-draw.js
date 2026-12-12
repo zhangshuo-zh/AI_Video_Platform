@@ -8,6 +8,8 @@ import { ASSET_KIND_LABELS } from '../enums.js';
 import { escapeHtml } from '../util.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import {
+  allComfyLoras,
+  allComfyModels,
   loadComfyInstances,
   loadComfyCheckpoints,
   instanceOptionsMarkup,
@@ -27,6 +29,7 @@ import {
   buildCharacterBackPrompt,
   buildCharacterCloseupPrompt,
   buildCharacterSidePrompt,
+  characterComfySize,
   stripMultiViewClauses,
 } from '../asset-slots.js';
 
@@ -142,12 +145,14 @@ function buildStepsForAsset({
   const leadEffCkpt = isHybrid && leadModel.provider_code === 'comfyui' ? leadCheckpoint : mainEffCkpt;
   const mainLora = mainModel.provider_code === 'comfyui'
     ? resolveComfyAutoLora(mainRawLora, {
-      checkpoint: mainEffCkpt, artStyle, assetKind: kind, lorasData: mainComfyData,
+      checkpoint: mainEffCkpt, artStyle, kind, installedLoras: allComfyLoras(mainComfyData),
+      lorasProbed: Boolean(mainComfyData?.ok && mainComfyData?.loras_probed),
     })
     : '';
   const leadLora = isHybrid && leadModel.provider_code === 'comfyui'
     ? resolveComfyAutoLora(leadRawLora, {
-      checkpoint: leadEffCkpt, artStyle, assetKind: kind, lorasData: leadComfyData,
+      checkpoint: leadEffCkpt, artStyle, kind, installedLoras: allComfyLoras(leadComfyData),
+      lorasProbed: Boolean(leadComfyData?.ok && leadComfyData?.loras_probed),
     })
     : mainLora;
 
@@ -361,6 +366,7 @@ function buildStepsForAsset({
     const baseParams = {
       width: s.width,
       height: s.height,
+      ...characterComfySize(kind, runModel.provider_code === 'comfyui' ? runCkpt : '', s.purpose),
       ...(runModel.provider_code === 'comfyui' && s.neg ? { negative_prompt: s.neg } : {}),
     };
     return {
@@ -601,7 +607,8 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
       const data = await loadComfyCheckpoints({ instanceId: instId });
       if (isLead) leadComfyData = data;
       else mainComfyData = data;
-      const rec = pickRecommendedComfyCheckpoint(data, { artStyle }) || rememberedCheckpoint();
+      const base = isLead && allComfyModels(data).find((name) => /z[-_]image[-_]bf16\.safetensors$/i.test(name));
+      const rec = base || pickRecommendedComfyCheckpoint(data, { artStyle }) || rememberedCheckpoint();
       ckptSel.innerHTML = checkpointOptionsMarkup(data, ckptSel.value || rec, { artStyle });
       loraSel.innerHTML = loraOptionsMarkup(data, loraSel.value || (isLead ? '' : rememberedLora() || 'auto'), { allowAuto: !isLead });
     } catch {

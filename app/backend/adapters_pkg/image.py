@@ -80,26 +80,9 @@ _DRAW_THINGS = Adapter(
 )
 
 
-# ---------- 图像：本机 ComfyUI（**只接探测，不接执行**，2026-11-13）----------
-# 为什么它在这里、却 models=() 空着：
-#
-# ComfyUI 的核心是**参数化 workflow JSON**（`/prompt` 收的是一整张节点图），
-# 而平台的执行形状只有两种——argv 子进程（`runners.build()` 的分支）或一次性
-# HTTP 请求（`cloud_run.py`）。第二形态最接近，但它要求"参数 → 请求体"是一张
-# 平坦映射；ComfyUI 要的是把参数注入到图里的具名节点（KSampler.seed 之类），
-# 那是 workflow 契约，不是参数白名单。没有这份契约就写 `models=`，等于拿一份
-# 猜的参数表去承诺"这一档能出图"。
-#
-# 所以这一条只做**探测器**：`SERVICE_ENGINES` 认它，`_INFO_PATHS` 给它
-# `/system_stats`（本机/云端同名，见下），引擎页能看见它通不通；`runners.build()`
-# 里**没有**它的分支，`has_branch()` 也回 False，提交框列不到它。
-#
-# 端点选择：`/system_stats`。官方路由文档（docs.comfy.org「服务器路由」）把它列在
-# 核心 API 第一条，用途正是"取系统信息（Python 版本、设备、显存）"；实测形态是
-# `{"system": {"comfyui_version", "python_version", "devices": [...]}}`，
-# 显存在 `system.devices[0].vram_total`／`vram_free`（老版本落在
-# `system.memory.total/free`，`_describe()` 两处都认）。选它而不选 `/object_info`：
-# 后者是"这台机器装了哪些节点"，几 MB 的 JSON，用来判"服务在不在"太贵。
+# ---------- 图像：ComfyUI API 工作流 ----------
+# 探测走 /system_stats。执行器生成或填充节点图，提交 /prompt，再从
+# /history 和 /view 读取图像。参考图在提交前经 /upload/image 传入。
 _COMFYUI = Adapter(
     code="comfyui",
     label="ComfyUI（工作流节点）",

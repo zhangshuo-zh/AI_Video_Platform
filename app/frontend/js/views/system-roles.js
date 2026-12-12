@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { escapeHtml, run } from '../util.js';
+import { stamp, escapeHtml, run } from '../util.js';
 
 /**
  * 系统设置 · 角色管理（v0.111 从「用户与角色」那一页拆出来）。
@@ -16,7 +16,6 @@ import { escapeHtml, run } from '../util.js';
  * 但**写入口仍然各自只有一个**：改人的角色在那一页保存，改角色的权限在这里保存。
  */
 
-const stamp = (t) => (t || '').slice(0, 16);
 
 function groupPermissions(perms) {
   const groups = [];

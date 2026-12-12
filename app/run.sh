@@ -34,6 +34,26 @@ if [ -z "${FASTVIDEO_MFLUX_BIN:-}" ] && [ -x "$HOME/.local/bin/mflux-generate" ]
   export FASTVIDEO_MFLUX_BIN="$HOME/.local/bin/mflux-generate"
 fi
 
+# 命令行 Worker 独立登记。0 匹配、3 确认已失效、2 无法核实。
+cli_worker_state() {
+  .venv/bin/python - "$1" <<'PYTHON'
+import sys
+import worker_supervisor as sup
+record = sys.argv[1]
+try:
+    pid = int(record.split()[0])
+    if sup.WORKER_PID.read_text().strip() != record:
+        raise SystemExit(2)
+    match = False
+    if sup._pid_alive(pid):
+        # 旧脚本以相对路径启动，仅有 PID 时无法证明归属。
+        match = sup._matches_worker(pid, record) if len(record.split()) == 3 else None
+except (OSError, ValueError, IndexError):
+    raise SystemExit(2)
+raise SystemExit(0 if match is True else 3 if match is False else 2)
+PYTHON
+}
+
 # 按 PID 停一个进程：先 SIGTERM，等不到再 SIGKILL。
 # 不再用 `pkill -f "worker.py"`——那条命令会误杀编辑器、grep、别的项目里
 # 任何命令行恰好含这串字符的进程，而且不确认进程是真的退出了。
@@ -43,6 +63,10 @@ stop_one() {
   if ! pid="$(cat "$pidfile")"; then
     echo "  ${name}：无法读取 PID 文件" >&2
     return 1
+  fi
+  local record="$pid"
+  if [ "$pidfile" = "$WORKER_PID" ]; then
+    pid="${record%% *}"
   fi
   case "$pid" in
     ''|*[!0-9]*|0*|1)
@@ -62,6 +86,10 @@ stop_one() {
     ps -p "$pid" -o pid= >/dev/null 2>&1
   }
   if process_alive; then
+    if [ "$pidfile" = "$WORKER_PID" ] && ! cli_worker_state "$record"; then
+      echo "  命令行 Worker：PID $pid 身份不符或无法核实，拒绝停止" >&2
+      return 1
+    fi
     if ! kill "$pid" 2>/dev/null && process_alive; then
       echo "  ${name}：无法停止 PID ${pid}，保留登记" >&2
       return 1
@@ -71,6 +99,10 @@ stop_one() {
       i=$((i + 1))
     done
     if process_alive && [ "$allow_kill" = "1" ]; then
+      if [ "$pidfile" = "$WORKER_PID" ] && ! cli_worker_state "$record"; then
+        echo "  命令行 Worker：身份已变化，拒绝强停" >&2
+        return 1
+      fi
       kill -9 "$pid" 2>/dev/null || true
       i=0
       while process_alive && [ "$i" -lt 20 ]; do
@@ -83,6 +115,7 @@ stop_one() {
       return 1
     fi
   fi
+  [ "$(cat "$pidfile")" = "$record" ] || return 1
   rm -f "$pidfile" || return 1
   echo "  ${name}：已停止或清理残留登记（PID ${pid}）"
 }
@@ -184,13 +217,25 @@ start_with_log() {
 
 if [ "${1:-}" = "worker" ]; then
   shift
-  if [ -f "$WORKER_PID" ] && kill -0 "$(cat "$WORKER_PID" 2>/dev/null || echo 0)" 2>/dev/null; then
-    echo "worker 已经在跑（PID $(cat "$WORKER_PID")）；要重启先 ./run.sh stop" >&2
-    exit 1
+  if [ -f "$WORKER_PID" ]; then
+    state=0
+    cli_worker_state "$(cat "$WORKER_PID")" || state=$?
+    if [ "$state" != 3 ]; then
+      echo "命令行 Worker 正在运行或身份无法核实，请检查登记后重试" >&2
+      exit 1
+    fi
   fi
-  echo $$ > "$WORKER_PID"
+  worker_token="$(.venv/bin/python - "$$" <<'PYTHON'
+import secrets
+import sys
+import worker_supervisor as sup
+token = secrets.token_hex(16)
+sup._write_pid_file(int(sys.argv[1]), token, cli=True)
+print(token)
+PYTHON
+)"
   echo "worker 日志：$LOG_DIR/worker.log"
-  start_with_log "$LOG_DIR/worker.log" .venv/bin/python worker.py "$@"
+  start_with_log "$LOG_DIR/worker.log" "$(pwd -P)/.venv/bin/python" "$(pwd -P)/worker.py" "$@" --supervisor-id "$worker_token"
 fi
 
 if [ "${1:-}" = "dev" ]; then

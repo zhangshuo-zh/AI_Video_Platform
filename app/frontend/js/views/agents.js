@@ -19,7 +19,7 @@ import { api } from '../api.js';
 import { gotoEntry } from '../goto.js';
 import { store } from '../store.js';
 import { getParam, getSub, setParam, setSub, takeAgentPrefill } from '../navstate.js';
-import {
+import { bindRetryButtons,
   agoText, bindModalDismiss, bindSubChips, escapeHtml, errorBox, run, skeleton, subChipRow,
 } from '../util.js';
 
@@ -573,8 +573,7 @@ export default {
     // 做法与 `writing.js:411` 一致：绑在这一屏持久容器上、一次一绑。
     // 用 `querySelectorAll` 而不是 `querySelector`：概览那一屏可能同时出现
     // 两张错误卡（读概览 :320 与读运行列表 :441），只绑第一颗等于漏绑。
-    root.querySelectorAll('[data-retry]').forEach((btn) =>
-      btn.addEventListener('click', refresh));
+    bindRetryButtons(root, refresh);
 
     root.querySelectorAll('[data-goto-models]').forEach((btn) => {
       btn.addEventListener('click', () => {

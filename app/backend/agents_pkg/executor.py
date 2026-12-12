@@ -264,6 +264,7 @@ def _execute(run, step) -> bool:
 
     with heartbeat(max(0.1, WORKER_LEASE_SECONDS / 3), renew):
         payload = {"seq": step["seq"]}
+        patch: dict[str, object]
         try:
             result = agent_tools.execute(step["tool_code"], args, ctx)
         except (agent_tools.ToolUnknown, agent_tools.ToolArgsInvalid) as exc:

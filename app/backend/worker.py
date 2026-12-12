@@ -378,6 +378,18 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
     return [jobfiles.relative(p) for p in paths], int((time.monotonic() - started) * 1000), request_id
 
 
+def _write_terminal(write, *args, **kwargs):
+    """只重试带归属和到期检查的终态写入，不重复执行外部任务。"""
+    for attempt in range(3):
+        try:
+            return write(*args, **kwargs)
+        except sqlite3.Error as exc:
+            if attempt == 2 or isinstance(exc, (sqlite3.IntegrityError, sqlite3.ProgrammingError)):
+                raise
+            logger.warning("worker_terminal_retry job=%s error=%s", args[0], type(exc).__name__)
+            time.sleep(0.1 * (attempt + 1))
+
+
 def process(job, wid: str, limits: dict | None = None) -> None:
     """跑一条已领取的作业：校验 → 执行 → 落状态。异常全部归一成失败或待核对。"""
     logs, outputs = jobfiles.ensure_dirs(job["id"])
@@ -394,9 +406,11 @@ def process(job, wid: str, limits: dict | None = None) -> None:
         db(jobs.heartbeat, wid, os.getpid(), job["id"], adapters.MANIFEST_VERSION,
            limits=limits, resources=_node_resources(), label="起始心跳")
         try:
-            jobs.set_running(job["id"], wid)
+            started_job = jobs.set_running(job["id"], wid)
             if jobs.status_of(job["id"]) == "cancel_requested":
                 raise Cancelled("领取后立刻收到取消请求")
+            if not started_job:
+                raise JobOwnershipLost(job["id"], wid, "starting")
             composing = job["provider_code"] == "ffmpeg"
             with _composition_heartbeat(job, wid) if composing else nullcontext():
                 params, spec = _validate(job, outputs)
@@ -409,7 +423,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                     paths, elapsed, request_id = _run_spec(job, spec, log, wid, extra)
                 if composing:
                     _check_composition_lease(job, wid)
-            jobs.succeed(job["id"], wid, jobfiles.relative(log_path), paths,
+            _write_terminal(jobs.succeed, job["id"], wid, jobfiles.relative(log_path), paths,
                          elapsed, return_code=0,
                          resources=_resources(cpu_start, elapsed,
                                               child_cpu_start, extra=extra),
@@ -432,6 +446,10 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                     # 成功产物不因验证登记故障丢失；仅记录异常类型，不自动补签。
                     logger.warning("validation_record_failed job=%s error=%s", job["id"], type(exc).__name__)
                     _write(log, f"验证记录未写入：{type(exc).__name__}")
+        except sqlite3.Error as exc:
+            # 数据库异常不能证明外部执行失败，尤其不能让已受理的云任务变成可直接重试。
+            logger.warning("worker_database_error job=%s error=%s", job["id"], type(exc).__name__)
+            _write(log, f"数据库异常（{type(exc).__name__}），按库中状态和租约恢复，不自动重跑")
         except JobOwnershipLost as exc:
             _write(log, f"状态：本次结果作废，不写库（{exc}）")
             _write(log, "产物仍在 outputs/；请按库里的终态处理，不要自动重试")
@@ -472,7 +490,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                     _write(log, "状态：needs_attention（取消，但供应商任务可能已建立）")
                     detail = ("供应商任务可能已建立，请先核对账单再决定是否重试"
                               "（没有拿到可取消的任务号，无法代你撤销）。")
-                jobs.needs_attention(
+                _write_terminal(jobs.needs_attention,
                     job["id"], wid, "cancelled_unconfirmed",
                     f"{exc}；{detail}",
                     "用户在云端调用已建立后取消",
@@ -483,7 +501,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                 if supplier_cancelled:
                     _write(log, "状态：cancelled（已向供应商撤销，不会再计费）")
                 _write(log, f"状态：cancelled（{exc}）")
-                jobs.cancelled(job["id"], wid, str(exc),
+                _write_terminal(jobs.cancelled, job["id"], wid, str(exc),
                                jobfiles.relative(log_path), elapsed,
                                resources=_resources(cpu_start, elapsed,
                                                     child_cpu_start, extra=extra),
@@ -495,7 +513,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                 runners.cleanup_partial(spec)
             if _cloud_uncertain(job, exc.code, exc.provider_request_id):
                 _write(log, f"状态：needs_attention（{exc.code}）{exc.message}")
-                jobs.needs_attention(
+                _write_terminal(jobs.needs_attention,
                     job["id"], wid, exc.code, exc.message,
                     "云端调用结果未知：供应商可能已建立任务或已计费",
                     jobfiles.relative(log_path), exc.return_code, elapsed,
@@ -504,7 +522,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                     provider_request_id=exc.provider_request_id)
             else:
                 _write(log, f"状态：failed（{exc.code}）{exc.message}")
-                jobs.fail(job["id"], wid, exc.code, exc.message,
+                _write_terminal(jobs.fail, job["id"], wid, exc.code, exc.message,
                           jobfiles.relative(log_path), exc.return_code, elapsed,
                           resources=_resources(cpu_start, elapsed,
                                                child_cpu_start, extra=extra),
@@ -516,7 +534,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                                   for frame in traceback.extract_tb(exc.__traceback__, limit=6))
             _write(log, f"状态：failed（internal_error）{type(exc).__name__}\n" + detail)
             logger.error("worker_internal_error job=%s error=%s", job["id"], type(exc).__name__)
-            jobs.fail(job["id"], wid, "internal_error",
+            _write_terminal(jobs.fail, job["id"], wid, "internal_error",
                       _internal_error_message(exc),
                       jobfiles.relative(log_path), None, elapsed,
                       resources=_resources(cpu_start, elapsed,
@@ -546,6 +564,7 @@ def _install_signals() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="生成队列 worker（独立进程）")
+    parser.add_argument("--supervisor-id", help=argparse.SUPPRESS)
     parser.add_argument("--once", action="store_true", help="只跑一条就退出（测试用）")
     parser.add_argument("--poll", type=float, default=WORKER_POLL, help="空闲轮询秒数")
     parser.add_argument("--max-global", type=int, default=None,
@@ -563,12 +582,16 @@ def main(argv: list[str] | None = None) -> int:
     migrate(verbose=False)
     pipeline.ensure_builtin_templates()
     limits = _limits_for_round(cli_limits, cli_explicit)
-    recovered = jobs.recover_stale()
-    if recovered["failed"] or recovered["cancelled"]:
-        logger.info("worker_recover_stale failed=%s cancelled=%s",
-                    recovered["failed"], recovered["cancelled"])
-    jobs.heartbeat(wid, os.getpid(), None, adapters.MANIFEST_VERSION,
-                   limits=limits, resources=_node_resources())
+    # 迁移和模板初始化必须成功。首次探测遇到 SQLite 故障则交给主循环下一轮恢复。
+    try:
+        recovered = jobs.recover_stale()
+        if recovered["failed"] or recovered["cancelled"]:
+            logger.info("worker_recover_stale failed=%s cancelled=%s",
+                        recovered["failed"], recovered["cancelled"])
+        jobs.heartbeat(wid, os.getpid(), None, adapters.MANIFEST_VERSION,
+                       limits=limits, resources=_node_resources())
+    except sqlite3.Error as exc:
+        logger.warning("worker_initial_probe_failed err=%s", type(exc).__name__)
     cap = ", ".join(f"{k}={v}" for k, v in sorted(limits["per"].items())) or "默认"
     logger.info("worker_started wid=%s global=%s per=%s", wid, limits["global"], cap)
     # 每个调度子域独立兜底：某一域的编程错误不能停止其他域或心跳。

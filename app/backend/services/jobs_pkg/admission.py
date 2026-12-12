@@ -2,7 +2,8 @@
 from ..errors import JobInvalid, NoRoute
 from ..providers import _ProviderRoute, resolve_provider
 from composition.lip_sync import LipSyncInvalid, resolve_lip_sync_inputs
-from db import get_conn, transaction
+from db import transaction
+from repositories.job_inputs import job_links
 from repositories.content import shots
 from repositories.engine_instances import EngineInstanceError
 from repositories.providers import providers as provider_repo
@@ -166,21 +167,14 @@ def verify_job_links(project_id: int, episode_id: int | None, shot_id: int | Non
 
     这不是权限问题（项目那一道已经过了），是输入自相矛盾，所以交由调用方回 422。
     """
-    with get_conn() as conn:
-        if episode_id is not None:
-            ep = conn.execute("SELECT project_id FROM episode WHERE id = ?",
-                              (episode_id,)).fetchone()
-            if ep is None or ep["project_id"] != project_id:
-                raise JobInvalid("这一集不属于该项目")
-        if shot_id is not None:
-            shot = conn.execute(
-                """SELECT e.project_id, e.id AS episode_id FROM shot s
-                     JOIN episode e ON e.id = s.episode_id WHERE s.id = ?""",
-                (shot_id,)).fetchone()
-            if shot is None or shot["project_id"] != project_id:
-                raise JobInvalid("这个镜头不属于该项目")
-            if episode_id is not None and shot["episode_id"] != episode_id:
-                raise JobInvalid("这个镜头不在指定的那一集里")
+    ep, shot = job_links(episode_id, shot_id)
+    if episode_id is not None and (ep is None or ep["project_id"] != project_id):
+        raise JobInvalid("这一集不属于该项目")
+    if shot_id is not None:
+        if shot is None or shot["project_id"] != project_id:
+            raise JobInvalid("这个镜头不属于该项目")
+        if episode_id is not None and shot["episode_id"] != episode_id:
+            raise JobInvalid("这个镜头不在指定的那一集里")
 
 
 

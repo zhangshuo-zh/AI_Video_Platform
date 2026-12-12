@@ -30,6 +30,7 @@ from pathlib import Path
 
 import jobfiles
 from config import DISK_MIN_FREE_GB
+from db import transaction
 from repositories.jobs import jobs as job_repo
 
 # 样本条数上限：估算要的是"这个项目的典型大小"，取最近几条就够，
@@ -254,6 +255,31 @@ def gc_preview(project_id: int | None = None) -> dict:
     }
 
 
+def _delete_gc_files(jid: int, files: list[Path]) -> tuple[int, int]:
+    job_freed = 0
+    job_files = 0
+    outputs_dir = jobfiles.job_dir(jid) / "outputs"
+    for p in files:
+        try:
+            with _open_job_directory(p.parent.relative_to(jobfiles.JOBS_DIR)) as fd:
+                info = os.stat(p.name, dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                os.unlink(p.name, dir_fd=fd)
+            sz = info.st_size
+            job_freed += sz
+            job_files += 1
+        except OSError:
+            continue
+    if job_files:
+        try:
+            with _open_job_directory(outputs_dir.parent.relative_to(jobfiles.JOBS_DIR)) as fd:
+                os.rmdir("outputs", dir_fd=fd)
+        except OSError:
+            pass
+    return job_files, job_freed
+
+
 def gc_execute(*, project_id: int | None = None, job_ids: list[int] | None = None) -> dict:
     """确认清理未受保护的历史废片文件（不动数据库审计行与受保护资产）。"""
     items, _, file_map = _gc_scan(project_id)
@@ -275,33 +301,23 @@ def gc_execute(*, project_id: int | None = None, job_ids: list[int] | None = Non
     deleted_jobs = 0
     deleted_files = 0
     reclaimed_bytes = 0
-    for jid in target_ids:
-        files = file_map.get(jid, [])
-        job_freed = 0
-        job_files = 0
-        outputs_dir = jobfiles.job_dir(jid) / "outputs"
-        for p in files:
-            try:
-                with _open_job_directory(p.parent.relative_to(jobfiles.JOBS_DIR)) as fd:
-                    info = os.stat(p.name, dir_fd=fd, follow_symlinks=False)
-                    if not stat.S_ISREG(info.st_mode):
-                        continue
-                    os.unlink(p.name, dir_fd=fd)
-                sz = info.st_size
-                job_freed += sz
-                job_files += 1
-            except OSError:
-                continue
-        if job_files > 0:
-            deleted_jobs += 1
-            deleted_files += job_files
-            reclaimed_bytes += job_freed
-            # 清空已无文件的子目录，但保留 job 目录与 run.log
-            try:
-                with _open_job_directory(outputs_dir.parent.relative_to(jobfiles.JOBS_DIR)) as fd:
-                    os.rmdir("outputs", dir_fd=fd)
-            except OSError:
-                pass
+    # 扫描在锁外。短批次复核与删除共用 SQLite 写锁，阻止跨进程签字/引用
+    # 插队。这里不写数据库，也不假设回滚能还原文件；逐件统计实际删除量。
+    batch_size = 32
+    for start in range(0, len(target_ids), batch_size):
+        batch = target_ids[start:start + batch_size]
+        with transaction():
+            current = job_repo.gc_reference_snapshot(project_id)
+            eligible = {row["id"] for row in current["jobs"]} - current["protected_ids"]
+            for jid in batch:
+                if jid not in eligible:
+                    skipped.append(jid)
+                    continue
+                count, freed = _delete_gc_files(jid, file_map[jid])
+                if count:
+                    deleted_jobs += 1
+                    deleted_files += count
+                    reclaimed_bytes += freed
     return {
         "deleted_jobs": deleted_jobs,
         "deleted_files": deleted_files,

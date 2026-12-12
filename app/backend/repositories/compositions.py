@@ -18,6 +18,11 @@ from db import get_conn
 
 
 class CompositionRepository:
+    def bind_job(self, job_id: int, params: dict) -> None:
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET params_json = ? WHERE id = ?",
+                         (json.dumps(params, ensure_ascii=False, sort_keys=True), job_id))
+
     def create(self, *, project_id: int, episode_id: int,
                pipeline_run_id: int | None, version: int,
                timeline: dict, params: dict, job_id: int | None,

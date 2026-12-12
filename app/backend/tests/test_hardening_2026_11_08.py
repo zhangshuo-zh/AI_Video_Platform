@@ -415,21 +415,45 @@ def test_约束文件的版本与已装版本一致():
     import pathlib
 
     root = pathlib.Path(__file__).resolve().parents[1]
-    pinned = {}
-    for line in (root / "constraints.txt").read_text(encoding="utf-8").splitlines():
-        line = line.split("#", 1)[0].strip()
-        if not line or "==" not in line:
-            continue
-        name, ver = line.split("==", 1)
-        pinned[name.strip()] = ver.strip()
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
 
-    assert pinned, "constraints.txt 里应当有钉住的版本"
-    for name in ("fastapi", "pydantic", "uvicorn", "python-multipart"):
-        assert name in pinned, f"{name} 应当钉在 constraints.txt 里"
-        actual = md.version(name)
-        assert pinned[name] == actual, (
-            f"{name} 约束写的是 {pinned[name]}，实际装的是 {actual}——"
-            "改了依赖就要更新 constraints.txt")
+    def read_specs(filename):
+        for line in (root / filename).read_text(encoding="utf-8").splitlines():
+            spec = line.split("#", 1)[0].strip()
+            if spec:
+                yield Requirement(spec)
+
+    pinned = {}
+    for req in read_specs("constraints.txt"):
+        name = canonicalize_name(req.name)
+        assert name not in pinned, f"重复约束 {name}"
+        pin, = req.specifier
+        assert pin.operator == "==" and "*" not in pin.version, f"需要精确版本 {req}"
+        pinned[name] = pin.version
+
+    pending = []
+    for filename in ("requirements.txt", "requirements-dev.txt"):
+        for req in read_specs(filename):
+            assert any(spec.operator in ("<", "<=") for spec in req.specifier), f"{req} 缺少上界"
+            if not req.marker or req.marker.evaluate():
+                pending.append(req)
+
+    # 只沿实际启用的依赖边遍历，避免要求安装其他平台的包或未选用的 extras。
+    seen = set()
+    while pending:
+        req = pending.pop()
+        name = canonicalize_name(req.name)
+        assert name in pinned, f"{name} 缺少精确约束"
+        assert pinned[name] in req.specifier, f"{name}=={pinned[name]} 不满足 {req}"
+        key = (name, frozenset(req.extras))
+        if key in seen:
+            continue
+        seen.add(key)
+        assert md.version(name) == pinned[name], f"{name} 已安装版本与快照不一致"
+        for dep in map(Requirement, md.requires(name) or []):
+            if not dep.marker or any(dep.marker.evaluate({"extra": extra}) for extra in {"", *req.extras}):
+                pending.append(dep)
 
 
 def test_静态检查配置存在且规则集说明了理由():

@@ -11,9 +11,8 @@
    进程组下面变成没人认领的孤儿。`run.sh` 里 `--reload` 那段注释已经记过这个
    坑的另一种形态（uvicorn reloader 壳进程把 worker 带成孤儿）。
 
-2. **PID 文件必须与 `run.sh` 共用同一个**（`data/run/worker.pid`）。否则
-   网页起的 worker，`./run.sh stop` 找不到它；反过来 `run.sh` 起的，
-   网页也停不掉。两个入口一份 PID，才谈得上"同一台机器只有一个 worker"。
+2. **网页与命令行分开登记**。网页受管进程各有一份 workers/<pid>.pid；
+   命令行 Worker 使用 worker.pid。两者都必须核实进程身份才能停止。
 
 3. **环境变量要显式补齐**：`run.sh` 在起 uvicorn **之前** export 了
    `FASTVIDEO_FASTMETAL_HOME` 与 `FASTVIDEO_MFLUX_BIN`（`run.sh:24-35`，
@@ -38,6 +37,9 @@ from paths import describe
 
 import os
 import signal
+import hashlib
+import secrets
+import tempfile
 import subprocess
 import threading
 import time
@@ -52,7 +54,7 @@ _audit_log = _get_logger(__name__)
 # PID **目录**（0049，原来是单个 worker.pid）：一个 worker 一个文件。
 #
 # 为什么从单文件改成目录：多开时一个 grep 用的号放不下第二个进程。
-# 文件名是 pid（`<pid>.pid`），内容也写 pid——两者一致，运维时
+# 文件名是 <pid>.pid，内容包含 PID、启动标识及进程启动时间摘要。运维时
 # `ls data/run/workers/` 就能数出有几个在跑，不用解析内容。
 #
 # 为兼容 `./run.sh stop`（它认的是 data/run/worker.pid），那边仍由
@@ -111,9 +113,11 @@ def public_message(message: object, *, max_len: int = 800) -> str:
         for form in (str(path), str(path.resolve())):
             text = text.replace(form, label)
     text = describe(text)
+    text = re.sub(r"""(?i)https?://[^\s'"<>]+""", "[服务地址]", text)
+    text = re.sub(r"""(?i)(["']?(?:authorization|x-shared-secret|api[_-]?key|password|token|secret|cookie)["']?\s*[:=]\s*)[^\r\n]+""",
+                  r"\1***", text)
     # 未登记在配置里的 traceback 路径也不能出现在接口、通知或配置日志中。
-    text = re.sub(r"https?://[^\s]+|(?<![\w:])(?:[A-Za-z]:[\\/]|/(?!/))[^\s'\"<>，；）)]+",
-                  lambda m: m[0] if m[0].startswith(("http://", "https://")) else "[本机路径]", text)
+    text = re.sub(r"""(?<![\w])(?:[A-Za-z]:[\\/]|/(?!/))[^\s'"<>，；）)]+""", "[本机路径]", text)
     return text[:max_len]
 
 
@@ -145,7 +149,7 @@ def _pid_alive(pid: int) -> bool:
     别人的进程没有 Popen 句柄可用，只能 kill -0；那种情况下僵尸问题不存在
     （僵尸的父进程是别人，轮不到我们判决）。
     """
-    if pid <= 0:
+    if pid <= 0 or pid > 2**31 - 1:
         return False
     proc = _LAUNCHED.get(pid)
     if proc is not None:
@@ -197,6 +201,67 @@ def read_pid() -> int | None:
     return None
 
 
+def _process_identity(pid: int) -> tuple[str, str] | None:
+    """同一次 ps 读取启动时间与命令，命令只在内存核验，不进日志或登记文件。"""
+    env = os.environ.copy()
+    env.pop("LC_ALL", None)
+    env["LC_TIME"] = "C"
+    env["LC_CTYPE"] = "UTF-8" if os.uname().sysname == "Darwin" else "C.UTF-8"
+    try:
+        probe = subprocess.run(
+            ["ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="],
+            capture_output=True, text=True, timeout=2, env=env)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    fields = probe.stdout.strip().split(None, 5)
+    if probe.returncode or len(fields) != 6:
+        return None
+    return hashlib.sha256(" ".join(fields[:5]).encode()).hexdigest(), fields[5]
+
+
+def _worker_command(command: str) -> bool:
+    # 精确匹配脚本位置，不能凭命令中出现 worker.py 字样就停止编辑器或外部程序。
+    script = re.escape(str((BASE_DIR / "worker.py").resolve()))
+    interpreter = re.escape(_python_executable())
+    return bool(re.match(r"^(?:" + interpreter + r"|(?:/[^\s]*/)?[Pp]ython(?:[0-9.]+)?)\s+"
+                         + script + r"(?:\s|$)", command))
+
+
+def _registration(pid: int) -> str:
+    try:
+        path = PID_DIR / f"{pid}.pid"
+        if not path.is_symlink():
+            return path.read_text().strip()
+    except (OSError, UnicodeError):
+        pass
+    return ""
+
+
+def _matches_worker(pid: int, registration: str) -> bool | None:
+    """True 可控制，False 确认复用，None 无法确认，只保留登记。"""
+    if pid <= 1 or pid > 2**31 - 1 or pid == os.getpid():
+        return False
+    fields = registration.split()
+    if not fields or fields[0] != str(pid):
+        return None
+    proc = _LAUNCHED.get(pid)
+    if proc is not None:
+        return proc.poll() is None
+    identity = _process_identity(pid)
+    if identity is None:
+        return None
+    started, command = identity
+    if not _worker_command(command):
+        return False
+    if len(fields) != 3:
+        return None  # 老登记缺少启动标识，不授权发信号。
+    return started == fields[2] and command.endswith(" --supervisor-id " + fields[1])
+
+
+def _registered_alive(pid: int) -> bool:
+    return _pid_alive(pid) and _matches_worker(pid, _registration(pid)) is not False
+
+
 def list_workers(*, strict: bool = False) -> list[dict]:
     """这台机器上所有登记过的 worker：`[{pid, alive, stale}]`。
 
@@ -217,7 +282,7 @@ def list_workers(*, strict: bool = False) -> list[dict]:
         # 会返回 `alive=True, stale=True` 这种自相矛盾的一行，
         # 而 `current()` 拿它同时算 live 和 stale，界面就会显示
         # "在跑 1 个"同时还"残留 1 个"，同一个 pid 出现两次。
-        alive = _pid_alive(pid)
+        alive = _registered_alive(pid)
         out.append({"pid": pid, "alive": alive, "stale": not alive})
     return out
 
@@ -241,10 +306,23 @@ def current(*, strict: bool = False) -> dict:
     }
 
 
-def _write_pid_file(pid: int) -> Path:
-    PID_DIR.mkdir(parents=True, exist_ok=True)
-    path = PID_DIR / f"{pid}.pid"
-    path.write_text(str(pid))
+def _write_pid_file(pid: int, token: str = "", *, cli: bool = False) -> Path:
+    path = WORKER_PID if cli else PID_DIR / f"{pid}.pid"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    value = str(pid)
+    if token:
+        identity = _process_identity(pid)
+        if identity is None:
+            raise OSError("无法核验 worker 启动时间")
+        value = f"{pid} {token} {identity[0]}"
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as tmp:
+        temp = Path(tmp.name)
+        try:
+            tmp.write(value)
+            tmp.flush()
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
     return path
 
 
@@ -258,7 +336,7 @@ def _remove_pid_file(pid: int) -> None:
 
 
 def clean_stale() -> list[int]:
-    """清掉所有"文件在、进程没了"的登记。返回清掉的 pid 列表。
+    """清掉所有"进程已退出或 PID 已复用"的登记。返回清掉的 pid 列表。
 
     只在**人明确要求**时调（界面上的"清理残留"），不在读取时自动清——
     自动清会让"上次崩过"这件事不可见，而它正是排查的起点。
@@ -271,13 +349,13 @@ def clean_stale() -> list[int]:
         try:
             before = path.stat()
             _reap(pid)
-            if _pid_alive(pid):
+            if _registered_alive(pid):
                 continue  # 可能调用 ps 的常规探测放在启动锁外。
             with _LOCK:
                 after = path.stat()
                 if (before.st_ino, before.st_mtime_ns) != (after.st_ino, after.st_mtime_ns):
                     continue
-                if _pid_alive(pid):
+                if _registered_alive(pid):
                     continue  # 删除前再次确认，防止探测后 PID 被重用。
                 path.unlink()
                 removed.append(pid)
@@ -418,8 +496,9 @@ def _fork_workers(*, count: int, max_global: int | None,
             failed.append(f"第 {index + 1} 个的日志打不开（{WORKER_LOG}）：{exc}")
             break
         try:
+            token = secrets.token_hex(16)
             proc = subprocess.Popen(
-                argv,
+                [*argv, "--supervisor-id", token],
                 cwd=str(BASE_DIR),
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -446,7 +525,7 @@ def _fork_workers(*, count: int, max_global: int | None,
         # `current()["count"]`，于是防它对它完全不设防，每点一次启动多一个。
         # 宁可这一个算失败，也绝不能留野进程：先杀再报。
         try:
-            _write_pid_file(proc.pid)
+            _write_pid_file(proc.pid, token)
         except OSError as exc:
             # 不 pop `_LAUNCHED`：登记（`:380`）在这之后才做，此刻表里没有它。
             try:
@@ -553,14 +632,8 @@ def _heartbeat_written_since(pid: int, *, since: str) -> bool:
     `datetime('now','localtime')` 那个定宽格式 `YYYY-MM-DD HH:MM:SS`。
     """
     try:
-        from db import get_conn
-        with get_conn() as conn:
-            row = conn.execute(
-                """SELECT 1 FROM worker_node
-                    WHERE pid = ? AND heartbeat_at >= ? LIMIT 1""",
-                (pid, since)
-            ).fetchone()
-        return row is not None
+        from repositories.jobs_parts.observations import has_worker_heartbeat
+        return has_worker_heartbeat(pid, since)
     except sqlite3.Error as exc:
         _audit_log.debug("_heartbeat_written_since_fallback error=%s", type(exc).__name__)
         return False
@@ -640,31 +713,32 @@ def stop_one(pid: int, *, timeout: float = 8.0) -> dict:
     worker 装了信号处理（`worker.py` 的 STOP 标志），SIGTERM 会让它跑完当前
     这一轮再退——所以给它 8 秒，不是 1 秒就强杀。
     """
-    # **只允许停"我们自己登记过的 worker"**（2026-11-10 复核修）。
-    #
-    # 原来这里拿到 pid 就 `os.kill`——`stop_one` 是 `POST /worker/process/stop-one`
-    # 的实现，那个接口的入参 `pid` 来自请求体。于是**任意 pid 都能被 SIGTERM、
-    # 8 秒后 SIGKILL**：实测拿一个与本平台无关的 Python 进程试，它被直接强杀了。
-    # 有 `system:config` 的人能借此打掉 API 自己、数据库、别的服务；
-    # 叠加一个跨站请求（如果 CSRF 防线有缺口）危害更大。
-    #
-    # 判据用 `PID_DIR` 下的登记文件，而不是"这个 pid 看起来像 worker"：
-    # 登记文件是本平台起进程时才写的，是唯一可信的"这是我们的人"的凭据。
-    # 我不去读 /proc 的 cmdline 之类——那要靠猜命令行长什么样。
-    registered = {item["pid"] for item in list_workers()}
-    if pid not in registered:
+    registration = _registration(pid)
+    if not registration or pid <= 1 or pid == os.getpid():
         return {"ok": False, "pid": pid,
                 "message": f"PID {pid} 不是本机登记的 worker，拒绝操作"}
+    original_proc = _LAUNCHED.get(pid)
+
+    def cleanup_original():
+        with _LOCK:
+            if _registration(pid) == registration:
+                _cleanup_pid_if(pid)
+
+    def verified() -> bool:
+        return (_registration(pid) == registration and _LAUNCHED.get(pid) is original_proc
+                and _matches_worker(pid, registration) is True)
 
     _reap(pid)
     if not _pid_alive(pid):
-        _cleanup_pid_if(pid)
+        cleanup_original()
         return {"ok": True, "pid": pid, "message": f"PID {pid} 已不在，清掉了登记"}
 
+    if not verified():
+        return {"ok": False, "pid": pid, "message": f"PID {pid} 身份无法确认或已复用，拒绝停止"}
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
-        _cleanup_pid_if(pid)
+        cleanup_original()
         return {"ok": True, "pid": pid, "message": f"PID {pid} 已退出"}
     except OSError as exc:
         return {"ok": False, "pid": pid,
@@ -674,14 +748,21 @@ def stop_one(pid: int, *, timeout: float = 8.0) -> dict:
     while time.monotonic() < deadline:
         _reap(pid)
         if not _pid_alive(pid):
-            _cleanup_pid_if(pid)
+            cleanup_original()
             return {"ok": True, "pid": pid, "message": f"worker 已停止（PID {pid}）"}
         time.sleep(0.1)
 
     # 8 秒没退：跑着长作业时它可能正在收尾。强杀会留下 running 状态，
     # 由下一轮 `recover_stale` 收成 failed——这是既有机制，这里只如实说。
     try:
-        process_groups.force_stop(PID_DIR, pid)
+        def verify_force() -> bool:
+            if verified():
+                return True
+            if not _pid_alive(pid):
+                raise ProcessLookupError
+            return False
+
+        process_groups.force_stop(PID_DIR, pid, verify_force)
     except ProcessLookupError:
         pass
     except (OSError, subprocess.SubprocessError) as exc:
@@ -696,7 +777,7 @@ def stop_one(pid: int, *, timeout: float = 8.0) -> dict:
         if time.monotonic() >= deadline:
             return {"ok": False, "pid": pid, "message": f"PID {pid} 尚未退出，保留登记"}
         time.sleep(0.1)
-    _cleanup_pid_if(pid)
+    cleanup_original()
     return {"ok": True, "pid": pid,
             "message": f"PID {pid} {timeout:.0f} 秒内没退，已强杀；"
                        f"它手上的作业会被下一轮 recover_stale 收掉"}
@@ -754,10 +835,13 @@ def stop_unmanaged(*, timeout: float = 4.0) -> list[int]:
 
     仅用于后端启停生命周期清理陈旧独立进程，不接受外部传入 PID。
     """
-    target = str((BASE_DIR / "worker.py").resolve())
     registered = {item["pid"] for item in list_workers()}
+    try:
+        registered.add(int(WORKER_PID.read_text().split()[0]))
+    except (OSError, ValueError, IndexError):
+        pass
     self_pid = os.getpid()
-    candidates: list[int] = []
+    candidates: list[tuple[int, tuple[str, str]]] = []
     try:
         proc = subprocess.run(
             ["ps", "-ax", "-o", "pid=,command="],
@@ -774,11 +858,15 @@ def stop_unmanaged(*, timeout: float = 4.0) -> list[int]:
         except ValueError:
             continue
         cmd = parts[1]
-        if pid != self_pid and pid not in registered and target in cmd:
-            candidates.append(pid)
+        if pid > 1 and pid != self_pid and pid not in registered and _worker_command(cmd):
+            identity = _process_identity(pid)
+            if identity and _worker_command(identity[1]):
+                candidates.append((pid, identity))
 
     stopped: list[int] = []
-    for pid in candidates:
+    for pid, identity in candidates:
+        if _registration(pid) or _process_identity(pid) != identity:
+            continue
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -794,6 +882,8 @@ def stop_unmanaged(*, timeout: float = 4.0) -> list[int]:
                 break
             time.sleep(0.1)
         if not exited:
+            if _registration(pid) or _process_identity(pid) != identity:
+                continue
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:

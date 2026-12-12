@@ -14,6 +14,7 @@ import asset_studio
 import jobfiles
 from config import FILES_DIR
 from db import transaction
+from repositories import asset_images
 from imagetypes import ALLOWED_TYPES, MAX_IMAGE_BYTES, is_heic, looks_like
 from log import get_logger
 from models import AssetImagePurposeIn, AssetInboxSlot, AssetReferenceReplacementIn, AssetOut, VariantOut
@@ -349,12 +350,7 @@ def set_image_purpose(asset_id: int, payload: AssetImagePurposeIn) -> None:
             purposes[payload.path] = purpose
         else:
             purposes.pop(payload.path, None)
-        if variant_id is None:
-            conn.execute("UPDATE asset SET image_purposes = ? WHERE id = ?",
-                         (json.dumps(purposes, ensure_ascii=False), asset_id))
-        else:
-            conn.execute("UPDATE asset_variant SET image_purposes = ? WHERE id = ?",
-                         (json.dumps(purposes, ensure_ascii=False), variant_id))
+        asset_images.save_purposes(conn, asset_id, variant_id, purposes)
 
 _FRAME_KEYS = {"first_frame_image": "image", "last_frame_image": "last_frame_image"}
 

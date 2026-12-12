@@ -1610,3 +1610,30 @@ def test_道具文字设定与六维属性落库及形态生图(as_role, studio)
     assert img_res.status_code == 202, img_res.text
     img_refs = json.loads(job_repo.get(img_res.json()["job_id"])["input_refs_json"])
     assert f"asset:{prop_id}" in img_refs and f"variant:{form['id']}" in img_refs
+
+
+def test_import_views_then_explicitly_compose(as_role, studio):
+    from io import BytesIO
+    from PIL import Image
+
+    client = as_role("editor")
+    aid = _new_asset(studio["pid"])
+    url = f"/api/assets/{aid}"
+    paths = []
+    for purpose, color in zip(("封面定妆", "侧面90°", "背面180°"), ("red", "green", "blue"), strict=True):
+        buf = BytesIO()
+        Image.new("RGB", (12, 12), color).save(buf, format="PNG")
+        job, _ = _image_job(studio["pid"], content=buf.getvalue())
+        result = client.post(f"{url}/generated-images", json={"job_id": job["id"], "replace_purpose": purpose})
+        assert result.status_code == 200, result.text
+        paths.append(result.json()["path"])
+    assert client.get(url).json()["ref_images"] == paths
+    result = client.post(f"{url}/compose-turnaround")
+    assert result.status_code == 200, result.text
+    path = result.json()["path"]
+    asset = client.get(url).json()
+    assert asset["ref_images"] == [*paths, path]
+    assert asset["image_purposes"][path] == "三视图"
+    with Image.open(BytesIO(client.get(f"/files/{path}").content)) as image:
+        assert [image.getpixel((x, 432)) for x in (256, 768, 1280)] == [
+            (255, 0, 0), (0, 128, 0), (0, 0, 255)]

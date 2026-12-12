@@ -10,7 +10,7 @@
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { currentSubTab, getSub, setParam, setSub } from '../navstate.js';
-import {
+import { fmtBytes, bindRetryButtons,
   bindModalDismiss, bindSubChips, escapeHtml, errorBox, subChipRow,
 } from '../util.js';
 import { publicStatus } from '../validation.js';
@@ -66,11 +66,6 @@ function fmtDuration(ms) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function fmtBytes(n) {
-  if (!n) return '—';
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
 
 function rowMeta(r) {
   const tone = TONE[r.status] || 'gray';
@@ -378,8 +373,7 @@ export default {
     // **可点**的 `[data-retry]`，全站没有容器级委托（2026-11-10 逐文件普查确认），
     // 而这一屏只在**详情**那个 catch 里绑过一次（:314），整页级的列表卡没人接。
     // 详情那张是异步画的、此刻还不存在，两处不会重复绑同一个节点。
-    root.querySelectorAll('[data-retry]').forEach((btn) =>
-      btn.addEventListener('click', refresh));
+    bindRetryButtons(root, refresh);
 
     root.querySelectorAll('[data-open-comp]').forEach((btn) => btn.addEventListener('click', () => {
       openId = Number(btn.dataset.openComp);

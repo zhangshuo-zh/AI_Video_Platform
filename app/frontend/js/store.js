@@ -5,8 +5,18 @@ import { guardEdit } from './edit-session.js';
  */
 import { api } from './api.js';
 
+// 升级时清除旧版跨账号持久化的实例地址和模型列表，保留用户自己的选项。
+try {
+  for (const key of Object.keys(window.localStorage)) {
+    if (key === 'avp.comfyui.cache.instances' || key.startsWith('avp.comfyui.cache.ckpt.')) {
+      window.localStorage.removeItem(key);
+    }
+  }
+} catch { /* 浏览器禁用本地存储 */ }
+
 // 换项目的序号：每次 select() 加一，在飞的旧链靠它判断自己是否已经作废
 let selectSeq = 0;
+let projectsSeq = 0;
 let contextSeq = 0;
 let contextWrites = Promise.resolve();
 function writeContext(project, episode) {
@@ -78,7 +88,10 @@ export const store = {
 
   /** 拉一次列表和类型字典；首次加载/新建项目后调用 */
   async load() {
-    this.projects = await api.projects();
+    const request = ++projectsSeq;
+    const projects = await api.projects();
+    if (request !== projectsSeq) return this;
+    this.projects = projects;
     // 当前项目被删、还没选过、或**刚被归档**时重新挑一个：
     // 列表按"最后打开"排，projects[0] 完全可能是归档项目；顶栏菜单又只列在产，
     // 当前项目留着归档的话，会出现"面包屑写着 A、下拉里找不到 A"的两套事实。
@@ -86,9 +99,19 @@ export const store = {
     const cur = this.projects.find((p) => p.id === this.currentId);
     if (!cur || cur.status === 'archived') {
       const first = this.activeProjects[0] || null;
-      this.currentId = first ? first.id : null;
+      const next = first?.id ?? null;
+      if (next !== this.currentId) this.resetProject(next);
     }
     return this;
+  },
+
+  // 自动回退和手动切换共用作废规则，旧请求和旧写回失败都不能恢复上一集。
+  resetProject(id) {
+    ++contextSeq;
+    ++selectSeq;
+    this.currentId = id;
+    this.episodes = [];
+    this.currentEpisodeId = null;
   },
 
   get current() {
@@ -101,21 +124,25 @@ export const store = {
 
   /** 读服务端上下文。项目换了就顺带把这一集的清单拉一次——顶栏那个下拉要用它。 */
   async loadContext() {
+    let seq = ++contextSeq;
+    const alive = () => seq === contextSeq;
     try {
       const ctx = await api.context();
-      // 上下文里的项目看不见时，后端已经把它抹成 null；这里跟着清本地缓存，
-      // 别出现"服务端说没项目、顶栏还挂着旧项目名"
-      if (ctx.project_id && ctx.project_id !== this.currentId
-          && this.projects.some((p) => p.id === ctx.project_id)) {
-        this.currentId = ctx.project_id;
+      if (!alive()) return this;
+      if (!this.activeProjects.some((p) => p.id === ctx.project_id)) {
+        this.currentEpisodeId = null;
+        return this;
       }
-      if (!ctx.project_id) this.currentEpisodeId = null;
-      else await this.loadEpisodes(ctx.project_id);
+      if (ctx.project_id !== this.currentId) {
+        this.resetProject(ctx.project_id);
+        seq = contextSeq;
+      }
+      await this.loadEpisodes(ctx.project_id, alive);
+      if (!alive()) return this;
       this.currentEpisodeId = this.episodes.some((e) => e.id === ctx.episode_id)
         ? ctx.episode_id : null;
     } catch {
-      // 读不到上下文不影响能用：退回"没选集"，各页照旧按自己那套读数据
-      this.currentEpisodeId = null;
+      if (alive()) this.currentEpisodeId = null;
     }
     return this;
   },
@@ -126,7 +153,8 @@ export const store = {
    * 对不上就**一个字都不写**——包括失败时的置空（那是最容易盖掉新数据的一步）。
    */
   async loadEpisodes(pid, alive) {
-    const ok = () => (typeof alive === 'function' ? alive() : true);
+    const seq = selectSeq;
+    const ok = () => seq === selectSeq && pid === this.currentId && (!alive || alive());
     if (!pid) { this.episodes = []; this.currentEpisodeId = null; return []; }
     try {
       const out = await api.episodes(pid);
@@ -156,7 +184,7 @@ export const store = {
 
   async select(id) {
     if (!(await guardEdit({ project: id }))) return;
-    ++contextSeq;
+    this.resetProject(id);
     // 换项目＝换项目的所有并发请求作废。
     //
     // 原来三条链（setContext / loadEpisodes / openProject）各跑各的、回来就无条件
@@ -166,12 +194,8 @@ export const store = {
     //
     // 用一个单调递增的序号：每条链落地前对一次，对不上就整个放弃（连 refresh
     // 也不派，否则会用旧数据重绘一次新页面）。
-    const seq = ++selectSeq;
+    const seq = selectSeq;
     const alive = () => seq === selectSeq;
-    this.currentId = id;
-    // 换项目＝换上下文：当前集必须清空，否则会拿旧项目的集去算新项目的进度
-    this.episodes = [];
-    this.currentEpisodeId = null;
     // 先立刻重绘：切项目这件事不该等网络
     window.dispatchEvent(new CustomEvent('app:refresh'));
     if (!id) { writeContext(null, null).catch(() => {}); return; }

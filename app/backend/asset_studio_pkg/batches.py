@@ -12,10 +12,12 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from asset_reference_data import image_sha256, record_lineage
+from asset_reference_data import image_sha256
+from repositories.asset_images import record_lineage
 from access import ensure, ensure_asset
 from config import FILES_DIR
-from db import get_conn, transaction
+from db import transaction
+from repositories import asset_batches as batches
 from log import get_logger
 from repositories.content import variants
 from repositories.jobs import jobs
@@ -66,61 +68,21 @@ def create_batch(project_id: int, asset_id: int, payload: AssetGenerationBatchIn
     with transaction() as conn:
         require_scope(project_id, asset_id, user, write=True)
         _check_variant(asset_id, payload.variant_id)
-        existing = conn.execute(
-            """SELECT * FROM asset_generation_batch WHERE project_id = ? AND request_key = ?""",
-            (project_id, payload.request_key),
-        ).fetchone()
+        existing = batches.find_batch(conn, project_id, payload.request_key)
         if existing is not None:
             if (existing["asset_id"] != asset_id or existing["created_by"] != user["id"]
                     or existing["request_json"] != encoded):
                 raise HTTPException(409, detail="这次提交的批次标识已被占用")
             batch_id = existing["id"]
         else:
-            batch_id = conn.execute(
-                """INSERT INTO asset_generation_batch
-                   (project_id, asset_id, variant_id, created_by, request_key, request_json)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (project_id, asset_id, payload.variant_id, user["id"], payload.request_key, encoded),
-            ).lastrowid
-            conn.executemany(
-                """INSERT INTO asset_generation_step
-                   (batch_id, position, purpose, label, depends_on_first, request_json)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                [(batch_id, i, purpose, step.label.strip() or purpose, step.depends_on_first,
-                  step.model_dump_json()) for i, (purpose, step) in enumerate(zip(purposes, steps))],
-            )
-            conn.execute(
-                """UPDATE asset_generation_step SET status = 'superseded'
-                   WHERE status = 'pending' AND job_id IS NULL AND id IN (
-                       SELECT s.id FROM asset_generation_batch b
-                       JOIN asset_generation_step matched ON matched.batch_id = b.id
-                       JOIN asset_generation_step s ON s.batch_id = b.id
-                       WHERE b.asset_id = ? AND b.variant_id IS ? AND b.id < ?
-                         AND matched.status = 'pending' AND matched.job_id IS NULL
-                         AND matched.purpose IN (SELECT purpose FROM asset_generation_step WHERE batch_id = ?)
-                         AND (s.id = matched.id OR (matched.position = 0 AND s.depends_on_first = 1))
-                   )""",
-                (asset_id, payload.variant_id, batch_id, batch_id),
-            )
-        return _views(conn, "b.id = ?", (batch_id,))
+            entries = [(purpose, step.label.strip() or purpose, step.depends_on_first, step.model_dump_json())
+                       for purpose, step in zip(purposes, steps)]
+            batch_id = batches.insert_batch(conn, project_id, asset_id, payload.variant_id, user["id"],
+                                            payload.request_key, encoded, entries)
+        return _views(batches.batch_rows(conn, batch_id))
 
 
-_FROM = """
-FROM asset_generation_step s
-JOIN asset_generation_batch b ON b.id = s.batch_id
-LEFT JOIN asset_generation_step lead ON lead.batch_id = b.id AND lead.position = 0
-LEFT JOIN job j ON j.id = s.job_id
-"""
-
-
-def _views(conn: sqlite3.Connection, predicate: str, args: tuple) -> list[AssetGenerationStepOut]:
-    rows = conn.execute(
-        f"""SELECT s.*, b.variant_id, lead.status AS lead_status, j.status AS job_status,
-                   j.execution_mode AS job_mode
-            {_FROM}
-            WHERE {predicate} ORDER BY b.id DESC, s.position""",
-        args,
-    ).fetchall()
+def _views(rows) -> list[AssetGenerationStepOut]:
     out = []
     for row in rows:
         status = row["status"]
@@ -146,23 +108,14 @@ def _views(conn: sqlite3.Connection, predicate: str, args: tuple) -> list[AssetG
 
 
 def list_steps(project_id: int, asset_id: int) -> list[AssetGenerationStepOut]:
-    with get_conn() as conn:
-        return _views(conn, """b.project_id = ? AND b.asset_id = ? AND
-                (b.id IN (SELECT id FROM asset_generation_batch WHERE project_id = ? AND asset_id = ?
-                          ORDER BY id DESC LIMIT 8)
-                 OR EXISTS (SELECT 1 FROM asset_generation_step open_step
-                            WHERE open_step.batch_id = b.id AND open_step.status IN ('pending', 'failed')))""",
-                      (project_id, asset_id, project_id, asset_id))
+    return _views(batches.recent_rows(project_id, asset_id))
+
 
 
 def retry_step(project_id: int, asset_id: int, step_id: int, user) -> None:
     with transaction() as conn:
         require_scope(project_id, asset_id, user, write=True)
-        step = conn.execute(
-            f"""SELECT s.*, b.created_by, b.variant_id {_FROM}
-                WHERE b.project_id = ? AND b.asset_id = ? AND s.id = ?""",
-            (project_id, asset_id, step_id),
-        ).fetchone()
+        step = batches.get_step(conn, project_id, asset_id, step_id)
         if step is None:
             raise HTTPException(404, detail="生成步骤不存在")
         _check_variant(asset_id, step["variant_id"])
@@ -183,7 +136,7 @@ def retry_step(project_id: int, asset_id: int, step_id: int, user) -> None:
                 if reason:
                     raise HTTPException(409, detail=reason)
                 jobs.retry(job, user["id"])
-        conn.execute("UPDATE asset_generation_step SET status = 'pending', error = '' WHERE id = ?", (step_id,))
+        batches.reset_step(conn, step_id)
 
 
 @contextmanager
@@ -205,11 +158,7 @@ def _tick_lock() -> Iterator[bool]:
 def complete_generation_step(conn, step_id: int | None, path: str) -> None:
     if step_id is None:
         return
-    step = conn.execute(
-        """SELECT s.position, s.batch_id, b.asset_id, b.variant_id
-           FROM asset_generation_step s JOIN asset_generation_batch b ON b.id = s.batch_id
-           WHERE s.id = ? AND s.status = 'pending'""", (step_id,),
-    ).fetchone()
+    step = batches.pending_step(conn, step_id)
     if step is None:
         raise HTTPException(409, detail="生成步骤已变更")
     # 并行生成的步骤可能在首图之前入槽，后完成的一方负责补齐血缘。
@@ -217,19 +166,12 @@ def complete_generation_step(conn, step_id: int | None, path: str) -> None:
     digest = image_sha256(path) if lead else None
     if lead and not digest:
         raise HTTPException(422, detail="无法读取批次首图以记录母图血缘")
-    conn.execute(
-        """UPDATE asset_generation_step SET status = 'imported', imported_path = ?, imported_sha256 = ?
-           WHERE id = ?""", (path, digest, step_id),
-    )
+    batches.mark_imported(conn, step_id, path, digest)
     if lead:
-        children = conn.execute(
-            """SELECT imported_path FROM asset_generation_step
-               WHERE batch_id = ? AND position > 0 AND status = 'imported'""", (step["batch_id"],))
+        children = batches.children(conn, step["batch_id"])
         parent = path
     else:
-        first = conn.execute(
-            """SELECT imported_path, imported_sha256 FROM asset_generation_step
-               WHERE batch_id = ? AND position = 0""", (step["batch_id"],)).fetchone()
+        first = batches.first_step(conn, step["batch_id"])
         parent = first["imported_path"]
         digest = first["imported_sha256"] or (image_sha256(parent) if parent else None)
         children = [(path,)]
@@ -259,21 +201,16 @@ def _advance(step: sqlite3.Row) -> None:
         # Job 与关联 ID 原子提交。崩溃恢复无需猜这一笔是否已派发。
         with transaction() as conn:
             # tick 取快照后可能创建了新批次，在派单事务的写锁内确认此步仍待提交。
-            if conn.execute(
-                "SELECT 1 FROM asset_generation_step WHERE id = ? AND status = 'pending' AND job_id IS NULL",
-                (step["id"],),
-            ).fetchone() is None:
+            if not batches.can_dispatch(conn, step["id"]):
                 return
             job_id = submit_generation(project_id, request, user["id"])["job_id"]
-            conn.execute("UPDATE asset_generation_step SET job_id = ? WHERE id = ?", (job_id, step["id"]))
+            batches.assign_job(conn, step["id"], job_id)
         return
     job = jobs.get(job_id)
     if job is None:
         raise HTTPException(409, detail="关联作业已被清理")
     if job["superseded_by_job_id"]:
-        with get_conn() as conn:
-            conn.execute("UPDATE asset_generation_step SET job_id = ?, status = 'pending', error = '' WHERE id = ?",
-                         (job["superseded_by_job_id"], step["id"]))
+        batches.follow_retry(step["id"], job["superseded_by_job_id"])
         return
     if job["status"] in _ACTIVE:
         return
@@ -281,18 +218,7 @@ def _advance(step: sqlite3.Row) -> None:
         raise HTTPException(409, detail=job["error_message"] or "生成作业未成功，请到生成中心查看")
     # 与其他批次共用调度锁。旧作业慢于新作业时，旧图留作候选，避免覆盖新图。
     with transaction() as conn:
-        newer = conn.execute(
-            """SELECT 1 FROM asset_generation_step s JOIN asset_generation_batch b ON b.id = s.batch_id
-               WHERE b.asset_id = ? AND b.variant_id IS ? AND s.purpose = ? AND s.id > ?
-                 AND s.status = 'imported' LIMIT 1""",
-            (asset_id, variant_id, step["purpose"], step["id"]),
-        ).fetchone()
-        if newer:
-            conn.execute(
-                """UPDATE asset_generation_step SET status = 'superseded' WHERE batch_id = ?
-                   AND (id = ? OR (? = 0 AND depends_on_first = 1 AND status != 'imported'))""",
-                (step["batch_id"], step["id"], step["position"]),
-            )
+        if batches.supersede_if_newer(conn, asset_id, variant_id, step):
             return
     import_generated_image_tx(asset, AssetImageImportIn(
         job_id=job_id, variant_id=variant_id, replace_purpose=step["purpose"],
@@ -301,22 +227,12 @@ def _advance(step: sqlite3.Row) -> None:
 
 def tick(limit: int = 16) -> None:
     # 空队列不碰文件锁。进入后重新读取步骤，避免处理其他 Worker 已经推进的快照。
-    selection = f"""SELECT s.*, b.project_id, b.asset_id, b.variant_id, b.created_by, lead.imported_path AS lead_path
-                    {_FROM}
-                    WHERE (s.status = 'pending' OR (s.status = 'failed' AND j.superseded_by_job_id IS NOT NULL))
-                      AND (s.depends_on_first = 0 OR lead.status = 'imported')
-                      AND (j.status IS NULL OR j.status NOT IN ('queued','starting','running','cancel_requested'))
-                    ORDER BY s.id LIMIT ?"""
-    with get_conn() as conn:
-        due = conn.execute(selection, (1,)).fetchone()
-    if due is None:
+    if not batches.due_steps(1):
         return
     with _tick_lock() as acquired:
         if not acquired:
             return
-        with get_conn() as conn:
-            steps = conn.execute(selection, (limit,)).fetchall()
-        for step in steps:
+        for step in batches.due_steps(limit):
             try:
                 _advance(step)
             except Exception as exc:
@@ -326,6 +242,4 @@ def tick(limit: int = 16) -> None:
                     str(exc) if isinstance(exc, (AssetGenInvalid, ImportUnusable, VariantMissing, JobInvalid, NoRoute))
                     else "后台生成或入槽失败，请重试当前步骤")
                 logger.warning("asset_generation_step_failed step=%s error=%s", step["id"], type(exc).__name__)
-                with get_conn() as conn:
-                    conn.execute("UPDATE asset_generation_step SET status = 'failed', error = ? WHERE id = ? AND status = ?",
-                                 (str(detail)[:500], step["id"], step["status"]))
+                batches.mark_failed(step["id"], step["status"], detail)

@@ -6,6 +6,7 @@
 """
 import json
 import sqlite3
+from collections.abc import Mapping
 
 from asset_reference_data import clean_prop_dimensions
 from config import FILES_DIR
@@ -344,7 +345,7 @@ class AssetRepository:
                consistency_prompt: str, aliases: list[str] | None = None,
                tags: list[str] | None = None,
                appearance_attrs: dict[str, str] | None = None, *,
-               prop_dimensions: dict | None = None,
+               prop_dimensions: Mapping[str, object] | None = None,
                consistency_prompt_en: str = "", consistency_prompt_en_source: str | None = None) -> sqlite3.Row:
         with get_conn() as conn:
             cursor = conn.execute(
@@ -368,7 +369,7 @@ class AssetRepository:
                consistency_prompt: str, aliases: list[str], tags: list[str],
                project_id: int | None,
                appearance_attrs: dict[str, str] | None = None,
-               prop_dimensions: dict | None = None,
+               prop_dimensions: Mapping[str, object] | None = None,
                consistency_prompt_en: str | None = None,
                consistency_prompt_en_source: str | None = None, update_prompt_en_source: bool = False) -> sqlite3.Row | None:
         """整体提交：名称／类型／简介／提示词／别名／标签／外貌属性／归属范围一次改完。
@@ -424,7 +425,6 @@ class AssetRepository:
 
     def image_reference_state(self, relative_path: str) -> bool | None:
         """图片清单、分镜首尾帧、作业快照或未完成接力是否仍引用此文件。"""
-        unknown = False
         with get_conn() as conn:
             candidates = tuple(dict.fromkeys((relative_path, f"/files/{relative_path}", f"files/{relative_path}",
                                               f"/api/files/{relative_path}", str(FILES_DIR.absolute() / relative_path),
@@ -436,47 +436,34 @@ class AssetRepository:
             ).fetchone():
                 return True
             if conn.execute(
-                f"""SELECT 1 FROM job
-                   JOIN json_tree(CASE WHEN json_valid(job.params_json) THEN job.params_json END) AS param
-                   WHERE instr(job.params_json, ?) > 0 AND param.atom IN ({marks}) LIMIT 1""",
-                (relative_path.rsplit("/", 1)[-1], *candidates),
-            ).fetchone():
-                return True
-            if conn.execute(
-                f"""SELECT 1 FROM job
-                   JOIN json_tree(CASE WHEN json_valid(job.resources_json) THEN job.resources_json END) AS receipt
-                   WHERE job.capability = 'video' AND job.status = 'succeeded'
-                     AND receipt.key IN ('image', 'last_frame_image') AND receipt.atom IN ({marks}) LIMIT 1""",
-                candidates,
-            ).fetchone():
-                return True
-            if conn.execute(
                 """SELECT 1 FROM asset_generation_step lead
                    JOIN asset_generation_step child ON child.batch_id = lead.batch_id
                    WHERE lead.position = 0 AND lead.imported_path = ? AND child.depends_on_first = 1
                      AND child.job_id IS NULL AND child.status IN ('pending', 'failed') LIMIT 1""", (relative_path,)
             ).fetchone():
                 return True
+            # 同名文件、超长路径和编码不同的 JSON 都需核对解码后的完整值。
+            tails = tuple(dict.fromkeys(path[-48:] for path in candidates))
             if conn.execute(
-                f"""SELECT 1 FROM asset_generation_step s JOIN json_tree(s.request_json, '$.params') AS param
-                   WHERE s.status IN ('pending', 'failed') AND s.job_id IS NULL
-                     AND instr(s.request_json, ?) > 0 AND param.atom IN ({marks}) LIMIT 1""",
-                (relative_path.rsplit("/", 1)[-1], *candidates),
+                f"""SELECT 1 FROM image_reference idx
+                    WHERE idx.path_tail IN ({",".join("?" for _ in tails)})
+                      AND EXISTS (
+                        SELECT 1 FROM image_reference_source ref
+                        WHERE ref.source = idx.source AND ref.source_id = idx.source_id
+                          AND ref.path IN ({marks})
+                      ) LIMIT 1""", (*tails, *candidates),
             ).fetchone():
                 return True
-            rows = conn.execute(
-                "SELECT ref_images FROM asset UNION ALL SELECT ref_images FROM asset_variant")
-            for row in rows:
-                try:
-                    images = json.loads(row["ref_images"] or "[]")
-                except (ValueError, TypeError):
-                    unknown = True
-                    continue
-                if not isinstance(images, list):
-                    unknown = True
-                elif relative_path in images:
-                    return True
-        return None if unknown else False
+            # 历史作业可能只存文件名。无目录时回查，不给所有提示词和普通参数建索引。
+            if "/" not in relative_path and conn.execute(
+                """SELECT 1 FROM image_reference_source
+                   WHERE source IN ('job', 'asset_generation_step') AND path = ? LIMIT 1""",
+                (relative_path,),
+            ).fetchone():
+                return True
+            if conn.execute("SELECT 1 FROM image_reference WHERE path_tail IS NULL LIMIT 1").fetchone():
+                return None
+            return False
 
 
     def add_image(self, asset_id: int, relative_path: str) -> sqlite3.Row | None:

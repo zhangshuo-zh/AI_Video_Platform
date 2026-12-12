@@ -558,8 +558,9 @@ async function submitChangePassword() {
   const needsOld = !document.getElementById('gate-old-wrap').hidden;
 
   errEl.hidden = true;
-  if (newEl.value.length < 6) {
-    errEl.textContent = '新密码至少 6 位';
+  const length = Array.from(newEl.value).length;
+  if (length < 6 || length > 64) {
+    errEl.textContent = '新密码须为 6 至 64 个字符';
     errEl.hidden = false;
     shakeGate();
     return;
