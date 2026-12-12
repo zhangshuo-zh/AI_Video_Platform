@@ -8,7 +8,7 @@ import { store } from './store.js';
 import { api } from './api.js';
 import { renderView, currentViewId } from './router.js';
 import { setParam, setSub } from './navstate.js';
-import { escapeHtml, announce } from './util.js';
+import { escapeHtml, announce, setInert } from './util.js';
 import { applyPicks, restorePicks } from './pick.js';
 import { mountNotifications, stopNotifications } from './notifications.js';
 import { setupRightQueueDock } from './right-dock.js';
@@ -117,10 +117,13 @@ function buildNav() {
   });
   nav.innerHTML = groups.map((g) => {
     const body = g.items.map((m) => {
-      const item = `<div class="nav-item" data-v="${m.id}" data-label="${escapeHtml(m.label)}" aria-label="${escapeHtml(m.label)}"><span class="nav-ico" aria-hidden="true"><svg><use href="#${m.icon}"/></svg></span><span class="nav-lbl">${m.label}</span></div>`;
+      // 真 <button>：Tab 能停、Enter／空格直接触发（浏览器自带，不用另写激活逻辑）。
+      // 原来是 <div> 且只监听 click——键盘用户整条侧栏一个入口都进不去，
+      // 读屏也只把它当成一段普通文字。
+      const item = `<button type="button" class="nav-item" data-v="${m.id}" data-label="${escapeHtml(m.label)}" aria-label="${escapeHtml(m.label)}"><span class="nav-ico" aria-hidden="true"><svg><use href="#${m.icon}"/></svg></span><span class="nav-lbl">${m.label}</span></button>`;
       if (!m.subs.length) return item;
       const subs = m.subs
-        .map((s, i) => `<span class="sub${i === 0 ? ' on' : ''}"><span class="sub-ico" aria-hidden="true"><svg><use href="#${subIcon(m.id, s)}"/></svg></span>${s}</span>`).join('');
+        .map((s, i) => `<button type="button" class="sub${i === 0 ? ' on' : ''}"><span class="sub-ico" aria-hidden="true"><svg><use href="#${subIcon(m.id, s)}"/></svg></span>${s}</button>`).join('');
       // 内层那圈 `.nav-sub-in` 是动效的必需品：`grid-template-rows:0fr` 要压的是
       // 一个可以缩到 0 的行，padding/gap 必须住在内层，否则那条内边距撑着一个
       // "0 高度"的容器，缩回时收不干净（app.css 的 .nav-sub 注释写了为什么不用 display 切换）
@@ -154,8 +157,8 @@ function resolveHashView(fallback = 'overview') {
 }
 
 function bindNav() {
-  document.getElementById('nav').addEventListener('click', (e) => {
-    const sub = e.target.closest('.sub');
+  const nav = document.getElementById('nav');
+  const activate = (sub, item) => {
     if (sub) {
       // 认容器而不是认 parentElement：动效给二级项加了一层 .nav-sub-in 外壳，
       // 用 closest 就与"这层壳今天有几层"解耦，加壳、去壳都不用回来改这里
@@ -171,8 +174,29 @@ function bindNav() {
       goView(viewId);
       return;
     }
-    const item = e.target.closest('.nav-item');
     if (item) { setParam(item.dataset.v, undefined); goView(item.dataset.v); }
+  };
+  nav.addEventListener('click', (e) => {
+    activate(e.target.closest('.sub'), e.target.closest('.nav-item'));
+  });
+  // 方向键在导航项之间移动焦点（与顶栏菜单、通知菜单同一套键盘行为）。
+  // 列表只收"此刻真能聚焦"的那些：收起的二级项在 CSS 里是 visibility:hidden
+  // （Dock 模式全部、固定展开里非当前模块的那几组），浏览器本来就不会把焦点
+  // 给它们，方向键也不该撞进去。Home／End 到两端，到头不循环。
+  // Tab 照常，不拦——方向键只是给"不想一路 Tab"的人抄的近路。
+  nav.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp'
+        && e.key !== 'Home' && e.key !== 'End') return;
+    const entries = [...nav.querySelectorAll('.nav-item, .nav-sub .sub')]
+      .filter((el) => getComputedStyle(el).visibility !== 'hidden');
+    const at = entries.indexOf(document.activeElement);
+    if (at < 0) return;
+    const next = e.key === 'Home' ? 0
+      : e.key === 'End' ? entries.length - 1
+        : e.key === 'ArrowDown' ? at + 1 : at - 1;
+    if (next < 0 || next >= entries.length) return;
+    e.preventDefault();
+    entries[next].focus();
   });
 }
 
@@ -494,11 +518,16 @@ function showGate(mode, note = '') {
   if (loginNote.hidden) loginNote.textContent = ''; else loginNote.textContent = note;
   document.getElementById('gate-note').textContent = mode === 'login' ? '' : note;
   gate.hidden = false;
+  // 闸门是不透明的整屏盖层：底下那一屏虽然看不见，按钮却还在 Tab 序列里。
+  // 导航项改成真按钮之后这条路更容易撞上（键盘用户从登录框按 Tab 会走进背后的
+  // 侧栏与顶栏）。把 .app 整块锁成 inert，焦点才只留在闸门里。
+  setInert(document.querySelector('.app'), 'gate', true);
   (mode === 'login' ? document.getElementById('gate-user') : document.getElementById('gate-new')).focus();
 }
 
 function hideGate() {
   document.getElementById('gate').hidden = true;
+  setInert(document.querySelector('.app'), 'gate', false);
   ['gate-pass', 'gate-old', 'gate-new', 'gate-new2']
     .forEach((id) => { document.getElementById(id).value = ''; });
 }
@@ -741,6 +770,26 @@ function setupDockSidebar() {
   let flyoutHover = false;
   let sidebarHover = false;
 
+  // 焦点在侧栏或浮卡里都算"人还在这儿"：下面几处收起的判断都要先看它。
+  // 只认**键盘送进来的**焦点：鼠标点一下导航项，浏览器也会把焦点留在按钮上，
+  // 那不算"人在键盘操作"，否则"鼠标移开就收起"这条对鼠标用户就失效了。
+  let keyboardMode = false;
+  document.addEventListener('keydown', () => { keyboardMode = true; }, true);
+  document.addEventListener('pointerdown', () => { keyboardMode = false; }, true);
+  const containsFocus = () => sidebar.contains(document.activeElement)
+    || flyout.contains(document.activeElement);
+  const hasFocus = () => keyboardMode && containsFocus();
+
+  /* 收起态整条侧栏在屏幕外（transform + opacity:0），但节点还在文档里，里面的
+     按钮照样能被 Tab 到——导航项改成真按钮之后，焦点会一路走进这排看不见的入口，
+     读屏也会把它们念出来。inert 一次把整棵子树挪出 Tab 序列、无障碍树与指针命中：
+     收起即锁、展开即放。入口是左边那条 14px 的感应条（它是真按钮）。 */
+  const syncInert = () => {
+    const closed = isDockMode() && !sidebar.classList.contains('dock-open');
+    setInert(sidebar, 'sidebar', closed);
+    if (edge) edge.setAttribute('aria-expanded', closed ? 'false' : 'true');
+  };
+
   const clearTimers = () => {
     clearTimeout(closeTimer); closeTimer = 0;
     clearTimeout(idleTimer); idleTimer = 0;
@@ -764,22 +813,27 @@ function setupDockSidebar() {
   };
 
   const closeDock = () => {
+    // 焦点若还在侧栏／浮卡里，收起后人就看不见它了（接着 inert 还会把焦点甩到
+    // body 上）：先记下来，收完还到入口那条边上。这里不分键盘鼠标——
+    // 只要人还在里面，收起就得把他带出来。
+    const keep = containsFocus() ? edge : null;
     clearTimers();
     hideFlyout();
     resetWave();
     sidebar.classList.remove('dock-open');
     sidebarHover = false;
     flyoutHover = false;
+    syncInert();
+    keep?.focus();
   };
 
   const bumpIdle = () => {
     clearTimeout(idleTimer);
     if (!isDockMode() || !sidebar.classList.contains('dock-open')) return;
     idleTimer = setTimeout(() => {
-      if (!sidebarHover && !flyoutHover) {
-        closeDock();
-        return;
-      }
+      // 键盘用户正停在里面时不算"无操作"：4.5 秒把菜单从他手下收走，
+      // 等于把人正在走的那条路抽掉。
+      if (hasFocus()) return;
       // 即使鼠标仍停在 Dock 上，只要 4.5s 完全无操作/移动也自动隐藏
       closeDock();
     }, 4500);
@@ -790,6 +844,7 @@ function setupDockSidebar() {
     clearTimeout(closeTimer); closeTimer = 0;
     if (!sidebar.classList.contains('dock-open')) {
       sidebar.classList.add('dock-open');
+      syncInert();
     }
     bumpIdle();
   };
@@ -798,7 +853,7 @@ function setupDockSidebar() {
     clearTimeout(closeTimer);
     if (!isDockMode()) return;
     closeTimer = setTimeout(() => {
-      if (!sidebarHover && !flyoutHover) closeDock();
+      if (!sidebarHover && !flyoutHover && !hasFocus()) closeDock();
     }, delay);
   };
 
@@ -812,6 +867,7 @@ function setupDockSidebar() {
   };
 
   syncModeBtn();
+  syncInert();
 
   btn.addEventListener('click', () => {
     const nextPinned = root.dataset.sidebar !== 'pinned';
@@ -820,6 +876,7 @@ function setupDockSidebar() {
       localStorage.setItem(SIDEBAR_KEY, root.dataset.sidebar);
     } catch { /* ignore */ }
     syncModeBtn();
+    syncInert();
   });
 
   // 左边缘靠近或快速左甩出界呼出，远离或点击浮窗外屏幕即收起
@@ -852,7 +909,33 @@ function setupDockSidebar() {
   if (edge) {
     edge.addEventListener('pointerenter', () => openDock());
     edge.addEventListener('mouseenter', () => openDock());
+    // 键盘入口：Dock 收起时侧栏对 Tab 不可见（inert），这里是唯一的门。
+    // 回车／空格触发 click（原生按钮行为），开完把焦点交给当前那一项——
+    // 不这么做，人打开了菜单却还得从页首重新 Tab 一遍。
+    // 鼠标／触摸点它只负责"开"：那一路悬停已经开过了，做成开合的话
+    // 触屏 tap 会先由 pointerenter 打开、再被这一下关掉。
+    edge.addEventListener('click', (e) => {
+      if (e.detail !== 0) { openDock(); return; }
+      if (sidebar.classList.contains('dock-open')) { closeDock(); return; }
+      openDock();
+      (nav.querySelector('.nav-item.on') || nav.querySelector('.nav-item'))?.focus();
+    });
   }
+
+  // 焦点离开侧栏与浮卡＝人走了，按"鼠标移开"那一套收起。
+  // 用延迟而不是当场关：焦点在两处之间挪动时会先经过一次 focusout。
+  sidebar.addEventListener('focusout', (e) => {
+    if (!isDockMode()) return;
+    const next = e.relatedTarget;
+    if (next && (sidebar.contains(next) || flyout.contains(next))) return;
+    scheduleClose(200);
+  });
+  flyout.addEventListener('focusout', (e) => {
+    if (!isDockMode()) return;
+    const next = e.relatedTarget;
+    if (next && (sidebar.contains(next) || flyout.contains(next))) return;
+    scheduleClose(200);
+  });
 
   sidebar.addEventListener('mouseenter', () => {
     sidebarHover = true;
@@ -979,33 +1062,61 @@ function setupDockSidebar() {
     }, 140);
   });
 
-  // 浮卡点击跳转一级/二级页并收起 Dock
+  // 浮卡点击跳转一级/二级页并收起 Dock。
+  // 键盘触发（Enter／空格）时 click 的 detail 是 0：这时只收浮卡、焦点还给
+  // 对应的一级项，Dock 保持展开——否则一按回车整个菜单就收走，下一跳又得从边界重开。
   flyout.addEventListener('click', (e) => {
     const subBtn = e.target.closest('.dock-fly-sub');
-    if (subBtn) {
-      const viewId = subBtn.dataset.v;
-      const idx = Number(subBtn.dataset.subIdx);
-      setSub(viewId, idx);
-      setParam(viewId, undefined);
+    const titleBtn = subBtn ? null : e.target.closest('.dock-fly-title');
+    const btn = subBtn || titleBtn;
+    if (!btn) return;
+    const viewId = btn.dataset.v;
+    if (subBtn) setSub(viewId, Number(subBtn.dataset.subIdx));
+    setParam(viewId, undefined);
+    if (e.detail === 0 && isDockMode()) {
+      const back = nav.querySelector(`.nav-item[data-v="${CSS.escape(viewId)}"]`);
+      hideFlyout();
+      back?.focus();
+    } else {
       closeDock();
-      goView(viewId);
-      return;
     }
-    const titleBtn = e.target.closest('.dock-fly-title');
-    if (titleBtn) {
-      const viewId = titleBtn.dataset.v;
-      setParam(viewId, undefined);
-      closeDock();
-      goView(viewId);
-    }
+    goView(viewId);
   });
 
-  // 点击 Dock 图标跳转后温柔收起
-  nav.addEventListener('click', () => {
-    if (isDockMode()) setTimeout(() => closeDock(), 120);
+  // 浮卡里的键盘退路：←／Esc 收起浮卡、焦点回到刚才那个一级项。
+  // stopPropagation 是必须的——document 上那条 Esc 会把整个 Dock 一起收走。
+  flyout.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' && e.key !== 'ArrowLeft') return;
+    const back = activeItem;
+    if (!back) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideFlyout();
+    back.focus();
   });
 
-  // Esc 收起 Dock
+  // Dock 模式下二级项住在浮卡里：在一级项上按 → 把它摆出来并送进去，
+  // 与顶栏那几个菜单"上下移动、右进左出"是同一套。
+  nav.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' || !isDockMode()) return;
+    const item = e.target instanceof Element ? e.target.closest('.nav-item') : null;
+    if (!item) return;
+    const mod = MODULES.find((m) => m.id === item.dataset.v);
+    if (!mod || !mod.subs.length) return;
+    e.preventDefault();
+    activeItem = item;
+    clearTimeout(subDelayTimer); subDelayTimer = 0;
+    renderSubFlyout(item, mod);
+    flyout.querySelector('.dock-fly-sub')?.focus();
+  });
+
+  // 点击 Dock 图标跳转后温柔收起。键盘触发（detail 为 0）时不收：
+  // 焦点还在侧栏里，一收就跟着 inert 一起被清掉。
+  nav.addEventListener('click', (e) => {
+    if (isDockMode() && e.detail !== 0) setTimeout(() => closeDock(), 120);
+  });
+
+  // Esc 收起 Dock（closeDock 会把焦点还到入口那条边上）
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isDockMode() && sidebar.classList.contains('dock-open')) {
       closeDock();
@@ -1014,6 +1125,7 @@ function setupDockSidebar() {
 
   window.addEventListener('resize', () => {
     if (!isDockMode()) closeDock();
+    syncInert();
   });
 }
 

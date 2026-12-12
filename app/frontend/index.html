@@ -265,8 +265,11 @@
 
 <div class="app">
 
-  <!-- 左侧边缘呼出感应条（仅在 Dock 自动隐藏模式下生效） -->
-  <div class="dock-edge" id="dock-edge" aria-hidden="true"><span></span></div>
+  <!-- 左侧边缘呼出感应条（仅在 Dock 自动隐藏模式下生效）。
+       是 <button> 不是装饰 div：Dock 收起时整条侧栏滑到屏幕外，键盘用户没有
+       任何能停的入口就永远打不开导航。回车／空格打开并聚焦当前那一项。 -->
+  <button type="button" class="dock-edge" id="dock-edge" aria-label="导航菜单"
+          aria-expanded="false" aria-controls="sidebar"><span></span></button>
 
   <!-- 侧栏骨架：导航项由 js/app.js 按 modules.js 生成，改一处即可 -->
   <aside class="sidebar" id="sidebar">
@@ -355,9 +358,13 @@
     <div id="view-root"></div>
   </main>
 
-  <!-- 右侧边缘呼出感应条 & X3-UI 系统监控 + 实时队列浮窗 -->
-  <div class="right-dock-edge" id="right-dock-edge" aria-hidden="true"><span></span></div>
-  <aside class="right-dock" id="right-dock" aria-label="系统监控与实时队列">
+  <!-- 右侧边缘呼出感应条 & X3-UI 系统监控 + 实时队列浮窗。
+       感应条是这块面板唯一的键盘入口（鼠标是悬停右边缘），所以它是真 <button>，
+       回车／空格开合，Esc 关掉并把焦点还回这里。 -->
+  <button type="button" class="right-dock-edge" id="right-dock-edge"
+          aria-label="资源监控与实时队列" aria-expanded="false"
+          aria-controls="right-dock"><span></span></button>
+  <aside class="right-dock" id="right-dock" aria-label="系统监控与实时队列" tabindex="-1">
     <div class="rd-sys-head">
       <div class="rd-title">
         <b>资源监控</b>

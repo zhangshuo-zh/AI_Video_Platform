@@ -1629,7 +1629,10 @@ def main() -> int:
         nav_txt = P.eval_js(cdp, """(() => {
           const g = [...document.querySelectorAll('.nav-group')]
             .find(x => x.querySelector('[data-v="assets"]'));
-          return g ? [...g.querySelectorAll('.nav-sub .sub')].map(e => e.innerText.trim())
+          // 读 textContent 而不是 innerText：Dock 模式下侧栏那排二级项是收起的
+          // （visibility:hidden，二级入口走浮卡），innerText 对不可见文字返回空串。
+          // 这条断言要的是"两份名单的名称与顺序一字不差"，与画没画出来无关。
+          return g ? [...g.querySelectorAll('.nav-sub .sub')].map(e => e.textContent.trim())
                    : null;
         })()""")
         check("页内工作区顺序与侧栏二级导航一字不差",

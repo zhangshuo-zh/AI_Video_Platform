@@ -163,6 +163,12 @@ jobs:
         working-directory: .
         run: python tools/production_browser_check.py
 
+      # 壳的键盘可达性：一级／二级导航与右侧监工浮窗都住在 app.js／right-dock.js，
+      # 不用真键盘事件（CDP 输入管线）就验不出"Enter 到底能不能按开"。
+      - name: 导航与右侧浮窗键盘可达
+        working-directory: .
+        run: python tools/nav_keyboard_browser_check.py
+
       # 第五道门：文档自己的结构。目录、锚点、修订速览、跨册引用、历史不丢、图有没有孤儿，
       # 全是"写完没人回头对"的那类账——规矩只有挂在 CI 上才算立住（《写作与引用规范》§11）。
       - name: 文档结构门禁

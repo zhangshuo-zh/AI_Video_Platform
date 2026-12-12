@@ -4,7 +4,7 @@
  */
 import { api } from './api.js';
 import { store } from './store.js';
-import { fmtBytes, escapeHtml } from './util.js';
+import { fmtBytes, escapeHtml, setInert } from './util.js';
 import { CAPS } from './enums.js';
 
 const JOB_STATUS = {
@@ -72,20 +72,54 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
   let confirmClear = false;
   let clearing = false;
   let clearFeedback = '';
+  let dockRevision = 0;
   let lastSys = null;
 
   const isEnabled = () => window.innerWidth > 860 && isReady();
 
+  /* 收起态整块面板在屏幕外（transform + opacity:0），节点却还在文档里：Tab 会一路
+     走进这排看不见的按钮，读屏也会念。inert 一次把整棵子树移出 Tab 序列、无障碍树
+     与指针命中；入口是右边缘那条 24px 的感应条（index.html 里是真 <button>）。 */
+  const syncInert = () => {
+    const open = dock.classList.contains('open');
+    setInert(dock, 'right-dock', !open);
+    edge.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+
+  /* 轮询每 3 秒整块重画一次（仪表、缓存条、队列/进程列表）。整块 innerHTML 会把
+     人正按着或正停着的按钮一起换掉：鼠标的 click 会丢在半空，键盘的焦点会掉回 body。
+     所以只在内容真变了时才换，并且换完按 data-* 认人、把焦点接回同一个按钮。 */
+  const FOCUS_ATTRS = ['data-gc', 'data-job-id', 'data-proc-id', 'data-rd-tab'];
+  const lastHtml = new WeakMap();
+  const focusKeyOf = (el) => {
+    const host = el?.closest?.(FOCUS_ATTRS.map((a) => `[${a}]`).join(','));
+    if (!host) return null;
+    const name = FOCUS_ATTRS.find((a) => host.hasAttribute(a));
+    return name ? { name, value: host.getAttribute(name) } : null;
+  };
+  const setHtml = (el, html) => {
+    if (lastHtml.get(el) === html) return;
+    lastHtml.set(el, html);
+    const keep = el.contains(document.activeElement) ? focusKeyOf(document.activeElement) : null;
+    el.innerHTML = html;
+    if (!keep) return;
+    const next = [...el.querySelectorAll(`[${keep.name}]`)]
+      .find((x) => x.getAttribute(keep.name) === keep.value);
+    // 那一项没了（比如缓存条换成「清理中」）：焦点落到面板本身（tabindex=-1），
+    // 至少别甩回 body 让人从头 Tab。
+    (next || dock).focus({ preventScroll: true });
+  };
+
   // 初始化即填好占位骨架，确保初次从屏幕正中滑出时高度已稳定，不发生上下跳闪
-  gaugesEl.innerHTML = ['CPU', '内存', 'Swap', '磁盘']
+  setHtml(gaugesEl, ['CPU', '内存', 'Swap', '磁盘']
     .map((label) => renderGauge({ label, pct: 0, sub: '采样中…', disabled: true }))
-    .join('');
-  cacheEl.innerHTML = `<div class="rd-cache-info"><div class="rd-cache-t">产物缓存</div>`
-    + `<div class="rd-cache-s">等待采样…</div></div>`;
+    .join(''));
+  setHtml(cacheEl, `<div class="rd-cache-info"><div class="rd-cache-t">产物缓存</div>`
+    + `<div class="rd-cache-s">等待采样…</div></div>`);
 
   const renderCacheBar = (cache) => {
     if (!cache) {
-      cacheEl.innerHTML = '';
+      setHtml(cacheEl, '');
       return;
     }
     const totalStr = fmtBytes(cache.total_bytes);
@@ -112,11 +146,11 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
       actionHtml = `<button type="button" class="btn sm" data-gc="ask"${reclaimBytes <= 0 ? ' disabled' : ''}>清空缓存</button>`;
     }
 
-    cacheEl.innerHTML = `<div class="rd-cache-info">`
+    setHtml(cacheEl, `<div class="rd-cache-info">`
       + `<div class="rd-cache-t">产物缓存</div>`
       + `<div class="rd-cache-s">${escapeHtml(infoLine)}</div>`
       + `</div>`
-      + `<div class="rd-cache-right">${actionHtml}</div>`;
+      + `<div class="rd-cache-right">${actionHtml}</div>`);
   };
 
   const renderResources = (res) => {
@@ -144,7 +178,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
       ? `余 ${fmtBytes(res.disk.free_bytes)}`
       : '未读取';
 
-    gaugesEl.innerHTML = [
+    setHtml(gaugesEl, [
       renderGauge({
         label: 'CPU',
         pct: res.cpu?.percent || 0,
@@ -166,8 +200,10 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
         pct: res.disk?.percent || 0,
         sub: diskSub,
       }),
-    ].join('');
-    renderCacheBar(res.cache);
+    ].join(''));
+    // 人在确认／清理时不动缓存条：中途换掉按钮会吞掉鼠标那一下 click，
+    // 也会把键盘焦点从「确认清理」上摘走。这几秒里显示的是他正在确认的那个数。
+    if (!confirmClear && !clearing) renderCacheBar(res.cache);
   };
 
   const refreshResources = async () => {
@@ -179,7 +215,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     } catch (err) {
       if (!lastSys) {
         if (platEl) platEl.textContent = '监控暂不可用';
-        gaugesEl.innerHTML = `<div class="rd-empty">读取硬件状态失败：${escapeHtml(err?.message || '请稍后重试')}</div>`;
+        setHtml(gaugesEl, `<div class="rd-empty">读取硬件状态失败：${escapeHtml(err?.message || '请稍后重试')}</div>`);
       }
     } finally {
       loadingSys = false;
@@ -188,10 +224,10 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
 
   const renderJobs = (items) => {
     if (!items || !items.length) {
-      listEl.innerHTML = '<div class="rd-empty">暂无最近作业记录</div>';
+      setHtml(listEl, '<div class="rd-empty">暂无最近作业记录</div>');
       return;
     }
-    listEl.innerHTML = items.map((j) => {
+    setHtml(listEl, items.map((j) => {
       const [stLabel, stTone] = JOB_STATUS[j.status] || [String(j.status || '未知'), ''];
       const capLabel = CAPS[j.capability] || j.capability || '任务';
       const prompt = (j.prompt_snapshot || '').trim() || `#${j.id} · ${j.model_code || '默认模型'}`;
@@ -202,14 +238,14 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
         + `</div>`
         + `<div class="rd-prompt">${escapeHtml(prompt)}</div>`
         + `</button>`;
-    }).join('');
+    }).join(''));
   };
 
   const refreshJobs = async () => {
     if (!isEnabled() || loadingJobs) return;
     if (activeTab !== 'jobs') return;
     if (!store.can('job:read')) {
-      listEl.innerHTML = '<div class="rd-empty">当前账号无作业读取权限</div>';
+      setHtml(listEl, '<div class="rd-empty">当前账号无作业读取权限</div>');
       return;
     }
     loadingJobs = true;
@@ -218,7 +254,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
       if (activeTab === 'jobs') renderJobs(items);
     } catch (err) {
       if (activeTab === 'jobs') {
-        listEl.innerHTML = `<div class="rd-empty">读取队列失败：${escapeHtml(err.message || '')}</div>`;
+        setHtml(listEl, `<div class="rd-empty">读取队列失败：${escapeHtml(err.message || '')}</div>`);
       }
     } finally {
       loadingJobs = false;
@@ -228,7 +264,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
   const renderProcesses = (w) => {
     if (activeTab !== 'procs') return;
     if (!w) {
-      listEl.innerHTML = `<div class="rd-empty">${escapeHtml(store.workerError || '暂未获取到进程状态')}</div>`;
+      setHtml(listEl, `<div class="rd-empty">${escapeHtml(store.workerError || '暂未获取到进程状态')}</div>`);
       return;
     }
     const workers = Array.isArray(w.workers) ? w.workers : [];
@@ -240,6 +276,8 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
       const pills = [`<span class="pill ${liveCount > 0 ? 'green' : 'red'}">在线 ${liveCount}</span>`];
       if (histCount > 0) pills.push(`<span class="pill">离线记录 ${histCount}</span>`);
       if (alerts.length > 0) pills.push(`<span class="pill red">告警 ${alerts.length}</span>`);
+      // 状态药丸里没有可聚焦的东西，也不跟别处抢这块 DOM：直接写，不必走 setHtml
+      // （app.js 的 paintWorker 也会写 rdStats，两处各留一份 HTML 缓存迟早对不上）
       statsEl.innerHTML = pills.join('');
     }
     const blocks = [];
@@ -268,7 +306,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
         );
       });
     }
-    listEl.innerHTML = blocks.join('');
+    setHtml(listEl, blocks.join(''));
   };
 
   const refreshProcesses = async () => {
@@ -324,20 +362,35 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     }
   };
 
+  /* 焦点在面板里、且是键盘送进来的，才拦"自动收起"。鼠标点一下页签浏览器也会留
+     焦点，那不叫"人正在用键盘"，否则悬停离开就收不掉了。 */
+  let keyboardMode = false;
+  document.addEventListener('keydown', () => { keyboardMode = true; }, true);
+  document.addEventListener('pointerdown', () => { keyboardMode = false; }, true);
+  const focusInside = () => keyboardMode && dock.contains(document.activeElement);
+
   const closeDock = () => {
+    dockRevision += 1;
+    // 焦点还在面板里就先记下来：收起后整块是 inert，焦点会被甩到 body 上，
+    // 键盘用户等于被扔回页首。收完还到入口那条边上，按一次又能打开。
+    const keep = dock.contains(document.activeElement) ? edge : null;
     clearTimeout(closeTimer); closeTimer = 0;
     clearTimeout(idleTimer); idleTimer = 0;
     stopPoll();
     confirmClear = false;
     dock.classList.remove('open');
     dockHover = false;
+    syncInert();
+    keep?.focus();
   };
 
   const bumpIdle = () => {
     clearTimeout(idleTimer);
     if (!dock.classList.contains('open')) return;
     idleTimer = setTimeout(() => {
-      if (!clearing) closeDock();
+      // 焦点在面板里时不算闲置：8 秒把面板从人手下收走，等于把入口关掉。
+      if (clearing || confirmClear || focusInside()) return;
+      closeDock();
     }, 8000);
   };
 
@@ -345,7 +398,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     clearTimeout(closeTimer);
     if (clearing || confirmClear) return;
     closeTimer = setTimeout(() => {
-      if (!dockHover && !clearing && !confirmClear) closeDock();
+      if (!dockHover && !clearing && !confirmClear && !focusInside()) closeDock();
     }, delay);
   };
 
@@ -355,15 +408,16 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     const wasOpen = dock.classList.contains('open');
     if (!wasOpen) {
       if (!lastSys) {
-        gaugesEl.innerHTML = ['CPU', '内存', 'Swap', '磁盘']
+        setHtml(gaugesEl, ['CPU', '内存', 'Swap', '磁盘']
           .map((label) => renderGauge({ label, pct: 0, sub: '采样中…', disabled: true }))
-          .join('');
+          .join(''));
       }
       if (!listEl.children.length) {
-        listEl.innerHTML = `<div class="rd-empty">${activeTab === 'procs' ? '正在读取进程状态…' : '正在读取最新队列…'}</div>`;
+        setHtml(listEl, `<div class="rd-empty">${activeTab === 'procs' ? '正在读取进程状态…' : '正在读取最新队列…'}</div>`);
       }
       syncTabs();
       dock.classList.add('open');
+      syncInert();
       refreshAll();
       stopPoll();
       pollTimer = setInterval(() => {
@@ -386,17 +440,24 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     if (act === 'ask') {
       confirmClear = true;
       renderCacheBar(lastSys?.cache);
+      // 「清空缓存」按下后按钮换成了「确认清理／取消」：焦点落在**取消**上。
+      // 落在确认上的话，连按两次回车就把缓存删了——这颗按钮不值得那么顺手。
+      cacheEl.querySelector('[data-gc="cancel"]')?.focus();
       return;
     }
     if (act === 'cancel') {
       confirmClear = false;
       renderCacheBar(lastSys?.cache);
+      cacheEl.querySelector('[data-gc="ask"]')?.focus();
       return;
     }
     if (act === 'confirm') {
+      const revision = dockRevision;
       confirmClear = false;
       clearing = true;
       renderCacheBar(lastSys?.cache);
+      // 「清理中…」是颗禁用按钮，停不住焦点：先收进面板本身（tabindex=-1）
+      dock.focus({ preventScroll: true });
       try {
         const res = await api.systemGcExecute({});
         clearFeedback = res.reclaimed_bytes > 0
@@ -408,9 +469,15 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
       } finally {
         clearing = false;
         renderCacheBar(lastSys?.cache);
+        cacheEl.querySelector('[data-gc="ask"]')?.focus();
         setTimeout(() => {
           clearFeedback = '';
-          if (dock.classList.contains('open') && lastSys) renderCacheBar(lastSys.cache);
+          if (!dock.classList.contains('open') || !lastSys) return;
+          renderCacheBar(lastSys.cache);
+          // 回执显示完，按钮才回来：焦点若一直留在面板里就交回这颗按钮
+          if (revision === dockRevision && document.activeElement === dock) {
+            cacheEl.querySelector('[data-gc="ask"]:not([disabled])')?.focus();
+          }
         }, 3200);
       }
     }
@@ -454,11 +521,23 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
 
   edge.addEventListener('pointerenter', () => openDock());
   edge.addEventListener('mouseenter', () => openDock());
+  // 键盘入口：收起时面板整块 inert，这里是唯一的门。回车／空格走原生 click；
+  // 键盘打开后把焦点送进面板（当前那一栏的页签），人不必再从页首 Tab 过来。
+  // 鼠标／触摸点它只负责"开"（悬停已经开过了），否则触屏 tap 会开了又关。
+  edge.addEventListener('click', (e) => {
+    if (e.detail !== 0) { openDock(); return; }
+    if (dock.classList.contains('open')) { closeDock(); return; }
+    openDock();
+    (tabsEl?.querySelector('[data-rd-tab].on') || dock).focus({ preventScroll: true });
+  });
 
   dock.addEventListener('mouseenter', () => {
     dockHover = true;
     clearTimeout(closeTimer); closeTimer = 0;
     bumpIdle();
+  });
+  dock.addEventListener('focusout', (event) => {
+    if (!dock.contains(event.relatedTarget)) scheduleClose();
   });
   dock.addEventListener('mousemove', () => bumpIdle(), { passive: true });
   dock.addEventListener('mouseleave', (e) => {
@@ -480,9 +559,21 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
       try { localStorage.setItem(TAB_KEY, activeTab); } catch { /* ignore */ }
       bumpIdle();
       syncTabs();
-      listEl.innerHTML = `<div class="rd-empty">${activeTab === 'procs' ? '正在读取进程状态…' : '正在读取最新队列…'}</div>`;
+      setHtml(listEl, `<div class="rd-empty">${activeTab === 'procs' ? '正在读取进程状态…' : '正在读取最新队列…'}</div>`);
       if (activeTab === 'procs') refreshProcesses();
       else refreshJobs();
+    });
+    // ←／→ 在「队列／进程」之间切，焦点跟过去（role=tablist 的键盘约定）。
+    tabsEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const tabs = [...tabsEl.querySelectorAll('[data-rd-tab]')];
+      const at = tabs.indexOf(document.activeElement);
+      if (at < 0) return;
+      const next = tabs[at + (e.key === 'ArrowRight' ? 1 : -1)];
+      if (!next) return;
+      e.preventDefault();
+      next.focus();
+      next.click();   // 跟着焦点切栏：切了焦点却没切内容比不切更糟
     });
   }
 
@@ -505,11 +596,17 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && dock.classList.contains('open')) {
+      // closeDock 会把焦点还到入口那条边上（焦点在面板里时）
       closeDock();
     }
   });
 
   window.addEventListener('resize', () => {
     if (window.innerWidth <= 860) closeDock();
+    syncInert();
   });
+
+  // 初始是收起态：整块 inert，入口只剩右边缘那颗按钮
+  syncInert();
+  // 面板本身可聚焦（tabindex=-1），只给"焦点接不上"那几步当落点，不进 Tab 序列
 }

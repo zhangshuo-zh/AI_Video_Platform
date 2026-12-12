@@ -301,6 +301,23 @@ function focusables(modal) {
     .filter((el) => el.offsetParent !== null || el === document.activeElement);
 }
 
+const inertOwners = new WeakMap();
+const modalLocks = new Set();
+
+export function setInert(el, owner, locked) {
+  if (!el) return;
+  let owners = inertOwners.get(el);
+  if (!owners) {
+    if (!locked) return;
+    owners = new Set(el.inert ? ['initial'] : []);
+    inertOwners.set(el, owners);
+  }
+  if (locked) owners.add(owner);
+  else owners.delete(owner);
+  el.inert = owners.size > 0;
+  if (!owners.size) inertOwners.delete(el);
+}
+
 /**
  * 把"有弹窗开着"这件事同步到 DOM：开着就把背景锁上，关完就摘掉。
  *
@@ -326,6 +343,7 @@ function syncModalInert() {
   // 弹窗开着的时候它们照样要有声音——把播报一起锁掉，等于让读屏用户
   // 在弹窗期间彻底失去反馈。
   const KEEP_ALIVE = '.toast-host, #live-polite, .sr-only, .fv-pick-list';
+  const nextLocks = new Set();
   const lockThese = (el) => {
     for (const child of el.children) {
       // 走到弹窗本身：**到底为止**。它自己不能锁（那会把弹窗内容一起锁死，
@@ -335,18 +353,19 @@ function syncModalInert() {
       if (child.classList.contains('modal')) continue;
       if (keep.has(child)) { lockThese(child); continue; }
       if (child.matches(KEEP_ALIVE)) continue;
-      if (!child.hasAttribute('inert')) child.setAttribute('inert', '');
-      child.dataset.inertByModal = '1';
+      nextLocks.add(child);
     }
   };
-  if (open.length) {
-    lockThese(document.body);
-  } else {
-    // 全关了就只撤我们加的那些，别人（视图自己）加的 inert 不碰
-    for (const el of document.querySelectorAll('[data-inert-by-modal]')) {
-      el.removeAttribute('inert');
-      delete el.dataset.inertByModal;
-    }
+  if (open.length) lockThese(document.body);
+  for (const el of modalLocks) {
+    if (nextLocks.has(el)) continue;
+    setInert(el, 'modal', false);
+    modalLocks.delete(el);
+  }
+  for (const el of nextLocks) {
+    if (modalLocks.has(el)) continue;
+    setInert(el, 'modal', true);
+    modalLocks.add(el);
   }
   // 顺带给开着的弹窗补上语义：模板里写了一半，剩下的一半不该靠人记。
   // role/aria-modal 是"这是对话框"的唯一机器可读信号，缺了读屏会把弹窗

@@ -311,8 +311,10 @@ body{
 .sub-ico svg{width:14px;height:14px;display:block}
 .nav-sub .sub.on .sub-ico{opacity:1;color:var(--accent)}
 
-/* 左侧边缘感应区（Dock 自动隐藏模式下贴边微光提示，靠近即呼出） */
-.dock-edge{display:none}
+/* 左侧边缘感应区（Dock 自动隐藏模式下贴边微光提示，靠近即呼出）
+   现在是一枚真 <button>：Dock 收起时侧栏整条在屏幕外，键盘要有个能停的地方才能
+   打开它。边框与底色按掉，只留中间那条 3px 的竖线当外观。 */
+.dock-edge{display:none;border:0;background:transparent;padding:0;font:inherit;color:inherit}
 .dock-flyout{
   position:fixed;z-index:var(--z-pop);min-width:0;width:max-content;
   background:var(--pop);
@@ -367,6 +369,13 @@ body{
     transition:opacity var(--fast),height var(--fast),background var(--fast);
   }
   html[data-sidebar="dock"] .dock-edge:hover span{opacity:.65;height:64px;background:var(--accent)}
+  /* 键盘聚焦时把那条线点亮（与悬停同一套观感）：整条热区只有 14px 宽，
+     不给可见反馈的话人不知道自己停在哪儿。 */
+  html[data-sidebar="dock"] .dock-edge:focus-visible{outline:none}
+  html[data-sidebar="dock"] .dock-edge:focus-visible span{
+    opacity:1;height:64px;width:4px;background:var(--accent);
+    box-shadow:0 0 0 3px var(--ring);
+  }
 
   html[data-sidebar="dock"] .sidebar{
     position:fixed;left:8px;top:50%;width:56px;height:auto;max-height:calc(100dvh - 24px);
@@ -399,6 +408,14 @@ body{
   html[data-sidebar="dock"] .nav-sub{
     visibility:hidden;height:0;overflow:hidden;opacity:0;pointer-events:none;margin:0;padding:0;
   }
+  /* 选中模块的二级项要单独按一次。`.nav-item.on + .nav-sub`（三个类，0,3,0）比上面
+     那条（html＋属性＋类，0,2,1）权重高，会把 visibility 翻回 visible——高度仍是 0、
+     溢出裁掉，眼睛看不见，但 **Tab 走得到、读屏也念得出来**（真浏览器实测：键盘
+     一路按下去焦点会停在一排看不见的入口上）。这里用更高权重按死，并顺手清掉
+     那条 200ms 的 visibility 延迟，免得从固定展开切回 Dock 时多出一段能聚焦的窗口。 */
+  html[data-sidebar="dock"] .nav-item.on + .nav-sub{
+    visibility:hidden;pointer-events:none;transition:none;
+  }
   html[data-sidebar="dock"] .nav-item{
     justify-content:center;padding:8px 0;gap:0;position:relative;
   }
@@ -412,8 +429,9 @@ body{
   }
 }
 
-/* 右侧实时队列监工浮窗（平时隐藏，靠右边缘即可呼出，与左侧对称） */
-.right-dock-edge{display:none}
+/* 右侧实时队列监工浮窗（平时隐藏，靠右边缘即可呼出，与左侧对称）
+   感应条与左侧一样是真 <button>：它是这块面板唯一的键盘入口。 */
+.right-dock-edge{display:none;border:0;background:transparent;padding:0;font:inherit;color:inherit}
 .right-dock{display:none}
 @media (min-width:861px){
   .right-dock-edge{
@@ -426,6 +444,12 @@ body{
     transition:opacity var(--fast),height var(--fast),background var(--fast);
   }
   .right-dock-edge:hover span{opacity:.65;height:64px;background:var(--accent)}
+  /* 键盘聚焦时点亮那条线（与悬停同观感）：24px 宽的热区不给反馈人不知道停在哪 */
+  .right-dock-edge:focus-visible{outline:none}
+  .right-dock-edge:focus-visible span{
+    opacity:1;height:64px;width:4px;background:var(--accent);
+    box-shadow:0 0 0 3px var(--ring);
+  }
   .right-dock-edge[data-busy="true"] span{
     background:var(--accent);opacity:.78;height:58px;
     box-shadow:0 0 8px var(--accent);
@@ -567,6 +591,11 @@ body{
 .nav-item{
   display:flex;align-items:center;gap:12px;padding:6px 10px;border-radius:9px;
   color:var(--ink-2);cursor:pointer;user-select:none;font-size:14px;letter-spacing:-.005em;
+  /* 真 <button>（buildNav 就是按按钮写的）：把 UA 默认的描边、灰底、居中文字
+     与系统字体按回去，尺寸与配色仍由这条规则说了算。字体只继承家族／字重／行高，
+     字号下面已经写死 14px，别让 font:inherit 把它一起冲掉。 */
+  width:100%;border:0;background:none;font-family:inherit;font-weight:inherit;
+  line-height:inherit;text-align:left;
   transition:background var(--fast) var(--ease),color var(--fast),transform var(--fast);
 }
 .nav-item:hover{background:var(--hover);color:var(--ink)}
@@ -637,6 +666,9 @@ body{
   position:relative;
   font-size:12.5px;color:var(--ink-2);padding:4px 10px 4px 12px;
   border-radius:7px;cursor:pointer;user-select:none;width:max-content;
+  /* 同上：真 <button> 的 UA 样式按回去 */
+  border:0;background:none;font-family:inherit;font-weight:inherit;line-height:inherit;
+  text-align:left;
   transition:color var(--fast),background var(--fast);
 }
 .nav-sub .sub::before{
