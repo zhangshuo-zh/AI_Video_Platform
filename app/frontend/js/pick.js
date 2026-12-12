@@ -180,21 +180,6 @@ export function enhanceSelect(sel) {
     if (!list.hidden) paint();
   };
 
-  /** 浮层宽度策略：严格与触发按钮等宽锁定，不向外突兀扩宽破坏表格与网格秩序；
-   * 选项超长时统一单行截断（text-overflow: ellipsis），并通过 title 原生浮层提供悬停全称。
-   * measureText 保留作为文本测宽工具函数。
-   */
-  const measureText = (text) => {
-    const cs = getComputedStyle(list);
-    const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const ctx = measureText.ctx || (measureText.ctx = (() => {
-      const c = document.createElement('canvas');
-      return c.getContext('2d');
-    })());
-    ctx.font = font;
-    return Math.ceil(ctx.measureText(text).width);
-  };
-
   const open = () => {
     if (!sel.isConnected) { closeActive(); list.remove(); return; }
     if (sel.disabled) return;

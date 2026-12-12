@@ -14,6 +14,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+from starlette.middleware.gzip import GZipMiddleware
 
 import errors
 import pipeline
@@ -30,6 +32,22 @@ from routers import (agents as agents_api, chatgpt_plan as chatgpt_plan_api, aud
                      projects, review, seasons as seasons_api, settings, system,
                      users, workbench)
 from services import ensure_workspace
+
+
+class FrontendFiles(StaticFiles):
+    """让无内容指纹的入口资源使用条件请求。"""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304) and (
+            path == "." or path.endswith((".html", ".js", ".css"))
+        ):
+            response.headers["Cache-Control"] = "no-cache"
+            response.headers.add_vary_header("Accept-Encoding")
+            etag = response.headers.get("ETag")
+            if etag and not etag.startswith("W/"):
+                response.headers["ETag"] = f"W/{etag}"
+        return response
 
 
 def create_app() -> FastAPI:
@@ -172,22 +190,22 @@ def create_app() -> FastAPI:
     # 定妆图走带鉴权的路由（原来是 StaticFiles 挂载，不登录就能拿图）。
     # 必须排在兜底的前端挂载之前，否则 /files 会被它吞掉
     app.include_router(files.router)
-    # 前端是单页应用：点侧栏不会重新拉 JS，所以静态文件一律不缓存。
-    # 局域网内多传几十 KB 无所谓，让人看到旧界面才是真麻烦。
-    @app.middleware("http")
-    async def no_store_frontend(request: Request, call_next):
-        response = await call_next(request)
-        path = request.url.path
-        if path == "/" or path.endswith((".html", ".js", ".css")):
-            response.headers["Cache-Control"] = "no-store"
-        return response
-
     # 目录还是要建出来，但**不再静态挂载**：/files 现在是 routers/files.py
     # 那条带登录与项目归属判定的路由。原来挂 StaticFiles 等于给所有定妆图开了
     # 一个不用登录的后门，上传接口那层 ensure_asset 白做
     FILES_DIR.mkdir(parents=True, exist_ok=True)
     # 静态前端必须最后挂，否则 /api 会被通配吃掉
-    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+    frontend = FrontendFiles(directory=FRONTEND_DIR, html=True)
+    compressed_frontend = GZipMiddleware(frontend, minimum_size=1024, compresslevel=6)
+
+    async def serve_frontend(scope, receive, send):
+        path = scope["path"]
+        is_entry_asset = path == "/" or path.endswith((".html", ".js", ".css"))
+        has_range = "range" in Headers(scope=scope)
+        handler = compressed_frontend if is_entry_asset and not has_range else frontend
+        await handler(scope, receive, send)
+
+    app.mount("/", serve_frontend, name="frontend")
 
     # worker 守护线程（0049）：**默认不守**，只有 `data/run/daemon.json` 里
     # `enabled` 为真时才真去补进程。这里无条件起线程是因为"能开关"本身要生效：
