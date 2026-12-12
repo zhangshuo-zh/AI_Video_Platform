@@ -792,7 +792,7 @@ export default {
           // 成本汇总同样不能吃哨兵值：__orphan__ 传给后端会 404。
           // 无主作业不进任何项目的账（迁移 0039 的口径），所以这里传 undefined。
           api.jobCosts(state.projectId === '__orphan__' ? undefined : (state.projectId || undefined), options),
-          api.workerStatus(options),
+          store.readWorker(options),
         ]);
         if (!alive() || revision !== filterRevision) return;
         state.worker = workerResult.status === 'fulfilled' ? workerResult.value : null;

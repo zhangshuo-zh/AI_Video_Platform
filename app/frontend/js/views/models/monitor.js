@@ -1385,7 +1385,7 @@ export function mountMonitor(root) {
         if (!alive() || generation !== pollGeneration || version !== mutationVersion) return;
         // 旧后端或非运维账号仍可读取公开给登录用户的状态。不开启进程操作。
         if (err.status === 404 || err.status === 403) {
-          const status = await api.workerStatus(options).catch(() => null);
+          const status = await store.readWorker(options).catch(() => null);
           if (!alive() || generation !== pollGeneration || version !== mutationVersion) return;
           if (status) {
             cache.worker = status;

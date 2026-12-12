@@ -32,8 +32,6 @@ let awayHandler = null;
 let escHandler = null;
 let keyNavHandler = null;
 // 回前台补一拍要用的那两个节点：用的就是 mount 那一次的，不重新查 DOM。
-let pollDot = null;
-let pollMenu = null;
 
 /** 通知落到哪一页。
  *
@@ -276,14 +274,22 @@ export function mountNotifications() {
   document.addEventListener('keydown', keyNavHandler);
 
   // 轮询：卸载时由调用方 stopNotifications 清掉，避免切页后还在跑
-  pollDot = dot;
-  pollMenu = menu;
+  let polling = false;
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      await refresh(dot, menu.hidden ? null : menu);
+    } finally {
+      polling = false;
+    }
+  };
   timer = setInterval(() => {
     // 后台标签页不发（2026-11-10 审计，与 monitor.js／app.js 同一纪律）。
     // 原来这条轮询不看 document.hidden：人在别的标签页干活时它照跑，
     // 而屏幕上没有"让人知道"的对象。
     if (document.hidden) return;
-    refresh(dot, menu.hidden ? null : menu);
+    poll();
   }, POLL_MS);
 
   // 回前台补一拍（2026-11-11 审计 F-04）：只跳过不够——人在别的标签页待了
@@ -291,7 +297,7 @@ export function mountNotifications() {
   // 已经掉线了。补这一下才让"回来看到的就是现在"，不额外加轮询。
   visHandler = () => {
     if (document.hidden) return;
-    refresh(pollDot, pollMenu && !pollMenu.hidden ? pollMenu : null);
+    poll();
   };
   document.addEventListener('visibilitychange', visHandler);
 }
@@ -308,6 +314,4 @@ export function stopNotifications() {
   if (visHandler) { document.removeEventListener('visibilitychange', visHandler); visHandler = null; }
   if (awayHandler) { document.removeEventListener('click', awayHandler); awayHandler = null; }
   if (escHandler) { document.removeEventListener('keydown', escHandler); escHandler = null; }
-  pollDot = null;
-  pollMenu = null;
 }

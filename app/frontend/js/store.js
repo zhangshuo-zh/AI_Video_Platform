@@ -25,6 +25,66 @@ function writeContext(project, episode) {
   return request;
 }
 
+let workerRequest;
+let lastWorkerRead;
+
+function resetWorkerRead() {
+  workerRequest?.controller.abort();
+  workerRequest = undefined;
+  lastWorkerRead = undefined;
+}
+
+function readWorker({ signal, maxAge = 0 } = {}) {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  if (lastWorkerRead && performance.now() - lastWorkerRead.at < maxAge && !workerRequest) {
+    return Promise.resolve(lastWorkerRead.value);
+  }
+  if (!workerRequest) {
+    const controller = new AbortController();
+    const flight = { controller, readers: 0 };
+    workerRequest = flight;
+    flight.result = Promise.resolve().then(() => {
+      if (controller.signal.aborted) throw controller.signal.reason;
+      return api.workerStatus({ signal: controller.signal });
+    }).then(value => {
+      if (controller.signal.aborted) throw controller.signal.reason;
+      lastWorkerRead = { value, at: performance.now() };
+      return value;
+    }, error => {
+      if (workerRequest === flight) lastWorkerRead = undefined;
+      throw error;
+    }).finally(() => {
+      if (workerRequest === flight) workerRequest = undefined;
+    });
+  }
+  const flight = workerRequest;
+  flight.readers++;
+  return new Promise((resolve, reject) => {
+    const release = () => {
+      signal?.removeEventListener('abort', cancel);
+      flight.readers--;
+    };
+    const cancel = () => {
+      release();
+      reject(signal.reason);
+      if (!flight.readers && workerRequest === flight) {
+        workerRequest = undefined;
+        flight.controller.abort();
+      }
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    flight.result.then(value => {
+      if (signal?.aborted) return;
+      release();
+      resolve(value);
+    }, error => {
+      if (signal?.aborted) return;
+      release();
+      reject(error);
+    });
+  });
+}
+
 export const store = {
   projects: [],
   currentId: null,
@@ -49,12 +109,14 @@ export const store = {
   },
 
   setSession(me) {
+    this.clearWorkerStatus();
     this.user = me.user;
     this.permissions = me.permissions;
     this.roles = me.roles || [];
   },
 
   clearSession() {
+    this.clearWorkerStatus();
     this.user = null;
     this.permissions = [];
     this.roles = [];
@@ -75,12 +137,24 @@ export const store = {
     return this.projects.filter((p) => p.status !== 'archived');
   },
 
-  /** 拉 worker 状态。读失败保留上一份数据，并单独标记状态过期，避免误报离线 */
-  async loadWorker() {
+  readWorker,
+
+  clearWorkerStatus() {
+    resetWorkerRead();
+    this.worker = null;
+    this.workerError = null;
+  },
+
+  /** 拉 worker 状态，失败时保留最近一次结果。 */
+  async loadWorker(options) {
+    const session = this.user;
     try {
-      this.worker = await api.workerStatus();
+      const value = await readWorker(options);
+      if (this.user !== session || options?.signal?.aborted) return;
+      this.worker = value;
       this.workerError = null;
     } catch (err) {
+      if (this.user !== session || options?.signal?.aborted) return;
       this.workerError = err.message || '无法读取运行状态';
     }
     return this.worker;

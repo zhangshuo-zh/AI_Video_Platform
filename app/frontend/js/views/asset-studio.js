@@ -1454,6 +1454,7 @@ export default {
     });
     bindLive(root, d);
     startPoll(d, project.id, () => patchStatus(root, d), alive);
+    return stopPoll;
   },
 };
 
@@ -1826,7 +1827,10 @@ function startPoll(d, projectId, patch, alive) {
   const options = { signal: controller.signal };
   // 一轮轮询做的事抽成函数：计时器与"回前台补一拍"共用同一份，
   // 免得两条路径的判活/竞态判据慢慢长歪。
-  const tick = async () => {
+  let failures = 0;
+  let retryAt = 0;
+  let pollError = '';
+  const readJobs = async () => {
     if (options.signal.aborted) return;
     if (!alive('#as-cands')) { stopPoll(); return; }
     const wanted = reqSeq;
@@ -1837,8 +1841,10 @@ function startPoll(d, projectId, patch, alive) {
         next = await api.assetGeneration(projectId, j.job_id, options);
       } catch (e) {
         if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;
-        d.error = `作业状态读不到了：${e.message || e}`;
-        stopPoll();
+        failures++;
+        retryAt = performance.now() + Math.min(24_000, 3000 * 2 ** failures);
+        pollError = `作业状态读不到了：${e.message || e}。稍后自动重试。`;
+        d.error = pollError;
         patch();
         return;
       }
@@ -1868,9 +1874,24 @@ function startPoll(d, projectId, patch, alive) {
         d.error = next.error_message || `作业${publicStatus(next.status)}`;
       }
     }
+    failures = 0;
+    retryAt = 0;
+    if (pollError && d.error === pollError) d.error = '';
+    pollError = '';
     if (!changed) return;
     patch();
     if (!inflightNow().length) stopPoll();
+  };
+  let reading = false;
+  const tick = async (foreground = false) => {
+    if (reading || options.signal.aborted || document.hidden) return;
+    if (!foreground && performance.now() < retryAt) return;
+    reading = true;
+    try {
+      await readJobs();
+    } finally {
+      reading = false;
+    }
   };
 
   pollTimer = setInterval(() => {
@@ -1893,7 +1914,7 @@ function startPoll(d, projectId, patch, alive) {
   if (visHandler) document.removeEventListener('visibilitychange', visHandler);
   visHandler = () => {
     if (!alive('#as-cands') || document.hidden) return;
-    tick();
+    tick(true);
   };
   document.addEventListener('visibilitychange', visHandler);
 }

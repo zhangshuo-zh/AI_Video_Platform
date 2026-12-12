@@ -67,7 +67,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
   let visBound = false;
   let dockHover = false;
   let loadingJobs = false;
-  let loadingProcs = false;
+  let processRead;
   let loadingSys = false;
   let confirmClear = false;
   let clearing = false;
@@ -310,13 +310,14 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
   };
 
   const refreshProcesses = async () => {
-    if (!isEnabled() || loadingProcs || activeTab !== 'procs') return;
-    loadingProcs = true;
+    if (!isEnabled() || processRead || activeTab !== 'procs') return;
+    const controller = new AbortController();
+    processRead = controller;
     try {
-      await store.loadWorker();
-      renderProcesses(store.worker);
+      await store.loadWorker({ signal: controller.signal });
+      if (!controller.signal.aborted) renderProcesses(store.worker);
     } finally {
-      loadingProcs = false;
+      if (processRead === controller) processRead = undefined;
     }
   };
 
@@ -377,6 +378,8 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     clearTimeout(closeTimer); closeTimer = 0;
     clearTimeout(idleTimer); idleTimer = 0;
     stopPoll();
+    processRead?.abort();
+    processRead = undefined;
     confirmClear = false;
     dock.classList.remove('open');
     dockHover = false;

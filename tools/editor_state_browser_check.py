@@ -12,6 +12,7 @@ from proto_cdp_check import CDP
 
 # Mutation mode works on an isolated static copy, never on production source.
 MUTATIONS = {
+    "--mutate-worker-flight": ("js/store.js", "if (!workerRequest) {", "if (true) {"),
     "--mutate-watch": ("js/views/asset-generation-watch.js", "clearTimeout(timer);", ""),
     "--mutate-late-poll": ("js/views/asset-generation-watch.js", "!isActive() || !Array.isArray(nextGens)", "!Array.isArray(nextGens)"),
     "--mutate-batch": ("js/views/generate-batch.js", "await refresh();", ""),
@@ -78,6 +79,51 @@ try:
 })()""")
     print(json.dumps(security, ensure_ascii=False))
     assert len(security) == 5 and all(security.values()), security
+    worker = c.eval("""(async () => {
+      const { store } = await import('/js/store.js');
+      const { api } = await import('/js/api.js');
+      const original = api.workerStatus;
+      const requests = [];
+      api.workerStatus = ({ signal }) => new Promise((resolve, reject) => {
+        requests.push({ signal, resolve, reject });
+      });
+      try {
+        const controller = new AbortController();
+        const first = store.readWorker({ signal: controller.signal }).catch(err => err.name);
+        const second = store.loadWorker();
+        await Promise.resolve();
+        const shared = requests.length === 1;
+        controller.abort();
+        const otherReaderSurvives = !requests[0].signal.aborted && await first === 'AbortError';
+        requests.forEach(request => request.resolve({ online: true }));
+        await second;
+        const beforeReuse = requests.length;
+        const cached = store.readWorker({ maxAge: 3000 });
+        await Promise.resolve();
+        const shellReusesFresh = requests.length === beforeReuse;
+        requests.at(-1).resolve({ online: true });
+        await cached;
+        const only = new AbortController();
+        const abandoned = store.readWorker({ signal: only.signal }).catch(err => err.name);
+        await Promise.resolve();
+        only.abort();
+        const lastReaderCancels = requests.at(-1).signal.aborted && await abandoned === 'AbortError';
+        requests.at(-1).resolve({ online: false });
+
+        const old = store.loadWorker();
+        await Promise.resolve();
+        store.setSession({ user: { id: 2 }, permissions: [] });
+        requests.at(-1).resolve({ online: true });
+        await old;
+        const sessionIsolated = store.worker === null;
+        return { shared, otherReaderSurvives, shellReusesFresh, lastReaderCancels, sessionIsolated };
+      } finally {
+        api.workerStatus = original;
+        store.clearSession();
+      }
+    })()""")
+    print(json.dumps(worker))
+    assert len(worker) == 5 and all(worker.values()), worker
     modules = c.eval("""(async()=>{
  const {api}=await import('/js/api.js'), {store}=await import('/js/store.js');
  const {fmtBytes,duration,stamp,bindRetryButtons,errorBox}=await import('/js/util.js');
@@ -257,7 +303,7 @@ try:
             "projectProtected",
         ]
     )
-    print("27/27 通过")
+    print("32/32 通过")
 finally:
     chrome.terminate()
     server.shutdown()
