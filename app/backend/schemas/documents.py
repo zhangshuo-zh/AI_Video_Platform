@@ -103,7 +103,7 @@ class DocContentOut(BaseModel):
 class DocAiOptionsOut(BaseModel):
     """AI 操作弹窗的计价与路由：provider/模型/计价单位/单价/预计量/健康。
 
-    单价来自 adapter 清单的官方价，不由前端决定；数量按选中字数 + 输出上限
+    单价来自 adapter 清单的官方价，不由前端决定；数量按正文范围字数 + 参考上下文字数 + 输出上限
     估算，前端只负责显示与让用户勾确认。
     """
     operation: str
@@ -117,6 +117,8 @@ class DocAiOptionsOut(BaseModel):
     source: str
     max_tokens: int
     chars: int
+    context_chars: int = 0
+    context_summary: str = ""
     estimated_quantity: float
     # 这个数量有多可信（2026-11-10，F11）。`estimate_kind` 目前只有一个取值
     # `approximate`——它存在是为了让"这是估算"成为**接口事实**而不是前端措辞，
@@ -142,6 +144,8 @@ class DocAiSubmitIn(BaseModel):
     start: int = Field(default=0, ge=0, le=2_000_000)
     end: int = Field(default=0, ge=0, le=2_000_000)
     selection_text: str = Field(default="", max_length=40000)
+    include_assets: bool = False
+    ref_doc_ids: list[int] = Field(default_factory=list, max_length=2)
     estimate: JobEstimateIn | None = None
     user_confirmed_cloud: bool = False
 

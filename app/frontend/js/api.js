@@ -432,11 +432,16 @@ export const api = {
   docDiff: (id, commit) => get(`/api/documents/${id}/versions/${encodeURIComponent(commit)}/diff`),
   // 文档 AI（W11）：计价 → 提交 Job → 轮询预览 → 应用。
   // 选择文字一起带上，服务端拿它做偏移的第二重校验（emoji 会让码点与 UTF-16 差一截）。
-  docAiOptions: (id, body) => get(`/api/documents/${id}/ai-options?` + new URLSearchParams({
+  docAiOptions: (id, body) => {
+    const q = new URLSearchParams({
       operation: body.operation, scope: body.scope,
       start: String(body.start ?? 0), end: String(body.end ?? 0),
       selection_text: body.selection_text || '',
-    })),
+    });
+    if (body.include_assets) q.set('include_assets', 'true');
+    for (const rid of body.ref_doc_ids || []) q.append('ref_doc_ids', String(rid));
+    return get(`/api/documents/${id}/ai-options?` + q);
+  },
   docAiSubmit: (id, body) => send('POST', `/api/documents/${id}/ai-jobs`, body),
   docAiJob: (id, jobId) => get(`/api/documents/${id}/ai-jobs/${jobId}`),
   docAiApply: (id, jobId, body) => send('POST', `/api/documents/${id}/ai-jobs/${jobId}/apply`, body),

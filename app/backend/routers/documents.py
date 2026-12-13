@@ -14,7 +14,7 @@
   "这不在你的可见范围内"（util.whyHint），而真实情况是"库里有记录、盘上没文件"，
   那是两套事实来源对不上，得说清楚。
 """
-from fastapi import APIRouter, Body, Depends, HTTPException, status as http_status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status as http_status
 
 import docai
 import gitrepo
@@ -331,15 +331,17 @@ def _ai_errors(call):
 @router.get("/documents/{doc_id}/ai-options", response_model=DocAiOptionsOut)
 def ai_options(doc_id: int, operation: str, scope: str = "document",
                start: int = 0, end: int = 0, selection_text: str = "",
+               include_assets: bool = False, ref_doc_ids: list[int] = Query(default_factory=list),
                user=Depends(require_permission("doc:read"))) -> DocAiOptionsOut:
     """弹窗先问这一条：模型、单价、预计用量、健康状态。
 
     读权限就够：这一步不花钱、不写库，也不会把正文发出去——
-    它只数一遍选中多少字。
+    估算包含所选正文与参考上下文。
     """
     row = _load(doc_id, user, "read")
     data = _ai_errors(lambda: services.doc_ai_options(
-        row, operation, scope, start, end, selection_text))
+        row, operation, scope, start, end, selection_text,
+        include_assets=include_assets, ref_doc_ids=ref_doc_ids))
     return DocAiOptionsOut(**data)
 
 

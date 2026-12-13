@@ -1,4 +1,4 @@
-import { newDocModal, editDocMetaModal, renameEpisodeModal, aiModalHtml, extractModalHtml } from './writing-modals.js';
+import { newDocModal, editDocMetaModal, renameEpisodeModal, newEpisodeModal, aiModalHtml, extractModalHtml } from './writing-modals.js';
 import { guardEdit, setEditSession } from '../edit-session.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
@@ -24,6 +24,12 @@ import { closeDetail, openDetail } from '../router.js';
  */
 let pickedEpisodeId = null;
 let pickedDocId = null;
+// 左侧目录是否收起（沉浸写作）。放模块级而不是每次 render 重置：
+// 这是"我想怎么摆屏幕"的偏好，切项目、切文档都不该被掰回默认。
+let docTreeCollapsed = false;
+let selectedShotIds = new Set();
+let refDrawer = { open: false, docId: null, docs: [], content: '', loading: false, error: '', projectId: null };
+let refDrawerSeq = 0;
 
 // 分镜页这一轮渲染拿到的三份数据。表格里的"引用资产"要能按 id 反查名字、
 // 点 chip 要知道去资产中心的哪个分类；作业列要按 shot_id 归组。
@@ -78,6 +84,7 @@ let locking = false;          // 首次输入时抢锁只发一次
  * - 关弹窗一定清定时器。留着的话，人已经走了，后台还在每 1.5 秒打一次接口。
  */
 let ai = null;
+let aiOptionsSeq = 0;
 const AI_POLL_MS = 1500;
 
 // 文本抽取（W13）。和 AI 改写分开：抽取的产物是候选，不是一份新正文，
@@ -97,6 +104,407 @@ const AI_OPS = {
   scriptify: { label: '剧本化', scope: 'any', hint: '把小说段落改成场景／动作／对白的剧本格式。' },
   prompt: { label: '提示词', scope: 'any', hint: '从正文提炼镜头提示词，每镜一行。' },
 };
+
+const AI_PRESETS = {
+  draft: [
+    { short: '去AI味', text: '去AI味：避开沈砚/林薇/顾言等高频套路名与公式化氛围描写，用自然生活化细节与克制留白推进剧情' },
+    { short: '单集动画结构', text: '按单集动画结构起草：开场钩子、冲突推进、高潮画面与悬念收尾' },
+    { short: '突出视觉动作', text: '突出视觉动作与环境氛围，减少纯心理独白' },
+    { short: '紧凑出场', text: '节奏紧凑，人物出场时交代核心服饰与随身道具' },
+    { short: '强冲突开场', text: '前三段内直接抛出核心矛盾或危机事件，快速抓人' },
+    { short: '日漫热血节奏', text: '节奏明快有张力，动作与情绪层层递进，适合少年向/奇幻分镜' },
+    { short: '悬疑冷峻风', text: '克制叙事、细节埋伏笔，用环境反差营造紧张压迫感' },
+    { short: '控制篇幅800字', text: '篇幅精炼控制在 800 字左右，方便快速试稿与迭代' },
+  ],
+  expand: [
+    { short: '去AI味', text: '去AI味：只补具体可信的感官与动作细节，不用夸张排比和翻译腔，保持时间与道具逻辑前后严密' },
+    { short: '强化光影动作', text: '补充光影、环境细节与肢体动作，增强画面镜头感' },
+    { short: '微表情与互动', text: '扩写人物微表情与环境互动，严格保留原有事实与时间顺序' },
+    { short: '增强冲突张力', text: '强化冲突张力与节奏层次，不要新增原定之外的角色' },
+    { short: '补足声音氛围', text: '适当补充环境音、器物声响与空间回响，增强沉浸感' },
+    { short: '放慢高潮细节', text: '在关键转折或打斗瞬间放慢节奏，拆细动作连贯过程' },
+    { short: '不增新设定', text: '严格沿用现有角色、地点与道具，不擅自引入新设定' },
+  ],
+  continue: [
+    { short: '去AI味', text: '去AI味：拒绝强行连续反转与NPC式巧合，给人物留出真实情绪停顿与自然对白' },
+    { short: '顺接留钩子', text: '顺接上文情绪与悬念推进冲突，在结尾留出下一场钩子' },
+    { short: '保持人称口吻', text: '保持原有人称、口吻与世界观设定，多写可拍成画面的动作' },
+    { short: '引入关键道具', text: '自然引入关键道具或场景变化，推动剧情进入高潮' },
+    { short: '推进对手戏', text: '聚焦当下在场人物的正面交锋与试探，用对白和肢体推进关系' },
+    { short: '切换下一场景', text: '自然收束当前片段并转场至下一个关键地点' },
+    { short: '控制篇幅600字', text: '续写篇幅控制在 600 字左右，保持节奏紧凑不拖沓' },
+  ],
+  polish: [
+    { short: '去AI味', text: '去AI味：删掉模板化比喻与翻译腔，修正时间/道具等物理逻辑漏洞，用真实口语和克制白描替代刻意反转堆砌' },
+    { short: '精简对白', text: '精简冗余对白，让人物台词更口语自然且有性格区分' },
+    { short: '打磨画面感', text: '打磨动词与感官描写，提升画面感但不增删原有情节' },
+    { short: '冷峻紧凑风', text: '统一叙事语气为冷峻紧凑风格，保留全部人名与道具名' },
+    { short: '保留第一人称', text: '严格保留第一人称视角与内心叙事口吻' },
+    { short: '删减说教心理', text: '删去直白心理总结与说教旁白，改成可观察的动作反应' },
+    { short: '增强情绪张力', text: '强化句式节奏与停顿留白，放大关键台词的情绪冲击力' },
+    { short: '不增删剧情', text: '仅优化文字表达与语序，不增删任何事实、人物与事件' },
+  ],
+  scriptify: [
+    { short: '标准分场格式', text: '按场次拆出场景头（时间/地点）、动作描写与对白，便于后续抽取分镜' },
+    { short: '保留服饰道具', text: '保留全部角色服饰、关键道具与标志性动作，少写抽象心理活动' },
+    { short: '精炼上口对白', text: '对白精炼上口，每个关键动作独立成句，节奏明快' },
+    { short: '拆出景别提示', text: '在关键动作前适度标注远景/中景/特写等画面提示，方便转分镜' },
+    { short: '单句一动作', text: '动作描写短句化，每句话只写一个清晰可见的肢体或镜头动作' },
+    { short: '不遗漏原情节', text: '完整保留原文所有事件与转折，不删减关键信息' },
+  ],
+  prompt: [
+    { short: '只写可见画面', text: '每镜明确主体动作、景别、运镜与光影氛围，只写画面可见信息' },
+    { short: '统一外观称呼', text: '保持角色外观、服饰与关键道具称呼完全一致' },
+    { short: '一镜一焦点', text: '拆分节奏清晰，每镜 1 个核心视觉焦点，避免单镜塞过多动作' },
+    { short: '强调运镜节奏', text: '明确推/拉/摇/移/跟拍等运镜方式与景别切换' },
+    { short: '突出光影色调', text: '补充主光源方向、冷暖对比与景深虚化等电影感视觉元素' },
+    { short: '短平快分镜', text: '控制单镜时长感，多用短镜切分动作连贯性' },
+  ],
+};
+
+const AI_INC_ASSETS_KEY = 'writing_ai_inc_assets_v1';
+function loadAiIncludeAssetsPref() {
+  try { return window.localStorage?.getItem(AI_INC_ASSETS_KEY) === '1'; } catch { return false; }
+}
+function saveAiIncludeAssetsPref(on) {
+  try { window.localStorage?.setItem(AI_INC_ASSETS_KEY, on ? '1' : '0'); } catch {}
+}
+
+const EX_PRESETS = [
+  '每场至少拆出 3～5 个强画面感镜头草稿',
+  '重点提取角色外貌特征、服饰变化与关键随身道具',
+  '严格保留原文逐字证据，不脑补未出现的人名和物件',
+  '优先识别主要场景地点与跨场次重要标志物',
+];
+
+const PRESET_STORAGE_KEYS = {
+  ai: 'writing_presets_ai_v1',
+  extract: 'writing_presets_ex_v1',
+};
+
+function loadCustomPresets(scopeKey) {
+  try {
+    const raw = window.localStorage?.getItem(PRESET_STORAGE_KEYS[scopeKey]);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomPresets(scopeKey, list) {
+  try {
+    window.localStorage?.setItem(PRESET_STORAGE_KEYS[scopeKey], JSON.stringify(list.slice(0, 8)));
+  } catch { /* 隐私模式或禁用存储时静默降级 */ }
+}
+
+function toggleInstructionText(cur, target) {
+  const base = String(cur || '').trim();
+  const item = String(target || '').trim();
+  if (!item) return base;
+  if (!base.includes(item)) {
+    const merged = base ? `${base.replace(/[；;]+$/, '')}；${item}` : item;
+    return merged.slice(0, 2000);
+  }
+  const parts = base.split(/[；;]+/).map((s) => s.trim()).filter(Boolean);
+  const filtered = parts.filter((p) => p !== item);
+  if (filtered.length < parts.length) return filtered.join('；');
+  // 兜底：若被手工改写过分隔符导致未按分号拆出，直接局部移除并清理多余分号
+  return base
+    .replace(item, '')
+    .replace(/[；;]{2,}/g, '；')
+    .replace(/^[；;\s]+|[；;\s]+$/g, '');
+}
+
+function renderPresetRowHtml(presets, customList, currentText = '') {
+  const cur = String(currentText || '');
+  const sysChips = presets.map((item) => {
+    const txt = typeof item === 'string' ? item : item.text;
+    const short = typeof item === 'string' ? (txt.length > 14 ? txt.slice(0, 14) + '…' : txt) : item.short;
+    const active = cur.includes(txt);
+    return `
+      <button type="button" class="chip ${active ? 'blue' : 'plain'}" data-preset-text="${escapeHtml(txt)}"
+              data-preset-short="${escapeHtml(short)}" aria-pressed="${active ? 'true' : 'false'}"
+              title="${escapeHtml(txt)}">+ ${escapeHtml(short)}</button>`;
+  }).join('');
+  const customChips = customList.map((txt, idx) => {
+    const short = txt.length > 16 ? txt.slice(0, 16) + '…' : txt;
+    const active = cur.includes(txt);
+    return `
+      <span class="chip ${active ? 'blue' : 'plain'}" title="${escapeHtml(txt)}">
+        <button type="button" class="btn-link" data-preset-text="${escapeHtml(txt)}"
+                data-preset-short="${escapeHtml(short)}" aria-pressed="${active ? 'true' : 'false'}"
+                style="border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer">+ ${escapeHtml(short)}</button>
+        <button type="button" class="ai-preset-del" data-preset-del="${idx}" aria-label="删除常用要求">×</button>
+      </span>`;
+  }).join('');
+  return `
+    <div class="ai-presets">
+      <span class="t-dim">快捷要求：</span>
+      ${sysChips}
+      ${customChips}
+      <button type="button" class="btn xs" data-preset-save="1">+ 存为常用</button>
+      <button type="button" class="btn xs" data-preset-clear="1">清空</button>
+    </div>`;
+}
+
+function bindPresetRow(container, textareaEl, { scopeKey, onUpdate, rerender }) {
+  if (!container || !textareaEl) return;
+  const syncActive = () => {
+    const cur = String(textareaEl.value || '');
+    container.querySelectorAll('[data-preset-text]').forEach((btn) => {
+      const txt = btn.dataset.presetText || '';
+      const active = Boolean(txt && cur.includes(txt));
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      const wrapChip = btn.classList.contains('chip') ? btn : btn.closest('.chip');
+      if (wrapChip) {
+        wrapChip.classList.toggle('blue', active);
+        wrapChip.classList.toggle('plain', !active);
+      }
+    });
+  };
+  textareaEl._syncPresets = syncActive;
+  if (!textareaEl._presetInputBound) {
+    textareaEl.addEventListener('input', () => textareaEl._syncPresets?.());
+    textareaEl._presetInputBound = true;
+  }
+  container.querySelectorAll('[data-preset-text]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = toggleInstructionText(textareaEl.value, btn.dataset.presetText);
+      textareaEl.value = next;
+      onUpdate(next);
+      syncActive();
+      textareaEl.focus();
+    });
+  });
+  container.querySelector('[data-preset-save]')?.addEventListener('click', () => {
+    const val = textareaEl.value.trim().slice(0, 200);
+    if (!val) { textareaEl.focus(); return; }
+    const cur = loadCustomPresets(scopeKey).filter((item) => item !== val);
+    cur.unshift(val);
+    saveCustomPresets(scopeKey, cur.slice(0, 8));
+    rerender();
+  });
+  container.querySelectorAll('[data-preset-del]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = Number(btn.dataset.presetDel);
+      const cur = loadCustomPresets(scopeKey);
+      cur.splice(idx, 1);
+      saveCustomPresets(scopeKey, cur);
+      rerender();
+    });
+  });
+  container.querySelector('[data-preset-clear]')?.addEventListener('click', () => {
+    textareaEl.value = '';
+    onUpdate('');
+    syncActive();
+    textareaEl.focus();
+  });
+}
+
+function bindRenameEpisodeModal(root, triggerSelector, resolveEpisodeId, onRenamed) {
+  const modal = root.querySelector('#ep-rename-modal');
+  if (!modal) return;
+  const erTitle = root.querySelector('#er-title');
+  const erSave = root.querySelector('#er-save');
+  let targetEpId = null;
+  const close = () => { modal.hidden = true; if (erSave) erSave.disabled = false; targetEpId = null; };
+  root.querySelectorAll(triggerSelector).forEach((trigger) => {
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      targetEpId = resolveEpisodeId(e.currentTarget);
+      if (targetEpId == null) return;
+      if (erTitle) erTitle.value = e.currentTarget.dataset.epTitle || '';
+      modal.hidden = false;
+      erTitle?.focus();
+    });
+  });
+  const saveRename = async () => {
+    const title = erTitle?.value.trim() || '';
+    if (!title) { erTitle?.focus(); return; }
+    const eid = targetEpId;
+    if (eid == null) return;
+    const ok = await run('修改集名', async () => {
+      await api.updateEpisode(eid, title);
+      await store.loadEpisodes(store.currentId);
+    }, { btn: erSave });
+    if (!ok) return;
+    close();
+    onRenamed();
+  };
+  erSave?.addEventListener('click', saveRename);
+  erTitle?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveRename(); } });
+  root.querySelector('#er-cancel')?.addEventListener('click', close);
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  bindModalDismiss(modal, close);
+}
+
+function formatTotalDuration(totalSec) {
+  const sec = Math.max(0, Math.round(Number(totalSec || 0)));
+  if (sec < 60) return `${sec} 秒`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem ? `${min} 分 ${rem} 秒` : `${min} 分钟`;
+}
+
+function shotUpdatePayload(s, patch = {}) {
+  return {
+    summary: s.summary,
+    prompt: s.prompt || '',
+    duration: Number(s.duration || 5),
+    shot_size: s.shot_size || '',
+    camera_move: s.camera_move || '',
+    style: s.style || '',
+    transition: s.transition || 'cut',
+    trim_in_ms: Number(s.trim_in_ms || 0),
+    trim_out_ms: Number(s.trim_out_ms || 0),
+    asset_ids: [...(s.asset_ids || [])],
+    variant_ids: [...(s.variant_ids || [])],
+    reference_requirements: Array.isArray(s.reference_requirements) ? s.reference_requirements : [],
+    ...patch,
+  };
+}
+
+function refDrawerHtml(titleLabel) {
+  return `<aside class="card ref-drawer" id="ref-drawer-panel" ${refDrawer.open ? '' : 'hidden'} aria-label="${escapeHtml(titleLabel)}">
+    <div class="card-head">
+      <h2>${escapeHtml(titleLabel)}</h2>
+      <span class="sub" id="ref-drawer-chars"></span>
+      <div class="right"><button type="button" class="btn xs" id="ref-drawer-close">收起</button></div>
+    </div>
+    <div class="card-body u-pad-sm" style="padding:10px 14px;border-bottom:1px solid var(--line)">
+      <select id="ref-drawer-doc" class="ctl sm"></select>
+    </div>
+    <pre class="ref-drawer-body" id="ref-drawer-body">载入中…</pre>
+  </aside>`;
+}
+
+function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKind, episodeId, excludeDocId = null }) {
+  const wrap = root.querySelector(wrapSelector);
+  const panel = root.querySelector('#ref-drawer-panel');
+  const toggleBtn = root.querySelector(toggleSelector);
+  const selectEl = root.querySelector('#ref-drawer-doc');
+  const bodyEl = root.querySelector('#ref-drawer-body');
+  const charsEl = root.querySelector('#ref-drawer-chars');
+  if (!wrap || !panel || !toggleBtn || !selectEl || !bodyEl) return;
+
+  if (refDrawer.projectId !== store.currentId) {
+    refDrawer.docId = null;
+    refDrawer.docs = [];
+    refDrawer.content = '';
+    refDrawer.error = '';
+    refDrawer.projectId = store.currentId;
+  }
+
+  const syncVisibility = () => {
+    panel.hidden = !refDrawer.open;
+    wrap.classList.toggle('has-ref', refDrawer.open);
+    toggleBtn.classList.toggle('primary', refDrawer.open);
+  };
+
+  const paintContent = () => {
+    if (refDrawer.loading) {
+      if (charsEl) charsEl.textContent = '';
+      bodyEl.textContent = '载入中…';
+      return;
+    }
+    if (refDrawer.error) {
+      if (charsEl) charsEl.textContent = '';
+      bodyEl.textContent = refDrawer.error;
+      return;
+    }
+    if (!refDrawer.docs.length) {
+      if (charsEl) charsEl.textContent = '';
+      bodyEl.textContent = '当前项目还没有可对照的稿件。';
+      return;
+    }
+    if (charsEl) charsEl.textContent = `${charCount(refDrawer.content)} 字`;
+    bodyEl.textContent = refDrawer.content || '（这篇文档目前还是空的）';
+  };
+
+  const loadContent = async (docId) => {
+    const seq = ++refDrawerSeq;
+    refDrawer.docId = docId;
+    refDrawer.loading = true;
+    refDrawer.error = '';
+    paintContent();
+    try {
+      const data = await api.docContent(docId);
+      if (seq !== refDrawerSeq || !panel.isConnected) return;
+      refDrawer.content = data.content || '';
+      refDrawer.loading = false;
+      paintContent();
+    } catch (err) {
+      if (seq !== refDrawerSeq || !panel.isConnected) return;
+      refDrawer.loading = false;
+      refDrawer.error = `读取失败：${err.message}`;
+      paintContent();
+    }
+  };
+
+  const loadDocsAndPaint = async () => {
+    const seq = ++refDrawerSeq;
+    refDrawer.loading = true;
+    refDrawer.error = '';
+    paintContent();
+    try {
+      const all = await api.documents(store.currentId);
+      if (seq !== refDrawerSeq || !panel.isConnected) return;
+      const rank = (d) => {
+        const sameEp = episodeId != null && d.episode_id === episodeId ? 0 : (d.episode_id == null ? 1 : 2);
+        const sameKind = d.kind === preferredKind ? 0 : 1;
+        return [sameEp, sameKind, d.episode_seq || 0, d.id];
+      };
+      refDrawer.docs = all
+        .filter((d) => d.id !== excludeDocId)
+        .sort((a, b) => {
+          const ra = rank(a);
+          const rb = rank(b);
+          return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2] || ra[3] - rb[3];
+        });
+      selectEl.innerHTML = refDrawer.docs.length
+        ? refDrawer.docs.map((d) => {
+            const ep = d.episode_seq ? `第${d.episode_seq}集` : '共用';
+            return `<option value="${d.id}">[${escapeHtml(ep)}·${escapeHtml(KIND_LABEL[d.kind] || d.kind)}] ${escapeHtml(d.title)}</option>`;
+          }).join('')
+        : '<option value="">暂无可选文档</option>';
+      if (!refDrawer.docs.length) {
+        refDrawer.docId = null;
+        refDrawer.loading = false;
+        paintContent();
+        return;
+      }
+      if (!refDrawer.docs.some((d) => d.id === refDrawer.docId)) {
+        refDrawer.docId = refDrawer.docs[0].id;
+      }
+      selectEl.value = String(refDrawer.docId);
+      await loadContent(refDrawer.docId);
+    } catch (err) {
+      if (seq !== refDrawerSeq || !panel.isConnected) return;
+      refDrawer.loading = false;
+      refDrawer.error = `拉取文档列表失败：${err.message}`;
+      paintContent();
+    }
+  };
+
+  syncVisibility();
+  if (refDrawer.open) void loadDocsAndPaint();
+
+  toggleBtn.addEventListener('click', () => {
+    refDrawer.open = !refDrawer.open;
+    syncVisibility();
+    if (refDrawer.open) void loadDocsAndPaint();
+  });
+  root.querySelector('#ref-drawer-close')?.addEventListener('click', () => {
+    refDrawer.open = false;
+    syncVisibility();
+  });
+  selectEl.addEventListener('change', (e) => {
+    const id = Number(e.target.value);
+    if (Number.isFinite(id) && id > 0) void loadContent(id);
+  });
+}
 // 作业状态的取值与配色在 js/validation.js（这一页原来是第二份，且与生成中心那份
 // 逐字相同）。分镜表「作业」那一列的口径不变：状态本身由 Job 表说了算，镜头行只是读。
 // `shot.status` 那一个候选（0004 带来的 todo|queued|done|failed）没有写入方，
@@ -109,6 +517,7 @@ const EP_STATUS = { draft: ['草稿', 'gray'], active: ['在产', 'blue'], done:
 
 // 文档三档。定稿不给冻住内容：那是 Review 闸口的事（W14），这里只是流程状态
 const DOC_STATUS = { draft: ['草稿', 'gray'], polishing: ['润色中', 'blue'], finalized: ['定稿', 'green'] };
+const DOC_STATUS_ORDER = ['draft', 'polishing', 'finalized'];
 
 // 二级标签下标 → 文档类型。0 小说、1 剧本；2 是分镜（走 shot 表，不在这里）
 const TAB_KIND = { 0: 'novel', 1: 'script' };
@@ -216,7 +625,7 @@ async function renderDocs(tab, subRow) {
         dirty = false;
       } catch (e) { loadErr = e; }
     }
-    body = loadErr ? `<div class="card">${errorBox('这份正文', loadErr)}</div>` : editorHtml(current);
+    body = loadErr ? `<div class="card">${errorBox('这份正文', loadErr)}</div>` : editorHtml(current, tab);
   } else {
     body = `<div class="card"><div class="empty">
       <div class="empty-t">${docs.length ? '选一份来写' : '还没有' + KIND_LABEL[kind] + '文档'}</div>
@@ -226,91 +635,169 @@ async function renderDocs(tab, subRow) {
     </div></div>`;
   }
 
-  // 文档树按"全项目共用 / 第 N 集"分组。列表接口已经按 kind → 集序 → 标题
-  // 排好，这里顺着顺序切组即可，不再自己排一遍（两处排序规则一分叉，
-  // 界面上就会出现"树里顺序和接口顺序不一样"这种没人解释得清的事）。
+  // 只有编辑器真的渲染出来时才收目录：空态与正文读取失败时卡片里没有
+  // 「▶ 目录」这个展开入口，收了就再也打不开（偏好本身仍保留，下次有正文时生效）
+  const treeCollapsedNow = Boolean(docTreeCollapsed && current && !loadErr);
+
+  // 目录树要列出「全项目共用 + 全部分集」：即使某集下现在 0 份文档，
+  // 也按 seq 顺序把那一行摆出来（空集还能点「+」往里新建）。集清单是项目维度
+  // 的事实，不随 kind 变；这里顺手拉一次，失败就按空集清单画，不挡页面。
+  await store.loadEpisodes(project.id).catch(() => {});
+
+  // 分组 = 文档自带的分组 ∪ store.episodes 的全部分集。
+  // 顺序自己定：全项目共用在最前，分集按 seq 升序。
   const groups = [];
-  docs.forEach((d) => {
-    const key = d.episode_id == null ? 'all' : String(d.episode_id);
-    let group = groups.find((g) => g.key === key);
+  const groupByKey = new Map();
+  const ensureGroup = (key) => {
+    let group = groupByKey.get(key);
     if (!group) {
-      group = {
-        key,
-        title: d.episode_title ? `第 ${d.episode_seq} 集 · ${d.episode_title}` : '全项目共用',
-        rows: [],
-      };
+      group = { key, epId: null, epTitle: '', title: '全项目共用', seq: 0, rows: [] };
+      groupByKey.set(key, group);
       groups.push(group);
     }
+    return group;
+  };
+  docs.forEach((d) => {
+    const key = d.episode_id == null ? 'all' : String(d.episode_id);
+    const group = ensureGroup(key);
+    group.epId = d.episode_id ?? null;
+    group.epTitle = d.episode_title || '';
+    group.title = d.episode_title ? `第 ${d.episode_seq} 集 · ${d.episode_title}` : '全项目共用';
+    group.seq = d.episode_id == null ? 0 : (d.episode_seq || 0);
     group.rows.push(d);
   });
+  store.episodes.forEach((ep) => {
+    const group = ensureGroup(String(ep.id));
+    group.epId = ep.id;
+    group.epTitle = ep.title || '';
+    group.title = `第 ${ep.seq} 集 · ${ep.title}`;
+    group.seq = ep.seq || 0;
+  });
+  groups.sort((a, b) => (a.epId == null ? 0 : 1) - (b.epId == null ? 0 : 1) || (a.seq - b.seq));
 
   const docRow = (d) => {
-    const [label, tone] = DOC_STATUS[d.status] || [escapeHtml(d.status), 'gray'];
+    const [label, tone] = DOC_STATUS[d.status] || [d.status, 'gray'];
     return `
-      <div class="t ${d.id === pickedDocId ? 'on' : ''}" data-doc="${d.id}">
-        ${escapeHtml(d.title)}
-        <span class="chip ${tone}">${label}</span>
-        ${d.lock_holder_name && d.lock_holder_id !== store.user?.id
-          ? `<span class="chip amber" title="锁到 ${escapeHtml(d.lock_expires_at)}，超时自己松开">
-               ${escapeHtml(d.lock_holder_name)} 在改</span>` : ''}
-        <span class="t-dim u-float-r">
-          <button class="btn sm danger" data-del-doc="${d.id}" data-title="${escapeHtml(d.title)}"
+      <div class="t doc-tree-row ${d.id === pickedDocId ? 'on' : ''}" data-doc="${d.id}"
+           ${canWrite ? 'draggable="true"' : ''}
+           data-doc-title="${escapeHtml(d.title)}" data-doc-ep="${d.episode_id ?? ''}">
+        <span class="doc-status-dot tone-${tone}" title="状态：${escapeHtml(label)}" aria-label="状态：${escapeHtml(label)}"></span>
+        <span class="doc-tree-title" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</span>
+        <span class="doc-tree-actions">
+          ${d.lock_holder_name && d.lock_holder_id !== store.user?.id
+            ? `<span class="chip amber" title="锁到 ${escapeHtml(d.lock_expires_at)}，超时自己松开">
+                 ${escapeHtml(d.lock_holder_name)} 在改</span>` : ''}
+          ${canWrite ? `<button type="button" class="btn xs doc-row-rename"
+                data-tree-doc-rename="${d.id}" data-doc-title="${escapeHtml(d.title)}" data-doc-ep="${d.episode_id ?? ''}"
+                title="修改标题">改名</button>` : ''}
+          <button type="button" class="btn xs danger" data-del-doc="${d.id}" data-title="${escapeHtml(d.title)}"
                   ${canWrite ? '' : 'disabled'}>删</button>
         </span>
       </div>`;
   };
 
   const list = groups.map((g) => `
-    <div class="grp doc-group"><span>${escapeHtml(g.title)}</span>
-      <span class="t-dim">${g.rows.length} 份</span></div>
-    ${g.rows.map(docRow).join('')}`).join('');
+    <div class="doc-group-wrap" data-drop-ep="${g.epId ?? ''}">
+      <div class="grp doc-group">
+        <span class="doc-group-title" title="${escapeHtml(g.title)}">${escapeHtml(g.title)}</span>
+        <span class="doc-group-meta">
+          ${canWrite && g.epId != null
+            ? `<button type="button" class="btn xs doc-group-rename" data-tree-ep-rename="${g.epId}" data-ep-title="${escapeHtml(g.epTitle)}" title="修改分集名称">改名</button>`
+            : ''}
+          ${canWrite ? `<button type="button" class="btn xs doc-group-add" data-tree-ep-add="${g.epId ?? ''}" title="在此分组下新增文档" aria-label="新增文档">+</button>` : ''}
+        </span>
+      </div>
+      ${g.rows.length === 0 ? `<div class="doc-group-empty t-dim">${canWrite ? '暂无文档，点 + 新增' : '暂无文档'}</div>` : ''}
+      ${g.rows.map(docRow).join('')}
+    </div>`).join('');
+
+  const treeEmpty = `<p class="hint u-pad-hint">这一类还没有稿子。${
+    canWrite ? '<button type="button" class="btn xs" data-tree-ep-add="" title="新建一份文档" aria-label="新建文档">＋ 新建</button>' : ''
+  }</p>`;
+  const statusLegend = '<div class="doc-status-legend t-dim"><span><i class="doc-status-dot tone-gray"></i>草稿</span><span><i class="doc-status-dot tone-blue"></i>润色中</span><span><i class="doc-status-dot tone-green"></i>定稿</span></div>';
 
   return `
-  <section class="view on">
+  <section class="view on writing-doc-view">
     <div class="page-head">
       <h1>创作中心</h1>
       <p>${KIND_LABEL[kind]} · ${escapeHtml(project.name)}${current ? ' / ' + escapeHtml(current.title) : ''}</p>
       <div class="right">${subRow}</div>
     </div>
 
-    <div class="as-split">
+    <div class="as-split doc-split${treeCollapsedNow ? ' is-tree-collapsed' : ''}" id="doc-split">
       <div class="card tree">
-        <div class="grp u-grp-split">
-          <span>${KIND_LABEL[kind]}文档 · ${docs.length} 份</span>
-          ${canWrite ? '<button class="btn sm primary" id="doc-new">新建</button>' : ''}
+        <div class="grp u-grp-split doc-tree-head">
+          <span>${KIND_LABEL[kind]}文档</span>
+          <span class="doc-tree-head-actions">
+            ${canWrite ? '<button type="button" class="btn sm primary doc-icon-btn" id="doc-ep-new" title="新建一集" aria-label="新建一集">+</button>' : ''}
+          </span>
         </div>
-        ${docs.length ? list : '<p class="hint u-pad-hint">这一类还没有稿子。</p>'}
+        ${groups.length ? list : treeEmpty}
+        ${current ? `<div class="doc-matched-assets" id="doc-matched-assets">
+          <div class="grp doc-group"><span>本文命中资产</span><span class="t-dim" id="doc-matched-count">…</span></div>
+          <div id="doc-matched-list" class="doc-matched-list"><p class="hint u-text-left u-m-0">正在匹配…</p></div>
+          ${statusLegend}
+          <div class="doc-tree-foot t-dim" id="doc-tree-foot" data-docs="${docs.length}" data-kind="${kind}">本项目共 ${store.episodes.length} 集 · ${docs.length} 份${KIND_LABEL[kind]}</div>
+        </div>` : statusLegend}
       </div>
-      ${body}
+      <div class="doc-tree-edge-rail">
+        <button type="button" class="doc-tree-edge-toggle" id="doc-tree-toggle"
+                aria-expanded="${treeCollapsedNow ? 'false' : 'true'}"
+                title="${treeCollapsedNow ? '展开左侧目录' : '收起左侧目录'}"
+                aria-label="${treeCollapsedNow ? '展开左侧目录' : '收起左侧目录'}">
+          <span class="doc-tree-edge-arrow" aria-hidden="true">${treeCollapsedNow ? '›' : '‹'}</span>
+        </button>
+      </div>
+      <div class="work-main-wrap${tab === 1 && refDrawer.open ? ' has-ref' : ''}" id="doc-work-wrap">
+        ${body}
+        ${tab === 1 ? refDrawerHtml('对照小说原文') : ''}
+      </div>
     </div>
 
     ${newDocModal(project.id)}
     ${editDocMetaModal()}
+    ${renameEpisodeModal()}
+    ${newEpisodeModal()}
     ${aiModalHtml()}
     ${extractModalHtml()}
   </section>`;
 }
 
-function editorHtml(doc) {
+function docStatusRollerInner(status) {
+  const idx = Math.max(0, DOC_STATUS_ORDER.indexOf(status));
+  const curKey = DOC_STATUS_ORDER[idx];
+  const nextKey = DOC_STATUS_ORDER[(idx + 1) % DOC_STATUS_ORDER.length];
+  const prevKey = DOC_STATUS_ORDER[(idx + DOC_STATUS_ORDER.length - 1) % DOC_STATUS_ORDER.length];
+  const [curLabel, tone] = DOC_STATUS[curKey] || [escapeHtml(status), 'gray'];
+  const [nextLabel] = DOC_STATUS[nextKey] || [nextKey];
+  const [prevLabel] = DOC_STATUS[prevKey] || [prevKey];
+  return {
+    curKey, nextKey, curLabel, nextLabel, prevLabel, tone,
+    html: `<span class="dsr-viewport">
+      <span class="dsr-peek left" aria-hidden="true">${escapeHtml(nextLabel.slice(0, 1))}</span>
+      <span class="dsr-incoming" aria-hidden="true">${escapeHtml(nextLabel)}</span>
+      <span class="dsr-cur">${escapeHtml(curLabel)}</span>
+      <span class="dsr-peek right" aria-hidden="true">${escapeHtml(prevLabel.slice(0, 1))}</span>
+    </span>`,
+  };
+}
+
+function editorHtml(doc, tab) {
   const canWrite = store.can('doc:write');
   const heldByOther = doc.lock_holder_name && doc.lock_holder_id !== store.user?.id;
-  const [label] = DOC_STATUS[doc.status] || [escapeHtml(doc.status)];
+  const st = docStatusRollerInner(doc.status);
   return `
   <div class="card">
     <div class="card-head">
-      <h2>${escapeHtml(doc.title)}</h2>
+      <h2 id="doc-editor-title" data-doc-ep="${doc.episode_id ?? ''}">${escapeHtml(doc.title)}</h2>
       <span class="sub">${escapeHtml(doc.rel_path)}</span>
       <div class="right">
+        ${tab === 1 ? `<button type="button" class="btn sm${refDrawer.open ? ' primary' : ''}" id="doc-ref-toggle" title="右侧同屏只读对照同集或全项目小说原文">对照原稿</button>` : ''}
         ${canWrite ? `
-          <select id="doc-status" class="ctl sm u-w-auto"
-                  title="草稿 → 润色 → 定稿；定稿只改状态，不冻结内容">
-            ${Object.entries(DOC_STATUS).map(([key, [text]]) => `
-              <option value="${key}"${key === doc.status ? ' selected' : ''}>${text}</option>`).join('')}
-          </select>
-          <button class="btn sm" id="doc-meta-edit"
-                  data-doc-title="${escapeHtml(doc.title)}"
-                  data-doc-ep="${doc.episode_id ?? ''}"
-                  title="修改文档标题或所属创作单元，不丢失未保存正文">改标题/分集</button>
+          <button type="button" id="doc-status" class="doc-status-roller tone-${st.tone}"
+                  data-status="${escapeHtml(st.curKey)}"
+                  aria-label="当前状态：${escapeHtml(st.curLabel)}，点击切换为${escapeHtml(st.nextLabel)}"
+                  title="点击滑动切换为「${escapeHtml(st.nextLabel)}」（左：下一状态「${escapeHtml(st.nextLabel)}」 · 右：上一状态「${escapeHtml(st.prevLabel)}」）">${st.html}</button>
           <button class="btn sm" id="doc-ai"
                   title="起草／扩写／续写／润色／剧本化／提示词；结果先看 diff，确认后才写回">AI 改写</button>
           <button class="btn sm" id="doc-extract"
@@ -376,6 +863,7 @@ function resetEditor() {
  */
 function mountDocs(root, tab) {
   const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
+  const canWrite = store.can('doc:write');
   bindSubChips(root, async (i) => {
     if (!(await guardEdit({ view: 'writing', project: store.currentId, sub: i }))) return;
     if (i !== tab) resetEditor();          // 换的是另一类文档，草稿不能跟着带过去
@@ -385,6 +873,28 @@ function mountDocs(root, tab) {
   // 复数：集/镜那一屏可能同时出现两张错误卡（:1346 与 :1506），
   // 只绑第一颗等于第二颗是死的（2026-11-10 自查）。
   bindRetryButtons(root, refresh);
+
+  /* ---------- 左侧目录收起／展开（原地切类，绝不重绘） ----------
+     只改 #doc-split 的类与边缘手柄 #doc-tree-toggle 的箭头方向。绝不派
+     app:refresh：整页重绘会重建 textarea，未保存的草稿、光标位置和
+     输入法组合态都会跟着没——而「收起目录」恰恰是打字途中用的。 */
+  const splitEl = root.querySelector('#doc-split');
+  const toggleBtn = root.querySelector('#doc-tree-toggle');
+  const applyTreeCollapsed = () => {
+    if (splitEl) splitEl.classList.toggle('is-tree-collapsed', docTreeCollapsed);
+    if (toggleBtn) {
+      const tip = docTreeCollapsed ? '展开左侧目录' : '收起左侧目录';
+      toggleBtn.setAttribute('aria-expanded', docTreeCollapsed ? 'false' : 'true');
+      toggleBtn.setAttribute('title', tip);
+      toggleBtn.setAttribute('aria-label', tip);
+      const arrow = toggleBtn.querySelector('.doc-tree-edge-arrow');
+      if (arrow) arrow.textContent = docTreeCollapsed ? '›' : '‹';
+    }
+  };
+  toggleBtn?.addEventListener('click', () => {
+    docTreeCollapsed = !docTreeCollapsed;
+    applyTreeCollapsed();
+  });
 
   /* ---------- 列表：选一份、删一份 ---------- */
   root.querySelectorAll('[data-doc]').forEach((el) => {
@@ -398,6 +908,59 @@ function mountDocs(root, tab) {
       openDetail('writing', id);           // 地址带上文档 id，刷新/粘贴回得来
     });
   });
+
+  /* ---------- 目录树拖拽换集：保留标题与正文，只更新所属分集 ---------- */
+  if (canWrite) {
+    let dragDoc = null;
+    const rows = root.querySelectorAll('.doc-tree-row[draggable="true"]');
+    const wraps = root.querySelectorAll('.doc-group-wrap');
+    const clearDragState = () => {
+      root.querySelectorAll('.doc-tree-row.is-dragging').forEach((row) => row.classList.remove('is-dragging'));
+      wraps.forEach((wrap) => wrap.classList.remove('is-drop-target'));
+      dragDoc = null;
+    };
+
+    rows.forEach((row) => {
+      row.addEventListener('dragstart', (e) => {
+        if (e.target.closest('button')) {
+          e.preventDefault();
+          return;
+        }
+        dragDoc = {
+          id: Number(row.dataset.doc),
+          title: row.dataset.docTitle || '',
+          epId: row.dataset.docEp ? Number(row.dataset.docEp) : null,
+        };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(dragDoc.id));
+        row.classList.add('is-dragging');
+      });
+      row.addEventListener('dragend', clearDragState);
+    });
+
+    wraps.forEach((wrap) => {
+      const targetEpId = wrap.dataset.dropEp ? Number(wrap.dataset.dropEp) : null;
+      wrap.addEventListener('dragover', (e) => {
+        if (!dragDoc || targetEpId === dragDoc.epId) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        wraps.forEach((other) => other.classList.toggle('is-drop-target', other === wrap));
+      });
+      wrap.addEventListener('dragleave', (e) => {
+        if (!wrap.contains(e.relatedTarget)) wrap.classList.remove('is-drop-target');
+      });
+      wrap.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        wrap.classList.remove('is-drop-target');
+        if (!dragDoc || targetEpId === dragDoc.epId) return;
+        const ok = await run('移动分集', () => api.updateDocument(dragDoc.id, {
+          title: dragDoc.title,
+          episode_id: targetEpId,
+        }));
+        if (ok) refresh();
+      });
+    });
+  }
 
   root.querySelectorAll('[data-del-doc]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
@@ -416,7 +979,7 @@ function mountDocs(root, tab) {
     });
   });
 
-  /* ---------- 新建与修改元信息共用的分集下拉 ＋ 快捷建集 ---------- */
+  /* ---------- 新建文档的分集下拉 ＋ 快捷建集 ---------- */
   const populateEpisodeSelect = async (selectEl, selectedId) => {
     if (!selectEl) return;
     selectEl.innerHTML = '<option value="">全项目共用（总纲、人物小传这一类）</option>';
@@ -495,12 +1058,23 @@ function mountDocs(root, tab) {
     const close = () => { modal.hidden = true; saveBtn.disabled = false; };
     const epPicker = bindQuickEpisode(modal, 'nd');
 
-    root.querySelector('#doc-new')?.addEventListener('click', async () => {
+    const openNewDoc = async (presetEpId) => {
       titleEl.value = ''; bodyEl.value = '';
       epPicker.resetMode();
-      await populateEpisodeSelect(epEl, store.currentEpisodeId ?? '');
+      // presetEpId == null 表示「全项目共用」：与分集行「+」预选该分组的口径一致
+      await populateEpisodeSelect(epEl, presetEpId == null ? '' : String(presetEpId));
       modal.hidden = false;
       titleEl.focus();
+    };
+
+    // 分集行右侧的「+」与空态里的「＋ 新建」都走这里：预选分组后直接开新建文档弹窗
+    root.querySelectorAll('[data-tree-ep-add]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const raw = btn.dataset.treeEpAdd;
+        const epId = raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+        void openNewDoc(epId);
+      });
     });
 
     const create = async () => {
@@ -529,32 +1103,42 @@ function mountDocs(root, tab) {
     bindModalDismiss(modal, close);
   }
 
-  /* ---------- 修改文档标题与挂靠分集（不重置编辑器未保存草稿） ---------- */
+  /* ---------- 修改文档标题（不重置编辑器未保存草稿） ---------- */
   const metaModal = root.querySelector('#dm-modal');
   if (metaModal) {
     const titleEl = root.querySelector('#dm-title');
-    const epEl = root.querySelector('#dm-ep');
     const saveBtn = root.querySelector('#dm-save');
-    const close = () => { metaModal.hidden = true; saveBtn.disabled = false; };
-    const epPicker = bindQuickEpisode(metaModal, 'dm');
+    // 目录树里的「改名」可以指向任意文档，显式记录目标与原分集，避免保存时换集。
+    let metaTargetDocId = null;
+    let metaTargetDocEp = null;
+    const close = () => {
+      metaModal.hidden = true;
+      saveBtn.disabled = false;
+      metaTargetDocId = null;
+      metaTargetDocEp = null;
+    };
 
-    root.querySelector('#doc-meta-edit')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      titleEl.value = btn.dataset.docTitle || '';
-      epPicker.resetMode();
-      await populateEpisodeSelect(epEl, btn.dataset.docEp || '');
-      metaModal.hidden = false;
-      titleEl.focus();
+    root.querySelectorAll('[data-tree-doc-rename]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const docId = Number(btn.dataset.treeDocRename);
+        if (!Number.isFinite(docId)) return;
+        const epAttr = btn.dataset.docEp;
+        metaTargetDocId = docId;
+        metaTargetDocEp = epAttr ? Number(epAttr) : null;
+        titleEl.value = btn.dataset.docTitle || '';
+        metaModal.hidden = false;
+        titleEl.focus();
+      });
     });
 
     const saveMeta = async () => {
+      if (metaTargetDocId == null) return;
       const title = titleEl.value.trim();
       if (!title) { titleEl.focus(); return; }
-      const episodeId = await epPicker.resolveEpisodeId();
-      if (episodeId === undefined) return;
-      const ok = await run('保存文档信息', () => api.updateDocument(pickedDocId, {
+      const ok = await run('保存文档信息', () => api.updateDocument(metaTargetDocId, {
         title,
-        episode_id: episodeId,
+        episode_id: metaTargetDocEp,
       }), { btn: saveBtn });
       if (!ok) return;
       close();
@@ -566,12 +1150,171 @@ function mountDocs(root, tab) {
     bindModalDismiss(metaModal, close);
   }
 
+  /* ---------- 新建一集（弹窗）：目录树右上角「+」 ---------- */
+  const epNewModal = root.querySelector('#ep-new-modal');
+  if (epNewModal) {
+    const enTitle = root.querySelector('#en-title');
+    const enSave = root.querySelector('#en-save');
+    const close = () => { epNewModal.hidden = true; if (enSave) enSave.disabled = false; if (enTitle) enTitle.value = ''; };
+
+    root.querySelector('#doc-ep-new')?.addEventListener('click', () => {
+      if (enTitle) enTitle.value = '';
+      epNewModal.hidden = false;
+      enTitle?.focus();
+    });
+
+    const saveNewEpisode = async () => {
+      const title = enTitle?.value.trim() || '';
+      if (!title) { enTitle?.focus(); return; }
+      let created = null;
+      const ok = await run('新建一集', async () => {
+        created = await api.createEpisode(store.currentId, title);
+        await store.loadEpisodes(store.currentId);
+      }, { btn: enSave });
+      if (!ok || !created) return;
+      close();
+      refresh();          // 新建的空分集立刻出现在左侧目录树里
+    };
+    enSave?.addEventListener('click', saveNewEpisode);
+    enTitle?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveNewEpisode(); } });
+    root.querySelector('#en-cancel')?.addEventListener('click', close);
+    epNewModal.addEventListener('click', (e) => { if (e.target === epNewModal) close(); });
+    bindModalDismiss(epNewModal, close);
+  }
+
+  bindRenameEpisodeModal(
+    root,
+    '[data-tree-ep-rename]',
+    (el) => {
+      const id = Number(el.dataset.treeEpRename);
+      return Number.isFinite(id) ? id : null;
+    },
+    refresh,
+  );
+
+  if (tab === 1) {
+    const epAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
+    mountRefDrawer(root, {
+      wrapSelector: '#doc-work-wrap',
+      toggleSelector: '#doc-ref-toggle',
+      preferredKind: 'novel',
+      episodeId: epAttr ? Number(epAttr) : null,
+      excludeDocId: pickedDocId,
+    });
+  }
+
   /* ---------- 编辑器 ---------- */
   const ta = root.querySelector('#doc-text');
   if (!ta) return;
   const docId = pickedDocId;
   const countEl = root.querySelector('#doc-count');
   const saveBtn = root.querySelector('#doc-save');
+
+  /* ---------- 左侧下半区：本文命中资产速查 ----------
+     资产清单只拉一次（资产变动后整页刷新会重来），打字时只在本地重扫
+     ta.value。防抖回调只重画 #doc-matched-count / #doc-matched-list，
+     绝不碰 textarea —— 光标、选区和输入法组合态都不受影响。 */
+  const docsPanel = root.querySelector('#doc-split');
+  const footEl = root.querySelector('#doc-tree-foot');
+  let matchedAssets = [];
+  let matchedReady = false;
+  let matchedTimer = null;
+
+  const paintFoot = () => {
+    if (!footEl) return;
+    const docsCount = Number(footEl.dataset.docs || 0);
+    const kindLabel = KIND_LABEL[footEl.dataset.kind] || '';
+    footEl.textContent = `本项目共 ${store.episodes.length} 集 · ${docsCount} 份${kindLabel}`;
+  };
+  paintFoot();
+  // 深链直接进这一页时 episodes 可能还没拉过；只为这行脚注补一次，失败就保留 0
+  if (!store.episodes.length) {
+    store.loadEpisodes(store.currentId)
+      .then(() => { if (footEl?.isConnected) paintFoot(); })
+      .catch(() => {});
+  }
+
+  // 参与匹配的词：资产名与别名里长度 >= 2 的，大小写无关
+  const keywordsOf = (a) => [a.name, ...(Array.isArray(a.aliases) ? a.aliases : [])]
+    .map((k) => String(k || '').trim())
+    .filter((k) => k.length >= 2);
+
+  const matchedHits = () => {
+    const hay = String(ta.value || '').toLowerCase();
+    if (!hay) return [];
+    return matchedAssets.filter((a) => keywordsOf(a).some((k) => hay.includes(k.toLowerCase())));
+  };
+
+  const matchedItemHtml = (a) => {
+    const kindLabel = ASSET_KIND_LABELS[a.kind] || a.kind || '资产';
+    const summary = String(a.summary || a.consistency_prompt || '').replace(/\s+/g, ' ').trim();
+    return `
+      <div class="doc-matched-item" data-matched-asset="${a.id}" role="button" tabindex="0"
+           title="${escapeHtml(`${kindLabel} · ${a.name || ''}${summary ? ' · ' + summary : ''}`)}">
+        <span class="doc-matched-head">
+          <span class="chip gray doc-matched-kind">${escapeHtml(kindLabel)}</span>
+          <span class="doc-matched-name">${escapeHtml(a.name || '')}</span>
+        </span>
+        <span class="doc-matched-summary">${escapeHtml(summary || '还没有简介')}</span>
+      </div>`;
+  };
+
+  const paintMatched = () => {
+    const countEl = root.querySelector('#doc-matched-count');
+    const listEl = root.querySelector('#doc-matched-list');
+    if (!countEl || !listEl) return;
+    if (!matchedReady) {
+      countEl.textContent = '…';
+      listEl.innerHTML = '<p class="hint u-text-left u-m-0">正在匹配…</p>';
+      return;
+    }
+    const hits = matchedHits();
+    countEl.textContent = `${hits.length} 项`;
+    if (!hits.length) {
+      listEl.innerHTML = '<p class="hint u-text-left u-m-0">正文暂未匹配到已建档资产，可点右上角「抽取」识别入库</p>';
+      return;
+    }
+    listEl.innerHTML = hits.map(matchedItemHtml).join('');
+    listEl.querySelectorAll('[data-matched-asset]').forEach((el) => {
+      const jump = () => {
+        const id = Number(el.dataset.matchedAsset);
+        if (Number.isFinite(id)) openDetail('assets', id);
+      };
+      el.addEventListener('click', jump);
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jump(); }
+      });
+    });
+  };
+
+  const scheduleMatched = () => {
+    if (matchedTimer) clearTimeout(matchedTimer);
+    matchedTimer = setTimeout(() => {
+      matchedTimer = null;
+      if (!docsPanel?.isConnected) return;
+      paintMatched();
+    }, 250);
+  };
+
+  const loadMatchedAssets = async () => {
+    try {
+      const list = await api.assets(store.currentId);
+      if (!docsPanel?.isConnected) return;
+      matchedAssets = Array.isArray(list) ? list : [];
+      matchedReady = true;
+      paintMatched();
+    } catch {
+      // 静默兜底：资产清单读不到不该挡住写作，也不弹错误框
+      if (!docsPanel?.isConnected) return;
+      matchedAssets = [];
+      matchedReady = true;
+      const countEl = root.querySelector('#doc-matched-count');
+      const listEl = root.querySelector('#doc-matched-list');
+      if (countEl) countEl.textContent = '—';
+      if (listEl) listEl.innerHTML = '<p class="hint u-text-left u-m-0">资产清单暂时读不到，不影响写作与保存</p>';
+    }
+  };
+  void loadMatchedAssets();
 
   const setDirty = (v) => {
     dirty = v;
@@ -586,6 +1329,8 @@ function mountDocs(root, tab) {
     draft = ta.value;
     countEl.textContent = `${charCount(ta.value)} 字`;
     setDirty(true);
+    // 只做局部重扫：250ms 防抖，落点在 #doc-matched-*，不重绘编辑器
+    scheduleMatched();
     // 一开始打字就顺手拿锁：界面能在别人那边显示"谁在改"，
     // 而不是等到保存被 423 挡回来才发现有人在写同一份
     if (!locking && draftVersion !== null) {
@@ -602,12 +1347,43 @@ function mountDocs(root, tab) {
     }
   });
 
-  root.querySelector('#doc-status')?.addEventListener('change', async (e) => {
-    const ok = await run('改状态', async () => {
-      await api.setDocumentStatus(docId, e.target.value);
-      await store.load();                 // 项目中心的"已定稿"计数跟着走
-    });
-    if (ok) refresh();
+  let statusBusy = false;
+  root.querySelector('#doc-status')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (statusBusy) return;
+    statusBusy = true;
+    const cur = btn.dataset.status || 'draft';
+    const next = DOC_STATUS_ORDER[(DOC_STATUS_ORDER.indexOf(cur) + 1) % DOC_STATUS_ORDER.length];
+    btn.classList.add('is-sliding');
+    const animWait = new Promise((r) => setTimeout(r, 230));
+    let ok = false;
+    try {
+      const [res] = await Promise.all([
+        run('改状态', async () => {
+          await api.setDocumentStatus(docId, next);
+          await store.load();                 // 项目中心的"已定稿"计数跟着走
+        }, { btn }),
+        animWait,
+      ]);
+      ok = Boolean(res);
+    } finally {
+      statusBusy = false;
+    }
+    if (!btn.isConnected) return;
+    btn.classList.remove('is-sliding');
+    if (!ok) return;
+    const st = docStatusRollerInner(next);
+    btn.className = `doc-status-roller tone-${st.tone}`;
+    btn.dataset.status = st.curKey;
+    btn.setAttribute('aria-label', `当前状态：${st.curLabel}，点击切换为${st.nextLabel}`);
+    btn.title = `点击滑动切换为「${st.nextLabel}」（左：下一状态「${st.nextLabel}」 · 右：上一状态「${st.prevLabel}」）`;
+    btn.innerHTML = st.html;
+    const treeDot = root.querySelector(`.tree [data-doc="${docId}"] .doc-status-dot`);
+    if (treeDot) {
+      treeDot.className = `doc-status-dot tone-${st.tone}`;
+      treeDot.setAttribute('title', `状态：${st.curLabel}`);
+      treeDot.setAttribute('aria-label', `状态：${st.curLabel}`);
+    }
   });
 
   let saving = false;
@@ -761,21 +1537,30 @@ function mountDocs(root, tab) {
       const end = ta.selectionEnd ?? 0;
       const selected = ta.value.slice(start, end);
       const docTitle = root.querySelector('.card-head h2')?.textContent?.trim() || '未命名';
+      const epAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
+      const currentEpId = epAttr ? Number(epAttr) : null;
       closeAi();
+      const hasContent = charCount(ta.value) >= 20;
       ai = {
         docId,
         docTitle,
         scriptTitle: `${docTitle}（剧本）`.slice(0, 80),
-        operation: 'polish',
+        operation: hasContent ? 'polish' : 'draft',
         scope: selected.trim() ? 'selection' : 'document',
         start, end, text: selected,
         instruction: '',
+        includeAssets: loadAiIncludeAssetsPref(),
+        refDocIds: [],
+        refDocs: [],
+        refDocsLoaded: false,
+        currentEpId,
         options: null,
         error: '',
         jobId: null, preview: null, timer: null, busy: false,
       };
       aiModal.hidden = false;
       paintAiForm(root);
+      loadAiRefDocs(root);
     };
     root.querySelector('#doc-ai')?.addEventListener('click', openAi);
     aiModal.addEventListener('click', (e) => {
@@ -810,6 +1595,11 @@ function mountDocs(root, tab) {
     exModal.addEventListener('click', (e) => { if (e.target === exModal) closeEx(); });
     bindModalDismiss(exModal, closeEx);
   }
+
+  // 换页/换文档后防抖还没落地：定时器自己会看 isConnected，这里再兜一次
+  return () => {
+    if (matchedTimer) clearTimeout(matchedTimer);
+  };
 }
 
 function closeEx() {
@@ -912,6 +1702,7 @@ function paintEx(root) {
       </div>
       ${isLocal ? '' : estimateNote(o)}
       <label class="modal-label" for="ex-instruction">额外要求（可不填，最多 2000 字）</label>
+      <div id="ex-presets-wrap">${renderPresetRowHtml(EX_PRESETS, loadCustomPresets('extract'))}</div>
       <textarea id="ex-instruction" class="ctl" rows="2" maxlength="2000"
                 placeholder="例如：只抽这一章出场的人物；镜头按段落切">${escapeHtml(ex.instruction)}</textarea>
       ${isLocal ? '' : `<label class="ai-confirm">
@@ -927,7 +1718,19 @@ function paintEx(root) {
       <button class="btn" id="ex-close">取消</button>
       <button class="btn primary" id="ex-start"
               ${o.health_state === 'ok' ? '' : 'disabled'}>开始抽取</button>`;
-    body.querySelector('#ex-instruction')?.addEventListener('input', (e) => {
+    const exTa = body.querySelector('#ex-instruction');
+    const syncExPresets = () => {
+      const wrap = body.querySelector('#ex-presets-wrap');
+      if (!wrap || !exTa) return;
+      wrap.innerHTML = renderPresetRowHtml(EX_PRESETS, loadCustomPresets('extract'));
+      bindPresetRow(wrap, exTa, {
+        scopeKey: 'extract',
+        onUpdate: (v) => { if (ex) ex.instruction = v; },
+        rerender: syncExPresets,
+      });
+    };
+    syncExPresets();
+    exTa?.addEventListener('input', (e) => {
       ex.instruction = e.target.value;
     });
     body.querySelector('#ex-confirm')?.addEventListener('change', (e) => {
@@ -1258,41 +2061,61 @@ function paintAiForm(root) {
   const body = root.querySelector('#ai-body');
   const actions = root.querySelector('#ai-actions');
   if (!body || !actions || !ai) return;
-  const locked = AI_OPS[ai.operation]?.scope === 'document';
   body.innerHTML = `
-    <p class="modal-meta">选一种操作，必要时写两句附加要求。提交后先看 diff，
-      <b>确认之前正文不会变</b>；应用时写回工作区并生成一次 Git 提交。</p>
+    <p class="modal-meta u-m-0">提交后先预览 diff，<b>确认前正文不变</b>；应用后写入工作区并生成 Git 提交。</p>
 
-    <span class="modal-label">操作</span>
-    <div class="ai-ops" id="ai-ops">
-      ${Object.entries(AI_OPS).map(([key, info]) => `
-        <button type="button" class="chip ${key === ai.operation ? 'blue' : 'plain'}"
-                data-ai-op="${key}">${info.label}</button>`).join('')}
+    <div class="ai-form-row">
+      <span class="modal-label">操作</span>
+      <div class="ai-ops" id="ai-ops">
+        ${Object.entries(AI_OPS).map(([key, info]) => `
+          <button type="button" class="chip ${key === ai.operation ? 'blue' : 'plain'}"
+                  data-ai-op="${key}">${info.label}</button>`).join('')}
+      </div>
     </div>
 
-    <span class="modal-label">处理范围</span>
-    <div class="ai-ops" id="ai-scopes">
-      <button type="button" class="chip plain" data-ai-scope="document">整篇</button>
-      <button type="button" class="chip plain" data-ai-scope="selection"
-              ${ai.text.trim() ? '' : 'disabled title="先在正文里选中一段"'}>选中段落</button>
+    <div class="ai-form-row">
+      <span class="modal-label">处理范围</span>
+      <div class="ai-ops" id="ai-scopes">
+        <button type="button" class="chip plain" data-ai-scope="document">整篇</button>
+        <button type="button" class="chip plain" data-ai-scope="selection"
+                ${ai.text.trim() ? '' : 'disabled title="先在正文里选中一段"'}>选中段落</button>
+      </div>
     </div>
-    <p class="modal-meta" id="ai-scope-note"></p>
+    <p class="modal-meta ai-scope-note" id="ai-scope-note"></p>
 
-    <label class="modal-label" for="ai-instruction">附加要求（可不填，最多 2000 字）</label>
-    <textarea id="ai-instruction" class="ctl" rows="3" maxlength="2000"
+    <label class="modal-label" for="ai-instruction">附加要求（可选，最多 2000 字）</label>
+    <div id="ai-presets-wrap"></div>
+    <textarea id="ai-instruction" class="ctl" rows="2" maxlength="2000"
               placeholder="例如：保留第一人称；对白更口语；不要新增人物">${escapeHtml(ai.instruction)}</textarea>
 
-    <span class="modal-label" id="ai-price-label">这次要花多少钱</span>
-    <div id="ai-price" class="ai-price"><span class="t-dim">正在取计价…</span></div>
+    <div class="ai-ctx-box" id="ai-ctx-box">
+      <div class="ai-ctx-head">
+        <span>上下文注入</span>
+        <span class="t-dim" id="ai-ctx-summary">未附加</span>
+      </div>
+      <label class="ai-ctx-toggle">
+        <input type="checkbox" id="ai-inc-assets" ${ai.includeAssets ? 'checked' : ''}>
+        <span>带入本项目已入库资产设定（角色／场景／道具；提示词模式自动带入默认画风）</span>
+      </label>
+      <div id="ai-ref-docs"></div>
+    </div>
 
-    <label class="ai-confirm" id="ai-confirm-wrap">
-      <input type="checkbox" id="ai-confirm">
-      <span>我确认这次按供应商计费（文本同样是云端调用，价格以清单为准）</span>
-    </label>
+    <div class="ai-price-head">
+      <span class="modal-label" id="ai-price-label">费用预估</span>
+    </div>
+    <div id="ai-price" class="ai-price-compact"><span class="t-dim">正在取计价…</span></div>
     <p class="modal-err" id="ai-error">${escapeHtml(ai.error)}</p>`;
   actions.innerHTML = `
-    <button class="btn" id="ai-cancel">取消</button>
-    <button class="btn primary" id="ai-submit">提交并预览</button>`;
+    <div class="ai-actions-bar">
+      <label class="ai-confirm-inline" id="ai-confirm-wrap">
+        <input type="checkbox" id="ai-confirm">
+        <span>我确认这次按供应商计费（云端调用）</span>
+      </label>
+      <div class="ai-actions-btns">
+        <button class="btn" id="ai-cancel">取消</button>
+        <button class="btn primary" id="ai-submit">提交并预览</button>
+      </div>
+    </div>`;
 
   body.querySelectorAll('[data-ai-op]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1315,10 +2138,116 @@ function paintAiForm(root) {
   body.querySelector('#ai-instruction')?.addEventListener('input', (e) => {
     ai.instruction = e.target.value;
   });
+  body.querySelector('#ai-inc-assets')?.addEventListener('change', (e) => {
+    if (!ai) return;
+    ai.includeAssets = e.target.checked;
+    saveAiIncludeAssetsPref(ai.includeAssets);
+    ai.options = null;
+    updateAiCtxSummary(root);
+    loadAiOptions(root);
+  });
   actions.querySelector('#ai-cancel')?.addEventListener('click', closeAi);
   actions.querySelector('#ai-submit')?.addEventListener('click', () => submitAi(root));
   syncAiForm(root);
+  paintAiRefDocs(root);
+  updateAiCtxSummary(root);
   loadAiOptions(root);
+}
+
+async function loadAiRefDocs(root) {
+  if (!ai || !store.currentId) return;
+  const activeDocId = ai.docId;
+  try {
+    const docs = await api.documents(store.currentId);
+    if (!ai || ai.docId !== activeDocId) return;
+    const curDoc = docs.find((d) => d.id === activeDocId);
+    const curEpSeq = curDoc?.episode_seq ?? null;
+    const rankDoc = (d) => {
+      if (d.episode_id == null) return [0, 0, d.id];
+      if (curEpSeq != null && d.episode_seq != null && d.episode_seq < curEpSeq) {
+        return [1, -(d.episode_seq || 0), d.id];
+      }
+      return [2, d.episode_seq || 0, d.id];
+    };
+    ai.refDocs = docs
+      .filter((d) => d.id !== activeDocId)
+      .sort((a, b) => {
+        const ra = rankDoc(a);
+        const rb = rankDoc(b);
+        return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
+      });
+    ai.refDocsLoaded = true;
+    paintAiRefDocs(root);
+  } catch {
+    if (!ai || ai.docId !== activeDocId) return;
+    ai.refDocs = [];
+    ai.refDocsLoaded = true;
+    paintAiRefDocs(root);
+  }
+}
+
+function paintAiRefDocs(root) {
+  const wrap = root.querySelector('#ai-ref-docs');
+  if (!wrap || !ai) return;
+  if (!ai.refDocsLoaded) {
+    wrap.innerHTML = '<p class="modal-meta u-mt-6 u-m-0">正在加载同项目参考文档…</p>';
+    return;
+  }
+  if (!ai.refDocs.length) {
+    wrap.innerHTML = '<p class="modal-meta u-mt-6 u-m-0">暂无其他同项目文档可参考（可先新建「全项目共用」总纲或上一集稿件）。</p>';
+    return;
+  }
+  const pickedSet = new Set(ai.refDocIds || []);
+  const atLimit = pickedSet.size >= 2;
+  const items = ai.refDocs.map((d) => {
+    const on = pickedSet.has(d.id);
+    const disabled = !on && atLimit;
+    const scopeTag = d.episode_seq ? `第${d.episode_seq}集` : '共用';
+    const kindTag = KIND_LABEL[d.kind] || d.kind;
+    return `
+      <label class="ai-ref-item${on ? ' on' : ''}${disabled ? ' disabled' : ''}">
+        <input type="checkbox" data-ai-ref-doc="${d.id}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+        <span>[${escapeHtml(scopeTag)}·${escapeHtml(kindTag)}] ${escapeHtml(d.title)}</span>
+      </label>`;
+  }).join('');
+  wrap.innerHTML = `
+    <div class="ai-ref-list">${items}</div>
+    <p class="modal-meta u-mt-6 u-m-0">最多选 2 篇参考文档（前集取末尾 3000 字，共用文档取开头）。</p>`;
+  wrap.querySelectorAll('[data-ai-ref-doc]').forEach((chk) => {
+    chk.addEventListener('change', (e) => {
+      if (!ai) return;
+      const rid = Number(e.target.dataset.aiRefDoc);
+      const next = new Set(ai.refDocIds || []);
+      if (e.target.checked) {
+        if (next.size >= 2) { e.target.checked = false; return; }
+        next.add(rid);
+      } else {
+        next.delete(rid);
+      }
+      ai.refDocIds = [...next];
+      ai.options = null;
+      paintAiRefDocs(root);
+      updateAiCtxSummary(root);
+      loadAiOptions(root);
+    });
+  });
+}
+
+function updateAiCtxSummary(root, optionsData = null) {
+  const el = root.querySelector('#ai-ctx-summary');
+  if (!el || !ai) return;
+  const parts = [];
+  if (ai.includeAssets) parts.push('已入库资产');
+  const refN = (ai.refDocIds || []).length;
+  if (refN > 0) parts.push(`${refN} 篇参考文档`);
+  if (!parts.length) {
+    el.textContent = '未附加';
+    return;
+  }
+  const ctxChars = Number(optionsData?.context_chars || ai.options?.context_chars || 0);
+  el.textContent = ctxChars > 0
+    ? `已选：${parts.join(' + ')}（约 +${ctxChars.toLocaleString()} 字）`
+    : `已选：${parts.join(' + ')}`;
 }
 
 /** 只改选中态与提示，不重画输入框——重画会把刚写的附加要求洗掉。 */
@@ -1332,15 +2261,31 @@ function syncAiForm(root) {
   root.querySelectorAll('[data-ai-scope]').forEach((btn) => {
     const on = btn.dataset.aiScope === ai.scope;
     btn.className = `chip ${on ? 'blue' : 'plain'}`;
-    if (locked && btn.dataset.aiScope === 'selection') btn.disabled = true;
+    if (btn.dataset.aiScope === 'selection') btn.disabled = locked || !ai.text.trim();
   });
   const note = root.querySelector('#ai-scope-note');
   if (note) {
-    note.textContent = locked
-      ? `${info.label}固定处理整篇：${info.hint}`
-      : (ai.scope === 'selection'
-          ? `只处理选中的 ${charCount(ai.text)} 字：${info.hint}`
-          : `处理整篇 ${charCount(draft ?? '')} 字：${info.hint}`);
+    const docChars = charCount(draft ?? '');
+    const draftWarn = ai.operation === 'draft' && docChars > 0;
+    note.classList.toggle('is-warn', draftWarn);
+    note.textContent = draftWarn
+      ? `注意：当前已有 ${docChars} 字，应用「起草」后将整体替换正文（建议改用「润色」或「扩写」）。`
+      : (locked
+          ? `${info.label}固定处理整篇：${info.hint}`
+          : (ai.scope === 'selection'
+              ? `只处理选中的 ${charCount(ai.text)} 字：${info.hint}`
+              : `处理整篇 ${docChars} 字：${info.hint}`));
+  }
+  const presetWrap = root.querySelector('#ai-presets-wrap');
+  const instTa = root.querySelector('#ai-instruction');
+  if (presetWrap && instTa) {
+    const presets = AI_PRESETS[ai.operation] || [];
+    presetWrap.innerHTML = renderPresetRowHtml(presets, loadCustomPresets('ai'), instTa.value);
+    bindPresetRow(presetWrap, instTa, {
+      scopeKey: 'ai',
+      onUpdate: (v) => { if (ai) ai.instruction = v; },
+      rerender: () => syncAiForm(root),
+    });
   }
 }
 
@@ -1348,69 +2293,97 @@ async function loadAiOptions(root) {
   if (!ai) return;
   const box = root.querySelector('#ai-price');
   if (!box) return;
-  const wanted = `${ai.operation}/${ai.scope}/${ai.start}/${ai.end}`;
-  box.innerHTML = '<span class="t-dim">正在取计价…</span>';
+  const targetAi = ai;
+  const seq = ++aiOptionsSeq;
+  // 已有报价时原地保持占位，避免清空成一行「正在取计价…」导致弹窗先塌陷再撑开闪烁
+  if (box.querySelector('.ai-price-summary')) {
+    box.classList.add('is-loading');
+  } else {
+    box.innerHTML = '<span class="t-dim">正在取计价…</span>';
+  }
   try {
-    const data = await api.docAiOptions(ai.docId, {
-      operation: ai.operation, scope: ai.scope,
-      start: ai.start, end: ai.end, selection_text: ai.text,
+    const data = await api.docAiOptions(targetAi.docId, {
+      operation: targetAi.operation, scope: targetAi.scope,
+      start: targetAi.start, end: targetAi.end, selection_text: targetAi.text,
+      include_assets: Boolean(targetAi.includeAssets),
+      ref_doc_ids: targetAi.refDocIds || [],
     });
-    // 期间人又换了操作：这次回来的旧报价不能盖掉新的
-    if (!ai || `${ai.operation}/${ai.scope}/${ai.start}/${ai.end}` !== wanted) return;
-    ai.options = data;
-    box.innerHTML = aiPriceHtml(data);
+    // 期间切了文档或换了操作/上下文：旧请求的成功响应不能污染新弹窗或新报价
+    if (ai !== targetAi || aiOptionsSeq !== seq || !box.isConnected) return;
+    targetAi.options = data;
+    box.classList.remove('is-loading');
+    const wasOpen = Boolean(box.querySelector('details.ai-price-details')?.open);
+    box.innerHTML = aiPriceHtml(data, wasOpen);
+    updateAiCtxSummary(root, data);
     const isLocal = data.execution_mode === 'local';
     const priceLabel = root.querySelector('#ai-price-label');
-    if (priceLabel) priceLabel.textContent = isLocal ? '运行方式与健康' : '这次要花多少钱';
+    if (priceLabel) priceLabel.textContent = isLocal ? '运行方式与健康' : '费用预估';
     const confirmWrap = root.querySelector('#ai-confirm-wrap');
     if (confirmWrap) confirmWrap.hidden = isLocal;
     const btn = root.querySelector('#ai-submit');
     if (btn) btn.disabled = data.health_state !== 'ok';
   } catch (err) {
-    if (!ai) return;
-    ai.options = null;
+    if (ai !== targetAi || aiOptionsSeq !== seq || !box.isConnected) return;
+    targetAi.options = null;
+    box.classList.remove('is-loading');
     box.innerHTML = `<span class="t-bad">${escapeHtml('取不到计价：' + err.message)}</span>`;
     const btn = root.querySelector('#ai-submit');
     if (btn) btn.disabled = true;
   }
 }
 
-function aiPriceHtml(o) {
+function aiPriceHtml(o, detailsOpen = false) {
   const health = o.health_state === 'ok'
     ? '<span class="chip green">可用</span>'
-    : `<span class="chip amber">${escapeHtml(o.health_state)}</span>
-       <span class="t-dim">${escapeHtml(o.health_detail)}</span>`;
+    : `<span class="chip amber">${escapeHtml(o.health_state)}</span>`;
+  const ctxChars = Number(o.context_chars || 0);
+  const inputText = ctxChars > 0
+    ? `<b>${o.chars}</b> 字 + 上下文 <b>${ctxChars}</b> 字，输出上限 ${o.max_tokens} token`
+    : `<b>${o.chars}</b> 字，输出上限 ${o.max_tokens} token`;
+  const ctxRow = o.context_summary
+    ? `<div class="ai-source"><span class="grp">已注入参考上下文</span>
+         <span class="t-dim">${escapeHtml(o.context_summary)}</span></div>`
+    : '';
   if (o.execution_mode === 'local') {
     return `
-      <div><span class="grp">供应商 / 模型</span><b>${escapeHtml(o.provider)} · ${escapeHtml(o.model)}</b></div>
-      <div><span class="grp">运行方式</span><span class="chip green">本地模型</span>
-        <span class="t-dim">不产生云端费用</span></div>
-      <div><span class="grp">健康</span>${health}</div>
-      <div><span class="grp">本次输入</span><b>${o.chars}</b> 字，输出上限 ${o.max_tokens} token</div>
-      <div class="ai-source"><span class="grp">来源</span>
-        <span class="t-dim">${escapeHtml(o.source)}</span></div>`;
+      <details class="ai-price-details"${detailsOpen ? ' open' : ''}>
+        <summary class="ai-price-summary">
+          <span class="ai-price-main"><b>${escapeHtml(o.provider)} · ${escapeHtml(o.model)}</b>${health}</span>
+          <span class="ai-price-cost"><b>本地模型 · 免费</b><span class="ai-price-toggle">详情 ▾</span></span>
+        </summary>
+        <div class="ai-price">
+          <div><span class="grp">健康详情</span>${o.health_state === 'ok' ? '<span class="t-dim">运行正常</span>' : escapeHtml(o.health_detail)}</div>
+          <div><span class="grp">本次输入</span>${inputText}</div>
+          ${ctxRow}
+          <div class="ai-source"><span class="grp">来源</span>
+            <span class="t-dim">${escapeHtml(o.source)}</span></div>
+        </div>
+      </details>`;
   }
   const unit = escapeHtml(unitLabel(o.unit));
   const priceText = formatMoney(o.unit_price_micros, o.currency);
   const costMicros = Math.round(o.estimated_quantity * o.unit_price_micros);
   // 金额一律走 `formatMoney()`——它按金额自适应小数位（< 0.01 给 4 位），
-  // 正是为了"一笔 ¥0.0036 不被显示成 ¥0.00"。先前这里是
-  // `toFixed(3)` 再手工 trim 尾零，等于第二份口径。
+  // 正是为了"一笔 ¥0.0036 不被显示成 ¥0.00"。
   const costText = formatMoney(costMicros, o.currency);
   const tokens = Math.round(o.estimated_quantity * 1_000_000);
   return `
-    <div><span class="grp">供应商 / 模型</span><b>${escapeHtml(o.provider)} · ${escapeHtml(o.model)}</b></div>
-    <div><span class="grp">健康</span>${health}</div>
-    <div><span class="grp">单价</span><b>${priceText}</b> / ${escapeHtml(unit)}
-      <span class="t-dim">（清单价）</span></div>
-    <div><span class="grp">本次输入</span><b>${o.chars}</b> 字，输出上限 ${o.max_tokens} token</div>
-    <div><span class="grp">预计用量（估算）</span><b>${o.estimated_quantity}</b> ${escapeHtml(unit)}
-      <span class="t-dim">≈ ${tokens.toLocaleString()} token</span></div>
-    <div><span class="grp">预计费用（估算）</span><b>${costText}</b>
-      <span class="t-dim">（向上取整到 0.001）</span></div>
-    ${estimateNote(o)}
-    <div class="ai-source"><span class="grp">价格来源</span>
-      <span class="t-dim">${escapeHtml(o.source)}</span></div>`;
+    <details class="ai-price-details"${detailsOpen ? ' open' : ''}>
+      <summary class="ai-price-summary">
+        <span class="ai-price-main"><b>${escapeHtml(o.provider)} · ${escapeHtml(o.model)}</b>${health}</span>
+        <span class="ai-price-cost">预计 <b>${costText}</b> <span class="t-dim">（≈ ${tokens.toLocaleString()} token）</span><span class="ai-price-toggle">明细 ▾</span></span>
+      </summary>
+      <div class="ai-price">
+        <div><span class="grp">单价（清单价）</span><b>${priceText}</b> / ${unit}</div>
+        <div><span class="grp">本次输入</span>${inputText}</div>
+        ${ctxRow}
+        <div><span class="grp">预计用量</span><b>${o.estimated_quantity}</b> ${unit}</div>
+        <div><span class="grp">预计费用</span><b>${costText}</b> <span class="t-dim">（向上取整到 0.001）</span></div>
+        ${estimateNote(o)}
+        <div class="ai-source"><span class="grp">价格来源</span>
+          <span class="t-dim">${escapeHtml(o.source)}</span></div>
+      </div>
+    </details>`;
 }
 
 async function submitAi(root) {
@@ -1440,6 +2413,8 @@ async function submitAi(root) {
       start: ai.start,
       end: ai.end,
       selection_text: ai.text,
+      include_assets: Boolean(ai.includeAssets),
+      ref_doc_ids: [...(ai.refDocIds || [])],
       // 云端：数量与单价来自服务端刚才那份报价；本地：不计费
       estimate: isLocal ? null : {
         quantity: o.estimated_quantity, unit: o.unit,
@@ -1473,7 +2448,9 @@ function paintAiPreview(root) {
   const terminal = isAiTerminal(p.status);
   const op = p.operation || ai.operation;
   const canSaveScript = done && op === 'scriptify' && Boolean(p.content);
+  const isPromptOp = done && op === 'prompt' && Boolean(p.content);
   const canCopy = done && Boolean(p.content);
+  const preferCopy = canSaveScript || isPromptOp;
   if (head) head.textContent = `AI ${p.operation_label || AI_OPS[ai.operation]?.label || '改写'} · 作业 #${ai.jobId}`;
 
   const tone = p.status === 'succeeded' ? 'green'
@@ -1482,7 +2459,9 @@ function paintAiPreview(root) {
     <p class="modal-meta">结果先放在这里对照，<b>还没有写进正文</b>。
       ${canSaveScript
         ? '剧本化推荐点击「另存为新剧本」，保留小说原稿不覆盖。'
-        : '应用后写工作区并生成一次 Git 提交；失败时原文保持不动。'}</p>
+        : (isPromptOp
+            ? '提炼出的镜头提示词建议点击「复制结果」使用，避免误覆盖原文。'
+            : '应用后写工作区并生成一次 Git 提交；失败时原文保持不动。')}</p>
     <div class="ai-status">
       <span class="chip ${tone}" title="${escapeHtml(p.status_label || p.status || '')}">${escapeHtml(publicStatus(p.status || 'queued'))}</span>
       ${p.base_version ? `<span class="t-dim">基线 ${escapeHtml(String(p.base_version).slice(0, 18))}…</span>` : ''}
@@ -1492,7 +2471,7 @@ function paintAiPreview(root) {
     ${p.error_message ? `<p class="modal-err">${escapeHtml(p.error_message)}</p>` : ''}
     ${ai.error ? `<p class="modal-err">${escapeHtml(ai.error)}</p>` : ''}
     ${p.diff ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.diff)}</pre>`
-      : (canSaveScript ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.content)}</pre>` : '')}
+      : (canSaveScript || isPromptOp ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.content)}</pre>` : '')}
     ${done && p.can_apply ? `<p class="modal-meta">应用后约 ${p.applied_chars} 字
       （AI 结果 ${p.result_chars} 字，盘上原文 ${p.base_chars} 字）。</p>` : ''}
     ${canSaveScript ? `
@@ -1502,10 +2481,10 @@ function paintAiPreview(root) {
 
   actions.innerHTML = `
     <button class="btn" id="ai-close">关闭</button>
-    ${canCopy ? '<button class="btn" id="ai-copy-result">复制结果</button>' : ''}
+    ${terminal ? '<button class="btn" id="ai-again">改一下再试</button>' : ''}
+    ${canCopy ? `<button class="btn ${isPromptOp ? 'primary' : ''}" id="ai-copy-result">复制结果</button>` : ''}
     ${canSaveScript ? '<button class="btn primary" id="ai-save-script">另存为新剧本</button>' : ''}
-    ${done && p.can_apply ? `<button class="btn ${canSaveScript ? '' : 'primary'}" id="ai-apply">${canSaveScript ? '覆盖原文档' : '应用并提交'}</button>` : ''}
-    ${terminal && !p.can_apply && !canSaveScript ? '<button class="btn" id="ai-again">改一下再试</button>' : ''}`;
+    ${done && p.can_apply ? `<button class="btn ${preferCopy ? '' : 'primary'}" id="ai-apply">${preferCopy ? '覆盖原文档' : '应用并提交'}</button>` : ''}`;
   body.querySelector('#ai-script-title')?.addEventListener('input', (e) => {
     if (ai) ai.scriptTitle = e.target.value;
   });
@@ -1791,8 +2770,13 @@ async function renderShots(tab, subRow) {
              + `<span class="t-desc" title="${escapeHtml(detail)}">${list.length} 条 · #${latest.id}</span>`;
     };
 
+    const validIds = new Set(shots.map((s) => s.id));
+    selectedShotIds = new Set([...selectedShotIds].filter((id) => validIds.has(id)));
+    const totalSec = shots.reduce((acc, s) => acc + Number(s.duration || 0), 0);
+
     const shotRows = shots.map((s, idx) => `
       <tr data-sid="${s.id}">
+        ${canWrite ? `<td><input type="checkbox" class="shot-pick" data-pick-shot="${s.id}" ${selectedShotIds.has(s.id) ? 'checked' : ''} aria-label="选择第 ${s.seq} 镜"></td>` : ''}
         <td class="mono t-dim">${String(s.seq).padStart(3, '0')}</td>
         <td>
           <div class="shot-summary">${escapeHtml(s.summary)}</div>
@@ -1880,7 +2864,7 @@ async function renderShots(tab, subRow) {
       <div class="page-head">
         <h1>创作中心</h1>
         <p>分镜表 · ${escapeHtml(project.name)} / ${escapeHtml(current.title)}</p>
-        <div class="right"><span class="chip plain">${shots.length} 镜</span>${subRow}</div>
+        <div class="right"><span class="chip plain">${shots.length} 镜 · 共 ${formatTotalDuration(totalSec)}</span>${subRow}</div>
       </div>
 
       <div id="shots-split" class="as-split">
@@ -1890,6 +2874,7 @@ async function renderShots(tab, subRow) {
           ${createEp}
         </div>
 
+        <div class="work-main-wrap${refDrawer.open ? ' has-ref' : ''}" id="shot-work-wrap">
         <div class="card">
           <div class="card-head">
             <h2>分镜</h2><span class="sub">一镜一行；提交作业去生成中心</span>
@@ -1898,6 +2883,7 @@ async function renderShots(tab, subRow) {
                 <button type="button" class="btn xs${shotViewMode === 'table' ? ' on' : ''}" data-shot-view="table">紧凑表格</button>
                 <button type="button" class="btn xs${shotViewMode === 'grid' ? ' on' : ''}" data-shot-view="grid">故事板画廊</button>
               </div>
+              <button type="button" class="btn sm${refDrawer.open ? ' primary' : ''}" id="shot-ref-toggle" title="右侧同屏对照本集剧本或小说原稿">对照剧本</button>
               ${canWrite ? '<button class="btn sm primary" id="shot-new">新建镜头</button>' : ''}
               ${canWrite ? `<button class="btn sm" id="ep-rename" data-ep-title="${escapeHtml(current.title)}">改集名</button>` : ''}
               <span class="sub">本集状态</span>
@@ -1908,13 +2894,27 @@ async function renderShots(tab, subRow) {
               </select>
             </div>
           </div>
+          ${canWrite && shots.length && shotViewMode === 'table' ? `
+          <div class="shot-batch-bar" id="shot-batch-bar" ${selectedShotIds.size ? '' : 'hidden'}>
+            <span class="chip blue" id="shot-batch-count">已选 ${selectedShotIds.size} 镜</span>
+            <button type="button" class="btn xs" id="shot-batch-clear">取消</button>
+            <input class="ctl sm" id="shot-batch-style" list="shot-style-list" placeholder="批量设风格（如 日漫赛璐璐）">
+            <datalist id="shot-style-list"><option value="日漫赛璐璐"><option value="新海诚光影"><option value="水墨国风"><option value="赛博朋克"><option value="电影写实"></datalist>
+            <button type="button" class="btn sm" id="shot-batch-apply-style">应用风格</button>
+            <select class="ctl sm" id="shot-batch-asset">
+              <option value="">追加绑定资产…</option>
+              ${assets.map((a) => `<option value="${a.id}">${escapeHtml(ASSET_KIND_LABELS[a.kind] || a.kind)} · ${escapeHtml(a.name)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn sm" id="shot-batch-add-asset">追加绑定</button>
+            <button type="button" class="btn sm" id="shot-batch-merge-spec" title="把已选镜头的景别／运镜／风格并进各自提示词">并入提示词</button>
+          </div>` : ''}
           ${assetErr ? errorLine('资产名单', assetErr) : ''}
           ${jobErr ? errorLine('作业状态', jobErr) : ''}
           ${shotErr ? errorBox('这一集的镜头', shotErr) : shots.length ? (shotViewMode === 'grid' ? `
           <div class="sb-grid">${shotCards}</div>` : `
           <div class="table-wrap">
             <table>
-            <thead><tr><th>镜号</th><th>内容 / 提示词</th><th>引用资产</th>
+            <thead><tr>${canWrite ? '<th><input type="checkbox" id="shot-pick-all" aria-label="全选镜头"></th>' : ''}<th>镜号</th><th>内容 / 提示词</th><th>引用资产</th>
               <th class="r">时长</th><th>作业</th><th class="r"></th></tr></thead>
             <tbody>${shotRows}</tbody>
             </table>
@@ -1928,6 +2928,12 @@ async function renderShots(tab, subRow) {
           <div class="card-body u-card-foot">
             <p class="hint u-text-left u-m-0">
             提示词留空时，生成用内容那一栏；引用资产只读，点名字到资产中心。
+            </p>
+          </div>
+        </div>
+        ${refDrawerHtml('对照剧本')}
+        </div>
+      </div>
             作业状态由队列说了算，这一页只显示、不修改。
             </p>
           </div>
@@ -2058,33 +3064,12 @@ function mountShots(root) {
       epTitle.addEventListener('keydown', (e) => { if (e.key === 'Enter') createEpisode(); });
     }
 
-    const epRenameModal = root.querySelector('#ep-rename-modal');
-    if (epRenameModal) {
-      const erTitle = root.querySelector('#er-title');
-      const erSave = root.querySelector('#er-save');
-      const closeRename = () => { epRenameModal.hidden = true; erSave.disabled = false; };
-      root.querySelector('#ep-rename')?.addEventListener('click', (e) => {
-        erTitle.value = e.currentTarget.dataset.epTitle || '';
-        epRenameModal.hidden = false;
-        erTitle.focus();
-      });
-      const saveRename = async () => {
-        const title = erTitle.value.trim();
-        if (!title) { erTitle.focus(); return; }
-        const ok = await run('修改集名', async () => {
-          await api.updateEpisode(pickedEpisodeId, title);
-          await store.loadEpisodes(store.currentId);
-        }, { btn: erSave });
-        if (!ok) return;
-        closeRename();
-        refresh();
-      };
-      erSave?.addEventListener('click', saveRename);
-      erTitle?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveRename(); } });
-      root.querySelector('#er-cancel')?.addEventListener('click', closeRename);
-      epRenameModal.addEventListener('click', (e) => { if (e.target === epRenameModal) closeRename(); });
-      bindModalDismiss(epRenameModal, closeRename);
-    }
+    bindRenameEpisodeModal(
+      root,
+      '#ep-rename',
+      () => pickedEpisodeId,
+      refresh,
+    );
 
     root.querySelectorAll('[data-del-ep]').forEach((btn) => {
       btn.addEventListener('click', async (e) => {
@@ -2123,6 +3108,89 @@ function mountShots(root) {
     // 本集状态：改完要顺手重拉项目列表，否则项目中心那一格的"已定稿 N/M 集"
     // 会停在旧数字上——它是 /api/projects 聚合出来的，不是本地能推出来的
     const epStatus = root.querySelector('#ep-status');
+
+    mountRefDrawer(root, {
+      wrapSelector: '#shot-work-wrap',
+      toggleSelector: '#shot-ref-toggle',
+      preferredKind: 'script',
+      episodeId: pickedEpisodeId,
+    });
+
+    const batchBar = root.querySelector('#shot-batch-bar');
+    const batchCount = root.querySelector('#shot-batch-count');
+    const pickAll = root.querySelector('#shot-pick-all');
+    const rowPicks = [...root.querySelectorAll('.shot-pick')];
+    const syncBatchBar = () => {
+      if (batchCount) batchCount.textContent = `已选 ${selectedShotIds.size} 镜`;
+      if (batchBar) batchBar.hidden = selectedShotIds.size === 0;
+      if (pickAll) {
+        pickAll.checked = rowPicks.length > 0 && rowPicks.every((c) => c.checked);
+        pickAll.indeterminate = selectedShotIds.size > 0 && !pickAll.checked;
+      }
+    };
+    syncBatchBar();
+    pickAll?.addEventListener('change', (e) => {
+      const on = e.target.checked;
+      rowPicks.forEach((chk) => {
+        chk.checked = on;
+        const sid = Number(chk.dataset.pickShot);
+        if (on) selectedShotIds.add(sid);
+        else selectedShotIds.delete(sid);
+      });
+      syncBatchBar();
+    });
+    rowPicks.forEach((chk) => {
+      chk.addEventListener('change', (e) => {
+        const sid = Number(e.target.dataset.pickShot);
+        if (e.target.checked) selectedShotIds.add(sid);
+        else selectedShotIds.delete(sid);
+        syncBatchBar();
+      });
+    });
+    root.querySelector('#shot-batch-clear')?.addEventListener('click', () => {
+      selectedShotIds.clear();
+      rowPicks.forEach((chk) => { chk.checked = false; });
+      syncBatchBar();
+    });
+    const runBatchUpdate = async (label, btn, buildPatch) => {
+      const targets = shotCache.shots.filter((s) => selectedShotIds.has(s.id));
+      if (!targets.length) return;
+      let changed = 0;
+      const ok = await run(label, async () => {
+        for (const s of targets) {
+          const patch = buildPatch(s);
+          if (!patch) continue;
+          await api.updateShot(s.id, shotUpdatePayload(s, patch));
+          changed += 1;
+        }
+      }, { btn });
+      if (!ok) return;
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: changed ? `${label}完成：已更新 ${changed} 镜` : '所选镜头无需更新', kind: 'ok' },
+      }));
+      if (changed) refresh();
+    };
+    root.querySelector('#shot-batch-apply-style')?.addEventListener('click', (e) => {
+      const styleEl = root.querySelector('#shot-batch-style');
+      const style = styleEl?.value.trim() || '';
+      if (!style) { styleEl?.focus(); return; }
+      void runBatchUpdate('批量设风格', e.currentTarget, () => ({ style }));
+    });
+    root.querySelector('#shot-batch-add-asset')?.addEventListener('click', (e) => {
+      const assetEl = root.querySelector('#shot-batch-asset');
+      const aid = Number(assetEl?.value || 0);
+      if (!aid) { assetEl?.focus(); return; }
+      void runBatchUpdate('批量追加资产', e.currentTarget, (s) => {
+        if ((s.asset_ids || []).includes(aid)) return null;
+        return { asset_ids: [...(s.asset_ids || []), aid] };
+      });
+    });
+    root.querySelector('#shot-batch-merge-spec')?.addEventListener('click', (e) => {
+      void runBatchUpdate('批量并入提示词', e.currentTarget, (s) => {
+        const merged = mergeShotSpecsToPrompt(s.prompt, s);
+        return merged === (s.prompt || '').trim() ? null : { prompt: merged };
+      });
+    });
     epStatus?.addEventListener('change', async () => {
       const ok = await run('改状态', async () => {
         await api.setEpisodeStatus(pickedEpisodeId, epStatus.value);

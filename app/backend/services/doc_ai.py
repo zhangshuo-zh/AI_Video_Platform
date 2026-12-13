@@ -4,14 +4,20 @@ import jobfiles
 import json
 import sqlite3
 
+from collections.abc import Iterable
 from config import DOC_MAX_BYTES, LOCK_MINUTES
-from models import JOB_STATUSES, JobEstimateIn
+from models import ASSET_KINDS, JOB_STATUSES, JobEstimateIn
+from repositories.content import assets, shots
+from repositories.documents import documents
+from repositories.knowledge import knowledge
 from repositories.jobs import jobs as job_repo
 from types import SimpleNamespace
+from workspace import PathError
 
 from .documents import create_document, read_content, save_content
 from .errors import Conflict, DocAiJobMissing, NoRoute
-from .jobs import _cost_of
+from .jobs import _cost_of, shot_asset_ids
+from .knowledge import _json_list
 from .providers import resolve_provider
 
 
@@ -140,19 +146,120 @@ def _ai_input(doc, operation: str, scope: str, start: int,
 
 
 
+CONTEXT_ASSETS_MAX_CHARS = 2500
+CONTEXT_REF_DOC_MAX_CHARS = 3000
+CONTEXT_TOTAL_MAX_CHARS = 6000
+CONTEXT_MAX_REF_DOCS = 2
+
+
+def _bounded_lines(header: str, lines: Iterable[str], limit: int) -> tuple[str, int]:
+    text = header
+    count = 0
+    for line in lines:
+        room = limit - len(text) - 1
+        if room <= 2:  # 至少容纳列表标记与内容
+            break
+        text += "\n" + line[:room]
+        count += 1
+    return (text if count else ""), count
+
+
+def _asset_line(asset) -> str:
+    aliases = "、".join(str(a) for a in _json_list(asset["aliases"]) if a)
+    name = asset["name"] + (f"（别名：{aliases}）" if aliases else "")
+    detail = " / ".join(x for x in (asset["summary"], asset["consistency_prompt"]) if x)
+    return f"- [{ASSET_KINDS[asset['kind']]}] {name}" + (f"：{detail}" if detail else "")
+
+
+def _affix_line(affix) -> str:
+    terms = [f"正向：{affix['positive']}"] if affix["positive"] else []
+    if affix["negative"]:
+        terms.append(f"负向：{affix['negative']}")
+    return f"- {affix['name']}" + ("：" + " / ".join(terms) if terms else "")
+
+
+def build_doc_ai_context(doc, *, include_assets: bool = False,
+                         ref_doc_ids: list[int] | None = None, operation: str = "") -> dict:
+    ids = list(dict.fromkeys(ref_doc_ids or []))
+    if len(ids) > CONTEXT_MAX_REF_DOCS:
+        raise docai.DocAiInvalid("最多只能选择 2 篇参考文档")
+    if doc["id"] in ids:
+        raise docai.DocAiInvalid("不能将当前文档自身作为参考文档")
+    project_id = doc["project_id"]
+    refs = []
+    for rid in ids:
+        ref = documents.get(rid) if 0 < rid < 2**63 else None
+        if ref is None or ref["project_id"] != project_id:
+            raise DocAiJobMissing("参考文档不存在")
+        refs.append(ref)
+
+    text = ""
+    asset_count = affix_count = 0
+    if include_assets:
+        visible = assets.list_visible(project_id)
+        if doc["episode_id"] is not None:
+            linked = {aid for shot in shots.list_by_episode(doc["episode_id"])
+                      for aid in shot_asset_ids(shot)}
+            visible.sort(key=lambda a: (a["id"] not in linked, a["project_id"] != project_id))
+
+        affixes = ""
+        if operation == "prompt":
+            rows = knowledge.list_affixes(project_id)
+            lines = (_affix_line(a) for a in rows if a["is_default"])
+            # 两类设定共享预算，有资产时为其保留至少一半空间。
+            limit = CONTEXT_ASSETS_MAX_CHARS // 2 if visible else CONTEXT_ASSETS_MAX_CHARS
+            affixes, affix_count = _bounded_lines("【项目默认画风词缀】", lines, limit)
+        asset_limit = CONTEXT_ASSETS_MAX_CHARS - (len(affixes) + 2 if affixes else 0)
+        asset_text, asset_count = _bounded_lines("【资产设定】", map(_asset_line, visible), asset_limit)
+        text = "\n\n".join(filter(None, (asset_text, affixes)))
+
+    included = []
+    for ref in refs:
+        try:
+            body = read_content(ref)["content"].strip()
+        except (OSError, PathError, UnicodeError) as err:
+            raise Conflict(f"无法读取参考文档《{ref['title']}》，请检查工作区文件或取消引用") from err
+        if not body:
+            continue
+        header = ("\n\n" if text else "") + f"【参考文档：{ref['title']}】\n"
+        room = CONTEXT_TOTAL_MAX_CHARS - len(text) - len(header)
+        earlier = (ref["episode_id"] is not None and doc["episode_id"] is not None
+                   and (ref["episode_seq"] or 0) < (doc["episode_seq"] or 0))
+        if len(body) > min(room, CONTEXT_REF_DOC_MAX_CHARS):
+            marker = "……（前文省略）\n" if earlier else "\n……（后文省略）"
+            take = min(CONTEXT_REF_DOC_MAX_CHARS, room - len(marker))
+            if take <= 0:
+                continue
+            body = marker + body[-take:] if earlier else body[:take] + marker
+        text += header + body
+        included.append(ref["id"])
+
+    counts = [f"{n} {unit}" for n, unit in (
+        (asset_count, "项资产设定"), (affix_count, "项默认画风词缀"),
+        (len(included), "篇参考文档")) if n]
+    summary = "已带入 " + "、".join(counts) + f"（约 {len(text)} 字）" if text else ""
+    return {"text": text, "chars": len(text), "summary": summary, "asset_count": asset_count,
+            "affix_count": affix_count, "ref_doc_ids": included}
+
+
 def doc_ai_options(doc, operation: str, scope: str, start: int, end: int,
-                   selection_text: str = "") -> dict:
+                   selection_text: str = "", *, include_assets: bool = False,
+                   ref_doc_ids: list[int] | None = None) -> dict:
     """给弹窗的计价与健康。数量按“输入字数 + 输出上限”算，服务端不给猜。"""
     info = docai.operation_info(operation)
     _data, part = _ai_input(doc, operation, scope, start, end, selection_text)
+    ctx = build_doc_ai_context(doc, operation=operation, include_assets=include_assets,
+                               ref_doc_ids=ref_doc_ids)
     route = text_ai_route(probe_service=True)
-    quantity = docai.estimate_quantity(len(part["text"]), info["max_tokens"])
+    quantity = docai.estimate_quantity(len(part["text"]) + ctx["chars"], info["max_tokens"])
     return {
         "operation": operation,
         "operation_label": info["label"],
         **text_route_pricing(route),
         "max_tokens": info["max_tokens"],
         "chars": len(part["text"]),
+        "context_chars": ctx["chars"],
+        "context_summary": ctx["summary"],
         "estimated_quantity": quantity,
         # 数量是估算，口径随报价一起下发（见 `docai.estimate_meta` 的注释）
         **docai.estimate_meta(),
@@ -172,6 +279,8 @@ def submit_doc_ai_job(doc, payload, created_by: int | None, actor: str) -> sqlit
     """
     data, part = _ai_input(doc, payload.operation, payload.scope,
                            payload.start, payload.end, payload.selection_text)
+    ctx = build_doc_ai_context(doc, operation=payload.operation, include_assets=payload.include_assets,
+                               ref_doc_ids=payload.ref_doc_ids)
     route = text_ai_route(probe_service=True)
     # 健康不过就不建作业：作业一旦落行，成本表里就有一条账单，
     # 而缺密钥这种失败一次请求都不会发出去——那笔钱不该出现在账上。
@@ -183,7 +292,7 @@ def submit_doc_ai_job(doc, payload, created_by: int | None, actor: str) -> sqlit
 
     prompt, raw_params = docai.build_prompt(
         payload.operation, doc["title"], data["content"],
-        part["text"], payload.instruction)
+        part["text"], payload.instruction, context=ctx["text"])
     params = adapt_text_params(route["model"], raw_params)
     errors = adapters.validate_params(route["adapter"], route["model"].code, params)
     if errors:
@@ -192,6 +301,9 @@ def submit_doc_ai_job(doc, payload, created_by: int | None, actor: str) -> sqlit
     refs = [{
         "doc_id": doc["id"],
         "doc_title": doc["title"],
+        "include_assets": payload.include_assets,
+        "ref_doc_ids": ctx["ref_doc_ids"],
+        "context_chars": ctx["chars"],
         "operation": payload.operation,
         "operation_label": docai.operation_label(payload.operation),
         "base_version": data["version"],

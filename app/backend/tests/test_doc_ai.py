@@ -20,8 +20,12 @@ import gitrepo
 import services
 import worker
 from db import get_conn
+from repositories.content import assets, episodes, shots
+from repositories.knowledge import knowledge
 from repositories.documents import documents as docs
 from repositories.jobs import jobs as job_repo
+from services.doc_ai import build_doc_ai_context
+from workspace import path_of
 
 SECRET = "sk-w11-test-secret"
 
@@ -68,7 +72,19 @@ class _Chat(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def text_ai(monkeypatch, provider_state):
+def text_route(monkeypatch, provider_state):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
+    with get_conn() as conn:
+        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+        conn.execute(
+            """UPDATE provider_config
+                  SET provider = 'deepseek', model = 'deepseek-flash',
+                      enabled = 1, is_default = 1, key_env = 'DEEPSEEK_API_KEY'
+                WHERE capability = 'text' AND backend = 'cloud'""")
+
+
+@pytest.fixture
+def text_ai(monkeypatch, text_route):
     """把文本默认轨切到 deepseek 云端，并给一个本地假接口。"""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Chat)
     server.reply = "润色后的第二段。"
@@ -77,18 +93,10 @@ def text_ai(monkeypatch, provider_state):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
-    monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
     monkeypatch.setenv("DEEPSEEK_BASE_URL",
                        f"http://127.0.0.1:{server.server_address[1]}")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    with get_conn() as conn:
-        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
-        conn.execute(
-            """UPDATE provider_config
-                  SET provider = 'deepseek', model = 'deepseek-flash',
-                      enabled = 1, is_default = 1, key_env = 'DEEPSEEK_API_KEY'
-                WHERE capability = 'text' AND backend = 'cloud'""")
     try:
         yield server
     finally:
@@ -662,8 +670,6 @@ def test_AutoDL文本模型不再因thinking参数报422(
 
 def test_剧本化另存为新剧本_保留原小说并继承分集(
         as_role, text_ai, clean_queue, fresh_project):
-    from repositories.content import episodes
-
     pid = fresh_project("editor")
     ep = episodes.create(pid, "第一集")
     novel = services.create_document(pid, ep["id"], "novel", "第一章", BASE_TEXT, "测试账号")["row"]
@@ -711,3 +717,106 @@ def test_剧本化另存为新剧本_保留原小说并继承分集(
     )
     assert bad.status_code == 422
 
+
+
+def test_资产引用顺序与默认画风计入报价(as_role, text_route, fresh_project, request):
+    pid = fresh_project()
+    ep = episodes.create(pid, "第一集")
+    row = services.create_document(pid, ep["id"], "novel", "当前稿", BASE_TEXT, "测试")["row"]
+    for name in ("本集主角", "公共道具"):
+        asset = assets.create(None, "prop", name, "古铜色", "保持铜绿", ["旧物"])
+        request.addfinalizer(lambda aid=asset["id"]: assets.delete(aid))
+        if name == "本集主角":
+            shots.create(ep["id"], "特写", "", 3, [asset["id"]])
+    assets.create(pid, "scene", "本项目街景", "街" * 1100, "")
+    for default, name in ((True, "默认画风"), (False, "备选画风")):
+        knowledge.create_affix(project_id=pid, name=name, category="general",
+                               positive="水墨", negative="霓虹", is_default=default,
+                               sort_order=0, created_by=None)
+
+    ctx = build_doc_ai_context(row, operation="prompt", include_assets=True)
+    text = ctx["text"]
+    assert text.index("本集主角") < text.index("本项目街景") < text.index("公共道具")
+    assert "- [道具] 本集主角（别名：旧物）：古铜色 / 保持铜绿" in text
+    assert "【项目默认画风词缀】" in text and "正向：水墨 / 负向：霓虹" in text
+    assert ctx["affix_count"] == 1 and "备选画风" not in text
+    assert ctx["asset_count"] >= 3
+    assert "【项目默认画风词缀】" not in build_doc_ai_context(row, include_assets=True)["text"]
+
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}"
+    plain = client.get(path + "/ai-options", params={"operation": "prompt"}).json()
+    assert plain["context_chars"] == 0 and plain["context_summary"] == ""
+    opt = client.get(path + "/ai-options", params={"operation": "prompt", "include_assets": True}).json()
+    assert opt["chars"] == len(BASE_TEXT) and opt["context_chars"] == len(text)
+    assert opt["context_summary"] == ctx["summary"]
+    assert opt["estimated_quantity"] == docai.estimate_quantity(len(BASE_TEXT) + len(text), 2048)
+    assert opt["estimated_quantity"] > plain["estimated_quantity"]
+    job = client.post(path + "/ai-jobs", json={
+        "operation": "prompt", "include_assets": True, "user_confirmed_cloud": True,
+        "estimate": _estimate(quantity=opt["estimated_quantity"])})
+    assert job.status_code == 202, job.text
+    saved = job_repo.get(job.json()["job_id"])
+    assert text in saved["prompt_snapshot"]
+    assert json.loads(saved["input_refs_json"])[0]["include_assets"] is True
+
+
+def test_参考文档截取方向与作业快照(as_role, text_route, fresh_project):
+    pid = fresh_project()
+    prev = episodes.create(pid, "上集")
+    curr = episodes.create(pid, "本集")
+    row = services.create_document(pid, curr["id"], "novel", "本集稿", BASE_TEXT, "测试")["row"]
+    ids = [services.create_document(pid, ep, "novel", title, body, "测试")["row"]["id"]
+           for ep, title, body in (
+               (None, "总纲", "世界起源" + "甲" * 3100 + "总纲末尾"),
+               (prev["id"], "上一集", "上集开场" + "乙" * 3100 + "上集结尾"))]
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}"
+    opt = client.get(path + "/ai-options", params={"operation": "continue", "ref_doc_ids": ids}).json()
+    job = client.post(path + "/ai-jobs", json={
+        "operation": "continue", "ref_doc_ids": ids, "user_confirmed_cloud": True,
+        "estimate": _estimate(quantity=opt["estimated_quantity"])})
+    assert job.status_code == 202, job.text
+    saved = job_repo.get(job.json()["job_id"])
+    prompt = saved["prompt_snapshot"]
+    context = prompt.split("<reference_context>\n")[1].split("\n</reference_context>")[0]
+    assert context.count("甲") == 3000 - len("世界起源")
+    assert context.index("世界起源") < context.index("……（后文省略）")
+    assert context.index("……（后文省略）") < context.index("……（前文省略）") < context.index("上集结尾")
+    assert "总纲末尾" not in context and "上集开场" not in context
+    assert "严禁把参考设定或前情内容直接照抄或复述进输出正文" in prompt
+    audit = json.loads(saved["input_refs_json"])[0]
+    assert audit["ref_doc_ids"] == ids and audit["include_assets"] is False
+    assert audit["context_chars"] == opt["context_chars"] == len(context)
+    assert "2 篇参考文档" in opt["context_summary"]
+    assert build_doc_ai_context(row, ref_doc_ids=[*ids, ids[0]])["ref_doc_ids"] == ids
+
+    assets.create(pid, "scene", "巨型场景", "山" * 7000, "")
+    ctx = build_doc_ai_context(row, include_assets=True, ref_doc_ids=ids)
+    assert ctx["chars"] == len(ctx["text"]) == 6000
+    assert 0 < ctx["text"].count("山") < 2500
+    assert "世界起源" in ctx["text"] and ctx["text"].endswith("上集结尾")
+
+
+def test_两个入口拒绝跨项目不存在自身与过量引用(as_role, fresh_project):
+    row, _ = _make_doc(fresh_project)
+    foreign = services.create_document(fresh_project("outsider"), None, "novel", "私稿", "秘密", "测试")["row"]
+    path = f"/api/documents/{row['id']}"
+    client = as_role("editor")
+    for ids, status in (([foreign["id"]], 404), ([2**63], 404), ([-1], 404), ([row["id"]], 422), ([1, 2, 3], 422)):
+        data = {"operation": "polish", "ref_doc_ids": ids}
+        for resp in (client.get(path + "/ai-options", params=data),
+                     client.post(path + "/ai-jobs", json=data)):
+            assert resp.status_code == status, resp.text
+            if status == 404:
+                assert resp.json()["detail"] == "参考文档不存在"
+
+
+def test_参考正文缺失时指明需要修复的文档(as_role, fresh_project):
+    row, _ = _make_doc(fresh_project)
+    ref = services.create_document(row["project_id"], None, "novel", "缺失的总纲", "原文", "测试")["row"]
+    path_of(ref["rel_path"]).unlink()
+    resp = as_role("editor").get(f"/api/documents/{row['id']}/ai-options",
+                                 params={"operation": "polish", "ref_doc_ids": [ref["id"]]})
+    assert resp.status_code == 409
+    assert "无法读取参考文档《缺失的总纲》" in resp.json()["detail"]
