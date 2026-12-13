@@ -76,6 +76,7 @@ from .cascade import (
 )
 
 from .doc_ai import (
+    adapt_text_params, text_route_pricing, resolve_text_job_cost,
     text_ai_route, _ai_input, doc_ai_options, submit_doc_ai_job, _ai_ref,
     _ai_job_for_doc, _ai_result_text, doc_ai_job_view, doc_ai_preview, apply_doc_ai
 )
@@ -316,6 +317,7 @@ __all__ = [
     "_tend",
     "_throughput_for",
     "affix_view",
+    "adapt_text_params",
     "apply_doc_ai",
     "artifact_version",
     "artifact_version_of_manifest",
@@ -363,6 +365,7 @@ __all__ = [
     "reconcile_job",
     "resolve_consistency_issue",
     "resolve_provider",
+    "resolve_text_job_cost",
     "retry_preview",
     "review_gate",
     "review_queue",
@@ -380,6 +383,7 @@ __all__ = [
     "submit_job",
     "verify_job_links",
     "text_ai_route",
+    "text_route_pricing",
     "version_token",
     "workbench",
     "worker_status",

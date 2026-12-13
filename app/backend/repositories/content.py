@@ -52,7 +52,24 @@ class EpisodeRepository:
                 return None
             conn.execute("UPDATE episode SET status = ? WHERE id = ?", (status, episode_id))
             touch(conn, "episode", episode_id)
-            return conn.execute("SELECT * FROM episode WHERE id = ?", (episode_id,)).fetchone()
+            return conn.execute(
+                """SELECT e.*, (SELECT COUNT(*) FROM shot s WHERE s.episode_id = e.id) AS shot_count
+                     FROM episode e WHERE e.id = ?""",
+                (episode_id,),
+            ).fetchone()
+
+    def rename(self, episode_id: int, title: str) -> sqlite3.Row | None:
+        """重命名创作单元并推动项目更新时间。"""
+        with get_conn() as conn:
+            if conn.execute("SELECT 1 FROM episode WHERE id = ?", (episode_id,)).fetchone() is None:
+                return None
+            conn.execute("UPDATE episode SET title = ? WHERE id = ?", (title, episode_id))
+            touch(conn, "episode", episode_id)
+            return conn.execute(
+                """SELECT e.*, (SELECT COUNT(*) FROM shot s WHERE s.episode_id = e.id) AS shot_count
+                     FROM episode e WHERE e.id = ?""",
+                (episode_id,),
+            ).fetchone()
 
     def set_asset_presets(self, episode_id: int, presets: dict) -> None:
         with get_conn() as conn:
@@ -199,6 +216,58 @@ class ShotRepository:
         with get_conn() as conn:
             touch(conn, "shot", shot_id)
             return conn.execute("DELETE FROM shot WHERE id = ?", (shot_id,)).rowcount > 0
+
+    def reorder(self, episode_id: int, ordered_shot_ids: list[int]) -> list[sqlite3.Row]:
+        """按新顺序重排分集镜号（两阶段更新避免 UNIQUE(episode_id, seq) 冲突，不动 revision）。"""
+        with get_conn() as conn:
+            for idx, shot_id in enumerate(ordered_shot_ids, start=1):
+                conn.execute(
+                    "UPDATE shot SET seq = ? WHERE id = ? AND episode_id = ?",
+                    (-idx, shot_id, episode_id),
+                )
+            for idx, shot_id in enumerate(ordered_shot_ids, start=1):
+                conn.execute(
+                    "UPDATE shot SET seq = ? WHERE id = ? AND episode_id = ?",
+                    (idx, shot_id, episode_id),
+                )
+            touch(conn, "episode", episode_id)
+            return conn.execute(
+                "SELECT * FROM shot WHERE episode_id = ? ORDER BY seq", (episode_id,)
+            ).fetchall()
+
+    def duplicate(self, shot_id: int) -> sqlite3.Row | None:
+        """复制一镜到其正后方：保留创作设定与引用，清空首尾帧与粗剪点，后续镜号顺移 +1。"""
+        with get_conn() as conn:
+            src = conn.execute("SELECT * FROM shot WHERE id = ?", (shot_id,)).fetchone()
+            if src is None:
+                return None
+            episode_id = int(src["episode_id"])
+            insert_seq = int(src["seq"]) + 1
+            following = conn.execute(
+                "SELECT id, seq FROM shot WHERE episode_id = ? AND seq >= ? ORDER BY seq DESC",
+                (episode_id, insert_seq),
+            ).fetchall()
+            for row in following:
+                conn.execute("UPDATE shot SET seq = ? WHERE id = ?", (-int(row["seq"]), row["id"]))
+            for row in following:
+                conn.execute("UPDATE shot SET seq = ? WHERE id = ?", (int(row["seq"]) + 1, row["id"]))
+            cursor = conn.execute(
+                """INSERT INTO shot (episode_id, seq, summary, prompt, duration,
+                                     asset_ids, variant_ids,
+                                     shot_size, camera_move, aspect, style,
+                                     negative_prompt, trim_in_ms, trim_out_ms, transition,
+                                     first_frame_image, last_frame_image, reference_requirements)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, '', '', ?)""",
+                (
+                    episode_id, insert_seq, src["summary"], src["prompt"], src["duration"],
+                    src["asset_ids"], src["variant_ids"],
+                    src["shot_size"], src["camera_move"], src["aspect"], src["style"],
+                    src["negative_prompt"], src["transition"] or "cut",
+                    src["reference_requirements"],
+                ),
+            )
+            touch(conn, "episode", episode_id)
+            return conn.execute("SELECT * FROM shot WHERE id = ?", (cursor.lastrowid,)).fetchone()
 
 
 class ImageSlotDataError(ValueError):

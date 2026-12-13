@@ -57,7 +57,8 @@ def _tend(content: str) -> str:
 
 
 def create_document(project_id: int, episode_id: int | None, kind: str,
-                    title: str, content: str, actor: str) -> dict:
+                    title: str, content: str, actor: str, *,
+                    commit_message: str | None = None) -> dict:
     """建一份文档：定路径 → 落盘 → 提交 → 记元数据。
 
     顺序是"文件在前、库在后"：路径与提交都成了才有行，
@@ -73,7 +74,8 @@ def create_document(project_id: int, episode_id: int | None, kind: str,
                              lambda p: docs.path_taken(p) or gitrepo.path_has_history(p))
     atomic_write(rel_path, content)
     try:
-        commit = gitrepo.commit_file(rel_path, f"新建 {kind}：{title}", actor)
+        commit = gitrepo.commit_file(
+            rel_path, commit_message or f"新建 {kind}：{title}", actor)
     except gitrepo.GitError:
         # 提交不上就撤销整个动作：文件删掉、不建行。
         # 留下一个没有历史的文件，等于把"正文有、历史无"这种状态塞进工作区。

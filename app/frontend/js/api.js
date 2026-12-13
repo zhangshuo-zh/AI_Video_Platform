@@ -393,6 +393,7 @@ export const api = {
   // 创作单元 / 分镜 / 资产
   episodes: (pid) => get(`/api/projects/${pid}/episodes`),
   createEpisode: (pid, title) => send('POST', `/api/projects/${pid}/episodes`, { title }),
+  updateEpisode: (id, title) => send('PUT', `/api/episodes/${id}`, { title }),
   // 这三个 DELETE 原来漏了 .then(toJson)，返回的是原始 Response：
   // 后端 403/409/500 也照样"成功"，页面刷新一下就像真删掉了。
   // 204 没响应体，toJson 会回 null，调用方本来也不看返回值。
@@ -407,6 +408,8 @@ export const api = {
   createShot: (eid, body) => send('POST', `/api/episodes/${eid}/shots`, body),
   // 整体改一镜：内容／提示词／时长／引用资产；镜号与所属集不在可改范围
   updateShot: (id, body) => send('PUT', `/api/shots/${id}`, body),
+  reorderShots: (eid, shotIds) => send('PUT', `/api/episodes/${eid}/shots/reorder`, { shot_ids: shotIds }),
+  duplicateShot: (id) => send('POST', `/api/shots/${id}/duplicate`),
   deleteShot: (id) => send('DELETE', `/api/shots/${id}`),
 
   // 文档（W05）：元数据在库里、正文在工作区里、版本在 Git 里。
@@ -436,7 +439,7 @@ export const api = {
     })),
   docAiSubmit: (id, body) => send('POST', `/api/documents/${id}/ai-jobs`, body),
   docAiJob: (id, jobId) => get(`/api/documents/${id}/ai-jobs/${jobId}`),
-  docAiApply: (id, jobId) => send('POST', `/api/documents/${id}/ai-jobs/${jobId}/apply`),
+  docAiApply: (id, jobId, body) => send('POST', `/api/documents/${id}/ai-jobs/${jobId}/apply`, body),
 
   // 文本抽取（W13）：计价是同一条文本默认轨；候选要人确认才入资产。
   extractOptions: (pid, docId) => get(`/api/projects/${pid}/extract/options?doc_id=${docId}`),

@@ -14,8 +14,9 @@ class ExtractSubmitIn(BaseModel):
     project_id: int
     doc_id: int
     instruction: str = Field(default="", max_length=2000)
-    estimate: JobEstimateIn
+    estimate: JobEstimateIn | None = None
     user_confirmed_cloud: bool = False
+    force: bool = False
 
 
 
@@ -90,8 +91,10 @@ class ExtractionOptionsOut(BaseModel):
     model_config = ConfigDict(extra="allow")
     doc_id: int
     doc_title: str = ""
+    episode_id: int | None = None
     version: str = ""
     chars: int = 0
+    execution_mode: str = "cloud"
     provider: str = ""
     model: str = ""
     unit: str = ""

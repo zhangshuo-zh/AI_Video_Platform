@@ -36,6 +36,8 @@ def _ollama(job, params: dict, outputs: Path, model: str) -> RunSpec:
     prompt = job["prompt_snapshot"] or ""
     if "JSON 数组" in prompt and "只输出一个 JSON 数组" in prompt:
         request["format"] = {"type": "array", "items": {"type": "object"}}
+    elif "只输出一个 JSON 对象" in prompt:
+        request["format"] = "json"
     request_path.write_text(json.dumps(request, ensure_ascii=False, indent=2),
                             encoding="utf-8")
     argv = [sys.executable, str(LLM_RUNNER), str(request_path)]

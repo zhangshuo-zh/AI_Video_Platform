@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -26,6 +27,14 @@ SUPPORTED_ITEM_KINDS = ("character", "scene", "prop", "shot")
 
 class ExtractInvalid(Exception):
     """输入或模型输出不成立。路由按场景回 422／409。"""
+
+
+def instruction_hash(instruction: str) -> str:
+    """对额外要求做规范化哈希；空要求保持空串以兼容历史记录。"""
+    clean = (instruction or "").strip()[:2000]
+    if not clean:
+        return ""
+    return "sha256:" + hashlib.sha256(clean.encode("utf-8")).hexdigest()
 
 
 def build_prompt(doc_title: str, content: str, instruction: str = "") -> tuple[str, dict]:

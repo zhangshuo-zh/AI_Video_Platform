@@ -39,7 +39,7 @@ from models import (AssetCandidateReviewIn, AssetImageBatchIn, AssetReferenceRep
                     AssetGenPreviewOut, AssetImageImportIn, AssetImageImportOut, AssetImagePurposeIn,
                     AssetImpactOut, AssetIn, AssetOut, AssetProfileIn, AssetProfileOut,
                     AssetReversePromptIn, AssetReversePromptOut, AssetShotOut, EpisodeIn, EpisodeOut,
-                    EpisodeStatusIn, ShotExtractFrameIn, ShotExtractFrameOut, ShotIn, ShotOut,
+                    EpisodeStatusIn, ShotExtractFrameIn, ShotExtractFrameOut, ShotIn, ShotOut, ShotReorderIn,
                     VariantIn, VariantOut, VariantUpdateIn)
 from repositories.content import variants as variant_repo
 from asset_studio_pkg import batches as asset_batches
@@ -78,6 +78,13 @@ def create_episode(project_id: int, payload: EpisodeIn,
                    user=Depends(require_permission("doc:write"))) -> EpisodeOut:
     ensure(user, project_id, "write")
     return _content_call(content_units.create_episode, project_id, payload)
+
+
+@router.put("/episodes/{episode_id}", response_model=EpisodeOut)
+def rename_episode(episode_id: int, payload: EpisodeIn,
+                   user=Depends(require_permission("doc:write"))) -> EpisodeOut:
+    ensure_by("episode", episode_id, user, "write", "创作单元")
+    return _content_call(content_units.rename_episode, episode_id, payload)
 
 
 @router.patch("/episodes/{episode_id}/status", response_model=EpisodeOut)
@@ -174,6 +181,21 @@ def update_shot(shot_id: int, payload: ShotIn,
     project = ensure_by("shot", shot_id, user, "write", "镜头")
     return _content_call(content_units.update_shot, shot_id, payload, int(project["id"]))
 
+
+
+@router.put("/episodes/{episode_id}/shots/reorder", response_model=list[ShotOut])
+def reorder_shots(episode_id: int, payload: ShotReorderIn,
+                  user=Depends(require_permission("doc:write"))) -> list[ShotOut]:
+    ensure_by("episode", episode_id, user, "write", "创作单元")
+    return _content_call(content_units.reorder_shots, episode_id, payload)
+
+
+@router.post("/shots/{shot_id}/duplicate", response_model=ShotOut,
+             status_code=http_status.HTTP_201_CREATED)
+def duplicate_shot(shot_id: int,
+                   user=Depends(require_permission("doc:write"))) -> ShotOut:
+    ensure_by("shot", shot_id, user, "write", "镜头")
+    return _content_call(content_units.duplicate_shot, shot_id)
 
 
 @router.delete("/shots/{shot_id}", status_code=http_status.HTTP_204_NO_CONTENT)

@@ -49,18 +49,16 @@ def extraction_options(project_id: int, doc_id: int,
     doc = _doc(project_id, doc_id, user, "read")
     try:
         data = services.read_content(doc)
-        route = services.text_ai_route()
+        route = services.text_ai_route(probe_service=True)
     except (PathError, OSError) as exc:
         raise HTTPException(status_code=422, detail="无法读取抽取原文，请检查文档文件与访问权限") from exc
     except docai.DocAiInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    price = route["price"]
     return {
         "doc_id": doc["id"], "doc_title": doc["title"],
+        "episode_id": doc["episode_id"],
         "version": data["version"], "chars": len(data["content"]),
-        "provider": route["provider"], "model": route["model"].code,
-        "unit": price.unit, "unit_price_micros": price.amount_micros,
-        "currency": price.currency, "source": price.source,
+        **services.text_route_pricing(route),
         "estimated_quantity": extraction.estimate_quantity(len(data["content"])),
         # 同样是估算，口径与文档 AI 那处共用一份（`docai.estimate_meta`）：
         # 两处都写着「预计费用」，若一处说了"这是估算"、另一处不说，

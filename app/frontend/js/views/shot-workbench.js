@@ -1,7 +1,8 @@
 import { openShotTask, readReworkDraft, reworkPrefill, SHOT_TASK_GROUPS, shotTaskFocus, taskAtCursor, taskCursor } from '../episode-work.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { bindModalDismiss, escapeHtml, run } from '../util.js';
+import { bindModalDismiss, escapeHtml, mergeShotSpecsToPrompt, run } from '../util.js';
+import { ASSET_KIND_LABELS } from '../enums.js';
 import { getParam, getShotEntry, setJobPrefill, setParam, setReviewReturn, setShotEntry, setSub } from '../navstate.js';
 import { renderView } from '../router.js';
 import { jobLabel, jobTone, publicStatus } from '../validation.js';
@@ -252,6 +253,7 @@ function refsBlock(d) {
     : '<p class="hint">没有指定形态（人物的哪套衣服）。</p>';
   const missing = [...r.missing_assets.map((x) => `#${x}`), ...r.missing_variants.map((x) => `形态#${x}`)];
   return `
+  ${store.can('doc:write') ? '<div class="actions"><button type="button" class="btn sm" id="sw-edit-refs">编辑引用资产</button></div>' : ''}
   <h3 class="drawer-h">人物／场景／道具</h3>${assets}
   ${missing.length ? `<p class="modal-err">引用了不存在的东西：${missing.join('、')}——这是阻塞项，提交生成会被拦。</p>` : ''}
   <h3 class="drawer-h">形态</h3>${vs}`;
@@ -515,7 +517,13 @@ export default {
           <label for="sw-summary">内容摘要</label>
           <input class="ctl" id="sw-summary" maxlength="500" value="${escapeHtml(d.setting.summary)}">
           <label for="sw-prompt">生成提示词</label>
-          <input class="ctl" id="sw-prompt" maxlength="2000" value="${escapeHtml(d.setting.prompt)}">
+          <div>
+            <input class="ctl" id="sw-prompt" maxlength="2000" value="${escapeHtml(d.setting.prompt)}">
+            <div class="row u-gap-6 u-mt-6">
+              <button type="button" class="btn xs" id="sw-merge-spec"
+                      title="把下方填写的景别、运镜与镜头风格拼入提示词">把景别/运镜/风格并进提示词</button>
+            </div>
+          </div>
           <label for="sw-duration">时长（秒）</label>
           <input class="ctl" id="sw-duration" type="number" min="1" max="60" step="0.5" value="${d.setting.duration}">
           <label for="sw-size">景别</label>
@@ -542,11 +550,27 @@ export default {
             `<option value="${k}"${k === (d.setting.transition || 'cut') ? ' selected' : ''}>${lbl}</option>`).join('')}</select>
         </div>
         <p class="modal-meta">景别／运镜／比例／风格／负面提示词这几栏今天只是生产语言：
-          执行器不读它们，改了也不会让已生成的产物判过期。要改引用资产请回分镜表。</p>
+          执行器不读它们，改了也不会让已生成的产物判过期；可通过「把景别/运镜/风格并进提示词」一键写入提示词。</p>
         <p class="modal-err" id="sw-error"></p></div>
         <div class="modal-actions"><button class="btn" data-close="sw-modal">取消</button>
           <button class="btn primary" id="sw-save">保存设定</button></div>
       </div></div>
+      ${store.can('doc:write') ? `
+      <div class="modal" id="sw-refs-modal" hidden><div class="modal-box wide">
+        <div class="modal-head neutral">编辑本镜引用资产与形态</div>
+        <div class="modal-body">
+          <div class="shot-pick">
+            <input id="swr-q" class="ctl" placeholder="搜名字、标签或别名">
+            <div id="swr-assets" class="asset-pick"></div>
+            <div id="swr-variants" class="variant-pick"></div>
+          </div>
+          <p class="modal-err" id="swr-error"></p>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" type="button" id="swr-cancel">取消</button>
+          <button class="btn primary" type="button" id="swr-save">保存引用</button>
+        </div>
+      </div></div>` : ''}
       ${(() => {
         const candidates = (d.videos.jobs || []).filter(
           (j) => videoArtifactIndex(j) >= 0,
@@ -804,7 +828,7 @@ export default {
       const prefillParams = {};
       if (firstFrameVal) prefillParams.image = firstFrameVal;
       if (lastFrameVal) prefillParams.last_frame_image = lastFrameVal;
-      setJobPrefill({ projectId: store.currentId, episodeId: store.currentEpisodeId,
+      setJobPrefill({ projectId: store.currentId, episodeId: currentShotData?.episode_id || store.currentEpisodeId,
         shotId: Number(shotId), capability: 'video',
         // 同一镜的生成入口，场景键与分镜页那一处一致（`shot_video`）。
         sceneKey: 'shot_video',
@@ -859,7 +883,8 @@ export default {
       // 人物与场景清空——那是"改个景别把整镜引用洗掉"的事故，不是保存设定。
       let cur = null;
       try {
-        const rows = await api.shots(store.currentEpisodeId || 0);
+        const epId = currentShotData?.episode_id || store.currentEpisodeId || 0;
+        const rows = await api.shots(epId);
         cur = rows.find((s) => s.id === shotId);
       } catch (err) {
         if (errEl) errEl.textContent = '读不回这一镜的现有引用，已停止保存：' + (err.message || '未知错误');
@@ -900,7 +925,171 @@ export default {
         if (closeModal) root.querySelector('#sw-modal').hidden = true;
         window.dispatchEvent(new CustomEvent('app:refresh'));
       }
+      return Boolean(ok);
     };
+
+    root.querySelector('#sw-merge-spec')?.addEventListener('click', () => {
+      const promptEl = root.querySelector('#sw-prompt');
+      if (!promptEl) return;
+      promptEl.value = mergeShotSpecsToPrompt(promptEl.value, {
+        shot_size: root.querySelector('#sw-size')?.value || '',
+        camera_move: root.querySelector('#sw-move')?.value || '',
+        style: root.querySelector('#sw-style')?.value || '',
+      });
+      promptEl.focus();
+    });
+
+    const refsModal = root.querySelector('#sw-refs-modal');
+    if (refsModal) {
+      let refEdit = null;
+      const closeRefs = () => { refEdit = null; refsModal.hidden = true; };
+
+      const paintRefVariants = async () => {
+        const box = root.querySelector('#swr-variants');
+        if (!box || !refEdit) return;
+        const edit = refEdit;
+        const req = (edit.variantReq || 0) + 1;
+        edit.variantReq = req;
+        const selectedAssets = [...edit.selected]
+          .map((id) => edit.assets.find((a) => a.id === id))
+          .filter(Boolean);
+        if (!selectedAssets.length) {
+          edit.variantsLoading = false;
+          edit.sel.clear();
+          box.innerHTML = '';
+          return;
+        }
+        edit.variantsLoading = true;
+        for (const a of selectedAssets) {
+          if (edit.variants[a.id] === undefined) {
+            try {
+              edit.variants[a.id] = await api.assetVariants(a.id);
+            } catch (e) {
+              edit.variants[a.id] = null;
+              edit.variantErr[a.id] = e.message || String(e);
+            }
+          }
+        }
+        if (refEdit !== edit || edit.variantReq !== req) return;
+        edit.variantsLoading = false;
+        const all = selectedAssets.flatMap((a) => edit.variants[a.id] || []);
+        const loadedIds = new Set(all.map((v) => v.id));
+        const allLoaded = selectedAssets.every((a) => Array.isArray(edit.variants[a.id]));
+        for (const v of all) edit.variantOwners.set(v.id, v.asset_id);
+        for (const id of edit.sel) {
+          const owner = edit.variantOwners.get(id);
+          if ((owner && !edit.selected.has(owner)) || (allLoaded && !loadedIds.has(id))) edit.sel.delete(id);
+        }
+        box.innerHTML = selectedAssets.map((a) => {
+          const list = edit.variants[a.id];
+          if (list === null) {
+            return `<div class="pick-block"><div class="pick-grp">${escapeHtml(a.name)} 的形态</div>
+              <span class="t-desc">读不到：${escapeHtml(edit.variantErr[a.id] || '未知错误')}</span></div>`;
+          }
+          if (!list.length) {
+            return `<div class="pick-block"><div class="pick-grp">${escapeHtml(a.name)} 的形态</div>
+              <span class="t-desc">暂无形态</span></div>`;
+          }
+          const chips = list.map((v) => `<button type="button" class="chip ${edit.sel.has(v.id) ? 'blue' : 'plain'}"
+            data-swr-variant="${v.id}">${escapeHtml(v.name)}</button>`).join('');
+          return `<div class="pick-block"><div class="pick-grp">${escapeHtml(a.name)} 的形态</div>
+            <div class="pick-row">${chips}</div></div>`;
+        }).join('');
+        box.querySelectorAll('[data-swr-variant]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = Number(btn.dataset.swrVariant);
+            if (edit.sel.has(id)) edit.sel.delete(id);
+            else edit.sel.add(id);
+            void paintRefVariants();
+          });
+        });
+      };
+
+      const paintRefAssets = () => {
+        const box = root.querySelector('#swr-assets');
+        if (!box || !refEdit) return;
+        const edit = refEdit;
+        const q = edit.query.trim().toLowerCase();
+        const match = (a) => !q || [a.name, a.kind_label, a.summary, ...(a.aliases || []), ...(a.tags || [])]
+          .join(' ').toLowerCase().includes(q);
+        const blocks = [];
+        Object.entries(ASSET_KIND_LABELS).forEach(([kind, label]) => {
+          const list = edit.assets.filter((a) => a.kind === kind && match(a));
+          if (!list.length) return;
+          const chips = list.map((a) => `<button type="button" class="chip ${edit.selected.has(a.id) ? 'blue' : 'plain'}"
+            data-swr-asset="${a.id}">${escapeHtml(a.name)}</button>`).join('');
+          blocks.push(`<div class="pick-block"><div class="pick-grp">${label}</div><div class="pick-row">${chips}</div></div>`);
+        });
+        const picked = [...edit.selected].map((id) => {
+          const a = edit.assets.find((x) => x.id === id);
+          return `<button type="button" class="chip green" data-swr-unpick="${id}">${escapeHtml(a ? a.name : `#${id}`)} ×</button>`;
+        });
+        box.innerHTML = `${picked.length ? `<div class="pick-picked"><span class="grp">已选 ${picked.length}</span>${picked.join(' ')}</div>` : ''}
+          <div class="pick-list">${blocks.length ? blocks.join('') : '<span class="t-dim">没有匹配的资产。</span>'}</div>`;
+        const toggleAsset = (id) => {
+          if (edit.selected.has(id)) {
+            edit.selected.delete(id);
+            for (const [vid, owner] of edit.variantOwners) {
+              if (owner === id) edit.sel.delete(vid);
+            }
+          } else {
+            edit.selected.add(id);
+          }
+          paintRefAssets();
+          void paintRefVariants();
+        };
+        box.querySelectorAll('[data-swr-asset]').forEach((btn) =>
+          btn.addEventListener('click', () => toggleAsset(Number(btn.dataset.swrAsset))));
+        box.querySelectorAll('[data-swr-unpick]').forEach((btn) =>
+          btn.addEventListener('click', () => toggleAsset(Number(btn.dataset.swrUnpick))));
+      };
+
+      root.querySelector('#sw-edit-refs')?.addEventListener('click', async () => {
+        const r = currentShotData?.refs || { assets: [], variants: [] };
+        refEdit = {
+          selected: new Set((r.assets || []).map((a) => a.id)),
+          sel: new Set((r.variants || []).map((v) => v.id)),
+          assets: [],
+          variants: {},
+          variantErr: {},
+          variantOwners: new Map((r.variants || []).map((v) => [v.id, v.asset_id])),
+          query: '',
+          variantsLoading: false,
+        };
+        const errEl = root.querySelector('#swr-error');
+        if (errEl) errEl.textContent = '';
+        const qEl = root.querySelector('#swr-q');
+        if (qEl) {
+          qEl.value = '';
+          qEl.oninput = () => { if (refEdit) { refEdit.query = qEl.value; paintRefAssets(); } };
+        }
+        refsModal.hidden = false;
+        try {
+          refEdit.assets = await api.assets(projectId);
+        } catch (err) {
+          if (errEl) errEl.textContent = err.message || '读取资产清单失败';
+          return;
+        }
+        paintRefAssets();
+        void paintRefVariants();
+      });
+
+      root.querySelector('#swr-save')?.addEventListener('click', async () => {
+        if (!refEdit) return;
+        const errEl = root.querySelector('#swr-error');
+        if (refEdit.variantsLoading) {
+          if (errEl) errEl.textContent = '请等形态读取完成。';
+          return;
+        }
+        const selectedIds = [...refEdit.selected];
+        const variantIds = [...refEdit.sel];
+        const ok = await saveShotFields(errEl, () => ({ asset_ids: selectedIds, variant_ids: variantIds }));
+        if (ok) closeRefs();
+      });
+      root.querySelector('#swr-cancel')?.addEventListener('click', closeRefs);
+      refsModal.addEventListener('click', (e) => { if (e.target === refsModal) closeRefs(); });
+      bindModalDismiss(refsModal, closeRefs);
+    }
 
     root.querySelector('#sw-save')?.addEventListener('click', () => saveShotFields(
       root.querySelector('#sw-error'),

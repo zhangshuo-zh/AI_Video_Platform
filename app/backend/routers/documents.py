@@ -14,7 +14,7 @@
   "这不在你的可见范围内"（util.whyHint），而真实情况是"库里有记录、盘上没文件"，
   那是两套事实来源对不上，得说清楚。
 """
-from fastapi import APIRouter, Depends, HTTPException, status as http_status
+from fastapi import APIRouter, Body, Depends, HTTPException, status as http_status
 
 import docai
 import gitrepo
@@ -22,7 +22,7 @@ import services
 from access import ensure, ensure_by
 from config import LOCK_MINUTES
 from deps import actor_name, require_permission
-from models import (DocAiApplyOut, DocAiJobOut, DocAiOptionsOut, DocAiPreviewOut,
+from models import (DocAiApplyIn, DocAiApplyOut, DocAiJobOut, DocAiOptionsOut, DocAiPreviewOut,
                     DocAiSubmitIn, DocContentIn, DocContentOut, DocDiffOut, DocLockOut,
                     DocStatusIn, DocumentIn, DocumentOut, DocSaveOut, DocVersionOut,
                     DocumentUpdateIn)
@@ -373,21 +373,29 @@ def get_ai_job(doc_id: int, job_id: int,
 
 @router.post("/documents/{doc_id}/ai-jobs/{job_id}/apply", response_model=DocAiApplyOut)
 def apply_ai_job(doc_id: int, job_id: int,
+                 payload: DocAiApplyIn | None = Body(default=None),
                  user=Depends(require_permission("doc:write"))) -> DocAiApplyOut:
-    """把成功的结果写回正文：写盘 + Git 提交 + 更新元数据，一次原子保存。
+    """把成功的结果写回正文（或将剧本化结果另存为新剧本）：写盘 + Git 提交 + 更新元数据。
 
     失败的任何一步都不会让正文半新半旧：`save_content` 先写临时文件再
     `os.replace`，Git 失败会把上一版写回去。版本号只在文件真的落盘后前进。
     """
     row = _load(doc_id, user, "write")
+    body = payload or DocAiApplyIn()
     result = _ai_errors(lambda: services.apply_doc_ai(
-        row, job_id, actor_name(user), user["id"]))
+        row, job_id, actor_name(user), user["id"],
+        mode=body.mode, title=body.title))
     saved, ref, job = result["saved"], result["ref"], result["job"]
     out_row = saved["row"]
+    created = result.get("created")
     return DocAiApplyOut(
         id=out_row["id"], version=saved["version"],
         git_commit=out_row["git_commit"], changed=saved["changed"],
         updated_at=out_row["updated_at"], job_id=job["id"],
         operation=ref["operation"],
         operation_label=ref.get("operation_label")
-        or docai.operation_label(ref["operation"]))
+        or docai.operation_label(ref["operation"]),
+        apply_target=result.get("apply_target", "inplace"),
+        created_doc_id=created["id"] if created else None,
+        created_doc_kind=created["kind"] if created else None,
+        created_doc_title=created["title"] if created else None)

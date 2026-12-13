@@ -108,6 +108,7 @@ class DocAiOptionsOut(BaseModel):
     """
     operation: str
     operation_label: str
+    execution_mode: str = "cloud"
     provider: str
     model: str
     unit: str
@@ -141,7 +142,7 @@ class DocAiSubmitIn(BaseModel):
     start: int = Field(default=0, ge=0, le=2_000_000)
     end: int = Field(default=0, ge=0, le=2_000_000)
     selection_text: str = Field(default="", max_length=40000)
-    estimate: JobEstimateIn
+    estimate: JobEstimateIn | None = None
     user_confirmed_cloud: bool = False
 
 
@@ -204,11 +205,21 @@ class DocSaveOut(BaseModel):
 
 
 
+class DocAiApplyIn(BaseModel):
+    """应用 AI 结果的模式：原地写回，或把剧本化结果另存为新剧本。"""
+    mode: Literal["inplace", "save_as_script"] = "inplace"
+    title: str = Field(default="", max_length=80)
+
+
 class DocAiApplyOut(DocSaveOut):
-    """应用 AI 结果后回的和保存同一份字段，另带来源作业与操作。"""
+    """应用 AI 结果后回的和保存同一份字段，另带来源作业、操作与目标文档。"""
     job_id: int
     operation: str
     operation_label: str
+    apply_target: str = "inplace"
+    created_doc_id: int | None = None
+    created_doc_kind: str | None = None
+    created_doc_title: str | None = None
 
 
 

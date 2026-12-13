@@ -8,7 +8,7 @@ from db import transaction
 from schemas.content import clean_appearance_attrs
 from models import (ASSET_KINDS, asset_version, EpisodeAssetPresetIn, AssetCoverIn, AssetIn, AssetOut, AssetProfileIn, AssetProfileOut,
                     AssetShotOut, EpisodeIn, EpisodeOut, EpisodeStatusIn, profile_version,
-                    ShotIn, ShotOut, ShotReferenceRequirement,
+                    ShotIn, ShotOut, ShotReferenceRequirement, ShotReorderIn,
                     VariantOut)
 from repositories.content import _images_of, assets, episodes, shots
 from repositories.content import profiles as profile_repo
@@ -38,6 +38,17 @@ def set_episode_status(episode_id: int, payload: EpisodeStatusIn) -> EpisodeOut:
     权限走 doc:write——改集状态的东家是创作中心，项目中心只显示不改。
     """
     row = episodes.set_status(episode_id, payload.status)
+    if row is None:
+        raise ContentOperationError(status_code=404, detail="创作单元不存在")
+    return EpisodeOut.from_row(row)
+
+
+def rename_episode(episode_id: int, payload: EpisodeIn) -> EpisodeOut:
+    """重命名创作单元（集）。"""
+    title = payload.title.strip()
+    if not title:
+        raise ContentOperationError(status_code=422, detail="标题不能为空")
+    row = episodes.rename(episode_id, title)
     if row is None:
         raise ContentOperationError(status_code=404, detail="创作单元不存在")
     return EpisodeOut.from_row(row)
@@ -237,6 +248,33 @@ def update_shot(shot_id: int, payload: ShotIn, project_id: int) -> ShotOut:
 def delete_shot(shot_id: int) -> None:
     if not shots.delete(shot_id):
         raise ContentOperationError(status_code=404, detail="镜头不存在")
+
+
+def reorder_shots(episode_id: int, payload: ShotReorderIn) -> list[ShotOut]:
+    """整集镜头重排：校验目标序列与当前分集全量镜头一致后，在事务内更新 seq。"""
+    if episodes.get(episode_id) is None:
+        raise ContentOperationError(status_code=404, detail="创作单元不存在")
+    requested = [int(x) for x in payload.shot_ids]
+    if len(set(requested)) != len(requested):
+        raise ContentOperationError(status_code=422, detail="镜头顺序列表存在重复编号")
+    with transaction():
+        current = [int(r["id"]) for r in shots.list_by_episode(episode_id)]
+        if len(requested) != len(current) or set(requested) != set(current):
+            raise ContentOperationError(
+                status_code=422,
+                detail="镜头清单与当前分集不一致，请刷新后重试",
+            )
+        shots.reorder(episode_id, requested)
+    return list_shots(episode_id)
+
+
+def duplicate_shot(shot_id: int) -> ShotOut:
+    """复制一镜并插入到原镜正后方。"""
+    with transaction():
+        row = shots.duplicate(shot_id)
+    if row is None:
+        raise ContentOperationError(status_code=404, detail="镜头不存在")
+    return ShotOut.from_row(row, variant_labels=_variant_labels([dict(row)]).get(int(row["id"]), {}))
 
 
 def list_assets(project_id: int, kind: str | None, scope: str) -> list[AssetOut]:

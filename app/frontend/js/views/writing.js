@@ -1,8 +1,8 @@
-import { newDocModal, aiModalHtml, extractModalHtml } from './writing-modals.js';
+import { newDocModal, editDocMetaModal, renameEpisodeModal, aiModalHtml, extractModalHtml } from './writing-modals.js';
 import { guardEdit, setEditSession } from '../edit-session.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindRetryButtons, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, errorBox, errorLine, formatMoney, run, subChipRow,
+import { bindRetryButtons, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, errorBox, errorLine, formatMoney, mergeShotSpecsToPrompt, run, subChipRow,
          pulseSaved } from '../util.js';
 import { JOB_TERMINAL, jobLabel, jobTone, publicStatus } from '../validation.js';
 import { ASSET_KIND_LABELS, unitLabel } from '../enums.js';
@@ -285,6 +285,7 @@ async function renderDocs(tab, subRow) {
     </div>
 
     ${newDocModal(project.id)}
+    ${editDocMetaModal()}
     ${aiModalHtml()}
     ${extractModalHtml()}
   </section>`;
@@ -306,6 +307,10 @@ function editorHtml(doc) {
             ${Object.entries(DOC_STATUS).map(([key, [text]]) => `
               <option value="${key}"${key === doc.status ? ' selected' : ''}>${text}</option>`).join('')}
           </select>
+          <button class="btn sm" id="doc-meta-edit"
+                  data-doc-title="${escapeHtml(doc.title)}"
+                  data-doc-ep="${doc.episode_id ?? ''}"
+                  title="修改文档标题或所属创作单元，不丢失未保存正文">改标题/分集</button>
           <button class="btn sm" id="doc-ai"
                   title="起草／扩写／续写／润色／剧本化／提示词；结果先看 diff，确认后才写回">AI 改写</button>
           <button class="btn sm" id="doc-extract"
@@ -411,6 +416,75 @@ function mountDocs(root, tab) {
     });
   });
 
+  /* ---------- 新建与修改元信息共用的分集下拉 ＋ 快捷建集 ---------- */
+  const populateEpisodeSelect = async (selectEl, selectedId) => {
+    if (!selectEl) return;
+    selectEl.innerHTML = '<option value="">全项目共用（总纲、人物小传这一类）</option>';
+    try {
+      const eps = await api.episodes(store.currentId);
+      eps.forEach((ep) => {
+        const opt = document.createElement('option');
+        opt.value = String(ep.id);
+        opt.textContent = `第 ${ep.seq} 集 · ${ep.title}`;
+        selectEl.appendChild(opt);
+      });
+      if (selectedId != null && selectedId !== '') {
+        selectEl.value = String(selectedId);
+      }
+    } catch { /* 拉不到就只给"全项目共用"，不挡弹窗 */ }
+  };
+
+  const bindQuickEpisode = (modalEl, prefix) => {
+    const box = modalEl?.querySelector(`#${prefix}-ep-box`);
+    const selectEl = modalEl?.querySelector(`#${prefix}-ep`);
+    const createRow = modalEl?.querySelector(`#${prefix}-ep-create-row`);
+    const inputEl = modalEl?.querySelector(`#${prefix}-ep-quick-title`);
+    const btnEl = modalEl?.querySelector(`#${prefix}-ep-quick-add`);
+    if (!box || !selectEl || !createRow || !inputEl || !btnEl) {
+      return { resetMode: () => {}, resolveEpisodeId: async () => (selectEl?.value ? Number(selectEl.value) : null) };
+    }
+    let mode = 'select';
+    const setMode = (next) => {
+      mode = next === 'create' ? 'create' : 'select';
+      box.querySelectorAll('[data-ep-mode]').forEach((b) => b.classList.toggle('on', b.dataset.epMode === mode));
+      selectEl.hidden = mode === 'create';
+      createRow.hidden = mode !== 'create';
+      if (mode === 'create') inputEl.focus();
+    };
+    box.querySelectorAll('[data-ep-mode]').forEach((b) => {
+      b.addEventListener('click', () => setMode(b.dataset.epMode));
+    });
+    const quickCreate = async () => {
+      const title = inputEl.value.trim();
+      if (!title) { inputEl.focus(); return undefined; }
+      let created = null;
+      const ok = await run('新建一集', async () => {
+        created = await api.createEpisode(store.currentId, title);
+        await store.loadEpisodes(store.currentId);
+      }, { btn: btnEl });
+      if (!ok || !created) return undefined;
+      const opt = document.createElement('option');
+      opt.value = String(created.id);
+      opt.textContent = `第 ${created.seq} 集 · ${created.title}`;
+      selectEl.appendChild(opt);
+      selectEl.value = String(created.id);
+      inputEl.value = '';
+      setMode('select');
+      return created.id;
+    };
+    btnEl.addEventListener('click', quickCreate);
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); quickCreate(); }
+    });
+    return {
+      resetMode: () => { inputEl.value = ''; setMode('select'); },
+      resolveEpisodeId: async () => {
+        if (mode === 'create') return await quickCreate();
+        return selectEl.value ? Number(selectEl.value) : null;
+      },
+    };
+  };
+
   /* ---------- 新建（弹窗）：低频动作不占主页面 ---------- */
   const modal = root.querySelector('#nd-modal');
   if (modal) {
@@ -419,20 +493,12 @@ function mountDocs(root, tab) {
     const epEl = root.querySelector('#nd-ep');
     const saveBtn = root.querySelector('#nd-save');
     const close = () => { modal.hidden = true; saveBtn.disabled = false; };
+    const epPicker = bindQuickEpisode(modal, 'nd');
 
     root.querySelector('#doc-new')?.addEventListener('click', async () => {
       titleEl.value = ''; bodyEl.value = '';
-      epEl.innerHTML = '<option value="">全项目共用（总纲、人物小传这一类）</option>';
-      // 集名单现取：这一页是集的东家，选项必须和分镜那一栏看到的是同一份名单
-      try {
-        const eps = await api.episodes(store.currentId);
-        eps.forEach((ep) => {
-          const opt = document.createElement('option');
-          opt.value = ep.id;
-          opt.textContent = `第 ${ep.seq} 集 · ${ep.title}`;
-          epEl.appendChild(opt);
-        });
-      } catch { /* 拉不到就只给"全项目共用"，不挡新建 */ }
+      epPicker.resetMode();
+      await populateEpisodeSelect(epEl, store.currentEpisodeId ?? '');
       modal.hidden = false;
       titleEl.focus();
     });
@@ -440,12 +506,14 @@ function mountDocs(root, tab) {
     const create = async () => {
       const title = titleEl.value.trim();
       if (!title) { titleEl.focus(); return; }
-            let created = null;
+      const episodeId = await epPicker.resolveEpisodeId();
+      if (episodeId === undefined) return;
+      let created = null;
       const ok = await run('新建', async () => {
         created = await api.createDocument(store.currentId, {
           kind: TAB_KIND[tab],
           title,
-          episode_id: epEl.value ? Number(epEl.value) : null,
+          episode_id: episodeId,
           content: bodyEl.value,
         }, { btn: saveBtn });
       });
@@ -459,6 +527,43 @@ function mountDocs(root, tab) {
     root.querySelector('#nd-cancel')?.addEventListener('click', close);
     modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
     bindModalDismiss(modal, close);
+  }
+
+  /* ---------- 修改文档标题与挂靠分集（不重置编辑器未保存草稿） ---------- */
+  const metaModal = root.querySelector('#dm-modal');
+  if (metaModal) {
+    const titleEl = root.querySelector('#dm-title');
+    const epEl = root.querySelector('#dm-ep');
+    const saveBtn = root.querySelector('#dm-save');
+    const close = () => { metaModal.hidden = true; saveBtn.disabled = false; };
+    const epPicker = bindQuickEpisode(metaModal, 'dm');
+
+    root.querySelector('#doc-meta-edit')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      titleEl.value = btn.dataset.docTitle || '';
+      epPicker.resetMode();
+      await populateEpisodeSelect(epEl, btn.dataset.docEp || '');
+      metaModal.hidden = false;
+      titleEl.focus();
+    });
+
+    const saveMeta = async () => {
+      const title = titleEl.value.trim();
+      if (!title) { titleEl.focus(); return; }
+      const episodeId = await epPicker.resolveEpisodeId();
+      if (episodeId === undefined) return;
+      const ok = await run('保存文档信息', () => api.updateDocument(pickedDocId, {
+        title,
+        episode_id: episodeId,
+      }), { btn: saveBtn });
+      if (!ok) return;
+      close();
+      refresh();
+    };
+    saveBtn?.addEventListener('click', saveMeta);
+    root.querySelector('#dm-cancel')?.addEventListener('click', close);
+    metaModal.addEventListener('click', (e) => { if (e.target === metaModal) close(); });
+    bindModalDismiss(metaModal, close);
   }
 
   /* ---------- 编辑器 ---------- */
@@ -655,9 +760,12 @@ function mountDocs(root, tab) {
       const start = ta.selectionStart ?? 0;
       const end = ta.selectionEnd ?? 0;
       const selected = ta.value.slice(start, end);
+      const docTitle = root.querySelector('.card-head h2')?.textContent?.trim() || '未命名';
       closeAi();
       ai = {
         docId,
+        docTitle,
+        scriptTitle: `${docTitle}（剧本）`.slice(0, 80),
         operation: 'polish',
         scope: selected.trim() ? 'selection' : 'document',
         start, end, text: selected,
@@ -690,8 +798,9 @@ function mountDocs(root, tab) {
       closeEx();
       ex = {
         docId, pid: store.currentId, options: null, run: null,
-        items: [], assets: [], kind: 'character', error: '', busy: false,
-        instruction: '', confirm: false, timer: null,
+        items: [], assets: [], episodes: [], targetEpisodeId: null,
+        kind: 'character', error: '', busy: false,
+        instruction: '', confirm: false, force: false, timer: null,
       };
       exModal.hidden = false;
       paintEx(root);
@@ -724,8 +833,22 @@ async function loadExOptions(root) {
   if (!ex) return;
   const target = ex;                 // 抓住这一次的对象，别在 await 之后再读全局
   try {
-    target.options = await api.extractOptions(target.pid, target.docId);
-    target.assets = await api.assets(target.pid);
+    const [options, assets, eps] = await Promise.all([
+      api.extractOptions(target.pid, target.docId),
+      api.assets(target.pid),
+      api.episodes(target.pid).catch(() => []),
+    ]);
+    target.options = options;
+    target.assets = assets;
+    target.episodes = eps;
+    const docEp = options?.episode_id ?? null;
+    if (docEp != null && eps.some((e) => e.id === docEp)) {
+      target.targetEpisodeId = docEp;
+    } else if (store.currentEpisodeId && eps.some((e) => e.id === store.currentEpisodeId)) {
+      target.targetEpisodeId = store.currentEpisodeId;
+    } else {
+      target.targetEpisodeId = eps[0]?.id ?? null;
+    }
   } catch (err) {
     target.error = err.message;
   }
@@ -770,11 +893,8 @@ function paintEx(root) {
   // 金额只走 `util.js` 的 `formatMoney()`（`generate.js:48` 也这么转）：
   // 币种从 `o.currency` 来——后端 `services/doc_ai.py:71` 一直在下发它，
   // 这里先前把 `¥` 写死，清单换币种时界面会照发人民币符号。
+  const isLocal = o.execution_mode === 'local';
   const price = formatMoney(o.unit_price_micros, o.currency);
-  // 单位念后端下发的 `o.unit`（`services/doc_ai.py:67` 的 `unit`），
-  // 不写死"百万 Token"：清单里换成 second／request 时，硬写的那句会静默说谎。
-  // `unitLabel()` 是 `enums.js` 里那张唯一的口径表（认不出来就原样念 code，
-  // 不猜近义单位）——本文件第 6 行早就 import 它了，只是先前没用在这两处。
   const unitText = unitLabel(o.unit);
   if (!ex.run) {
     body.innerHTML = `
@@ -784,18 +904,24 @@ function paintEx(root) {
         <div><span class="grp">文档</span><b>${escapeHtml(o.doc_title)}</b></div>
         <div><span class="grp">正文</span><b>${o.chars} 字</b></div>
         <div><span class="grp">模型</span><b>${escapeHtml(o.provider)} / ${escapeHtml(o.model)}</b></div>
-        <div><span class="grp">单价</span><b>${price} / ${escapeHtml(unitText)}</b></div>
-        <div><span class="grp">预计用量（估算）</span><b>${o.estimated_quantity} ${escapeHtml(unitText)}</b></div>
+        ${isLocal
+          ? '<div><span class="grp">运行方式</span><b>本地模型（不产生云端费用）</b></div>'
+          : `<div><span class="grp">单价</span><b>${price} / ${escapeHtml(unitText)}</b></div>
+             <div><span class="grp">预计用量（估算）</span><b>${o.estimated_quantity} ${escapeHtml(unitText)}</b></div>`}
         <div><span class="grp">健康</span><b>${escapeHtml(o.health_detail)}</b></div>
       </div>
-      ${estimateNote(o)}
+      ${isLocal ? '' : estimateNote(o)}
       <label class="modal-label" for="ex-instruction">额外要求（可不填，最多 2000 字）</label>
       <textarea id="ex-instruction" class="ctl" rows="2" maxlength="2000"
                 placeholder="例如：只抽这一章出场的人物；镜头按段落切">${escapeHtml(ex.instruction)}</textarea>
-      <label class="ai-confirm">
+      ${isLocal ? '' : `<label class="ai-confirm">
         <input type="checkbox" id="ex-confirm" ${ex.confirm ? 'checked' : ''}>
-        <span>我确认这次按供应商计费；同一份正文 24 小时内重复提交不会再花钱</span>
-      </label>
+        <span>我确认这次按供应商计费；同一份正文与要求 24 小时内重复提交不会再花钱</span>
+      </label>`}
+      ${ex.force ? `<label class="ai-confirm">
+        <input type="checkbox" id="ex-force" checked>
+        <span>忽略 24 小时缓存，强制重新抽取</span>
+      </label>` : ''}
       ${err}`;
     actions.innerHTML = `
       <button class="btn" id="ex-close">取消</button>
@@ -806,6 +932,9 @@ function paintEx(root) {
     });
     body.querySelector('#ex-confirm')?.addEventListener('change', (e) => {
       ex.confirm = e.target.checked;
+    });
+    body.querySelector('#ex-force')?.addEventListener('change', (e) => {
+      ex.force = e.target.checked;
     });
     actions.querySelector('#ex-close')?.addEventListener('click', closeEx);
     actions.querySelector('#ex-start')?.addEventListener('click', () => submitEx(root));
@@ -856,6 +985,21 @@ function paintEx(root) {
               data-ex-kind="${k}">${labels[k]} ${n}</button>`;
   }).join('');
   const pendingShots = ex.kind === 'shot' ? list.filter((i) => i.status === 'pending') : [];
+  const pendingAssetCount = ex.items.filter((i) => i.kind !== 'shot' && i.status === 'pending').length;
+  const fixedEpId = o.episode_id ?? null;
+  const fixedEp = fixedEpId != null ? ex.episodes.find((e) => e.id === fixedEpId) : null;
+  const pendingAssetBanner = ex.kind === 'shot' && pendingShots.length && pendingAssetCount > 0
+    ? `<div class="bar warn">还有 ${pendingAssetCount} 条角色／场景／道具候选未入库。建议先入库或合并资产再导入镜头，导入时会自动按名称绑定引用。</div>` : '';
+  const targetEpisodeBar = ex.kind === 'shot' && pendingShots.length
+    ? (fixedEpId != null
+        ? `<p class="modal-meta">目标创作单元：<b>${escapeHtml(fixedEp ? `第 ${fixedEp.seq} 集 · ${fixedEp.title}` : `分集 #${fixedEpId}`)}</b>（继承当前文档所属分集）</p>`
+        : (ex.episodes.length
+            ? `<div class="row u-gap-8 u-mt-6"><label for="ex-shot-ep">目标创作单元</label>
+                <select id="ex-shot-ep" class="ctl sm u-w-auto">
+                  ${ex.episodes.map((ep) => `<option value="${ep.id}"${ep.id === ex.targetEpisodeId ? ' selected' : ''}>第 ${ep.seq} 集 · ${escapeHtml(ep.title)}</option>`).join('')}
+                </select></div>`
+            : `<div class="bar warn">当前项目还没有创作单元，请先新建一集后再导入镜头。</div>`))
+    : '';
   const shotBar = ex.kind === 'shot' && pendingShots.length
     ? `<div class="row u-between u-wrap u-gap-8 u-mt-8" id="ex-shot-bar">
         <div class="row u-gap-8">
@@ -869,21 +1013,40 @@ function paintEx(root) {
   const exportBtn = ex.kind === 'shot' && list.length
     ? `<a class="btn sm" target="_blank" rel="noopener"
           href="/api/extract/runs/${run.id}/shots.md">导出 Markdown</a>` : '';
+  const canImportShots = fixedEpId != null || ex.targetEpisodeId != null;
   const importShotsBtn = ex.kind === 'shot' && pendingShots.length
-    ? `<button type="button" class="btn primary sm" id="ex-import-shots">🎬 导入选中镜头 (${pendingShots.length})</button>` : '';
+    ? `<button type="button" class="btn primary sm" id="ex-import-shots" ${canImportShots ? '' : 'disabled'}>🎬 导入选中镜头 (${pendingShots.length})</button>` : '';
+  const dedupedBanner = run.deduped
+    ? `<div class="bar ok row u-between u-wrap u-gap-8">
+        <span>已命中 24 小时内同正文、同模型、同额外要求的抽取缓存（未重复计费）。</span>
+        <button type="button" class="btn xs" id="ex-force-rerun">忽略缓存重新抽取</button>
+      </div>` : '';
   body.innerHTML = `
+    ${dedupedBanner}
     <div class="row u-between u-wrap u-gap-8">
       <div class="ai-ops" id="ex-kinds">${tabs}</div>
       <span class="t-desc">共 ${ex.items.length} 条 · 待处理 ${run.counts.pending} ·
         已入库 ${run.counts.accepted} · 已合并 ${run.counts.merged} · 已驳回 ${run.counts.rejected}</span>
     </div>
     <p class="modal-meta">${escapeHtml(run.note || '')}</p>
+    ${pendingAssetBanner}
+    ${targetEpisodeBar}
     ${shotBar}
     <div class="ex-list">${cards}</div>
     ${err}`;
   actions.innerHTML = `
     <button class="btn" id="ex-close">关闭</button>${exportBtn}${importShotsBtn}
     <a class="btn" href="#assets/0" id="ex-goto-assets">去资产中心看结果</a>`;
+  body.querySelector('#ex-shot-ep')?.addEventListener('change', (e) => {
+    ex.targetEpisodeId = Number(e.target.value) || null;
+  });
+  body.querySelector('#ex-force-rerun')?.addEventListener('click', () => {
+    ex.run = null;
+    ex.items = [];
+    ex.force = true;
+    ex.error = '';
+    paintEx(root);
+  });
   body.querySelectorAll('[data-ex-kind]').forEach((btn) => {
     btn.addEventListener('click', () => { ex.kind = btn.dataset.exKind; paintEx(root); });
   });
@@ -899,7 +1062,7 @@ function paintEx(root) {
     if (cntEl) cntEl.textContent = `已选 ${picked} / ${chks.length} 镜`;
     const impBtn = actions.querySelector('#ex-import-shots');
     if (impBtn) {
-      impBtn.disabled = picked === 0;
+      impBtn.disabled = picked === 0 || !canImportShots;
       impBtn.textContent = `🎬 导入选中镜头 (${picked})`;
     }
   };
@@ -919,8 +1082,14 @@ function paintEx(root) {
     try {
       btn.disabled = true;
       const payload = { item_ids: itemIds };
-      if (store.currentEpisodeId) payload.episode_id = store.currentEpisodeId;
+      const targetEp = fixedEpId ?? ex.targetEpisodeId;
+      if (targetEp) payload.episode_id = Number(targetEp);
       const res = await api.extractImportShots(run.id, payload);
+      if (res?.episode_id) {
+        pickedEpisodeId = Number(res.episode_id);
+        store.currentEpisodeId = pickedEpisodeId;
+        api.setContext(store.currentId, pickedEpisodeId).catch(() => {});
+      }
       ex.run = await api.extractRun(run.id);
       ex.items = await api.extractItems(run.id);
       ex.error = '';
@@ -1019,23 +1188,30 @@ function bindExCards(root) {
 
 async function submitEx(root) {
   if (!ex || ex.busy) return;
-  if (!ex.confirm) { ex.error = '先勾选“我确认这次按供应商计费”'; paintEx(root); return; }
   if (!ex.options || ex.options.health_state !== 'ok') {
     ex.error = '文本 provider 现在不可用'; paintEx(root); return;
   }
   const o = ex.options;
+  const isLocal = o.execution_mode === 'local';
+  if (!isLocal && !ex.confirm) {
+    ex.error = '先勾选“我确认这次按供应商计费”'; paintEx(root); return;
+  }
   ex.busy = true;
   ex.error = '';
   try {
     const run = await api.extractSubmit(ex.pid, {
       project_id: ex.pid, doc_id: ex.docId, instruction: ex.instruction,
-      estimate: { quantity: o.estimated_quantity, unit: o.unit,
-                  unit_price_micros: o.unit_price_micros,
-                  currency: o.currency, source: o.source },
-      user_confirmed_cloud: true,
+      estimate: isLocal ? null : {
+        quantity: o.estimated_quantity, unit: o.unit,
+        unit_price_micros: o.unit_price_micros,
+        currency: o.currency, source: o.source,
+      },
+      user_confirmed_cloud: !isLocal,
+      force: Boolean(ex.force),
     });
     ex.run = run;
     ex.items = [];
+    ex.force = false;
     if (run.status === 'pending') {
       paintEx(root);
       pollEx(root);
@@ -1106,10 +1282,10 @@ function paintAiForm(root) {
     <textarea id="ai-instruction" class="ctl" rows="3" maxlength="2000"
               placeholder="例如：保留第一人称；对白更口语；不要新增人物">${escapeHtml(ai.instruction)}</textarea>
 
-    <span class="modal-label">这次要花多少钱</span>
+    <span class="modal-label" id="ai-price-label">这次要花多少钱</span>
     <div id="ai-price" class="ai-price"><span class="t-dim">正在取计价…</span></div>
 
-    <label class="ai-confirm">
+    <label class="ai-confirm" id="ai-confirm-wrap">
       <input type="checkbox" id="ai-confirm">
       <span>我确认这次按供应商计费（文本同样是云端调用，价格以清单为准）</span>
     </label>
@@ -1183,6 +1359,11 @@ async function loadAiOptions(root) {
     if (!ai || `${ai.operation}/${ai.scope}/${ai.start}/${ai.end}` !== wanted) return;
     ai.options = data;
     box.innerHTML = aiPriceHtml(data);
+    const isLocal = data.execution_mode === 'local';
+    const priceLabel = root.querySelector('#ai-price-label');
+    if (priceLabel) priceLabel.textContent = isLocal ? '运行方式与健康' : '这次要花多少钱';
+    const confirmWrap = root.querySelector('#ai-confirm-wrap');
+    if (confirmWrap) confirmWrap.hidden = isLocal;
     const btn = root.querySelector('#ai-submit');
     if (btn) btn.disabled = data.health_state !== 'ok';
   } catch (err) {
@@ -1195,6 +1376,20 @@ async function loadAiOptions(root) {
 }
 
 function aiPriceHtml(o) {
+  const health = o.health_state === 'ok'
+    ? '<span class="chip green">可用</span>'
+    : `<span class="chip amber">${escapeHtml(o.health_state)}</span>
+       <span class="t-dim">${escapeHtml(o.health_detail)}</span>`;
+  if (o.execution_mode === 'local') {
+    return `
+      <div><span class="grp">供应商 / 模型</span><b>${escapeHtml(o.provider)} · ${escapeHtml(o.model)}</b></div>
+      <div><span class="grp">运行方式</span><span class="chip green">本地模型</span>
+        <span class="t-dim">不产生云端费用</span></div>
+      <div><span class="grp">健康</span>${health}</div>
+      <div><span class="grp">本次输入</span><b>${o.chars}</b> 字，输出上限 ${o.max_tokens} token</div>
+      <div class="ai-source"><span class="grp">来源</span>
+        <span class="t-dim">${escapeHtml(o.source)}</span></div>`;
+  }
   const unit = escapeHtml(unitLabel(o.unit));
   const priceText = formatMoney(o.unit_price_micros, o.currency);
   const costMicros = Math.round(o.estimated_quantity * o.unit_price_micros);
@@ -1203,10 +1398,6 @@ function aiPriceHtml(o) {
   // `toFixed(3)` 再手工 trim 尾零，等于第二份口径。
   const costText = formatMoney(costMicros, o.currency);
   const tokens = Math.round(o.estimated_quantity * 1_000_000);
-  const health = o.health_state === 'ok'
-    ? '<span class="chip green">可用</span>'
-    : `<span class="chip amber">${escapeHtml(o.health_state)}</span>
-       <span class="t-dim">${escapeHtml(o.health_detail)}</span>`;
   return `
     <div><span class="grp">供应商 / 模型</span><b>${escapeHtml(o.provider)} · ${escapeHtml(o.model)}</b></div>
     <div><span class="grp">健康</span>${health}</div>
@@ -1231,7 +1422,9 @@ async function submitAi(root) {
     setErr(`文本 provider 现在不可用：${ai.options.health_detail}`);
     return;
   }
-  if (!root.querySelector('#ai-confirm')?.checked) {
+  const o = ai.options;
+  const isLocal = o.execution_mode === 'local';
+  if (!isLocal && !root.querySelector('#ai-confirm')?.checked) {
     setErr('先勾选"确认按供应商计费"，再提交');
     return;
   }
@@ -1239,7 +1432,6 @@ async function submitAi(root) {
   const btn = root.querySelector('#ai-submit');
   if (btn) btn.disabled = true;
   setErr('');
-  const o = ai.options;
   try {
     const job = await api.docAiSubmit(ai.docId, {
       operation: ai.operation,
@@ -1248,13 +1440,13 @@ async function submitAi(root) {
       start: ai.start,
       end: ai.end,
       selection_text: ai.text,
-      // 数量与单价来自服务端刚才那份报价，人只勾"确认"，不填总价
-      estimate: {
+      // 云端：数量与单价来自服务端刚才那份报价；本地：不计费
+      estimate: isLocal ? null : {
         quantity: o.estimated_quantity, unit: o.unit,
         unit_price_micros: o.unit_price_micros, currency: o.currency,
         source: o.source,
       },
-      user_confirmed_cloud: true,
+      user_confirmed_cloud: !isLocal,
     });
     ai.jobId = job.job_id;
     ai.preview = { ...job, can_apply: false, conflict: false, diff: '', content: '',
@@ -1279,13 +1471,18 @@ function paintAiPreview(root) {
   const p = ai.preview || {};
   const done = p.status === 'succeeded';
   const terminal = isAiTerminal(p.status);
+  const op = p.operation || ai.operation;
+  const canSaveScript = done && op === 'scriptify' && Boolean(p.content);
+  const canCopy = done && Boolean(p.content);
   if (head) head.textContent = `AI ${p.operation_label || AI_OPS[ai.operation]?.label || '改写'} · 作业 #${ai.jobId}`;
 
   const tone = p.status === 'succeeded' ? 'green'
     : p.status === 'failed' || p.status === 'cancelled' ? 'red' : 'blue';
   body.innerHTML = `
     <p class="modal-meta">结果先放在这里对照，<b>还没有写进正文</b>。
-      应用后写工作区并生成一次 Git 提交；失败时原文保持不动。</p>
+      ${canSaveScript
+        ? '剧本化推荐点击「另存为新剧本」，保留小说原稿不覆盖。'
+        : '应用后写工作区并生成一次 Git 提交；失败时原文保持不动。'}</p>
     <div class="ai-status">
       <span class="chip ${tone}" title="${escapeHtml(p.status_label || p.status || '')}">${escapeHtml(publicStatus(p.status || 'queued'))}</span>
       ${p.base_version ? `<span class="t-dim">基线 ${escapeHtml(String(p.base_version).slice(0, 18))}…</span>` : ''}
@@ -1294,21 +1491,43 @@ function paintAiPreview(root) {
     ${p.note ? `<p class="modal-meta">${escapeHtml(p.note)}</p>` : ''}
     ${p.error_message ? `<p class="modal-err">${escapeHtml(p.error_message)}</p>` : ''}
     ${ai.error ? `<p class="modal-err">${escapeHtml(ai.error)}</p>` : ''}
-    ${p.diff ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.diff)}</pre>` : ''}
+    ${p.diff ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.diff)}</pre>`
+      : (canSaveScript ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.content)}</pre>` : '')}
     ${done && p.can_apply ? `<p class="modal-meta">应用后约 ${p.applied_chars} 字
-      （AI 结果 ${p.result_chars} 字，盘上原文 ${p.base_chars} 字）。</p>` : ''}`;
+      （AI 结果 ${p.result_chars} 字，盘上原文 ${p.base_chars} 字）。</p>` : ''}
+    ${canSaveScript ? `
+      <label class="modal-label" for="ai-script-title">新剧本标题（自动继承当前分集）</label>
+      <input id="ai-script-title" class="ctl" maxlength="80" value="${escapeHtml(ai.scriptTitle || '')}"
+             placeholder="例如 第一章（剧本）">` : ''}`;
 
   actions.innerHTML = `
     <button class="btn" id="ai-close">关闭</button>
-    ${done && p.can_apply ? '<button class="btn primary" id="ai-apply">应用并提交</button>' : ''}
-    ${terminal && !p.can_apply ? '<button class="btn" id="ai-again">改一下再试</button>' : ''}`;
+    ${canCopy ? '<button class="btn" id="ai-copy-result">复制结果</button>' : ''}
+    ${canSaveScript ? '<button class="btn primary" id="ai-save-script">另存为新剧本</button>' : ''}
+    ${done && p.can_apply ? `<button class="btn ${canSaveScript ? '' : 'primary'}" id="ai-apply">${canSaveScript ? '覆盖原文档' : '应用并提交'}</button>` : ''}
+    ${terminal && !p.can_apply && !canSaveScript ? '<button class="btn" id="ai-again">改一下再试</button>' : ''}`;
+  body.querySelector('#ai-script-title')?.addEventListener('input', (e) => {
+    if (ai) ai.scriptTitle = e.target.value;
+  });
   actions.querySelector('#ai-close')?.addEventListener('click', closeAi);
+  actions.querySelector('#ai-copy-result')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(p.content);
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: '已将 AI 结果复制到剪贴板', kind: 'ok' },
+      }));
+    } catch {
+      ai.error = '浏览器禁止访问剪贴板，请手动在预览区复制';
+      paintAiPreview(root);
+    }
+  });
   actions.querySelector('#ai-again')?.addEventListener('click', () => {
     if (!ai) return;
     ai.jobId = null; ai.preview = null; ai.error = '';
     if (root.querySelector('#ai-head')) root.querySelector('#ai-head').textContent = 'AI 改写';
     paintAiForm(root);
   });
+  actions.querySelector('#ai-save-script')?.addEventListener('click', () => saveAiAsScript(root));
   actions.querySelector('#ai-apply')?.addEventListener('click', () => applyAi(root));
 }
 
@@ -1330,6 +1549,33 @@ async function pollAi(root, docId, jobId) {
   } catch (err) {
     if (!ai || ai.jobId !== jobId) return;
     ai.error = `查不到作业状态：${err.message}`;
+    paintAiPreview(root);
+  }
+}
+
+async function saveAiAsScript(root) {
+  if (!ai || ai.busy || !ai.jobId) return;
+  ai.busy = true;
+  ai.error = '';
+  const btn = root.querySelector('#ai-save-script');
+  if (btn) { btn.disabled = true; btn.textContent = '正在创建剧本…'; }
+  try {
+    const out = await api.docAiApply(ai.docId, ai.jobId, {
+      mode: 'save_as_script',
+      title: (ai.scriptTitle || '').trim(),
+    });
+    draft = null; draftFor = null; draftVersion = null;
+    serverCopy = null; dirty = false; lockWarn = '';
+    const newId = out.created_doc_id || out.id;
+    const newTitle = out.created_doc_title || ai.scriptTitle || '新剧本';
+    pickedDocId = newId;
+    notice = `AI 剧本化已另存为新剧本《${newTitle}》，原文档保持不变`;
+    closeAi();
+    setSub('writing', 1);
+    openDetail('writing', newId);
+  } catch (err) {
+    ai.busy = false;
+    ai.error = err.message;
     paintAiPreview(root);
   }
 }
@@ -1457,13 +1703,21 @@ async function renderShots(tab, subRow) {
       </section>`;
     }
 
-    // 从资产详情点「去创作中心」跳过来时带着要定位的那一集：
-    // 用 navstate 的 param 槽传一次，读到就清掉，不越界去改对方的状态
+    // 从资产详情点「去创作中心」跳过来时带着要定位的那一集；其余情况与顶栏 store.currentEpisodeId 双向对齐。
     const focus = getParam('writing');
-    if (focus) { pickedEpisodeId = focus; setParam('writing', undefined); }
+    if (focus) {
+      pickedEpisodeId = Number(focus);
+      setParam('writing', undefined);
+    } else if (store.currentEpisodeId && episodes.some((e) => e.id === store.currentEpisodeId)) {
+      pickedEpisodeId = store.currentEpisodeId;
+    }
 
     if (!episodes.some((e) => e.id === pickedEpisodeId)) {
       pickedEpisodeId = episodes[0].id;
+    }
+    if (store.currentEpisodeId !== pickedEpisodeId) {
+      store.currentEpisodeId = pickedEpisodeId;
+      api.setContext(project.id, pickedEpisodeId).catch(() => {});
     }
     const current = episodes.find((e) => e.id === pickedEpisodeId);
     const canWrite = store.can('doc:write');
@@ -1537,7 +1791,7 @@ async function renderShots(tab, subRow) {
              + `<span class="t-desc" title="${escapeHtml(detail)}">${list.length} 条 · #${latest.id}</span>`;
     };
 
-    const shotRows = shots.map((s) => `
+    const shotRows = shots.map((s, idx) => `
       <tr data-sid="${s.id}">
         <td class="mono t-dim">${String(s.seq).padStart(3, '0')}</td>
         <td>
@@ -1555,14 +1809,17 @@ async function renderShots(tab, subRow) {
         <td class="num">${s.duration}s</td>
         <td class="shot-jobs">${jobCell(jobsByShot.get(s.id) || [], s.source_stale)}</td>
         <td class="r">
-          ${canWrite ? `<button class="btn sm" data-edit-shot="${s.id}">编辑</button>` : ''}
+          ${canWrite ? `<button class="btn sm" data-move-shot="${s.id}" data-dir="up" ${idx === 0 ? 'disabled' : ''} title="上移一镜">↑</button>
+          <button class="btn sm" data-move-shot="${s.id}" data-dir="down" ${idx === shots.length - 1 ? 'disabled' : ''} title="下移一镜">↓</button>
+          <button class="btn sm" data-dup-shot="${s.id}" title="复制这一镜到下一行">复制</button>
+          <button class="btn sm" data-edit-shot="${s.id}">编辑</button>` : ''}
           <button class="btn sm" data-shot-wb="${s.id}" title="这一镜的生产档案：设定、引用、关键帧、视频、审核、能不能进合成">工作台</button>
           ${canSubmit ? `<button class="btn sm" data-gen-shot="${s.id}">生成</button>` : ''}
           ${canWrite ? `<button class="btn sm danger" data-del-shot="${s.id}">删除</button>` : ''}
         </td>
       </tr>`).join('');
 
-    const shotCards = shots.map((s) => {
+    const shotCards = shots.map((s, idx) => {
       const list = jobsByShot.get(s.id) || [];
       const latest = list[0] || null;
       const thumbVideo = list.find((j) => j.status === 'succeeded' && j.capability === 'video');
@@ -1606,7 +1863,10 @@ async function renderShots(tab, subRow) {
         </div>
         <div class="sb-card-actions">
           <div class="row">
-            ${canWrite ? `<button class="btn xs" data-edit-shot="${s.id}">编辑</button>` : ''}
+            ${canWrite ? `<button class="btn xs" data-move-shot="${s.id}" data-dir="up" ${idx === 0 ? 'disabled' : ''} title="上移">↑</button>
+            <button class="btn xs" data-move-shot="${s.id}" data-dir="down" ${idx === shots.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+            <button class="btn xs" data-dup-shot="${s.id}" title="复制">复制</button>
+            <button class="btn xs" data-edit-shot="${s.id}">编辑</button>` : ''}
             <button class="btn xs" data-shot-wb="${s.id}">工作台</button>
             ${canSubmit ? `<button class="btn xs primary" data-gen-shot="${s.id}">生成</button>` : ''}
           </div>
@@ -1639,6 +1899,7 @@ async function renderShots(tab, subRow) {
                 <button type="button" class="btn xs${shotViewMode === 'grid' ? ' on' : ''}" data-shot-view="grid">故事板画廊</button>
               </div>
               ${canWrite ? '<button class="btn sm primary" id="shot-new">新建镜头</button>' : ''}
+              ${canWrite ? `<button class="btn sm" id="ep-rename" data-ep-title="${escapeHtml(current.title)}">改集名</button>` : ''}
               <span class="sub">本集状态</span>
               <select id="ep-status" class="ctl sm u-w-auto"
                       title="改成「定稿」后，项目中心那一页的进度会跟着走">
@@ -1674,6 +1935,7 @@ async function renderShots(tab, subRow) {
       </div>
 
       ${shotModalHtml()}
+      ${renameEpisodeModal()}
     </section>`;
 }
 
@@ -1690,12 +1952,26 @@ function shotModalHtml() {
                       placeholder="这一镜发生什么"></textarea>
 
             <label for="sm-prompt">提示词</label>
-            <textarea id="sm-prompt" class="ctl" rows="4" maxlength="2000"
-                      placeholder="可留空；生成时用内容那一栏"></textarea>
+            <div>
+              <textarea id="sm-prompt" class="ctl" rows="4" maxlength="2000"
+                        placeholder="可留空；生成时用内容那一栏"></textarea>
+              <div class="row u-gap-6 u-mt-6">
+                <button type="button" class="btn xs" id="sm-merge-spec"
+                        title="把下方填写的景别、运镜与镜头风格拼入提示词，拼后可继续修改">把景别/运镜/风格并进提示词</button>
+              </div>
+            </div>
 
             <label for="sm-duration">时长（秒）</label>
             <input id="sm-duration" class="ctl u-w-120" type="number" min="1" max="60"
                    step="1" value="5">
+
+            <label for="sm-size">景别</label>
+            <input id="sm-size" class="ctl u-w-120" list="wr-shot-sizes" maxlength="40"
+                   placeholder="如：中景 / 特写">
+            <datalist id="wr-shot-sizes">
+              <option value="远景"><option value="全景"><option value="中景">
+              <option value="近景"><option value="特写"><option value="大特写">
+            </datalist>
 
             <label for="sm-move">运镜</label>
             <input id="sm-move" class="ctl u-w-120" list="wr-camera-moves" maxlength="40"
@@ -1704,6 +1980,9 @@ function shotModalHtml() {
               <option value="固定"><option value="推镜"><option value="拉镜"><option value="摇镜">
               <option value="移镜"><option value="环绕"><option value="跟随"><option value="升降">
             </datalist>
+
+            <label for="sm-style">镜头风格</label>
+            <input id="sm-style" class="ctl" maxlength="60" placeholder="如：冷色调雨夜 / 赛璐璐平涂">
 
             <label class="top">引用资产</label>
             <div class="shot-pick">
@@ -1748,29 +2027,69 @@ function mountShots(root) {
     root.querySelectorAll('[data-pick]').forEach((el) => {
       el.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
-        pickedEpisodeId = Number(el.dataset.pick);
-        refresh();
+        const id = Number(el.dataset.pick);
+        if (id === pickedEpisodeId && store.currentEpisodeId === id) return;
+        pickedEpisodeId = id;
+        void store.selectEpisode(id);
       });
     });
 
-    /* ---------- 集：建与删（Episode 的东家就是这一页） ---------- */
+    /* ---------- 集：建、改名与删（Episode 的东家就是这一页） ---------- */
     const epTitle = root.querySelector('#ep-title');
     const epBtn = root.querySelector('#ep-create');
     if (epBtn) {
       const createEpisode = async () => {
         const title = epTitle.value.trim();
         if (!title) { epTitle.focus(); return; }
-        const ok = await run('新建', () => api.createEpisode(store.currentId, title), { btn: epBtn });
+        let created = null;
+        const ok = await run('新建', async () => {
+          created = await api.createEpisode(store.currentId, title);
+          await store.loadEpisodes(store.currentId);
+        }, { btn: epBtn });
         if (!ok) return;
-        refresh();
+        if (created) {
+          pickedEpisodeId = created.id;
+          await store.selectEpisode(created.id);
+        } else {
+          refresh();
+        }
       };
       epBtn.addEventListener('click', createEpisode);
       epTitle.addEventListener('keydown', (e) => { if (e.key === 'Enter') createEpisode(); });
     }
 
+    const epRenameModal = root.querySelector('#ep-rename-modal');
+    if (epRenameModal) {
+      const erTitle = root.querySelector('#er-title');
+      const erSave = root.querySelector('#er-save');
+      const closeRename = () => { epRenameModal.hidden = true; erSave.disabled = false; };
+      root.querySelector('#ep-rename')?.addEventListener('click', (e) => {
+        erTitle.value = e.currentTarget.dataset.epTitle || '';
+        epRenameModal.hidden = false;
+        erTitle.focus();
+      });
+      const saveRename = async () => {
+        const title = erTitle.value.trim();
+        if (!title) { erTitle.focus(); return; }
+        const ok = await run('修改集名', async () => {
+          await api.updateEpisode(pickedEpisodeId, title);
+          await store.loadEpisodes(store.currentId);
+        }, { btn: erSave });
+        if (!ok) return;
+        closeRename();
+        refresh();
+      };
+      erSave?.addEventListener('click', saveRename);
+      erTitle?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveRename(); } });
+      root.querySelector('#er-cancel')?.addEventListener('click', closeRename);
+      epRenameModal.addEventListener('click', (e) => { if (e.target === epRenameModal) closeRename(); });
+      bindModalDismiss(epRenameModal, closeRename);
+    }
+
     root.querySelectorAll('[data-del-ep]').forEach((btn) => {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
+        const delId = Number(btn.dataset.delEp);
         const n = Number(btn.dataset.shots);
         // 原来用原生 confirm()：样式跟两套主题脱节，而且"删一集"和"知道了"
         // 长得一模一样。危险操作统一走自绘弹窗（util.confirmDanger）
@@ -1786,11 +2105,18 @@ function mountShots(root) {
           okText: '删除',
         });
         if (!sure) return;
-        const ok = await run('删除', () => api.deleteEpisode(Number(btn.dataset.delEp)));
+        const ok = await run('删除', async () => {
+          await api.deleteEpisode(delId);
+          await store.loadEpisodes(store.currentId);
+        });
         if (!ok) return;
-        // 删的正是当前选中那集时，让 render() 退回列表第一集
-        if (Number(btn.dataset.delEp) === pickedEpisodeId) pickedEpisodeId = null;
-        refresh();
+        // 删的正是当前选中那集时，同步切到剩余第一集（或 null）
+        if (delId === pickedEpisodeId) {
+          pickedEpisodeId = store.episodes[0]?.id ?? null;
+          await store.selectEpisode(pickedEpisodeId);
+        } else {
+          refresh();
+        }
       });
     });
 
@@ -2036,8 +2362,12 @@ function mountShots(root) {
       root.querySelector('#sm-summary').value = shot ? shot.summary : '';
       root.querySelector('#sm-prompt').value = shot ? shot.prompt : '';
       root.querySelector('#sm-duration').value = shot ? shot.duration : 5;
+      const sizeEl = root.querySelector('#sm-size');
+      if (sizeEl) sizeEl.value = shot ? (shot.shot_size || '') : '';
       const moveEl = root.querySelector('#sm-move');
       if (moveEl) moveEl.value = shot ? (shot.camera_move || '') : '';
+      const styleEl = root.querySelector('#sm-style');
+      if (styleEl) styleEl.value = shot ? (shot.style || '') : '';
       const qEl = root.querySelector('#sm-asset-q');
       qEl.value = '';
       qEl.oninput = () => { if (shotEdit) { shotEdit.query = qEl.value; paintPicker(); } };
@@ -2148,7 +2478,9 @@ function mountShots(root) {
         summary,
         prompt: root.querySelector('#sm-prompt').value.trim(),
         duration,
+        shot_size: root.querySelector('#sm-size')?.value.trim() || '',
         camera_move: root.querySelector('#sm-move')?.value.trim() || '',
+        style: root.querySelector('#sm-style')?.value.trim() || '',
         asset_ids: [...shotEdit.selected],
         // 服务端会保证父资产也在 asset_ids 里（只勾形态没勾人的那种手滑由它补上）
         variant_ids: [...shotEdit.sel],
@@ -2180,11 +2512,47 @@ function mountShots(root) {
       });
     });
     if (shotModal) {
+      root.querySelector('#sm-merge-spec')?.addEventListener('click', () => {
+        const promptEl = root.querySelector('#sm-prompt');
+        if (!promptEl) return;
+        promptEl.value = mergeShotSpecsToPrompt(promptEl.value, {
+          shot_size: root.querySelector('#sm-size')?.value || '',
+          camera_move: root.querySelector('#sm-move')?.value || '',
+          style: root.querySelector('#sm-style')?.value || '',
+        });
+        promptEl.focus();
+      });
       root.querySelector('#sm-cancel')?.addEventListener('click', closeShot);
       root.querySelector('#sm-save')?.addEventListener('click', saveShot);
       shotModal.addEventListener('click', (e) => { if (e.target === shotModal) closeShot(); });
       bindModalDismiss(shotModal, closeShot);
     }
+
+    root.querySelectorAll('[data-move-shot]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.moveShot);
+        const dir = btn.dataset.dir;
+        const ids = (shotCache.shots || []).map((s) => s.id);
+        const idx = ids.indexOf(id);
+        const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= ids.length) return;
+        [ids[idx], ids[targetIdx]] = [ids[targetIdx], ids[idx]];
+        const ok = await run('调整镜序', () => api.reorderShots(pickedEpisodeId, ids), { btn });
+        if (ok) refresh();
+      });
+    });
+
+    root.querySelectorAll('[data-dup-shot]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.dupShot);
+        const ok = await run('复制镜头', () => api.duplicateShot(id), { btn });
+        if (!ok) return;
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: '已复制到下一镜', kind: 'ok' },
+        }));
+        refresh();
+      });
+    });
 
     // 分镜 → 生成中心：把项目/集/镜/提示词一次交棒，不在这一页开第二个提交框。
     // 走 navstate 的一次性草稿而不是地址栏参数：刷新后不应该再弹一次。

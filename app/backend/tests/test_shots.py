@@ -316,3 +316,90 @@ def test_老镜头没有形态列也照常读与判(as_role, fresh_project):
                          "WHERE episode_id = ? AND variant_ids <> '[]'",
                          (eid,)).fetchone()["n"]
     assert n == 0
+
+
+def test_分集重命名与校验(as_role, fresh_project):
+    pid, eid = _episode(fresh_project, "原标题")
+    c = as_role("editor")
+    _shot(c, eid, summary="一镜")
+
+    r = c.put(f"/api/episodes/{eid}", json={"title": "  新集名  "})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["title"] == "新集名" and body["shot_count"] == 1
+    assert c.put(f"/api/episodes/{eid}", json={"title": "   "}).status_code == 422
+    assert as_role("viewer").put(f"/api/episodes/{eid}", json={"title": "只读"}).status_code == 403
+    assert as_role("outsider").put(f"/api/episodes/{eid}", json={"title": "外人"}).status_code == 404
+
+
+def test_分镜调序不撞唯一约束也不增加revision(as_role, fresh_project, clean_queue):
+    import worker
+    from repositories.content import shots as shot_repo
+
+    pid, eid = _episode(fresh_project)
+    c = as_role("editor")
+    s1 = _shot(c, eid, summary="第一镜")["id"]
+    s2 = _shot(c, eid, summary="第二镜")["id"]
+    s3 = _shot(c, eid, summary="第三镜")["id"]
+
+    job = _submit(c, pid, eid, s1).json()
+    assert worker.run_once(f"w-reorder-{job['id']}") == job["id"]
+    rev_before = shot_repo.get(s1)["revision"]
+
+    reordered = c.put(f"/api/episodes/{eid}/shots/reorder", json={"shot_ids": [s3, s1, s2]})
+    assert reordered.status_code == 200, reordered.text
+    rows = reordered.json()
+    assert [(r["id"], r["seq"]) for r in rows] == [(s3, 1), (s1, 2), (s2, 3)]
+    assert shot_repo.get(s1)["revision"] == rev_before
+    assert not next(r["source_stale"] for r in rows if r["id"] == s1)
+
+    # 漏镜、重复镜、跨集镜都必须 422 拒掉
+    assert c.put(f"/api/episodes/{eid}/shots/reorder", json={"shot_ids": [s3, s1]}).status_code == 422
+    assert c.put(f"/api/episodes/{eid}/shots/reorder", json={"shot_ids": [s3, s3, s1]}).status_code == 422
+    other_eid = episode_repo.create(pid, "第 2 集")["id"]
+    s_other = _shot(c, other_eid, summary="别集镜头")["id"]
+    assert c.put(f"/api/episodes/{eid}/shots/reorder", json={"shot_ids": [s3, s1, s_other]}).status_code == 422
+
+
+def test_分镜复制插入下一镜并顺移后续镜号(as_role, fresh_project):
+    pid, eid = _episode(fresh_project)
+    c = as_role("editor")
+    aid = _asset(c, pid, "主角")
+    vid = _variant(c, aid, "常服")
+
+    s1 = _shot(
+        c, eid,
+        summary="雨夜推门",
+        prompt="主角推开门",
+        duration=4.5,
+        asset_ids=[aid],
+        variant_ids=[vid],
+        shot_size="中景",
+        camera_move="推镜",
+        aspect="16:9",
+        style="赛璐璐",
+        negative_prompt="模糊",
+        trim_in_ms=200,
+        trim_out_ms=3200,
+        transition="crossfade",
+        first_frame_image="shots/1/a.png",
+        last_frame_image="shots/1/b.png",
+        reference_requirements=[{"asset_id": aid, "variant_id": vid, "purpose": "正脸"}],
+    )
+    s2 = _shot(c, eid, summary="原第二镜")
+
+    dup = c.post(f"/api/shots/{s1['id']}/duplicate")
+    assert dup.status_code == 201, dup.text
+    created = dup.json()
+    assert created["id"] != s1["id"]
+    assert created["seq"] == 2
+    assert created["summary"] == "雨夜推门"
+    assert created["shot_size"] == "中景" and created["camera_move"] == "推镜" and created["style"] == "赛璐璐"
+    assert created["asset_ids"] == [aid] and created["variant_ids"] == [vid]
+    assert created["transition"] == "crossfade"
+    assert created["first_frame_image"] == "" and created["last_frame_image"] == ""
+    assert created["trim_in_ms"] == 0 and created["trim_out_ms"] == 0
+    assert created["reference_requirements"] == [{"asset_id": aid, "variant_id": vid, "purpose": "正脸"}]
+
+    listed = c.get(f"/api/episodes/{eid}/shots").json()
+    assert [(r["id"], r["seq"]) for r in listed] == [(s1["id"], 1), (created["id"], 2), (s2["id"], 3)]

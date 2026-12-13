@@ -19,15 +19,16 @@ class ExtractionRepository:
     def create_run(self, *, project_id: int, doc_id: int | None, job_id: int,
                    doc_title: str, base_version: str, content_hash: str,
                    model_code: str, prompt_version: str,
-                   created_by: int | None) -> sqlite3.Row:
+                   created_by: int | None,
+                   instruction: str = "", instruction_hash: str = "") -> sqlite3.Row:
         with get_conn() as conn:
             cursor = conn.execute(
                 """INSERT INTO extraction_run
                    (project_id, doc_id, job_id, doc_title, base_version, content_hash,
-                    model_code, prompt_version, created_by)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    model_code, prompt_version, created_by, instruction, instruction_hash)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (project_id, doc_id, job_id, doc_title, base_version, content_hash,
-                 model_code, prompt_version, created_by),
+                 model_code, prompt_version, created_by, instruction, instruction_hash),
             )
             return conn.execute(f"{_RUN_SELECT} WHERE r.id = ?",
                                 (cursor.lastrowid,)).fetchone()
@@ -51,16 +52,17 @@ class ExtractionRepository:
                 (project_id, limit)).fetchall()
 
     def find_recent(self, doc_id: int, content_hash: str, model_code: str,
-                    prompt_version: str) -> sqlite3.Row | None:
-        """24 小时内同一份正文 + 同一模型 + 同一提示词版本＝同一次抽取。"""
+                    prompt_version: str, instruction_hash: str = "") -> sqlite3.Row | None:
+        """24 小时内同一份正文 + 同一模型 + 同一提示词版本 + 同一额外要求＝同一次抽取（仅复用进行中或已成功）。"""
         with get_conn() as conn:
             return conn.execute(
                 f"""{_RUN_SELECT}
                      WHERE r.doc_id = ? AND r.content_hash = ? AND r.model_code = ?
-                       AND r.prompt_version = ?
+                       AND r.prompt_version = ? AND r.instruction_hash = ?
+                       AND r.status IN ('pending', 'done')
                        AND r.created_at > datetime('now','localtime','-1 day')
                      ORDER BY r.id DESC LIMIT 1""",
-                (doc_id, content_hash, model_code, prompt_version)).fetchone()
+                (doc_id, content_hash, model_code, prompt_version, instruction_hash)).fetchone()
 
     def set_status(self, run_id: int, status: str, note: str = "",
                    materialized: bool = False) -> None:

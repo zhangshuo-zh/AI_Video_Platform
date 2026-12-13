@@ -928,3 +928,18 @@ export function bindRetryButtons(root, refresh) {
   root.querySelectorAll('[data-retry]').forEach((btn) =>
     btn.addEventListener('click', refresh));
 }
+
+/** 把景别／运镜／风格拼进提示词，避免重复追加已存在的片段。 */
+export function mergeShotSpecsToPrompt(promptVal, { shot_size = '', camera_move = '', style = '' } = {}) {
+  const cur = String(promptVal || '').trim();
+  const size = String(shot_size || '').trim();
+  const move = String(camera_move || '').trim();
+  const st = String(style || '').trim();
+  const parts = [
+    size && !cur.includes(size) ? `景别：${size}` : '',
+    move && !cur.includes(move) ? `运镜：${move}` : '',
+    st && !cur.includes(st) ? `风格：${st}` : '',
+  ].filter(Boolean);
+  if (!parts.length) return cur;
+  return [cur, ...parts].filter(Boolean).join('；');
+}

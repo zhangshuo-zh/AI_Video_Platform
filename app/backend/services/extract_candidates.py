@@ -10,17 +10,14 @@ import json
 from collections import defaultdict
 
 from db import transaction
-from models import JobEstimateIn
 from repositories.content import assets, episodes, shots, variants
 from repositories.documents import documents as docs
 from repositories.extraction import runs as extraction_runs
 from repositories.jobs import jobs as job_repo
-from types import SimpleNamespace
 
-from .doc_ai import text_ai_route
+from .doc_ai import adapt_text_params, resolve_text_job_cost, text_ai_route
 from .documents import read_content
 from .errors import ExtractConflict, ExtractMissing
-from .jobs import _cost_of
 
 _audit_log = _get_logger(__name__)
 
@@ -92,38 +89,29 @@ def _extraction_content(run, source: dict | Exception | None = None) -> str:
 
 
 def extraction_submit(doc, payload, created_by: int | None) -> dict:
-    """把一次抽取落成 text Job，25 小时内同文同模型同提示词版本直接复用。"""
+    """把一次抽取落成 text Job，24 小时内同文同模型同提示词同要求直接复用。"""
     data = read_content(doc)
-    prompt, params = extraction.build_prompt(doc["title"], data["content"],
-                                             payload.instruction)
-    route = text_ai_route()
+    inst_clean = (payload.instruction or "").strip()[:2000]
+    inst_hash = extraction.instruction_hash(inst_clean)
+    prompt, raw_params = extraction.build_prompt(doc["title"], data["content"],
+                                                 inst_clean)
+    route = text_ai_route(probe_service=True)
     if route["health_state"] != "ok":
         raise extraction.ExtractInvalid(f"文本 provider 现在不可用：{route['health_detail']}")
-    price = route["price"]
-    estimate = payload.estimate
-    if not payload.user_confirmed_cloud:
-        raise extraction.ExtractInvalid("云端文本作业要先确认按供应商计费")
-    if estimate.unit != price.unit:
-        raise extraction.ExtractInvalid(f"计价单位应为 {price.unit}，请刷新计价后重试")
-    if estimate.currency != price.currency:
-        raise extraction.ExtractInvalid(f"币种应为 {price.currency}，请刷新计价后重试")
-    if estimate.unit_price_micros != price.amount_micros:
-        raise extraction.ExtractInvalid("单价与清单里的官方价不一致，请刷新计价后重试")
+    cost, user_confirmed_cloud = resolve_text_job_cost(
+        route, payload, created_by, err_cls=extraction.ExtractInvalid)
+    params = adapt_text_params(route["model"], raw_params)
     errors = adapters.validate_params(route["adapter"], route["model"].code, params)
     if errors:
         raise extraction.ExtractInvalid("；".join(errors))
 
-    existing = extraction_runs.find_recent(
-        doc["id"], data["version"], route["model"].code, extraction.PROMPT_VERSION)
-    if existing is not None:
-        return {"run": existing, "deduped": True}
+    if not getattr(payload, "force", False):
+        existing = extraction_runs.find_recent(
+            doc["id"], data["version"], route["model"].code,
+            extraction.PROMPT_VERSION, inst_hash)
+        if existing is not None:
+            return {"run": existing, "deduped": True}
 
-    confirmed = JobEstimateIn(
-        quantity=estimate.quantity, unit=price.unit,
-        unit_price_micros=price.amount_micros, currency=price.currency,
-        source=price.source[:200])
-    cost = _cost_of(SimpleNamespace(estimate=confirmed, user_confirmed_cloud=True),
-                    "cloud", created_by)
     # Job 行与抽取运行行必须在**同一个事务**里落（裁定 D2）。
     # 原来是两次独立提交：进程在中间死掉，就会留下一条"没有归属的付费 Job"——
     # 抽取页看不见它（run 没建），成本账里却有它（job 建了），而这笔钱是云端调用，
@@ -136,7 +124,7 @@ def extraction_submit(doc, payload, created_by: int | None) -> dict:
             "shot_id": None,
             "capability": "text",
             "kind": "text",
-            "execution_mode": "cloud",
+            "execution_mode": route["execution_mode"],
             "provider_code": route["provider"],
             "model_code": route["model"].code,
             "adapter_version": adapters.MANIFEST_VERSION,
@@ -148,9 +136,10 @@ def extraction_submit(doc, payload, created_by: int | None) -> dict:
                 "doc_title": doc["title"],
                 "base_version": data["version"],
                 "prompt_version": extraction.PROMPT_VERSION,
+                "instruction_hash": inst_hash,
             }],
             "priority": 0,
-            "user_confirmed_cloud": True,
+            "user_confirmed_cloud": user_confirmed_cloud,
             "created_by": created_by,
             **cost,
         })
@@ -158,7 +147,8 @@ def extraction_submit(doc, payload, created_by: int | None) -> dict:
             project_id=doc["project_id"], doc_id=doc["id"], job_id=job["id"],
             doc_title=doc["title"], base_version=data["version"],
             content_hash=data["version"], model_code=route["model"].code,
-            prompt_version=extraction.PROMPT_VERSION, created_by=created_by)
+            prompt_version=extraction.PROMPT_VERSION, created_by=created_by,
+            instruction=inst_clean, instruction_hash=inst_hash)
     return {"run": run, "deduped": False}
 
 

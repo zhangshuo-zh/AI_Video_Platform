@@ -4327,6 +4327,8 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 }
 
 .as-split{display:grid;grid-template-columns:280px minmax(0,1fr);gap:12px;align-items:start}
+/* 双栏网格内子卡片由 grid gap 控制间距，避免全局 .card + .card{margin-top:20px} 把右栏顶偏 */
+.as-split > .card, .as-split > .stack{margin-top:0}
 #shots-split{grid-template-columns:240px minmax(0,1fr)}
 .u-grp-split{display:flex;justify-content:space-between;align-items:center}
 .u-between{justify-content:space-between}
@@ -4379,7 +4381,7 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .wb-trim-range{width:100%;accent-color:var(--accent);cursor:pointer}
 .wb-trim-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:end}
 .wb-trim-field{display:grid;gap:4px;font-size:11.5px;color:var(--ink-2);min-width:0}
-.sb-view-toggle{display:inline-flex;align-items:center;gap:4px;padding:2px;border-radius:var(--r-ctl);background:var(--panel-2);border:1px solid var(--line)}
+.sb-view-toggle{display:inline-flex;align-items:center;gap:4px;padding:2px;border-radius:var(--r-ctl);background:var(--panel-2);border:1px solid var(--line);flex-shrink:0;white-space:nowrap}
 .sb-view-toggle .btn.on{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);box-shadow:var(--primary-sh)}
 .sb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:14px;padding:12px 18px 18px}
 .sb-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--sh-1);transition:transform var(--fast) var(--ease),border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease);min-width:0}

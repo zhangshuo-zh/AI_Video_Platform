@@ -490,3 +490,224 @@ def test_gemini_可走通文档AI路由与计价报价(
     assert opt["unit_price_micros"] == 0
     assert opt["health_state"] == "ok"
 
+
+class _OllamaMock(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        return
+
+    def _json(self, status: int, data: dict):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/api/tags"):
+            self._json(200, {"models": [{"name": "qwen3:8b"}]})
+            return
+        self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        body = json.loads(raw.decode("utf-8"))
+        self.server.calls.append(body)
+        self._json(200, {
+            "model": "qwen3:8b",
+            "done": True,
+            "message": {"role": "assistant", "content": self.server.reply},
+            "eval_count": 12,
+            "prompt_eval_count": 20,
+        })
+
+
+@pytest.fixture
+def local_ollama_ai(monkeypatch, provider_state):
+    import engines
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _OllamaMock)
+    server.reply = "本地模型润色后的第二段。"
+    server.calls = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    endpoint = f"http://127.0.0.1:{server.server_address[1]}"
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+
+    with get_conn() as conn:
+        saved_instances = [dict(r) for r in conn.execute("SELECT * FROM engine_instance WHERE engine_code = 'ollama'")]
+        conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
+        conn.execute(
+            """INSERT INTO engine_instance(engine_code, display_name, connection_type, endpoint, enabled)
+               VALUES ('ollama', '测试Ollama', 'local_http', ?, 1)""",
+            (endpoint,),
+        )
+        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+        conn.execute(
+            """UPDATE provider_config
+                  SET provider = 'ollama', model = 'qwen3:8b',
+                      enabled = 1, is_default = 1
+                WHERE capability = 'text' AND backend = 'local'"""
+        )
+    engines._cache.clear() if hasattr(engines, "_cache") else None
+    try:
+        yield server
+    finally:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
+            for row in saved_instances:
+                conn.execute(
+                    """INSERT INTO engine_instance(id, engine_code, display_name, connection_type, endpoint, shared_secret_env, enabled, note)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (row["id"], row["engine_code"], row["display_name"], row["connection_type"],
+                     row["endpoint"], row["shared_secret_env"], row["enabled"], row["note"]),
+                )
+        engines._cache.clear() if hasattr(engines, "_cache") else None
+        server.shutdown()
+        server.server_close()
+
+
+def test_本地Ollama走通文档AI路由与闭环(
+        as_role, local_ollama_ai, clean_queue, fresh_project):
+    row, content = _make_doc(fresh_project)
+    client = as_role("editor")
+    opt_resp = client.get(f"/api/documents/{row['id']}/ai-options",
+                          params={"operation": "polish", "scope": "document"})
+    assert opt_resp.status_code == 200, opt_resp.text
+    opt = opt_resp.json()
+    assert opt["execution_mode"] == "local"
+    assert opt["provider"] == "ollama"
+    assert opt["model"] == "qwen3:8b"
+    assert opt["unit_price_micros"] == 0
+    assert opt["health_state"] == "ok"
+
+    sub_resp = client.post(f"/api/documents/{row['id']}/ai-jobs", json={
+        "operation": "polish",
+        "instruction": "",
+        "scope": "document",
+        "start": 0,
+        "end": 0,
+        "selection_text": "",
+        "estimate": None,
+        "user_confirmed_cloud": False,
+    })
+    assert sub_resp.status_code == 202, sub_resp.text
+    job_id = sub_resp.json()["job_id"]
+    job = job_repo.get(job_id)
+    assert job["execution_mode"] == "local"
+    assert job["cost_micros"] == 0
+    assert job["billable_status"] == "not_billable"
+    assert json.loads(job["params_json"]).get("think") is False
+
+    assert _drain() == job_id
+    done = job_repo.get(job_id)
+    assert done["status"] == "succeeded", done["error_message"]
+    assert local_ollama_ai.calls and local_ollama_ai.calls[0]["think"] is False
+
+    applied = client.post(f"/api/documents/{row['id']}/ai-jobs/{job_id}/apply")
+    assert applied.status_code == 200, applied.text
+    assert services.read_content(row)["content"] == "本地模型润色后的第二段。\n"
+
+
+def test_AutoDL文本模型不再因thinking参数报422(
+        as_role, provider_state, clean_queue, fresh_project, monkeypatch):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Chat)
+    server.reply = "AutoDL 润色结果。"
+    server.status = 200
+    server.calls = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+    monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with get_conn() as conn:
+        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+        conn.execute(
+            """UPDATE provider_config
+                  SET provider = 'autodl', model = 'DeepSeek-V4.1-Flash',
+                      enabled = 1, is_default = 1, key_env = 'AUTODL_API_KEY'
+                WHERE capability = 'text' AND backend = 'cloud'"""
+        )
+    try:
+        row, content = _make_doc(fresh_project)
+        client = as_role("editor")
+        opt = client.get(f"/api/documents/{row['id']}/ai-options",
+                         params={"operation": "polish", "scope": "document"}).json()
+        assert opt["provider"] == "autodl" and opt["model"] == "DeepSeek-V4.1-Flash"
+        sub = client.post(f"/api/documents/{row['id']}/ai-jobs", json={
+            "operation": "polish", "instruction": "", "scope": "document",
+            "start": 0, "end": 0, "selection_text": "",
+            "estimate": {
+                "quantity": opt["estimated_quantity"],
+                "unit": opt["unit"],
+                "unit_price_micros": opt["unit_price_micros"],
+                "currency": opt["currency"],
+                "source": opt["source"],
+            },
+            "user_confirmed_cloud": True,
+        })
+        assert sub.status_code == 202, sub.text
+        job_id = sub.json()["job_id"]
+        job = job_repo.get(job_id)
+        assert "thinking" not in json.loads(job["params_json"])
+        assert _drain() == job_id
+        assert job_repo.get(job_id)["status"] == "succeeded"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_剧本化另存为新剧本_保留原小说并继承分集(
+        as_role, text_ai, clean_queue, fresh_project):
+    from repositories.content import episodes
+
+    pid = fresh_project("editor")
+    ep = episodes.create(pid, "第一集")
+    novel = services.create_document(pid, ep["id"], "novel", "第一章", BASE_TEXT, "测试账号")["row"]
+    content = services.read_content(novel)
+    client = as_role("editor")
+
+    text_ai.reply = "【场景：夜街】\n掌灯人缓缓举起灯笼。"
+    job_id = _submit(client, novel["id"], content, operation="scriptify",
+                     scope="document").json()["job_id"]
+    assert _drain() == job_id
+
+    # 即使原小说中途有新改动，仍可把剧本化结果另存为新剧本，原地覆盖则依然 409
+    services.save_content(novel, BASE_TEXT + "新增段落。\n", content["version"],
+                          "测试账号", as_role.id("editor"))
+    preview = client.get(f"/api/documents/{novel['id']}/ai-jobs/{job_id}").json()
+    assert preview["conflict"] is True and preview["can_apply"] is False
+    assert preview["content"] == "【场景：夜街】\n掌灯人缓缓举起灯笼。"
+    assert client.post(f"/api/documents/{novel['id']}/ai-jobs/{job_id}/apply").status_code == 409
+
+    saved_as = client.post(
+        f"/api/documents/{novel['id']}/ai-jobs/{job_id}/apply",
+        json={"mode": "save_as_script", "title": "第一章（精修剧本）"},
+    )
+    assert saved_as.status_code == 200, saved_as.text
+    out = saved_as.json()
+    assert out["apply_target"] == "save_as_script"
+    assert out["created_doc_kind"] == "script"
+    assert out["created_doc_title"] == "第一章（精修剧本）"
+    new_doc = docs.get(out["created_doc_id"])
+    assert new_doc is not None
+    assert new_doc["episode_id"] == ep["id"]
+    assert services.read_content(new_doc)["content"] == "【场景：夜街】\n掌灯人缓缓举起灯笼。\n"
+    # 原小说内容不受影响
+    assert "新增段落" in services.read_content(novel)["content"]
+
+    # 非 scriptify 操作禁止另存为新剧本
+    text_ai.reply = "润色一段"
+    content2 = services.read_content(novel)
+    polish_id = _submit(client, novel["id"], content2, operation="polish",
+                        scope="document").json()["job_id"]
+    assert _drain() == polish_id
+    bad = client.post(
+        f"/api/documents/{novel['id']}/ai-jobs/{polish_id}/apply",
+        json={"mode": "save_as_script"},
+    )
+    assert bad.status_code == 422
+

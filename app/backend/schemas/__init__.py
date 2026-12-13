@@ -58,7 +58,7 @@ from .composition import (
 
 from .content import (
     EpisodeAssetPresetIn, ShotReferenceChangeIn, AssetReferenceReplacementIn, ShotReferenceRequirement,
-    EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ContextIn, ShotOut, AssetIn,
+    EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ShotReorderIn, ContextIn, ShotOut, AssetIn,
     AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
     ShotExtractFrameIn, ShotExtractFrameOut, APPEARANCE_ATTR_KEYS, AppearanceAttrKey,
     ATTR_KEYS_BY_KIND, AssetAttrKey, PropAttrKey, SceneAttrKey, clean_appearance_attrs
@@ -80,7 +80,7 @@ from .diagnosis import (
 from .documents import (
     DocumentIn, DocumentUpdateIn, DocStatusIn, DocContentIn, DocumentOut, DocContentOut,
     DocAiOptionsOut, DocAiSubmitIn, DocAiJobOut, DocAiPreviewOut, DocSaveOut,
-    DocAiApplyOut, DocVersionOut, DocDiffOut, DocLockOut
+    DocAiApplyIn, DocAiApplyOut, DocVersionOut, DocDiffOut, DocLockOut
 )
 
 from .enums import (
@@ -255,6 +255,7 @@ __all__ = [
     "DashboardCostRow",
     "DashboardSignBucket",
     "DispatchMode",
+    "DocAiApplyIn",
     "DocAiApplyOut",
     "DocAiJobOut",
     "DocAiOperation",
@@ -400,6 +401,7 @@ __all__ = [
     "SHOT_TRANSITIONS",
     "ShotIn",
     "ShotOut",
+    "ShotReorderIn",
     "ShotExtractFrameIn",
     "ShotExtractFrameOut",
     "ShotTransition",

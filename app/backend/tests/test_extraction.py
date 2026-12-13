@@ -510,3 +510,196 @@ def test_extract_and_git_errors_keep_local_details_private(as_role, fresh_projec
     monkeypatch.setattr(services, "read_content", fail_read)
     result = client.get(f"/api/projects/{pid}/extract/options?doc_id={doc['id']}")
     assert result.status_code == 422 and "读取" in result.text and "secret-owner" not in result.text
+
+
+def test_修改额外要求与忽略缓存开关不再误命中24小时去重(
+        as_role, text_ai, fresh_project, clean_queue):
+    doc, _data, pid = _make_doc(fresh_project)
+    c = as_role("editor")
+
+    r1 = _submit(c, pid, doc["id"], instruction="只抽人物")
+    assert r1.status_code == 202, r1.text
+    run1 = r1.json()
+    assert run1["deduped"] is False
+
+    # 同一额外要求命中 24h 去重
+    r1_dup = _submit(c, pid, doc["id"], instruction="只抽人物")
+    assert r1_dup.status_code == 202
+    assert r1_dup.json()["deduped"] is True and r1_dup.json()["id"] == run1["id"]
+
+    # 修改额外要求 -> 必须创建新的抽取任务，不命中旧缓存
+    r2 = _submit(c, pid, doc["id"], instruction="重点抽场景与道具")
+    assert r2.status_code == 202
+    run2 = r2.json()
+    assert run2["deduped"] is False and run2["id"] != run1["id"]
+
+    # 显式传 force=True -> 即使完全相同也跳过缓存重抽
+    r3 = _submit(c, pid, doc["id"], instruction="重点抽场景与道具", force=True)
+    assert r3.status_code == 202
+    run3 = r3.json()
+    assert run3["deduped"] is False and run3["id"] != run2["id"]
+
+    # 失败/解析失败的 run 不应拦截后续重抽
+    text_ai.reply = "坏输出"
+    _drain(run3["job_id"])
+    assert c.get(f"/api/extract/runs/{run3['id']}").json()["status"] == "parse_failed"
+    r4 = _submit(c, pid, doc["id"], instruction="重点抽场景与道具")
+    assert r4.status_code == 202
+    run4 = r4.json()
+    assert run4["deduped"] is True and run4["id"] == run2["id"]
+
+    # 如果 run2 也失败，同样要求应能新建
+    _drain(run2["job_id"])
+    assert c.get(f"/api/extract/runs/{run2['id']}").json()["status"] == "parse_failed"
+    r5 = _submit(c, pid, doc["id"], instruction="重点抽场景与道具")
+    assert r5.status_code == 202
+    assert r5.json()["deduped"] is False and r5.json()["id"] not in (run1["id"], run2["id"], run3["id"])
+
+
+class _OllamaExtractMock(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        return
+
+    def _json(self, status: int, data: dict):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/api/tags"):
+            self._json(200, {"models": [{"name": "qwen3:8b"}]})
+            return
+        self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        body = json.loads(raw.decode("utf-8"))
+        self.server.calls.append(body)
+        self._json(200, {
+            "model": "qwen3:8b",
+            "done": True,
+            "message": {"role": "assistant", "content": self.server.reply},
+            "eval_count": 40,
+            "prompt_eval_count": 60,
+        })
+
+
+def test_本地Ollama走通文本抽取并启用JSON模式(
+        as_role, provider_state, fresh_project, clean_queue, monkeypatch):
+    import engines
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _OllamaExtractMock)
+    server.reply = json.dumps(REPLY, ensure_ascii=False)
+    server.calls = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    endpoint = f"http://127.0.0.1:{server.server_address[1]}"
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with get_conn() as conn:
+        saved_instances = [dict(r) for r in conn.execute("SELECT * FROM engine_instance WHERE engine_code = 'ollama'")]
+        conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
+        conn.execute(
+            """INSERT INTO engine_instance(engine_code, display_name, connection_type, endpoint, enabled)
+               VALUES ('ollama', '测试Ollama', 'local_http', ?, 1)""",
+            (endpoint,),
+        )
+        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+        conn.execute(
+            """UPDATE provider_config
+                  SET provider = 'ollama', model = 'qwen3:8b',
+                      enabled = 1, is_default = 1
+                WHERE capability = 'text' AND backend = 'local'"""
+        )
+    engines._cache.clear() if hasattr(engines, "_cache") else None
+    try:
+        doc, _data, pid = _make_doc(fresh_project)
+        c = as_role("editor")
+        opt_resp = c.get(f"/api/projects/{pid}/extract/options", params={"doc_id": doc["id"]})
+        assert opt_resp.status_code == 200, opt_resp.text
+        opt = opt_resp.json()
+        assert opt["execution_mode"] == "local"
+        assert opt["provider"] == "ollama"
+        assert opt["unit_price_micros"] == 0
+        assert opt["health_state"] == "ok"
+
+        sub = c.post(f"/api/projects/{pid}/extract/runs", json={
+            "project_id": pid,
+            "doc_id": doc["id"],
+            "instruction": "",
+            "estimate": None,
+            "user_confirmed_cloud": False,
+        })
+        assert sub.status_code == 202, sub.text
+        run = sub.json()
+        job = job_repo.get(run["job_id"])
+        assert job["execution_mode"] == "local"
+        assert job["cost_micros"] == 0
+        _drain(run["job_id"])
+        assert server.calls and server.calls[0].get("format") == "json"
+        assert server.calls[0].get("think") is False
+        view = c.get(f"/api/extract/runs/{run['id']}").json()
+        assert view["status"] == "done" and view["counts"]["pending"] == 4
+    finally:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
+            for row in saved_instances:
+                conn.execute(
+                    """INSERT INTO engine_instance(id, engine_code, display_name, connection_type, endpoint, shared_secret_env, enabled, note)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (row["id"], row["engine_code"], row["display_name"], row["connection_type"],
+                     row["endpoint"], row["shared_secret_env"], row["enabled"], row["note"]),
+                )
+        engines._cache.clear() if hasattr(engines, "_cache") else None
+        server.shutdown()
+        server.server_close()
+
+
+def test_AutoDL文本模型可正常提交文本抽取(
+        as_role, provider_state, fresh_project, clean_queue, monkeypatch):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Chat)
+    server.reply = json.dumps(REPLY, ensure_ascii=False)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+    monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with get_conn() as conn:
+        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+        conn.execute(
+            """UPDATE provider_config
+                  SET provider = 'autodl', model = 'Kimi-K3',
+                      enabled = 1, is_default = 1, key_env = 'AUTODL_API_KEY'
+                WHERE capability = 'text' AND backend = 'cloud'"""
+        )
+    try:
+        doc, _data, pid = _make_doc(fresh_project)
+        c = as_role("editor")
+        opt = c.get(f"/api/projects/{pid}/extract/options", params={"doc_id": doc["id"]}).json()
+        assert opt["provider"] == "autodl" and opt["model"] == "Kimi-K3"
+        sub = c.post(f"/api/projects/{pid}/extract/runs", json={
+            "project_id": pid,
+            "doc_id": doc["id"],
+            "instruction": "",
+            "estimate": {
+                "quantity": opt["estimated_quantity"],
+                "unit": opt["unit"],
+                "unit_price_micros": opt["unit_price_micros"],
+                "currency": opt["currency"],
+                "source": opt["source"],
+            },
+            "user_confirmed_cloud": True,
+        })
+        assert sub.status_code == 202, sub.text
+        run = sub.json()
+        _drain(run["job_id"])
+        view = c.get(f"/api/extract/runs/{run['id']}").json()
+        assert view["status"] == "done" and view["counts"]["pending"] == 4
+    finally:
+        server.shutdown()
+        server.server_close()
