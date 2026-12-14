@@ -95,6 +95,10 @@ class ShotReorderIn(BaseModel):
     shot_ids: list[int] = Field(min_length=1, max_length=500)
 
 
+class EpisodeReorderIn(BaseModel):
+    episode_ids: list[int] = Field(min_length=1, max_length=500)
+
+
 
 
 class EpisodeAssetPresetIn(BaseModel):

@@ -628,6 +628,19 @@ def test_删集会把它名下的稿件从工作区一起摘掉(as_role, fresh_p
     log = gitrepo.history(doc_a["rel_path"])
     assert any("删除创作单元" in item["subject"] for item in log), \
         f"正文要能追回：历史里没有那一笔删除提交 {[i['subject'] for i in log[:2]]}"
+    # 删掉第 1 集后，原第 2 集自动顺排为第 1 集，后续新建接第 2 集
+    eps = c.get(f"/api/projects/{pid}/episodes").json()
+    assert [(e["id"], e["seq"]) for e in eps] == [(ep_b, 1)]
+    ep_c = _episode(c, pid, "大禹治水")
+    eps_after = c.get(f"/api/projects/{pid}/episodes").json()
+    assert [(e["id"], e["seq"]) for e in eps_after] == [(ep_b, 1), (ep_c, 2)]
+    # 重排接口可调换分集顺序并连续编号
+    reordered = c.put(f"/api/projects/{pid}/episodes/reorder",
+                      json={"episode_ids": [ep_c, ep_b]})
+    assert reordered.status_code == 200
+    assert [(e["id"], e["seq"]) for e in reordered.json()] == [(ep_c, 1), (ep_b, 2)]
+    assert c.put(f"/api/projects/{pid}/episodes/reorder",
+                 json={"episode_ids": [ep_c]}).status_code == 422
 
 
 def test_读取缺失工作区不在事务中建目录(tmp_path, monkeypatch):

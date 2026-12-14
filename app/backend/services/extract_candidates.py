@@ -95,7 +95,11 @@ def extraction_submit(doc, payload, created_by: int | None) -> dict:
     inst_hash = extraction.instruction_hash(inst_clean)
     prompt, raw_params = extraction.build_prompt(doc["title"], data["content"],
                                                  inst_clean)
-    route = text_ai_route(probe_service=True)
+    # 按次选中的 provider/model 真正参与路由：计价、健康与落库的
+    # provider_code/model_code 都认这一份，而不是只改弹窗显示。
+    route = text_ai_route(probe_service=True,
+                          provider=getattr(payload, "provider", None),
+                          model=getattr(payload, "model", None))
     if route["health_state"] != "ok":
         raise extraction.ExtractInvalid(f"文本 provider 现在不可用：{route['health_detail']}")
     cost, user_confirmed_cloud = resolve_text_job_cost(

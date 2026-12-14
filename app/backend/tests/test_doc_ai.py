@@ -20,11 +20,12 @@ import gitrepo
 import services
 import worker
 from db import get_conn
+from models import ASSET_KINDS
 from repositories.content import assets, episodes, shots
 from repositories.knowledge import knowledge
 from repositories.documents import documents as docs
 from repositories.jobs import jobs as job_repo
-from services.doc_ai import build_doc_ai_context
+from services.doc_ai import CONTEXT_ASSETS_MAX_CHARS, build_doc_ai_context
 from workspace import path_of
 
 SECRET = "sk-w11-test-secret"
@@ -495,7 +496,7 @@ def test_gemini_可走通文档AI路由与计价报价(
     assert opt["model"] == "gemini-3-flash-preview"
     assert opt["unit"] == "million_token"
     assert opt["currency"] == "USD"
-    assert opt["unit_price_micros"] == 0
+    assert opt["unit_price_micros"] == 3_750_000
     assert opt["health_state"] == "ok"
 
 
@@ -820,3 +821,287 @@ def test_参考正文缺失时指明需要修复的文档(as_role, fresh_project
                                  params={"operation": "polish", "ref_doc_ids": [ref["id"]]})
     assert resp.status_code == 409
     assert "无法读取参考文档《缺失的总纲》" in resp.json()["detail"]
+
+
+# ---------- 按次选型：模型仓库清单、资产总数与 provider/model 覆盖 ----------
+
+def test_options返回模型仓库与资产总数(as_role, text_ai, fresh_project, request):
+    """asset_count 无论勾不勾 include_assets 都返回；available_models 标出唯一默认轨。"""
+    row, _ = _make_doc(fresh_project)
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}/ai-options"
+
+    # 新项目还没有资产：0 也要如实返回，而不是只在勾选后才给
+    for include in (False, True):
+        resp = client.get(path, params={"operation": "polish", "include_assets": include})
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["asset_count"] == 0
+        models = data["available_models"]
+        assert models, "available_models 不应为空"
+        defaults = [m for m in models if m["is_default"]]
+        assert len(defaults) == 1
+        assert defaults[0]["provider"] == "deepseek" and defaults[0]["model"] == "deepseek-flash"
+        assert models[0]["is_default"] is True
+
+    # 有资产：自有＋全局都算可见总数；不勾 include_assets 也照样返回
+    assets.create(row["project_id"], "scene", "本项目街景", "街", "")
+    shared = assets.create(None, "prop", "公共道具", "古铜色", "")
+    request.addfinalizer(lambda: assets.delete(shared["id"]))
+    for include in (False, True):
+        resp = client.get(path, params={"operation": "polish", "include_assets": include})
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["asset_count"] == 2
+        assert data["asset_count"] == len(assets.list_visible(row["project_id"]))
+    # 勾选与不勾选的差别只在上下文，不在总数
+    plain = client.get(path, params={"operation": "polish"}).json()
+    opt = client.get(path, params={"operation": "polish", "include_assets": True}).json()
+    assert plain["context_chars"] == 0 and opt["context_chars"] > 0
+    assert plain["asset_count"] == opt["asset_count"] == 2
+
+
+def test_options按仓库选卡返回对应报价(as_role, text_ai, fresh_project, monkeypatch):
+    """从 available_models 里挑一张非默认卡，报价就按那一档给，默认标记不被改写。"""
+    row, _ = _make_doc(fresh_project)
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}/ai-options"
+    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+
+    base = client.get(path, params={"operation": "polish"}).json()
+    card = next(m for m in base["available_models"]
+                if m["provider"] == "autodl" and m["model"] == "Kimi-K3")
+    assert card["is_default"] is False
+
+    resp = client.get(path, params={"operation": "polish",
+                                    "provider": card["provider"], "model": card["model"]})
+    assert resp.status_code == 200, resp.text
+    opt = resp.json()
+    assert opt["provider"] == "autodl" and opt["model"] == "Kimi-K3"
+    assert opt["execution_mode"] == "cloud"
+    assert opt["unit"] == card["unit"] == "million_token"
+    assert opt["unit_price_micros"] == card["unit_price_micros"] == 100_000_000
+    assert opt["currency"] == card["currency"] == "CNY"
+    assert opt["health_state"] == "ok"
+    # 覆盖只影响本次报价：默认标记仍是默认轨，不被顺手改写
+    defaults = [m for m in opt["available_models"] if m["is_default"]]
+    assert len(defaults) == 1 and defaults[0]["provider"] == "deepseek"
+
+
+def test_只给半边provider或model两个入口都拒(as_role, text_ai, fresh_project):
+    row, _ = _make_doc(fresh_project)
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}"
+    with get_conn() as conn:
+        before = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    for half in ({"provider": "deepseek"}, {"model": "deepseek-flash"}):
+        resp = client.get(path + "/ai-options", params={"operation": "polish", **half})
+        assert resp.status_code == 422, resp.text
+        assert "同时提供" in resp.json()["detail"]
+        resp = client.post(path + "/ai-jobs", json={
+            "operation": "polish", "scope": "document",
+            "estimate": _estimate(), "user_confirmed_cloud": True, **half})
+        assert resp.status_code == 422, resp.text
+        assert "同时提供" in resp.json()["detail"]
+    # 半边参数不建作业：失败一次请求都没发出去，不该留账单
+    with get_conn() as conn:
+        after = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    assert after == before
+
+
+def test_提交指定provider_model作业按所选模型落库(
+        as_role, text_ai, fresh_project, clean_queue, monkeypatch):
+    """默认轨是 deepseek，按次选 autodl/Kimi-K3：作业、计价与参数都认选中的那一档。"""
+    row, _ = _make_doc(fresh_project)
+    client = as_role("editor")
+    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+    monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{text_ai.server_address[1]}")
+
+    opt = client.get(f"/api/documents/{row['id']}/ai-options",
+                     params={"operation": "polish", "provider": "autodl",
+                             "model": "Kimi-K3"}).json()
+    resp = client.post(f"/api/documents/{row['id']}/ai-jobs", json={
+        "operation": "polish", "scope": "document",
+        "provider": "autodl", "model": "Kimi-K3",
+        "estimate": {"quantity": opt["estimated_quantity"], "unit": opt["unit"],
+                     "unit_price_micros": opt["unit_price_micros"],
+                     "currency": opt["currency"], "source": opt["source"]},
+        "user_confirmed_cloud": True,
+    })
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["provider_code"] == "autodl"
+    assert resp.json()["model_code"] == "Kimi-K3"
+    job = job_repo.get(resp.json()["job_id"])
+    assert job["provider_code"] == "autodl" and job["model_code"] == "Kimi-K3"
+    assert job["execution_mode"] == "cloud"
+    assert job["unit_price_micros"] == 100_000_000 and job["currency"] == "CNY"
+    # AutoDL 的参数白名单没有 thinking：适配不能把不支持的开关塞进去
+    assert "thinking" not in json.loads(job["params_json"])
+
+    # 真跑一遍：执行器按落库的 provider_code 找 autodl 的端点与密钥
+    assert _drain() == job["id"]
+    assert job_repo.get(job["id"])["status"] == "succeeded"
+
+
+# ---------- 精细点选：按具体资产勾选带入（asset_ids / asset_filter） ----------
+
+def test_options返回精细点选清单与默认画风数(as_role, text_route, fresh_project, request):
+    """available_assets 按本集已关联优先、本项目自有优先排序；default_affix_count 只数启用的默认画风。"""
+    pid = fresh_project()
+    ep = episodes.create(pid, "第一集")
+    row = services.create_document(pid, ep["id"], "novel", "当前稿", BASE_TEXT, "测试")["row"]
+    shared = assets.create(None, "prop", "公共道具", "古铜色", "")
+    request.addfinalizer(lambda: assets.delete(shared["id"]))
+    own = assets.create(pid, "scene", "本项目街景", "青砖长街", "")
+    linked_asset = assets.create(pid, "character", "本集主角", "红衣", "")
+    shots.create(ep["id"], "特写", "", 3, [linked_asset["id"]])
+    for default, name in ((True, "默认画风"), (True, "默认画风二"), (False, "备选画风")):
+        knowledge.create_affix(project_id=pid, name=name, category="general",
+                               positive="水墨", negative="霓虹", is_default=default,
+                               sort_order=0, created_by=None)
+
+    client = as_role("editor")
+    resp = client.get(f"/api/documents/{row['id']}/ai-options",
+                      params={"operation": "prompt"})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    # 不勾 include_assets 也照样给清单：勾选框在勾选之前就要画出来
+    assert data["asset_count"] == 3
+    items = data["available_assets"]
+    assert [a["id"] for a in items] == [linked_asset["id"], own["id"], shared["id"]]
+    assert items[0]["is_linked"] is True
+    assert items[1]["is_linked"] is False and items[2]["is_linked"] is False
+    assert items[0]["kind"] == "character" and items[0]["kind_label"] == ASSET_KINDS["character"]
+    assert items[0]["name"] == "本集主角"
+    assert items[1]["kind_label"] == ASSET_KINDS["scene"]
+    assert items[2]["kind_label"] == ASSET_KINDS["prop"]
+    assert data["default_affix_count"] == 2
+    # 清单顺序与上下文拼装顺序同一口径
+    ctx = build_doc_ai_context(row, operation="prompt", include_assets=True)
+    assert ctx["text"].index("本集主角") < ctx["text"].index("本项目街景") < ctx["text"].index("公共道具")
+
+
+def test_精细点选只带所选资产并冻进作业快照(as_role, text_route, fresh_project):
+    """asset_ids=[a1]：计价只算 a1，提示词只含 a1，作业 refs 记下实际带入的 asset_ids。"""
+    pid = fresh_project()
+    row = services.create_document(pid, None, "novel", "当前稿", BASE_TEXT, "测试")["row"]
+    a1 = assets.create(pid, "scene", "选中街景", "青砖长街", "")
+    assets.create(pid, "prop", "未选灯笼", "红灯笼", "")
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}"
+
+    ctx = build_doc_ai_context(row, operation="polish", include_assets=True, asset_ids=[a1["id"]])
+    assert "选中街景" in ctx["text"] and "未选灯笼" not in ctx["text"]
+    assert ctx["asset_ids"] == [a1["id"]] and ctx["asset_count"] == 1
+
+    opt = client.get(path + "/ai-options", params={
+        "operation": "polish", "include_assets": True, "asset_ids": [a1["id"]]}).json()
+    assert opt["context_chars"] == ctx["chars"] == len(ctx["text"])
+    assert opt["context_summary"] == ctx["summary"]
+    assert "1 项资产设定" in opt["context_summary"]
+    assert opt["estimated_quantity"] == docai.estimate_quantity(len(BASE_TEXT) + ctx["chars"], 4096)
+    # 清单与总数不受点选影响：没被勾中的资产仍要画在勾选框里
+    assert opt["asset_count"] == 2 and len(opt["available_assets"]) == 2
+
+    job = client.post(path + "/ai-jobs", json={
+        "operation": "polish", "scope": "document", "include_assets": True,
+        "asset_ids": [a1["id"]], "user_confirmed_cloud": True,
+        "estimate": _estimate(quantity=opt["estimated_quantity"])})
+    assert job.status_code == 202, job.text
+    saved = job_repo.get(job.json()["job_id"])
+    assert "选中街景" in saved["prompt_snapshot"]
+    assert "未选灯笼" not in saved["prompt_snapshot"]
+    refs = json.loads(saved["input_refs_json"])[0]
+    assert refs["asset_ids"] == [a1["id"]] and refs["include_assets"] is True
+
+
+def test_精细筛选空选时prompt只带默认画风独享预算(as_role, text_route, fresh_project):
+    """asset_filter=True 且未传 asset_ids＝空选：prompt 模式只带默认画风，且画风独享全额预算。"""
+    pid = fresh_project()
+    row = services.create_document(pid, None, "novel", "当前稿", BASE_TEXT, "测试")["row"]
+    assets.create(pid, "scene", "本项目街景", "青砖长街", "")
+    knowledge.create_affix(project_id=pid, name="默认画风", category="general",
+                           positive="水墨" * 1200, negative="霓虹", is_default=True,
+                           sort_order=0, created_by=None)
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}"
+    resp = client.get(path + "/ai-options", params={
+        "operation": "prompt", "include_assets": True, "asset_filter": True})
+    assert resp.status_code == 200, resp.text
+    opt = resp.json()
+
+    ctx = build_doc_ai_context(row, operation="prompt", include_assets=True, asset_ids=[])
+    assert ctx["asset_count"] == 0 and ctx["asset_ids"] == [] and ctx["affix_count"] == 1
+    assert "【资产设定】" not in ctx["text"] and "本项目街景" not in ctx["text"]
+    assert "【项目默认画风词缀】" in ctx["text"]
+    # 空选时画风独享全额预算：长词缀不再被资产挤到一半
+    assert ctx["chars"] > CONTEXT_ASSETS_MAX_CHARS // 2
+    legacy = build_doc_ai_context(row, operation="prompt", include_assets=True)
+    assert "本项目街景" in legacy["text"] and ctx["chars"] > legacy["chars"]
+    assert opt["context_chars"] == ctx["chars"] and opt["context_summary"] == ctx["summary"]
+    assert "1 项默认画风词缀" in opt["context_summary"]
+    assert "资产设定" not in opt["context_summary"]
+    # 不带 asset_filter 的旧调用行为不变：include_assets=True 仍带全部资产
+    plain = client.get(path + "/ai-options", params={
+        "operation": "prompt", "include_assets": True}).json()
+    assert plain["context_chars"] == legacy["chars"]
+
+    job = client.post(path + "/ai-jobs", json={
+        "operation": "prompt", "include_assets": True, "asset_ids": [],
+        "user_confirmed_cloud": True,
+        "estimate": _estimate(quantity=opt["estimated_quantity"])})
+    assert job.status_code == 202, job.text
+    saved = job_repo.get(job.json()["job_id"])
+    assert "【项目默认画风词缀】" in saved["prompt_snapshot"]
+    assert "本项目街景" not in saved["prompt_snapshot"]
+    assert json.loads(saved["input_refs_json"])[0]["asset_ids"] == []
+
+
+def test_精细点选拒绝不存在与跨项目资产(as_role, text_route, fresh_project):
+    """不存在或别的项目自有的资产 ID：两个入口都 404，且不落作业。"""
+    row, _ = _make_doc(fresh_project)
+    foreign = assets.create(fresh_project("outsider"), "prop", "别家道具", "秘密", "")
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}"
+    with get_conn() as conn:
+        before = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    for ids in ([999999], [foreign["id"]]):
+        for include in (True, False):
+            for resp in (client.get(path + "/ai-options", params={
+                             "operation": "polish", "include_assets": include, "asset_ids": ids}),
+                         client.post(path + "/ai-jobs", json={
+                             "operation": "polish", "scope": "document", "include_assets": include,
+                             "asset_ids": ids, "estimate": _estimate(),
+                             "user_confirmed_cloud": True})):
+                assert resp.status_code == 404, resp.text
+                assert resp.json()["detail"] == "参考资产不存在"
+    with get_conn() as conn:
+        after = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    assert after == before
+
+
+def test_精细点选去重保序且上限五十(as_role, text_route, fresh_project):
+    """重复 ID 去重保序；点选顺序优先于清单排序；超过 50 项两个入口都 422。"""
+    pid = fresh_project()
+    row = services.create_document(pid, None, "novel", "当前稿", BASE_TEXT, "测试")["row"]
+    a1 = assets.create(pid, "prop", "甲道具", "甲", "")
+    a2 = assets.create(pid, "scene", "乙场景", "乙", "")
+    # 仓储清单顺序是 prop 在前；点选 [a2, a1, a2] 必须按点选顺序去重带入
+    ctx = build_doc_ai_context(row, include_assets=True,
+                               asset_ids=[a2["id"], a1["id"], a2["id"]])
+    assert ctx["asset_ids"] == [a2["id"], a1["id"]] and ctx["asset_count"] == 2
+    assert ctx["text"].index("乙场景") < ctx["text"].index("甲道具")
+    with pytest.raises(docai.DocAiInvalid):
+        build_doc_ai_context(row, include_assets=True, asset_ids=list(range(1, 52)))
+
+    client = as_role("editor")
+    path = f"/api/documents/{row['id']}"
+    resp = client.get(path + "/ai-options", params={
+        "operation": "polish", "include_assets": True, "asset_ids": list(range(1, 52))})
+    assert resp.status_code == 422, resp.text
+    assert "最多只能选择 50 项资产" in resp.json()["detail"]
+    resp = client.post(path + "/ai-jobs", json={
+        "operation": "polish", "scope": "document", "include_assets": True,
+        "asset_ids": list(range(1, 52)), "estimate": _estimate(),
+        "user_confirmed_cloud": True})
+    assert resp.status_code == 422, resp.text

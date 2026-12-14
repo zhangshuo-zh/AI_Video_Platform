@@ -128,6 +128,17 @@ class DocAiOptionsOut(BaseModel):
     health_state: str
     health_detail: str
     hint: str
+    # 项目当前可见资产总数（自有＋全局）：无论是否勾选 include_assets 都返回，
+    # 弹窗在勾选之前就能显示「可带入 N 项资产」。
+    asset_count: int = 0
+    # 模型仓库里全部文本模型的选型卡片（清单＋报价＋健康），is_default 标出默认轨。
+    available_models: list[dict] = Field(default_factory=list)
+    # 精细点选清单：本集已关联优先、本项目自有优先的有序可见资产，
+    # 每项含 id/kind/kind_label/name/is_linked，前端照单渲染勾选框。
+    available_assets: list[dict] = Field(default_factory=list)
+    # 当前项目已启用的默认画风词缀数量：prompt 模式下前端据此判断
+    # 要不要展示「默认画风」小勾选（为 0 就没有可勾的东西）。
+    default_affix_count: int = 0
 
 
 
@@ -145,9 +156,16 @@ class DocAiSubmitIn(BaseModel):
     end: int = Field(default=0, ge=0, le=2_000_000)
     selection_text: str = Field(default="", max_length=40000)
     include_assets: bool = False
+    # 精细点选：None＝沿用 include_assets=True/False 的老语义；
+    # 给了列表（含空列表）就只带选中的资产，空列表＝一项都不带。
+    asset_ids: list[int] | None = Field(default=None, max_length=50)
     ref_doc_ids: list[int] = Field(default_factory=list, max_length=2)
     estimate: JobEstimateIn | None = None
     user_confirmed_cloud: bool = False
+    # 按次选型：覆盖默认文本轨。必须成对给，只给一半视为参数错误（422），
+    # 不偷偷回落默认轨——选的是哪一档，提交、计价与落库就认哪一档。
+    provider: str | None = Field(default=None, max_length=64)
+    model: str | None = Field(default=None, max_length=128)
 
 
 

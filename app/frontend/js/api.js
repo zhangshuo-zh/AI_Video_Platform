@@ -394,6 +394,7 @@ export const api = {
   episodes: (pid) => get(`/api/projects/${pid}/episodes`),
   createEpisode: (pid, title) => send('POST', `/api/projects/${pid}/episodes`, { title }),
   updateEpisode: (id, title) => send('PUT', `/api/episodes/${id}`, { title }),
+  reorderEpisodes: (pid, episodeIds) => send('PUT', `/api/projects/${pid}/episodes/reorder`, { episode_ids: episodeIds }),
   // 这三个 DELETE 原来漏了 .then(toJson)，返回的是原始 Response：
   // 后端 403/409/500 也照样"成功"，页面刷新一下就像真删掉了。
   // 204 没响应体，toJson 会回 null，调用方本来也不看返回值。
@@ -438,6 +439,14 @@ export const api = {
       start: String(body.start ?? 0), end: String(body.end ?? 0),
       selection_text: body.selection_text || '',
     });
+    if (body.provider && body.model) {
+      q.set('provider', body.provider);
+      q.set('model', body.model);
+    }
+    if (body.asset_filter) q.set('asset_filter', 'true');
+    if (Array.isArray(body.asset_ids)) {
+      for (const aid of body.asset_ids) q.append('asset_ids', String(aid));
+    }
     if (body.include_assets) q.set('include_assets', 'true');
     for (const rid of body.ref_doc_ids || []) q.append('ref_doc_ids', String(rid));
     return get(`/api/documents/${id}/ai-options?` + q);
@@ -447,7 +456,14 @@ export const api = {
   docAiApply: (id, jobId, body) => send('POST', `/api/documents/${id}/ai-jobs/${jobId}/apply`, body),
 
   // 文本抽取（W13）：计价是同一条文本默认轨；候选要人确认才入资产。
-  extractOptions: (pid, docId) => get(`/api/projects/${pid}/extract/options?doc_id=${docId}`),
+  extractOptions: (pid, docId, opts = {}) => {
+    const q = new URLSearchParams({ doc_id: String(docId) });
+    if (opts?.provider && opts?.model) {
+      q.set('provider', opts.provider);
+      q.set('model', opts.model);
+    }
+    return get(`/api/projects/${pid}/extract/options?${q}`);
+  },
   extractRuns: (pid) => get(`/api/projects/${pid}/extract/runs`),
   extractSubmit: (pid, body) => send('POST', `/api/projects/${pid}/extract/runs`, body),
   extractRun: (runId) => get(`/api/extract/runs/${runId}`),

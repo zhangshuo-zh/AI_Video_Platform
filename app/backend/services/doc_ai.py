@@ -11,6 +11,7 @@ from repositories.content import assets, shots
 from repositories.documents import documents
 from repositories.knowledge import knowledge
 from repositories.jobs import jobs as job_repo
+from repositories.providers import providers as provider_repo
 from types import SimpleNamespace
 from workspace import PathError
 
@@ -100,11 +101,72 @@ def resolve_text_job_cost(route: dict, payload, created_by: int | None,
     return cost, True
 
 
-def text_ai_route(*, probe_service: bool = False) -> dict:
+def _text_health_row(provider: str, model: str, backend: str) -> dict:
+    """给 adapters.health 用的配置行：槽位恰好是这家就复用它的 key_env 等配置。
+
+    复用槽位时把 model 换成本次选中的那一档——本地非服务型引擎的健康按
+    row['model'] 查运行时四件套，不换就会拿槽位旧档的健康冒充本次选择。
+    槽位不是这家（或还没填）时构造兼容 dict：health 只读
+    provider/capability/backend/model（云端再经 resolved_key_env 读 key_env），
+    密钥回落到清单建议名或 FV_KEY_<PROVIDER>，端点走环境变量默认值。
+    """
+    slot = provider_repo.slot("text", backend)
+    if slot is not None and (slot["provider"] or "").strip().lower() == provider.strip().lower():
+        row = dict(slot)
+        row["model"] = model
+        return row
+    return {"provider": provider, "model": model, "backend": backend,
+            "capability": "text", "enabled": 1}
+
+
+def _explicit_text_route(provider: str, model: str, *, probe_service: bool) -> dict:
+    """按次指定的文本轨：查适配器 → 验模型 → 计价 → 健康，形状与默认轨完全一致。
+
+    与默认轨同一条纪律：只认清单里登记过的适配器与模型，不拿模型名去猜运行时。
+    """
+    adapter = (adapters.find("text", "cloud", provider)
+               or adapters.find("text", "local", provider))
+    if adapter is None:
+        raise docai.DocAiInvalid(
+            f"provider「{provider}」没有登记文本适配器，平台不会猜它的参数")
+    spec = next((m for m in adapter.models if m.code == model), None)
+    if spec is None:
+        known = "、".join(m.code for m in adapter.models)
+        raise docai.DocAiInvalid(
+            f"模型 {model} 不在 {provider} 的清单里"
+            + (f"；可选：{known}" if known else "（该 provider 还没有登记模型）"))
+    row = _text_health_row(provider, model, adapter.backend)
+    price = None
+    if adapter.backend == "cloud":
+        price = next((p for p in spec.prices if p.unit == "million_token"), None)
+        if price is None:
+            raise docai.DocAiInvalid(
+                f"文本模型 {spec.code} 没有登记百万 token 价格，不能提交计费作业")
+        health = adapters.health(row, probe_service=False)
+    else:
+        health = adapters.health(row, probe_service=False)
+        if probe_service and health.get("probe_deferred"):
+            health = adapters.health(row, probe_service=True, probe_timeout=3.0)
+    return {"row": row, "adapter": adapter, "model": spec,
+            "price": price, "provider": provider,
+            "execution_mode": adapter.backend,
+            "health_state": health["state"], "health_detail": health["detail"]}
+
+
+def text_ai_route(*, probe_service: bool = False,
+                  provider: str | None = None, model: str | None = None) -> dict:
     """文本 AI 的唯一路由出口：默认轨 + 清单里的模型/价格 + 健康。
 
     同时支持云端与已登记的本地模型（如 Ollama）；默认轨没配好就报错，不偷偷换到另一家。
+    provider/model 可按次覆盖默认轨（抽取弹窗选型）：必须成对给，只给一个视为
+    参数错误；两个都不给时走原有默认轨，行为一字不变。
     """
+    provider = (provider or "").strip()
+    model = (model or "").strip()
+    if provider or model:
+        if not provider or not model:
+            raise docai.DocAiInvalid("指定模型时需同时提供 provider 与 model")
+        return _explicit_text_route(provider, model, probe_service=probe_service)
     try:
         got = resolve_provider("text")
     except NoRoute as exc:
@@ -131,6 +193,40 @@ def text_ai_route(*, probe_service: bool = False) -> dict:
             "price": price, "provider": got["provider"],
             "execution_mode": got["backend"],
             "health_state": health["state"], "health_detail": health["detail"]}
+
+
+def list_text_ai_models(*, default_provider: str = "", default_model: str = "") -> list[dict]:
+    """模型仓库里全部文本模型的选型卡片：清单 + 报价 + 健康，供抽取弹窗按次选型。
+
+    统一 probe_service=False：列表不代连本地服务（adapters.health 的默认纪律），
+    服务型引擎给 probe_deferred 的 unknown，保证弹窗秒开；现查走显式探测入口。
+    排序：默认轨最前，其次健康 ok，其余保持清单顺序（稳定排序不重排同档）。
+    """
+    cards: list[dict] = []
+    for adapter in adapters.manifest_adapters():
+        if adapter.capability != "text":
+            continue
+        for m in adapter.models:
+            row = _text_health_row(adapter.code, m.code, adapter.backend)
+            health = adapters.health(row, probe_service=False)
+            price = next((p for p in m.prices if p.unit == "million_token"), None)
+            cards.append({
+                "provider": adapter.code,
+                "provider_label": getattr(adapter, "label", adapter.code),
+                "model": m.code,
+                "model_label": getattr(m, "label", m.code),
+                "execution_mode": adapter.backend,
+                "unit": price.unit if price else "",
+                # 清单字段叫 amount_micros；下发给界面与报价接口统一叫 unit_price_micros
+                "unit_price_micros": price.amount_micros if price else 0,
+                "currency": price.currency if price else "",
+                "source": price.source if price else "本地模型（不产生云端费用）",
+                "health_state": health["state"],
+                "health_detail": health["detail"],
+                "is_default": adapter.code == default_provider and m.code == default_model,
+            })
+    cards.sort(key=lambda c: (not c["is_default"], c["health_state"] != "ok"))
+    return cards
 
 
 
@@ -178,7 +274,25 @@ def _affix_line(affix) -> str:
     return f"- {affix['name']}" + ("：" + " / ".join(terms) if terms else "")
 
 
+def _ordered_visible_assets(doc) -> tuple[list, set[int]]:
+    """当前文档视角的有序可见资产 ＋ 本集已关联资产 ID 集合。
+
+    排序口径：本集分镜已关联的优先，其次本项目自有，最后全局池；
+    稳定排序保住同档内仓储层的 kind/name 顺序。可见清单与分镜关联
+    这两次查询收在这一处，上下文拼装与 options 清单共用同一口径。
+    """
+    project_id = doc["project_id"]
+    visible = assets.list_visible(project_id)
+    linked: set[int] = set()
+    if doc["episode_id"] is not None:
+        linked = {aid for shot in shots.list_by_episode(doc["episode_id"])
+                  for aid in shot_asset_ids(shot)}
+        visible.sort(key=lambda a: (a["id"] not in linked, a["project_id"] != project_id))
+    return visible, linked
+
+
 def build_doc_ai_context(doc, *, include_assets: bool = False,
+                         asset_ids: list[int] | None = None,
                          ref_doc_ids: list[int] | None = None, operation: str = "") -> dict:
     ids = list(dict.fromkeys(ref_doc_ids or []))
     if len(ids) > CONTEXT_MAX_REF_DOCS:
@@ -195,23 +309,35 @@ def build_doc_ai_context(doc, *, include_assets: bool = False,
 
     text = ""
     asset_count = affix_count = 0
-    if include_assets:
-        visible = assets.list_visible(project_id)
-        if doc["episode_id"] is not None:
-            linked = {aid for shot in shots.list_by_episode(doc["episode_id"])
-                      for aid in shot_asset_ids(shot)}
-            visible.sort(key=lambda a: (a["id"] not in linked, a["project_id"] != project_id))
+    picked_asset_ids: list[int] = []
+    # asset_ids=None 是老语义：include_assets 决定带不带全部可见资产；
+    # 给了列表（含空列表）就是精细点选：只带选中项，逐项校验可见性。
+    if include_assets or asset_ids is not None:
+        visible, _linked = _ordered_visible_assets(doc)
+        if asset_ids is None:
+            chosen = visible
+        else:
+            picked = list(dict.fromkeys(asset_ids))
+            if len(picked) > 50:
+                raise docai.DocAiInvalid("最多只能选择 50 项资产")
+            visible_map = {a["id"]: a for a in visible}
+            if any(aid not in visible_map for aid in picked):
+                raise DocAiJobMissing("参考资产不存在")
+            chosen = [visible_map[aid] for aid in picked]
 
         affixes = ""
-        if operation == "prompt":
+        if operation == "prompt" and include_assets:
             rows = knowledge.list_affixes(project_id)
             lines = (_affix_line(a) for a in rows if a["is_default"])
             # 两类设定共享预算，有资产时为其保留至少一半空间。
-            limit = CONTEXT_ASSETS_MAX_CHARS // 2 if visible else CONTEXT_ASSETS_MAX_CHARS
+            # 精细点选按选中项判断：空选时画风独享全额预算。
+            limit = CONTEXT_ASSETS_MAX_CHARS // 2 if chosen else CONTEXT_ASSETS_MAX_CHARS
             affixes, affix_count = _bounded_lines("【项目默认画风词缀】", lines, limit)
         asset_limit = CONTEXT_ASSETS_MAX_CHARS - (len(affixes) + 2 if affixes else 0)
-        asset_text, asset_count = _bounded_lines("【资产设定】", map(_asset_line, visible), asset_limit)
+        asset_text, asset_count = _bounded_lines("【资产设定】", map(_asset_line, chosen), asset_limit)
         text = "\n\n".join(filter(None, (asset_text, affixes)))
+        # 只记真正进了提示词的 ID：被预算截断在外的不算“已带入”。
+        picked_asset_ids = [a["id"] for a in chosen[:asset_count]]
 
     included = []
     for ref in refs:
@@ -239,19 +365,36 @@ def build_doc_ai_context(doc, *, include_assets: bool = False,
         (len(included), "篇参考文档")) if n]
     summary = "已带入 " + "、".join(counts) + f"（约 {len(text)} 字）" if text else ""
     return {"text": text, "chars": len(text), "summary": summary, "asset_count": asset_count,
-            "affix_count": affix_count, "ref_doc_ids": included}
+            "affix_count": affix_count, "ref_doc_ids": included, "asset_ids": picked_asset_ids}
 
 
 def doc_ai_options(doc, operation: str, scope: str, start: int, end: int,
                    selection_text: str = "", *, include_assets: bool = False,
-                   ref_doc_ids: list[int] | None = None) -> dict:
-    """给弹窗的计价与健康。数量按“输入字数 + 输出上限”算，服务端不给猜。"""
+                   ref_doc_ids: list[int] | None = None,
+                   asset_ids: list[int] | None = None,
+                   provider: str | None = None, model: str | None = None) -> dict:
+    """给弹窗的计价与健康。数量按“输入字数 + 输出上限”算，服务端不给猜。
+
+    provider/model 可按次覆盖默认轨（弹窗选型）；available_models 枚举模型仓库
+    里全部文本模型，is_default 永远标默认轨，不被本次覆盖顺手改写。
+    asset_ids=None 沿用老语义；给了列表（含空）就按精细点选计价。
+    """
     info = docai.operation_info(operation)
     _data, part = _ai_input(doc, operation, scope, start, end, selection_text)
     ctx = build_doc_ai_context(doc, operation=operation, include_assets=include_assets,
-                               ref_doc_ids=ref_doc_ids)
-    route = text_ai_route(probe_service=True)
+                               asset_ids=asset_ids, ref_doc_ids=ref_doc_ids)
+    route = text_ai_route(probe_service=True, provider=provider, model=model)
+    # 默认轨只用来标 is_default：按次覆盖时另取一份默认模型信息（不代连服务），
+    # 没覆盖时本次路由就是默认轨，直接复用，不多探一次。
+    default_route = text_ai_route(probe_service=False) if (provider or model) else route
     quantity = docai.estimate_quantity(len(part["text"]) + ctx["chars"], info["max_tokens"])
+    # 精细点选清单与上下文共用同一排序口径：本集已关联优先、本项目自有优先。
+    visible, linked = _ordered_visible_assets(doc)
+    available_assets = [{
+        "id": a["id"], "kind": a["kind"],
+        "kind_label": ASSET_KINDS.get(a["kind"], a["kind"]),
+        "name": a["name"], "is_linked": a["id"] in linked,
+    } for a in visible]
     return {
         "operation": operation,
         "operation_label": info["label"],
@@ -266,6 +409,15 @@ def doc_ai_options(doc, operation: str, scope: str, start: int, end: int,
         "health_state": route["health_state"],
         "health_detail": route["health_detail"],
         "hint": info["hint"],
+        # 可见资产总数（自有＋全局）：与 include_assets 无关，勾选前就要能显示。
+        "asset_count": len(available_assets),
+        "available_assets": available_assets,
+        # 已启用的默认画风词缀数：prompt 模式下前端据此决定要不要展示小勾选。
+        "default_affix_count": sum(1 for a in knowledge.list_affixes(doc["project_id"])
+                                   if a["is_default"]),
+        "available_models": list_text_ai_models(
+            default_provider=default_route["provider"],
+            default_model=default_route["model"].code),
     }
 
 
@@ -280,8 +432,10 @@ def submit_doc_ai_job(doc, payload, created_by: int | None, actor: str) -> sqlit
     data, part = _ai_input(doc, payload.operation, payload.scope,
                            payload.start, payload.end, payload.selection_text)
     ctx = build_doc_ai_context(doc, operation=payload.operation, include_assets=payload.include_assets,
-                               ref_doc_ids=payload.ref_doc_ids)
-    route = text_ai_route(probe_service=True)
+                               asset_ids=payload.asset_ids, ref_doc_ids=payload.ref_doc_ids)
+    # 按次选型：提交、计价校验、参数适配与落库都走用户选定的那一档；
+    # 半边参数或未登记的模型在 text_ai_route 里就抛 DocAiInvalid（422），不回落默认轨。
+    route = text_ai_route(probe_service=True, provider=payload.provider, model=payload.model)
     # 健康不过就不建作业：作业一旦落行，成本表里就有一条账单，
     # 而缺密钥这种失败一次请求都不会发出去——那笔钱不该出现在账上。
     if route["health_state"] != "ok":
@@ -302,6 +456,7 @@ def submit_doc_ai_job(doc, payload, created_by: int | None, actor: str) -> sqlit
         "doc_id": doc["id"],
         "doc_title": doc["title"],
         "include_assets": payload.include_assets,
+        "asset_ids": ctx["asset_ids"],
         "ref_doc_ids": ctx["ref_doc_ids"],
         "context_chars": ctx["chars"],
         "operation": payload.operation,

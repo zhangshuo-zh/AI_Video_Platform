@@ -93,6 +93,11 @@ def delete_project_cascade(project_id: int, actor: str = "平台") -> None:
     # 字幕不在某个 Job 名下，是按项目存的，得单独收——不然删掉项目后
     # data/jobs/subtitles/<旧项目id>/ 会永远留在盘上，备份越背越重还没人能看见它
     jobfiles.remove_project_subtitles(project_id)
+    from shutil import rmtree
+
+    from composition.foley_store import project_dir
+
+    rmtree(project_dir(project_id), ignore_errors=True)
 
 
 

@@ -17,6 +17,10 @@ class ExtractSubmitIn(BaseModel):
     estimate: JobEstimateIn | None = None
     user_confirmed_cloud: bool = False
     force: bool = False
+    # 按次覆盖默认文本轨：必须成对给（只给一个由服务层报 422），
+    # 不给就走 provider_config 的默认轨，行为与从前完全一致。
+    provider: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=120)
 
 
 
@@ -103,6 +107,7 @@ class ExtractionOptionsOut(BaseModel):
     source: str = ""
     estimated_quantity: float | int = 0
     prompt_version: str = ""
+    available_models: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ExtractionDecisionOut(BaseModel):

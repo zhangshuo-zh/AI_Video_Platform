@@ -18,6 +18,7 @@ from models import (ExtractAcceptIn, ExtractItemOut, ExtractMergeIn, ExtractReje
                     ExtractionOptionsOut)
 from repositories.documents import documents as docs
 from repositories.extraction import runs as extraction_runs
+from services.doc_ai import list_text_ai_models
 from workspace import PathError
 
 router = APIRouter(prefix="/api", tags=["extraction"])
@@ -44,16 +45,29 @@ def _run(run_id: int, user, need: str = "read"):
 
 @router.get("/projects/{project_id}/extract/options", response_model=ExtractionOptionsOut)
 def extraction_options(project_id: int, doc_id: int,
+                       provider: str | None = Query(default=None, max_length=60),
+                       model: str | None = Query(default=None, max_length=120),
                        user=Depends(require_permission("doc:read"))) -> dict:
-    """弹窗里的计价与健康。只读，不建作业、不花钱。"""
+    """弹窗里的计价与健康。只读，不建作业、不花钱。
+
+    provider/model 可按次覆盖默认文本轨；available_models 枚举仓库里全部文本
+    模型的报价与健康，is_default 标出当前默认轨（默认轨没配好就空串，不报错）。
+    """
     doc = _doc(project_id, doc_id, user, "read")
     try:
         data = services.read_content(doc)
-        route = services.text_ai_route(probe_service=True)
+        route = services.text_ai_route(probe_service=True, provider=provider, model=model)
     except (PathError, OSError) as exc:
         raise HTTPException(status_code=422, detail="无法读取抽取原文，请检查文档文件与访问权限") from exc
     except docai.DocAiInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # 默认轨只用来标 is_default：它没配好不该挡住"按次选一个能用的模型"这条路。
+    try:
+        default_route = services.text_ai_route()
+        default_provider = default_route["provider"]
+        default_model = default_route["model"].code
+    except docai.DocAiInvalid:
+        default_provider = default_model = ""
     return {
         "doc_id": doc["id"], "doc_title": doc["title"],
         "episode_id": doc["episode_id"],
@@ -67,6 +81,8 @@ def extraction_options(project_id: int, doc_id: int,
         "prompt_version": extraction.PROMPT_VERSION,
         "health_state": route["health_state"], "health_detail": route["health_detail"],
         "kinds": [{"code": k, "label": extraction.KIND_LABELS[k]} for k in ITEM_KINDS],
+        "available_models": list_text_ai_models(default_provider=default_provider,
+                                                default_model=default_model),
     }
 
 

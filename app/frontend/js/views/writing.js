@@ -90,6 +90,7 @@ const AI_POLL_MS = 1500;
 // 文本抽取（W13）。和 AI 改写分开：抽取的产物是候选，不是一份新正文，
 // 因此它有自己的弹窗、自己的轮询与自己的"确认入库"动作。
 let ex = null;
+let exOptionsSeq = 0;
 const EX_POLL_MS = 2000;
 
 
@@ -162,19 +163,11 @@ const AI_PRESETS = {
   ],
 };
 
-const AI_INC_ASSETS_KEY = 'writing_ai_inc_assets_v1';
-function loadAiIncludeAssetsPref() {
-  try { return window.localStorage?.getItem(AI_INC_ASSETS_KEY) === '1'; } catch { return false; }
-}
-function saveAiIncludeAssetsPref(on) {
-  try { window.localStorage?.setItem(AI_INC_ASSETS_KEY, on ? '1' : '0'); } catch {}
-}
-
 const EX_PRESETS = [
-  '每场至少拆出 3～5 个强画面感镜头草稿',
-  '重点提取角色外貌特征、服饰变化与关键随身道具',
-  '严格保留原文逐字证据，不脑补未出现的人名和物件',
-  '优先识别主要场景地点与跨场次重要标志物',
+  { short: '强画面分镜', text: '每场至少拆出 3～5 个强画面感镜头草稿' },
+  { short: '外貌服饰道具', text: '重点提取角色外貌特征、服饰变化与关键随身道具' },
+  { short: '严格原文证据', text: '严格保留原文逐字证据，不脑补未出现的人名和物件' },
+  { short: '主要场景地点', text: '优先识别主要场景地点与跨场次重要标志物' },
 ];
 
 const PRESET_STORAGE_KEYS = {
@@ -522,6 +515,7 @@ const DOC_STATUS_ORDER = ['draft', 'polishing', 'finalized'];
 // 二级标签下标 → 文档类型。0 小说、1 剧本；2 是分镜（走 shot 表，不在这里）
 const TAB_KIND = { 0: 'novel', 1: 'script' };
 const KIND_LABEL = { novel: '小说', script: '剧本' };
+const SHARED_DOC_PRESETS = ['系列圣经', '人物小传', '主线大纲', '写作规范'];
 
 /** 字数：去掉结尾换行再数。
 
@@ -657,6 +651,8 @@ async function renderDocs(tab, subRow) {
     }
     return group;
   };
+  // 固定常驻「全项目共用」分组（即便 0 份也摆在最前，点 + 直接新建总纲/人物小传）
+  ensureGroup('all');
   docs.forEach((d) => {
     const key = d.episode_id == null ? 'all' : String(d.episode_id);
     const group = ensureGroup(key);
@@ -674,6 +670,13 @@ async function renderDocs(tab, subRow) {
     group.seq = ep.seq || 0;
   });
   groups.sort((a, b) => (a.epId == null ? 0 : 1) - (b.epId == null ? 0 : 1) || (a.seq - b.seq));
+  let epDisplaySeq = 0;
+  groups.forEach((g) => {
+    if (g.epId != null) {
+      epDisplaySeq += 1;
+      g.title = `第 ${epDisplaySeq} 集 · ${g.epTitle}`;
+    }
+  });
 
   const docRow = (d) => {
     const [label, tone] = DOC_STATUS[d.status] || [d.status, 'gray'];
@@ -696,19 +699,32 @@ async function renderDocs(tab, subRow) {
       </div>`;
   };
 
+  const sharedPresetsHtml = (rows) => {
+    const taken = new Set(rows.map((r) => String(r.title || '').trim()));
+    const rest = SHARED_DOC_PRESETS.filter((t) => !taken.has(t));
+    if (!rest.length) return '';
+    return `<div class="doc-shared-presets">${rest.map((t) => `
+      <button type="button" class="btn xs doc-shared-preset-btn" data-quick-shared-doc="${escapeHtml(t)}"
+              title="一键新建「${escapeHtml(t)}」并直接打开编辑">+ ${escapeHtml(t)}</button>`).join('')}</div>`;
+  };
+
   const list = groups.map((g) => `
     <div class="doc-group-wrap" data-drop-ep="${g.epId ?? ''}">
-      <div class="grp doc-group">
+      <div class="grp doc-group"${canWrite && g.epId != null ? ` draggable="true" data-drag-ep="${g.epId}"` : ''}>
         <span class="doc-group-title" title="${escapeHtml(g.title)}">${escapeHtml(g.title)}</span>
         <span class="doc-group-meta">
           ${canWrite && g.epId != null
-            ? `<button type="button" class="btn xs doc-group-rename" data-tree-ep-rename="${g.epId}" data-ep-title="${escapeHtml(g.epTitle)}" title="修改分集名称">改名</button>`
+            ? `<button type="button" class="btn xs danger doc-group-del" data-tree-ep-del="${g.epId}" data-ep-label="${escapeHtml(g.title)}" data-doc-count="${g.rows.length}" title="删除这一集">删</button>
+               <button type="button" class="btn xs doc-group-rename" data-tree-ep-rename="${g.epId}" data-ep-title="${escapeHtml(g.epTitle)}" title="修改分集名称">改名</button>`
             : ''}
-          ${canWrite ? `<button type="button" class="btn xs doc-group-add" data-tree-ep-add="${g.epId ?? ''}" title="在此分组下新增文档" aria-label="新增文档">+</button>` : ''}
+          ${canWrite ? `<button type="button" class="btn xs doc-group-add" data-tree-ep-add="${g.epId ?? ''}" data-ep-label="${escapeHtml(g.title)}" title="在此分组下新增文档" aria-label="新增文档">+</button>` : ''}
         </span>
       </div>
-      ${g.rows.length === 0 ? `<div class="doc-group-empty t-dim">${canWrite ? '暂无文档，点 + 新增' : '暂无文档'}</div>` : ''}
+      ${g.rows.length === 0 && (g.epId != null || !canWrite) ? `<div class="doc-group-empty t-dim">${
+        g.epId == null ? '暂无共用文档' : (canWrite ? '暂无文档，点 + 新增' : '暂无文档')
+      }</div>` : ''}
       ${g.rows.map(docRow).join('')}
+      ${g.epId == null && canWrite ? sharedPresetsHtml(g.rows) : ''}
     </div>`).join('');
 
   const treeEmpty = `<p class="hint u-pad-hint">这一类还没有稿子。${
@@ -734,10 +750,9 @@ async function renderDocs(tab, subRow) {
         </div>
         ${groups.length ? list : treeEmpty}
         ${current ? `<div class="doc-matched-assets" id="doc-matched-assets">
-          <div class="grp doc-group"><span>本文命中资产</span><span class="t-dim" id="doc-matched-count">…</span></div>
-          <div id="doc-matched-list" class="doc-matched-list"><p class="hint u-text-left u-m-0">正在匹配…</p></div>
+          <div class="grp doc-group" title="自动匹配正文中已建档的角色／场景／道具；可点右上角「抽取」识别入库"><span>命中资产</span><span class="t-dim" id="doc-matched-count">…</span></div>
+          <div id="doc-matched-list" class="doc-matched-list" hidden></div>
           ${statusLegend}
-          <div class="doc-tree-foot t-dim" id="doc-tree-foot" data-docs="${docs.length}" data-kind="${kind}">本项目共 ${store.episodes.length} 集 · ${docs.length} 份${KIND_LABEL[kind]}</div>
         </div>` : statusLegend}
       </div>
       <div class="doc-tree-edge-rail">
@@ -909,15 +924,16 @@ function mountDocs(root, tab) {
     });
   });
 
-  /* ---------- 目录树拖拽换集：保留标题与正文，只更新所属分集 ---------- */
+  /* ---------- 目录树拖拽：支持文档跨集移动 & 分集拖动调序 ---------- */
   if (canWrite) {
-    let dragDoc = null;
+    let dragState = null;
     const rows = root.querySelectorAll('.doc-tree-row[draggable="true"]');
+    const epHeaders = root.querySelectorAll('.doc-group[data-drag-ep]');
     const wraps = root.querySelectorAll('.doc-group-wrap');
     const clearDragState = () => {
       root.querySelectorAll('.doc-tree-row.is-dragging').forEach((row) => row.classList.remove('is-dragging'));
-      wraps.forEach((wrap) => wrap.classList.remove('is-drop-target'));
-      dragDoc = null;
+      wraps.forEach((wrap) => wrap.classList.remove('is-drop-target', 'is-drop-ep', 'is-dragging-ep'));
+      dragState = null;
     };
 
     rows.forEach((row) => {
@@ -926,38 +942,86 @@ function mountDocs(root, tab) {
           e.preventDefault();
           return;
         }
-        dragDoc = {
+        e.stopPropagation();
+        dragState = {
+          kind: 'doc',
           id: Number(row.dataset.doc),
           title: row.dataset.docTitle || '',
           epId: row.dataset.docEp ? Number(row.dataset.docEp) : null,
         };
         e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', String(dragDoc.id));
+        e.dataTransfer.setData('text/plain', `doc:${dragState.id}`);
         row.classList.add('is-dragging');
       });
       row.addEventListener('dragend', clearDragState);
     });
 
+    epHeaders.forEach((hdr) => {
+      hdr.addEventListener('dragstart', (e) => {
+        if (e.target.closest('button, .doc-tree-row')) {
+          e.preventDefault();
+          return;
+        }
+        const epId = Number(hdr.dataset.dragEp);
+        if (!Number.isFinite(epId)) return;
+        dragState = { kind: 'ep', id: epId };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', `ep:${epId}`);
+        hdr.closest('.doc-group-wrap')?.classList.add('is-dragging-ep');
+      });
+      hdr.addEventListener('dragend', clearDragState);
+    });
+
     wraps.forEach((wrap) => {
       const targetEpId = wrap.dataset.dropEp ? Number(wrap.dataset.dropEp) : null;
       wrap.addEventListener('dragover', (e) => {
-        if (!dragDoc || targetEpId === dragDoc.epId) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        wraps.forEach((other) => other.classList.toggle('is-drop-target', other === wrap));
+        if (!dragState) return;
+        if (dragState.kind === 'doc') {
+          if (targetEpId === dragState.epId) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          wraps.forEach((other) => other.classList.toggle('is-drop-target', other === wrap));
+        } else if (dragState.kind === 'ep') {
+          if (targetEpId == null || targetEpId === dragState.id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          wraps.forEach((other) => other.classList.toggle('is-drop-ep', other === wrap));
+        }
       });
       wrap.addEventListener('dragleave', (e) => {
-        if (!wrap.contains(e.relatedTarget)) wrap.classList.remove('is-drop-target');
+        if (!wrap.contains(e.relatedTarget)) {
+          wrap.classList.remove('is-drop-target', 'is-drop-ep');
+        }
       });
       wrap.addEventListener('drop', async (e) => {
         e.preventDefault();
-        wrap.classList.remove('is-drop-target');
-        if (!dragDoc || targetEpId === dragDoc.epId) return;
-        const ok = await run('移动分集', () => api.updateDocument(dragDoc.id, {
-          title: dragDoc.title,
-          episode_id: targetEpId,
-        }));
-        if (ok) refresh();
+        wrap.classList.remove('is-drop-target', 'is-drop-ep');
+        if (!dragState) return;
+        if (dragState.kind === 'doc') {
+          if (targetEpId === dragState.epId) return;
+          const doc = dragState;
+          const ok = await run('移动分集', () => api.updateDocument(doc.id, {
+            title: doc.title,
+            episode_id: targetEpId,
+          }));
+          if (ok) refresh();
+        } else if (dragState.kind === 'ep') {
+          if (targetEpId == null || targetEpId === dragState.id) return;
+          const curOrder = [...wraps]
+            .map((w) => (w.dataset.dropEp ? Number(w.dataset.dropEp) : null))
+            .filter((id) => id != null);
+          const fromIdx = curOrder.indexOf(dragState.id);
+          const toIdx = curOrder.indexOf(targetEpId);
+          if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+          const nextOrder = [...curOrder];
+          const [moved] = nextOrder.splice(fromIdx, 1);
+          nextOrder.splice(toIdx, 0, moved);
+          const ok = await run('调整集序', async () => {
+            await api.reorderEpisodes(store.currentId, nextOrder);
+            await store.loadEpisodes(store.currentId);
+          });
+          if (ok) refresh();
+        }
       });
     });
   }
@@ -979,115 +1043,79 @@ function mountDocs(root, tab) {
     });
   });
 
-  /* ---------- 新建文档的分集下拉 ＋ 快捷建集 ---------- */
-  const populateEpisodeSelect = async (selectEl, selectedId) => {
-    if (!selectEl) return;
-    selectEl.innerHTML = '<option value="">全项目共用（总纲、人物小传这一类）</option>';
-    try {
-      const eps = await api.episodes(store.currentId);
-      eps.forEach((ep) => {
-        const opt = document.createElement('option');
-        opt.value = String(ep.id);
-        opt.textContent = `第 ${ep.seq} 集 · ${ep.title}`;
-        selectEl.appendChild(opt);
-      });
-      if (selectedId != null && selectedId !== '') {
-        selectEl.value = String(selectedId);
-      }
-    } catch { /* 拉不到就只给"全项目共用"，不挡弹窗 */ }
-  };
-
-  const bindQuickEpisode = (modalEl, prefix) => {
-    const box = modalEl?.querySelector(`#${prefix}-ep-box`);
-    const selectEl = modalEl?.querySelector(`#${prefix}-ep`);
-    const createRow = modalEl?.querySelector(`#${prefix}-ep-create-row`);
-    const inputEl = modalEl?.querySelector(`#${prefix}-ep-quick-title`);
-    const btnEl = modalEl?.querySelector(`#${prefix}-ep-quick-add`);
-    if (!box || !selectEl || !createRow || !inputEl || !btnEl) {
-      return { resetMode: () => {}, resolveEpisodeId: async () => (selectEl?.value ? Number(selectEl.value) : null) };
-    }
-    let mode = 'select';
-    const setMode = (next) => {
-      mode = next === 'create' ? 'create' : 'select';
-      box.querySelectorAll('[data-ep-mode]').forEach((b) => b.classList.toggle('on', b.dataset.epMode === mode));
-      selectEl.hidden = mode === 'create';
-      createRow.hidden = mode !== 'create';
-      if (mode === 'create') inputEl.focus();
-    };
-    box.querySelectorAll('[data-ep-mode]').forEach((b) => {
-      b.addEventListener('click', () => setMode(b.dataset.epMode));
-    });
-    const quickCreate = async () => {
-      const title = inputEl.value.trim();
-      if (!title) { inputEl.focus(); return undefined; }
+  /* ---------- 全项目共用：一键新建并直接进入编辑器 ---------- */
+  root.querySelectorAll('[data-quick-shared-doc]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const title = btn.dataset.quickSharedDoc;
       let created = null;
-      const ok = await run('新建一集', async () => {
-        created = await api.createEpisode(store.currentId, title);
-        await store.loadEpisodes(store.currentId);
-      }, { btn: btnEl });
-      if (!ok || !created) return undefined;
-      const opt = document.createElement('option');
-      opt.value = String(created.id);
-      opt.textContent = `第 ${created.seq} 集 · ${created.title}`;
-      selectEl.appendChild(opt);
-      selectEl.value = String(created.id);
-      inputEl.value = '';
-      setMode('select');
-      return created.id;
-    };
-    btnEl.addEventListener('click', quickCreate);
-    inputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); quickCreate(); }
+      const ok = await run('新建', async () => {
+        created = await api.createDocument(store.currentId, {
+          kind: TAB_KIND[tab],
+          title,
+          episode_id: null,
+          content: '',
+        }, { btn });
+      });
+      if (!ok || !created) return;
+      resetEditor();
+      pickedDocId = created.id;
+      refresh();
     });
-    return {
-      resetMode: () => { inputEl.value = ''; setMode('select'); },
-      resolveEpisodeId: async () => {
-        if (mode === 'create') return await quickCreate();
-        return selectEl.value ? Number(selectEl.value) : null;
-      },
-    };
-  };
+  });
 
   /* ---------- 新建（弹窗）：低频动作不占主页面 ---------- */
   const modal = root.querySelector('#nd-modal');
   if (modal) {
+    const headEl = root.querySelector('#nd-head');
     const titleEl = root.querySelector('#nd-title');
+    const titlePresetsEl = root.querySelector('#nd-title-presets');
     const bodyEl = root.querySelector('#nd-body');
-    const epEl = root.querySelector('#nd-ep');
     const saveBtn = root.querySelector('#nd-save');
+    let newDocTargetEpId = null;
     const close = () => { modal.hidden = true; saveBtn.disabled = false; };
-    const epPicker = bindQuickEpisode(modal, 'nd');
 
-    const openNewDoc = async (presetEpId) => {
+    const renderTitlePresets = () => {
+      titlePresetsEl.innerHTML = SHARED_DOC_PRESETS.map((t) => `
+        <button type="button" class="btn xs nd-title-preset-btn"
+                data-nd-title-preset="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('');
+      titlePresetsEl.querySelectorAll('[data-nd-title-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          titleEl.value = btn.dataset.ndTitlePreset || '';
+          titleEl.focus();
+        });
+      });
+    };
+
+    const openNewDoc = (presetEpId, groupLabel) => {
+      newDocTargetEpId = presetEpId;
+      headEl.textContent = groupLabel ? `新建文档 · ${groupLabel}` : '新建文档';
       titleEl.value = ''; bodyEl.value = '';
-      epPicker.resetMode();
-      // presetEpId == null 表示「全项目共用」：与分集行「+」预选该分组的口径一致
-      await populateEpisodeSelect(epEl, presetEpId == null ? '' : String(presetEpId));
+      titlePresetsEl.hidden = newDocTargetEpId != null;
+      if (newDocTargetEpId == null) renderTitlePresets();
       modal.hidden = false;
       titleEl.focus();
     };
 
-    // 分集行右侧的「+」与空态里的「＋ 新建」都走这里：预选分组后直接开新建文档弹窗
+    // 分组右侧的「+」与空态里的「＋ 新建」都走这里：记录目标分组后直接开新建文档弹窗
     root.querySelectorAll('[data-tree-ep-add]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const raw = btn.dataset.treeEpAdd;
         const epId = raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
-        void openNewDoc(epId);
+        openNewDoc(epId, btn.dataset.epLabel);
       });
     });
 
     const create = async () => {
       const title = titleEl.value.trim();
       if (!title) { titleEl.focus(); return; }
-      const episodeId = await epPicker.resolveEpisodeId();
-      if (episodeId === undefined) return;
       let created = null;
       const ok = await run('新建', async () => {
         created = await api.createDocument(store.currentId, {
           kind: TAB_KIND[tab],
           title,
-          episode_id: episodeId,
+          episode_id: newDocTargetEpId,
           content: bodyEl.value,
         }, { btn: saveBtn });
       });
@@ -1192,6 +1220,34 @@ function mountDocs(root, tab) {
     refresh,
   );
 
+  root.querySelectorAll('[data-tree-ep-del]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const delId = Number(btn.dataset.treeEpDel);
+      if (!Number.isFinite(delId)) return;
+      const docN = Number(btn.dataset.docCount || 0);
+      const sure = await confirmDanger({
+        title: '删除创作单元',
+        body: `确定删除 <b>${escapeHtml(btn.dataset.epLabel || '这一集')}</b>？`
+            + `${docN > 0 ? `它名下的 <b>${docN}</b> 份${KIND_LABEL[tab === 1 ? 'script' : 'novel']}稿件、` : '它名下的稿件、'}`
+            + `镜头、合成与产线运行会一并移除，此操作不可撤销（稿件正文可在 Git 历史中找回）。`,
+        okText: '删除',
+      });
+      if (!sure) return;
+      const ok = await run('删除', async () => {
+        await api.deleteEpisode(delId);
+        await store.loadEpisodes(store.currentId);
+      });
+      if (!ok) return;
+      const curEpAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
+      if (curEpAttr && Number(curEpAttr) === delId) {
+        resetEditor();
+        pickedDocId = null;
+      }
+      refresh();
+    });
+  });
+
   if (tab === 1) {
     const epAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
     mountRefDrawer(root, {
@@ -1215,24 +1271,9 @@ function mountDocs(root, tab) {
      ta.value。防抖回调只重画 #doc-matched-count / #doc-matched-list，
      绝不碰 textarea —— 光标、选区和输入法组合态都不受影响。 */
   const docsPanel = root.querySelector('#doc-split');
-  const footEl = root.querySelector('#doc-tree-foot');
   let matchedAssets = [];
   let matchedReady = false;
   let matchedTimer = null;
-
-  const paintFoot = () => {
-    if (!footEl) return;
-    const docsCount = Number(footEl.dataset.docs || 0);
-    const kindLabel = KIND_LABEL[footEl.dataset.kind] || '';
-    footEl.textContent = `本项目共 ${store.episodes.length} 集 · ${docsCount} 份${kindLabel}`;
-  };
-  paintFoot();
-  // 深链直接进这一页时 episodes 可能还没拉过；只为这行脚注补一次，失败就保留 0
-  if (!store.episodes.length) {
-    store.loadEpisodes(store.currentId)
-      .then(() => { if (footEl?.isConnected) paintFoot(); })
-      .catch(() => {});
-  }
 
   // 参与匹配的词：资产名与别名里长度 >= 2 的，大小写无关
   const keywordsOf = (a) => [a.name, ...(Array.isArray(a.aliases) ? a.aliases : [])]
@@ -1265,15 +1306,18 @@ function mountDocs(root, tab) {
     if (!countEl || !listEl) return;
     if (!matchedReady) {
       countEl.textContent = '…';
-      listEl.innerHTML = '<p class="hint u-text-left u-m-0">正在匹配…</p>';
+      listEl.hidden = true;
+      listEl.innerHTML = '';
       return;
     }
     const hits = matchedHits();
     countEl.textContent = `${hits.length} 项`;
     if (!hits.length) {
-      listEl.innerHTML = '<p class="hint u-text-left u-m-0">正文暂未匹配到已建档资产，可点右上角「抽取」识别入库</p>';
+      listEl.hidden = true;
+      listEl.innerHTML = '';
       return;
     }
+    listEl.hidden = false;
     listEl.innerHTML = hits.map(matchedItemHtml).join('');
     listEl.querySelectorAll('[data-matched-asset]').forEach((el) => {
       const jump = () => {
@@ -1311,7 +1355,7 @@ function mountDocs(root, tab) {
       const countEl = root.querySelector('#doc-matched-count');
       const listEl = root.querySelector('#doc-matched-list');
       if (countEl) countEl.textContent = '—';
-      if (listEl) listEl.innerHTML = '<p class="hint u-text-left u-m-0">资产清单暂时读不到，不影响写作与保存</p>';
+      if (listEl) { listEl.hidden = true; listEl.innerHTML = ''; }
     }
   };
   void loadMatchedAssets();
@@ -1549,10 +1593,19 @@ function mountDocs(root, tab) {
         scope: selected.trim() ? 'selection' : 'document',
         start, end, text: selected,
         instruction: '',
-        includeAssets: loadAiIncludeAssetsPref(),
+        assetIds: [],
+        availableAssets: [],
+        assetsLoaded: false,
+        assetsTouched: false,
+        includeDefaultAffixes: true,
+        provider: null,
+        model: null,
+        availableModels: [],
+        loadingModel: false,
         refDocIds: [],
         refDocs: [],
         refDocsLoaded: false,
+        refDocsTouched: false,
         currentEpId,
         options: null,
         error: '',
@@ -1586,6 +1639,7 @@ function mountDocs(root, tab) {
         items: [], assets: [], episodes: [], targetEpisodeId: null,
         kind: 'character', error: '', busy: false,
         instruction: '', confirm: false, force: false, timer: null,
+        selectedProvider: '', selectedModel: '', availableModels: [], loadingModel: false,
       };
       exModal.hidden = false;
       paintEx(root);
@@ -1629,6 +1683,10 @@ async function loadExOptions(root) {
       api.episodes(target.pid).catch(() => []),
     ]);
     target.options = options;
+    target.selectedProvider = options.provider || '';
+    target.selectedModel = options.model || '';
+    target.availableModels = Array.isArray(options.available_models) ? options.available_models : [];
+    target.loadingModel = false;
     target.assets = assets;
     target.episodes = eps;
     const docEp = options?.episode_id ?? null;
@@ -1645,6 +1703,149 @@ async function loadExOptions(root) {
   // 关弹窗会把 ex 置 null；这时候这一轮的结果已经没有归宿了，paint 也就不用再画
   if (ex !== target) return;
   paintEx(root);
+}
+
+function exModelGridHtml() {
+  const o = ex?.options;
+  if (!o) return '';
+  const listed = Array.isArray(ex.availableModels) ? ex.availableModels : [];
+  // 老服务端或异常响应没有仓库列表时，至少保留当前模型这张可说明状态的卡。
+  const models = listed.length ? listed : [o];
+  return models.map((m) => {
+    // 选中态与 options 同步；切换请求进行中则先高亮目标卡，不整窗重绘。
+    const on = ex.loadingModel
+      ? m.provider === ex.selectedProvider && m.model === ex.selectedModel
+      : m.provider === o.provider && m.model === o.model;
+    const healthy = m.health_state === 'ok';
+    const priceText = m.execution_mode === 'local'
+      ? '本地免费'
+      : `${formatMoney(m.unit_price_micros, m.currency)} / ${unitLabel(m.unit)}`;
+    const healthText = m.health_detail || m.health_state || '未返回健康详情';
+    const title = `健康：${healthText}\n定价来源：${m.source || '未提供'}`;
+    return `
+      <button type="button" class="ex-model-card${on ? ' on' : ''}${healthy ? '' : ' is-unhealthy'}"
+              data-ex-model-card="1" data-ex-provider="${escapeHtml(m.provider)}"
+              data-ex-model="${escapeHtml(m.model)}" aria-pressed="${on ? 'true' : 'false'}"
+              title="${escapeHtml(title)}">
+        <span class="ex-model-head">
+          <i class="ex-model-dot ${healthy ? 'ok' : 'warn'}" aria-hidden="true"></i>
+          <span class="ex-model-name">${escapeHtml(m.model_label || m.model)}</span>
+          ${m.is_default ? '<span class="ex-model-default">默认</span>' : ''}
+        </span>
+        <span class="ex-model-meta">${escapeHtml(m.provider_label || m.provider)} · ${escapeHtml(priceText)}</span>
+      </button>`;
+  }).join('');
+}
+
+function exPriceHtml(o, detailsOpen = false) {
+  const current = (ex?.availableModels || []).find(
+    (m) => m.provider === o.provider && m.model === o.model,
+  ) || o;
+  const modelName = current.model_label || o.model;
+  const health = o.health_state === 'ok'
+    ? '<span class="chip green">可用</span>'
+    : `<span class="chip amber">${escapeHtml(o.health_state)}</span>`;
+  const unit = escapeHtml(unitLabel(o.unit));
+  if (o.execution_mode === 'local') {
+    return `
+      <details class="ai-price-details"${detailsOpen ? ' open' : ''}>
+        <summary class="ai-price-summary">
+          <span class="ai-price-main"><b>${escapeHtml(modelName)}</b>${health}</span>
+          <span class="ai-price-cost"><b>本地免费</b><span class="ai-price-toggle">明细 ▾</span></span>
+        </summary>
+        <div class="ai-price">
+          <div><span class="grp">健康详情</span>${escapeHtml(o.health_detail || '运行正常')}</div>
+          <div><span class="grp">本次输入</span><b>${o.chars}</b> 字</div>
+          <div class="ai-source"><span class="grp">来源</span>
+            <span class="t-dim">${escapeHtml(o.source || '未提供')}</span></div>
+        </div>
+      </details>`;
+  }
+  const priceText = formatMoney(o.unit_price_micros, o.currency);
+  const quantity = Number(o.estimated_quantity || 0);
+  const costText = formatMoney(Math.round(quantity * Number(o.unit_price_micros || 0)), o.currency);
+  return `
+    <details class="ai-price-details"${detailsOpen ? ' open' : ''}>
+      <summary class="ai-price-summary">
+        <span class="ai-price-main"><b>${escapeHtml(modelName)}</b>${health}</span>
+        <span class="ai-price-cost"><span class="t-dim">预计 ${o.estimated_quantity} ${unit}</span>
+          <b>${costText}</b><span class="ai-price-toggle">明细 ▾</span></span>
+      </summary>
+      <div class="ai-price">
+        <div><span class="grp">单价（清单价）</span><b>${priceText}</b> / ${unit}</div>
+        <div><span class="grp">预计用量</span><b>${o.estimated_quantity}</b> ${unit}</div>
+        <div><span class="grp">预计费用</span><b>${costText}</b></div>
+        <div><span class="grp">健康详情</span>${escapeHtml(o.health_detail || '运行正常')}</div>
+        ${estimateNote(o)}
+        <div class="ai-source"><span class="grp">价格来源</span>
+          <span class="t-dim">${escapeHtml(o.source || '未提供')}</span></div>
+      </div>
+    </details>`;
+}
+
+/** 模型切换只动网格、报价与操作栏，保留指令、勾选状态及明细展开状态。 */
+function syncExModelView(root, { repaintModels = false } = {}) {
+  if (!ex?.options || ex.run) return;
+  const o = ex.options;
+  const grid = root.querySelector('#ex-model-grid');
+  if (grid) {
+    if (repaintModels) grid.innerHTML = exModelGridHtml();
+    grid.classList.toggle('is-loading', ex.loadingModel);
+    grid.setAttribute('aria-busy', ex.loadingModel ? 'true' : 'false');
+    grid.querySelectorAll('[data-ex-model-card]').forEach((btn) => {
+      const on = ex.loadingModel
+        ? btn.dataset.exProvider === ex.selectedProvider && btn.dataset.exModel === ex.selectedModel
+        : btn.dataset.exProvider === o.provider && btn.dataset.exModel === o.model;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  const loading = root.querySelector('#ex-model-loading');
+  if (loading) loading.textContent = ex.loadingModel ? '正在获取模型报价…' : '';
+  const priceBox = root.querySelector('#ex-price');
+  if (priceBox) {
+    const wasOpen = Boolean(priceBox.querySelector('details.ai-price-details')?.open);
+    priceBox.classList.toggle('is-loading', ex.loadingModel);
+    priceBox.innerHTML = exPriceHtml(o, wasOpen);
+  }
+  const confirmWrap = root.querySelector('#ex-confirm-wrap');
+  if (confirmWrap) confirmWrap.hidden = o.execution_mode === 'local';
+  const start = root.querySelector('#ex-start');
+  if (start) start.disabled = ex.loadingModel || o.health_state !== 'ok';
+  const errEl = root.querySelector('#ex-error');
+  if (errEl) errEl.textContent = ex.error || '';
+}
+
+async function selectExModel(root, provider, model) {
+  if (!ex?.options || ex.loadingModel) return;
+  const target = ex;
+  if (provider === target.options.provider && model === target.options.model) return;
+  const previous = { provider: target.options.provider, model: target.options.model };
+  target.selectedProvider = provider;
+  target.selectedModel = model;
+  target.loadingModel = true;
+  target.error = '';
+  syncExModelView(root);
+  const seq = ++exOptionsSeq;
+  try {
+    const options = await api.extractOptions(store.currentId, target.docId, { provider, model });
+    if (ex !== target || exOptionsSeq !== seq) return;
+    // 只替换报价与模型清单；instruction / force 仍留在原表单和 ex 状态中。
+    target.options = options;
+    target.selectedProvider = options.provider || provider;
+    target.selectedModel = options.model || model;
+    const incoming = Array.isArray(options.available_models) ? options.available_models : [];
+    target.availableModels = incoming.length ? incoming : target.availableModels;
+    target.loadingModel = false;
+    syncExModelView(root, { repaintModels: true });
+  } catch (err) {
+    if (ex !== target || exOptionsSeq !== seq) return;
+    target.selectedProvider = previous.provider;
+    target.selectedModel = previous.model;
+    target.loadingModel = false;
+    target.error = `模型报价没取到：${err.message}`;
+    syncExModelView(root);
+  }
 }
 
 function paintEx(root) {
@@ -1680,49 +1881,46 @@ function paintEx(root) {
     return;
   }
   const o = ex.options;
-  // 金额只走 `util.js` 的 `formatMoney()`（`generate.js:48` 也这么转）：
-  // 币种从 `o.currency` 来——后端 `services/doc_ai.py:71` 一直在下发它，
-  // 这里先前把 `¥` 写死，清单换币种时界面会照发人民币符号。
-  const isLocal = o.execution_mode === 'local';
-  const price = formatMoney(o.unit_price_micros, o.currency);
-  const unitText = unitLabel(o.unit);
   if (!ex.run) {
+    const isLocal = o.execution_mode === 'local';
     body.innerHTML = `
-      <p class="modal-meta">从《${escapeHtml(o.doc_title)}》里抽角色／场景／道具／镜头。
-        每条候选都必须带回原文逐字证据；<b>人点入库之前，资产库一行都不写</b>。</p>
-      <div class="ai-price">
-        <div><span class="grp">文档</span><b>${escapeHtml(o.doc_title)}</b></div>
-        <div><span class="grp">正文</span><b>${o.chars} 字</b></div>
-        <div><span class="grp">模型</span><b>${escapeHtml(o.provider)} / ${escapeHtml(o.model)}</b></div>
-        ${isLocal
-          ? '<div><span class="grp">运行方式</span><b>本地模型（不产生云端费用）</b></div>'
-          : `<div><span class="grp">单价</span><b>${price} / ${escapeHtml(unitText)}</b></div>
-             <div><span class="grp">预计用量（估算）</span><b>${o.estimated_quantity} ${escapeHtml(unitText)}</b></div>`}
-        <div><span class="grp">健康</span><b>${escapeHtml(o.health_detail)}</b></div>
+      <p class="modal-meta ex-form-intro">
+        <span>抽取角色／场景／道具／镜头，候选确认后才入库。</span>
+        <span class="ex-doc-compact">《${escapeHtml(o.doc_title)}》 · ${o.chars} 字</span>
+      </p>
+      <div class="ai-price-head ex-model-heading">
+        <span class="modal-label">选择本次抽取模型</span>
+        <span class="t-dim ex-model-loading" id="ex-model-loading"></span>
       </div>
-      ${isLocal ? '' : estimateNote(o)}
+      <div class="ex-model-grid" id="ex-model-grid" aria-label="本次抽取模型"
+           aria-busy="false">${exModelGridHtml()}</div>
+      <div id="ex-price" class="ai-price-compact ex-price-compact">${exPriceHtml(o)}</div>
       <label class="modal-label" for="ex-instruction">额外要求（可不填，最多 2000 字）</label>
-      <div id="ex-presets-wrap">${renderPresetRowHtml(EX_PRESETS, loadCustomPresets('extract'))}</div>
+      <div id="ex-presets-wrap">${renderPresetRowHtml(EX_PRESETS, loadCustomPresets('extract'), ex.instruction)}</div>
       <textarea id="ex-instruction" class="ctl" rows="2" maxlength="2000"
                 placeholder="例如：只抽这一章出场的人物；镜头按段落切">${escapeHtml(ex.instruction)}</textarea>
-      ${isLocal ? '' : `<label class="ai-confirm">
-        <input type="checkbox" id="ex-confirm" ${ex.confirm ? 'checked' : ''}>
-        <span>我确认这次按供应商计费；同一份正文与要求 24 小时内重复提交不会再花钱</span>
-      </label>`}
       ${ex.force ? `<label class="ai-confirm">
         <input type="checkbox" id="ex-force" checked>
         <span>忽略 24 小时缓存，强制重新抽取</span>
       </label>` : ''}
-      ${err}`;
+      <p class="modal-err" id="ex-error">${escapeHtml(ex.error)}</p>`;
     actions.innerHTML = `
-      <button class="btn" id="ex-close">取消</button>
-      <button class="btn primary" id="ex-start"
-              ${o.health_state === 'ok' ? '' : 'disabled'}>开始抽取</button>`;
+      <div class="ai-actions-bar">
+        <label class="ai-confirm-inline" id="ex-confirm-wrap" ${isLocal ? 'hidden' : ''}>
+          <input type="checkbox" id="ex-confirm" ${ex.confirm ? 'checked' : ''}>
+          <span>我确认这次按供应商计费（同正文与要求 24 小时内不重复扣费）</span>
+        </label>
+        <div class="ai-actions-btns">
+          <button class="btn" id="ex-close">取消</button>
+          <button class="btn primary" id="ex-start"
+                  ${ex.loadingModel || o.health_state !== 'ok' ? 'disabled' : ''}>开始抽取</button>
+        </div>
+      </div>`;
     const exTa = body.querySelector('#ex-instruction');
     const syncExPresets = () => {
       const wrap = body.querySelector('#ex-presets-wrap');
       if (!wrap || !exTa) return;
-      wrap.innerHTML = renderPresetRowHtml(EX_PRESETS, loadCustomPresets('extract'));
+      wrap.innerHTML = renderPresetRowHtml(EX_PRESETS, loadCustomPresets('extract'), ex.instruction);
       bindPresetRow(wrap, exTa, {
         scopeKey: 'extract',
         onUpdate: (v) => { if (ex) ex.instruction = v; },
@@ -1730,10 +1928,15 @@ function paintEx(root) {
       });
     };
     syncExPresets();
+    body.querySelector('#ex-model-grid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ex-model-card]');
+      if (!btn) return;
+      selectExModel(root, btn.dataset.exProvider, btn.dataset.exModel);
+    });
     exTa?.addEventListener('input', (e) => {
       ex.instruction = e.target.value;
     });
-    body.querySelector('#ex-confirm')?.addEventListener('change', (e) => {
+    actions.querySelector('#ex-confirm')?.addEventListener('change', (e) => {
       ex.confirm = e.target.checked;
     });
     body.querySelector('#ex-force')?.addEventListener('change', (e) => {
@@ -1990,7 +2193,7 @@ function bindExCards(root) {
 }
 
 async function submitEx(root) {
-  if (!ex || ex.busy) return;
+  if (!ex || ex.busy || ex.loadingModel) return;
   if (!ex.options || ex.options.health_state !== 'ok') {
     ex.error = '文本 provider 现在不可用'; paintEx(root); return;
   }
@@ -2004,6 +2207,7 @@ async function submitEx(root) {
   try {
     const run = await api.extractSubmit(ex.pid, {
       project_id: ex.pid, doc_id: ex.docId, instruction: ex.instruction,
+      provider: o.provider, model: o.model,
       estimate: isLocal ? null : {
         quantity: o.estimated_quantity, unit: o.unit,
         unit_price_micros: o.unit_price_micros,
@@ -2056,6 +2260,70 @@ function closeAi() {
   if (modal) modal.hidden = true;
 }
 
+function aiModelGridHtml() {
+  if (!ai) return '';
+  const listed = Array.isArray(ai.availableModels) ? ai.availableModels : [];
+  const models = listed.length ? listed : (ai.options ? [ai.options] : []);
+  return models.map((m) => {
+    const on = m.provider === ai.provider && m.model === ai.model;
+    const healthy = m.health_state === 'ok';
+    const priceText = m.execution_mode === 'local'
+      ? '本地免费'
+      : `${formatMoney(m.unit_price_micros, m.currency)} / ${unitLabel(m.unit)}`;
+    const healthText = m.health_detail || m.health_state || '未返回健康详情';
+    const title = `健康：${healthText}\n定价来源：${m.source || '未提供'}`;
+    return `
+      <button type="button" class="ex-model-card${on ? ' on' : ''}${healthy ? '' : ' is-unhealthy'}"
+              data-ai-model-card="1" data-ai-provider="${escapeHtml(m.provider)}"
+              data-ai-model="${escapeHtml(m.model)}" aria-pressed="${on ? 'true' : 'false'}"
+              title="${escapeHtml(title)}">
+        <span class="ex-model-head">
+          <i class="ex-model-dot ${healthy ? 'ok' : 'warn'}" aria-hidden="true"></i>
+          <span class="ex-model-name">${escapeHtml(m.model_label || m.model)}</span>
+          ${m.is_default ? '<span class="ex-model-default">默认</span>' : ''}
+        </span>
+        <span class="ex-model-meta">${escapeHtml(m.provider_label || m.provider)} · ${escapeHtml(priceText)}</span>
+      </button>`;
+  }).join('');
+}
+
+/** 选型只更新卡片、报价状态和操作栏，不重画指令与上下文表单。 */
+function syncAiModelView(root, { repaintModels = false } = {}) {
+  if (!ai) return;
+  const grid = root.querySelector('#ai-model-grid');
+  if (grid) {
+    if (repaintModels) grid.innerHTML = aiModelGridHtml();
+    grid.classList.toggle('is-loading', ai.loadingModel);
+    grid.setAttribute('aria-busy', ai.loadingModel ? 'true' : 'false');
+    grid.querySelectorAll('[data-ai-model-card]').forEach((btn) => {
+      const on = btn.dataset.aiProvider === ai.provider && btn.dataset.aiModel === ai.model;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  const loading = root.querySelector('#ai-model-loading');
+  if (loading) loading.textContent = ai.loadingModel ? '正在更新模型与报价…' : '';
+  const priceBox = root.querySelector('#ai-price');
+  if (priceBox) priceBox.classList.toggle('is-loading', ai.loadingModel);
+  const priceLabel = root.querySelector('#ai-price-label');
+  if (priceLabel) priceLabel.textContent = ai.options?.execution_mode === 'local' ? '运行方式与健康' : '费用预估';
+  const confirmWrap = root.querySelector('#ai-confirm-wrap');
+  if (confirmWrap) confirmWrap.hidden = ai.options?.execution_mode === 'local';
+  const btn = root.querySelector('#ai-submit');
+  if (btn) btn.disabled = ai.loadingModel || !ai.options || ai.options.health_state !== 'ok';
+}
+
+function selectAiModel(root, provider, model) {
+  if (!ai || ai.loadingModel) return;
+  if (ai.options && provider === ai.provider && model === ai.model) return;
+  ai.provider = provider;
+  ai.model = model;
+  ai.loadingModel = true;
+  ai.error = '';
+  syncAiModelView(root);
+  loadAiOptions(root);
+}
+
 /** 弹窗第一幕：操作、范围、附加要求、计价与确认。 */
 function paintAiForm(root) {
   const body = root.querySelector('#ai-body');
@@ -2093,13 +2361,31 @@ function paintAiForm(root) {
         <span>上下文注入</span>
         <span class="t-dim" id="ai-ctx-summary">未附加</span>
       </div>
-      <label class="ai-ctx-toggle">
-        <input type="checkbox" id="ai-inc-assets" ${ai.includeAssets ? 'checked' : ''}>
-        <span>带入本项目已入库资产设定（角色／场景／道具；提示词模式自动带入默认画风）</span>
-      </label>
-      <div id="ai-ref-docs"></div>
+      <div class="ai-ctx-row">
+        <div class="ai-ctx-row-head">
+          <span class="ai-ctx-sublabel">资产设定</span>
+          <div class="ai-ctx-head-right" id="ai-asset-head-right"></div>
+        </div>
+        <div id="ai-ctx-assets"></div>
+        <label class="ai-ctx-affix-toggle" id="ai-ctx-affix-wrap" hidden>
+          <input type="checkbox" id="ai-inc-default-affixes">
+          <span id="ai-ctx-affix-label"></span>
+        </label>
+      </div>
+      <div class="ai-ctx-row">
+        <div class="ai-ctx-row-head">
+          <span class="ai-ctx-sublabel">参考文档（最多 2 篇）</span>
+        </div>
+        <div id="ai-ref-docs"></div>
+      </div>
     </div>
 
+    <div class="ai-price-head ex-model-heading">
+      <span class="modal-label">模型选型</span>
+      <span class="t-dim ex-model-loading" id="ai-model-loading"></span>
+    </div>
+    <div class="ex-model-grid ai-model-grid" id="ai-model-grid" aria-label="AI 改写模型"
+         aria-busy="false">${aiModelGridHtml()}</div>
     <div class="ai-price-head">
       <span class="modal-label" id="ai-price-label">费用预估</span>
     </div>
@@ -2113,7 +2399,7 @@ function paintAiForm(root) {
       </label>
       <div class="ai-actions-btns">
         <button class="btn" id="ai-cancel">取消</button>
-        <button class="btn primary" id="ai-submit">提交并预览</button>
+        <button class="btn primary" id="ai-submit" disabled>提交并预览</button>
       </div>
     </div>`;
 
@@ -2123,6 +2409,7 @@ function paintAiForm(root) {
       if (AI_OPS[ai.operation].scope === 'document') ai.scope = 'document';
       ai.options = null;
       syncAiForm(root);
+      paintAiAssets(root);
       loadAiOptions(root);
     });
   });
@@ -2135,20 +2422,24 @@ function paintAiForm(root) {
       loadAiOptions(root);
     });
   });
+  body.querySelector('#ai-model-grid')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ai-model-card]');
+    if (!btn) return;
+    selectAiModel(root, btn.dataset.aiProvider, btn.dataset.aiModel);
+  });
   body.querySelector('#ai-instruction')?.addEventListener('input', (e) => {
     ai.instruction = e.target.value;
   });
-  body.querySelector('#ai-inc-assets')?.addEventListener('change', (e) => {
+  body.querySelector('#ai-inc-default-affixes')?.addEventListener('change', (e) => {
     if (!ai) return;
-    ai.includeAssets = e.target.checked;
-    saveAiIncludeAssetsPref(ai.includeAssets);
-    ai.options = null;
+    ai.includeDefaultAffixes = e.target.checked;
     updateAiCtxSummary(root);
     loadAiOptions(root);
   });
   actions.querySelector('#ai-cancel')?.addEventListener('click', closeAi);
   actions.querySelector('#ai-submit')?.addEventListener('click', () => submitAi(root));
   syncAiForm(root);
+  paintAiAssets(root);
   paintAiRefDocs(root);
   updateAiCtxSummary(root);
   loadAiOptions(root);
@@ -2177,6 +2468,19 @@ async function loadAiRefDocs(root) {
         return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
       });
     ai.refDocsLoaded = true;
+    const shouldAutoPick = !ai.refDocsTouched
+      && (!ai.refDocIds || ai.refDocIds.length === 0)
+      && (ai.operation === 'draft' || ai.operation === 'continue' || charCount(draft ?? '') === 0);
+    const sharedDoc = shouldAutoPick ? ai.refDocs.find((d) => d.episode_id == null) : null;
+    if (sharedDoc) {
+      // 空白稿、起草与续写先带一份全项目总纲；人一旦手动改过，就不再替人选择。
+      ai.refDocIds = [sharedDoc.id];
+      ai.options = null;
+      paintAiRefDocs(root);
+      updateAiCtxSummary(root);
+      loadAiOptions(root);
+      return;
+    }
     paintAiRefDocs(root);
   } catch {
     if (!ai || ai.docId !== activeDocId) return;
@@ -2184,6 +2488,77 @@ async function loadAiRefDocs(root) {
     ai.refDocsLoaded = true;
     paintAiRefDocs(root);
   }
+}
+
+function paintAiAssets(root) {
+  const wrap = root.querySelector('#ai-ctx-assets');
+  const headRight = root.querySelector('#ai-asset-head-right');
+  if (!wrap || !ai) return;
+
+  const defaultAffixCount = Number(ai.options?.default_affix_count || 0);
+  const showAffixes = ai.operation === 'prompt' && defaultAffixCount > 0;
+  const affixWrap = root.querySelector('#ai-ctx-affix-wrap');
+  if (affixWrap) {
+    affixWrap.hidden = !showAffixes;
+    const checkbox = affixWrap.querySelector('#ai-inc-default-affixes');
+    if (checkbox) checkbox.checked = Boolean(ai.includeDefaultAffixes);
+    const label = affixWrap.querySelector('#ai-ctx-affix-label');
+    if (label) label.textContent = `带入项目默认画风词缀（${defaultAffixCount} 项）`;
+  }
+
+  if (!ai.assetsLoaded) {
+    if (headRight) headRight.innerHTML = '';
+    wrap.innerHTML = '<p class="modal-meta u-mt-6 u-m-0">正在加载项目资产…</p>';
+    return;
+  }
+  const assets = Array.isArray(ai.availableAssets) ? ai.availableAssets : [];
+  if (!assets.length) {
+    if (headRight) headRight.innerHTML = '';
+    wrap.innerHTML = '<p class="modal-meta u-mt-6 u-m-0">暂无已入库资产（可先用右上角「抽取」识别入库）</p>';
+    return;
+  }
+
+  const pickedSet = new Set(ai.assetIds || []);
+  if (headRight) {
+    headRight.innerHTML = `
+      <span class="ai-ctx-count">已选 ${pickedSet.size} / ${assets.length} 项</span>
+      <button type="button" class="ai-ctx-link-btn" data-ai-assets-all>全选</button>
+      <button type="button" class="ai-ctx-link-btn" data-ai-assets-clear>清空</button>`;
+  }
+  wrap.innerHTML = `<div class="ai-ref-list ai-asset-list">${assets.map((a) => {
+    const on = pickedSet.has(a.id);
+    const kindLabel = a.kind_label || a.kind || '资产';
+    return `
+      <label class="ai-ref-item${on ? ' on' : ''}">
+        <input type="checkbox" data-ai-asset="${a.id}" ${on ? 'checked' : ''}>
+        <span>[${escapeHtml(kindLabel)}] ${escapeHtml(a.name || '')}</span>
+      </label>`;
+  }).join('')}</div>`;
+
+  const applySelection = (ids) => {
+    if (!ai) return;
+    ai.assetsTouched = true;
+    ai.assetIds = [...ids];
+    paintAiAssets(root);
+    updateAiCtxSummary(root);
+    loadAiOptions(root);
+  };
+  headRight?.querySelector('[data-ai-assets-all]')?.addEventListener('click', () => {
+    applySelection(assets.map((a) => a.id));
+  });
+  headRight?.querySelector('[data-ai-assets-clear]')?.addEventListener('click', () => {
+    applySelection([]);
+  });
+  wrap.querySelectorAll('[data-ai-asset]').forEach((checkbox) => {
+    checkbox.addEventListener('change', (e) => {
+      if (!ai) return;
+      const aid = Number(e.target.dataset.aiAsset);
+      const next = new Set(ai.assetIds || []);
+      if (e.target.checked) next.add(aid);
+      else next.delete(aid);
+      applySelection(next);
+    });
+  });
 }
 
 function paintAiRefDocs(root) {
@@ -2216,6 +2591,7 @@ function paintAiRefDocs(root) {
   wrap.querySelectorAll('[data-ai-ref-doc]').forEach((chk) => {
     chk.addEventListener('change', (e) => {
       if (!ai) return;
+      ai.refDocsTouched = true;
       const rid = Number(e.target.dataset.aiRefDoc);
       const next = new Set(ai.refDocIds || []);
       if (e.target.checked) {
@@ -2237,17 +2613,19 @@ function updateAiCtxSummary(root, optionsData = null) {
   const el = root.querySelector('#ai-ctx-summary');
   if (!el || !ai) return;
   const parts = [];
-  if (ai.includeAssets) parts.push('已入库资产');
-  const refN = (ai.refDocIds || []).length;
-  if (refN > 0) parts.push(`${refN} 篇参考文档`);
-  if (!parts.length) {
-    el.textContent = '未附加';
-    return;
+  const assetCount = (ai.assetIds || []).length;
+  if (assetCount > 0) parts.push(`资产 ${assetCount} 项`);
+  const defaultAffixCount = Number(
+    optionsData?.default_affix_count ?? ai.options?.default_affix_count ?? 0,
+  );
+  if (ai.operation === 'prompt' && ai.includeDefaultAffixes && defaultAffixCount > 0) {
+    parts.push('默认画风');
   }
-  const ctxChars = Number(optionsData?.context_chars || ai.options?.context_chars || 0);
-  el.textContent = ctxChars > 0
-    ? `已选：${parts.join(' + ')}（约 +${ctxChars.toLocaleString()} 字）`
-    : `已选：${parts.join(' + ')}`;
+  const refN = (ai.refDocIds || []).length;
+  if (refN > 0) parts.push(`${refN} 篇参考`);
+  const ctxChars = Number(optionsData?.context_chars ?? ai.options?.context_chars ?? 0);
+  const suffix = ctxChars > 0 ? `（约 +${ctxChars.toLocaleString()} 字）` : '';
+  el.textContent = `${parts.length ? parts.join(' + ') : '未附加'}${suffix}`;
 }
 
 /** 只改选中态与提示，不重画输入框——重画会把刚写的附加要求洗掉。 */
@@ -2295,40 +2673,60 @@ async function loadAiOptions(root) {
   if (!box) return;
   const targetAi = ai;
   const seq = ++aiOptionsSeq;
+  targetAi.loadingModel = true;
+  syncAiModelView(root);
   // 已有报价时原地保持占位，避免清空成一行「正在取计价…」导致弹窗先塌陷再撑开闪烁
-  if (box.querySelector('.ai-price-summary')) {
-    box.classList.add('is-loading');
-  } else {
+  if (!box.querySelector('.ai-price-summary')) {
     box.innerHTML = '<span class="t-dim">正在取计价…</span>';
   }
   try {
     const data = await api.docAiOptions(targetAi.docId, {
       operation: targetAi.operation, scope: targetAi.scope,
       start: targetAi.start, end: targetAi.end, selection_text: targetAi.text,
-      include_assets: Boolean(targetAi.includeAssets),
+      asset_filter: true,
+      asset_ids: [...(targetAi.assetIds || [])],
+      include_assets: targetAi.operation === 'prompt' && Boolean(targetAi.includeDefaultAffixes),
       ref_doc_ids: targetAi.refDocIds || [],
+      provider: targetAi.provider,
+      model: targetAi.model,
     });
     // 期间切了文档或换了操作/上下文：旧请求的成功响应不能污染新弹窗或新报价
     if (ai !== targetAi || aiOptionsSeq !== seq || !box.isConnected) return;
     targetAi.options = data;
-    box.classList.remove('is-loading');
+    targetAi.provider = data.provider;
+    targetAi.model = data.model;
+    targetAi.availableModels = Array.isArray(data.available_models) ? data.available_models : [];
+    targetAi.loadingModel = false;
+    let shouldReloadForAssets = false;
+    if (!targetAi.assetsLoaded && Array.isArray(data.available_assets)) {
+      targetAi.availableAssets = data.available_assets || [];
+      targetAi.assetsLoaded = true;
+      if (!targetAi.assetsTouched && targetAi.availableAssets.length > 0) {
+        const matched = targetAi.availableAssets.filter(
+          (a) => a.is_linked || (a.name && (draft || '').includes(a.name)),
+        );
+        if (matched.length >= 1) {
+          targetAi.assetIds = matched.slice(0, 50).map((a) => a.id);
+        } else if (targetAi.availableAssets.length <= 8
+                   && ['draft', 'continue', 'script'].includes(targetAi.operation)) {
+          targetAi.assetIds = targetAi.availableAssets.map((a) => a.id);
+        }
+        shouldReloadForAssets = targetAi.assetIds.length > 0;
+      }
+    }
+    paintAiAssets(root);
     const wasOpen = Boolean(box.querySelector('details.ai-price-details')?.open);
     box.innerHTML = aiPriceHtml(data, wasOpen);
     updateAiCtxSummary(root, data);
-    const isLocal = data.execution_mode === 'local';
-    const priceLabel = root.querySelector('#ai-price-label');
-    if (priceLabel) priceLabel.textContent = isLocal ? '运行方式与健康' : '费用预估';
-    const confirmWrap = root.querySelector('#ai-confirm-wrap');
-    if (confirmWrap) confirmWrap.hidden = isLocal;
-    const btn = root.querySelector('#ai-submit');
-    if (btn) btn.disabled = data.health_state !== 'ok';
+    syncAiModelView(root, { repaintModels: true });
+    if (shouldReloadForAssets) loadAiOptions(root);
   } catch (err) {
     if (ai !== targetAi || aiOptionsSeq !== seq || !box.isConnected) return;
     targetAi.options = null;
-    box.classList.remove('is-loading');
+    targetAi.loadingModel = false;
     box.innerHTML = `<span class="t-bad">${escapeHtml('取不到计价：' + err.message)}</span>`;
-    const btn = root.querySelector('#ai-submit');
-    if (btn) btn.disabled = true;
+    updateAiCtxSummary(root);
+    syncAiModelView(root);
   }
 }
 
@@ -2387,7 +2785,7 @@ function aiPriceHtml(o, detailsOpen = false) {
 }
 
 async function submitAi(root) {
-  if (!ai || ai.busy) return;
+  if (!ai || ai.busy || ai.loadingModel) return;
   const errEl = root.querySelector('#ai-error');
   const setErr = (text) => { if (errEl) errEl.textContent = text; };
   if (!ai.options) { setErr('计价还没取到，稍等一下再提交'); return; }
@@ -2413,8 +2811,11 @@ async function submitAi(root) {
       start: ai.start,
       end: ai.end,
       selection_text: ai.text,
-      include_assets: Boolean(ai.includeAssets),
+      asset_ids: [...(ai.assetIds || [])],
+      include_assets: ai.operation === 'prompt' && Boolean(ai.includeDefaultAffixes)
+        && (ai.options?.default_affix_count || 0) > 0,
       ref_doc_ids: [...(ai.refDocIds || [])],
+      ...(ai.provider && ai.model ? { provider: ai.provider, model: ai.model } : {}),
       // 云端：数量与单价来自服务端刚才那份报价；本地：不计费
       estimate: isLocal ? null : {
         quantity: o.estimated_quantity, unit: o.unit,

@@ -115,17 +115,21 @@ _GEMINI_PARAMS = (
           note="Gemini 4、3.8、3.1 Pro：关＝low、开＝high；其他 Gemini 3：关＝minimal、开＝high"),
 )
 
-_GEMINI_PRICES = (
-    Price(
-        label="AI Studio 免费层参考（百万 token）",
-        unit="million_token",
-        currency="USD",
-        amount_micros=0,
-        default_quantity=0.002,
-        source="Google AI Studio Free Tier：实际计费以供应商控制台账单为准",
-        note="免费层默认 0 费率；若绑定付费结算账号，请在控制台核对实际消耗。",
-    ),
-)
+def _gemini_prices(usd_per_million: float, note: str = "按标准付费档输出单价估算；实际以 Google Cloud 结算账单为准。") -> tuple[Price, ...]:
+    return (
+        Price(
+            label="Google Gemini 付费档参考（百万 token）",
+            unit="million_token",
+            currency="USD",
+            amount_micros=round(usd_per_million * 1_000_000),
+            default_quantity=0.002,
+            source="Google Gemini API 官方定价（ai.google.dev/gemini-api/docs/pricing）：按输出单价保守估算",
+            note=note,
+        ),
+    )
+
+
+_GEMINI_PRICES = _gemini_prices(3.75)
 
 _GEMINI = Adapter(
     code="gemini",
@@ -144,7 +148,7 @@ _GEMINI = Adapter(
             structured_output=True,
             vision_inputs=True,
             params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
+            prices=_gemini_prices(7.50),
             note="实测支持免费层 Key 与多模态看图；支持 thinkingLevel=low/medium/high。",
         ),
         ModelSpec(
@@ -153,7 +157,7 @@ _GEMINI = Adapter(
             structured_output=True,
             vision_inputs=True,
             params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
+            prices=_gemini_prices(20.00),
             note="Gemini 4 轻量高并发档；免费层可能报 429 额度受限，需高配额或付费计划。",
         ),
         ModelSpec(
@@ -162,7 +166,7 @@ _GEMINI = Adapter(
             structured_output=True,
             vision_inputs=True,
             params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
+            prices=_gemini_prices(15.00),
             note="Gemini 4 均衡旗舰档，推理延迟较高；免费层可能报 429 额度受限。",
         ),
         ModelSpec(
@@ -171,7 +175,7 @@ _GEMINI = Adapter(
             structured_output=True,
             vision_inputs=True,
             params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
+            prices=_gemini_prices(3.75),
             note="支持 thinkingLevel=low/high。",
         ),
         ModelSpec(
@@ -180,7 +184,7 @@ _GEMINI = Adapter(
             structured_output=True,
             vision_inputs=True,
             params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
+            prices=_gemini_prices(3.75),
             note="实测免费层高可用、低延迟，作为 4 系列高负载或额度受限时的默认稳定兜底。",
         ),
         ModelSpec(
@@ -189,7 +193,7 @@ _GEMINI = Adapter(
             structured_output=True,
             vision_inputs=True,
             params=_GEMINI_PARAMS,
-            prices=_GEMINI_PRICES,
+            prices=_gemini_prices(2.50),
         ),
     ),
 )

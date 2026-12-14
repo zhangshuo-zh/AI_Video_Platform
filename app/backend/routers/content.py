@@ -44,6 +44,7 @@ from models import (AssetCandidateReviewIn, AssetImageBatchIn, AssetReferenceRep
 from repositories.content import variants as variant_repo
 from asset_studio_pkg import batches as asset_batches
 from asset_studio_pkg.images import compose_character_turnaround, generate_prop_scale_card
+from schemas.content import EpisodeReorderIn
 from services import JobInvalid, NoRoute, delete_variant as delete_asset_variant, variant_deletion_impact
 
 router = APIRouter(prefix="/api", tags=["content"])
@@ -78,6 +79,13 @@ def create_episode(project_id: int, payload: EpisodeIn,
                    user=Depends(require_permission("doc:write"))) -> EpisodeOut:
     ensure(user, project_id, "write")
     return _content_call(content_units.create_episode, project_id, payload)
+
+
+@router.put("/projects/{project_id}/episodes/reorder", response_model=list[EpisodeOut])
+def reorder_episodes(project_id: int, payload: EpisodeReorderIn,
+                     user=Depends(require_permission("doc:write"))) -> list[EpisodeOut]:
+    ensure(user, project_id, "write")
+    return _content_call(content_units.reorder_episodes, project_id, payload)
 
 
 @router.put("/episodes/{episode_id}", response_model=EpisodeOut)

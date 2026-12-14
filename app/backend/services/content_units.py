@@ -5,7 +5,7 @@ import unicodedata
 
 import asset_studio
 from db import transaction
-from schemas.content import clean_appearance_attrs
+from schemas.content import EpisodeReorderIn, clean_appearance_attrs
 from models import (ASSET_KINDS, asset_version, EpisodeAssetPresetIn, AssetCoverIn, AssetIn, AssetOut, AssetProfileIn, AssetProfileOut,
                     AssetShotOut, EpisodeIn, EpisodeOut, EpisodeStatusIn, profile_version,
                     ShotIn, ShotOut, ShotReferenceRequirement, ShotReorderIn,
@@ -59,6 +59,17 @@ def delete_episode(episode_id: int, actor: str) -> None:
     # 正文文件不在数据库里，行一删路径就查不回来了（详见 delete_episode_cascade）。
     if not delete_episode_cascade(episode_id, actor=actor):
         raise ContentOperationError(status_code=404, detail="创作单元不存在")
+
+
+def reorder_episodes(project_id: int, payload: EpisodeReorderIn) -> list[EpisodeOut]:
+    """按给定列表重排项目下全部分集的 seq。"""
+    current = episodes.list_by_project(project_id)
+    expected = {int(row["id"]) for row in current}
+    ordered = list(payload.episode_ids)
+    if len(ordered) != len(set(ordered)) or set(ordered) != expected:
+        raise ContentOperationError(status_code=422, detail="分集序号列表需完整覆盖当前项目分集且不能重复")
+    rows = episodes.reorder(project_id, ordered)
+    return [EpisodeOut.from_row(row) for row in rows]
 
 
 def list_shots(episode_id: int) -> list[ShotOut]:

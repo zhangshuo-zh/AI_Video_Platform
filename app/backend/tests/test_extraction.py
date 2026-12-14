@@ -703,3 +703,114 @@ def test_AutoDL文本模型可正常提交文本抽取(
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ---------- 按次选型：模型清单与 provider/model 覆盖 ----------
+
+def test_options列出全部文本模型并标出默认(as_role, text_ai, fresh_project):
+    doc, _data, pid = _make_doc(fresh_project)
+    c = as_role("editor")
+    resp = c.get(f"/api/projects/{pid}/extract/options", params={"doc_id": doc["id"]})
+    assert resp.status_code == 200, resp.text
+    models = resp.json()["available_models"]
+    assert models, "available_models 不应为空"
+
+    # 默认轨（deepseek/deepseek-flash）必须在列、唯一标默认、排最前
+    defaults = [m for m in models if m["is_default"]]
+    assert len(defaults) == 1
+    card = defaults[0]
+    assert card["provider"] == "deepseek" and card["model"] == "deepseek-flash"
+    assert models[0]["is_default"] is True
+    assert card["execution_mode"] == "cloud"
+    assert card["unit"] == "million_token" and card["unit_price_micros"] == 8_000_000
+    assert card["currency"] == "CNY" and card["health_state"] == "ok"
+    assert card["provider_label"] and card["model_label"] and card["source"]
+
+    # 本地 ollama 也在列：不计费，列表不代连服务（probe_service=False）
+    local = next(m for m in models if m["provider"] == "ollama")
+    assert local["model"] == "qwen3:8b" and local["execution_mode"] == "local"
+    assert local["unit_price_micros"] == 0
+    assert local["source"] == "本地模型（不产生云端费用）"
+    assert local["is_default"] is False
+
+    # 排序口径：默认最前，其次健康 ok，其余保持清单顺序（稳定排序）
+    keys = [(not m["is_default"], m["health_state"] != "ok") for m in models]
+    assert keys == sorted(keys)
+
+
+def test_options按指定模型返回报价与健康(as_role, text_ai, fresh_project, monkeypatch):
+    doc, _data, pid = _make_doc(fresh_project)
+    c = as_role("editor")
+    url = f"/api/projects/{pid}/extract/options"
+    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+
+    # 覆盖到另一家云端：报价与健康都按选中的那一档给
+    resp = c.get(url, params={"doc_id": doc["id"], "provider": "autodl", "model": "Kimi-K3"})
+    assert resp.status_code == 200, resp.text
+    opt = resp.json()
+    assert opt["provider"] == "autodl" and opt["model"] == "Kimi-K3"
+    assert opt["execution_mode"] == "cloud"
+    assert opt["unit"] == "million_token" and opt["unit_price_micros"] == 100_000_000
+    assert opt["currency"] == "CNY" and opt["health_state"] == "ok"
+    # 覆盖只影响本次报价：默认标记仍是默认轨，不被顺手改写
+    defaults = [m for m in opt["available_models"] if m["is_default"]]
+    assert len(defaults) == 1 and defaults[0]["provider"] == "deepseek"
+
+    # 覆盖到本地模型：不计费
+    resp = c.get(url, params={"doc_id": doc["id"], "provider": "ollama", "model": "qwen3:8b"})
+    assert resp.status_code == 200, resp.text
+    opt = resp.json()
+    assert opt["execution_mode"] == "local" and opt["provider"] == "ollama"
+    assert opt["model"] == "qwen3:8b" and opt["unit_price_micros"] == 0
+
+    # 未登记的 provider／不在清单的模型／只给一半：都 422，不偷偷回落默认轨
+    for params in ({"provider": "nope", "model": "x"},
+                   {"provider": "deepseek", "model": "不存在的模型"},
+                   {"provider": "deepseek"},
+                   {"model": "deepseek-flash"}):
+        r = c.get(url, params={"doc_id": doc["id"], **params})
+        assert r.status_code == 422, (params, r.text)
+
+
+def test_提交指定provider_model按所选模型计费落库(
+        as_role, text_ai, fresh_project, clean_queue, monkeypatch):
+    """默认轨是 deepseek，按次选 autodl/Kimi-K3：作业与账单都必须认选中的那一档。"""
+    doc, _data, pid = _make_doc(fresh_project)
+    c = as_role("editor")
+    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+    monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{text_ai.server_address[1]}")
+
+    opt = c.get(f"/api/projects/{pid}/extract/options",
+                params={"doc_id": doc["id"], "provider": "autodl", "model": "Kimi-K3"}).json()
+    sub = _submit(c, pid, doc["id"], provider="autodl", model="Kimi-K3",
+                  estimate={"quantity": opt["estimated_quantity"], "unit": opt["unit"],
+                            "unit_price_micros": opt["unit_price_micros"],
+                            "currency": opt["currency"], "source": opt["source"]})
+    assert sub.status_code == 202, sub.text
+    run = sub.json()
+    assert run["deduped"] is False and run["model_code"] == "Kimi-K3"
+
+    job = job_repo.get(run["job_id"])
+    assert job["provider_code"] == "autodl" and job["model_code"] == "Kimi-K3"
+    assert job["execution_mode"] == "cloud"
+    assert job["unit_price_micros"] == 100_000_000 and job["currency"] == "CNY"
+    assert job["billable_status"] == "pending_reconciliation"
+
+    # 真跑一遍：执行器按落库的 provider_code 找 autodl 的端点与密钥
+    _drain(run["job_id"])
+    view = c.get(f"/api/extract/runs/{run['id']}").json()
+    assert view["status"] == "done" and view["counts"]["pending"] == 4
+
+
+def test_提交只传provider或model之一报422且不落作业(as_role, text_ai, fresh_project):
+    doc, _data, pid = _make_doc(fresh_project)
+    c = as_role("editor")
+    with get_conn() as conn:
+        before = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    for extra in ({"provider": "deepseek"}, {"model": "deepseek-flash"}):
+        r = _submit(c, pid, doc["id"], **extra)
+        assert r.status_code == 422, r.text
+        assert "同时" in r.text
+    with get_conn() as conn:
+        after = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    assert after == before, "参数不成对时不该留下任何计费作业"

@@ -332,16 +332,24 @@ def _ai_errors(call):
 def ai_options(doc_id: int, operation: str, scope: str = "document",
                start: int = 0, end: int = 0, selection_text: str = "",
                include_assets: bool = False, ref_doc_ids: list[int] = Query(default_factory=list),
+               asset_ids: list[int] | None = Query(default=None), asset_filter: bool = False,
+               provider: str | None = None, model: str | None = None,
                user=Depends(require_permission("doc:read"))) -> DocAiOptionsOut:
     """弹窗先问这一条：模型、单价、预计用量、健康状态。
 
     读权限就够：这一步不花钱、不写库，也不会把正文发出去——
     估算包含所选正文与参考上下文。
+    provider/model 可按次覆盖默认文本轨；available_models 枚举仓库里全部
+    文本模型的报价与健康，asset_count 是项目当前可见资产总数。
+    asset_ids 是精细点选：不传＝老的 include_assets 语义；asset_filter=True
+    且未传 asset_ids 时按空选（[]）计价——区分“没启用精细筛选”与“全清空了”。
     """
     row = _load(doc_id, user, "read")
+    picked = [] if asset_filter and asset_ids is None else asset_ids
     data = _ai_errors(lambda: services.doc_ai_options(
         row, operation, scope, start, end, selection_text,
-        include_assets=include_assets, ref_doc_ids=ref_doc_ids))
+        include_assets=include_assets, ref_doc_ids=ref_doc_ids,
+        asset_ids=picked, provider=provider, model=model))
     return DocAiOptionsOut(**data)
 
 

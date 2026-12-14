@@ -77,11 +77,48 @@ class EpisodeRepository:
                          (json.dumps(presets, ensure_ascii=False), episode_id))
             touch(conn, "episode", episode_id)
 
+    @staticmethod
+    def _write_seq_order(conn: sqlite3.Connection, ordered_ids: list[int]) -> None:
+        """两阶段负号偏移重排 episode.seq，避免 UNIQUE(project_id, seq) 冲突。"""
+        for idx, ep_id in enumerate(ordered_ids, start=1):
+            conn.execute("UPDATE episode SET seq = ? WHERE id = ?", (-idx, ep_id))
+        for idx, ep_id in enumerate(ordered_ids, start=1):
+            conn.execute("UPDATE episode SET seq = ? WHERE id = ?", (idx, ep_id))
+
+    def reorder(self, project_id: int, ordered_episode_ids: list[int]) -> list[sqlite3.Row]:
+        """按新顺序重排项目分集序号。"""
+        with get_conn() as conn:
+            self._write_seq_order(conn, ordered_episode_ids)
+            touch(conn, "project", project_id)
+            return conn.execute(
+                """SELECT e.*, (SELECT COUNT(*) FROM shot s WHERE s.episode_id = e.id) AS shot_count
+                     FROM episode e WHERE e.project_id = ? ORDER BY e.seq""",
+                (project_id,),
+            ).fetchall()
+
     def delete(self, episode_id: int) -> bool:
         with get_conn() as conn:
+            row = conn.execute(
+                "SELECT project_id FROM episode WHERE id = ?", (episode_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            project_id = int(row["project_id"])
             # 先推时间再删行：删完就查不到它属于哪个项目了
             touch(conn, "episode", episode_id)
-            return conn.execute("DELETE FROM episode WHERE id = ?", (episode_id,)).rowcount > 0
+            deleted = conn.execute(
+                "DELETE FROM episode WHERE id = ?", (episode_id,)
+            ).rowcount > 0
+            if not deleted:
+                return False
+            # 删除后同项目剩余分集序号从 1 顺排
+            rest = conn.execute(
+                "SELECT id, seq FROM episode WHERE project_id = ? ORDER BY seq ASC, id ASC",
+                (project_id,),
+            ).fetchall()
+            if any(int(r["seq"]) != idx for idx, r in enumerate(rest, start=1)):
+                self._write_seq_order(conn, [int(r["id"]) for r in rest])
+            return True
 
 
 class ShotRepository:

@@ -1,37 +1,17 @@
 import { store } from '../store.js';
 
-function episodePickerHtml(prefix) {
-  return `
-    <div class="row u-gap-6 ep-mode-row" id="${prefix}-ep-box">
-      <div class="sb-view-toggle" role="group" aria-label="创作单元选择模式">
-        <button type="button" class="btn xs on" data-ep-mode="select">选已有</button>
-        <button type="button" class="btn xs" data-ep-mode="create">新建一集</button>
-      </div>
-      <select id="${prefix}-ep" class="ctl u-flex-1">
-        <option value="">全项目共用（总纲、人物小传这一类）</option>
-      </select>
-      <div class="row u-gap-6 u-flex-1" id="${prefix}-ep-create-row" hidden>
-        <input id="${prefix}-ep-quick-title" class="ctl u-flex-1" maxlength="60"
-               placeholder="输入新集标题">
-        <button type="button" class="btn sm primary" id="${prefix}-ep-quick-add">创建</button>
-      </div>
-    </div>`;
-}
-
 export function newDocModal(projectId) {
   if (!store.can('doc:write')) return '';
   return `
       <div class="modal" id="nd-modal" hidden>
         <div class="modal-box">
-          <div class="modal-head neutral">新建文档</div>
+          <div class="modal-head neutral" id="nd-head">新建文档</div>
           <div class="modal-body">
             <div class="form-grid">
               <label for="nd-title">标题</label>
               <input id="nd-title" class="ctl" maxlength="80" autocomplete="off"
                      placeholder="例如 第一章 取火">
-
-              <label for="nd-ep">挂在哪个创作单元下</label>
-              ${episodePickerHtml('nd')}
+              <div id="nd-title-presets" class="nd-title-presets" hidden></div>
 
               <label for="nd-body" class="top">首版正文</label>
               <textarea id="nd-body" class="ctl" rows="5" placeholder="可以先空着，建好再写"></textarea>
