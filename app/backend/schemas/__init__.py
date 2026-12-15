@@ -53,10 +53,12 @@ from .audio import (
 )
 
 from .composition import (
+    CompositionAudioGains,
     CompositionIn, CompositionOut, SubtitleFileOut, SeasonIn, SeasonCancelIn, SeasonOut
 )
 
 from .content import (
+    EpisodeReorderIn,
     EpisodeAssetPresetIn, ShotReferenceChangeIn, AssetReferenceReplacementIn, ShotReferenceRequirement,
     EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ShotReorderIn, ContextIn, ShotOut, AssetIn,
     AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
@@ -78,6 +80,8 @@ from .diagnosis import (
 )
 
 from .documents import (
+    ProjectDraftOptionsOut, ProjectDraftPreviewOut, ProjectDraftSubmitIn,
+    ProjectSummaryOptionsOut, ProjectSummaryPreviewOut, ProjectSummarySubmitIn,
     DocumentIn, DocumentUpdateIn, DocStatusIn, DocContentIn, DocumentOut, DocContentOut,
     DocAiOptionsOut, DocAiSubmitIn, DocAiJobOut, DocAiPreviewOut, DocSaveOut,
     DocAiApplyIn, DocAiApplyOut, DocVersionOut, DocDiffOut, DocLockOut
@@ -184,6 +188,14 @@ from .workbench import (
 )
 
 __all__ = [
+    "ProjectDraftOptionsOut",
+    "ProjectDraftPreviewOut",
+    "ProjectDraftSubmitIn",
+    "ProjectSummaryOptionsOut",
+    "ProjectSummaryPreviewOut",
+    "ProjectSummarySubmitIn",
+    "EpisodeReorderIn",
+    "CompositionAudioGains",
     "ModelPolicyRowOut", "ModelSceneRowOut", "ModelCandidateOut", "EngineRowOut",
     "BillingUnit",
     "AFFIX_CATEGORIES",

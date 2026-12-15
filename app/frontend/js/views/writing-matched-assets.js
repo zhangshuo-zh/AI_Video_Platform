@@ -1,0 +1,97 @@
+import { ASSET_KIND_LABELS } from '../enums.js';
+import { escapeHtml } from '../util.js';
+import { openDetail } from '../router.js';
+import { api } from '../api.js';
+import { store } from '../store.js';
+import { editorMatcher } from './writing-match.js';
+
+function bindMatchedAssets(root, ta) {
+  /* ---------- 左侧下半区：本文命中资产速查 ----------
+     资产清单只拉一次（资产变动后整页刷新会重来），打字时只在本地重扫
+     ta.value。防抖回调只重画 #doc-matched-count / #doc-matched-list，
+     绝不碰 textarea —— 光标、选区和输入法组合态都不受影响。 */
+  const docsPanel = root.querySelector('#doc-split');
+  let matchedAssets = [];
+  let matcher;
+  let lastMatches;
+  let matchedTimer = null;
+
+  const matchedItemHtml = (a) => {
+    const kindLabel = ASSET_KIND_LABELS[a.kind] || a.kind || '资产';
+    const summary = String(a.summary || a.consistency_prompt || '').replace(/\s+/g, ' ').trim();
+    return `
+      <div class="doc-matched-item" data-matched-asset="${a.id}" role="button" tabindex="0"
+           title="${escapeHtml(`${kindLabel} · ${a.name || ''}${summary ? ' · ' + summary : ''}`)}">
+        <span class="doc-matched-head">
+          <span class="chip gray doc-matched-kind">${escapeHtml(kindLabel)}</span>
+          <span class="doc-matched-name">${escapeHtml(a.name || '')}</span>
+        </span>
+        <span class="doc-matched-summary">${escapeHtml(summary || '还没有简介')}</span>
+      </div>`;
+  };
+
+  const paintMatched = (indexes) => {
+    if (!docsPanel?.isConnected) return;
+    if (lastMatches?.length === indexes.length && indexes.every((id, i) => lastMatches[i] === id)) return;
+    lastMatches = indexes;
+    const countEl = root.querySelector('#doc-matched-count');
+    const listEl = root.querySelector('#doc-matched-list');
+    if (!countEl || !listEl) return;
+    const hits = indexes.map((i) => matchedAssets[i]);
+    countEl.textContent = `${hits.length} 项`;
+    if (!hits.length) {
+      listEl.hidden = true;
+      listEl.innerHTML = '';
+      return;
+    }
+    listEl.hidden = false;
+    listEl.innerHTML = hits.map(matchedItemHtml).join('');
+    listEl.querySelectorAll('[data-matched-asset]').forEach((el) => {
+      const jump = () => {
+        const id = Number(el.dataset.matchedAsset);
+        if (Number.isFinite(id)) openDetail('assets', id);
+      };
+      el.addEventListener('click', jump);
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jump(); }
+      });
+    });
+  };
+
+  const scheduleMatched = () => {
+    matcher?.invalidate();
+    if (matchedTimer) clearTimeout(matchedTimer);
+    matchedTimer = setTimeout(() => {
+      matchedTimer = null;
+      if (!docsPanel?.isConnected) return;
+      matcher?.scan(ta.value);
+    }, 250);
+  };
+
+  const loadMatchedAssets = async () => {
+    try {
+      const list = await api.assets(store.currentId);
+      if (!docsPanel?.isConnected) return;
+      matchedAssets = Array.isArray(list) ? list : [];
+      matcher = editorMatcher(matchedAssets, paintMatched);
+      matcher.scan(ta.value);
+    } catch {
+      // 静默兜底：资产清单读不到不该挡住写作，也不弹错误框
+      if (!docsPanel?.isConnected) return;
+      matchedAssets = [];
+      const countEl = root.querySelector('#doc-matched-count');
+      const listEl = root.querySelector('#doc-matched-list');
+      if (countEl) countEl.textContent = '—';
+      if (listEl) { listEl.hidden = true; listEl.innerHTML = ''; }
+    }
+  };
+  void loadMatchedAssets();
+  // 换页/换文档后防抖还没落地：定时器自己会看 isConnected，这里再兜一次
+  const dispose = () => {
+    if (matchedTimer) clearTimeout(matchedTimer);
+    matcher?.close();
+  };
+  return { scheduleMatched, dispose };
+}
+
+export { bindMatchedAssets };

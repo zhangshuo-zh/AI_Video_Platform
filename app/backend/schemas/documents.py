@@ -15,6 +15,8 @@ class DocumentIn(BaseModel):
     # 上限不在这里按字符数卡，统一由 config.DOC_MAX_BYTES 按字节判：
     # 两处各写一个数，迟早分叉。
     content: str = ""
+    summary: str = Field(default="", max_length=1000)
+    outro: str = Field(default="", max_length=500)
 
 
 
@@ -23,6 +25,8 @@ class DocumentUpdateIn(BaseModel):
     """改元数据：标题与挂靠的分集。**不含路径**（改名不挪文件，见仓储层注释）。"""
     title: str = Field(min_length=1, max_length=80)
     episode_id: int | None = None
+    summary: str | None = Field(default=None, max_length=1000)
+    outro: str | None = Field(default=None, max_length=500)
 
 
 
@@ -55,6 +59,8 @@ class DocumentOut(BaseModel):
     kind: str
     kind_label: str
     title: str
+    summary: str = ""
+    outro: str = ""
     # 相对路径回给前端只为"看得懂"（编辑器标题栏、备份说明），
     # 所有读写都按 id 走，前端传路径进来的接口一个都没有。
     rel_path: str
@@ -75,7 +81,10 @@ class DocumentOut(BaseModel):
             episode_seq=row["episode_seq"] if "episode_seq" in keys else 0,
             episode_title=row["episode_title"] if "episode_title" in keys else "",
             kind=row["kind"], kind_label=DOC_KINDS.get(row["kind"], row["kind"]),
-            title=row["title"], rel_path=row["rel_path"], status=row["status"],
+            title=row["title"],
+            summary=(row["summary"] or "") if "summary" in keys else "",
+            outro=(row["outro"] or "") if "outro" in keys else "",
+            rel_path=row["rel_path"], status=row["status"],
             git_commit=row["git_commit"],
             created_at=row["created_at"], updated_at=row["updated_at"],
             lock_holder_id=row["holder_user_id"] if "holder_user_id" in keys else None,
@@ -244,6 +253,97 @@ class DocAiApplyOut(DocSaveOut):
     created_doc_title: str | None = None
 
 
+
+
+class ProjectDraftOptionsOut(BaseModel):
+    """项目级 AI 起草弹窗的计价、路由、资产与可带入上下文。"""
+    execution_mode: str = "cloud"
+    provider: str
+    model: str
+    unit: str
+    unit_price_micros: int
+    currency: str
+    source: str
+    max_tokens: int
+    context_chars: int = 0
+    context_summary: str = ""
+    estimated_quantity: float
+    estimate_kind: str = "approximate"
+    estimate_note: str = ""
+    health_state: str
+    health_detail: str
+    asset_count: int = 0
+    available_models: list[dict] = Field(default_factory=list)
+    available_assets: list[dict] = Field(default_factory=list)
+    default_affix_count: int = 0
+
+
+class ProjectDraftSubmitIn(BaseModel):
+    """提交一次项目级 AI 起草。结果先预览，满意后再由用户另存为文档。"""
+    episode_id: int | None = None
+    kind: DocKind = "novel"
+    instruction: str = Field(default="", max_length=2000)
+    structure_mode: str = Field(default="", max_length=200)
+    ending_mode: str = Field(default="", max_length=200)
+    include_assets: bool = False
+    asset_ids: list[int] | None = Field(default=None, max_length=50)
+    ref_doc_ids: list[int] = Field(default_factory=list, max_length=2)
+    provider: str | None = Field(default=None, max_length=64)
+    model: str | None = Field(default=None, max_length=128)
+    estimate: JobEstimateIn | None = None
+    user_confirmed_cloud: bool = False
+
+
+class ProjectDraftPreviewOut(BaseModel):
+    """项目级 AI 起草作业的状态与结构化预览；未保存前不会新增 document 行。"""
+    job_id: int
+    status: str
+    status_label: str
+    error_message: str | None = None
+    ready: bool = False
+    title: str = ""
+    alt_titles: list[str] = Field(default_factory=list)
+    summary: str = ""
+    content: str = ""
+    outro: str = ""
+    raw_text: str = ""
+    note: str = ""
+
+
+class ProjectSummaryOptionsOut(BaseModel):
+    """项目故事简介提炼弹窗的计价、路由与健康状态。"""
+    execution_mode: str = "cloud"
+    provider: str
+    model: str
+    unit: str
+    unit_price_micros: int
+    currency: str
+    source: str
+    max_tokens: int
+    chars: int
+    estimated_quantity: float
+    estimate_kind: str = "approximate"
+    estimate_note: str = ""
+    health_state: str
+    health_detail: str
+
+
+class ProjectSummarySubmitIn(BaseModel):
+    """提交一次项目故事简介提炼。"""
+    title: str = Field(default="", max_length=120)
+    content: str = Field(..., min_length=1, max_length=120000)
+    estimate: JobEstimateIn | None = None
+    user_confirmed_cloud: bool = False
+
+
+class ProjectSummaryPreviewOut(BaseModel):
+    """项目故事简介提炼作业的状态与清洗后的简介。"""
+    job_id: int
+    status: str
+    status_label: str
+    error_message: str | None = None
+    ready: bool = False
+    summary: str = ""
 
 
 class DocVersionOut(BaseModel):

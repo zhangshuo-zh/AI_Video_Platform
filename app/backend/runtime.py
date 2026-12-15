@@ -204,10 +204,13 @@ def mflux_bin() -> Path | None:
     它本来就是一个可执行的绝对路径，which 找到的就是它。
     """
     raw = _env("FASTVIDEO_MFLUX_BIN")
+    return _find_mflux_bin(raw, "" if raw else _env("FASTVIDEO_MFLUX_HOME"))
+
+
+def _find_mflux_bin(raw: str, home: str) -> Path | None:
     if raw:
         candidate = Path(raw).expanduser()
         return candidate if candidate.is_file() else None
-    home = _env("FASTVIDEO_MFLUX_HOME")
     if home:
         root = Path(home).expanduser()
         for rel in (".venv/bin/mflux-generate", "bin/mflux-generate"):
@@ -221,9 +224,10 @@ def mflux_bin() -> Path | None:
 
 def probe_mflux() -> Runtime:
     home = _env("FASTVIDEO_MFLUX_HOME")
-    if not home and not _env("FASTVIDEO_MFLUX_BIN") and not shutil.which("mflux-generate"):
+    raw = _env("FASTVIDEO_MFLUX_BIN")
+    cli = _find_mflux_bin(raw, home)
+    if not home and not raw and cli is None:
         return _unknown("设 FASTVIDEO_MFLUX_HOME（或把 mflux-generate 放进 PATH）后才会检查")
-    cli = mflux_bin()
     if cli is None:
         return _missing("找不到 mflux-generate；按 mflux README 安装后再设路径",
                         home=home)

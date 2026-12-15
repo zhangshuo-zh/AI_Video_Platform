@@ -37,7 +37,7 @@ _SELECT = """
 
 class DocumentRepository:
     def list_by_projects(self, project_ids: list[int]) -> list[sqlite3.Row]:
-        """一次读回一组项目的文档（首页工作台用）。
+        """首页待签统计只需文档 ID、归属与正文路径，不依赖顺序、锁或集名。
 
         存在的理由就是"别按项目逐个回库"：首页列的是全部在产项目，
         逐项目读文档＋签字在 25 个项目那一档量到回库 159 次。
@@ -48,8 +48,7 @@ class DocumentRepository:
         marks = ",".join("?" for _ in ids)
         with get_conn() as conn:
             return conn.execute(
-                _SELECT + f" WHERE d.project_id IN ({marks})"
-                " ORDER BY d.kind, (d.episode_id IS NULL), e.seq, d.title",
+                f"SELECT id, project_id, rel_path FROM document WHERE project_id IN ({marks})",
                 ids).fetchall()
 
     def list_by_project(self, project_id: int, kind: str | None = None,
@@ -65,7 +64,7 @@ class DocumentRepository:
         with get_conn() as conn:
             return conn.execute(
                 _SELECT + " WHERE " + " AND ".join(conds)
-                # 排序按"类型 → 没挂靠的（总纲那一类）→ 集序 → 标题"。
+                # 排序按"类型 → 未挂靠的总纲优先 → 集序 → 标题 → ID"。
                 # 这里必须写 e.seq 而不是 SELECT 里那个 episode_seq：
                 # 别名带上表前缀（d.episode_seq）SQLite 就查不到这一列。
                 + " ORDER BY d.kind, (e.seq IS NOT NULL), e.seq, d.title, d.id",
@@ -84,12 +83,14 @@ class DocumentRepository:
             ).fetchone() is not None
 
     def create(self, project_id: int, episode_id: int | None, kind: str,
-               title: str, rel_path: str, git_commit: str | None) -> sqlite3.Row:
+               title: str, rel_path: str, git_commit: str | None,
+               summary: str = "", outro: str = "") -> sqlite3.Row:
         with get_conn() as conn:
             cursor = conn.execute(
-                """INSERT INTO document (project_id, episode_id, kind, title, rel_path, git_commit)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (project_id, episode_id, kind, title, rel_path, git_commit),
+                """INSERT INTO document
+                       (project_id, episode_id, kind, title, rel_path, git_commit, summary, outro)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (project_id, episode_id, kind, title, rel_path, git_commit, summary, outro),
             )
             # 建一份文档就是往项目里加了东西，"最后修改"该跟着走（v0.62 那一列的语义）
             touch(conn, "project", project_id)
@@ -133,20 +134,28 @@ class DocumentRepository:
             return conn.execute(_SELECT + " WHERE d.id = ?", (doc_id,)).fetchone()
 
     def update_meta(self, doc_id: int, title: str,
-                    episode_id: int | None) -> sqlite3.Row | None:
+                    episode_id: int | None,
+                    summary: str | None = None,
+                    outro: str | None = None) -> sqlite3.Row | None:
         """改标题与挂靠的分集。**路径不动**：
 
         rel_path 是这条正文在 Git 里的身份，改名就挪文件的话，
         历史会断成两个文件（git 按路径记历史），"这一版改了什么"就查不到了。
         给人看的名字在 title 列，不在文件名。
+
+        summary/outro 为 None 时保留原值；非 None 时写入（空串表示清空）。
         """
         with get_conn() as conn:
             if conn.execute("SELECT 1 FROM document WHERE id = ?", (doc_id,)).fetchone() is None:
                 return None
             conn.execute(
-                """UPDATE document SET title = ?, episode_id = ?,
-                          updated_at = datetime('now','localtime') WHERE id = ?""",
-                (title, episode_id, doc_id),
+                """UPDATE document
+                      SET title = ?, episode_id = ?,
+                          summary = COALESCE(?, summary),
+                          outro = COALESCE(?, outro),
+                          updated_at = datetime('now','localtime')
+                    WHERE id = ?""",
+                (title, episode_id, summary, outro, doc_id),
             )
             row = conn.execute("SELECT project_id FROM document WHERE id = ?",
                                (doc_id,)).fetchone()

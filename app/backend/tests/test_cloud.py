@@ -145,7 +145,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             # 第一次 PENDING，第二次 SUCCEEDED：验证真的在轮询
             self.server.polls += 1
-            if self.server.polls == 1:
+            if scenario == "wan_poll_unavailable" or (
+                scenario == "wan_poll_recovers" and self.server.polls == 1
+            ):
+                self._json(503, {"message": "暂时无法查询"})
+                return
+            if self.server.polls == (2 if scenario == "wan_poll_recovers" else 1):
                 self._json(200, {"output": {"task_status": "RUNNING"}})
             else:
                 self._json(200, {
@@ -281,24 +286,34 @@ def test_缺密钥时一次请求都不发(tmp_path, monkeypatch, mock_api):
     assert mock_api.calls == []
 
 
-def test_cloud_run_wan_创建轮询下载(tmp_path, monkeypatch, mock_api):
+@pytest.mark.parametrize("scenario, expected_code, expected_polls", [
+    ("wan_ok", 0, 2),
+    ("wan_poll_recovers", 0, 3),
+    ("wan_poll_unavailable", 2, 3),
+])
+def test_cloud_run_wan_创建轮询下载(tmp_path, monkeypatch, mock_api,
+                                      scenario, expected_code, expected_polls):
     monkeypatch.setenv("DASHSCOPE_API_KEY", SECRET)
     monkeypatch.setenv("ALIYUN_WAN_BASE_URL", _base(mock_api))
     monkeypatch.setenv("no_proxy", "127.0.0.1")
-    mock_api.scenario = "wan_ok"
+    mock_api.scenario = scenario
 
-    assert cloud_run.run(_request(tmp_path, provider="wan")) == 0
+    assert cloud_run.run(_request(tmp_path, provider="wan")) == expected_code
     result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
     assert result["request_id"] == "task-123"
     assert result["task_request_id"] == "req-wan-1"
+    assert mock_api.polls == expected_polls
+    assert len([c for c in mock_api.calls if c[0] == "POST"]) == 1
+    if expected_code:
+        assert result["error"]["code"] == "poll_unavailable"
+        assert result["task_status"] == "CREATED"
+        return
     assert result["task_status"] == "SUCCEEDED"
     assert result["usage"]["duration"] == 5
     # 官方 ratio 是参数，不是回执字段；提交时确实进了请求体
     create = next(c for c in mock_api.calls if c[1].endswith("/video-synthesis"))
     assert create[3]["parameters"]["ratio"] == "16:9"
     assert (tmp_path / "out.mp4").read_bytes()[4:8] == b"ftyp"
-    # 至少轮询了一次 PENDING 才拿到成功
-    assert mock_api.polls >= 2
 
 
 def test_wan_没有_base_url_时在发请求前失败(tmp_path, monkeypatch, mock_api):
@@ -330,9 +345,10 @@ def test_runner_请求文件只有变量名没有密钥值(tmp_path, monkeypatch
     assert request["output"].endswith("9-deepseek.md")
 
 
+@pytest.mark.parametrize("validate_crashes", [False, True])
 def test_worker_云端文本端到端写请求ID与用量(tmp_path, monkeypatch, mock_api,
                                              provider_state, clean_queue, fresh_project,
-                                             register_tier):
+                                             register_tier, validate_crashes):
     monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
     monkeypatch.setenv("DEEPSEEK_BASE_URL", _base(mock_api))
     monkeypatch.setenv("no_proxy", "127.0.0.1")
@@ -357,10 +373,23 @@ def test_worker_云端文本端到端写请求ID与用量(tmp_path, monkeypatch,
                   "source": "测试价"},
         user_confirmed_cloud=True,
     )
+    if validate_crashes:
+        def crash(*args, **kwargs):
+            raise RuntimeError("unexpected validator failure")
+
+        monkeypatch.setattr(runners, "verify", crash)
     row = services.submit_job(payload, created_by=None)
     assert worker.run_once("w10-test-worker") == row["id"]
 
     done = job_repo.get(row["id"])
+    if validate_crashes:
+        assert done["status"] == "needs_attention", done["error_message"]
+        assert done["error_code"] == "cloud_worker_error"
+        assert done["provider_request_id"] == "chatcmpl-test-1"
+        assert done["billable_status"] == "pending_reconciliation"
+        assert worker.run_once("no-duplicate-submission") is None
+        assert len([call for call in mock_api.calls if call[0] == "POST"]) == 1
+        return
     assert done["status"] == "succeeded", done["error_message"]
     assert done["provider_request_id"] == "chatcmpl-test-1"
     res = json.loads(done["resources_json"])

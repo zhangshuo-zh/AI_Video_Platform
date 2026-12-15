@@ -270,8 +270,11 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
     except OSError as exc:
         raise JobFailure("adapter_start_failed",
                          f"起不了子进程：{exc.strerror or exc}") from exc
-    watch = _RssWatch(proc.pid).start()
+    if spec.runner.startswith("cloud:"):
+        extra["cloud_process_started"] = True
+    watch = None
     try:
+        watch = _RssWatch(proc.pid).start()
         _pump(proc, log, job, wid, deadline=deadline,
               private_values=passed_values)
         return_code = proc.wait()
@@ -283,9 +286,9 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
                 exc.provider_request_id = exc.provider_request_id or early.get("request_id")
         raise
     finally:
-        sampled_kb = watch.stop()
         if proc.poll() is None:
             _terminate(proc)
+        sampled_kb = watch.stop() if watch is not None else 0
         try:
             usage = resource.getrusage(resource.RUSAGE_CHILDREN)
             child_rss_kb = _rss_kb(usage.ru_maxrss)
@@ -532,13 +535,28 @@ def process(job, wid: str, limits: dict | None = None) -> None:
             elapsed = int((time.monotonic() - started) * 1000)
             detail = " → ".join(f"{frame.name}:{frame.lineno}"
                                   for frame in traceback.extract_tb(exc.__traceback__, limit=6))
-            _write(log, f"状态：failed（internal_error）{type(exc).__name__}\n" + detail)
+            cloud_started = bool(extra.get("cloud_process_started"))
+            terminal = "needs_attention" if cloud_started else "failed"
+            error_code = "cloud_worker_error" if cloud_started else "internal_error"
+            _write(log, f"状态：{terminal}（{error_code}）{type(exc).__name__}\n" + detail)
             logger.error("worker_internal_error job=%s error=%s", job["id"], type(exc).__name__)
-            _write_terminal(jobs.fail, job["id"], wid, "internal_error",
-                      _internal_error_message(exc),
-                      jobfiles.relative(log_path), None, elapsed,
-                      resources=_resources(cpu_start, elapsed,
-                                           child_cpu_start, extra=extra))
+            message = _internal_error_message(exc)
+            if cloud_started and spec is not None:
+                receipt = runners.provider_receipt(spec)
+                if receipt:
+                    extra["provider"] = receipt
+                _write_terminal(
+                    jobs.needs_attention, job["id"], wid, error_code, message,
+                    "云端执行已启动，结果需在供应商侧核对",
+                    jobfiles.relative(log_path), None, elapsed,
+                    resources=_resources(cpu_start, elapsed, child_cpu_start, extra=extra),
+                    provider_request_id=receipt.get("request_id"),
+                )
+            else:
+                _write_terminal(jobs.fail, job["id"], wid, "internal_error",
+                                message, jobfiles.relative(log_path), None, elapsed,
+                                resources=_resources(cpu_start, elapsed,
+                                                     child_cpu_start, extra=extra))
         finally:
             db(jobs.heartbeat, wid, os.getpid(), None, adapters.MANIFEST_VERSION,
                resources=_node_resources(), label="收尾心跳")

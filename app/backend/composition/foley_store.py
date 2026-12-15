@@ -2,9 +2,11 @@
 import hashlib
 import json
 import re
+import shutil
 import uuid
 import wave
 from pathlib import Path
+from typing import BinaryIO, cast
 
 from fastapi import HTTPException, UploadFile
 
@@ -38,6 +40,75 @@ def latest(project_id: int) -> dict | None:
     return {"revision": revision, "recipe": json.loads((folder / "recipe.json").read_text())}
 
 
+class _WaveCopy:
+    """wave 按顺序读取时同步落盘并摘要，故意不暴露 seek/tell。"""
+
+    def __init__(self, source, target):
+        self.source = source
+        self.target = target
+        self.digest = hashlib.sha256()
+        self.size = 0
+
+    def read(self, size=-1):
+        chunk = self.source.read(min(size, 256 * 1024) if size >= 0 else 256 * 1024)
+        self.size += len(chunk)
+        if self.size > WAV_LIMIT:
+            raise HTTPException(413, "拟音 WAV 超出大小限制")
+        self.target.write(chunk)
+        self.digest.update(chunk)
+        return chunk
+
+
+def _save_track(upload, path, count):
+    with path.open("xb") as target:
+        stream = _WaveCopy(upload.file, target)
+        with wave.open(cast(BinaryIO, stream), "rb") as wav:
+            if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(),
+                    wav.getnframes()) != (2, 2, 48_000, count):
+                raise ValueError
+            remaining = count * 4
+            while remaining:
+                block = wav.readframes(min(remaining // 4, 65536))
+                if not block or len(block) % 4:
+                    raise ValueError
+                remaining -= len(block)
+        # 保留 data 块之后的元数据，摘要覆盖整个原文件。
+        while stream.read(256 * 1024):
+            pass
+        if stream.size != upload.size:
+            raise ValueError
+    return {"sha256": stream.digest.hexdigest(), "bytes": stream.size,
+            "channels": 2, "sample_rate": 48000, "sample_width": 2, "frames": count}
+
+
+def _reuse_track(path: Path, existing: Path, digest: str) -> None:
+    # 仅链接已验证、永不原地写入的历史分轨。文件系统不支持硬链接时保留新文件。
+    try:
+        with existing.open("rb") as previous:
+            if hashlib.file_digest(previous, "sha256").hexdigest() != digest:
+                return
+        link = path.with_suffix(".link")
+        link.hardlink_to(existing)
+        link.replace(path)
+    except OSError:
+        path.with_suffix(".link").unlink(missing_ok=True)
+
+
+def _track_index(root: Path) -> dict[str, Path]:
+    index = {}
+    for manifest in root.glob("*/tracks.json"):
+        if not re.fullmatch(r"[0-9a-f]{32}", manifest.parent.name):
+            continue
+        try:
+            tracks = json.loads(manifest.read_text())
+            for key, info in tracks.items():
+                if re.fullmatch(r"(source|mix)-[a-z]+", key):
+                    index[info["sha256"]] = manifest.parent / f"{key}.wav"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return index
+
+
 def save(project_id: int, raw: str, uploads: dict[str, UploadFile]) -> dict:
     try:
         if len(raw) > 100_000:
@@ -62,21 +133,21 @@ def save(project_id: int, raw: str, uploads: dict[str, UploadFile]) -> dict:
     staging = root / f".{revision}"
     staging.mkdir()
     try:
+        index = _track_index(root)
+        tracks = {}
         for key, upload in uploads.items():
             if upload.size is None or not 0 < upload.size <= WAV_LIMIT:
                 raise HTTPException(413, "拟音 WAV 超出大小限制")
             try:
-                with wave.open(upload.file, "rb") as wav:
-                    count = round(seconds * 48_000)
-                    if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(),
-                            wav.getnframes()) != (2, 2, 48_000, count):
-                        raise ValueError
-                    if len(wav.readframes(count)) != count * 4:
-                        raise ValueError
+                path = staging / f"{key}.wav"
+                tracks[key] = _save_track(upload, path, round(seconds * 48_000))
             except (wave.Error, ValueError, EOFError) as exc:
                 raise HTTPException(422, f"{key} 需要与清单等长的双声道 PCM16 WAV") from exc
-            upload.file.seek(0)
-            (staging / f"{key}.wav").write_bytes(upload.file.read(WAV_LIMIT))
+            digest = tracks[key]["sha256"]
+            if digest in index:
+                _reuse_track(path, index[digest], digest)
+            index[digest] = path
+        (staging / "tracks.json").write_text(json.dumps(tracks))
         (staging / "recipe.json").write_text(data, encoding="utf-8")
         staging.rename(root / revision)
         pointer = root / f".latest-{revision}"
@@ -84,8 +155,6 @@ def save(project_id: int, raw: str, uploads: dict[str, UploadFile]) -> dict:
         pointer.replace(root / "latest")
     finally:
         if staging.is_dir():
-            import shutil
-
             shutil.rmtree(staging)
     return {"revision": revision, "recipe": recipe}
 

@@ -93,6 +93,7 @@ async function request(url, init, opts) {
   try {
     res = await fetch(url, { ...init, signal: lifetime.signal });
     if (opts?.authEndpoint) res.__authEndpoint = true;
+    if (opts?.blob && res.ok) return await res.blob();
     const payload = await toJson(res);
     return opts?.withTotal
       ? { items: payload, total: Number(res.headers.get('X-Total-Count') || 0) }
@@ -421,6 +422,8 @@ export const api = {
   document: (id) => get(`/api/documents/${id}`),
   // 改标题与挂靠的分集。**不含路径**：改名不挪文件，历史是按路径记的
   updateDocument: (id, body) => send('PUT', `/api/documents/${id}`, body),
+  // 改元数据（含故事简介 summary 与文末引子 outro）：只动库，不碰正文文件
+  patchDocument: (id, body) => send('PATCH', `/api/documents/${id}`, body),
   setDocumentStatus: (id, status) => send('PATCH', `/api/documents/${id}/status`, { status }),
   deleteDocument: (id) => send('DELETE', `/api/documents/${id}`),
   docContent: (id) => get(`/api/documents/${id}/content`),
@@ -454,6 +457,31 @@ export const api = {
   docAiSubmit: (id, body) => send('POST', `/api/documents/${id}/ai-jobs`, body),
   docAiJob: (id, jobId) => get(`/api/documents/${id}/ai-jobs/${jobId}`),
   docAiApply: (id, jobId, body) => send('POST', `/api/documents/${id}/ai-jobs/${jobId}/apply`, body),
+
+  // 项目级 AI 起草（分集右侧「+」）：先问计价与上下文，再提交作业、轮询结构化预览。
+  projectDraftOptions: (pid, body = {}) => {
+    const q = new URLSearchParams();
+    if (body.episode_id != null && body.episode_id !== '') {
+      q.set('episode_id', String(body.episode_id));
+    }
+    q.set('kind', body.kind || 'novel');
+    if (body.include_assets) q.set('include_assets', 'true');
+    if (body.asset_filter) q.set('asset_filter', 'true');
+    if (Array.isArray(body.asset_ids)) {
+      for (const aid of body.asset_ids) q.append('asset_ids', String(aid));
+    }
+    for (const rid of body.ref_doc_ids || []) q.append('ref_doc_ids', String(rid));
+    if (body.provider) q.set('provider', body.provider);
+    if (body.model) q.set('model', body.model);
+    return get(`/api/projects/${pid}/draft-options?${q}`);
+  },
+  projectDraftSubmit: (pid, body) => send('POST', `/api/projects/${pid}/draft-jobs`, body),
+  projectDraftJob: (pid, jobId) => get(`/api/projects/${pid}/draft-jobs/${jobId}`),
+
+  // 项目故事简介 AI 提炼：先询价与健康状态，确认后提交作业再轮询清洗结果。
+  projectSummaryOptions: (pid, chars = 0) => get(`/api/projects/${pid}/summary-options?chars=${encodeURIComponent(chars)}`),
+  projectSummarySubmit: (pid, body) => send('POST', `/api/projects/${pid}/summary-jobs`, body),
+  projectSummaryJob: (pid, jobId) => get(`/api/projects/${pid}/summary-jobs/${jobId}`),
 
   // 文本抽取（W13）：计价是同一条文本默认轨；候选要人确认才入资产。
   extractOptions: (pid, docId, opts = {}) => {
@@ -517,6 +545,12 @@ export const api = {
       Object.fromEntries(Object.entries(params).filter(([, v]) => v)))),
   createComposition: (pid, body) => send('POST', `/api/projects/${pid}/compositions`, body),
   composition: (id) => get(`/api/compositions/${id}`),
+  projectFoley: (id) => request(`/api/projects/${id}/foley`, {}, { timeoutMs: 60000 }),
+  saveProjectFoley: (id, body) => request(`/api/projects/${id}/foley`, { method: 'PUT', body }, { timeoutMs: 60000 }),
+  foleySource: (id, revision, track) => request(`/api/projects/${id}/foley/${revision}/${track}`,
+    {}, { timeoutMs: 60000, blob: true }),
+  previewFoley: (id, body) => request(`/api/projects/${id}/foley-preview`,
+    { method: 'POST', body }, { timeoutMs: 60000, blob: true }),
   compositionExportBundleUrl: (id) => `/api/compositions/${id}/export-bundle.zip`,
   // 字幕是"喂给一次合成的输入文件"，不进库、不进 Git 工作区；
   // 列表同时带回这台机器的 FFmpeg 能不能烧字幕，界面据此决定控件是可选还是禁用

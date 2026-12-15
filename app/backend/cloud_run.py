@@ -758,13 +758,33 @@ def _wan(request: dict, result: dict) -> int:
     poll_url = base + f"/api/v1/tasks/{task_id}"
     deadline = time.monotonic() + float(request.get("poll_timeout") or 1800)
     interval = float(request.get("poll_interval") or 5)
-    final: dict = {}
+    http_timeout = float(request.get("http_timeout") or 60)
+    poll_headers = {"Authorization": f"Bearer {secret}"}
+    consecutive_errors = 0
     while True:
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise _ProviderError("timeout", "轮询超过上限，任务仍未结束")
-        time.sleep(interval)
-        _, _, data = _get_json(poll_url, {"Authorization": f"Bearer {secret}"},
-                               float(request.get("http_timeout") or 60))
+        delay = interval * (2 ** consecutive_errors)
+        time.sleep(min(delay, remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _ProviderError("timeout", "轮询超过上限，任务仍未结束")
+        try:
+            _, _, data = _get_json(poll_url, poll_headers, min(http_timeout, remaining))
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if isinstance(exc, urllib.error.HTTPError):
+                status = exc.code
+                exc.close()
+                if status != 429 and not 500 <= status < 600:
+                    result["http_status"] = status
+                    raise _ProviderError("poll_unavailable",
+                                         f"供应商拒绝状态查询（HTTP {status}）") from exc
+            consecutive_errors += 1
+            if consecutive_errors >= 3:
+                raise _ProviderError("poll_unavailable", "连续三次查询供应商任务状态失败") from exc
+            continue
+        consecutive_errors = 0
         final = data.get("output") or {}
         state = str(final.get("task_status") or "").upper()
         print(f"wan task {task_id} status={state}", flush=True)

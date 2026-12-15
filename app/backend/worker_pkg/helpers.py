@@ -30,7 +30,7 @@ _logger = get_logger(__name__)
 
 CLOUD_UNCERTAIN_CODES = {
     "adapter_failed", "empty_output", "run_timeout", "worker_stopped",
-    "provider_timeout", "provider_network", "provider_empty_response",
+    "provider_timeout", "provider_poll_unavailable", "provider_network", "provider_empty_response",
     "provider_empty_output", "provider_error", "provider_unavailable",
     # 受理后断线或响应 JSON 损坏也可能没有 request_id。
     "provider_cloud_run_error",

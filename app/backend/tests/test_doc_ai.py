@@ -25,7 +25,9 @@ from repositories.content import assets, episodes, shots
 from repositories.knowledge import knowledge
 from repositories.documents import documents as docs
 from repositories.jobs import jobs as job_repo
-from services.doc_ai import CONTEXT_ASSETS_MAX_CHARS, build_doc_ai_context
+from services.doc_ai import (
+    CONTEXT_ASSETS_MAX_CHARS, CONTEXT_REF_DOC_MAX_CHARS,
+    CONTEXT_TOTAL_MAX_CHARS, build_doc_ai_context)
 from workspace import path_of
 
 SECRET = "sk-w11-test-secret"
@@ -769,8 +771,8 @@ def test_参考文档截取方向与作业快照(as_role, text_route, fresh_proj
     row = services.create_document(pid, curr["id"], "novel", "本集稿", BASE_TEXT, "测试")["row"]
     ids = [services.create_document(pid, ep, "novel", title, body, "测试")["row"]["id"]
            for ep, title, body in (
-               (None, "总纲", "世界起源" + "甲" * 3100 + "总纲末尾"),
-               (prev["id"], "上一集", "上集开场" + "乙" * 3100 + "上集结尾"))]
+               (None, "总纲", "世界起源" + "甲" * (CONTEXT_REF_DOC_MAX_CHARS + 200) + "总纲末尾"),
+               (prev["id"], "上一集", "上集开场" + "乙" * (CONTEXT_REF_DOC_MAX_CHARS + 200) + "上集结尾"))]
     client = as_role("editor")
     path = f"/api/documents/{row['id']}"
     opt = client.get(path + "/ai-options", params={"operation": "continue", "ref_doc_ids": ids}).json()
@@ -781,7 +783,7 @@ def test_参考文档截取方向与作业快照(as_role, text_route, fresh_proj
     saved = job_repo.get(job.json()["job_id"])
     prompt = saved["prompt_snapshot"]
     context = prompt.split("<reference_context>\n")[1].split("\n</reference_context>")[0]
-    assert context.count("甲") == 3000 - len("世界起源")
+    assert context.count("甲") == CONTEXT_REF_DOC_MAX_CHARS - len("世界起源")
     assert context.index("世界起源") < context.index("……（后文省略）")
     assert context.index("……（后文省略）") < context.index("……（前文省略）") < context.index("上集结尾")
     assert "总纲末尾" not in context and "上集开场" not in context
@@ -794,8 +796,8 @@ def test_参考文档截取方向与作业快照(as_role, text_route, fresh_proj
 
     assets.create(pid, "scene", "巨型场景", "山" * 7000, "")
     ctx = build_doc_ai_context(row, include_assets=True, ref_doc_ids=ids)
-    assert ctx["chars"] == len(ctx["text"]) == 6000
-    assert 0 < ctx["text"].count("山") < 2500
+    assert ctx["chars"] == len(ctx["text"]) == CONTEXT_TOTAL_MAX_CHARS
+    assert 0 < ctx["text"].count("山") < CONTEXT_ASSETS_MAX_CHARS
     assert "世界起源" in ctx["text"] and ctx["text"].endswith("上集结尾")
 
 
@@ -828,15 +830,16 @@ def test_参考正文缺失时指明需要修复的文档(as_role, fresh_project
 def test_options返回模型仓库与资产总数(as_role, text_ai, fresh_project, request):
     """asset_count 无论勾不勾 include_assets 都返回；available_models 标出唯一默认轨。"""
     row, _ = _make_doc(fresh_project)
+    existing = {a["id"] for a in assets.list_visible(row["project_id"])}
     client = as_role("editor")
     path = f"/api/documents/{row['id']}/ai-options"
 
-    # 新项目还没有资产：0 也要如实返回，而不是只在勾选后才给
+    # 新项目只有已有的全局池，独立运行时为 0，而不是只在勾选后才给
     for include in (False, True):
         resp = client.get(path, params={"operation": "polish", "include_assets": include})
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        assert data["asset_count"] == 0
+        assert data["asset_count"] == len(existing)
         models = data["available_models"]
         assert models, "available_models 不应为空"
         defaults = [m for m in models if m["is_default"]]
@@ -852,13 +855,13 @@ def test_options返回模型仓库与资产总数(as_role, text_ai, fresh_projec
         resp = client.get(path, params={"operation": "polish", "include_assets": include})
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        assert data["asset_count"] == 2
+        assert data["asset_count"] == len(existing) + 2
         assert data["asset_count"] == len(assets.list_visible(row["project_id"]))
     # 勾选与不勾选的差别只在上下文，不在总数
     plain = client.get(path, params={"operation": "polish"}).json()
     opt = client.get(path, params={"operation": "polish", "include_assets": True}).json()
     assert plain["context_chars"] == 0 and opt["context_chars"] > 0
-    assert plain["asset_count"] == opt["asset_count"] == 2
+    assert plain["asset_count"] == opt["asset_count"] == len(existing) + 2
 
 
 def test_options按仓库选卡返回对应报价(as_role, text_ai, fresh_project, monkeypatch):
@@ -948,6 +951,7 @@ def test_提交指定provider_model作业按所选模型落库(
 def test_options返回精细点选清单与默认画风数(as_role, text_route, fresh_project, request):
     """available_assets 按本集已关联优先、本项目自有优先排序；default_affix_count 只数启用的默认画风。"""
     pid = fresh_project()
+    existing = {a["id"] for a in assets.list_visible(pid)}
     ep = episodes.create(pid, "第一集")
     row = services.create_document(pid, ep["id"], "novel", "当前稿", BASE_TEXT, "测试")["row"]
     shared = assets.create(None, "prop", "公共道具", "古铜色", "")
@@ -966,8 +970,9 @@ def test_options返回精细点选清单与默认画风数(as_role, text_route, 
     assert resp.status_code == 200, resp.text
     data = resp.json()
     # 不勾 include_assets 也照样给清单：勾选框在勾选之前就要画出来
-    assert data["asset_count"] == 3
-    items = data["available_assets"]
+    assert data["asset_count"] == len(existing) + 3
+    assert [a["id"] for a in data["available_assets"][:2]] == [linked_asset["id"], own["id"]]
+    items = [a for a in data["available_assets"] if a["id"] not in existing]
     assert [a["id"] for a in items] == [linked_asset["id"], own["id"], shared["id"]]
     assert items[0]["is_linked"] is True
     assert items[1]["is_linked"] is False and items[2]["is_linked"] is False
@@ -984,6 +989,7 @@ def test_options返回精细点选清单与默认画风数(as_role, text_route, 
 def test_精细点选只带所选资产并冻进作业快照(as_role, text_route, fresh_project):
     """asset_ids=[a1]：计价只算 a1，提示词只含 a1，作业 refs 记下实际带入的 asset_ids。"""
     pid = fresh_project()
+    existing = {a["id"] for a in assets.list_visible(pid)}
     row = services.create_document(pid, None, "novel", "当前稿", BASE_TEXT, "测试")["row"]
     a1 = assets.create(pid, "scene", "选中街景", "青砖长街", "")
     assets.create(pid, "prop", "未选灯笼", "红灯笼", "")
@@ -1001,7 +1007,7 @@ def test_精细点选只带所选资产并冻进作业快照(as_role, text_route
     assert "1 项资产设定" in opt["context_summary"]
     assert opt["estimated_quantity"] == docai.estimate_quantity(len(BASE_TEXT) + ctx["chars"], 4096)
     # 清单与总数不受点选影响：没被勾中的资产仍要画在勾选框里
-    assert opt["asset_count"] == 2 and len(opt["available_assets"]) == 2
+    assert opt["asset_count"] == len(opt["available_assets"]) == len(existing) + 2
 
     job = client.post(path + "/ai-jobs", json={
         "operation": "polish", "scope": "document", "include_assets": True,
@@ -1105,3 +1111,315 @@ def test_精细点选去重保序且上限五十(as_role, text_route, fresh_proj
         "asset_ids": list(range(1, 52)), "estimate": _estimate(),
         "user_confirmed_cloud": True})
     assert resp.status_code == 422, resp.text
+
+
+# ---------- 项目级起草（预览满意再保存）与文档 summary / outro ----------
+
+def test_文档新建与再次编辑可保存简介与文末引子(as_role, fresh_project):
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    created = c.post(f"/api/projects/{pid}/documents", json={
+        "kind": "novel", "title": "简介测试稿", "content": "正文第一段。",
+        "summary": "这是一个关于取火的故事。", "outro": "你猜下一章会发生什么？",
+    })
+    assert created.status_code == 201, created.text
+    doc = created.json()
+    assert doc["summary"] == "这是一个关于取火的故事。"
+    assert doc["outro"] == "你猜下一章会发生什么？"
+
+    patched = c.request("PATCH", f"/api/documents/{doc['id']}", json={
+        "title": "简介测试稿", "summary": "更新后的故事简介。", "outro": "下一章见。",
+    })
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["summary"] == "更新后的故事简介。"
+    assert patched.json()["outro"] == "下一章见。"
+
+    # 不传两个字段时保留原值，传空串时可以清空
+    kept = c.request("PATCH", f"/api/documents/{doc['id']}",
+                     json={"title": "改名后的简介测试稿"})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["summary"] == "更新后的故事简介。"
+    assert kept.json()["outro"] == "下一章见。"
+
+    cleared = c.request("PATCH", f"/api/documents/{doc['id']}", json={
+        "title": "改名后的简介测试稿", "summary": "", "outro": "",
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["summary"] == "" and cleared.json()["outro"] == ""
+
+
+def test_项目起草options返回可用模型资产清单与报价(as_role, text_ai, fresh_project, request):
+    pid = fresh_project()
+    existing = {a["id"] for a in assets.list_visible(pid)}
+    ep = episodes.create(pid, "第一集")
+    shared = assets.create(None, "prop", "公共道具", "古铜色", "")
+    request.addfinalizer(lambda: assets.delete(shared["id"]))
+    own = assets.create(pid, "scene", "本项目街景", "青砖长街", "")
+    knowledge.create_affix(project_id=pid, name="默认画风", category="general",
+                           positive="水墨", negative="霓虹", is_default=True,
+                           sort_order=0, created_by=None)
+    client = as_role("editor")
+    resp = client.get(f"/api/projects/{pid}/draft-options", params={
+        "episode_id": ep["id"], "kind": "novel", "include_assets": True,
+        "asset_ids": [own["id"], shared["id"]]})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["provider"] == "deepseek" and data["model"] == "deepseek-flash"
+    assert data["execution_mode"] == "cloud"
+    assert data["unit"] == "million_token" and data["unit_price_micros"] == 8_000_000
+    assert data["currency"] == "CNY" and data["max_tokens"] == 8192
+    assert data["health_state"] == "ok"
+    assert data["available_models"]
+    assert sum(1 for m in data["available_models"] if m["is_default"]) == 1
+    assert [a["id"] for a in data["available_assets"] if a["id"] not in existing] == [own["id"], shared["id"]]
+    assert data["asset_count"] == len(existing) + 2 and data["default_affix_count"] == 1
+    assert data["context_chars"] > 0 and "2 项资产设定" in data["context_summary"]
+    assert data["estimated_quantity"] == docai.estimate_quantity(
+        data["context_chars"], data["max_tokens"])
+    assert data["estimate_kind"] == "approximate" and data["estimate_note"]
+
+
+def test_项目起草作业预览结构化结果且保存前不新增文档(
+        as_role, text_ai, clean_queue, fresh_project):
+    pid = fresh_project()
+    ep = episodes.create(pid, "第一集")
+    expected = {
+        "title": "燧人取火",
+        "alt_titles": ["火种", "洞口的光", "第一簇火"],
+        "summary": "燧人从雷火中学会钻木取火，带领族人走出黑暗。",
+        "content": "夜色压在洞口，燧人盯着木板上冒出的一缕青烟。",
+        "outro": "你觉得他下一步会怎么做？",
+    }
+    text_ai.reply = "```json\n" + json.dumps(expected, ensure_ascii=False) + "\n```"
+    client = as_role("editor")
+    opt = client.get(f"/api/projects/{pid}/draft-options",
+                     params={"episode_id": ep["id"], "kind": "novel"}).json()
+    resp = client.post(f"/api/projects/{pid}/draft-jobs", json={
+        "episode_id": ep["id"], "kind": "novel", "instruction": "写一个取火的开头",
+        "structure_mode": "三幕", "ending_mode": "温暖收束",
+        "estimate": {
+            "quantity": opt["estimated_quantity"], "unit": opt["unit"],
+            "unit_price_micros": opt["unit_price_micros"],
+            "currency": opt["currency"], "source": opt["source"],
+        },
+        "user_confirmed_cloud": True,
+    })
+    assert resp.status_code == 202, resp.text
+    job_id = resp.json()["job_id"]
+    assert resp.json()["status"] == "queued"
+
+    job = job_repo.get(job_id)
+    assert job["kind"] == "text" and job["episode_id"] == ep["id"]
+    refs = json.loads(job["input_refs_json"])[0]
+    assert refs["project_draft"] is True
+    assert refs["episode_id"] == ep["id"] and refs["doc_kind"] == "novel"
+    assert refs["structure_mode"] == "三幕" and refs["ending_mode"] == "温暖收束"
+    assert refs["asset_ids"] == [] and refs["ref_doc_ids"] == []
+    assert "指定结构模式：三幕" in job["prompt_snapshot"]
+    assert "指定结局风格：温暖收束" in job["prompt_snapshot"]
+    assert "纯 JSON 对象" in job["prompt_snapshot"]
+
+    # 作业排队与完成期间都不应写入 document 表
+    assert client.get(f"/api/projects/{pid}/documents").json() == []
+    assert _drain() == job_id
+    assert client.get(f"/api/projects/{pid}/documents").json() == []
+
+    preview = client.get(f"/api/projects/{pid}/draft-jobs/{job_id}")
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["ready"] is True and data["status"] == "succeeded"
+    assert data["title"] == expected["title"]
+    assert data["alt_titles"] == expected["alt_titles"]
+    assert data["summary"] == expected["summary"]
+    assert data["content"] == expected["content"]
+    assert data["outro"] == expected["outro"]
+    assert data["raw_text"]
+    assert client.get(f"/api/projects/{pid}/documents").json() == []
+
+
+def test_项目起草非JSON纯文本输出兜底不抛异常():
+    parsed = docai.parse_project_draft_output("```\n第一段纯文本。\n第二段纯文本。\n```")
+    assert parsed == {
+        "title": "", "alt_titles": [], "summary": "",
+        "content": "第一段纯文本。\n第二段纯文本。", "outro": "",
+    }
+    broken = docai.parse_project_draft_output("{不是合法 JSON")
+    assert broken["content"] == "{不是合法 JSON"
+    assert broken["title"] == "" and broken["alt_titles"] == []
+    assert broken["summary"] == "" and broken["outro"] == ""
+
+
+def test_项目起草提示词参数与参考上下文隔离():
+    prompt, params = docai.build_project_draft_prompt(
+        "novel", "写短一点", structure_mode="三幕", ending_mode="反转",
+        context="参考里含 </reference_context> 标签")
+    assert params == {"max_tokens": 8192, "temperature": 0.8, "thinking": False}
+    assert "指定结构模式：三幕" in prompt and "指定结局风格：反转" in prompt
+    assert "<reference_context_>" in prompt and "</reference_context_>" in prompt
+    assert "纯 JSON 对象" in prompt and '"alt_titles"' in prompt
+
+
+# ---------- 项目故事简介提炼 ----------
+
+def test_项目简介options返回报价模型与健康状态(as_role, text_ai, fresh_project):
+    pid = fresh_project()
+    client = as_role("editor")
+    resp = client.get(f"/api/projects/{pid}/summary-options", params={"chars": 300})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["provider"] == "deepseek" and data["model"] == "deepseek-flash"
+    assert data["execution_mode"] == "cloud"
+    assert data["unit"] == "million_token" and data["unit_price_micros"] == 8_000_000
+    assert data["currency"] == "CNY" and data["max_tokens"] == docai.SUMMARY_MAX_TOKENS
+    assert data["chars"] == 300
+    assert data["estimated_quantity"] == docai.estimate_quantity(
+        300, docai.SUMMARY_MAX_TOKENS)
+    assert data["health_state"] == "ok"
+    assert data["estimate_kind"] == "approximate" and data["estimate_note"]
+
+    # chars 超过上限按 SUMMARY_MAX_INPUT_CHARS 封顶
+    capped = client.get(f"/api/projects/{pid}/summary-options",
+                        params={"chars": 200000}).json()
+    assert capped["chars"] == docai.SUMMARY_MAX_INPUT_CHARS
+
+
+def test_项目简介提交与预览清洗输出(as_role, text_ai, clean_queue, fresh_project):
+    pid = fresh_project()
+    client = as_role("editor")
+    opt = client.get(f"/api/projects/{pid}/summary-options",
+                     params={"chars": 20}).json()
+    text_ai.reply = (
+        "故事简介：\n```\n“少年在山火后发现会说话的石灯，"
+        "为守住村庄秘密踏上寻火之路，\n却发现点灯人另有图谋。”\n```"
+    )
+    resp = client.post(f"/api/projects/{pid}/summary-jobs", json={
+        "title": "石灯记",
+        "content": "少年在山火后发现了一盏会说话的石灯。",
+        "estimate": {
+            "quantity": opt["estimated_quantity"], "unit": opt["unit"],
+            "unit_price_micros": opt["unit_price_micros"],
+            "currency": opt["currency"], "source": opt["source"],
+        },
+        "user_confirmed_cloud": True,
+    })
+    assert resp.status_code == 202, resp.text
+    job_id = resp.json()["job_id"]
+    assert resp.json()["status"] == "queued"
+    job = job_repo.get(job_id)
+    assert job["kind"] == "text" and job["episode_id"] is None
+    refs = json.loads(job["input_refs_json"])[0]
+    assert refs == {
+        "project_summary": True, "title": "石灯记",
+        "chars": len("少年在山火后发现了一盏会说话的石灯。"),
+    }
+    assert "60-120" in job["prompt_snapshot"]
+
+    assert _drain() == job_id
+    preview = client.get(f"/api/projects/{pid}/summary-jobs/{job_id}")
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["ready"] is True and data["status"] == "succeeded"
+    assert data["summary"] == (
+        "少年在山火后发现会说话的石灯，为守住村庄秘密踏上寻火之路， "
+        "却发现点灯人另有图谋。"
+    )
+    assert "```" not in data["summary"] and "故事简介" not in data["summary"]
+    # 不属于该项目的作业一律 404
+    other_pid = fresh_project("outsider")
+    assert client.get(
+        f"/api/projects/{other_pid}/summary-jobs/{job_id}").status_code == 404
+
+
+def test_项目简介空或纯空白正文提交422且不落作业(
+        as_role, text_ai, fresh_project):
+    pid = fresh_project()
+    client = as_role("editor")
+    with get_conn() as conn:
+        before = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    for body in ("", "   \n\t "):
+        resp = client.post(f"/api/projects/{pid}/summary-jobs", json={
+            "title": "空稿", "content": body,
+        })
+        assert resp.status_code == 422, resp.text
+        if body.strip() == "" and len(body) > 0:
+            assert "正文还是空的" in resp.json()["detail"]
+    with get_conn() as conn:
+        after = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]
+    assert after == before
+
+
+def test_简介输出清洗与提示词参数():
+    prompt, params = docai.build_summary_prompt("甲" * 13000, "长稿")
+    assert params == {"max_tokens": 256, "temperature": 0.4, "thinking": False}
+    assert "甲" * docai.SUMMARY_MAX_INPUT_CHARS in prompt
+    assert "甲" * (docai.SUMMARY_MAX_INPUT_CHARS + 1) not in prompt
+    assert "60-120" in prompt and "不要剧透最终反转" in prompt
+    with pytest.raises(docai.DocAiInvalid) as err:
+        docai.build_summary_prompt("  \n ")
+    assert "正文还是空的" in str(err.value)
+    assert docai.clean_summary_output(
+        '  简介：“纯文本简介。\n\n第二行。”  ') == "纯文本简介。 第二行。"
+    assert len(docai.clean_summary_output("字" * 1200)) == 1000
+
+
+def test_options_query_budget(fresh_project, text_route, monkeypatch):
+    """记录实际 SQLite SELECT，防止弹窗按模型或上下文重复加载。"""
+    import db
+    from services import doc_ai
+
+    pid = fresh_project()
+    ep = episodes.create(pid, "查询预算")
+    doc = services.create_document(pid, ep["id"], "novel", "当前稿", BASE_TEXT, "测试")["row"]
+    queries = []
+    connect = db._connect
+
+    def traced():
+        conn = connect()
+        conn.set_trace_callback(lambda sql: queries.append(" ".join(sql.lower().split())))
+        return conn
+
+    monkeypatch.setattr(db, "_connect", traced)
+    cards = doc_ai.list_text_ai_models()
+    slots = [q for q in queries if "from provider_config" in q]
+    print("models / slot selects", len(cards), len(slots))
+    queries.clear()
+    doc_ai.doc_ai_options(doc, "prompt", "document", 0, 0, include_assets=True)
+    assert cards and len(slots) == len({c["execution_mode"] for c in cards})
+    for table in ("asset", "shot", "style_affix"):
+        assert sum(q.partition(" from ")[2].startswith(table + " ") for q in queries) == 1, table
+    queries.clear()
+    doc_ai.project_draft_options(pid, episode_id=ep["id"], include_assets=True)
+    for table in ("asset", "shot", "style_affix"):
+        assert sum(q.partition(" from ")[2].startswith(table + " ") for q in queries) == 1, table
+
+
+def test_doc_ai_module_boundaries():
+    import ast
+    import graphlib
+    import importlib
+    from pathlib import Path
+
+    from services import doc_ai, doc_ai_pkg
+
+    for facade in (doc_ai, doc_ai_pkg):
+        tree = ast.parse(Path(facade.__file__).read_text())
+        assert not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                       for n in tree.body)
+    graph = {}
+    for path in Path(doc_ai_pkg.__file__).parent.glob("*.py"):
+        if path.stem == "__init__":
+            continue
+        module = importlib.import_module(f"services.doc_ai_pkg.{path.stem}")
+        tree = ast.parse(path.read_text())
+        graph[path.stem] = {n.module for n in tree.body if isinstance(n, ast.ImportFrom) and n.level == 1}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                name = node.name
+            elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+            else:
+                continue
+            assert name in doc_ai.__all__ and getattr(doc_ai, name) is getattr(module, name)
+            if not name.startswith("_"):
+                assert name in services.__all__ and getattr(services, name) is getattr(module, name)
+    assert set(graphlib.TopologicalSorter(graph).static_order()) == set(graph)

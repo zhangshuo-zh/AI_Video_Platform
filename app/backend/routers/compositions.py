@@ -4,13 +4,20 @@
 合成本身由 worker 的子进程跑，接口不在这里等 FFmpeg；这里的 201 只代表
 "成片记录与 Job 都已落库"。
 """
-from fastapi import (APIRouter, Depends, File, Form, HTTPException, Response, UploadFile,
+import errno
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
+
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, UploadFile,
                      status as http_status)
 
 import access
 import jobfiles
 from starlette.responses import FileResponse
 
+from composition.media_response import TemporaryMediaResponse
 from composition import foley_store
 from composition import exporter
 from composition import service as composition_service
@@ -75,6 +82,9 @@ def get_composition(composition_id: int,
     return CompositionOut(**_wrap(composition_service.view, composition_id))
 
 
+_export_slots = BoundedSemaphore(2)
+
+
 @router.get("/compositions/{composition_id}/export-bundle.zip")
 def export_composition_bundle(composition_id: int,
                               user=Depends(require_permission("job:read"))):
@@ -83,12 +93,19 @@ def export_composition_bundle(composition_id: int,
     if row is None:
         raise HTTPException(status_code=404, detail="成片记录不存在")
     access.ensure(user, row["project_id"], "read")
-    zip_bytes, filename = _wrap(exporter.build_export_bundle_zip, composition_id)
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    if not _export_slots.acquire(blocking=False):
+        raise HTTPException(429, "工程包导出繁忙，请稍后重试")
+    with ExitStack() as lifetime:
+        lifetime.callback(_export_slots.release)
+        try:
+            folder = lifetime.enter_context(TemporaryDirectory(prefix="fv-export-"))
+            path = Path(folder) / "bundle.zip"
+            filename = _wrap(exporter.build_export_bundle_zip, composition_id, path)
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                raise HTTPException(507, "工程包临时空间不足") from exc
+            raise
+        return TemporaryMediaResponse(path, lifetime, media_type="application/zip", filename=filename)
 
 
 # ---------- 字幕（烧进画面的那一路输入） ----------

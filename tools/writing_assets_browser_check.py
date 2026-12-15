@@ -25,11 +25,12 @@ generate／pipeline／composition／audio／review／agents／models／system-co
 `/tmp` 下的库副本与工作区副本里（`_harness.temp_dir()` 统一收尾）。
 
 反向验证（每条都真做过变异，不是口头声明）：
-  * `charCount` 去掉 `.replace(/\\n+$/, '')` → 字数那条红（尾部换行被算成字）；
+  * `charCount` 去掉末尾换行清理 → 字数那条红（尾部换行被算成字）；
   * 资产搜索不重画网格（`paintGrid` 早返回）→ 计数那条红；
   * 冲突卡不渲染两个按钮 → 冲突那条红。
 
 用法：python3 tools/writing_assets_browser_check.py
+可选 FASTVIDEO_BENCH_EDITOR=1，以模拟资产和真实输入框测量 24 次输入及强制布局。
 （缺后端依赖时会自动用 `app/backend/.venv` 的解释器重执行自己）
 """
 
@@ -259,6 +260,98 @@ def main() -> int:
         check("刚打开的文档标「与盘上一致」",
               "与盘上一致" in dirty_txt, dirty_txt)
 
+        wait_css(cdp, "[data-matched-asset]")
+        cdp.eval("window.firstHit = document.querySelector('[data-matched-asset]'); true")
+        # 仅在临时页面覆盖抽取 API，实际执行弹窗、分页、合并及局部更新。
+        result = cdp.eval("""(async () => {
+          const {api} = await import('/js/api.js');
+          const q = s => document.querySelector(s);
+          const assets = Array.from({length:500}, (_,i) => ({
+            id:i+1, name:'人物'+i, aliases:['别名'+i], kind:'character', project_id:1
+          }));
+          assets.push({id:501,name:'别名499',kind:'scene'});
+          const items = Array.from({length:101}, (_,i) => ({
+            id:i+1, kind:'character', kind_label:'角色', payload:{name:'候选'+i},
+            status:'pending', status_label:'待处理'
+          }));
+          let merged;
+          const run = () => ({id:1,status:'succeeded',counts:{
+            pending:merged?100:101,merged:merged?1:0,accepted:0,rejected:0}});
+          const overrides = {
+            assets: async () => assets,
+            extractOptions: async () => ({execution_mode:'local',health_state:'ok',model:'test',
+              provider:'test',chars:12,doc_title:'测试',unit:'million_token'}),
+            extractItems: async () => structuredClone(items),
+            extractSubmit: async () => run(), extractRun: async () => run(),
+            extractMerge: async (id,target) => {
+              merged=[id,target]; items[id-1].status='merged'; items[id-1].status_label='已合并';
+            },
+          };
+          const saved = Object.fromEntries(Object.keys(overrides).map(k=>[k,api[k]]));
+          Object.assign(api,overrides);
+          try {
+            q('#doc-extract').click();
+            for(let i=0;i<100 && !q('#ex-start');i++) await new Promise(r=>setTimeout(r,20));
+            const start=performance.now();
+            q('#ex-start').click();
+            await new Promise(r=>setTimeout(r,0));
+            const list=q('.ex-list');
+            const height=list.offsetHeight;
+            const ms=performance.now()-start;
+            const count=list.querySelectorAll('.ex-card').length;
+            const initial=list.querySelectorAll('option').length;
+            q('#ex-next').click();
+            const last=!!q('[data-ex-card="101"]');
+            q('#ex-prev').click();
+            const keep=q('[data-ex-card="2"]');
+            q('[data-ex-target="1"]').click();
+            const input=q('.ex-list input[type=search]');
+            const size=q('.ex-list select').options.length;
+            input.value='别名499'; input.dispatchEvent(new Event('input'));
+            const select=q('.ex-list select');
+            const filtered=select.options.length;
+            select.value='500'; select.dispatchEvent(new Event('change'));
+            q('[data-ex-merge="1"]').click();
+            await new Promise(r=>setTimeout(r,0));
+            return {count,initial,last,ms,height,size,filtered,merged,stable:keep.isConnected,
+              changed:q('[data-ex-card="1"]').innerText.includes('已合并')};
+          } finally { Object.assign(api,saved); q('#ex-close')?.click(); }
+        })()""")
+        check("候选分页首屏无重复选项", result["count"] == 100 and result["initial"] == 0
+              and result["last"] and result["height"] > 0, str(result))
+        check("按同类别名选择并合并正确资产", result["size"] == 51 and result["filtered"] == 2
+              and result["merged"] == [1, 500])
+        check("只替换变化的候选卡", result["stable"] and result["changed"])
+
+        # 直接测编辑器使用的匹配模块；P95 是同步派发耗时，另计后台完成耗时。
+        perf = cdp.eval("""(async () => {
+          const {editorMatcher} = await import('/js/views/writing-match.js');
+          const assets=Array.from({length:1000},(_,i)=>({
+            name:'角色'+String(i).padStart(4,'0'),aliases:['Alias'+i+'!', '备用'+i+'!']
+          }));
+          const text='文'.repeat(4095)+'角色0999'+'稿'.repeat(95900);
+          let resolve;
+          const done=new Promise(r=>{resolve=r;});
+          let calls=0;
+          const match=editorMatcher(assets,hits=>{calls++;resolve(hits);});
+          const times=[];
+          const start=performance.now();
+          try {
+            match.scan('角色0001');
+            match.invalidate();
+            for(let i=0;i<20;i++){
+              const t=performance.now();
+              match.scan(text+i+'aLiAs12!');
+              times.push(performance.now()-t);
+            }
+            const sync=calls;
+            const hits=await Promise.race([done,new Promise(r=>setTimeout(()=>r([]),5000))]);
+            return {sync,hits,calls,p95:times.sort((a,b)=>a-b)[18],ms:performance.now()-start};
+          } finally {match.close();}
+        })()""")
+        check("长稿后台匹配跨块名称和别名，仅接收最后一稿",
+              perf["sync"] == 0 and perf["hits"] == [12, 999] and perf["calls"] == 1, str(perf))
+
         # 打字 → 变「未保存」；这是"编辑态"唯一的外部信号。
         # 注意：编辑框里装的是盘上的原文，服务端 `_tend` 已经补了一个收尾 \n，
         # 直接在末尾追加字会插到这个 \n 之后（`…码头\n又起风了`），所以期望字数
@@ -271,6 +364,8 @@ def main() -> int:
           return true;
         }})()""")
         time.sleep(0.4)
+        check("命中不变时保留旧码头节点", cdp.eval(
+            "window.firstHit.isConnected && window.firstHit.innerText.includes('旧码头')"))
         check("改过之后标「未保存」",
               "未保存" in P.text_of(cdp, "#doc-dirty"))
         typed = P.eval_js(cdp, "document.querySelector('#doc-text')?.value") or ""
@@ -417,6 +512,39 @@ def main() -> int:
         check("刷新后签新版成功且落一条签字",
               fresh_sign["status"] == 200 and state["counts"]["approved"] == 1)
 
+        if os.environ.get("FASTVIDEO_BENCH_EDITOR") == "1":
+            cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source="""
+            const savedFetch=window.fetch;
+            window.fetch=async function(url,...args){
+              if (String(url).includes('/assets?')) {
+                return Response.json(Array.from({length:1000},(_,i)=>({
+                  id:i+1,name:'角色'+String(i).padStart(4,'0'),kind:'character',
+                  aliases:['别名'+i+'!', '备用'+i+'!']
+                })));
+              }
+              return savedFetch.call(this,url,...args);
+            };
+            """)
+            go(cdp, f"{BASE}/#writing/0/{did}")
+            wait_css(cdp, "#doc-text")
+            editor = cdp.eval("""(async()=>{
+              const ta=document.querySelector('#doc-text');
+              const text='夜色沉沉，海面无风。'.repeat(10000);
+              const samples=[];
+              for(let i=0;i<24;i++){
+                await new Promise(r=>requestAnimationFrame(r));
+                const start=performance.now();
+                ta.value=text+'角色0999'+i;
+                ta.dispatchEvent(new Event('input',{bubbles:true}));
+                void ta.offsetHeight;
+                samples.push(performance.now()-start);
+              }
+              await new Promise(r=>setTimeout(r,650));
+              return {size:ta.value.length,p95:samples.sort((a,b)=>a-b)[22],
+                hits:document.querySelector('#doc-matched-list').innerText.slice(0,80)};
+            })()""")
+            print("EDITOR", editor, flush=True)
+            assert editor["size"] >= 100000 and "角色0999" in editor["hits"]
         errors = P.eval_js(cdp, "(window.__fvErrors||[])")
         check("整轮没有 JS 异常", not errors, str(errors)[:220])
     finally:
@@ -431,7 +559,12 @@ def main() -> int:
 
 # 变异：移除 review.js 的 base_version: gate.base_version →
 # 「文档签字按钮携带打开报告的版本」与「刷新后签字按钮携带新版版本」必须红。
-MUTATIONS = {"review.js 去掉 base_version": "文档签字按钮携带打开报告的版本"}
+MUTATIONS = {"去掉跨块重叠区": "长稿后台匹配跨块名称和别名，仅接收最后一稿",
+             "取消命中复用": "命中不变时保留旧码头节点",
+             "候选页改为 99 条": "候选分页首屏无重复选项",
+             "取消别名搜索": "按同类别名选择并合并正确资产",
+             "强制整页刷新": "只替换变化的候选卡",
+             "review.js 去掉 base_version": "文档签字按钮携带打开报告的版本"}
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import { api } from '../api.js';
 import { renderFoley, wavBlob, rate, trackGroups } from './foley-render.js';
 
 const labels = {surf:'海浪', wind:'风声', action:'动作拟音', ring:'阵纹共鸣'};
@@ -220,12 +221,6 @@ export function mountFoleyEditor(host, projectId, onRevision = () => {}) {
   stemPicker.addEventListener('change',load);
   videoPicker.addEventListener('change',() => { if (inputs) invalidate(); });
   saveRecipe.addEventListener('click',() => save(new Blob([JSON.stringify({...recipe,preview_gain:referenceGain},null,2)],{type:'application/json'}),'workflow.json'));
-  const projectUrl = '/api/projects/'+projectId+'/foley';
-  async function request(url, options = {}) {
-    const response = await fetch(url, {...options,signal:AbortSignal.timeout(60000)});
-    if (!response.ok) throw new Error((await response.json().catch(()=>null))?.detail || '项目拟音请求失败');
-    return response;
-  }
   saveProject?.addEventListener('click',async () => {
     const version = revision;
     busy = true;
@@ -236,7 +231,7 @@ export function mountFoleyEditor(host, projectId, onRevision = () => {}) {
       form.append('recipe', JSON.stringify({...recipe,preview_gain:referenceGain}));
       for (const [name,file] of Object.entries(sources)) form.append('stems',file,'source-'+name);
       for (const name of Object.keys(trackGroups)) form.append('stems',mix(name),'mix-'+name);
-      const saved = await (await request(projectUrl,{method:'PUT',body:form})).json();
+      const saved = await api.saveProjectFoley(projectId, form);
       onRevision(saved.revision);
       if (version === revision) status.textContent = '已保存到项目，可在新建成片时选用此版本';
     } catch (error) {
@@ -249,13 +244,13 @@ export function mountFoleyEditor(host, projectId, onRevision = () => {}) {
   async function restore() {
     const version = revision;
     try {
-      const saved = await (await request(projectUrl)).json();
+      const saved = await api.projectFoley(projectId);
       if (!saved || version !== revision || !host.isConnected) return;
       onRevision(saved.revision);
       validate(saved.recipe);
       const loaded = await Promise.all(sourceNames.map(async (name) => {
-        const response = await request(projectUrl+'/'+saved.revision+'/'+name);
-        const file = new File([await response.blob()],name+'.wav',{type:'audio/wav'});
+        const blob = await api.foleySource(projectId, saved.revision, name);
+        const file = new File([blob],name+'.wav',{type:'audio/wav'});
         return [name,file,await decodeWav(file,Math.round(saved.recipe.duration*rate))];
       }));
       if (version !== revision || !host.isConnected) return;
@@ -281,11 +276,7 @@ export function mountFoleyEditor(host, projectId, onRevision = () => {}) {
       const form = new FormData();
       form.append('video',videoPicker.files[0]);
       form.append('audio',mix(),'mix.wav');
-      const response = await fetch('/api/projects/'+projectId+'/foley-preview',{
-        method:'POST',body:form,signal:AbortSignal.timeout(60000),
-      });
-      if (!response.ok) throw new Error((await response.json().catch(()=>null))?.detail || '预览生成失败');
-      const blob = await response.blob();
+      const blob = await api.previewFoley(projectId, form);
       if (version !== revision) return;
       exported = blob;
       player.src = URL.createObjectURL(blob);

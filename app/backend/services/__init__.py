@@ -76,6 +76,10 @@ from .cascade import (
 )
 
 from .doc_ai import (
+    CONTEXT_ASSETS_MAX_CHARS, CONTEXT_MAX_REF_DOCS, CONTEXT_REF_DOC_MAX_CHARS,
+    CONTEXT_TOTAL_MAX_CHARS, build_doc_ai_context, list_text_ai_models,
+    project_draft_options, project_draft_preview, project_summary_options,
+    project_summary_preview, submit_project_draft_job, submit_project_summary_job,
     adapt_text_params, text_route_pricing, resolve_text_job_cost,
     text_ai_route, _ai_input, doc_ai_options, submit_doc_ai_job, _ai_ref,
     _ai_job_for_doc, _ai_result_text, doc_ai_job_view, doc_ai_preview, apply_doc_ai
@@ -155,6 +159,8 @@ from .model_environment import (
 from .model_configuration import ModelOperationError
 
 from .content_units import (
+    duplicate_shot, rename_episode, reorder_episodes,
+    reorder_shots,
     list_episodes, create_episode, set_episode_status, delete_episode,
     episode_asset_presets, save_episode_asset_preset, delete_episode_asset_preset,
     list_shots, asset_preparation, create_shot, update_shot, delete_shot,
@@ -184,6 +190,22 @@ from .cloud_models import (
 )
 
 __all__ = [
+    "duplicate_shot",
+    "rename_episode",
+    "reorder_episodes",
+    "reorder_shots",
+    "CONTEXT_ASSETS_MAX_CHARS",
+    "CONTEXT_MAX_REF_DOCS",
+    "CONTEXT_REF_DOC_MAX_CHARS",
+    "CONTEXT_TOTAL_MAX_CHARS",
+    "build_doc_ai_context",
+    "list_text_ai_models",
+    "project_draft_options",
+    "project_draft_preview",
+    "project_summary_options",
+    "project_summary_preview",
+    "submit_project_draft_job",
+    "submit_project_summary_job",
     'create_model',
     'patch_model',
     'remove_model',

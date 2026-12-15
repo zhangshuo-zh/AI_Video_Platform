@@ -1,7 +1,8 @@
 """一键导出剪映草稿包（draft_content.json）与 Final Cut Pro X XML（timeline.fcpxml）ZIP 工程包。"""
 from __future__ import annotations
 
-import io
+import errno
+import shutil
 import json
 import uuid
 import zipfile
@@ -168,8 +169,13 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
     }
 
 
-def build_export_bundle_zip(composition_id: int) -> tuple[bytes, str]:
-    """把成片时间线关联的媒体、字幕、剪映草稿 JSON 与 FCPXML 打包为可下载 ZIP 字节。"""
+def write_media(zf: zipfile.ZipFile, src: Path, name: str) -> None:
+    stored = src.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm", ".aac", ".mp3", ".m4a", ".flac", ".ogg"}
+    zf.write(src, arcname=name, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
+
+
+def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
+    """把成片时间线关联的媒体、字幕、剪映草稿 JSON 与 FCPXML 打包为临时 ZIP，返回下载名。"""
     row = compositions.get(composition_id)
     if row is None:
         raise composition_service.CompositionMissing("成片记录不存在")
@@ -239,19 +245,32 @@ def build_export_bundle_zip(composition_id: int) -> tuple[bytes, str]:
             "导出工程包失败，以下媒体文件缺失：" + "；".join(missing)
         )
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    extra_sources = {}
+    if foley and approved_media:
+        from composition.foley_store import SOURCES, revision_dir
+
+        folder = revision_dir(project_id, foley["revision"])
+        extra_sources[f"{ep_tag}.mp4"] = approved_media
+        for name in SOURCES:
+            source = folder / f"source-{name}.wav"
+            if not source.is_file():
+                raise composition_service.CompositionInvalid(f"冻结的拟音源分轨 {name} 不在了")
+            extra_sources[f"foley/{name}.wav"] = source
+    size = sum(src.stat().st_size for _, src, _ in shot_sources + audio_sources)
+    size += sum(src.stat().st_size for src in extra_sources.values())
+    if shutil.disk_usage(destination.parent).free < size + 16 * 1024**2:
+        raise OSError(errno.ENOSPC, "工程包临时空间不足")
+
+    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for _shot, src, export_rel in shot_sources:
-            zf.write(src, arcname=export_rel)
+            write_media(zf, src, export_rel)
 
         for _clip, src, export_rel in audio_sources:
-            zf.write(src, arcname=export_rel)
+            write_media(zf, src, export_rel)
 
         if foley and approved_media:
-            from composition.foley_store import SOURCES, revision_dir
-
-            folder = revision_dir(project_id, foley["revision"])
-            zf.write(approved_media, arcname=f"{ep_tag}.mp4")
+            for arcname, source in extra_sources.items():
+                write_media(zf, source, arcname)
             zf.writestr("foley/composition-mix.json", json.dumps({
                 "bgm_ducking": params.get("bgm_ducking", True),
                 "audio_gains_db": params.get("audio_gains_db", {}),
@@ -260,12 +279,6 @@ def build_export_bundle_zip(composition_id: int) -> tuple[bytes, str]:
                            for clip in audio],
             }, ensure_ascii=False, indent=2))
             zf.writestr("foley/workflow.json", json.dumps(foley["recipe"], ensure_ascii=False, indent=2))
-            for name in SOURCES:
-                source = folder / f"source-{name}.wav"
-                if not source.is_file():
-                    raise composition_service.CompositionInvalid(f"冻结的拟音源分轨 {name} 不在了")
-                zf.write(source, arcname=f"foley/{name}.wav")
-
         srt_rel = f"subtitles/{ep_tag}.srt"
         sub_list = timeline.get("subtitles") or []
         sub_bytes: bytes | None = None
@@ -299,4 +312,4 @@ def build_export_bundle_zip(composition_id: int) -> tuple[bytes, str]:
         )
         zf.writestr("timeline.fcpxml", fcpxml)
 
-    return buf.getvalue(), f"{ep_tag}_v{row['version']}_bundle.zip"
+    return f"{ep_tag}_v{row['version']}_bundle.zip"

@@ -24,8 +24,15 @@ MUTATIONS = {
     "--mutate-fallback": ("js/store.js", "this.resetProject(next);", "this.currentId = next;"),
     "--mutate-cleanup": ("js/router.js", "if (owner.signal.aborted) fn();", "if (owner.signal.aborted) return;"),
     "--mutate-stream": ("js/views/pipeline.js", "signal?.addEventListener('abort', closeEs, { once: true });", ""),
+    "--mutate-doc-create": ("js/views/writing-documents.js", "}, { btn });", "});"),
+    "--mutate-manual-create": ("js/views/writing-draft.js", "}, { btn: saveBtn });", "});"),
+    "--mutate-quote": ("js/views/writing-model-picker.js", "escapeHtml(m.provider)", "escapeHtml(m.model)"),
+    "--mutate-ref-limit": ("js/views/writing-context-picker.js", "pickedSet.size >= 2", "pickedSet.size >= 3"),
+    "--mutate-shot-retry": ("js/views/writing-shots.js", "bindRetryButtons(root, refresh);", ""),
+    "--mutate-shot-dialog": ("js/views/writing-shot-editor.js", "shotModal.hidden = true;", "shotModal.hidden = false;"),
+    "--mutate-readonly": ("js/views/writing-editor.js", "权限\">${escapeHtml(st.curLabel)}", "权限\">错误状态"),
     "--mutate-save": (
-        "js/views/writing.js",
+        "js/views/writing-editor.js",
         "setDirty(ta.value !== submitted);",
         "setDirty(false);",
     ),
@@ -274,7 +281,13 @@ try:
  const {setSub}=await import('/js/navstate.js');const writing=(await import('/js/views/writing.js')).default;
  store.projects=[{id:1,name:'Test',status:'active'}];store.currentId=1;store.permissions=['doc:write'];
  api.documents=async()=>[{id:21,title:'Test',status:'draft',rel_path:'test.md'}];api.docContent=async()=>({content:'old',version:'v1'});api.lockDocument=async()=>({state:'ok'});store.load=async()=>store;
- setSub('writing',0);document.body.innerHTML='<div id="view-root"></div>';const root=document.querySelector('#view-root');root.innerHTML=await writing.render();writing.mount(root);
+ store.permissions=[];setSub('writing',0);
+ const viewer=document.createElement('div');
+ viewer.innerHTML=await writing.render();
+ const readonly=viewer.querySelector('#doc-text')?.readOnly && !viewer.querySelector('#doc-save')
+   && viewer.querySelector('[title="只读角色没有编辑文档的权限"]')?.textContent==='草稿';
+ store.permissions=['doc:write'];
+ document.body.innerHTML='<div id="view-root"></div>';const root=document.querySelector('#view-root');root.innerHTML=await writing.render();writing.mount(root);
  const ta=root.querySelector('#doc-text');ta.value='submitted';ta.dispatchEvent(new Event('input'));
  let resolveSave;let sent;api.saveDocContent=(_id,text)=>{sent=text;return new Promise(r=>resolveSave=r)};
  root.querySelector('#doc-save').click();ta.value='typed while saving';ta.dispatchEvent(new Event('input'));resolveSave({version:'v2',changed:true,updated_at:'now',git_commit:'abc'});await new Promise(r=>setTimeout(r,0));
@@ -288,9 +301,10 @@ try:
  setEditSession({dirty:()=>unsaved,matches:()=>false,save:async()=>{unsaved=false;},discard:()=>{unsaved=false;}});
  const cancelled=guardEdit({});document.querySelector('[data-cancel]').click();const cancelledResult=await cancelled;
  const saved=guardEdit({});document.querySelector('[data-save]').click();const savedResult=await saved;
- return {episodeRace,saveRace,stableKey:first===retry,changedKey:first!==changed,projectProtected,cancelProtected:!cancelledResult,saveLeaves:savedResult&&!unsaved};
+ return {readonly,episodeRace,saveRace,stableKey:first===retry,changedKey:first!==changed,projectProtected,cancelProtected:!cancelledResult,saveLeaves:savedResult&&!unsaved};
 })()""")
     print(json.dumps(result, ensure_ascii=False))
+    assert result["readonly"], "只读用户应看到文档状态与只读正文"
     assert result["episodeRace"]["actual"] == 12
     assert result["saveRace"]["status"] == "未保存"
     assert all(
@@ -303,7 +317,99 @@ try:
             "projectProtected",
         ]
     )
-    print("32/32 通过")
+    writing_checks = c.eval("""(async()=>{
+ const {store}=await import('/js/store.js'),{api}=await import('/js/api.js');
+ const {setSub}=await import('/js/navstate.js');
+ const writing=(await import('/js/views/writing.js')).default;
+ const root=document.querySelector('#view-root'), q=s=>root.querySelector(s);
+ const tick=()=>new Promise(r=>setTimeout(r,0));
+ const docs=[71,72,73,74].map(id=>({id,title:'文档'+id,kind:'novel',status:'draft',rel_path:id+'.md'}));
+ const models=['local','cloud'].map((mode,i)=>({model:'m'+i,provider:'p'+i,execution_mode:mode,
+   health_state:'ok',health_detail:'正常',unit:'million_token',unit_price_micros:8000000,currency:'CNY'}));
+ const calls={};
+ const quote=(scope,params={})=>{
+   calls[scope]=params;
+   return {...models[params.model==='m1'?1:0],available_models:models,estimated_quantity:0.01,
+     max_tokens:1000,chars:5,context_chars:12,doc_title:'文档',source:'模拟价目',
+     available_assets:[{id:501,name:'蓝桥',kind:'scene'}]};
+ };
+ api.documents=async()=>docs;
+ api.docContent=async()=>({content:'测试稿件。',version:'v1'});
+ api.assets=async()=>[];
+ api.episodes=async()=>[{id:12,title:'第一集',seq:1,status:'draft'}];
+ api.docAiOptions=async(id,p)=>quote('ai',p);
+ api.projectDraftOptions=async(id,p)=>quote('nd',p);
+ api.extractOptions=async(pid,did,p)=>quote('ex',p);
+ store.currentId=1;store.currentEpisodeId=12;store.permissions=['doc:write'];
+ setSub('writing',0);
+ root.innerHTML=await writing.render();const dispose=writing.mount(root);
+ const checks={};
+ for(const [scope,open,close] of [['ai','#doc-ai','#ai-cancel'],['nd','[data-tree-ep-add="12"]','#nd-ai-cancel'],
+                                 ['ex','#doc-extract','#ex-close']]){
+   q(open).click();await tick();
+   if(scope!=='ex'){
+     q('[data-'+scope+'-asset="501"]').click();await tick();
+     const refs='[data-'+scope+'-ref-doc]';
+     while(root.querySelectorAll(refs+':checked').length<2){
+       const choice=q(refs+':not(:checked):enabled');
+       if(!choice)break;
+       const prev=root.querySelectorAll(refs+':checked').length;
+       choice.click();await tick();
+       if(root.querySelectorAll(refs+':checked').length<=prev)break;
+     }
+     checks[scope+'Limit']=!!q(refs+':disabled') && !q(refs+':checked:disabled');
+   }
+   const input=q('#'+scope+'-instruction');
+   input.value='保留要求';input.dispatchEvent(new Event('input'));
+   const price=q('#'+scope+'-price');
+   const wasFree=price.innerText.includes('免费');
+   price.querySelector('details').open=true;
+   q('[data-'+scope+'-model="m1"]').click();await tick();
+   const p=calls[scope];
+   checks[scope+'Quote']=wasFree && p.model==='m1' && p.provider==='p1' &&
+     price.querySelector('details').open && price.textContent.includes('模拟价目')
+     && q('#'+scope+'-instruction').value==='保留要求'
+     && !!q('[data-'+scope+'-model="m1"][aria-pressed=true]')
+     && (scope==='ex'||(p.asset_ids.join()==='501'&&p.ref_doc_ids.length===2));
+   q(close).click();
+ }
+ const checkCreate = async (btn) => {
+   let release, requests=0;
+   const pending=new Promise(resolve=>{release=resolve});
+   api.createDocument=()=>{requests++;return pending};
+   btn.click();btn.click();
+   const locked=btn.disabled && btn.getAttribute('aria-busy')==='true';
+   release(null);await tick();
+   return locked && requests===1 && !btn.disabled && !btn.hasAttribute('aria-busy');
+ };
+ checks.quickCreate=await checkCreate(q('[data-quick-shared-doc]'));
+ q('[data-tree-ep-add=""]').click();
+ q('#nd-title').value='手动稿';
+ checks.manualCreate=await checkCreate(q('#nd-save'));
+ q('#nd-cancel').click();
+ dispose?.();
+ setSub('writing',2);
+ api.shots=api.assets=api.jobs=async()=>{throw new Error('模拟加载失败')};
+ root.innerHTML=await writing.render();writing.mount(root);
+ let count=0;
+ const onRetry=()=>count++;
+ window.addEventListener('app:refresh',onRetry);
+ const retries=root.querySelectorAll('[data-retry]');
+ retries.forEach(b=>b.click());
+ window.removeEventListener('app:refresh',onRetry);
+ checks.shotRetries=retries.length===3 && count===3;
+ api.assets=api.shots=api.episodeAssetPresets=async()=>[];
+ api.jobs=async()=>({items:[]});
+ root.innerHTML=await writing.render();writing.mount(root);
+ q('#shot-new-empty').click();await tick();
+ const opened=!q('#shot-modal').hidden;
+ q('#sm-cancel').click();
+ checks.shotDialog=opened && q('#shot-modal').hidden;
+ return checks;
+})()""")
+    print(json.dumps(writing_checks, ensure_ascii=False))
+    assert len(writing_checks) == 9 and all(writing_checks.values()), writing_checks
+    print("42/42 通过")
 finally:
     chrome.terminate()
     server.shutdown()

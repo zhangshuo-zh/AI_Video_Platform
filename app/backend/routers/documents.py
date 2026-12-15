@@ -25,9 +25,13 @@ from deps import actor_name, require_permission
 from models import (DocAiApplyIn, DocAiApplyOut, DocAiJobOut, DocAiOptionsOut, DocAiPreviewOut,
                     DocAiSubmitIn, DocContentIn, DocContentOut, DocDiffOut, DocLockOut,
                     DocStatusIn, DocumentIn, DocumentOut, DocSaveOut, DocVersionOut,
-                    DocumentUpdateIn)
+                    DocumentUpdateIn, JOB_STATUSES)
 from repositories.content import episodes as episode_repo
 from repositories.documents import documents as docs
+from schemas.documents import (ProjectDraftOptionsOut, ProjectDraftPreviewOut,
+                                ProjectDraftSubmitIn, ProjectSummaryOptionsOut,
+                                ProjectSummaryPreviewOut, ProjectSummarySubmitIn)
+from services import doc_ai as draft_service
 from workspace import PathError, path_of
 
 def _git_detail(prefix: str, err: Exception) -> str:
@@ -110,8 +114,9 @@ def create_document(project_id: int, payload: DocumentIn,
         raise HTTPException(status_code=422, detail="标题不能为空")
     _check_episode(project_id, payload.episode_id)
     try:
-        result = services.create_document(project_id, payload.episode_id, payload.kind,
-                                         title, payload.content, actor_name(user))
+        result = services.create_document(
+            project_id, payload.episode_id, payload.kind, title, payload.content,
+            actor_name(user), summary=payload.summary, outro=payload.outro)
     except PathError as err:
         raise HTTPException(status_code=422, detail=str(err)) from err
     except services.DocTooLarge as err:
@@ -130,15 +135,17 @@ def get_document(doc_id: int, user=Depends(require_permission("doc:read"))) -> D
 
 
 @router.put("/documents/{doc_id}", response_model=DocumentOut)
+@router.patch("/documents/{doc_id}", response_model=DocumentOut)
 def update_document(doc_id: int, payload: DocumentUpdateIn,
                     user=Depends(require_permission("doc:write"))) -> DocumentOut:
-    """改标题与挂靠的分集。**不改路径**（改名不挪文件，理由见仓储层）。"""
+    """改标题、挂靠的分集、简介与文末引子。**不改路径**（改名不挪文件，理由见仓储层）。"""
     row = _load(doc_id, user, "write")
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="标题不能为空")
     _check_episode(row["project_id"], payload.episode_id)
-    updated = docs.update_meta(doc_id, title, payload.episode_id)
+    updated = docs.update_meta(doc_id, title, payload.episode_id,
+                               summary=payload.summary, outro=payload.outro)
     if updated is None:
         raise HTTPException(status_code=404, detail="文档不存在")
     return DocumentOut.from_row(updated)
@@ -326,6 +333,88 @@ def _ai_errors(call):
     except PathError as err:
         raise HTTPException(status_code=409,
                             detail=f"这条文档记录的路径不安全，平台不会碰它：{err}") from err
+
+
+@router.get("/projects/{project_id}/draft-options", response_model=ProjectDraftOptionsOut)
+def project_draft_options(project_id: int, episode_id: int | None = None,
+                          kind: str = "novel", include_assets: bool = False,
+                          asset_ids: list[int] | None = Query(default=None),
+                          ref_doc_ids: list[int] = Query(default_factory=list),
+                          provider: str | None = None, model: str | None = None,
+                          user=Depends(require_permission("doc:read"))) -> ProjectDraftOptionsOut:
+    """项目级起草的计价、模型清单与可带入资产清单。"""
+    ensure(user, project_id, "read")
+    if kind not in DOC_KINDS_ALLOWED:
+        raise HTTPException(status_code=422,
+                            detail=f"kind 只认 {'／'.join(DOC_KINDS_ALLOWED)}")
+    data = _ai_errors(lambda: draft_service.project_draft_options(
+        project_id, episode_id=episode_id, kind=kind,
+        include_assets=include_assets, asset_ids=asset_ids,
+        ref_doc_ids=ref_doc_ids, provider=provider, model=model))
+    return ProjectDraftOptionsOut(**data)
+
+
+@router.post("/projects/{project_id}/draft-jobs", response_model=ProjectDraftPreviewOut,
+             status_code=http_status.HTTP_202_ACCEPTED)
+def create_project_draft_job(project_id: int, payload: ProjectDraftSubmitIn,
+                             user=Depends(require_permission("doc:write"))) -> ProjectDraftPreviewOut:
+    """提交一次项目级起草作业。结果只在预览里，不会自动保存成文档。"""
+    ensure(user, project_id, "write")
+    job = _ai_errors(lambda: draft_service.submit_project_draft_job(
+        project_id, payload, user["id"], actor_name(user)))
+    data = _ai_errors(lambda: draft_service.project_draft_preview(project_id, job["id"]))
+    return ProjectDraftPreviewOut(**data)
+
+
+@router.get("/projects/{project_id}/draft-jobs/{job_id}",
+            response_model=ProjectDraftPreviewOut)
+def get_project_draft_job(project_id: int, job_id: int,
+                          user=Depends(require_permission("doc:read"))) -> ProjectDraftPreviewOut:
+    """轮询项目级起草作业并返回结构化预览。"""
+    ensure(user, project_id, "read")
+    data = _ai_errors(lambda: draft_service.project_draft_preview(project_id, job_id))
+    return ProjectDraftPreviewOut(**data)
+
+
+@router.get("/projects/{project_id}/summary-options",
+            response_model=ProjectSummaryOptionsOut)
+def project_summary_options(project_id: int,
+                            chars: int = Query(default=0, ge=0, le=200000),
+                            user=Depends(require_permission("doc:read"))
+                            ) -> ProjectSummaryOptionsOut:
+    """项目故事简介提炼的计价、模型与健康状态。"""
+    ensure(user, project_id, "read")
+    data = _ai_errors(lambda: draft_service.project_summary_options(chars))
+    return ProjectSummaryOptionsOut(**data)
+
+
+@router.post("/projects/{project_id}/summary-jobs", response_model=DocAiJobOut,
+             status_code=http_status.HTTP_202_ACCEPTED)
+def create_project_summary_job(project_id: int, payload: ProjectSummarySubmitIn,
+                               user=Depends(require_permission("doc:write"))) -> DocAiJobOut:
+    """提交一次项目故事简介提炼作业。"""
+    ensure(user, project_id, "write")
+    job = _ai_errors(lambda: draft_service.submit_project_summary_job(
+        project_id, payload, user["id"], actor_name(user)))
+    return DocAiJobOut(
+        job_id=job["id"], status=job["status"],
+        status_label=JOB_STATUSES.get(job["status"], job["status"]),
+        operation="summary", operation_label="故事简介",
+        apply_mode="preview", base_version="",
+        selection_start=0, selection_end=0,
+        provider_code=job["provider_code"], model_code=job["model_code"],
+        error_code=job["error_code"], error_message=job["error_message"])
+
+
+@router.get("/projects/{project_id}/summary-jobs/{job_id}",
+            response_model=ProjectSummaryPreviewOut)
+def get_project_summary_job(project_id: int, job_id: int,
+                            user=Depends(require_permission("doc:read"))
+                            ) -> ProjectSummaryPreviewOut:
+    """轮询项目故事简介提炼作业并返回清洗后的简介。"""
+    ensure(user, project_id, "read")
+    data = _ai_errors(lambda: draft_service.project_summary_preview(project_id, job_id))
+    return ProjectSummaryPreviewOut(**data)
 
 
 @router.get("/documents/{doc_id}/ai-options", response_model=DocAiOptionsOut)

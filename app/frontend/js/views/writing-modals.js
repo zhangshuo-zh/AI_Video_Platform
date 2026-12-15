@@ -4,25 +4,51 @@ export function newDocModal(projectId) {
   if (!store.can('doc:write')) return '';
   return `
       <div class="modal" id="nd-modal" hidden>
-        <div class="modal-box">
+        <div class="modal-box" id="nd-box">
           <div class="modal-head neutral" id="nd-head">新建文档</div>
-          <div class="modal-body">
-            <div class="form-grid">
-              <label for="nd-title">标题</label>
-              <input id="nd-title" class="ctl" maxlength="80" autocomplete="off"
-                     placeholder="例如 第一章 取火">
-              <div id="nd-title-presets" class="nd-title-presets" hidden></div>
+          <div id="nd-mode-tabs" role="tablist" aria-label="新建模式">
+            <button type="button" class="nd-mode-tab on" id="nd-tab-ai" data-nd-mode="ai"
+                    role="tab" aria-selected="true">AI 起草</button>
+            <button type="button" class="nd-mode-tab" id="nd-tab-manual" data-nd-mode="manual"
+                    role="tab" aria-selected="false">导入外部稿件</button>
+          </div>
+          <div id="nd-pane-manual">
+            <div class="modal-body">
+              <div class="form-grid">
+                <label for="nd-title">标题</label>
+                <input id="nd-title" class="ctl" maxlength="80" autocomplete="off"
+                       placeholder="例如 第一章 取火">
+                <div id="nd-title-presets" class="nd-title-presets" hidden></div>
 
-              <label for="nd-body" class="top">首版正文</label>
-              <textarea id="nd-body" class="ctl" rows="5" placeholder="可以先空着，建好再写"></textarea>
+                <div id="nd-summary-row" class="nd-summary-row" hidden>
+                  <div class="nd-summary-head">
+                    <label for="nd-summary">故事简介（选填）</label>
+                    <button type="button" class="nd-file-btn" id="nd-summary-ai-btn">AI 提炼</button>
+                  </div>
+                  <textarea id="nd-summary" class="ctl" rows="2" maxlength="1000"
+                            placeholder="一句话概括这一份稿件的故事（可留空）"></textarea>
+                </div>
+
+                <div class="nd-body-field">
+                  <div class="nd-body-head">
+                    <label for="nd-body" class="top">正文内容</label>
+                    <div class="nd-body-tools">
+                      <span class="nd-body-count" id="nd-body-count">0 字</span>
+                      <button type="button" class="nd-file-btn" id="nd-file-btn">导入 .txt / .md</button>
+                    </div>
+                  </div>
+                  <textarea id="nd-body" class="ctl" rows="5" placeholder="可以先空着，建好再写"></textarea>
+                  <input type="file" id="nd-file-input" accept=".txt,.md,text/plain,text/markdown" hidden>
+                </div>
+              </div>
+              <p class="modal-err" id="nd-manual-error"></p>
             </div>
-            <p class="modal-meta pf-hint">正文会写进工作区的 Markdown 文件并提交一次 Git；
-              标题只影响给人看的名字，不改文件路径的规则。</p>
+            <div class="modal-actions">
+              <button class="btn" id="nd-cancel">取消</button>
+              <button class="btn primary" id="nd-save">建这份文档</button>
+            </div>
           </div>
-          <div class="modal-actions">
-            <button class="btn" id="nd-cancel">取消</button>
-            <button class="btn primary" id="nd-save">建这份文档</button>
-          </div>
+          <div id="nd-pane-ai" hidden></div>
         </div>
       </div>`;
 }

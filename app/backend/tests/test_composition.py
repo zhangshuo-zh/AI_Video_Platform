@@ -632,8 +632,7 @@ def test_时间线快照里冻着当次的尺寸档(stage):
     assert frozen["shots"][0]["video"]["width"] == 640
 
 
-def test_subtitle_timing_and_export_are_frozen_at_submission(stage, monkeypatch):
-    from io import BytesIO
+def test_subtitle_timing_and_export_are_frozen_at_submission(stage, monkeypatch, tmp_path):
     from zipfile import ZipFile
 
     from composition import ffmpeg_runner
@@ -658,8 +657,11 @@ def test_subtitle_timing_and_export_are_frozen_at_submission(stage, monkeypatch)
     snapshot = outputs / f"{job['id']}-frozen-subtitles.srt"
     assert snapshot.read_text(encoding="utf-8") == original
     assert str(snapshot) in next(arg for arg in spec.argv if "subtitles=" in arg)
-    bundle, _ = build_export_bundle_zip(comp["id"])
-    with ZipFile(BytesIO(bundle)) as archive:
+    bundle = tmp_path / "bundle.zip"
+    assert build_export_bundle_zip(comp["id"], bundle).endswith(".zip")
+    with ZipFile(bundle) as archive:
+        assert archive.testzip() is None
+        assert all(i.compress_type == 0 for i in archive.infolist() if i.filename.endswith(".mp4"))
         sub = next(name for name in archive.namelist() if name.endswith(".srt"))
         assert archive.read(sub).decode("utf-8") == original
 

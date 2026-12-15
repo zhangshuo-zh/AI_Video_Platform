@@ -52,6 +52,12 @@ def test_文档待签绑当前正文版本(fresh_project, as_role):
     doc = services.create_document(pid, None, "novel", "工作台稿", "第一句。", "测试账号")
     did = doc["row"]["id"]
 
+    [projection] = docs.list_by_projects([pid, pid])
+    assert projection.keys() == ["id", "project_id", "rel_path"]
+    assert projection["id"] == did
+    detail = docs.get(did)
+    assert len(detail.keys()) == len(set(detail.keys()))
+
     # 没签过 → 待签
     assert _row(c, pid)["review_documents"] == 1
 

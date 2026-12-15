@@ -131,6 +131,18 @@ ROUTES = [
     ("DELETE", "/api/documents/{d}/lock", None, 404),
     ("GET", "/api/documents/{d}/versions", None, 404),
     ("GET", "/api/documents/{d}/versions/{c}/diff", None, 404),
+    ("PATCH", "/api/documents/{d}", {"title": "不可见"}, 404),
+    ("PUT", "/api/projects/{p}/episodes/reorder", {"episode_ids": ["{e}"]}, 404),
+    ("GET", "/api/projects/{p}/draft-options", None, 404),
+    ("POST", "/api/projects/{p}/draft-jobs", {"instruction": "起草"}, 404),
+    ("GET", "/api/projects/{p}/draft-jobs/{j}", None, 404),
+    ("GET", "/api/projects/{p}/summary-options?chars=20", None, 404),
+    ("POST", "/api/projects/{p}/summary-jobs", {"content": "正文"}, 404),
+    ("GET", "/api/projects/{p}/summary-jobs/{j}", None, 404),
+    ("GET", "/api/projects/{p}/foley", None, 404),
+    ("GET", "/api/projects/{p}/foley/{cg}/{sk}", None, 404),
+    ("PUT", "/api/projects/{p}/foley", "STEMS", 404),
+    ("POST", "/api/projects/{p}/foley-preview", "PREVIEW", 404),
     # ---------- 文档 AI 操作（W11） ----------
     # 同一口径：文档挂项目，看不见项目就连"这份文档能跑 AI"也不该知道。
     # 计价那一条用 GET：只是数一遍选中多少字，不花钱、不写库。
@@ -476,6 +488,10 @@ def _sub(v, ids):
 
 def _send(client, method, path, body, ids):
     url = _fill(path, ids)
+    if body == "STEMS":
+        return client.request(method, url, data={"recipe": "{}"}, files={"stems": ("surf.wav", b"x")})
+    if body == "PREVIEW":
+        return client.request(method, url, files={"audio": ("a.wav", b"x"), "video": ("v.mp4", b"x")})
     if body == "FILE":                      # 上传接口要 multipart，给一张最小合法 PNG
         png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
                             "890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082")

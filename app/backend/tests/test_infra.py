@@ -815,13 +815,13 @@ def test_建单路径只有这一份清单():
             hits[str(f.relative_to(BACKEND))] = n
     # 2026-11-08 `services.py` 拆成 `services/` 包后，这三处落在各自模块里：
     #   services/jobs.py            submit_job（唯一入口）
-    #   services/doc_ai.py          文档 AI
+    #   services/doc_ai_pkg/submission.py          文档 AI
     #   services/extract_candidates.py  抽取
     # composition 一处：合成建单，它带自己的幂等键与事务。
     # **这张表的意义不变**：旁路不许再长；要新增一条，就得同时说清它的闸门。
     assert hits == {
         "services/jobs_pkg/admission.py": 1,
-        "services/doc_ai.py": 1,
+        "services/doc_ai_pkg/submission.py": 1,
         "services/extract_candidates.py": 1,
         "composition/service.py": 1,
     }, (f"建单点与本表不符，新增旁路前先想清楚它过不过三条闸门：{hits}")
@@ -1078,9 +1078,10 @@ def test_移动端与平板窄屏排版及Safari防放大适配():
 
     fe = Path(__file__).resolve().parents[2] / "frontend"
     css = (fe / "css" / "app.css").read_text(encoding="utf-8")
-    writing_js = (fe / "js" / "views" / "writing.js").read_text(encoding="utf-8")
-
-    assert writing_js.count('class="as-split"') >= 2, "writing.js 两处双栏未挂 .as-split 响应类"
+    for panel, module in (("doc-split", "writing-documents.js"), ("shots-split", "writing-shots.js")):
+        writing_js = (fe / "js" / "views" / module).read_text(encoding="utf-8")
+        tag = re.search(fr'<div [^>]*id="{panel}"[^>]*>', writing_js)
+        assert tag and re.search(r'class="[^"]*\bas-split\b', tag.group()), f"{panel} 未挂 .as-split 响应类"
     assert ".as-split{grid-template-columns:minmax(0,1fr)!important}" in css, "缺少 <=820px 的 .as-split 单列规则"
     assert "@media (max-width:860px){.mc-add-inst-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}" in css
     assert "@media (max-width:640px){.mc-add-inst-grid{grid-template-columns:minmax(0,1fr)}}" in css
@@ -2058,7 +2059,8 @@ def test_按钮进行中态必须真的传给了_run():
     """
     views = FRONTEND / 'js' / 'views'
     SITES = ['review.js', 'system-users.js', 'asset-detail.js', 'asset-triage.js',
-             'projects.js', 'shot-workbench.js', 'writing.js', 'system-roles.js',
+             'projects.js', 'shot-workbench.js', 'writing-documents.js', 'writing-editor.js',
+             'writing-shots.js', 'writing-shot-editor.js', 'writing-draft.js', 'system-roles.js',
              'models/repo.js', 'models/engines.js']
     missing = []
     for name in SITES:
@@ -2497,3 +2499,21 @@ conn.executemany(query, values)
 conn.executescript(script)
 agent_tools.execute(code, args, ctx)
 """) == [3, 4, 5, 6, 7, 8]
+
+
+def test_writing_module_boundaries():
+    """入口负责导航，视图单向依赖共享控件，禁止各自复制模型卡与参考选择器。"""
+    from graphlib import TopologicalSorter
+
+    views = FRONTEND / "js/views"
+    modules = {f.name: f.read_text() for f in views.glob("writing*.js")}
+    graph = {name: set(re.findall(r"""from ['"]\./(writing[^'"]*\.js)['"]""", source))
+             for name, source in modules.items()}
+    assert set(TopologicalSorter(graph).static_order()) == set(modules)
+    assert {"writing-documents.js", "writing-shots.js"} <= graph["writing.js"]
+    assert "querySelector(" not in modules["writing.js"]
+    for action in ("rewrite", "draft", "extraction"):
+        deps = graph[f"writing-{action}.js"]
+        assert {"writing-model-picker.js", "writing-pricing.js"} <= deps
+        if action != "extraction":
+            assert "writing-context-picker.js" in deps

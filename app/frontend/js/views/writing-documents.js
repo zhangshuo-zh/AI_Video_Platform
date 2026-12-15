@@ -1,0 +1,553 @@
+import { store } from '../store.js';
+import { KIND_LABEL, TAB_KIND, DOC_STATUS, SHARED_DOC_PRESETS, bindRenameEpisodeModal } from './writing-shared.js';
+import { api } from '../api.js';
+import { errorBox, escapeHtml, bindSubChips, bindRetryButtons, run, confirmDanger, bindModalDismiss } from '../util.js';
+import { getParam, setParam, setSub } from '../navstate.js';
+import { selection, editor, clearEditor } from './writing-state.js';
+import { editorHtml, mountEditor } from './writing-editor.js';
+import { refDrawer, refDrawerHtml, mountRefDrawer } from './writing-references.js';
+import { newDocModal, editDocMetaModal, renameEpisodeModal, newEpisodeModal, aiModalHtml, extractModalHtml } from './writing-modals.js';
+import { closeAi } from './writing-rewrite.js';
+import { closeNewDraft, bindNewDocument } from './writing-draft.js';
+import { guardEdit } from '../edit-session.js';
+import { openDetail, closeDetail } from '../router.js';
+
+/* =======================================================================
+   小说 / 剧本：文档列表 + 编辑器 + 版本历史
+   ======================================================================= */
+
+async function renderDocs(tab, subRow) {
+  const project = store.current;
+  if (!project) {
+    return `<section class="view on">
+      <div class="page-head"><h1>创作中心</h1><p>${KIND_LABEL[TAB_KIND[tab]]}</p>
+        <div class="right">${subRow}</div></div>
+      <div class="card"><div class="empty">
+        <div class="empty-t">先选一个项目</div>
+        <p>文档挂在项目下面，去项目中心建一个再回来。</p>
+      </div></div>
+    </section>`;
+  }
+
+  const kind = TAB_KIND[tab];
+  let docs = [];
+  let err = null;
+  try { docs = await api.documents(project.id, kind); } catch (e) { err = e; }
+  if (err) {
+    return `<section class="view on">
+      <div class="page-head"><h1>创作中心</h1><p>${KIND_LABEL[kind]}</p>
+        <div class="right">${subRow}</div></div>
+      <div class="card">${errorBox('这一页的文档', err)}</div>
+    </section>`;
+  }
+
+  // 深链带进来的文档 id（地址形如 #writing/0/a12）。列表里没有就说明那条已经删了，
+  // 退回列表而不是把编辑器停在一份不存在的稿子上
+  const focus = getParam('writing');
+  if (focus !== undefined && !Number.isNaN(Number(focus))) {
+    if (docs.some((d) => d.id === Number(focus))) selection.pickedDocId = Number(focus);
+    setParam('writing', undefined);
+  }
+  if (!docs.some((d) => d.id === selection.pickedDocId)) selection.pickedDocId = docs.length ? docs[0].id : null;
+
+  const current = docs.find((d) => d.id === selection.pickedDocId) || null;
+  const canWrite = store.can('doc:write');
+
+  let body = '';
+  let loadErr = null;
+  if (current) {
+    // 只有"这份文档还没读过"才拉正文：draft 里可能装着人正在写的东西，不能覆盖
+    if (editor.draft === null || editor.draftVersion === null || editor.draftFor !== current.id) {
+      try {
+        const data = await api.docContent(current.id);
+        editor.draft = data.content;
+        editor.draftVersion = data.version;
+        editor.draftFor = current.id;
+        editor.serverCopy = null;
+        editor.dirty = false;
+      } catch (e) { loadErr = e; }
+    }
+    body = loadErr ? `<div class="card">${errorBox('这份正文', loadErr)}</div>` : editorHtml(current, tab);
+  } else {
+    body = `<div class="card"><div class="empty">
+      <div class="empty-t">${docs.length ? '选一份来写' : '还没有' + KIND_LABEL[kind] + '文档'}</div>
+      <p>${docs.length ? '左边点一份，或者新建一份。'
+                       : (canWrite ? '新建一份，正文会落到工作区里并生成第一次提交。'
+                                   : '等项目里有人建第一份——只读角色看不到新建钮。')}</p>
+    </div></div>`;
+  }
+
+  // 只有编辑器真的渲染出来时才收目录：空态与正文读取失败时卡片里没有
+  // 「▶ 目录」这个展开入口，收了就再也打不开（偏好本身仍保留，下次有正文时生效）
+  const treeCollapsedNow = Boolean(selection.docTreeCollapsed && current && !loadErr);
+
+  // 目录树要列出「全项目共用 + 全部分集」：即使某集下现在 0 份文档，
+  // 也按 seq 顺序把那一行摆出来（空集还能点「+」往里新建）。集清单是项目维度
+  // 的事实，不随 kind 变；这里顺手拉一次，失败就按空集清单画，不挡页面。
+  await store.loadEpisodes(project.id).catch(() => {});
+
+  // 分组 = 文档自带的分组 ∪ store.episodes 的全部分集。
+  // 顺序自己定：全项目共用在最前，分集按 seq 升序。
+  const groups = [];
+  const groupByKey = new Map();
+  const ensureGroup = (key) => {
+    let group = groupByKey.get(key);
+    if (!group) {
+      group = { key, epId: null, epTitle: '', title: '全项目共用', seq: 0, rows: [] };
+      groupByKey.set(key, group);
+      groups.push(group);
+    }
+    return group;
+  };
+  // 固定常驻「全项目共用」分组（即便 0 份也摆在最前，点 + 直接新建总纲/人物小传）
+  ensureGroup('all');
+  docs.forEach((d) => {
+    const key = d.episode_id == null ? 'all' : String(d.episode_id);
+    const group = ensureGroup(key);
+    group.epId = d.episode_id ?? null;
+    group.epTitle = d.episode_title || '';
+    group.title = d.episode_title ? `第 ${d.episode_seq} 集 · ${d.episode_title}` : '全项目共用';
+    group.seq = d.episode_id == null ? 0 : (d.episode_seq || 0);
+    group.rows.push(d);
+  });
+  store.episodes.forEach((ep) => {
+    const group = ensureGroup(String(ep.id));
+    group.epId = ep.id;
+    group.epTitle = ep.title || '';
+    group.title = `第 ${ep.seq} 集 · ${ep.title}`;
+    group.seq = ep.seq || 0;
+  });
+  groups.sort((a, b) => (a.epId == null ? 0 : 1) - (b.epId == null ? 0 : 1) || (a.seq - b.seq));
+  let epDisplaySeq = 0;
+  groups.forEach((g) => {
+    if (g.epId != null) {
+      epDisplaySeq += 1;
+      g.title = `第 ${epDisplaySeq} 集 · ${g.epTitle}`;
+    }
+  });
+
+  const docRow = (d) => {
+    const [label, tone] = DOC_STATUS[d.status] || [d.status, 'gray'];
+    return `
+      <div class="t doc-tree-row ${d.id === selection.pickedDocId ? 'on' : ''}" data-doc="${d.id}"
+           ${canWrite ? 'draggable="true"' : ''}
+           data-doc-title="${escapeHtml(d.title)}" data-doc-ep="${d.episode_id ?? ''}">
+        <span class="doc-status-dot tone-${tone}" title="状态：${escapeHtml(label)}" aria-label="状态：${escapeHtml(label)}"></span>
+        <span class="doc-tree-title" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</span>
+        <span class="doc-tree-actions">
+          ${d.lock_holder_name && d.lock_holder_id !== store.user?.id
+            ? `<span class="chip amber" title="锁到 ${escapeHtml(d.lock_expires_at)}，超时自己松开">
+                 ${escapeHtml(d.lock_holder_name)} 在改</span>` : ''}
+          ${canWrite ? `<button type="button" class="btn xs doc-row-rename"
+                data-tree-doc-rename="${d.id}" data-doc-title="${escapeHtml(d.title)}" data-doc-ep="${d.episode_id ?? ''}"
+                title="修改标题">改名</button>` : ''}
+          <button type="button" class="btn xs danger" data-del-doc="${d.id}" data-title="${escapeHtml(d.title)}"
+                  ${canWrite ? '' : 'disabled'}>删</button>
+        </span>
+      </div>`;
+  };
+
+  const sharedPresetsHtml = (rows) => {
+    const taken = new Set(rows.map((r) => String(r.title || '').trim()));
+    const rest = SHARED_DOC_PRESETS.filter((t) => !taken.has(t));
+    if (!rest.length) return '';
+    return `<div class="doc-shared-presets">${rest.map((t) => `
+      <button type="button" class="btn xs doc-shared-preset-btn" data-quick-shared-doc="${escapeHtml(t)}"
+              title="一键新建「${escapeHtml(t)}」并直接打开编辑">+ ${escapeHtml(t)}</button>`).join('')}</div>`;
+  };
+
+  const list = groups.map((g) => `
+    <div class="doc-group-wrap" data-drop-ep="${g.epId ?? ''}">
+      <div class="grp doc-group"${canWrite && g.epId != null ? ` draggable="true" data-drag-ep="${g.epId}"` : ''}>
+        <span class="doc-group-title" title="${escapeHtml(g.title)}">${escapeHtml(g.title)}</span>
+        <span class="doc-group-meta">
+          ${canWrite && g.epId != null
+            ? `<button type="button" class="btn xs danger doc-group-del" data-tree-ep-del="${g.epId}" data-ep-label="${escapeHtml(g.title)}" data-doc-count="${g.rows.length}" title="删除这一集">删</button>
+               <button type="button" class="btn xs doc-group-rename" data-tree-ep-rename="${g.epId}" data-ep-title="${escapeHtml(g.epTitle)}" title="修改分集名称">改名</button>`
+            : ''}
+          ${canWrite ? `<button type="button" class="btn xs doc-group-add" data-tree-ep-add="${g.epId ?? ''}" data-ep-label="${escapeHtml(g.title)}" title="在此分组下新增文档" aria-label="新增文档">+</button>` : ''}
+        </span>
+      </div>
+      ${g.rows.length === 0 && (g.epId != null || !canWrite) ? `<div class="doc-group-empty t-dim">${
+        g.epId == null ? '暂无共用文档' : (canWrite ? '暂无文档，点 + 新增' : '暂无文档')
+      }</div>` : ''}
+      ${g.rows.map(docRow).join('')}
+      ${g.epId == null && canWrite ? sharedPresetsHtml(g.rows) : ''}
+    </div>`).join('');
+
+  const treeEmpty = `<p class="hint u-pad-hint">这一类还没有稿子。${
+    canWrite ? '<button type="button" class="btn xs" data-tree-ep-add="" title="新建一份文档" aria-label="新建文档">＋ 新建</button>' : ''
+  }</p>`;
+  const statusLegend = '<div class="doc-status-legend t-dim"><span><i class="doc-status-dot tone-gray"></i>草稿</span><span><i class="doc-status-dot tone-blue"></i>润色中</span><span><i class="doc-status-dot tone-green"></i>定稿</span></div>';
+
+  return `
+  <section class="view on writing-doc-view">
+    <div class="page-head">
+      <h1>创作中心</h1>
+      <p>${KIND_LABEL[kind]} · ${escapeHtml(project.name)}${current ? ' / ' + escapeHtml(current.title) : ''}</p>
+      <div class="right">${subRow}</div>
+    </div>
+
+    <div class="as-split doc-split${treeCollapsedNow ? ' is-tree-collapsed' : ''}" id="doc-split">
+      <div class="card tree">
+        <div class="grp u-grp-split doc-tree-head">
+          <span>${KIND_LABEL[kind]}文档</span>
+          <span class="doc-tree-head-actions">
+            ${canWrite ? '<button type="button" class="btn sm primary doc-icon-btn" id="doc-ep-new" title="新建一集" aria-label="新建一集">+</button>' : ''}
+          </span>
+        </div>
+        ${groups.length ? list : treeEmpty}
+        ${current ? `<div class="doc-matched-assets" id="doc-matched-assets">
+          <div class="grp doc-group" title="自动匹配正文中已建档的角色／场景／道具；可点右上角「抽取」识别入库"><span>命中资产</span><span class="t-dim" id="doc-matched-count">…</span></div>
+          <div id="doc-matched-list" class="doc-matched-list" hidden></div>
+          ${statusLegend}
+        </div>` : statusLegend}
+      </div>
+      <div class="doc-tree-edge-rail">
+        <button type="button" class="doc-tree-edge-toggle" id="doc-tree-toggle"
+                aria-expanded="${treeCollapsedNow ? 'false' : 'true'}"
+                title="${treeCollapsedNow ? '展开左侧目录' : '收起左侧目录'}"
+                aria-label="${treeCollapsedNow ? '展开左侧目录' : '收起左侧目录'}">
+          <span class="doc-tree-edge-arrow" aria-hidden="true">${treeCollapsedNow ? '›' : '‹'}</span>
+        </button>
+      </div>
+      <div class="work-main-wrap${tab === 1 && refDrawer.open ? ' has-ref' : ''}" id="doc-work-wrap">
+        ${body}
+        ${tab === 1 ? refDrawerHtml('对照小说原文') : ''}
+      </div>
+    </div>
+
+    ${newDocModal(project.id)}
+    ${editDocMetaModal()}
+    ${renameEpisodeModal()}
+    ${newEpisodeModal()}
+    ${aiModalHtml()}
+    ${extractModalHtml()}
+  </section>`;
+}
+
+function resetEditor() {
+  clearEditor();
+  closeAi();
+  closeNewDraft();
+}
+
+function mountDocs(root, tab) {
+  const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
+  const canWrite = store.can('doc:write');
+  bindSubChips(root, async (i) => {
+    if (!(await guardEdit({ view: 'writing', project: store.currentId, sub: i }))) return;
+    if (i !== tab) resetEditor();          // 换的是另一类文档，草稿不能跟着带过去
+    setSub('writing', i);
+    refresh();
+  });
+  // 复数：集/镜那一屏可能同时出现两张错误卡（:1346 与 :1506），
+  // 只绑第一颗等于第二颗是死的（2026-11-10 自查）。
+  bindRetryButtons(root, refresh);
+
+  /* ---------- 左侧目录收起／展开（原地切类，绝不重绘） ----------
+     只改 #doc-split 的类与边缘手柄 #doc-tree-toggle 的箭头方向。绝不派
+     app:refresh：整页重绘会重建 textarea，未保存的草稿、光标位置和
+     输入法组合态都会跟着没——而「收起目录」恰恰是打字途中用的。 */
+  const splitEl = root.querySelector('#doc-split');
+  const toggleBtn = root.querySelector('#doc-tree-toggle');
+  const applyTreeCollapsed = () => {
+    if (splitEl) splitEl.classList.toggle('is-tree-collapsed', selection.docTreeCollapsed);
+    if (toggleBtn) {
+      const tip = selection.docTreeCollapsed ? '展开左侧目录' : '收起左侧目录';
+      toggleBtn.setAttribute('aria-expanded', selection.docTreeCollapsed ? 'false' : 'true');
+      toggleBtn.setAttribute('title', tip);
+      toggleBtn.setAttribute('aria-label', tip);
+      const arrow = toggleBtn.querySelector('.doc-tree-edge-arrow');
+      if (arrow) arrow.textContent = selection.docTreeCollapsed ? '›' : '‹';
+    }
+  };
+  toggleBtn?.addEventListener('click', () => {
+    selection.docTreeCollapsed = !selection.docTreeCollapsed;
+    applyTreeCollapsed();
+  });
+
+  /* ---------- 列表：选一份、删一份 ---------- */
+  root.querySelectorAll('[data-doc]').forEach((el) => {
+    el.addEventListener('click', async (e) => {
+      if (e.target.closest('button')) return;
+      const id = Number(el.dataset.doc);
+      if (id === selection.pickedDocId) return;
+      if (!(await guardEdit({ view: 'writing', project: store.currentId, sub: tab, document: id }))) return;
+      resetEditor();
+      selection.pickedDocId = id;
+      openDetail('writing', id);           // 地址带上文档 id，刷新/粘贴回得来
+    });
+  });
+
+  /* ---------- 目录树拖拽：支持文档跨集移动 & 分集拖动调序 ---------- */
+  if (canWrite) {
+    let dragState = null;
+    const rows = root.querySelectorAll('.doc-tree-row[draggable="true"]');
+    const epHeaders = root.querySelectorAll('.doc-group[data-drag-ep]');
+    const wraps = root.querySelectorAll('.doc-group-wrap');
+    const clearDragState = () => {
+      root.querySelectorAll('.doc-tree-row.is-dragging').forEach((row) => row.classList.remove('is-dragging'));
+      wraps.forEach((wrap) => wrap.classList.remove('is-drop-target', 'is-drop-ep', 'is-dragging-ep'));
+      dragState = null;
+    };
+
+    rows.forEach((row) => {
+      row.addEventListener('dragstart', (e) => {
+        if (e.target.closest('button')) {
+          e.preventDefault();
+          return;
+        }
+        e.stopPropagation();
+        dragState = {
+          kind: 'doc',
+          id: Number(row.dataset.doc),
+          title: row.dataset.docTitle || '',
+          epId: row.dataset.docEp ? Number(row.dataset.docEp) : null,
+        };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', `doc:${dragState.id}`);
+        row.classList.add('is-dragging');
+      });
+      row.addEventListener('dragend', clearDragState);
+    });
+
+    epHeaders.forEach((hdr) => {
+      hdr.addEventListener('dragstart', (e) => {
+        if (e.target.closest('button, .doc-tree-row')) {
+          e.preventDefault();
+          return;
+        }
+        const epId = Number(hdr.dataset.dragEp);
+        if (!Number.isFinite(epId)) return;
+        dragState = { kind: 'ep', id: epId };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', `ep:${epId}`);
+        hdr.closest('.doc-group-wrap')?.classList.add('is-dragging-ep');
+      });
+      hdr.addEventListener('dragend', clearDragState);
+    });
+
+    wraps.forEach((wrap) => {
+      const targetEpId = wrap.dataset.dropEp ? Number(wrap.dataset.dropEp) : null;
+      wrap.addEventListener('dragover', (e) => {
+        if (!dragState) return;
+        if (dragState.kind === 'doc') {
+          if (targetEpId === dragState.epId) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          wraps.forEach((other) => other.classList.toggle('is-drop-target', other === wrap));
+        } else if (dragState.kind === 'ep') {
+          if (targetEpId == null || targetEpId === dragState.id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          wraps.forEach((other) => other.classList.toggle('is-drop-ep', other === wrap));
+        }
+      });
+      wrap.addEventListener('dragleave', (e) => {
+        if (!wrap.contains(e.relatedTarget)) {
+          wrap.classList.remove('is-drop-target', 'is-drop-ep');
+        }
+      });
+      wrap.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        wrap.classList.remove('is-drop-target', 'is-drop-ep');
+        if (!dragState) return;
+        if (dragState.kind === 'doc') {
+          if (targetEpId === dragState.epId) return;
+          const doc = dragState;
+          const ok = await run('移动分集', () => api.updateDocument(doc.id, {
+            title: doc.title,
+            episode_id: targetEpId,
+          }));
+          if (ok) refresh();
+        } else if (dragState.kind === 'ep') {
+          if (targetEpId == null || targetEpId === dragState.id) return;
+          const curOrder = [...wraps]
+            .map((w) => (w.dataset.dropEp ? Number(w.dataset.dropEp) : null))
+            .filter((id) => id != null);
+          const fromIdx = curOrder.indexOf(dragState.id);
+          const toIdx = curOrder.indexOf(targetEpId);
+          if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+          const nextOrder = [...curOrder];
+          const [moved] = nextOrder.splice(fromIdx, 1);
+          nextOrder.splice(toIdx, 0, moved);
+          const ok = await run('调整集序', async () => {
+            await api.reorderEpisodes(store.currentId, nextOrder);
+            await store.loadEpisodes(store.currentId);
+          });
+          if (ok) refresh();
+        }
+      });
+    });
+  }
+
+  root.querySelectorAll('[data-del-doc]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.delDoc);
+      if (!(await confirmDanger({
+        title: '删除文档',
+        body: `确定删除 <b>${escapeHtml(btn.dataset.title)}</b>？正文会从工作区里摘掉，`
+            + '但那一稿还留在 Git 历史里，说一声就能找回。',
+        okText: '删除',
+      }))) return;
+      const ok = await run('删除', () => api.deleteDocument(id));
+      if (!ok) return;
+      if (id === selection.pickedDocId) { resetEditor(); selection.pickedDocId = null; closeDetail('writing'); }
+      refresh();
+    });
+  });
+
+  /* ---------- 全项目共用：一键新建并直接进入编辑器 ---------- */
+  root.querySelectorAll('[data-quick-shared-doc]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const title = btn.dataset.quickSharedDoc;
+      let created = null;
+      const ok = await run('新建', async () => {
+        created = await api.createDocument(store.currentId, {
+          kind: TAB_KIND[tab],
+          title,
+          episode_id: null,
+          content: '',
+        });
+      }, { btn });
+      if (!ok || !created) return;
+      resetEditor();
+      selection.pickedDocId = created.id;
+      refresh();
+    });
+  });
+  bindNewDocument(root, tab, refresh, resetEditor);
+  /* ---------- 修改文档标题（不重置编辑器未保存草稿） ---------- */
+  const metaModal = root.querySelector('#dm-modal');
+  if (metaModal) {
+    const titleEl = root.querySelector('#dm-title');
+    const saveBtn = root.querySelector('#dm-save');
+    // 目录树里的「改名」可以指向任意文档，显式记录目标与原分集，避免保存时换集。
+    let metaTargetDocId = null;
+    let metaTargetDocEp = null;
+    const close = () => {
+      metaModal.hidden = true;
+      saveBtn.disabled = false;
+      metaTargetDocId = null;
+      metaTargetDocEp = null;
+    };
+
+    root.querySelectorAll('[data-tree-doc-rename]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const docId = Number(btn.dataset.treeDocRename);
+        if (!Number.isFinite(docId)) return;
+        const epAttr = btn.dataset.docEp;
+        metaTargetDocId = docId;
+        metaTargetDocEp = epAttr ? Number(epAttr) : null;
+        titleEl.value = btn.dataset.docTitle || '';
+        metaModal.hidden = false;
+        titleEl.focus();
+      });
+    });
+
+    const saveMeta = async () => {
+      if (metaTargetDocId == null) return;
+      const title = titleEl.value.trim();
+      if (!title) { titleEl.focus(); return; }
+      const ok = await run('保存文档信息', () => api.updateDocument(metaTargetDocId, {
+        title,
+        episode_id: metaTargetDocEp,
+      }), { btn: saveBtn });
+      if (!ok) return;
+      close();
+      refresh();
+    };
+    saveBtn?.addEventListener('click', saveMeta);
+    root.querySelector('#dm-cancel')?.addEventListener('click', close);
+    metaModal.addEventListener('click', (e) => { if (e.target === metaModal) close(); });
+    bindModalDismiss(metaModal, close);
+  }
+
+  /* ---------- 新建一集（弹窗）：目录树右上角「+」 ---------- */
+  const epNewModal = root.querySelector('#ep-new-modal');
+  if (epNewModal) {
+    const enTitle = root.querySelector('#en-title');
+    const enSave = root.querySelector('#en-save');
+    const close = () => { epNewModal.hidden = true; if (enSave) enSave.disabled = false; if (enTitle) enTitle.value = ''; };
+
+    root.querySelector('#doc-ep-new')?.addEventListener('click', () => {
+      if (enTitle) enTitle.value = '';
+      epNewModal.hidden = false;
+      enTitle?.focus();
+    });
+
+    const saveNewEpisode = async () => {
+      const title = enTitle?.value.trim() || '';
+      if (!title) { enTitle?.focus(); return; }
+      let created = null;
+      const ok = await run('新建一集', async () => {
+        created = await api.createEpisode(store.currentId, title);
+        await store.loadEpisodes(store.currentId);
+      }, { btn: enSave });
+      if (!ok || !created) return;
+      close();
+      refresh();          // 新建的空分集立刻出现在左侧目录树里
+    };
+    enSave?.addEventListener('click', saveNewEpisode);
+    enTitle?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveNewEpisode(); } });
+    root.querySelector('#en-cancel')?.addEventListener('click', close);
+    epNewModal.addEventListener('click', (e) => { if (e.target === epNewModal) close(); });
+    bindModalDismiss(epNewModal, close);
+  }
+
+  bindRenameEpisodeModal(
+    root,
+    '[data-tree-ep-rename]',
+    (el) => {
+      const id = Number(el.dataset.treeEpRename);
+      return Number.isFinite(id) ? id : null;
+    },
+    refresh,
+  );
+
+  root.querySelectorAll('[data-tree-ep-del]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const delId = Number(btn.dataset.treeEpDel);
+      if (!Number.isFinite(delId)) return;
+      const docN = Number(btn.dataset.docCount || 0);
+      const sure = await confirmDanger({
+        title: '删除创作单元',
+        body: `确定删除 <b>${escapeHtml(btn.dataset.epLabel || '这一集')}</b>？`
+            + `${docN > 0 ? `它名下的 <b>${docN}</b> 份${KIND_LABEL[tab === 1 ? 'script' : 'novel']}稿件、` : '它名下的稿件、'}`
+            + `镜头、合成与产线运行会一并移除，此操作不可撤销（稿件正文可在 Git 历史中找回）。`,
+        okText: '删除',
+      });
+      if (!sure) return;
+      const ok = await run('删除', async () => {
+        await api.deleteEpisode(delId);
+        await store.loadEpisodes(store.currentId);
+      });
+      if (!ok) return;
+      const curEpAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
+      if (curEpAttr && Number(curEpAttr) === delId) {
+        resetEditor();
+        selection.pickedDocId = null;
+      }
+      refresh();
+    });
+  });
+
+  if (tab === 1) {
+    const epAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
+    mountRefDrawer(root, {
+      wrapSelector: '#doc-work-wrap',
+      toggleSelector: '#doc-ref-toggle',
+      preferredKind: 'novel',
+      episodeId: epAttr ? Number(epAttr) : null,
+      excludeDocId: selection.pickedDocId,
+    });
+  }
+  return mountEditor(root, tab, refresh, resetEditor);
+}
+
+export { renderDocs, mountDocs };

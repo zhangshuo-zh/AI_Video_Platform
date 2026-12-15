@@ -220,7 +220,7 @@ def test_自动字幕采用成功视频的实际时长(stage):
     assert saved is not None and saved.read_text() == text
 
 
-def test_导出工程沿用叠化时间码且缺件拦截(stage):
+def test_导出工程沿用叠化时间码且缺件拦截(stage, tmp_path):
     from composition.exporter import _build_fcpxml, _build_jianying_draft, build_export_bundle_zip
     from composition import service as composition_service
     from repositories.compositions import compositions
@@ -243,6 +243,6 @@ def test_导出工程沿用叠化时间码且缺件拦截(stage):
         job_id=None, created_by=None,
     )
     with pytest.raises(composition_service.CompositionInvalid) as exc:
-        build_export_bundle_zip(comp["id"])
+        build_export_bundle_zip(comp["id"], tmp_path / "bundle.zip")
     assert "第 1 镜视频素材缺失" in str(exc.value)
     assert "第 2 镜视频素材缺失" in str(exc.value)

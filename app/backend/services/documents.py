@@ -58,7 +58,8 @@ def _tend(content: str) -> str:
 
 def create_document(project_id: int, episode_id: int | None, kind: str,
                     title: str, content: str, actor: str, *,
-                    commit_message: str | None = None) -> dict:
+                    commit_message: str | None = None,
+                    summary: str = "", outro: str = "") -> dict:
     """建一份文档：定路径 → 落盘 → 提交 → 记元数据。
 
     顺序是"文件在前、库在后"：路径与提交都成了才有行，
@@ -82,7 +83,8 @@ def create_document(project_id: int, episode_id: int | None, kind: str,
         path_of(rel_path).unlink(missing_ok=True)
         raise
     try:
-        row = docs.create(project_id, episode_id, kind, title, rel_path, commit)
+        row = docs.create(project_id, episode_id, kind, title, rel_path, commit,
+                          summary=summary, outro=outro)
     except Exception as exc:
         # 补偿边界必须覆盖编程错误，完成回滚／清理后继续向上传播。
         get_logger(__name__).warning("operation_rollback error=%s", type(exc).__name__)
