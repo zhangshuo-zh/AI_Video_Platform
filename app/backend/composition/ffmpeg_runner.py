@@ -304,6 +304,10 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
         target = resolve_artifact(clip.get("path") or "")
         if target is None:
             raise CompositionJobInvalid(f"音频素材 #{clip.get('clip_id')} 的文件不在了")
+        if timeline.get("foley") and clip.get("sha256"):
+            with target.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != clip.get("sha256"):
+                    raise CompositionJobInvalid("冻结的拟音分轨已变更")
         audio_inputs.append(target)
     for target in audio_inputs:
         argv += ["-i", str(target)]
@@ -326,6 +330,9 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
                     d_ms = 2000
                 dialogue_windows.append((s_ms / 1000.0, (s_ms + max(200, d_ms)) / 1000.0))
 
+    # New mixes preserve each track's level. Old snapshots retain the historical amix law.
+    independent_levels = "audio_gains_db" in frozen_params or bool(timeline.get("foley"))
+    has_extra_tracks = any(not clip.get("sha256") for clip in audio)
     bgm_ducked = False
     maps = ["-map", "[v]"]
     if audio_inputs:
@@ -333,21 +340,36 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
         for index, clip in enumerate(audio):
             start = max(0, int(clip.get("start_ms") or 0))
             labels.append(f"[a{index}]")
+            format_chain = "aresample=48000,aformat=channel_layouts=stereo," if independent_levels else ""
+            chain = f"[{video_inputs_count + index}:a]{format_chain}adelay={start}|{start}"
+            gain = float(clip.get("gain_db", 0))
+            if gain:
+                chain += f",volume={gain:.3f}dB"
             if clip.get("kind") == "music" and bgm_ducking and dialogue_windows:
-                enable_expr = "+".join(
-                    f"between(t,{st:.3f},{en:.3f})" for st, en in dialogue_windows
-                )
-                chains.append(
-                    f"[{video_inputs_count + index}:a]adelay={start}|{start},"
-                    f"volume=0.28:enable='{enable_expr}'[a{index}]"
-                )
+                if independent_levels:
+                    # Attack leads speech by 100 ms, then release over 250 ms.
+                    windows = [
+                        f"clip((t-({st:.3f})+0.100)/0.100,0,1)*clip(({en:.3f}+0.250-t)/0.250,0,1)"
+                        for st, en in dialogue_windows
+                    ]
+                    envelope = windows[0]
+                    for window in windows[1:]:
+                        envelope = f"max({envelope},{window})"
+                    chain += f",volume='1-0.72*({envelope})':eval=frame"
+                else:
+                    enable_expr = "+".join(
+                        f"between(t,{st:.3f},{en:.3f})" for st, en in dialogue_windows
+                    )
+                    chain += f",volume=0.28:enable='{enable_expr}'"
                 bgm_ducked = True
-            else:
-                chains.append(f"[{video_inputs_count + index}:a]adelay={start}|{start}[a{index}]")
-        chains.append("".join(labels) +
-                      f"amix=inputs={len(labels)}:duration=longest:"
-                      f"dropout_transition=0[a]")
-        maps += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+            chains.append(chain + f"[a{index}]")
+        sample_mix = "amix=inputs={}:duration=longest:dropout_transition=0:normalize={}".format(
+            len(labels), 0 if independent_levels else 1
+        )
+        if independent_levels and has_extra_tracks:
+            sample_mix += f",alimiter=limit=0.95:level=0:latency=1,apad,atrim=duration={total_ms/1000:.3f}"
+        chains.append("".join(labels) + sample_mix + "[a]")
+        maps += ["-map", "[a]", "-c:a", "aac", "-b:a", "256k" if timeline.get("foley") else "192k"]
     else:
         maps += ["-an"]
 

@@ -15,6 +15,7 @@ import { fmtBytes, bindRetryButtons,
 } from '../util.js';
 import { publicStatus } from '../validation.js';
 import { gotoEntry } from '../goto.js';
+import { foleyEditorHtml, mountFoleyEditor } from './foley-timeline.js';
 
 
 /** 一条阻塞：原话 ＋ 一个能跳到问题所在处的按钮。
@@ -177,7 +178,7 @@ function detailHtml(d) {
     </li>`).join('');
   const audio = (d.audio || []).map((a) => `<li class="cp-audio">
       <span class="chip plain">${escapeHtml(KIND[a.kind] || a.kind)}</span>
-      <span>${escapeHtml(a.speaker || '')}</span>
+      <span>${escapeHtml(a.speaker || '')}${a.gain_db === undefined ? '' : ' · '+Number(a.gain_db)+' dB'}</span>
       <span class="t-desc">从 ${fmtDuration(a.start_ms)} 起 · ${Number(a.duration_ms) > 0 ? `${a.duration_ms} ms` : '时长待确认'}</span>
     </li>`).join('');
   const canSubmit = store.can('job:submit');
@@ -187,6 +188,7 @@ function detailHtml(d) {
       <div class="right">
         <span class="chip ${tone}" title="${escapeHtml(d.status_label)}">${escapeHtml(publicStatus(d.job_status || d.status))}</span>
         <a class="btn sm" href="${escapeHtml(api.compositionExportBundleUrl(d.id))}" download>📦 导出工程包 (.zip)</a>
+        ${d.timeline?.foley && d.status === 'succeeded' ? `<button class="btn sm" data-go-foley-review="${d.job_id}">去审核成片</button>` : ''}
         ${d.job_id ? `<button class="btn sm" data-go-job="${d.job_id}">去生成中心</button>` : ''}
       </div></div>
     <div class="card-body">
@@ -237,7 +239,7 @@ function createModal(episodes) {
         </select>
         <label class="modal-label" for="cp-fps">帧率</label>
         <select class="ctl" id="cp-fps">
-          <option value="24">24 fps</option><option value="30">30 fps</option>
+          <option value="16">16 fps</option><option value="24" selected>24 fps</option><option value="30">30 fps</option>
         </select>
         <label class="modal-label" for="cp-mode">合成模式与混音</label>
         <div class="cp-mode-row">
@@ -245,8 +247,16 @@ function createModal(episodes) {
             <option value="standard">正式成片（全部镜头需有已签字视频）</option>
             <option value="animatic">动态故事板预演 Animatic（用关键帧／首帧静帧按计划时长合成）</option>
           </select>
-          <label class="cp-check-opt"><input type="checkbox" id="cp-ducking" checked> BGM 在对白区间自动闪避</label>
+          <label class="cp-check-opt"><input type="checkbox" id="cp-ducking" checked> 配乐在对白和旁白区间自动压低</label>
         </div>
+        <label class="cp-check-opt"><input type="checkbox" id="cp-foley" disabled>
+          叠加已保存的混合拟音</label>
+        <fieldset class="cp-mode-row" style="gap:12px;flex-wrap:wrap">
+          <legend>成片音量（dB）</legend>
+          ${[['dialogue','对白'],['narration','旁白'],['music','配乐']].map(([kind,label]) =>
+            `<label>${label} <input class="ctl u-w-auto" type="number" min="-60" max="12" step="0.5"
+              value="0" data-cp-gain="${kind}" aria-label="${label}音量"></label>`).join('')}
+        </fieldset>
         <!-- 0037：合成前检查。数字与判据都来自服务端同一份规则（precheck.py），
              这一栏只负责摊开给人看并给跳转，不在界面重算一遍。 -->
         <label class="modal-label">合成前检查</label>
@@ -356,6 +366,7 @@ export default {
         </div>`}
       </div>
       ${openId ? '<div id="cp-detail-host"><div class="card mt-card" ><div class="card-body"><p class="hint">正在读成片…</p></div></div></div>' : ''}
+      ${canSubmit ? foleyEditorHtml() : ''}
       ${createModal(episodes)}
     </section>`;
   },
@@ -366,6 +377,12 @@ export default {
       window.dispatchEvent(new CustomEvent('app:go', { detail: 'projects' }));
     });
     if (!store.current) return;
+    let foleyRevision = null;
+    mountFoleyEditor(root.querySelector('[data-foley]'), store.current.id, (revision) => {
+      foleyRevision = revision;
+      const input = root.querySelector('#cp-foley');
+      if (input) input.disabled = !revision;
+    });
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     bindSubChips(root, (i) => { setSub('composition', i); refresh(); });
 
@@ -412,6 +429,11 @@ export default {
             video.play().catch(() => {});
           }));
         }
+        host.querySelector('[data-go-foley-review]')?.addEventListener('click', () => {
+          setSub('review', 1);
+          setParam('review', d.job_id);
+          window.dispatchEvent(new CustomEvent('app:go', {detail:'review'}));
+        });
         host.querySelectorAll('[data-go-job]').forEach((b) => b.addEventListener('click', () => {
           goto('generate', 0);
         }));
@@ -578,7 +600,10 @@ export default {
       try {
         const view = await api.createComposition(store.current.id, {
           episode_id: episodeId, width: res.width, height: res.height,
+          audio_gains_db: Object.fromEntries([...modal.querySelectorAll('[data-cp-gain]')]
+            .map(input => [input.dataset.cpGain,Number(input.value)])),
           fps, mode, bgm_ducking: bgmDucking, idempotency_key: idemKey,
+          foley_revision: modal.querySelector("#cp-foley")?.checked ? foleyRevision : null,
           subtitle_path: modal.querySelector('#cp-sub')?.value || null,
         });
         idemKey = '';

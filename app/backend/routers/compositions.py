@@ -4,11 +4,14 @@
 合成本身由 worker 的子进程跑，接口不在这里等 FFmpeg；这里的 201 只代表
 "成片记录与 Job 都已落库"。
 """
-from fastapi import (APIRouter, Depends, File, HTTPException, Response, UploadFile,
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, Response, UploadFile,
                      status as http_status)
 
 import access
 import jobfiles
+from starlette.responses import FileResponse
+
+from composition import foley_store
 from composition import exporter
 from composition import service as composition_service
 from composition import subtitles
@@ -53,7 +56,10 @@ def create_composition(project_id: int, payload: CompositionIn,
                  user["id"], params={
                      "width": payload.width, "height": payload.height,
                      "fps": payload.fps, "mode": payload.mode,
-                     "bgm_ducking": payload.bgm_ducking},
+                     "bgm_ducking": payload.bgm_ducking,
+                     "foley_revision": payload.foley_revision,
+                     "audio_gains_db": (payload.audio_gains_db.model_dump()
+                                        if payload.audio_gains_db is not None else None)},
                  idempotency_key=payload.idempotency_key,
                  subtitle_path=payload.subtitle_path)
     return CompositionOut(**view)
@@ -154,3 +160,37 @@ def _subtitle_out(project_id: int) -> SubtitleFileOut:
     return SubtitleFileOut(items=jobfiles.list_subtitles(project_id),
                            subtitle_supported=avail["supported"],
                            ffmpeg_hint=avail["hint"])
+
+
+@router.post("/projects/{project_id}/foley-preview")
+def preview_foley(project_id: int, video: UploadFile = File(...), audio: UploadFile = File(...),
+                  user=Depends(require_permission("job:submit"))):
+    from composition.foley_mux import mux
+
+    access.ensure(user, project_id, "write")
+    return mux(video, audio)
+
+
+@router.get("/projects/{project_id}/foley")
+def get_foley(project_id: int, user=Depends(require_permission("job:read"))):
+    access.ensure(user, project_id, "read")
+    return foley_store.latest(project_id)
+
+
+@router.put("/projects/{project_id}/foley")
+def put_foley(project_id: int, recipe: str = Form(...), stems: list[UploadFile] = File(...),
+              user=Depends(require_permission("job:submit"))):
+    access.ensure(user, project_id, "write")
+    return foley_store.save(project_id, recipe, {file.filename or "": file for file in stems})
+
+
+@router.get("/projects/{project_id}/foley/{revision}/{track}")
+def get_foley_source(project_id: int, revision: str, track: str,
+                     user=Depends(require_permission("job:read"))):
+    access.ensure(user, project_id, "read")
+    if track not in foley_store.SOURCES:
+        raise HTTPException(404, "拟音源分轨不存在")
+    path = foley_store.revision_dir(project_id, revision) / f"source-{track}.wav"
+    if not path.is_file():
+        raise HTTPException(404, "拟音源分轨不存在")
+    return FileResponse(path, media_type="audio/wav")

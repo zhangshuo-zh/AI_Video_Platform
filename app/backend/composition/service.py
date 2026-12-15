@@ -106,7 +106,28 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
         raise CompositionInvalid(exc.message, exc.reasons) from exc
     # 参数在时间线之后定：没填分辨率时要按素材那一档出，而素材尺寸只有建好时间线才知道。
     # 原来先算参数再建时间线，默认就永远是配置里的 1280×720——把 640×352 的预览档放大一倍。
+    foley_revision = (params or {}).get("foley_revision")
+    if foley_revision:
+        from fastapi import HTTPException
+
+        from composition.foley_store import freeze
+
+        try:
+            snapshot, tracks = freeze(project_id, foley_revision, timeline["total_duration_ms"])
+        except HTTPException as exc:
+            raise CompositionInvalid(str(exc.detail)) from exc
+        timeline["foley"] = snapshot
+        timeline["audio"] = [*timeline.get("audio", []), *tracks]
     frozen = _params(params, timeline)
+    audio_gains = (params or {}).get("audio_gains_db")
+    if audio_gains is not None or foley_revision:
+        from schemas.composition import CompositionAudioGains
+
+        gains = CompositionAudioGains.model_validate(audio_gains or {}).model_dump()
+        frozen["audio_gains_db"] = gains
+        for clip in timeline["audio"]:
+            if clip["kind"] in gains:
+                clip["gain_db"] = gains[clip["kind"]]
     return episode, timeline, frozen
 
 

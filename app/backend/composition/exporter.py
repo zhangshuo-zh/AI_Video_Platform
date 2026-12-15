@@ -184,6 +184,21 @@ def build_export_bundle_zip(composition_id: int) -> tuple[bytes, str]:
     except ValueError as exc:
         raise composition_service.CompositionInvalid("成片时间线格式损坏") from exc
 
+    foley = timeline.get("foley")
+    approved_media = None
+    if foley:
+        from repositories.jobs import jobs
+        from services.artifact_review import job_review_state
+
+        job = jobs.get(row["job_id"]) if row["job_id"] else None
+        state = job_review_state(job) if job is not None else {}
+        if not any(sign["anchor"] == "artifact" and sign["decision"] == "approved"
+                   for sign in state.get("signatures", [])):
+            raise composition_service.CompositionInvalid("请先在审核中心通过整条成片产物，再导出")
+        approved_media = jobfiles.resolve_artifact(row["output_path"] or "")
+        if not approved_media or composition_service._sha256(approved_media) != row["sha256"]:
+            raise composition_service.CompositionInvalid("已审核的成片文件缺失或已变更")
+
     width = int(row["width"] or params.get("width") or 1280)
     height = int(row["height"] or params.get("height") or 720)
     fps = int(params.get("fps") or 24)
@@ -231,6 +246,25 @@ def build_export_bundle_zip(composition_id: int) -> tuple[bytes, str]:
 
         for _clip, src, export_rel in audio_sources:
             zf.write(src, arcname=export_rel)
+
+        if foley and approved_media:
+            from composition.foley_store import SOURCES, revision_dir
+
+            folder = revision_dir(project_id, foley["revision"])
+            zf.write(approved_media, arcname=f"{ep_tag}.mp4")
+            zf.writestr("foley/composition-mix.json", json.dumps({
+                "bgm_ducking": params.get("bgm_ducking", True),
+                "audio_gains_db": params.get("audio_gains_db", {}),
+                "tracks": [{key: clip.get(key) for key in
+                            ("_export_rel", "kind", "speaker", "start_ms", "duration_ms", "gain_db")}
+                           for clip in audio],
+            }, ensure_ascii=False, indent=2))
+            zf.writestr("foley/workflow.json", json.dumps(foley["recipe"], ensure_ascii=False, indent=2))
+            for name in SOURCES:
+                source = folder / f"source-{name}.wav"
+                if not source.is_file():
+                    raise composition_service.CompositionInvalid(f"冻结的拟音源分轨 {name} 不在了")
+                zf.write(source, arcname=f"foley/{name}.wav")
 
         srt_rel = f"subtitles/{ep_tag}.srt"
         sub_list = timeline.get("subtitles") or []
