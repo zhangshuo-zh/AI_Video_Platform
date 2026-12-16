@@ -176,7 +176,7 @@ def _register_slot_image(prepared: dict, purpose: str, artifact_index: int) -> t
     return {**prepared, "ref_images": images, "image_count": len(images)}, stale_paths
 
 
-def _clean_replaced_images(asset_id: int, paths: list[str]) -> None:
+def clean_replaced_images(asset_id: int, paths: list[str]) -> None:
     for path in paths:
         parts = Path(path).parts
         if len(parts) != 2 or parts[0] != str(asset_id) or parts[1] == "..":
@@ -219,7 +219,7 @@ def import_generated_image_tx(asset, payload: AssetImageImportIn, *,
                 asset_import_recovery.discard(prepared["_import_marker"])
                 raise
             asset_import_recovery.committed(out.pop("_import_marker"))
-            _clean_replaced_images(asset["id"], stale_paths)
+            clean_replaced_images(asset["id"], stale_paths)
     return out
 
 

@@ -62,6 +62,7 @@ async function renderDocs(tab, subRow) {
         const data = await api.docContent(current.id);
         editor.draft = data.content;
         editor.draftVersion = data.version;
+        if (editor.draftFor !== current.id) editor.briefDraft = null;
         editor.draftFor = current.id;
         editor.serverCopy = null;
         editor.dirty = false;

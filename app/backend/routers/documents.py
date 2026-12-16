@@ -28,11 +28,11 @@ from models import (DocAiApplyIn, DocAiApplyOut, DocAiJobOut, DocAiOptionsOut, D
                     DocumentUpdateIn, JOB_STATUSES)
 from repositories.content import episodes as episode_repo
 from repositories.documents import documents as docs
-from schemas.documents import (ProjectDraftOptionsOut, ProjectDraftPreviewOut,
+from schemas.documents import (DocumentBriefIn, ProjectDraftOptionsOut, ProjectDraftPreviewOut,
                                 ProjectDraftSubmitIn, ProjectSummaryOptionsOut,
                                 ProjectSummaryPreviewOut, ProjectSummarySubmitIn)
 from services import doc_ai as draft_service
-from workspace import PathError, path_of
+from workspace import PathError, atomic_write, path_of, workspace_write
 
 def _git_detail(prefix: str, err: Exception) -> str:
     """把 `git` 的原话拼进 5xx 文案，但**先把路径脱敏**。
@@ -135,7 +135,7 @@ def get_document(doc_id: int, user=Depends(require_permission("doc:read"))) -> D
 
 
 @router.put("/documents/{doc_id}", response_model=DocumentOut)
-@router.patch("/documents/{doc_id}", response_model=DocumentOut)
+@workspace_write()
 def update_document(doc_id: int, payload: DocumentUpdateIn,
                     user=Depends(require_permission("doc:write"))) -> DocumentOut:
     """改标题、挂靠的分集、简介与文末引子。**不改路径**（改名不挪文件，理由见仓储层）。"""
@@ -151,6 +151,23 @@ def update_document(doc_id: int, payload: DocumentUpdateIn,
     return DocumentOut.from_row(updated)
 
 
+@router.patch("/documents/{doc_id}", response_model=DocumentOut)
+def patch_document(doc_id: int, payload: DocumentUpdateIn | DocumentBriefIn,
+                   user=Depends(require_permission("doc:write"))) -> DocumentOut:
+    if isinstance(payload, DocumentUpdateIn):
+        return update_document(doc_id, payload, user)
+    # 和改名、移集共用写锁。简介回写不能带回页面中已过时的标题与集号。
+    with workspace_write():
+        row = _load(doc_id, user, "write")
+        if (row["summary"].strip(), row["outro"].strip()) != (payload.base_summary, payload.base_outro):
+            raise HTTPException(status_code=409, detail="简介或引子已被修改，请保留当前输入，刷新后比对。")
+        updated = docs.update_meta(doc_id, row["title"], row["episode_id"],
+                                   summary=payload.summary, outro=payload.outro)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="文档不存在")
+        return DocumentOut.from_row(updated)
+
+
 @router.patch("/documents/{doc_id}/status", response_model=DocumentOut)
 def set_doc_status(doc_id: int, payload: DocStatusIn,
                    user=Depends(require_permission("doc:write"))) -> DocumentOut:
@@ -164,6 +181,7 @@ def set_doc_status(doc_id: int, payload: DocStatusIn,
 
 
 @router.delete("/documents/{doc_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+@workspace_write()
 def delete_document(doc_id: int, user=Depends(require_permission("doc:write"))) -> None:
     """删文档：从历史里摘掉这一条正文，元数据与锁一起删。
 
@@ -172,20 +190,25 @@ def delete_document(doc_id: int, user=Depends(require_permission("doc:write"))) 
     要找回来说一声就行。真正的不可逆删除不该由"写文档"这个权限点拿到。
     """
     row = _load(doc_id, user, "write")
+    rel = row["rel_path"]
     try:
-        gitrepo.remove_file(row["rel_path"], f"删除文档：{row['title']}", actor_name(user))
+        target = path_of(rel)
+    except PathError as err:
+        raise HTTPException(status_code=409, detail=f"文档路径不安全，未删除：{err}") from err
+    original = target.read_bytes() if target.is_file() else None
+    removed = False
+    try:
+        gitrepo.remove_file(rel, f"删除文档：{row['title']}", actor_name(user))
+        target.unlink(missing_ok=True)
+        docs.delete(doc_id)
+        removed = True
     except gitrepo.GitError as err:
-        # 历史记不上就不删元数据：留着行、文件也留着，让人能再试一次，
-        # 而不是留下"库里说没了、盘上还有一份"的对不上状态。
-        # 回的是脱敏后的 git 原话（见 `_git_detail`）。
         raise HTTPException(status_code=500,
-                            detail=_git_detail("Git 没记上这笔删除，文档保持原样：",
-                                               err))
-    try:
-        path_of(row["rel_path"]).unlink(missing_ok=True)
-    except PathError:
-        pass
-    docs.delete(doc_id)
+                            detail=_git_detail("Git 没记上这笔删除，文档保持原样：", err)) from err
+    finally:
+        # git rm 成功之后，提交或元数据删除仍可能失败。只恢复原来存在的正文。
+        if not removed and original is not None and not target.exists():
+            atomic_write(rel, original)
 
 
 @router.get("/documents/{doc_id}/content", response_model=DocContentOut)
@@ -222,7 +245,8 @@ def save_content(doc_id: int, payload: DocContentIn,
         result = services.save_content(row, payload.content, payload.expected_version,
                                        actor_name(user), user["id"], LOCK_MINUTES)
     except services.Conflict as err:
-        raise HTTPException(status_code=409, detail=str(err)) from err
+        raise HTTPException(status_code=409, detail=str(err),
+                            headers={"X-Current-Version": err.current_version}) from err
     except services.LockHeld as err:
         # 423 = 现在轮不到你写；和 409（你手上的太旧）分开，
         # 因为人要做的动作不同：一个是去比对，一个是等对方松手
@@ -245,6 +269,7 @@ def save_content(doc_id: int, payload: DocContentIn,
 
 
 @router.post("/documents/{doc_id}/lock", response_model=DocLockOut)
+@workspace_write()
 def acquire_lock(doc_id: int, user=Depends(require_permission("doc:write"))) -> DocLockOut:
     """拿编辑锁（前端在开始打字时调一次，之后每次保存自动续期）。
 
@@ -263,6 +288,7 @@ def acquire_lock(doc_id: int, user=Depends(require_permission("doc:write"))) -> 
 
 
 @router.delete("/documents/{doc_id}/lock", response_model=DocLockOut)
+@workspace_write()
 def release_lock(doc_id: int, user=Depends(require_permission("doc:write"))) -> DocLockOut:
     """放锁。只有持锁人放得掉（仓储层里判），管理员也不给强放——
     锁 15 分钟自己会松，为这个加一条特权没意义。"""

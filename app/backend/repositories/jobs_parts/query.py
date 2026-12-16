@@ -41,7 +41,7 @@ class JobsQueryMixin:
 
 
     def _latest_by_shot(self, episode_id: int | list[int], capability: str,
-                        statuses: tuple[str, ...] | None = None
+                        statuses: tuple[str, ...] | None = None, *, review_only: bool = False
                         ) -> dict[int, sqlite3.Row]:
         """每镜 id 最大的那条作业；`statuses` 给了就只在这些状态里取。
 
@@ -52,7 +52,8 @@ class JobsQueryMixin:
         if not episode_ids:
             return {}
         episodes = ",".join("?" for _ in episode_ids)
-        sql = f"""SELECT j.* FROM job j
+        fields = "j.id, j.project_id, j.shot_id, j.result_paths_json" if review_only else "j.*"
+        sql = f"""SELECT {fields} FROM job j
                    JOIN (SELECT shot_id, MAX(id) AS mid FROM job
                           WHERE episode_id IN ({episodes}) AND capability = ?
                             AND shot_id IS NOT NULL{{extra}}
@@ -84,9 +85,9 @@ class JobsQueryMixin:
         return self._latest_by_shot(episode_id, "video", ("succeeded",))
 
 
-    def latest_succeeded_videos_by_episodes(self, episode_ids: list[int]) -> dict[int, sqlite3.Row]:
+    def latest_succeeded_videos_by_episodes(self, episode_ids: list[int], *, review_only: bool = False) -> dict[int, sqlite3.Row]:
         """跨集批量读，复用同一个 MAX(id) 选择器，不按集循环回库。"""
-        return self._latest_by_shot(episode_ids, "video", ("succeeded",))
+        return self._latest_by_shot(episode_ids, "video", ("succeeded",), review_only=review_only)
 
 
     def video_reference_receipts(self, project_id: int) -> list[sqlite3.Row]:

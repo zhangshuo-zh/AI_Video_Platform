@@ -18,7 +18,7 @@ const selection = { pickedEpisodeId: null, pickedDocId: null, docTreeCollapsed: 
  */
 
 function emptyEditor() {
-  return { draft: null, draftFor: null, draftVersion: null, serverCopy: null,
+  return { briefDraft: null, draft: null, draftFor: null, draftVersion: null, serverCopy: null,
     notice: '', lockWarn: '', dirty: false, locking: false };
 }
 const editor = emptyEditor();

@@ -55,10 +55,7 @@ def concurrency_now(*, running_by_resource: dict[str, int] | None = None) -> dic
     import concurrency_plan
 
     saved = worker_limit.get()
-    # 库里没有值＝没人设过，报 None 而不是 1：这两件事在界面上要有区别。
-    global_max = (saved or {}).get("global")
-    per = (saved or {}).get("per") or {}
-    effective = {"global": global_max if global_max is not None else config.WORKER_MAX_GLOBAL, "per": per}
+    effective = config.effective_worker_limits(saved)
     assessment = concurrency_plan.assess(
         limits=effective, rows=_concurrency_samples(),
         running_now=running_by_resource if running_by_resource is not None else _running_resources())
@@ -86,7 +83,7 @@ def _concurrency_out(saved: dict | None, assessment: dict) -> dict:
     global_max = (saved or {}).get("global")
     per = (saved or {}).get("per") or {}
     source = "web" if global_max is not None or per else "default"
-    effective = {"global": global_max if global_max is not None else config.WORKER_MAX_GLOBAL, "per": per}
+    effective = config.effective_worker_limits(saved)
     return {
         "global_max": global_max,
         "per": {str(k): int(v) for k, v in per.items()},

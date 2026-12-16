@@ -61,7 +61,7 @@ class TestEstimate:
                 _row("image", "mflux", 1448 * 1024),
                 _row("audio", "voxcpm2", 422 * 1024),
                 _row("text", "deepseek", 28 * 1024)]
-        out = cp.assess(limits={"global": 8, "per": {}}, rows=rows,
+        out = cp.assess(limits={"global": 8, "per": {"video": 8}}, rows=rows,
                         total_mb=16384)
         assert out["verdict"] == "over"
         # 那句话必须带数字，不能只说"有风险"——人要能自己复核
@@ -264,7 +264,7 @@ class TestService:
                     (json.dumps({"child_peak_rss_sampled_kb": 8 * 1024 * 1024}),))
 
         with pytest.raises(Exception) as exc:
-            svc.set_concurrency(WorkerLimitIn(global_max=8))
+            svc.set_concurrency(WorkerLimitIn(global_max=8, per={"video": 8}))
         assert "内存溢出风险" in str(exc.value)
         # 必须**没写进库**：拦在保存之前，不是存完再报警
         assert wl.get() is None, "被拒之后库里不该留下值"
@@ -286,7 +286,7 @@ class TestService:
                                'succeeded',?,datetime('now'),datetime('now'),datetime('now'))""",
                     (json.dumps({"child_peak_rss_sampled_kb": 8 * 1024 * 1024}),))
         out = svc.set_concurrency(
-            WorkerLimitIn(global_max=8, acknowledge_risk=True))
+            WorkerLimitIn(global_max=8, per={"video": 8}, acknowledge_risk=True))
         assert out["assessment"]["verdict"] == "over"
         assert wl.get()["global"] == 8
 
@@ -318,7 +318,7 @@ class TestService:
                        VALUES (NULL,'video','video_local','local','fastmetal','m',
                                'succeeded',?,datetime('now'),datetime('now'),datetime('now'))""",
                     (json.dumps({"child_peak_rss_sampled_kb": 8 * 1024 * 1024}),))
-        svc.set_concurrency(WorkerLimitIn(global_max=8, acknowledge_risk=True))
+        svc.set_concurrency(WorkerLimitIn(global_max=8, per={"video": 8}, acknowledge_risk=True))
         status = svc.worker_status(None)
         codes = [a["code"] for a in status["alerts"]]
         assert "concurrency_over_memory" in codes, f"告警里没有这一条：{codes}"
@@ -348,7 +348,7 @@ class TestGlobalCapSemantics:
         import concurrency_plan as cp
         rows = [_row("video", "fastmetal", 2038 * 1024),
                 _row("text", "deepseek", 28 * 1024)]
-        out = cp.assess(limits={"global": 2, "per": {}}, rows=rows, total_mb=16384)
+        out = cp.assess(limits={"global": 2, "per": {"video": 2}}, rows=rows, total_mb=16384)
         # 2 × 2038 × 1.15 = 4687.4 → 4687
         assert out["estimated_need_mb"] == 4687, (
             f"应只算 2 个名额（全给最贵的 video），实得 {out['estimated_need_mb']}")
@@ -362,7 +362,7 @@ class TestGlobalCapSemantics:
         rows = [_row("video", "fastmetal", 2000 * 1024),
                 _row("image", "mflux", 1400 * 1024),
                 _row("text", "deepseek", 25 * 1024)]
-        out = cp.assess(limits={"global": 3, "per": {}}, rows=rows, total_mb=32768)
+        out = cp.assess(limits={"global": 3, "per": {"video": 3}}, rows=rows, total_mb=32768)
         # 3 个名额全给 video：3 × 2000 × 1.15 = 6900
         assert out["estimated_need_mb"] == 6900
         assert sum(d["slots"] for d in out["detail"]) == 3
@@ -373,7 +373,7 @@ class TestGlobalCapSemantics:
         import concurrency_plan as cp
         rows = [_row("video", "fastmetal", 2000 * 1024),
                 _row("image", "mflux", 1400 * 1024)]
-        out = cp.assess(limits={"global": 4, "per": {"video": 1}},
+        out = cp.assess(limits={"global": 4, "per": {"video": 1, "image": 3}},
                         rows=rows, total_mb=32768)
         by = {d["class"]: d for d in out["detail"]}
         assert by["video"]["slots"] == 1, "声明的 video=1 没被尊重"
@@ -383,7 +383,7 @@ class TestGlobalCapSemantics:
         import concurrency_plan as cp
         rows = [_row("video", "fastmetal", 2000 * 1024),
                 _row("image", "mflux", 1400 * 1024)]
-        out = cp.assess(limits={"global": 2, "per": {"video": 0}},
+        out = cp.assess(limits={"global": 2, "per": {"video": 0, "image": 2}},
                         rows=rows, total_mb=32768)
         by = {d["class"]: d for d in out["detail"]}
         assert "video" not in by, "video=0 表示这一类不接活，不该出现在占用里"
@@ -449,3 +449,25 @@ class TestGlobalZeroSaysTheTruth:
                         total_mb=16384)
         assert out["verdict"] in ("safe", "tight", "over"), out["verdict"]
         assert len(out["detail"]) == 1
+
+
+def test_default_caps_match_claim_and_preserve_zero(monkeypatch):
+    import config
+    import concurrency_plan as cp
+    from services.jobs_pkg import monitor
+
+    defaults = dict.fromkeys(config.RESOURCE_CLASSES, 1)
+    monkeypatch.setattr(config, "WORKER_MAX_PER_RESOURCE", defaults)
+    rows = [_row("video", "fastmetal", 5000 * 1024), _row("image", "mflux", 1000 * 1024),
+            _row("text", "ollama", 100 * 1024)]
+    out = cp.assess(limits={"global": 3, "per": {}}, rows=rows, total_mb=16384)
+    assert out["estimated_need_mb"] == 7015
+    assert out["without_class_caps_mb"] == 17250
+    assert out["verdict"] == "safe"
+    assert {d["class"]: d["slots"] for d in out["detail"]} == {"video": 1, "image": 1, "text": 1}
+    report = monitor._concurrency_out({"global": 3, "per": {}}, out)
+    assert report["per"] == {} and report["effective"]["per"] == defaults
+    defaults["image"] = 2
+    out = cp.assess(limits={"global": 3, "per": {"video": 0}}, rows=rows, total_mb=16384)
+    assert out["estimated_need_mb"] == 2415
+    assert {d["class"]: d["slots"] for d in out["detail"]} == {"image": 2, "text": 1}

@@ -1,7 +1,9 @@
 import gitrepo
 import hashlib
 
+from db import transaction
 from log import get_logger
+from workspace import workspace_write
 
 from config import DOC_MAX_BYTES, LOCK_MINUTES
 from datetime import datetime
@@ -56,6 +58,7 @@ def _tend(content: str) -> str:
 
 
 
+@workspace_write()
 def create_document(project_id: int, episode_id: int | None, kind: str,
                     title: str, content: str, actor: str, *,
                     commit_message: str | None = None,
@@ -69,18 +72,25 @@ def create_document(project_id: int, episode_id: int | None, kind: str,
     content = _tend(content)
     if len(content.encode("utf-8")) > DOC_MAX_BYTES:
         raise DocTooLarge(f"正文超过 {DOC_MAX_BYTES // 1024} KB，先分文档再写")
-    # 路径"被占"有两种：库里还有这行，或者这行删了但 Git 历史里还记着这个文件。
-    # 后者也要算占——否则同名重建会接上上一份稿的提交历史（见 gitrepo.path_has_history）
+    # 保留手工放入、尚未登记的稿件，也避开已删除文件在 Git 中使用过的路径。
     rel_path = plan_rel_path(project_id, kind, title,
-                             lambda p: docs.path_taken(p) or gitrepo.path_has_history(p))
+                             lambda p: path_of(p).exists() or docs.path_taken(p) or gitrepo.path_has_history(p))
     atomic_write(rel_path, content)
+    target = path_of(rel_path)
+    written = target.stat()
+
+    def discard_own_file():
+        # 外部编辑器也可修改工作区。文件被替换或已登记时保留。
+        if target.is_file() and target.stat() == written and not docs.path_taken(rel_path):
+            target.unlink(missing_ok=True)
+
     try:
         commit = gitrepo.commit_file(
             rel_path, commit_message or f"新建 {kind}：{title}", actor)
     except gitrepo.GitError:
         # 提交不上就撤销整个动作：文件删掉、不建行。
         # 留下一个没有历史的文件，等于把"正文有、历史无"这种状态塞进工作区。
-        path_of(rel_path).unlink(missing_ok=True)
+        discard_own_file()
         raise
     try:
         row = docs.create(project_id, episode_id, kind, title, rel_path, commit,
@@ -88,7 +98,7 @@ def create_document(project_id: int, episode_id: int | None, kind: str,
     except Exception as exc:
         # 补偿边界必须覆盖编程错误，完成回滚／清理后继续向上传播。
         get_logger(__name__).warning("operation_rollback error=%s", type(exc).__name__)
-        path_of(rel_path).unlink(missing_ok=True)
+        discard_own_file()
         raise
     return {"row": row, "content": content, "version": version_token(content),
             "commit": commit}
@@ -96,6 +106,7 @@ def create_document(project_id: int, episode_id: int | None, kind: str,
 
 
 
+@workspace_write()
 def save_content(doc, content: str, expected_version: str, actor: str,
                  user_id: int, minutes: int = LOCK_MINUTES,
                  commit_message: str | None = None) -> dict:
@@ -109,6 +120,10 @@ def save_content(doc, content: str, expected_version: str, actor: str,
     if len(content.encode("utf-8")) > DOC_MAX_BYTES:
         raise DocTooLarge(f"正文超过 {DOC_MAX_BYTES // 1024} KB，先分文档再写")
 
+    latest = docs.get(doc["id"])
+    if latest is None or latest["rel_path"] != doc["rel_path"]:
+        raise Conflict("文档已删除或路径已改变，请刷新列表。")
+    doc = latest
     # 拿磁盘上的现状算令牌，而不是拿库里的 git_commit：理由见 version_token
     current = read_file(doc["rel_path"])
     current_token = version_token(current)
@@ -137,8 +152,11 @@ def save_content(doc, content: str, expected_version: str, actor: str,
         # Git 提交失败。规格 02 §6.1 给了两条路：回滚文件，或保留未应用的结果。
         # 这里两条一起做——先把正文退回刚才读到的那一份（工作区和库重新对齐），
         # 再把这次没提上去的内容另存一份到工作区外面（人不用重敲）。
-        atomic_write(doc["rel_path"], current)
         saved = preserve_unapplied(doc, content)
+        if read_file(doc["rel_path"]) != content:
+            raise GitSaveFailed(describe_path(
+                f"Git 提交失败，磁盘正文已有其他修改。你的内容另存在 {saved}。")) from exc
+        atomic_write(doc["rel_path"], current)
         # 整句过一道 describe：这句要原样进 HTTP 500 的 detail，
         # 而 git 的 stderr 常把仓库绝对路径写进去（"… is outside repository"），
         # 另存位置也是绝对路径。家目录和安装路径不该跟着一条错误消息出门，
@@ -150,8 +168,24 @@ def save_content(doc, content: str, expected_version: str, actor: str,
     # commit 为 None 表示"内容和上一版一模一样"：不写库、不推 updated_at——
     # 那一列的语义是"内容动过"，点一下保存什么都没改却把时间推走，等于让界面说谎。
     # 直接把现状回给前端，前端那行"改动"就不会跳。
-    row = docs.save(doc["id"], commit) if commit else docs.get(doc["id"])
-    docs.renew_on_save(doc["id"], user_id, minutes)
+    registered = False
+    try:
+        with transaction():
+            row = docs.save(doc["id"], commit) if commit else docs.get(doc["id"])
+            if row is None:
+                raise Conflict("文档已删除，请刷新列表。")
+            docs.renew_on_save(doc["id"], user_id, minutes)
+        registered = True
+    finally:
+        # 登记包括事务提交。失败时用补偿提交还原本次写入，保留原始异常和版本历史。
+        if not registered and commit:
+            try:
+                if read_file(doc["rel_path"]) == content:
+                    atomic_write(doc["rel_path"], current)
+                    gitrepo.commit_file(doc["rel_path"], "登记失败，恢复原稿", actor)
+            except (OSError, gitrepo.GitError) as rollback:
+                get_logger(__name__).error("document_restore_failed doc=%s error=%s",
+                                           doc["id"], type(rollback).__name__)
     return {"row": row, "version": version_token(content), "commit": commit,
             "changed": commit is not None}
 
@@ -165,6 +199,6 @@ def preserve_unapplied(doc, content: str) -> str:
     `describe_path`，人看到的是 `data/unapplied/…`，不是部署机的家门。
     """
     target = unapplied_dir() / (
-        f"doc{doc['id']}-{datetime.now():%Y%m%d-%H%M%S}.md")
+        f"doc{doc['id']}-{datetime.now():%Y%m%d-%H%M%S-%f}.md")
     target.write_text(content, encoding="utf-8")
     return str(target)

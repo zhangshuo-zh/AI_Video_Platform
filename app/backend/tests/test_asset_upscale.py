@@ -156,3 +156,37 @@ def test_removed_during_upscale_cleans_file(setup_asset, monkeypatch):
     response = client.post(f'/api/assets/{aid}/images/upscale', json={'path': old})
     assert response.status_code == 404
     assert set((FILES_DIR / str(aid)).iterdir()) == before
+
+
+@pytest.mark.parametrize("frame", ["first_frame_image", "last_frame_image"])
+def test_upscale_keeps_shot_image(setup_asset, monkeypatch, frame):
+    from repositories.content import assets, episodes, shots
+
+    client, aid, old = setup_asset
+    episode = episodes.create(assets.get(aid)["project_id"], "引用原图")
+    shot = shots.create(episode["id"], "引用", "", 3.0, [aid], **{frame: "/files/" + old})
+    original = (FILES_DIR / old).read_bytes()
+    mock_comfy(monkeypatch, png())
+    result = client.post(f"/api/assets/{aid}/images/upscale", json={"path": old})
+    assert result.status_code == 200
+    assert shots.get(shot["id"])[frame] == "/files/" + old
+    assert (FILES_DIR / old).read_bytes() == original
+    assert (FILES_DIR / result.json()["new_path"]).is_file()
+
+
+@pytest.mark.parametrize("uncertain", [True, False])
+def test_upscale_cleanup_is_best_effort(setup_asset, monkeypatch, uncertain):
+    from repositories.content import assets
+
+    def check(path):
+        if uncertain:
+            return None
+        raise OSError("磁盘暂不可用")
+
+    client, aid, old = setup_asset
+    monkeypatch.setattr(assets, "image_reference_state", check)
+    mock_comfy(monkeypatch, png())
+    result = client.post(f"/api/assets/{aid}/images/upscale", json={"path": old})
+    assert result.status_code == 200
+    assert (FILES_DIR / old).is_file()
+    assert (FILES_DIR / result.json()["new_path"]).is_file()

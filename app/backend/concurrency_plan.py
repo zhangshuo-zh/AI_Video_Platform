@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import os
 
-from config import RESOURCE_CLASSES
+from config import RESOURCE_CLASSES, effective_worker_limits
 
 # 每类资源取最近多少条成功作业当样本。与 diskplan 的 SAMPLE_LIMIT 同量级：
 # 要的是"这台机器上这类的典型占用"，取最近一批就够，不为一次页面打开扫全表。
@@ -132,17 +132,14 @@ def assess(*, limits: dict | None, rows: list[dict] | None = None,
     `limits` 与 `claim_next` 收的是同一个形状：`{"global": 2, "per": {...}}`。
     返回体里的 `verdict` 是 safe／tight／over，`sentence` 给人看的那一句。
     """
-    limits = limits or {}
+    limits = effective_worker_limits(limits)
     total = total_memory_mb() if total_mb is None else int(total_mb)
-    per = {k: int(v) for k, v in (limits.get("per") or {}).items()}
-    global_max = int(limits.get("global") or 0)
+    per = limits["per"]
+    global_max = limits["global"]
 
     samples = samples_by_class(rows)
     per_class_mb = {k: round(sum(v) / len(v) / MB) for k, v in samples.items()}
 
-    # 没给某一类的显式上限时，按"全局上限条都落在最贵那一类"来估最坏情况——
-    # 这是保守方向：真实情况多半分散在不同类。反过来按最便宜估，就会在
-    # "8 条全是视频"时给出"安全"的错误结论。
     worst_class = max(per_class_mb, key=lambda key: per_class_mb[key]) if per_class_mb else ""
     worst_mb = per_class_mb.get(worst_class, 0) if per_class_mb else 0
 
@@ -150,21 +147,9 @@ def assess(*, limits: dict | None, rows: list[dict] | None = None,
     # 都在峰值附近最坏，平均会把尖峰抹平）
     peak_by_class = {k: round(max(v) / MB) for k, v in samples.items()}
 
-    # **估算口径修正（2026-11-10 复核）**：原来的算法是
-    #     for cls: need += peak[cls] * (per.get(cls) or global_max)
-    # 也就是"每一类都能各自占满 global_max 条"。这是错的：
-    # `claim_next` 的并发语义是**总数**受 `global` 约束（见 lease.py 里
-    # `if sum(active.values()) >= max_global: return None`），
-    # 各类上限只是在该总数之下再分层限制。逐类各乘 global 会把上限放大
-    # 「资源类数」倍——本机 16 GB、4 类有样本，实测高估 **1.9 倍**，
-    # 后果是把本来放得下的配置判成"会溢出"（global=3 真实最坏 6.0 GB，
-    # 旧算法算成 11.5 GB → 直接报 over）。这种"狼来了"式的告警，
-    # 人会学会一路点"我知道风险"，真危险时就不看了。
-    #
-    # 正确的上界：**总数不超过 global_max，且每类不超过自己的上限**。
-    # 最坏情况是"把名额全给最贵的那一类"（因为各类之间争的是同一个总数），
-    # 所以按单价从高到低贪心填满 global_max 个名额，得到的是真上界。
-    # 某类被显式设成 0 就是"这类不接活"，名额根本不经过它。
+    # 先满足单条成本最高的资源类，所有类共享 global 个名额。
+    # 保留忽略分类限制时的保守参考值，网页风险确认只依据实际合并后的上限。
+    unbounded_by_class = round(max(peak_by_class.values(), default=0) * global_max * SAFETY_RATIO)
     need_mb = 0
     detail: list[dict] = []
     capacity = max(0, int(global_max))
@@ -173,8 +158,7 @@ def assess(*, limits: dict | None, rows: list[dict] | None = None,
         unit = peak_by_class.get(cls)
         if unit is None:
             continue
-        # 这类最多能占几个名额：显式上限（含 0）优先，否则就是全局上限
-        slots = int(per[cls]) if cls in per else capacity
+        slots = per[cls]
         if slots <= 0:
             continue
         candidates.append((unit, cls, slots))
@@ -219,6 +203,12 @@ def assess(*, limits: dict | None, rows: list[dict] | None = None,
             sentence = ("全局并发上限现在是 0：worker 一条作业都不会领，"
                         "队列会一直堆着。这不是估不出来，是这个值本身把并发关掉了；"
                         "要让活跑起来就得把它设成 ≥ 1")
+        elif not any(per.values()):
+            verdict = "unknown"
+            sentence = "所有资源类的并发上限均为 0，Worker 不会领取作业"
+        elif peak_by_class:
+            verdict = "unknown"
+            sentence = "有内存样本的资源类均已暂停领取，其他资源类暂时缺少样本"
         else:
             verdict = "unknown"
             sentence = ("这台机器还没跑过任何带内存读数的作业，估不出并发要多少；"
@@ -250,6 +240,7 @@ def assess(*, limits: dict | None, rows: list[dict] | None = None,
         "reserved_mb": reserved_mb,
         "available_mb": available_mb,
         "estimated_need_mb": need_mb,
+        "without_class_caps_mb": unbounded_by_class,
         "headroom_mb": headroom_mb,
         "safety_ratio": SAFETY_RATIO,
         "peak_by_class_mb": peak_by_class,

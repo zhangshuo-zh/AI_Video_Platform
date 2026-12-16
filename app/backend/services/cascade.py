@@ -7,7 +7,7 @@ from paths import listdir_empty, resolve_within
 from repositories.content import episodes as episode_repo, variants
 from repositories.documents import documents as docs
 from repositories.projects import projects as project_repo
-from workspace import PathError, path_of
+from workspace import PathError, path_of, workspace_write
 
 from .errors import MAX_TAGS, MAX_TAG_LEN
 
@@ -42,12 +42,32 @@ def delete_project_cascade(project_id: int, actor: str = "平台") -> None:
     # 两份图清单都要收：asset.ref_images 是基础参考图，形态的图存在 asset_variant
     # 那一列里（0033）。只看前者删项目，形态图会变成没人认领的孤儿文件。
     images = project_repo.asset_images(project_id) + variants.images_by_project(project_id)
-    doc_paths = docs.paths_by_project(project_id)
-    # 作业行与它的日志／产物目录**不跟着删**（0039）：`job.project_id` 是
-    # ON DELETE SET NULL，行留在库里，文件留在 jobs/<id>/ 下。
-    # 钱花了账要留着——《系统使用说明书》§2.5 与 §3.2 承诺的就是这一条。
-    project_repo.delete(project_id)
+    with workspace_write():
+        doc_paths = docs.paths_by_project(project_id)
+        # 作业行与它的日志／产物目录**不跟着删**（0039）：`job.project_id` 是
+        # ON DELETE SET NULL，行留在库里，文件留在 jobs/<id>/ 下。
+        # 钱花了账要留着——《系统使用说明书》§2.5 与 §3.2 承诺的就是这一条。
+        project_repo.delete(project_id)
 
+        for rel in doc_paths:
+            try:
+                gitrepo.remove_file(rel, f"删除项目 {project_id} 的稿件：{rel}", actor)
+            except gitrepo.GitError:
+                pass          # 历史记不上不该挡住删项目；下面的 unlink 会把文件本身收掉
+            try:
+                manuscript = path_of(rel)
+                if manuscript.is_file():
+                    manuscript.unlink()
+            except PathError:
+                pass          # 库里躺着一条越界路径是脏数据，正好不在我们的删除范围里
+        # 项目目录空了顺手收掉，工作区不会攒出一堆 p17/ 这种空壳
+        for rel in doc_paths:
+            try:
+                folder = path_of(rel).parent
+                if listdir_empty(folder):
+                    folder.rmdir()
+            except PathError:
+                pass
     # 上传的图落在 FILES_DIR/<资产id>/ 下（content.py 上传接口），文件清完
     # 把空了的资产目录也收掉；目录里还有别的东西就留着，不越界。
     asset_dirs: set[Path] = set()
@@ -71,25 +91,6 @@ def delete_project_cascade(project_id: int, actor: str = "平台") -> None:
         if listdir_empty(shot_dir):
             shot_dir.rmdir()
 
-    for rel in doc_paths:
-        try:
-            gitrepo.remove_file(rel, f"删除项目 {project_id} 的稿件：{rel}", actor)
-        except gitrepo.GitError:
-            pass          # 历史记不上不该挡住删项目；下面的 unlink 会把文件本身收掉
-        try:
-            target = path_of(rel)
-            if target.is_file():
-                target.unlink()
-        except PathError:
-            pass          # 库里躺着一条越界路径是脏数据，正好不在我们的删除范围里
-    # 项目目录空了顺手收掉，工作区不会攒出一堆 p17/ 这种空壳
-    for rel in doc_paths:
-        try:
-            folder = path_of(rel).parent
-            if listdir_empty(folder):
-                folder.rmdir()
-        except PathError:
-            pass
     # 字幕不在某个 Job 名下，是按项目存的，得单独收——不然删掉项目后
     # data/jobs/subtitles/<旧项目id>/ 会永远留在盘上，备份越背越重还没人能看见它
     jobfiles.remove_project_subtitles(project_id)
@@ -102,6 +103,7 @@ def delete_project_cascade(project_id: int, actor: str = "平台") -> None:
 
 
 
+@workspace_write()
 def delete_episode_cascade(episode_id: int, actor: str = "平台") -> bool:
     """删一集，并把它名下稿件的正文从工作区一起摘掉。
 

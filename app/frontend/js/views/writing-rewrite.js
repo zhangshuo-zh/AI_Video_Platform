@@ -1,3 +1,4 @@
+import { submitTextJob } from '../submission.js';
 import { editor, selection } from './writing-state.js';
 import { confirmDanger, bindModalDismiss, escapeHtml } from '../util.js';
 import { modelGridHtml, syncModelGrid } from './writing-model-picker.js';
@@ -473,12 +474,13 @@ async function submitAi(root) {
     setErr('先勾选"确认按供应商计费"，再提交');
     return;
   }
+  const owner = ai;
   ai.busy = true;
   const btn = root.querySelector('#ai-submit');
   if (btn) btn.disabled = true;
   setErr('');
   try {
-    const job = await api.docAiSubmit(ai.docId, {
+    const job = await submitTextJob(owner, api.docAiSubmit, owner.docId, {
       operation: ai.operation,
       instruction: ai.instruction,
       scope: ai.scope,
@@ -498,17 +500,17 @@ async function submitAi(root) {
       },
       user_confirmed_cloud: !isLocal,
     });
+    if (owner !== ai || !root.isConnected) return;
     ai.jobId = job.job_id;
     ai.preview = { ...job, can_apply: false, conflict: false, diff: '', content: '',
                    note: '作业已排队，原文现在一个字都没变。' };
     paintAiPreview(root);
     pollAi(root, ai.docId, job.job_id);
   } catch (err) {
-    setErr(err.message);
+    if (owner === ai) setErr(err.message);
   } finally {
-    if (ai) ai.busy = false;
-    const again = root.querySelector('#ai-submit');
-    if (again) again.disabled = false;
+    owner.busy = false;
+    if (owner === ai && btn) btn.disabled = false;
   }
 }
 

@@ -31,6 +31,14 @@ class DocumentUpdateIn(BaseModel):
 
 
 
+class DocumentBriefIn(BaseModel, extra="forbid"):
+    """只保存简介和引子，基于打开编辑框时看到的两项原值。"""
+    summary: str = Field(max_length=1000)
+    outro: str = Field(max_length=500)
+    base_summary: str = Field(max_length=1000)
+    base_outro: str = Field(max_length=500)
+
+
 class DocStatusIn(BaseModel):
     status: DocStatus
 
@@ -152,7 +160,13 @@ class DocAiOptionsOut(BaseModel):
 
 
 
-class DocAiSubmitIn(BaseModel):
+class _TextSubmission(BaseModel):
+    # 未升级的调用方可省略。重试复用同一标识，主动重做则换新。
+    idempotency_key: str | None = Field(default=None, max_length=120,
+                                        pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class DocAiSubmitIn(_TextSubmission):
     """提交一次文档 AI 操作。
 
     `start/end` 是前端选区偏移，`selection_text` 用来做第二重校验；
@@ -278,7 +292,7 @@ class ProjectDraftOptionsOut(BaseModel):
     default_affix_count: int = 0
 
 
-class ProjectDraftSubmitIn(BaseModel):
+class ProjectDraftSubmitIn(_TextSubmission):
     """提交一次项目级 AI 起草。结果先预览，满意后再由用户另存为文档。"""
     episode_id: int | None = None
     kind: DocKind = "novel"
@@ -328,7 +342,7 @@ class ProjectSummaryOptionsOut(BaseModel):
     health_detail: str
 
 
-class ProjectSummarySubmitIn(BaseModel):
+class ProjectSummarySubmitIn(_TextSubmission):
     """提交一次项目故事简介提炼。"""
     title: str = Field(default="", max_length=120)
     content: str = Field(..., min_length=1, max_length=120000)

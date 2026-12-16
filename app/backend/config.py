@@ -135,6 +135,19 @@ WORKER_MAX_PER_RESOURCE = {
     name: _env_int(f"FASTVIDEO_WORKER_MAX_{name.upper()}", 1)
     for name in RESOURCE_CLASSES
 }
+
+
+def effective_worker_limits(limits: dict | None) -> dict:
+    """补齐未声明的进程默认值，显式的 0 表示暂停领取。"""
+    values = limits or {}
+    limit = values.get("global")
+    overrides = values.get("per") or {}
+    return {
+        "global": max(0, int(WORKER_MAX_GLOBAL if limit is None else limit)),
+        "per": {k: max(0, int(overrides.get(k, WORKER_MAX_PER_RESOURCE[k]))) for k in RESOURCE_CLASSES},
+    }
+
+
 # 一整季同时最多推进几条单集运行。默认 1＝串行；调高前先看 worker 的并发上限。
 SEASON_MAX_ACTIVE_RUNS = _env_int("FASTVIDEO_SEASON_MAX_ACTIVE", 1)
 # 单季可设的并发上限（防呆）：再多也不该在一台 16GB 机器上同时推。

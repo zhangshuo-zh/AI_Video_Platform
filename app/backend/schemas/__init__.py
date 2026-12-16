@@ -82,7 +82,7 @@ from .diagnosis import (
 from .documents import (
     ProjectDraftOptionsOut, ProjectDraftPreviewOut, ProjectDraftSubmitIn,
     ProjectSummaryOptionsOut, ProjectSummaryPreviewOut, ProjectSummarySubmitIn,
-    DocumentIn, DocumentUpdateIn, DocStatusIn, DocContentIn, DocumentOut, DocContentOut,
+    DocumentIn, DocumentUpdateIn, DocumentBriefIn, DocStatusIn, DocContentIn, DocumentOut, DocContentOut,
     DocAiOptionsOut, DocAiSubmitIn, DocAiJobOut, DocAiPreviewOut, DocSaveOut,
     DocAiApplyIn, DocAiApplyOut, DocVersionOut, DocDiffOut, DocLockOut
 )
@@ -286,6 +286,7 @@ __all__ = [
     "DocumentIn",
     "DocumentOut",
     "DocumentUpdateIn",
+    "DocumentBriefIn",
     "ERROR_LABELS",
     "EngineGPUConfig",
     "EngineInstanceIn",

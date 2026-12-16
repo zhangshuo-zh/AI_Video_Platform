@@ -51,7 +51,7 @@ def test_签字后没出成片才算待合成(as_role, fresh_project, clean_queu
     assert services._signed_ready_for([pid]) == {}   # 没签，不算
 
     reviews.upsert_sign(project_id=pid, target_kind="job", target_id=job["id"],
-                        gate_id=None, base_version="", anchor="sha",
+                        gate_id=None, base_version=services.artifact_version(job), anchor="artifact:0",
                         decision="approved", note="测试", user_id=me)
     assert services._signed_ready_for([pid]) == {pid: 1}
 
@@ -73,7 +73,7 @@ def test_签的是打回就不算待合成(as_role, fresh_project, clean_queue):
     job = _video_job(pid, eid, sid)
     me = c.get("/api/auth/me").json()["user"]["id"]
     reviews.upsert_sign(project_id=pid, target_kind="job", target_id=job["id"],
-                        gate_id=None, base_version="", anchor="sha",
+                        gate_id=None, base_version=services.artifact_version(job), anchor="artifact:0",
                         decision="rejected", note="打回", user_id=me)
     assert services._signed_ready_for([pid]) == {}
 
@@ -123,3 +123,60 @@ def test_产能排除重试云端模拟转码及未绑定镜头的视频(as_role
     assert found["samples"] == 2
     assert found["video_avg_sec"] == 10.0 and found["image_avg_sec"] == 1.0
     assert found["per_minute_sec"] == 30.0
+
+
+def test_latest_video_and_artifact_window(as_role, clean_queue, monkeypatch):
+    import json
+    from config import JOBS_DIR
+
+    c = as_role("editor")
+    pid, eid, (sid,) = _project_with_shot(c)
+    old = _video_job(pid, eid, sid)
+    scans = []
+    many = jobfiles.artifacts_many
+
+    def record(paths):
+        scans.extend(paths)
+        return many(paths)
+
+    def sign(job, version, anchor="artifact"):
+        reviews.upsert_sign(project_id=pid, target_kind="job", target_id=job["id"],
+                            gate_id=None, base_version=version, anchor=anchor,
+                            decision="approved", note="", user_id=as_role.id("editor"))
+
+    monkeypatch.setattr(jobfiles, "artifacts_many", record)
+    assert services._pending_artifacts_for([pid]) == {pid: 1}
+    assert scans == []
+    sign(old, services.artifact_version(old))
+    assert services._signed_ready_for([pid]) == {pid: 1}
+    new = _video_job(pid, eid, sid)
+    assert services._signed_ready_for([pid]) == {}
+    sign(new, services.artifact_version(new), "artifact:0")
+    assert services._signed_ready_for([pid]) == {pid: 1}
+    assert services._pending_artifacts_for([pid]) == {pid: 1}
+    sign(new, "historical")
+    sign(new, services.artifact_version(new))
+    scans.clear()
+    cache = {}
+    assert services._pending_artifacts_for([pid], cache) == {pid: 0}
+    assert services._signed_ready_for([pid], cache) == {pid: 1}
+    assert len(scans) == 2
+    (JOBS_DIR / json.loads(new["result_paths_json"])[0]).unlink()
+    assert services._pending_artifacts_for([pid]) == {pid: 1}
+    assert services._signed_ready_for([pid]) == {}
+
+
+def test_artifact_window_is_per_visible_project(as_role, clean_queue):
+    c = as_role("editor")
+    pids = []
+    for count in (205, 3):
+        pid, eid, (sid,) = _project_with_shot(c)
+        pids.append(pid)
+        with get_conn() as conn:
+            conn.executemany("""INSERT INTO job
+                (project_id, episode_id, shot_id, capability, kind, execution_mode,
+                 provider_code, model_code, status, result_paths_json)
+                VALUES (?,?,?,'video','video_local','local','mock','test','succeeded','["file.mp4"]')""",
+                             [(pid, eid, sid)] * count)
+    assert services._pending_artifacts_for(pids) == {pids[0]: 200, pids[1]: 3}
+    assert services._pending_artifacts_for(pids[1:]) == {pids[1]: 3}

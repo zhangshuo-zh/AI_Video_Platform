@@ -1423,3 +1423,52 @@ def test_doc_ai_module_boundaries():
             if not name.startswith("_"):
                 assert name in services.__all__ and getattr(services, name) is getattr(module, name)
     assert set(graphlib.TopologicalSorter(graph).static_order()) == set(graph)
+
+
+def test_text_submission_replay_and_conflict(as_role, text_route, clean_queue, fresh_project):
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    client = as_role("editor")
+    pid = fresh_project()
+    options = client.get(f"/api/projects/{pid}/summary-options", params={"chars": 20}).json()
+    body = {"title": "夜行", "content": "萤火照亮山路，鹿群穿过清溪。", "user_confirmed_cloud": True,
+            "estimate": {"quantity": options["estimated_quantity"],
+                         **{k: options[k] for k in ("unit", "unit_price_micros", "currency", "source")}},
+            "idempotency_key": uuid4().hex}
+    url = f"/api/projects/{pid}/summary-jobs"
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        responses = list(pool.map(lambda _: client.post(url, json=body), range(10)))
+    assert all(r.status_code == 202 for r in responses)
+    first = responses[0].json()["job_id"]
+    assert {r.json()["job_id"] for r in responses} == {first}
+    assert job_repo.get(first)["idempotency_key"]
+    assert client.post(url, json={**body, "content": "改过的稿子"}).status_code == 409
+    assert client.post(f"/api/projects/{fresh_project()}/summary-jobs", json=body).status_code == 409
+    assert client.post(url, json={**body, "idempotency_key": uuid4().hex}).json()["job_id"] != first
+    assert as_role("admin").post(url, json=body).json()["job_id"] != first
+
+
+@pytest.mark.parametrize("mode", ["draft", "rewrite"])
+def test_draft_and_rewrite_share_idempotency(mode, fresh_project, text_route, clean_queue, as_role):
+    from uuid import uuid4
+
+    client = as_role("editor")
+    doc, _ = _make_doc(fresh_project)
+    pid = doc["project_id"]
+    if mode == "draft":
+        eid = client.post(f"/api/projects/{pid}/episodes", json={"title": "第一集"}).json()["id"]
+        options = client.get(f"/api/projects/{pid}/draft-options",
+                             params={"episode_id": eid, "kind": "novel"}).json()
+        url = f"/api/projects/{pid}/draft-jobs"
+        data = {"episode_id": eid, "kind": "novel", "instruction": "初稿",
+                "estimate": {"quantity": options["estimated_quantity"],
+                             **{k: options[k] for k in ("unit", "unit_price_micros", "currency", "source")}}}
+    else:
+        url = f"/api/documents/{doc['id']}/ai-jobs"
+        data = {"operation": "polish", "scope": "document", "estimate": _estimate()}
+    data.update(user_confirmed_cloud=True, idempotency_key=uuid4().hex)
+    first = client.post(url, json=data)
+    assert first.status_code == 202, first.text
+    assert client.post(url, json=data).json()["job_id"] == first.json()["job_id"]
+    assert client.post(url, json={**data, "instruction": "新要求"}).status_code == 409

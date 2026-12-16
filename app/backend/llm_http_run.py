@@ -28,9 +28,16 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
+from http.client import HTTPException
+
 import safenet
+from response_io import ResponseTooLarge, read_bounded
 
 DEFAULT_TIMEOUT = 180.0
+try:
+    MAX_RESPONSE_BYTES = max(1, int(os.environ.get("FASTVIDEO_LLM_MAX_RESPONSE_BYTES", 8 * 1024 * 1024)))
+except ValueError:
+    MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 def _finish(receipt_path: Path, *, ok: bool, code: str = "", message: str = "",
@@ -116,20 +123,27 @@ def main() -> int:
         with safenet.safe_urlopen(
                 Request(url, data=payload, headers=headers, method="POST"),
                 timeout=timeout) as resp:
-            raw = resp.read()
+            raw = read_bounded(resp, MAX_RESPONSE_BYTES)
             http_status = resp.status
+    except ResponseTooLarge as exc:
+        return _finish(receipt_path, ok=False, code="response_too_large", message=str(exc), model=model)
     except safenet.UnsafeTarget as exc:
         return _finish(receipt_path, ok=False, code="unsafe_redirect",
                        message=f"{url} 没有发出请求：{exc}",
                        model=model,
                        latency_ms=int((time.perf_counter() - started) * 1000))
     except HTTPError as exc:
-        detail = exc.read()[:400].decode("utf-8", "replace") if exc.fp else ""
+        try:
+            detail = exc.read(400).decode("utf-8", "replace") if exc.fp else ""
+        except (OSError, HTTPException):
+            detail = ""
+        finally:
+            exc.close()
         return _finish(receipt_path, ok=False, code=f"http_{exc.code}",
                        message=f"{url} 返回 {exc.code}", detail=detail,
                        http_status=exc.code, model=model,
                        latency_ms=int((time.perf_counter() - started) * 1000))
-    except (URLError, OSError, TimeoutError) as exc:
+    except (URLError, OSError, HTTPException) as exc:
         return _finish(receipt_path, ok=False, code="engine_unreachable",
                        message=f"{url} 连不上：{getattr(exc, 'reason', exc)}",
                        model=model)
@@ -137,14 +151,35 @@ def main() -> int:
 
     try:
         data = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return _finish(receipt_path, ok=False, code="bad_json",
                        message=f"{url} 的应答不是 JSON", http_status=http_status,
                        model=model, latency_ms=latency_ms)
 
-    message = data.get("message") or {}
+    def invalid_shape():
+        return _finish(receipt_path, ok=False, code="bad_response",
+                       message="文本引擎响应结构无效", model=model, http_status=http_status,
+                       latency_ms=latency_ms)
+
+    if not isinstance(data, dict) or not isinstance(data.get("message"), dict):
+        return invalid_shape()
+    message = data["message"]
     content = message.get("content")
-    tool_calls = message.get("tool_calls") or []
+    tool_calls = message.get("tool_calls")
+    if content is None:
+        content = ""
+    if tool_calls is None:
+        tool_calls = []
+    def valid_tool_call(item):
+        fn = item.get("function") if isinstance(item, dict) else None
+        return (isinstance(fn, dict) and isinstance(fn.get("name"), str)
+                and bool(fn["name"].strip()) and isinstance(fn.get("arguments", {}), (dict, str)))
+
+    if (not isinstance(content, str) or not isinstance(tool_calls, list)
+            or not all(valid_tool_call(item) for item in tool_calls)
+            or any(data.get(k) is not None and type(data[k]) is not int
+                   for k in ("eval_count", "prompt_eval_count"))):
+        return invalid_shape()
     if not content and not tool_calls:
         # 没有内容也没有工具调用＝失败。**不写一个空文件冒充产物**——
         # 那是"作业绿了、结果是空的"这一类最难查的账的起点
@@ -155,7 +190,7 @@ def main() -> int:
                        response_meta={"done": data.get("done"),
                                       "eval_count": data.get("eval_count")})
 
-    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    text = content
     if tool_calls:
         # 工具调用与文本同时给界面看：把调用意图追加在产物末尾，
         # 因为智能体那一层解析的是 JSON 数组，多出来的说明文字不影响解析

@@ -19,7 +19,7 @@ import { renderDocs, mountDocs } from './writing-documents.js';
  */
 
 window.addEventListener('beforeunload', (event) => {
-  if (!editor.dirty) return;
+  if (!editor.dirty && !editor.briefDraft) return;
   event.preventDefault();
   event.returnValue = '';
 });

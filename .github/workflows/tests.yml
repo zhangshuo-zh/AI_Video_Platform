@@ -138,6 +138,10 @@ jobs:
         working-directory: .
         run: python tools/editor_state_browser_check.py
 
+      - name: 简介异步回写、项目模板与工作台待办
+        working-directory: .
+        run: python tools/workflow_state_browser_check.py
+
       - name: 弹窗隔离与列表更新扫描次数
         working-directory: .
         run: python tools/modal_observer_browser_check.py

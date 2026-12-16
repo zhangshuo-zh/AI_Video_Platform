@@ -39,7 +39,7 @@ from composition.service import record_success as record_composition
 from composition.validators import MediaInvalid
 from config import (RESOURCE_CLASSES, WORKER_LEASE_SECONDS,
                     WORKER_MAX_GLOBAL, WORKER_MAX_PER_RESOURCE,
-                    WORKER_MAX_RUNTIME_SECONDS, WORKER_POLL)
+                    WORKER_MAX_RUNTIME_SECONDS, WORKER_POLL, effective_worker_limits)
 from lease_heartbeat import heartbeat
 from log import get_logger
 from migrate import migrate
@@ -514,11 +514,14 @@ def process(job, wid: str, limits: dict | None = None) -> None:
             if spec is not None and exc.code in ("adapter_start_failed",
                                                  "adapter_failed", "empty_output"):
                 runners.cleanup_partial(spec)
-            if _cloud_uncertain(job, exc.code, exc.provider_request_id):
+            remote_done = (job["execution_mode"] == "cloud"
+                           and str((extra.get("provider") or {}).get("task_status", "")).upper() == "SUCCEEDED")
+            if remote_done or _cloud_uncertain(job, exc.code, exc.provider_request_id):
                 _write(log, f"状态：needs_attention（{exc.code}）{exc.message}")
                 _write_terminal(jobs.needs_attention,
                     job["id"], wid, exc.code, exc.message,
-                    "云端调用结果未知：供应商可能已建立任务或已计费",
+                    ("供应商已成功，本地未取得完整产物。请按原任务号核对，避免重复生成。"
+                     if remote_done else "云端调用结果未知：供应商可能已建立任务或已计费"),
                     jobfiles.relative(log_path), exc.return_code, elapsed,
                     resources=_resources(cpu_start, elapsed,
                                          child_cpu_start, extra=extra),
@@ -599,7 +602,7 @@ def main(argv: list[str] | None = None) -> int:
     cli_limits, cli_explicit = _limits_from_args(args)
     migrate(verbose=False)
     pipeline.ensure_builtin_templates()
-    limits = _limits_for_round(cli_limits, cli_explicit)
+    limits = effective_worker_limits(_limits_for_round(cli_limits, cli_explicit))
     # 迁移和模板初始化必须成功。首次探测遇到 SQLite 故障则交给主循环下一轮恢复。
     try:
         recovered = jobs.recover_stale()
@@ -640,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, RuntimeError, sqlite3.Error) as exc:
             logger.warning("worker_asset_generation_tick_failed err=%s", type(exc).__name__)
         try:
-            limits = _limits_for_round(cli_limits, cli_explicit)
+            limits = effective_worker_limits(_limits_for_round(cli_limits, cli_explicit))
         except Exception as exc:
             logger.warning("worker_limits_read_failed err=%s",
                            type(exc).__name__)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import subprocess
 import uuid
@@ -355,20 +356,8 @@ def test_m2_4_variant_image_upload_and_draw_things_img2img(as_role, people, monk
 
     captured: dict = {}
 
-    class _FakeResp:
+    class _FakeResp(io.BytesIO):
         status = 200
-
-        def __init__(self, data: bytes):
-            self._data = data
-
-        def read(self):
-            return self._data
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
 
     def _fake_urlopen(req, **kwargs):
         url = req.full_url if hasattr(req, "full_url") else str(req)

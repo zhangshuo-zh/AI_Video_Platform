@@ -12,7 +12,9 @@
 一条设计取舍先记在这：路径由服务端生成（`plan_rel_path`），客户端永远只传文档 id。
 所以路径校验防的不是"正常使用"，而是库里的脏数据／将来某个把路径当入参的接口。
 """
+import fcntl
 import os
+from contextlib import contextmanager
 import re
 import uuid
 from pathlib import Path
@@ -27,6 +29,21 @@ DOC_SUFFIX = ".md"
 # 那种错误报出来是 Errno 63，人看不懂、日志也帮不上。
 MAX_SEGMENTS = 6
 MAX_TOTAL_LEN = 200
+
+
+@contextmanager
+def workspace_write():
+    """同一个 Git 工作区共享索引和 HEAD。独立打开文件，跨线程和进程串行写入。"""
+    WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    # 锁文件留在工作区旁，不进 Git，也不随文档删除。
+    path = WORKSPACE_DIR.resolve()
+    fd = os.open(path.with_name(f".{path.name}.write.lock"),
+                 os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 class PathError(Exception):
@@ -123,7 +140,7 @@ def read(rel_path: str) -> str:
     return target.read_text(encoding="utf-8")
 
 
-def atomic_write(rel_path: str, content: str) -> None:
+def atomic_write(rel_path: str, content: str | bytes) -> None:
     """原子写：同目录临时文件 → fsync → os.replace。
 
     临时文件必须和目标是同一个目录（同一个文件系统），否则 `os.replace`
@@ -133,8 +150,8 @@ def atomic_write(rel_path: str, content: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.parent / f".{target.name}.tmp-{uuid.uuid4().hex[:8]}"
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(content)
+        with open(tmp, "xb") as fh:
+            fh.write(content.encode("utf-8") if isinstance(content, str) else content)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, target)

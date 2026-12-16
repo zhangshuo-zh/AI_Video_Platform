@@ -588,11 +588,11 @@ export const api = {
   deleteAudioClip: (id) => send('DELETE', `/api/audio-clips/${id}`),
 
   // 项目看板（W16）：只读聚合；导出是纯下载，不写状态
-  dashboard: (pid) => get(`/api/projects/${pid}/dashboard`),
+  dashboard: (pid, options) => get(`/api/projects/${pid}/dashboard`, options),
 
   // 首页工作台：跨模块待办聚合（审核待签、失败、待核对、进行中的运行）。
   // 只读；服务端按"我看得见的在产项目"先筛过，前端不再自己过滤一遍。
-  workbench: () => get('/api/workbench'),
+  workbench: (options) => get('/api/workbench', options),
 
   // 资产：scope 决定看自有／全局池／两者都要。默认 all——镜头要引用全局资产时
   // 得先搜得到它，否则"跨项目复用"这句话在界面上无处可点

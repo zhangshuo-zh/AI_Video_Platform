@@ -30,6 +30,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 
 import safenet
@@ -92,6 +93,12 @@ def _redact_obj(value: object, secret: str) -> object:
     if isinstance(value, list):
         return [_redact_obj(item, secret) for item in value]
     return value
+
+
+def _write_receipt(path: Path, result: dict, secret: str) -> None:
+    safe = _redact_obj(result, secret)
+    if isinstance(safe, dict):
+        _write_json(path, safe)
 
 
 def _read_bounded(resp, limit: int, err_code: str = "response_too_large") -> bytes:
@@ -709,6 +716,38 @@ def _wan_usage(data: dict, params: dict) -> dict:
     return {k: v for k, v in usage.items() if v is not None}
 
 
+def _wan_download(url: str, target: Path, timeout: float, *, task_id: str,
+                  poll_url: str, headers: dict, http_timeout: float) -> int:
+    """下载最多补取一次。只允许 GET 原任务和产物，复用下载时限及文件限制。"""
+    deadline = time.monotonic() + timeout
+    try:
+        return _download(url, target, timeout)
+    except _ProviderError as exc:
+        if exc.code != "incomplete_download":
+            raise
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (401, 403, 404, 410):
+            raise
+        exc.close()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _ProviderError("expired_link", "下载链接失效，下载时限已到") from exc
+        _, _, data = _get_json(poll_url, headers, min(remaining, http_timeout))
+        task = data.get("output") if isinstance(data, dict) else None
+        if (not isinstance(task, dict) or task.get("task_id", task_id) != task_id
+                or str(task.get("task_status")).upper() != "SUCCEEDED"
+                or not isinstance(task.get("video_url"), str) or not task["video_url"].strip()
+                or task["video_url"] == url):
+            raise _ProviderError("expired_link", "未从原任务取得新的下载链接") from exc
+        url = task["video_url"]
+    except (urllib.error.URLError, ConnectionError, TimeoutError, IncompleteRead):
+        pass
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _ProviderError("incomplete_download", "下载未完成，下载时限已到")
+    return _download(url, target, remaining)
+
+
 def _wan(request: dict, result: dict) -> int:
     """视频：创建异步任务 → 轮询 → 下载 mp4。"""
     params = request.get("params") or {}
@@ -752,7 +791,7 @@ def _wan(request: dict, result: dict) -> int:
     result["task_status"] = "CREATED"
     # 任务一建好就先落一份回执：worker 若在这时被取消/杀掉，至少能拿着
     # task_id 去供应商后台找到这次调用。最终结果会在 finally 里覆盖它。
-    _write_json(Path(request["result"]), result)
+    _write_receipt(Path(request["result"]), result, secret)
     print(f"wan task {task_id} created", flush=True)
 
     poll_url = base + f"/api/v1/tasks/{task_id}"
@@ -801,7 +840,11 @@ def _wan(request: dict, result: dict) -> int:
     if not video_url:
         raise _ProviderError("empty_output", "任务成功但没有 video_url")
     out = Path(request["output"])
-    size = _download(video_url, out, float(request.get("download_timeout") or 300))
+    # 先保存远端结果。即便下载期间进程退出，接手核对时仍能找到原任务和用量。
+    _write_receipt(Path(request["result"]), result, secret)
+    size = _wan_download(video_url, out, float(request.get("download_timeout") or 300),
+                         task_id=task_id, poll_url=poll_url, headers=poll_headers,
+                         http_timeout=http_timeout)
     result["bytes"] = size
     return 0
 
@@ -945,14 +988,13 @@ def run(request_path: Path) -> int:
         result["error"] = {"code": "network",
                            "message": _redact(getattr(exc, "reason", str(exc)), secret)}
         return 2
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, HTTPException) as exc:
         result["error"] = {"code": "cloud_run_error",
                            "message": _redact(f"{type(exc).__name__}: {exc}", secret)}
         return 3
     finally:
         result["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        safe_result = _redact_obj(result, secret)
-        _write_json(result_path, safe_result if isinstance(safe_result, dict) else result)
+        _write_receipt(result_path, result, secret)
 
 
 def main(argv: list[str] | None = None) -> int:

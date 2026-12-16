@@ -7,7 +7,7 @@ import time
 
 import lease_clock
 
-from config import RESOURCE_CLASSES, WORKER_MAX_GLOBAL, WORKER_MAX_PER_RESOURCE, WORKER_ONLINE_SECONDS
+from config import RESOURCE_CLASSES, WORKER_ONLINE_SECONDS, effective_worker_limits
 from db import get_conn
 
 from .common import CLEAR_LEASE_SQL, EXPIRED_LEASE_SQL, RESOURCE_CLASS_SQL, SET_LEASE_SQL, _loads
@@ -33,11 +33,11 @@ class JobsLeaseMixin:
         `limits` = `{"global": 2, "per": {"video": 1, "image": 1, ...}}`。
         没给的类沿用配置默认值；0 表示这一类暂时不接活。
         """
-        limits = limits or {}
-        max_global = max(0, int(limits.get("global", WORKER_MAX_GLOBAL)))
+        limits = effective_worker_limits(limits)
+        max_global = limits["global"]
         if max_global == 0:
             return None
-        per = {**WORKER_MAX_PER_RESOURCE, **(limits.get("per") or {})}
+        per = limits["per"]
         with get_conn() as conn:
             # 空队列只读。探测后新来的作业由下轮领取；命中后在写锁内重查名额和候选。
             if conn.execute("SELECT 1 FROM job WHERE status = 'queued' LIMIT 1").fetchone() is None:

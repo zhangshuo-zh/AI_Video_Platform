@@ -1,6 +1,7 @@
+import { submitTextJob } from '../submission.js';
 import { charCount, SHARED_DOC_PRESETS, TAB_KIND, isAiTerminal } from './writing-shared.js';
 import { escapeHtml, run, bindModalDismiss } from '../util.js';
-import { runAiSummaryExtract } from './writing-summary.js';
+import { runAiSummaryExtract, cancelSummary } from './writing-summary.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { selection, clearEditor } from './writing-state.js';
@@ -101,6 +102,7 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
       });
       if (ndDraft) ndDraft.mode = mode;
       if (isAi) {
+        cancelSummary(summaryEl);
         paintNdAi(root);
       } else if (focusTitle) {
         titleEl.focus();
@@ -120,6 +122,7 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
     };
 
     const openNewDoc = (presetEpId, groupLabel) => {
+      cancelSummary(summaryEl);
       newDocTargetEpId = presetEpId;
       headEl.textContent = groupLabel ? `新建文档 · ${groupLabel}` : '新建文档';
       titleEl.value = ''; bodyEl.value = '';
@@ -247,6 +250,7 @@ function closeNewDraft(root) {
   const scope = root && typeof root.querySelector === 'function' ? root : document;
   const modal = scope.querySelector('#nd-modal');
   if (modal) {
+    cancelSummary(modal.querySelector('#nd-summary'));
     modal.hidden = true;
     const box = modal.querySelector('.modal-box');
     if (box) box.classList.remove('wide');
@@ -580,7 +584,7 @@ async function submitNdDraft(root) {
   const btn = root.querySelector('#nd-draft-submit');
   if (btn) { btn.disabled = true; btn.textContent = '正在提交…'; }
   try {
-    const job = await api.projectDraftSubmit(target.pid, {
+    const job = await submitTextJob(target, api.projectDraftSubmit, target.pid, {
       episode_id: target.episodeId,
       kind: target.kind,
       instruction: target.instruction || '',

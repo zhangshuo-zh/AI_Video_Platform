@@ -32,6 +32,7 @@ CLOUD_UNCERTAIN_CODES = {
     "adapter_failed", "empty_output", "run_timeout", "worker_stopped",
     "provider_timeout", "provider_poll_unavailable", "provider_network", "provider_empty_response",
     "provider_empty_output", "provider_error", "provider_unavailable",
+    "provider_incomplete_download", "provider_download_too_large",
     # 受理后断线或响应 JSON 损坏也可能没有 request_id。
     "provider_cloud_run_error",
     "cancelled_unconfirmed",

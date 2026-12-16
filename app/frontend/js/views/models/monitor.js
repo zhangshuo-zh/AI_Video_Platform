@@ -916,13 +916,14 @@ function concurrencyCard() {
 
   const rows = classes.map((cls) => {
     const peak = (a.peak_by_class_mb || {})[cls];
-    const slot = per[cls];
+    const slot = c.per?.[cls];
     return `<tr>
       <td>${labels[cls] || cls}</td>
       <td class="hint">${peak == null
         ? '<span class="t-dim">没有样本</span>'
         : `实测峰值 ${peak} MB`}</td>
       <td>${num(`mc-conc-per-${cls}`, slot)}</td>
+      <td><b>${escapeHtml(String(per[cls] ?? '—'))}</b></td>
     </tr>`;
   }).join('');
 
@@ -966,17 +967,20 @@ function concurrencyCard() {
               escapeHtml(` · ${RES_LABEL[key] || key} ${value}`)).join('')}</li>`).join('') || '<li>暂无在线 Worker</li>'}</ul>
       </details>
       <div class="table-wrap mc-conc-wrap"><table class="mc-conc-table">
-        <thead><tr><th>资源类</th><th>本机实测占用</th><th>上限</th></tr></thead>
+        <thead><tr><th>资源类</th><th>本机实测占用</th><th>设置上限</th><th>合并默认值后</th></tr></thead>
         <tbody>
           <tr><td>全局</td><td class="hint">这条作业总数上限</td>
-              <td>${num('mc-conc-global', c.global_max)}</td></tr>
+              <td>${num('mc-conc-global', c.global_max)}</td><td><b>${escapeHtml(String(effective.global ?? '—'))}</b></td></tr>
           ${rows}
         </tbody>
       </table></div>
       <div class="mc-conc-foot">
         <div class="mc-conc-notes">
           ${basis}
-          <p class="hint" style="margin:4px 0 0">留空即跟随进程默认（命令行参数优先）。</p>
+          <p class="hint" style="margin:4px 0 0">留空沿用进程默认值，填 0 暂停领取。命令行覆盖请查看在线 Worker 上报值。</p>
+          ${a.without_class_caps_mb > a.estimated_need_mb
+            ? `<p class="hint">若取消分类上限，按当前全局上限估算最多约 ${Number(a.without_class_caps_mb).toLocaleString()} MB。</p>`
+            : ''}
         </div>
         <div class="row-actions mc-conc-actions">
           <span class="hint" id="mc-conc-msg">${hintOf('mc-conc-msg')}</span>

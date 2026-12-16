@@ -53,28 +53,28 @@ class WorkbenchRepository:
                      GROUP BY project_id""", project_ids).fetchall()
         return {int(row["project_id"]): int(row["n"]) for row in rows}
 
-    def signed_ready_counts(self, project_ids: list[int]):
+    def signed_ready_candidates(self, project_ids: list[int]):
         if not project_ids:
             return []
         marks = ",".join("?" * len(project_ids))
         with get_conn() as conn:
             return conn.execute(
-                f"""SELECT e.project_id AS project_id, COUNT(DISTINCT s.id) AS n
+                f"""SELECT j.id AS job_id, j.episode_id, j.shot_id, ri.base_version
                       FROM shot s
                       JOIN episode e ON e.id = s.episode_id
                       JOIN job j ON j.shot_id = s.id
+                                AND j.episode_id = s.episode_id AND j.project_id = e.project_id
                                 AND j.capability = 'video'
                                 AND j.status = 'succeeded'
                       JOIN review_item ri ON ri.target_kind = 'job'
-                                         AND ri.target_id = j.id
+                                         AND ri.target_id = j.id AND ri.project_id = j.project_id
                                          AND ri.decision = 'approved'
                                          AND ri.signed_at IS NOT NULL
                      WHERE e.project_id IN ({marks})
                        AND NOT EXISTS (
                             SELECT 1 FROM composition c
                              WHERE c.episode_id = s.episode_id
-                               AND c.created_at >= ri.signed_at)
-                     GROUP BY e.project_id""",
+                               AND c.created_at >= ri.signed_at)""",
                 project_ids).fetchall()
 
     def throughput_rows(self, project_ids: list[int]):

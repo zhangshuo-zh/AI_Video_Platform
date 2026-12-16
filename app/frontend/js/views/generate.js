@@ -459,7 +459,11 @@ export default {
                    预填就是"控件自己动了"，人只会以为下拉坏了。 -->
               <div class="gen-scene-prefill" id="jm-scene-prefill" hidden></div>
               <label for="jm-template">参数模板</label>
-              <select id="jm-template" class="ctl"><option value="">不使用模板</option></select>
+              <div class="jm-template-field">
+                <select id="jm-template" class="ctl" aria-describedby="jm-template-hint"><option value="">不使用模板</option></select>
+                <span class="jm-template-hint" id="jm-template-hint" role="status"></span>
+                <button type="button" class="btn xs" id="jm-template-retry" hidden>重新加载</button>
+              </div>
               <span class="pf-label top">参数</span>
               <div>
                 <div id="jm-params" class="gen-params"></div>
@@ -1587,11 +1591,42 @@ export default {
       update?.();
     }
 
+    // 参数管理弹窗有自己的项目范围，提交弹窗单独持有模板和请求序号。
+    let modalProfiles = [];
+    let profileRevision = 0;
+    const templateHint = root.querySelector('#jm-template-hint');
+    const templateRetry = root.querySelector('#jm-template-retry');
+    async function loadJobTemplates() {
+      const revision = ++profileRevision;
+      const project = root.querySelector('#jm-project');
+      const pid = project.value;
+      const select = root.querySelector('#jm-template');
+      const current = () => alive() && !jobModal.hidden && revision === profileRevision && pid === project.value;
+      modalProfiles = [];
+      refreshTemplateSelect();
+      templateRetry.hidden = true;
+      select.disabled = true;
+      templateHint.textContent = '正在读取项目模板…';
+      try {
+        const rows = await api.generationProfiles(pid || undefined);
+        if (!current()) return;
+        modalProfiles = rows.filter((p) => p.project_id == null || String(p.project_id) === pid);
+        select.disabled = Boolean(rework);
+        refreshTemplateSelect();
+        templateHint.textContent = `${project.selectedOptions[0]?.textContent || '当前项目'} · 项目与全局模板`;
+      } catch {
+        if (!current()) return;
+        templateHint.textContent = '模板暂不可用，仍可手动填写参数';
+        templateRetry.hidden = false;
+      }
+    }
+    templateRetry.addEventListener('click', loadJobTemplates);
+
     function refreshTemplateSelect() {
       const cap = root.querySelector('#jm-capability').value;
       const sel = root.querySelector('#jm-template');
       const keep = sel.value;
-      const list = state.profiles.filter((p) => p.capability === cap);
+      const list = modalProfiles.filter((p) => p.capability === cap);
       sel.innerHTML = '<option value="">不使用模板</option>' + list.map((p) =>
         `<option value="${p.id}">${escapeHtml(p.name)}${p.project_id === null ? '（全局）' : ''}</option>`).join('');
       if (list.some((p) => String(p.id) === keep)) sel.value = keep;
@@ -1707,11 +1742,9 @@ export default {
 
     async function loadModalAffixes(pid) {
       const seq = ++affixSeq;
-      if (!pid) {
-        modalAffixes = [];
-        renderAffixBar();
-        return;
-      }
+      modalAffixes = [];
+      renderAffixBar();
+      if (!pid) return;
       try {
         const list = await api.knowledgeAffixes(pid);
         if (!alive() || seq !== affixSeq) return;
@@ -1865,13 +1898,7 @@ export default {
       refreshSceneSelect(prefill?.sceneKey || '', !prefill?.template);
       saveDraft();
       paintDrafts();
-      try {
-        const profiles = await api.generationProfiles(projectSel.value || undefined);
-        if (!alive() || jobModal.hidden) return;
-        state.profiles = profiles;
-        refreshTemplateSelect();
-      } catch { /* 模板读不到不影响提交 */ }
-      if (!alive() || jobModal.hidden) return;
+      void loadJobTemplates();
       void loadModalAffixes(projectSel.value);
       root.querySelector(rework ? '#jm-prompt' : '#jm-project').focus();
     }
@@ -1881,6 +1908,8 @@ export default {
     });
 
     function closeJobModal() {
+      profileRevision += 1;
+      affixSeq += 1;
       jobModal.hidden = true;
       linked = null;
       root.querySelector('#jm-link').textContent = '';
@@ -2120,14 +2149,11 @@ export default {
       if (!jobModal.hidden && isCloud()) renderCostSection();
     });
     root.querySelector('#jm-template').addEventListener('change', (e) => {
-      const p = state.profiles.find((x) => String(x.id) === e.target.value);
+      const p = modalProfiles.find((x) => String(x.id) === e.target.value);
       if (p) applyProfile(p);
     });
-    root.querySelector('#jm-project').addEventListener('change', async (e) => {
-      try {
-        state.profiles = await api.generationProfiles(e.target.value || undefined);
-        refreshTemplateSelect();
-      } catch { /* 模板读不到不影响提交 */ }
+    root.querySelector('#jm-project').addEventListener('change', (e) => {
+      void loadJobTemplates();
       void loadModalAffixes(e.target.value);
     });
     root.querySelector('#jm-affix-bar')?.addEventListener('click', (e) => {

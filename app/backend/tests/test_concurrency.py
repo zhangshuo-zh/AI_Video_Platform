@@ -305,3 +305,24 @@ def test_模型目录只读取在途计数且包含无主作业(queue, as_role, 
     finally:
         _finish(running["id"], "catalog-count")
         job_repo.request_cancel(orphan["id"])
+
+
+@pytest.mark.parametrize("video_cap,expected", [
+    (1, ["video", "image", "text"]),
+    (2, ["video", "video", "image"]),
+])
+def test_partial_limits_match_estimator_and_claim(queue, monkeypatch, video_cap, expected):
+    import config
+    import concurrency_plan as cp
+
+    caps = dict.fromkeys(config.RESOURCE_CLASSES, 1)
+    caps["video"] = video_cap
+    monkeypatch.setattr(config, "WORKER_MAX_PER_RESOURCE", caps)
+    limits = {"global": 3, "per": {"audio": 0}}
+    for kind in ("video", "video", "video", "image", "text"):
+        _job(queue["pid"], queue["uid"], capability=kind)
+    plan = cp.assess(limits=limits, rows=[], total_mb=16384)
+    assert plan["per"] == {**caps, "audio": 0}
+    claimed = [job_repo.claim_next(f"defaults-{i}", 60, limits) for i in range(3)]
+    assert [job["capability"] for job in claimed] == expected
+    assert job_repo.claim_next("defaults-extra", 60, limits) is None

@@ -9,6 +9,7 @@ export function bindJobProfiles({
 }) {
   let editingProfile = null;
   let profileProjectId = null;
+  let loadRevision = 0;
 
   /* ---------- 参数模板 ---------- */
   function profileScope() {
@@ -112,7 +113,10 @@ export function bindJobProfiles({
   }
 
   async function reloadProfiles() {
-    state.profiles = await api.generationProfiles(profileProjectId || undefined);
+    const revision = ++loadRevision;
+    const profiles = await api.generationProfiles(profileProjectId || undefined);
+    if (revision !== loadRevision || profileModal.hidden) return;
+    state.profiles = profiles;
     root.querySelector('#pf-list').innerHTML = profileListHtml();
     refreshTemplateSelect();
   }
@@ -140,6 +144,7 @@ export function bindJobProfiles({
   }
 
   function closeProfiles() {
+    loadRevision += 1;
     profileModal.hidden = true;
   }
 

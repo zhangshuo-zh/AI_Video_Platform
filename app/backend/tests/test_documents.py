@@ -659,3 +659,98 @@ def test_读取缺失工作区不在事务中建目录(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace, "WORKSPACE_DIR", other)
     assert workspace.root() == other.resolve()
     assert other.is_dir(), "显式准备根目录保持原有创建语义"
+
+
+@pytest.mark.parametrize("create", [True, False])
+def test_document_competing_writes(monkeypatch, fresh_project, as_role, create):
+    """第一份落盘前暂停，让第二次操作在锁外开始，不能越过版本检查。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import importlib
+
+    module = importlib.import_module("services.documents")
+    pid = fresh_project()
+    uid = as_role.id("editor")
+    original = None if create else services.create_document(pid, None, "novel", "同名", "原稿", "测试")
+    write = module.atomic_write
+    first, second, proceed = Event(), Event(), Event()
+
+    def paused(path, text):
+        if text.startswith("甲"):
+            first.set()
+            assert proceed.wait(5)
+        else:
+            second.set()
+        write(path, text)
+
+    monkeypatch.setattr(module, "atomic_write", paused)
+
+    def request(text):
+        if original is None:
+            return services.create_document(pid, None, "novel", "同名", text, "测试")
+        return services.save_content(original["row"], text, original["version"], "测试", uid)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(request, "甲")
+        assert first.wait(5)
+        b = pool.submit(request, "乙")
+        try:
+            assert not second.wait(0.25), "第二次操作越过写锁"
+        finally:
+            proceed.set()
+        saved = a.result()
+        if create:
+            other = b.result()
+            assert other["row"]["rel_path"].endswith("同名-2.md")
+            assert services.read_content(other["row"])["content"].strip() == "乙"
+        else:
+            with pytest.raises(services.Conflict) as conflict:
+                b.result()
+            assert conflict.value.current_version == saved["version"]
+        assert services.read_content(saved["row"])["content"].strip() == "甲"
+
+
+def test_registration_failure_preserves_original(monkeypatch, fresh_project, as_role):
+    from repositories.documents import documents
+
+    pid = fresh_project()
+    original = services.create_document(pid, None, "novel", "保留", "原稿", "测试")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("模拟登记失败")
+
+    monkeypatch.setattr(documents, "save", fail)
+    with pytest.raises(RuntimeError, match="登记失败"):
+        services.save_content(original["row"], "改动", original["version"], "测试", as_role.id("editor"))
+    assert services.read_content(original["row"])["version"] == original["version"]
+    monkeypatch.setattr(documents, "create", fail)
+    with pytest.raises(RuntimeError, match="登记失败"):
+        services.create_document(pid, None, "novel", "保留", "其他正文", "测试")
+    assert services.read_content(original["row"])["version"] == original["version"]
+    assert not (WORKSPACE_DIR / f"p{pid}/novel/保留-2.md").exists()
+
+
+def test_brief_save_preserves_new_title_and_rejects_stale_input(as_role, fresh_project):
+    client = as_role("editor")
+    doc = _create(client, fresh_project(), title="第一稿")
+    url = f"/api/documents/{doc['id']}"
+    assert client.put(url, json={"title": "第二稿"}).status_code == 200
+    patch = {"summary": "简介", "outro": "引子", "base_summary": "", "base_outro": ""}
+    response = client.patch(url, json=patch)
+    assert response.status_code == 200 and response.json()["title"] == "第二稿"
+    assert client.patch(url, json={**patch, "summary": "来自旧窗口"}).status_code == 409
+    assert client.get(url).json()["summary"] == "简介"
+
+
+def test_failed_delete_restores_body(as_role, fresh_project, monkeypatch):
+    client = as_role("editor")
+    doc = _create(client, fresh_project(), content="不能丢的正文")
+
+    def fail_after_remove(path, *args):
+        workspace.path_of(path).unlink()
+        raise gitrepo.GitError("模拟提交失败")
+
+    monkeypatch.setattr(gitrepo, "remove_file", fail_after_remove)
+    url = f"/api/documents/{doc['id']}"
+    assert client.delete(url).status_code == 500
+    assert client.get(url + "/content").json()["content"].strip() == "不能丢的正文"

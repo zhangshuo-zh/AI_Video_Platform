@@ -28,7 +28,8 @@ import ssl
 import sys
 import time
 import uuid
-from http.client import HTTPException, IncompleteRead
+from http.client import HTTPException
+from response_io import ResponseTooLarge, read_bounded
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -49,35 +50,6 @@ MAX_HISTORY_BYTES = 4 * 1024 * 1024
 MAX_DRAW_RESPONSE_BYTES = 4 * ((imagetypes.MAX_IMAGE_BYTES + 2) // 3) + MAX_JSON_BYTES
 COMFYUI_CHECKPOINT_LOADERS = {"CheckpointLoaderSimple": "ckpt_name", "UNETLoader": "unet_name"}
 COMFYUI_LOADERS = {**COMFYUI_CHECKPOINT_LOADERS, "LoraLoaderModelOnly": "lora_name"}
-
-
-class ResponseTooLarge(ValueError):
-    pass
-
-
-def read_bounded(response, limit: int) -> bytes:
-    data = bytearray()
-    while True:
-        want = min(65536, limit + 1 - len(data))
-        try:
-            chunk = response.read(want)
-        except TypeError:
-            if data:
-                raise
-            chunk = response.read()
-            if len(chunk) > limit:
-                raise ResponseTooLarge(f"引擎响应超过 {limit} 字节上限")
-            return bytes(chunk)
-        if not chunk:
-            break
-        data.extend(chunk)
-        if len(data) > limit:
-            raise ResponseTooLarge(f"引擎响应超过 {limit} 字节上限")
-    # HTTPResponse.read(size) 在 Content-Length 尚未读满时也可能直接返回 EOF。
-    remaining = getattr(response, "length", None)
-    if isinstance(remaining, int) and remaining > 0:
-        raise IncompleteRead(b"", remaining)
-    return bytes(data)
 
 
 def draw_things_model(options: object) -> str:

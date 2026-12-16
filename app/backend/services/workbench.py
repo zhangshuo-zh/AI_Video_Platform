@@ -6,6 +6,7 @@ import access
 import jobfiles
 
 from repositories.documents import documents as docs
+from repositories.jobs import jobs
 from repositories.projects import projects as project_repo
 from repositories.reviews import reviews
 from repositories.workbench import workbench as workbench_repo
@@ -55,51 +56,56 @@ def _pending_documents_for(project_ids: list[int]) -> dict[int, int]:
 
 
 
-def _pending_artifacts_for(project_ids: list[int]) -> dict[int, int]:
-    """一组项目各自的"待审产物条数"，两趟批量读完（每项目仍只数最近那 200 条）。"""
+def _manifest_versions(paths: dict[int, str], cache: dict[int, str]) -> None:
+    """一次工作台请求内复用清单，同一条作业只查盘一次。"""
+    missing = [key for key in paths if key not in cache]
+    if missing:
+        manifests = jobfiles.artifacts_many([paths[key] for key in missing])
+        for key, manifest in zip(missing, manifests, strict=True):
+            cache[key] = artifact_version_of_manifest(manifest)
+
+
+def _pending_artifacts_for(project_ids: list[int], cache: dict[int, str] | None = None) -> dict[int, int]:
+    """没有整条签字即待审，签过的还需查盘验证是否仍为当前版本。"""
     if not project_ids:
         return {}
-    out = {int(pid): 0 for pid in project_ids}
-    rows = reviews.job_queue_for_projects(project_ids,
-                                          limit=WORKBENCH_ARTIFACT_WINDOW)
-    if not rows:
-        return out
-    signs_by_job = reviews.signs_by_targets(
-        reviews.JOB, [int(r["job_id"]) for r in rows])
-    # **一次列完所有产物目录**（2026-11-08 基准测出的热点）。
-    # 原来逐条调 `artifact_version(job)`，每条再对每个产物 stat 一次：
-    # 1500 镜那一档实测单次打开首页 **18 000 次文件探测**。
-    # 现在按作业目录分组、每目录一次 `scandir`，把 N 次 stat 压成 1 次目录读。
-    # 摘要口径仍是同一个（`artifact_version_of_manifest`），只是清单来源换了。
-    manifests = jobfiles.artifacts_many([r["result_paths_json"] for r in rows])
-    for job, manifest in zip(rows, manifests):
-        version = artifact_version_of_manifest(manifest)
-        signed = any(s["anchor"] == ARTIFACT_ANCHOR and s["base_version"] == version
-                     for s in signs_by_job.get(int(job["job_id"]), []))
-        if not signed:
-            out[int(job["project_id"])] = out.get(int(job["project_id"]), 0) + 1
-    return out
+    versions = cache if cache is not None else {}
+    counts = dict.fromkeys(project_ids, 0)
+    owners = {}
+    paths = {}
+    signs: dict[int, set[str]] = {}
+    for row in reviews.artifact_window(project_ids, ARTIFACT_ANCHOR, WORKBENCH_ARTIFACT_WINDOW):
+        key = row["job_id"]
+        owners[key] = row["project_id"]
+        if row["base_version"] is not None:
+            paths[key] = row["result_paths_json"]
+            signs.setdefault(key, set()).add(row["base_version"])
+    _manifest_versions(paths, versions)
+    for key, pid in owners.items():
+        if key not in signs or versions[key] not in signs[key]:
+            counts[pid] += 1
+    return counts
 
 
-
-
-def _signed_ready_for(project_ids: list[int]) -> dict[int, int]:
-    """各项目「已签字、但还没有更新成片」的镜头数。
-
-    口径写死在这里，前端只读：
-    * 镜头要有**成功的视频作业**（`job.status='succeeded'`）；
-    * 那条作业被签过（`review_item.target_kind='job'`，决策 approved）；
-    * 这一集还没有一版成片是在**签字之后**建的（`composition.created_at >= signed_at`）。
-
-    按镜头算、一条只算一次：同一镜重跑多次，只要最新那版被签且没进成片，就记 1。
-    不解析 `timeline_json`——那会把「成片里到底收了哪几镜」变成第二套口径。
-    """
-    if not project_ids:
+def _signed_ready_for(project_ids: list[int], cache: dict[int, str] | None = None) -> dict[int, int]:
+    """与手动合成共用最新成功视频。任一锚点通过且版本相符，签字后尚未出成片。"""
+    versions = cache if cache is not None else {}
+    candidates = workbench_repo.signed_ready_candidates(project_ids)
+    if not candidates:
         return {}
-    rows = workbench_repo.signed_ready_counts(project_ids)
-    return {int(r["project_id"]): int(r["n"]) for r in rows}
-
-
+    approved: dict[int, set[str]] = {}
+    for row in candidates:
+        approved.setdefault(row["job_id"], set()).add(row["base_version"])
+    latest = jobs.latest_succeeded_videos_by_episodes(
+        list({row["episode_id"] for row in candidates}), review_only=True)
+    signed = [row for row in latest.values() if row["id"] in approved]
+    _manifest_versions({row["id"]: row["result_paths_json"] for row in signed}, versions)
+    counts: dict[int, int] = {}
+    for row in signed:
+        if versions[row["id"]] in approved[row["id"]]:
+            pid = row["project_id"]
+            counts[pid] = counts.get(pid, 0) + 1
+    return counts
 
 
 def _throughput_for(project_ids: list[int]) -> dict:
@@ -176,8 +182,9 @@ def workbench(user) -> dict:
     status_counts = workbench_repo.job_status_counts(project_ids)
     run_counts = workbench_repo.active_run_counts(project_ids)
     pending_docs = _pending_documents_for(project_ids)
-    pending_arts = _pending_artifacts_for(project_ids)
-    signed_ready = _signed_ready_for(project_ids)
+    versions: dict[int, str] = {}
+    pending_arts = _pending_artifacts_for(project_ids, versions)
+    signed_ready = _signed_ready_for(project_ids, versions)
     projects = []
     for row in rows:
         pid = int(row["id"])

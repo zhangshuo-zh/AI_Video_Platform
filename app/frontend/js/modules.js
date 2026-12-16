@@ -33,8 +33,7 @@ export const MODULES = [
     // 文件夹留给项目中心——那才是管 Project 实体本身的一页。
     id: 'production', label: '项目工作台', icon: 'ic-board', subs: [],
     group: 'desk', group_label: G.desk, perms: ['project:read'],
-    desc: '一个项目、一集的生产进度与下一步任务：九阶段的数字全部现算，'
-      + '点一行跳到真正做那件事的页面。这里不建作业、不签字、不合成。',
+    desc: '查看本集九个制作阶段的进度，定位下一步待办。',
     ents: '只读聚合：Episode · Shot · Job · Review · Composition',
   },
   {
@@ -42,7 +41,7 @@ export const MODULES = [
     // 合并成一页：筛选、切换、增删改都在同一张表上，新建收进弹窗，所以没有二级页了
     subs: [],
     group: 'desk', group_label: G.desk,
-    desc: '只管 Project 这一层：建项目、标签、成员、删除。集与分镜、花费都只显示数字。',
+    desc: '创建和切换项目，管理标签、成员与归档。',
     ents: 'Project',
   },
   {
@@ -53,15 +52,14 @@ export const MODULES = [
     // 顺序必须与 views/assets.js 的 WORKSPACES 一字不差。
     subs: ['资产总览', '资产创作', '文本提取'],
     group: 'prepare', group_label: G.prepare,
-    desc: '角色／场景／道具登记，定妆图落盘，一致性提示词——资产内容只在这里改。'
-      + '文字设定与图像候选也在这里发起，但排队、成本与产物仍归生成中心。',
+    desc: '整理角色、场景和道具，维护各形态的参考图。',
     ents: 'Asset · AssetVariant',
   },
   {
     id: 'writing', label: '创作中心', icon: 'ic-writing',
     subs: ['小说原文', '剧本改编', '分镜脚本'],
     group: 'prepare', group_label: G.prepare,
-    desc: '集与三级文档的东家：建集删集、加镜删镜都在这一页；小说剧本正文走文件 + git。',
+    desc: '编排分集，撰写小说和剧本，拆分镜头。',
     ents: 'Episode · Doc · Shot',
   },
   {
@@ -81,7 +79,7 @@ export const MODULES = [
     // 收成一个，参数模板做成页头按钮、产物进详情抽屉，不再留两个死入口。
     subs: ['队列成本'],
     group: 'produce', group_label: G.produce,
-    desc: '唯一队列、模型路由、参数模板、产物落盘，成本账的唯一出口。本地串行单 worker。',
+    desc: '提交生成任务，查看进度、产物和费用。',
     ents: 'Job · Task',
   },
   {
@@ -91,7 +89,7 @@ export const MODULES = [
     subs: ['运行监控', '产线模板', '整季排产'],
     perms: ['job:read'],
     group: 'produce', group_label: G.produce,
-    desc: '单集编排与整季排产：模板、运行、节点、事件、批次与 worker 状态。干活仍交给生成中心那一个队列，签字仍归审核中心。',
+    desc: '安排单集或整季生产，跟踪各节点的运行情况。',
     ents: 'PipelineRun · PipelineNode · SeasonRun',
   },
   {
@@ -101,14 +99,14 @@ export const MODULES = [
     subs: ['成片合成'],
     perms: ['job:read'],
     group: 'quality', group_label: G.quality,
-    desc: '把已审核的镜头按顺序合成一集：时间线快照、成片版本、sha256 与回放。合成走同一个 Job 队列。',
+    desc: '编排已审核的镜头，预览时间线并导出成片。',
     ents: 'Composition',
   },
   {
     id: 'audio', label: '音频中心', icon: 'ic-audio',
     subs: ['配音管理', '音乐管理', '口型对齐', '音效管理'],
     group: 'produce', group_label: G.produce,
-    desc: '台词、配音素材、音乐条目、口型 viseme 挂接；作业送生成中心排队，这里不开队列。',
+    desc: '管理对白、配音、音乐和音效，校准口型。',
     ents: 'Task',
   },
   {
@@ -119,7 +117,7 @@ export const MODULES = [
     // 顺序仍须与 views/review.js 的 TABS 一字不差（router 按下标钳位）。
     subs: ['文档审核', '产物审核', '动作审批'],
     group: 'quality', group_label: G.quality,
-    desc: '校验器 gate 与人工签字，产物验收也在这里签；签字只在这里落，别处只显示状态。',
+    desc: '审核文档与生成结果，签字、退回或审批操作。',
     ents: 'Review',
   },
   {
@@ -127,7 +125,7 @@ export const MODULES = [
     id: 'knowledge', label: '设定中心', icon: 'ic-knowledge',
     subs: ['世界条目', '证据快照'],
     group: 'prepare', group_label: G.prepare,
-    desc: '世界观条目与证据快照引用，抓取内容逐字留档。',
+    desc: '记录世界观和创作设定，追溯引用来源。',
     ents: 'Knowledge',
   },
   {

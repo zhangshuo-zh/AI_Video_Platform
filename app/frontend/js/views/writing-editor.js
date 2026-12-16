@@ -9,7 +9,7 @@ import { setEditSession } from '../edit-session.js';
 import { setSub, setParam } from '../navstate.js';
 import { bindRewrite } from './writing-rewrite.js';
 import { bindExtraction } from './writing-extraction.js';
-import { runAiSummaryExtract } from './writing-summary.js';
+import { runAiSummaryExtract, cancelSummary } from './writing-summary.js';
 
 function docStatusRollerInner(status) {
   const idx = Math.max(0, DOC_STATUS_ORDER.indexOf(status));
@@ -43,7 +43,7 @@ function editorHtml(doc, tab) {
   const canWrite = store.can('doc:write');
   const heldByOther = doc.lock_holder_name && doc.lock_holder_id !== store.user?.id;
   const st = docStatusRollerInner(doc.status);
-  const hasBrief = Boolean(String(doc.summary || '').trim() || String(doc.outro || '').trim());
+  const hasBrief = Boolean(editor.briefDraft?.id === doc.id || String(doc.summary || '').trim() || String(doc.outro || '').trim());
   const briefHtml = hasBrief ? `
     <details class="doc-brief-bar" id="doc-brief-bar" open>
       <summary class="doc-brief-head">
@@ -63,7 +63,8 @@ function editorHtml(doc, tab) {
                  placeholder="文末引子 / 结尾钩子（可留空）" value="${escapeHtml(doc.outro || '')}">
         </label>
         <div class="doc-brief-edit-actions">
-          <span class="doc-brief-err" id="doc-brief-err"></span>
+          <span class="doc-brief-status" id="doc-brief-status" role="status"></span>
+          <span class="doc-brief-err" id="doc-brief-err" role="alert"></span>
           <button type="button" class="btn xs" id="doc-brief-cancel">取消</button>
           <button type="button" class="btn xs primary" id="doc-brief-save">保存</button>
         </div>
@@ -142,7 +143,7 @@ function mountEditor(root, tab, refresh, resetEditor) {
   const docId = selection.pickedDocId;
   const countEl = root.querySelector('#doc-count');
   const saveBtn = root.querySelector('#doc-save');
-  bindBrief(root, ta, docId);
+  const brief = bindBrief(root, ta, docId);
   const { scheduleMatched, dispose } = bindMatchedAssets(root, ta);
   const setDirty = (v) => {
     editor.dirty = v;
@@ -277,9 +278,13 @@ function mountEditor(root, tab, refresh, resetEditor) {
   };
   const editorProject = store.currentId;
   setEditSession({
-    dirty: () => editor.dirty || saving,
+    dirty: () => editor.dirty || saving || Boolean(brief?.dirty()),
     matches: (target) => target.view === 'writing' && target.project === editorProject && target.sub === tab && (target.document == null || target.document === docId),
-    save, discard: resetEditor, cancel: () => { setSub('writing', tab); setParam('writing', undefined); window.dispatchEvent(new CustomEvent('app:refresh')); },
+    save: async () => {
+      if (brief?.dirty() && !(await brief.save())) return;
+      if (editor.dirty) await save();
+    },
+    discard: resetEditor, cancel: () => { setSub('writing', tab); setParam('writing', undefined); window.dispatchEvent(new CustomEvent('app:refresh')); },
   });
   saveBtn?.addEventListener('click', save);
   ta.addEventListener('keydown', (e) => {
@@ -320,99 +325,102 @@ function mountEditor(root, tab, refresh, resetEditor) {
   bindVersions(root, docId);
   bindRewrite(root, ta, docId);
   bindExtraction(root, docId);
-  return dispose;
+  return () => { brief?.dispose(); dispose(); };
 }
 
 function bindBrief(root, ta, docId) {
-  /* ---------- 故事简介 / 文末引子展示条（有值才渲染） ---------- */
-  const briefBar = root.querySelector('#doc-brief-bar');
-  if (briefBar) {
-    let curSummary = root.querySelector('#doc-brief-summary')?.textContent?.trim() || '';
-    let curOutro = root.querySelector('#doc-brief-outro')?.textContent?.trim() || '';
-    // 详情文本用 textContent 读回来已经是去标签后的原文；仍从输入框初始值兜底。
-    const summaryInput = root.querySelector('#doc-brief-summary-input');
-    const outroInput = root.querySelector('#doc-brief-outro-input');
-    if (summaryInput && summaryInput.value.trim()) curSummary = summaryInput.value;
-    if (outroInput && outroInput.value.trim()) curOutro = outroInput.value;
-    const viewEl = root.querySelector('#doc-brief-view');
-    const editArea = root.querySelector('#doc-brief-edit-area');
-    const editBtn = root.querySelector('#doc-brief-edit');
-    const errEl = root.querySelector('#doc-brief-err');
-    let briefSaving = false;
-    editBtn?.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!editArea) return;
-      briefBar.open = true;
-      if (viewEl) viewEl.hidden = true;
-      editArea.hidden = false;
-      if (errEl) errEl.textContent = '';
-      summaryInput?.focus();
-    });
-    const summaryAiBtn = root.querySelector('#doc-brief-summary-ai');
-    summaryAiBtn?.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      runAiSummaryExtract({
-        btn: summaryAiBtn,
-        targetInput: summaryInput,
-        getTitle: () => root.querySelector('#doc-editor-title')?.textContent?.trim() || '',
-        getContent: () => ta.value,
-      });
-    });
-    root.querySelector('#doc-brief-cancel')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!editArea) return;
-      if (summaryInput) summaryInput.value = curSummary;
-      if (outroInput) outroInput.value = curOutro;
-      editArea.hidden = true;
-      if (viewEl) viewEl.hidden = false;
-      if (errEl) errEl.textContent = '';
-    });
-    root.querySelector('#doc-brief-save')?.addEventListener('click', async (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (briefSaving || !editArea) return;
-      briefSaving = true;
-      const btn = root.querySelector('#doc-brief-save');
-      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
-      if (errEl) errEl.textContent = '';
-      const summaryVal = summaryInput ? summaryInput.value.trim() : '';
-      const outroVal = outroInput ? outroInput.value.trim() : '';
-      const editorTitleEl = root.querySelector('#doc-editor-title');
-      const title = editorTitleEl?.textContent?.trim() || '';
-      const epAttr = editorTitleEl?.dataset.docEp || '';
-      const episodeId = epAttr !== '' && Number.isFinite(Number(epAttr)) ? Number(epAttr) : null;
-      try {
-        await api.patchDocument(docId, {
-          title,
-          episode_id: episodeId,
-          summary: summaryVal,
-          outro: outroVal,
-        });
-        curSummary = summaryVal;
-        curOutro = outroVal;
-        if (summaryInput) summaryInput.value = summaryVal;
-        if (outroInput) outroInput.value = outroVal;
-        if (!summaryVal && !outroVal) {
-          briefBar.hidden = true;
-        } else {
-          if (viewEl) {
-            viewEl.innerHTML = briefRowsHtml(summaryVal, outroVal);
-            viewEl.hidden = false;
-          }
-          briefBar.open = true;
-        }
-        editArea.hidden = true;
-      } catch (err) {
-        if (errEl) errEl.textContent = err.message || '保存失败';
-      } finally {
-        briefSaving = false;
-        if (btn) { btn.disabled = false; btn.textContent = '保存'; }
-      }
-    });
+  const bar = root.querySelector('#doc-brief-bar');
+  const area = bar?.querySelector('#doc-brief-edit-area');
+  if (!area) return null;
+  const pid = store.currentId;
+  const summary = area.querySelector('#doc-brief-summary-input');
+  const outro = area.querySelector('#doc-brief-outro-input');
+  const aiBtn = area.querySelector('#doc-brief-summary-ai');
+  const view = bar.querySelector('#doc-brief-view');
+  const edit = bar.querySelector('#doc-brief-edit');
+  const cancel = area.querySelector('#doc-brief-cancel');
+  const submit = area.querySelector('#doc-brief-save');
+  const status = area.querySelector('#doc-brief-status');
+  const error = area.querySelector('#doc-brief-err');
+  const read = () => ({ summary: summary.value.trim(), outro: outro.value.trim() });
+  let saved = read();
+  let saving = false;
+  let disposed = false;
+  const active = () => !disposed && bar.isConnected && store.currentId === pid
+    && selection.pickedDocId === docId;
+  const changed = () => read().summary !== saved.summary || read().outro !== saved.outro;
+  const paint = () => {
+    if (active()) {
+      editor.briefDraft = changed() ? { id: docId, saved, summary: summary.value, outro: outro.value } : null;
+    }
+    status.textContent = saving ? '保存中…' : changed() ? '有未保存的修改' : '与已保存版本一致';
+    status.classList.toggle('pending', changed());
+  };
+  const finish = () => {
+    editor.briefDraft = null;
+    cancelSummary(summary);
+    summary.value = saved.summary;
+    outro.value = saved.outro;
+    edit.hidden = false;
+    area.hidden = true;
+    view.hidden = false;
+    bar.hidden = !saved.summary && !saved.outro;
+  };
+  edit.addEventListener('click', (event) => {
+    event.preventDefault();
+    bar.open = true;
+    edit.hidden = true;
+    view.hidden = true;
+    area.hidden = false;
+    error.textContent = '';
+    paint();
+    summary.focus();
+  });
+  const draft = editor.briefDraft;
+  if (draft?.id === docId) {
+    saved = draft.saved;
+    summary.value = draft.summary;
+    outro.value = draft.outro;
+    edit.click();
   }
+  area.addEventListener('input', () => { error.textContent = ''; paint(); });
+  aiBtn.addEventListener('click', () => runAiSummaryExtract({
+    btn: aiBtn, targetInput: summary,
+    getTitle: () => root.querySelector('#doc-editor-title')?.textContent?.trim() || '',
+    getContent: () => ta.value,
+  }));
+  cancel.addEventListener('click', finish);
+  async function save() {
+    if (!active() || saving) return false;
+    const snapshot = read();
+    saving = true;
+    submit.disabled = cancel.disabled = true;
+    error.textContent = '';
+    paint();
+    try {
+      await api.patchDocument(docId, {
+        base_summary: saved.summary, base_outro: saved.outro, ...snapshot,
+      });
+      if (!active()) return false;
+      saved = snapshot;
+      view.innerHTML = briefRowsHtml(saved.summary, saved.outro);
+      if (changed()) return false;
+      finish();
+      return true;
+    } catch (err) {
+      if (active()) error.textContent = err.message || '保存失败';
+      return false;
+    } finally {
+      saving = false;
+      submit.disabled = cancel.disabled = false;
+      paint();
+    }
+  }
+  submit.addEventListener('click', save);
+  return {
+    dirty: () => saving || (!area.hidden && changed()), save,
+    dispose: () => { disposed = true; cancelSummary(summary); },
+  };
 }
 
 function bindVersions(root, docId) {

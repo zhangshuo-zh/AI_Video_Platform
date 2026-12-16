@@ -14,6 +14,7 @@ let firstPaint = true;
 // 各视图自己判 `isConnected` 只能挡住"往死节点上写"，挡不住"晚到的整页覆盖新页"。
 // 这里是所有渲染的唯一入口，所以在这一处判一次，十四个视图一起受益。
 let renderSeq = 0;
+let pendingRender;
 let disposeView = null;
 function disposeCurrent() {
   const dispose = disposeView;
@@ -95,6 +96,7 @@ export function closeDetail(viewId) {
 
 export async function renderView(id) {
   const seq = ++renderSeq;
+  pendingRender?.abort();
   const guardTarget = { view: id, project: store.currentId, sub: getSub(id) ?? (id === 'writing' ? 2 : 0) };
   if (id === 'writing') guardTarget.document = getParam(id);
   if (id === 'assets') guardTarget.asset = getParam(id);
@@ -202,7 +204,13 @@ export async function renderView(id) {
   // "点了没反应"，控制台里才有一行红字。宁可摆一张"这一页没渲染出来"的卡片。
   let html;
   try {
-    html = await view.render();
+    const request = new AbortController();
+    pendingRender = request;
+    try {
+      html = await view.render({ signal: request.signal });
+    } finally {
+      if (pendingRender === request) pendingRender = null;
+    }
   } catch (err) {
     dropMoveWatch();
     if (seq !== renderSeq) return;

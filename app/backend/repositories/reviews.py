@@ -235,31 +235,26 @@ class ReviewRepository:
                     ORDER BY j.id DESC{limit_sql}""",
                 args).fetchall()
 
-    def job_queue_for_projects(self, project_ids: list[int],
-                               limit: int = 200) -> list[sqlite3.Row]:
-        """一组项目的可审作业，**每个项目各留最近 limit 条**。
-
-        与 `job_queue` 同一套判据（已成功、图像或视频、产物清单非空），
-        只是把"逐项目一趟"换成"一趟窗口"：`ROW_NUMBER() OVER (PARTITION BY
-        project_id ORDER BY id DESC)` 之后取 rn ≤ limit——
-        直接 `LIMIT n×项目数` 会把大项目的份额吃光，那是另一种错。
-        """
-        ids = sorted({int(i) for i in project_ids})
+    def artifact_window(self, project_ids: list[int], anchor: str,
+                        limit: int = 200) -> list[sqlite3.Row]:
+        """先分项目截取最近的可审作业，再连整条签字。多版本不能挤占窗口。"""
+        ids = sorted(set(project_ids))
         if not ids:
             return []
-        marks = ",".join("?" for _ in ids)
-        cap = min(max(limit, 1), 200)
+        marks = ",".join("?" * len(ids))
         with get_conn() as conn:
             return conn.execute(
-                f"""SELECT * FROM (
-                        SELECT {_JOB_QUEUE_COLUMNS},
-                               ROW_NUMBER() OVER (PARTITION BY j.project_id
-                                                  ORDER BY j.id DESC) AS rn
-                          {_JOB_QUEUE_FROM}
-                         WHERE j.project_id IN ({marks})
-                           AND {_JOB_QUEUE_WHERE}
-                     ) WHERE rn <= ? ORDER BY project_id, job_id DESC""",
-                [*ids, cap]).fetchall()
+                f"""WITH recent AS (
+                        SELECT j.id AS job_id, j.project_id, j.result_paths_json,
+                               ROW_NUMBER() OVER (PARTITION BY j.project_id ORDER BY j.id DESC) AS rn
+                          FROM job j
+                         WHERE j.project_id IN ({marks}) AND {_JOB_QUEUE_WHERE}
+                     )
+                     SELECT q.job_id, q.project_id, q.result_paths_json, r.base_version
+                       FROM recent q
+                       LEFT JOIN review_item r ON r.target_kind='job' AND r.target_id=q.job_id
+                                              AND r.project_id=q.project_id AND r.anchor=?
+                      WHERE q.rn <= ?""", [*ids, anchor, min(max(limit, 1), 200)]).fetchall()
 
     def _signs_for(self, project_id: int, target_kind: str,
                    target_ids: list[int]) -> list[sqlite3.Row]:

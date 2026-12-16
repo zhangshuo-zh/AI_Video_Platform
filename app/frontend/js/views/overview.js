@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { setJobListStatus } from '../navstate.js';
 import { MODULES } from '../modules.js';
 import { store } from '../store.js';
 import { escapeHtml, formatMoney } from '../util.js';
@@ -15,11 +16,8 @@ function alertsBlock(w) {
 }
 
 /**
- * 首页待办条：进来第一眼先看到"谁在等我"，而不是十张模块说明卡。
- *
- * 数字全部来自 `/api/workbench`——跨模块加总在服务端做，前端只读不拼口径。
- * 一条待办都没有时整条不显示：四张 0 只会占掉第一屏。
- * 用真 `<button>` 而不是 div：键盘能 Tab 到、Enter 能开，和模块卡不一样。
+ * 只展示工作台返回的跨项目计数。全部为零时隐藏卡片，离线提示单独保留。
+ * 待办和模块共用原生按钮，键盘操作与鼠标点击走同一个导航入口。
  */
 function todoStrip(data) {
   const c = data?.counts;
@@ -29,13 +27,13 @@ function todoStrip(data) {
     { n: review, label: '待你签字', go: 'review',
       sub: `文档 ${c.review_documents || 0} ／ 产物 ${c.review_artifacts || 0}` },
     { n: c.jobs_failed || 0, label: '失败作业', go: 'generate', tone: 'bad',
-      sub: '点进去看是哪一条' },
+      status: 'failed', sub: '查看失败原因' },
     { n: c.needs_attention || 0, label: '待核对账单', go: 'generate', tone: 'warn',
-      sub: '云端结果等人判' },
+      status: 'needs_attention', sub: '核对云端任务与费用' },
     { n: c.signed_ready || 0, label: '已签字待合成', go: 'composition', tone: 'warn',
-      sub: '签完就能拼一条' },
-    { n: c.runs_active || 0, label: '进行中的运行', go: 'pipeline',
-      sub: '还没收尾的产线' },
+      sub: '查看最新签字镜头' },
+    { n: c.runs_active || 0, label: '运行中产线', go: 'pipeline',
+      sub: '查看产线进度' },
   ];
   // worker 离线不是"有几条待办"，是"待办不会自己往前走"。
   // 它没有数量，塞进数字卡会变成一句"1"；单独一条提示，且即使零待办也要出现。
@@ -44,11 +42,13 @@ function todoStrip(data) {
   if (!has && !down) return '';
   const downBar = down ? `<div class="gen-alerts"><div class="gen-alert warn">
       <span class="chip amber">worker 未接入</span>
-      <span>队列里的活不会自己往前走；先到生成中心看启动方式。</span>
+      <span>队列已暂停处理，请在生成中心查看 Worker 状态。</span>
     </div></div>` : '';
   const cards = has ? `<div class="wb-grid">${items.map((it) => `
-    <button type="button" class="wb-card ${it.tone || ''}" data-go="${it.go}">
-      <b>${it.n}</b><span>${it.label}</span><em>${it.sub}</em>
+    <button type="button" class="wb-card ${it.n ? it.tone || '' : 'clear'}" data-go="${it.go}"
+            ${it.status ? `data-job-status="${it.status}"` : ''}>
+      <span>${it.label}</span><b>${it.n}</b><em>${it.sub}</em>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg>
     </button>`).join('')}</div>` : '';
   return downBar + cards;
 }
@@ -84,39 +84,26 @@ function throughputRows(t) {
  * 本机状态里只放后端真报回来的数字；worker / 队列还没接，就老实写"未接入"。
  */
 export default {
-  async render() {
+  async render({ signal } = {}) {
     // 首页每次都现拉一次 worker 状态：这一页本来就是"本机现在怎么样"，
     // 用 20 秒前的缓存会让刚启动 worker 的人以为没起来。
-    await store.loadWorker();
+    const options = { signal };
     let dash = null;
     let dashErr = null;
     // 待办与看板各拉各的：一个接口失败不该把首页整页弄没。
     // 待办失败就整条不显示——比摆一排 0 更诚实。
     let todo = null;
     const [dashResult, todoResult] = await Promise.allSettled([
-      store.current ? api.dashboard(store.current.id) : Promise.resolve(null),
-      api.workbench(),
+      store.current ? api.dashboard(store.current.id, options) : Promise.resolve(null),
+      api.workbench(options),
+      store.loadWorker(options),
     ]);
     if (dashResult.status === 'fulfilled') dash = dashResult.value;
     else dashErr = dashResult.reason;
     if (todoResult.status === 'fulfilled') todo = todoResult.value;
     const w = store.worker;
     const q = w?.queue || { queued: 0, running: 0 };
-    /* ---------------- 模块地图 ----------------
-     * 2026-11-08：从「9 张一模一样的卡平铺」改成「按业务阶段分组的看板」。
-     *
-     * 三个改动，各自解决一个具体问题：
-     *   1. **分组**（用 MODULES 里已有的 group 字段，侧栏也是这一套）：
-     *      9 个平级卡片看不出先后；分组之后「左→右」就是「准备→生产→交付」的流程。
-     *   2. **活动点**：看板最该回答「我现在该去哪个模块」。判据全部来自
-     *      /api/workbench 的 counts（服务端一处算），前端不自己数。
-     *      **只显示「有/无」、不显示数字**：数字在顶部那五张待办卡里已经有了，
-     *      这里再摆一遍就是同一件事两个出处。
-     *      没有对应计数的模块（资产/创作/设定/模型/智能体）不画点——
-     *      画个恒灰的点等于告诉人「它空闲」，而事实是「这一项对它不适用」。
-     *   3. **固定正文行数**：原来每张卡凭文案长短长得不一样（158/138 两档），
-     *      一排看过去像没对齐的砖。CSS 里限两行，高度自然齐。
-     */
+    // 模块卡按侧栏顺序分组。活动点只表示有待办，具体数量由顶部卡片展示。
     const c = todo?.counts || {};
     // 模块 → 它关心的那几个计数。没有键的模块不参与活动判定。
     const ACTIVITY = {
@@ -129,15 +116,13 @@ export default {
     const modCard = (m) => {
       const probe = ACTIVITY[m.id];
       const n = probe ? probe() : null;
-      const dot = n === null ? ""
-        : n > 0 ? '<span class="mod-dot live" title="这个模块有在等你的活"></span>'
-                : '<span class="mod-dot idle" title="这个模块现在没有待办"></span>';
-      return ''
-        + '<div class="mod" data-go="' + m.id + '">'
-        + '<h3>' + dot + m.label + '</h3>'
-        + '<p>' + m.desc + '</p>'
-        + '<div class="ents">' + m.ents + '</div>'
-        + '</div>';
+      const active = n > 0
+        ? '<span class="mod-dot live" aria-label="有待办"></span>' : '';
+      return `<button type="button" class="mod" data-go="${m.id}" title="${escapeHtml(m.ents)}">
+        <span class="mod-icon" aria-hidden="true"><svg><use href="#${m.icon}"/></svg></span>
+        <span class="mod-title">${escapeHtml(m.label)}${active}</span>
+        <span class="mod-desc">${escapeHtml(m.desc)}</span>
+      </button>`;
     };
     // 按 group 分组，组的先后按 MODULES 里第一次出现的顺序（与侧栏一致）
     const visible = MODULES.filter((m) => m.id !== 'overview' && !m.utility && !m.hidden);
@@ -159,8 +144,11 @@ export default {
     <section class="view on">
       <div class="page-head">
         <h1>模块地图</h1>
-        <p>平台只编排，不生成；生成全靠适配器调现有脚本</p>
-        <div class="right"><span class="chip plain">已接后端：项目 / 类型</span></div>
+        <p>查看在产项目的待办，进入对应的制作环节</p>
+        <div class="right">
+          <span class="chip plain">在产项目 ${store.activeProjects.length}</span>
+          <span class="chip ${w?.online ? 'green' : 'gray'}">Worker ${w?.online ? '在线' : '未接入'}</span>
+        </div>
       </div>
 
       ${todoStrip(todo)}
@@ -203,7 +191,7 @@ export default {
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>本机状态</h2><span class="sub">M5 Ultra 96GB · 1.2TB/s</span></div>
+          <div class="card-head"><h2>本机状态</h2></div>
           <div class="card-body stack" style="gap:10px">
             ${alertsBlock(w)}
             <div class="row" style="justify-content:space-between">
@@ -240,6 +228,7 @@ export default {
   mount(root) {
     root.querySelectorAll('[data-go]').forEach((el) => {
       el.addEventListener('click', () => {
+        if (el.dataset.jobStatus) setJobListStatus(el.dataset.jobStatus);
         window.dispatchEvent(new CustomEvent('app:go', { detail: el.dataset.go }));
       });
     });

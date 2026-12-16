@@ -246,9 +246,8 @@ def upscale_asset_image(asset_id: int, payload: AssetImageUpscaleIn) -> AssetIma
             assert updated is not None
         committed = True
         if payload.replace:
-            source = resolve_within(FILES_DIR, old_path)
-            if source is not None:
-                source.unlink(missing_ok=True)
+            from asset_studio_pkg.images import clean_replaced_images
+            clean_replaced_images(asset_id, [old_path])
         return AssetImageUpscaleOut(asset=AssetOut.from_row(updated), old_path=old_path, new_path=new_path,
                                     width=width, height=height, model_name=payload.model_name, replaced=payload.replace)
     finally:

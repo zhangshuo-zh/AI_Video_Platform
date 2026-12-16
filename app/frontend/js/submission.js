@@ -19,3 +19,19 @@ export function submissionIdentity() {
     clear() { signature = null; key = null; },
   };
 }
+
+// 对话框或编辑会话销毁时自动释放。只有确认收到了作业号才结束本次操作。
+const textOperations = new WeakMap();
+
+export async function submitTextJob(owner, submit, target, body) {
+  let operation = textOperations.get(owner);
+  if (!operation) {
+    operation = submissionIdentity();
+    textOperations.set(owner, operation);
+  }
+  const idempotency_key = operation.key([target, body]);
+  const job = await submit(target, { ...body, idempotency_key });
+  if (!job?.job_id) throw new Error('未收到作业编号，请重试以查找原作业');
+  operation.clear();
+  return job;
+}

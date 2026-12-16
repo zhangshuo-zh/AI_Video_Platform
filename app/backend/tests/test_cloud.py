@@ -1084,3 +1084,95 @@ def test_autodl_text_and_image_dispatch(monkeypatch, tmp_path):
     assert cloud_run.run(img_req) == 0
     assert img_out.read_bytes() == b"img-bytes"
     assert calls[1][0] == "https://www.autodl.art/api/v1/images/generations"
+
+
+@pytest.mark.parametrize("error", ["incomplete_download", "download_too_large", "expired_link"])
+def test_download_after_remote_success_needs_reconciliation(
+        error, monkeypatch, fresh_project, clean_queue, tmp_path):
+    """回执已有远端成功证据，新错误码也不能绕开待核对。"""
+    import sys
+    monkeypatch.setenv("DASHSCOPE_API_KEY", SECRET)
+    monkeypatch.setenv("ALIYUN_WAN_BASE_URL", "https://example.invalid")
+    path = _request(tmp_path, provider="wan")
+    posts, downloads = [], []
+
+    def create(*args):
+        posts.append(True)
+        return 200, {}, {"output": {"task_id": "mock-success"}}
+
+    def poll(*args):
+        return 200, {}, {"output": {"task_status": "SUCCEEDED", "video_url": "https://example.invalid/out.mp4"},
+                         "usage": {"duration": 5}}
+
+    def download(*args):
+        downloads.append(True)
+        raise cloud_run._ProviderError(error, "download error")
+
+    monkeypatch.setattr(cloud_run, "_post_json", create)
+    monkeypatch.setattr(cloud_run, "_get_json", poll)
+    monkeypatch.setattr(cloud_run, "_download", download)
+    assert cloud_run.run(path) == 2
+    spec = runners.RunSpec("cloud:wan", [sys.executable, "-c", "raise SystemExit(2)"],
+                           tmp_path, [], "video", {"result_path": str(tmp_path / "result.json")})
+    monkeypatch.setattr(worker, "_validate", lambda job, outputs: ({}, spec))
+    row = job_repo.create(dict(project_id=fresh_project(), capability="video", kind="video_cloud",
+                               execution_mode="cloud", provider_code="wan", model_code="wan2.7-t2v",
+                               user_confirmed_cloud=True, billable_status="pending_reconciliation"))
+    assert worker.run_once("wan-download") == row["id"]
+    done = job_repo.get(row["id"])
+    assert done["status"] == "needs_attention"
+    assert done["provider_request_id"] == "mock-success"
+    assert done["error_code"] == "provider_" + error
+    assert done["billable_status"] == "pending_reconciliation"
+    receipt = json.loads(done["resources_json"])["provider"]
+    assert receipt["task_status"] == "SUCCEEDED" and receipt["usage"]["duration"] == 5
+    assert len(posts) == 1
+    assert len(downloads) == (2 if error == "incomplete_download" else 1)
+
+
+@pytest.mark.parametrize("reason", ["truncated", "timeout", "expired", "wrong_task"])
+def test_wan_download_recovery_on_same_task_only(monkeypatch, tmp_path, reason):
+    from urllib.error import HTTPError
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", SECRET)
+    monkeypatch.setenv("ALIYUN_WAN_BASE_URL", "https://example.invalid")
+    posts, polls, urls = [], [], []
+
+    def post(*args):
+        posts.append(True)
+        return 200, {}, {"output": {"task_id": "same-task"}}
+
+    def poll(url, headers, timeout):
+        assert url.endswith("/tasks/same-task")
+        polls.append(url)
+        task = "different" if reason == "wrong_task" and len(polls) > 1 else "same-task"
+        return 200, {}, {"output": {"task_id": task, "task_status": "SUCCEEDED",
+                         "video_url": f"https://example.invalid/v?signature={len(polls)}"}}
+
+    def download(url, target, timeout):
+        assert 0 < timeout <= 5
+        urls.append(url)
+        if len(urls) == 1:
+            if reason == "truncated":
+                raise cloud_run._ProviderError("incomplete_download", "short")
+            if reason == "timeout":
+                raise TimeoutError
+            raise HTTPError(url, 403, "expired", {}, None)
+        target.write_bytes(b"complete")
+        return 8
+
+    monkeypatch.setattr(cloud_run, "_post_json", post)
+    monkeypatch.setattr(cloud_run, "_get_json", poll)
+    monkeypatch.setattr(cloud_run, "_download", download)
+    assert cloud_run.run(_request(tmp_path, provider="wan")) == (2 if reason == "wrong_task" else 0)
+    raw = (tmp_path / "result.json").read_text()
+    result = json.loads(raw)
+    assert "signature=" not in raw and SECRET not in raw
+    assert len(posts) == 1 and result["request_id"] == "same-task" and result["task_status"] == "SUCCEEDED"
+    assert len(polls) == (2 if reason in {"expired", "wrong_task"} else 1)
+    if reason == "wrong_task":
+        assert len(urls) == 1 and not (tmp_path / "out.mp4").exists()
+        assert not result["ok"] and result["error"]["code"] == "expired_link"
+    else:
+        assert result["ok"] and result["bytes"] == 8 and (tmp_path / "out.mp4").read_bytes() == b"complete"
+        assert len(urls) == 2 and (urls[0] != urls[1]) == (reason == "expired")

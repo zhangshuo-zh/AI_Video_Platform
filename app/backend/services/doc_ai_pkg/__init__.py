@@ -28,7 +28,7 @@ from .options import (
     project_summary_options,
 )
 from .submission import (
-    _create_text_job,
+    _Submission, _identity, _create_text_job,
     submit_project_draft_job,
     submit_project_summary_job,
     submit_doc_ai_job,
@@ -88,7 +88,7 @@ __all__ = [
     "doc_ai_options",
     "_project_draft_doc",
     "project_draft_options",
-    "_create_text_job",
+    "_Submission", "_identity", "_create_text_job",
     "submit_project_draft_job",
     "_project_draft_preview_base",
     "project_draft_preview",
