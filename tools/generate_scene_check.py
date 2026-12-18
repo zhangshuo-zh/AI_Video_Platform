@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """场景候选进发起弹窗：真浏览器验收（只读，一次作业都不提交）。
 
 测的是「生成中心 · 提交作业」弹窗里那一格「任务场景」的两步行为：
@@ -42,12 +41,12 @@
 """
 
 from __future__ import annotations
+
 import http.server
 import json
 import os
 import socketserver
 import sqlite3
-import subprocess
 import sys
 import threading
 import time
@@ -70,7 +69,7 @@ class _FakeOllamaHandler(http.server.BaseHTTPRequestHandler):
     "连不上"进 blockers，候选变 0，预填根本没有发生的条件。
     断言若跟着本机服务状态漂移，"预填了没有"就永远测不准。
     """
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         if self.path.rstrip("/") in ("/api/tags", "/api/version"):
             body = json.dumps({"models": [{"name": "qwen3:8b"}],
                                "version": "0.0.0-scene-check"}).encode()
@@ -114,9 +113,10 @@ def prepare_env():
 
 def mint_admin_session() -> str:
     from datetime import datetime, timedelta
+
+    from db import get_conn
     from repositories.users import sessions
     from security import new_session_token
-    from db import get_conn
     with get_conn() as conn:
         row = conn.execute(
             """SELECT u.id FROM app_user u JOIN user_role ur ON ur.user_id = u.id
@@ -157,15 +157,12 @@ def point_engine_at_fake(ollama_url: str):
     providers.replace_many(slots)
 
 
-def main():
+def main(frontend=None):
     prepare_env()
     fake, fake_url = start_fake_ollama()
     point_engine_at_fake(fake_url)
     token = mint_admin_session()
-    proc = subprocess.Popen(
-        [str(H.backend_python()), "-m", "uvicorn", "main:app",
-         "--host", "127.0.0.1", "--port", str(PORT), "--log-level", "warning"],
-        cwd=str(BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = H.start_service(PORT, frontend=frontend)
     results = []
     def check(name, ok, detail=""):
         results.append((name, bool(ok), detail))
@@ -190,11 +187,8 @@ def main():
         go(cdp, f"{BASE}/#generate")
         # 夜间主题：自绘下拉只在夜间存在，下面那条"按钮字跟不跟得上程序化设值"
         # 必须在这一档里量——白天主题下 pick.js 根本不介入，那条断言等于没测。
-        try:
-            cdp.eval("localStorage.setItem('fv.theme','night')")
-            go(cdp, f"{BASE}/#generate")
-        except Exception as exc:      # 设不上就按白天跑，下面那条会走 "NO-DRAWN" 分支
-            print(f"  （夜间主题没设上：{exc}；自绘下拉那条将按白天跳过）", flush=True)
+        cdp.eval("localStorage.setItem('fv.theme','night')")
+        go(cdp, f"{BASE}/#generate")
         st = P.eval_js(cdp, "fetch('/api/model-policies/scenes').then(r=>r.status)")
         check("场景骨架接口状态 200", st == 200, f"status={st}")
         n = P.eval_js(cdp, "fetch('/api/model-policies/scenes').then(r=>r.json()).then(j=>j.items.length)")
@@ -411,6 +405,20 @@ def main():
               plan_b["mode"] == "cloud" and "deepseek" in plan_b["routeText"]
               and plan_b["confirm"] in (False, "ABSENT") and "已按场景" in plan_b["trace"],
               f"{plan_b}")
+        reset = json.loads(P.eval_js(cdp, """(() => {
+          const cf = document.querySelector('#jm-confirm');
+          return JSON.stringify(['qty','unit','price','currency','source'].map(key => {
+            const field = document.querySelector('#jm-' + key);
+            if (!cf || !field) return false;
+            cf.click();
+            if (!cf.checked) return false;
+            if (field.tagName === 'SELECT') field.selectedIndex = (field.selectedIndex + 1) % field.options.length;
+            else field.value = key === 'source' ? '更新后的试算来源' : String(Number(field.value) + 1);
+            field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input',{bubbles:true}));
+            return cf.checked === false;
+          }));
+        })()"""))
+        check("改数量、单位、单价、币种或来源后须重新确认本次云端报价", reset == [True] * 5, str(reset))
         P.eval_js(cdp, """(() => {
           const c = document.querySelector('#jm-capability');
           c.value = 'image'; c.dispatchEvent(new Event('change',{bubbles:true}));
@@ -529,6 +537,7 @@ def main():
     return 0 if ok == len(results) else 1
 
 MUTATIONS = {
+    "job-quote.js 改价保留旧勾选": "改数量、单位、单价、币种或来源后须重新确认本次云端报价",
     "generate-scenes.js 清空场景不递增请求序号": "清空场景后迟到的候选不能预填路线",
     "generate-profiles.js 将序号 0 当成空值": "明确选择第一档模板会保存绑定",
     "generate-profiles.js 将空选项转换为 0": "不绑定模板保存后仍不绑定",

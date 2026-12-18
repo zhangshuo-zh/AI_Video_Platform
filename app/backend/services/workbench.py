@@ -3,7 +3,8 @@ from log import get_logger as _get_logger
 from workspace import PathError
 
 import access
-import jobfiles
+import sqlite3
+from artifact_fingerprint import fingerprint
 
 from repositories.documents import documents as docs
 from repositories.jobs import jobs
@@ -11,7 +12,7 @@ from repositories.projects import projects as project_repo
 from repositories.reviews import reviews
 from repositories.workbench import workbench as workbench_repo
 
-from .artifact_review import artifact_version_of_manifest
+from .artifact_state import current_signatures, load_manifests, resolve_artifact_state
 from .documents import read_content
 from .errors import ARTIFACT_ANCHOR, WHOLE_DOC_ANCHOR
 
@@ -20,8 +21,7 @@ _audit_log = _get_logger(__name__)
 
 # ---------- 首页工作台：跨模块待办聚合 ----------
 
-# 产物待签只看最近这一批可审作业：与审核中心产物队列同一个窗口
-# （`reviews.job_queue` 的 limit 也是 200）。数字是"这 200 条里还剩几条没签"，
+# 产物待签只看每个项目最近这一批可审作业。数字是"这 200 条里还剩几条没签"，
 # 不是全库历史欠账——全量扫会把首页拖慢，而且几年前的作业也不该算进"今天该干什么"。
 WORKBENCH_ARTIFACT_WINDOW = 200
 
@@ -56,53 +56,49 @@ def _pending_documents_for(project_ids: list[int]) -> dict[int, int]:
 
 
 
-def _manifest_versions(paths: dict[int, str], cache: dict[int, str]) -> None:
-    """一次工作台请求内复用清单，同一条作业只查盘一次。"""
-    missing = [key for key in paths if key not in cache]
-    if missing:
-        manifests = jobfiles.artifacts_many([paths[key] for key in missing])
-        for key, manifest in zip(missing, manifests, strict=True):
-            cache[key] = artifact_version_of_manifest(manifest)
-
-
-def _pending_artifacts_for(project_ids: list[int], cache: dict[int, str] | None = None) -> dict[int, int]:
+def _pending_artifacts_for(project_ids: list[int], cache: dict[int, list[dict]] | None = None) -> dict[int, int]:
     """没有整条签字即待审，签过的还需查盘验证是否仍为当前版本。"""
     if not project_ids:
         return {}
-    versions = cache if cache is not None else {}
     counts = dict.fromkeys(project_ids, 0)
     owners = {}
     paths = {}
-    signs: dict[int, set[str]] = {}
+    signs: dict[int, list[sqlite3.Row]] = {}
     for row in reviews.artifact_window(project_ids, ARTIFACT_ANCHOR, WORKBENCH_ARTIFACT_WINDOW):
         key = row["job_id"]
         owners[key] = row["project_id"]
         if row["base_version"] is not None:
             paths[key] = row["result_paths_json"]
-            signs.setdefault(key, set()).add(row["base_version"])
-    _manifest_versions(paths, versions)
+            signs.setdefault(key, []).append(row)
+    manifests = load_manifests(paths, cache)
     for key, pid in owners.items():
-        if key not in signs or versions[key] not in signs[key]:
-            counts[pid] += 1
+        if key in signs and manifests[key]:
+            proof = fingerprint(manifests[key])
+            if current_signatures(manifests[key], proof.version, signs[key], proof=proof):
+                continue
+        counts[pid] += 1
     return counts
 
 
-def _signed_ready_for(project_ids: list[int], cache: dict[int, str] | None = None) -> dict[int, int]:
-    """与手动合成共用最新成功视频。任一锚点通过且版本相符，签字后尚未出成片。"""
-    versions = cache if cache is not None else {}
+def _signed_ready_for(project_ids: list[int], cache: dict[int, list[dict]] | None = None) -> dict[int, int]:
+    """与手动合成共用工作版视频和选件规则，按实际选用的签字判断是否仍待合成。"""
     candidates = workbench_repo.signed_ready_candidates(project_ids)
     if not candidates:
         return {}
-    approved: dict[int, set[str]] = {}
+    approved: dict[int, set[int]] = {}
     for row in candidates:
-        approved.setdefault(row["job_id"], set()).add(row["base_version"])
-    latest = jobs.latest_succeeded_videos_by_episodes(
+        approved.setdefault(row["job_id"], set()).add(row["review_id"])
+    latest = jobs.working_videos(
         list({row["episode_id"] for row in candidates}), review_only=True)
     signed = [row for row in latest.values() if row["id"] in approved]
-    _manifest_versions({row["id"]: row["result_paths_json"] for row in signed}, versions)
+    manifests = load_manifests({row["id"]: row["result_paths_json"] for row in signed}, cache)
+    # 候选仅包含尚未合成的通过签字，需补齐同版其他意见以识别整条与单件冲突。
+    history = reviews.signs_by_targets(reviews.JOB, [row["id"] for row in signed])
     counts: dict[int, int] = {}
     for row in signed:
-        if versions[row["id"]] in approved[row["id"]]:
+        jid = row["id"]
+        state = resolve_artifact_state(row, manifests[jid], history.get(jid, []))
+        if state.approved and state.usable and state.sign is not None and state.sign["id"] in approved[jid]:
             pid = row["project_id"]
             counts[pid] = counts.get(pid, 0) + 1
     return counts
@@ -182,9 +178,9 @@ def workbench(user) -> dict:
     status_counts = workbench_repo.job_status_counts(project_ids)
     run_counts = workbench_repo.active_run_counts(project_ids)
     pending_docs = _pending_documents_for(project_ids)
-    versions: dict[int, str] = {}
-    pending_arts = _pending_artifacts_for(project_ids, versions)
-    signed_ready = _signed_ready_for(project_ids, versions)
+    manifests: dict[int, list[dict]] = {}
+    pending_arts = _pending_artifacts_for(project_ids, manifests)
+    signed_ready = _signed_ready_for(project_ids, manifests)
     projects = []
     for row in rows:
         pid = int(row["id"])

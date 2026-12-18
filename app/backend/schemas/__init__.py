@@ -38,7 +38,7 @@
 from .assets import (
     AssetProfileIn, AssetProfileOut, VariantIn, VariantUpdateIn, VariantOut, AssetGenIn,
     AssetGenOut, AssetGenPreviewOut, AssetImageImportIn, AssetImageImportOut, AssetImagePurposeIn,
-    AssetGenerationBatchIn, AssetGenerationStepIn, AssetGenerationStepOut,
+    AssetGenerationBatchIn, AssetGenerationStepIn, AssetGenerationStepOut, AssetStepTemplateIn, AssetStepPreviewOut,
     AssetImageBatchIn, AssetCandidateReviewIn, AssetReversePromptIn, AssetReversePromptOut,
     AssetRandomCharacterIn, AssetRandomCharacterOut, AssetImageUpscaleIn, AssetImageUpscaleOut,
     AssetRefinePromptIn, AssetRefinePromptOut,
@@ -54,13 +54,15 @@ from .audio import (
 
 from .composition import (
     CompositionAudioGains,
-    CompositionIn, CompositionOut, SubtitleFileOut, SeasonIn, SeasonCancelIn, SeasonOut
+    CutCompareIn, CutCopyIn, CompositionIn, CompositionOut, CompositionRework, ReworkPick, SubtitleFileOut, SeasonIn, SeasonCancelIn, SeasonOut
 )
 
 from .content import (
     EpisodeReorderIn,
+    SceneImageIn, SceneTargetIn, SceneReferencesIn,
     EpisodeAssetPresetIn, ShotReferenceChangeIn, AssetReferenceReplacementIn, ShotReferenceRequirement,
-    EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ShotReorderIn, ContextIn, ShotOut, AssetIn,
+    EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ShotUpdateIn, ShotPatchIn, ShotCutIn, AdoptedVideoIn, ShotReorderIn, ContextIn, ShotOut, AssetIn,
+    ShotJobLatest, ShotJobPreview, ShotCapabilitySummary, ShotJobSummary, ContinuityAsset, ContinuityVariant,
     AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
     ShotExtractFrameIn, ShotExtractFrameOut, APPEARANCE_ATTR_KEYS, AppearanceAttrKey,
     ATTR_KEYS_BY_KIND, AssetAttrKey, PropAttrKey, SceneAttrKey, clean_appearance_attrs
@@ -98,9 +100,9 @@ from .enums import (
 )
 
 from .extraction import (
-    ExtractSubmitIn, ExtractRunOut, ExtractItemOut, ExtractAcceptIn, ExtractMergeIn,
+    ExtractFileIn, ExtractSubmitIn, ExtractRunOut, ExtractItemOut, ExtractAcceptIn, ExtractMergeIn,
     ExtractRejectIn, ExtractionOptionsOut, ExtractionDecisionOut,
-    ExtractShotImportIn, ExtractShotImportOut
+    MatchBinding, ExtractShotImportIn, ExtractShotImportOut
 )
 
 from .jobs import (
@@ -147,12 +149,17 @@ from .pipeline import (
     PipelineTemplateOut, JobReviewOut, PipelinePreflightOut
 )
 
+from .keyframe_board import BoardImport, FrameTarget, KeyframeGuide
+from .segment_rework import (MAX_FRAMES, MAX_ID, SegmentRange, SegmentPlan, SegmentReplacement,
+                             SegmentSource, SegmentTarget)
 from .production import (
     ProductionEntry, ProductionEpisodeBrief, ProductionAssets, ProductionOverview,
-    ProductionStage, ProductionNextTask, ProductionCounts, ProductionBoard, ProductionShotTask,
+    ProductionStage, ProductionNextTask, ProductionCounts, ProductionBoard, ProductionShotTask, ProductionHandoff,
     ProductionMemory, ProductionDisk, ProductionTeam, ProductionMoney,
+    VideoSample, ScheduleGroup, ForecastGroup, VideoForecast,
     ProductionEstimate, ProductionStats, ProjectProductionOut,
-    ContextOut, PrecheckOut, ShotWorkbenchOut
+    ContextOut, PrecheckOut, ShotIndexItem, ShotWorkbenchOut,
+    WorkbenchAsset, WorkbenchVariant, WorkbenchRefs, WorkbenchReadiness,
 )
 
 from .projects import (
@@ -163,6 +170,8 @@ from .projects import (
 )
 
 from .review import (
+    ReviewIssueIn, ReviewIssueUpdate, ReviewIssueOut, ReviewIssuesOut,
+    ReviewWorkMedia, ReviewWorkCandidate, ReviewWorkTarget, ReviewWorkVerification, ReviewWorkItem, ReviewWorkOut,
     ReviewSignIn, ReviewCheckItemIn, ReviewCheckIn, ReviewBatchItemIn, ReviewBatchIn,
     ReviewGateOut, ReviewQueueItem,
     JobChecklistOut, JobReviewBatchOut, AgentActionQueueOut, AgentStepReviewOut
@@ -188,6 +197,8 @@ from .workbench import (
 )
 
 __all__ = [
+    "BoardImport", "FrameTarget", "KeyframeGuide",
+    "MAX_FRAMES", "MAX_ID", "SegmentRange", "SegmentPlan", "SegmentReplacement", "SegmentSource", "SegmentTarget",
     "ProjectDraftOptionsOut",
     "ProjectDraftPreviewOut",
     "ProjectDraftSubmitIn",
@@ -203,6 +214,7 @@ __all__ = [
     "ASSET_KINDS",
     "AffixCategory",
     "AgentRunIn",
+    "SceneImageIn", "SceneTargetIn", "SceneReferencesIn",
     "EpisodeAssetPresetIn",
     "ShotReferenceChangeIn",
     "ShotReferenceRequirement",
@@ -215,6 +227,8 @@ __all__ = [
     "AssetGenerationBatchIn",
     "AssetGenerationStepIn",
     "AssetGenerationStepOut",
+    "AssetStepTemplateIn",
+    "AssetStepPreviewOut",
     "AssetImageUpscaleIn",
     "AssetImageUpscaleOut",
     "AssetImageImportIn",
@@ -254,8 +268,11 @@ __all__ = [
     "BILLABLE_LABELS",
     "CAPABILITIES",
     "Capability",
+    "CutCompareIn", "CutCopyIn",
     "CompositionIn",
     "CompositionOut",
+    "CompositionRework",
+    "ReworkPick",
     "ConnectionType",
     "ContextIn",
     "CostBucket",
@@ -302,9 +319,10 @@ __all__ = [
     "ExtractMergeIn",
     "ExtractRejectIn",
     "ExtractRunOut",
+    "MatchBinding",
     "ExtractShotImportIn",
     "ExtractShotImportOut",
-    "ExtractSubmitIn",
+    "ExtractFileIn", "ExtractSubmitIn",
     "GcExecuteIn",
     "GcExecuteOut",
     "GcItemOut",
@@ -351,10 +369,12 @@ __all__ = [
     "ProductionAssets",
     "ProductionBoard",
     "ProductionShotTask",
+    "ProductionHandoff",
     "ProductionCounts",
     "ProductionDisk",
     "ProductionEntry",
     "ProductionEpisodeBrief",
+    "VideoSample", "ScheduleGroup", "ForecastGroup", "VideoForecast",
     "ProductionEstimate",
     "ProductionMemory",
     "ProductionMoney",
@@ -391,6 +411,8 @@ __all__ = [
     "REG_SOURCES",
     "ReviewBatchIn",
     "ReviewBatchItemIn",
+    "ReviewIssueIn", "ReviewIssueOut", "ReviewIssueUpdate", "ReviewIssuesOut",
+    "ReviewWorkMedia", "ReviewWorkCandidate", "ReviewWorkTarget", "ReviewWorkVerification", "ReviewWorkItem", "ReviewWorkOut",
     "ReviewCheckIn",
     "ReviewCheckItemIn",
     "ReviewGateOut",
@@ -413,7 +435,12 @@ __all__ = [
     "CAMERA_MOVES",
     "SHOT_TRANSITIONS",
     "ShotIn",
+    "ShotUpdateIn",
+    "AdoptedVideoIn", "ShotCutIn",
+    "ShotPatchIn",
     "ShotOut",
+    "ShotJobLatest", "ShotJobPreview", "ShotCapabilitySummary", "ShotJobSummary",
+    "ContinuityAsset", "ContinuityVariant",
     "ShotReorderIn",
     "ShotExtractFrameIn",
     "ShotExtractFrameOut",
@@ -474,7 +501,8 @@ __all__ = [
     "ModelProbeOut", "ModelResolveOut", "ModelScenesOut", "ModelStatsOut",
     "CloudModelSyncOut", "GeminiCloudModelOut",
     "OkOut", "PasswordChangeOut", "PipelinePreflightOut", "PrecheckOut",
-    "ProviderManifestOut", "ShotWorkbenchOut",
+    "ProviderManifestOut", "ShotIndexItem", "ShotWorkbenchOut",
+    "WorkbenchAsset", "WorkbenchVariant", "WorkbenchRefs", "WorkbenchReadiness",
     "CacheInfoOut", "CpuInfoOut", "DiskInfoOut", "MemInfoOut", "SystemResourcesOut",
     "_digest",
     "asset_version",

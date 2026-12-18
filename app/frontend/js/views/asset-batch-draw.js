@@ -6,6 +6,7 @@
 import { api } from '../api.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { escapeHtml } from '../util.js';
+import { catalogQuote, imageEstimate, paramError, routeSpec, summarizeCharges } from '../model-submission.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import {
   allComfyLoras,
@@ -92,16 +93,6 @@ function applyComfyParams(base, providerCode, checkpoint, lora, loraStrength) {
     }
   }
   return next;
-}
-
-function estimateForImage(imageOptions, mode, prov, mod) {
-  if (mode !== 'cloud' || prov === 'mock') return null;
-  const opt = (imageOptions || []).find(
-    (o) => o.backend === mode && o.provider === prov && (o.model === mod || (o.models || []).some((m) => m.code === mod)),
-  );
-  const modelPrices = opt?.models?.find((m) => m.code === mod)?.prices || opt?.models?.[0]?.prices || [];
-  const p = opt?.prices?.[0] || modelPrices[0];
-  return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
 }
 
 function buildStepsForAsset({
@@ -369,6 +360,7 @@ function buildStepsForAsset({
       ...characterComfySize(kind, runModel.provider_code === 'comfyui' ? runCkpt : '', s.purpose),
       ...(runModel.provider_code === 'comfyui' && s.neg ? { negative_prompt: s.neg } : {}),
     };
+    const params = applyComfyParams(baseParams, runModel.provider_code, runCkpt, runLora, s.isLead ? 0.75 : 0.55);
     return {
       purpose: s.purpose,
       label: s.label,
@@ -377,29 +369,32 @@ function buildStepsForAsset({
       provider_code: runModel.provider_code,
       model_code: runModel.model_code,
       ...(runInst ? { engine_instance_id: runInst } : {}),
-      params: applyComfyParams(baseParams, runModel.provider_code, runCkpt, runLora, s.isLead ? 0.75 : 0.55),
-      estimate: estimateForImage(imageOptions, runModel.execution_mode, runModel.provider_code, runModel.model_code),
-      user_confirmed_cloud: runModel.execution_mode === 'cloud',
+      params,
+      estimate: imageEstimate(imageOptions, runModel.execution_mode, runModel.provider_code, runModel.model_code, params),
+      user_confirmed_cloud: false,
       depends_on_first: !s.isLead && useTwoStage,
     };
   });
 }
 
-export async function openBatchDrawDialog({ projectId, project, onComplete } = {}) {
-  if (!projectId) return;
+export async function openBatchDrawDialog({ projectId, project, onComplete, signal, isCurrent } = {}) {
+  const stale = () => signal?.aborted || (isCurrent && !isCurrent());
+  if (!projectId || stale()) return;
   let allOptions = [];
   let comfyInstances = [];
   try {
     [allOptions, comfyInstances] = await Promise.all([
-      api.providerOptions({ includeUnregistered: true }),
+      api.providerOptions({ includeUnregistered: true, signal }),
       loadComfyInstances().catch(() => []),
     ]);
   } catch (err) {
+    if (stale()) return;
     window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { text: `读取模型配置失败：${err.message || err}`, kind: 'err' },
+      detail: { text: `读取模型配置失败，请再次点击重试：${err.message || err}`, kind: 'err' },
     }));
     return;
   }
+  if (stale()) return;
   const textOptions = (allOptions || []).filter((o) => o.capability === 'text');
   const imageOptions = (allOptions || []).filter((o) => o.capability === 'image');
   if (!textOptions.length || !imageOptions.length) {
@@ -515,7 +510,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
 
       <div class="bar info" id="bd-summary" style="font-size:12px"></div>
       <div class="bar warn" id="bd-cloud-confirm" style="display:none;font-size:12px;align-items:center;justify-content:space-between;gap:10px">
-        <span id="bd-cloud-confirm-text"></span>
+        <span id="bd-cloud-confirm-text" style="white-space:pre-line;overflow-wrap:anywhere"></span>
         <span style="display:inline-flex;gap:6px;flex:none">
           <button type="button" class="btn xs" id="bd-cloud-no">取消</button>
           <button type="button" class="btn xs primary" id="bd-cloud-yes">确认开始</button>
@@ -621,27 +616,69 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     ? EXPRESSION_PRESETS.filter((e) => dialog.querySelector(`[data-bd-expr="${e.key}"]`)?.checked)
     : []);
 
-  const readCounts = () => {
-    const clamp = (el) => Math.max(0, parseInt(el.value || '0', 10) || 0);
-    return {
-      character: clamp(cntChar),
-      scene: clamp(cntScene),
-      prop: clamp(cntProp),
+  // 同一种资产只规划一次，每张图的模型、参数和报价与提交共用。随机设定只提供提示词。
+  function readPlan() {
+    const counts = { character: cntChar.valueAsNumber, scene: cntScene.valueAsNumber, prop: cntProp.valueAsNumber };
+    if (Object.values(counts).some(n => !Number.isSafeInteger(n) || n < 0)) {
+      return { error: '资产数量请填写非负整数。' };
+    }
+    const totalAssets = counts.character + counts.scene + counts.prop;
+    const textModel = parseModelVal(textSel.value);
+    const mainModel = parseModelVal(mainSel.value);
+    if (!textModel || !mainModel) return { error: '请先选择文字和图像模型。' };
+    const config = {
+      project, imageOptions, mode: modeSel.value, mainModel, leadModel: parseModelVal(leadSel.value),
+      mainInstanceId: Number(mainInstSel.value) || null, leadInstanceId: Number(leadInstSel.value) || null,
+      mainCheckpoint: mainCkptSel.value, leadCheckpoint: leadCkptSel.value,
+      mainRawLora: mainLoraSel.value, leadRawLora: leadLoraSel.value,
+      mainComfyData, leadComfyData,
     };
-  };
+    const exprs = selectedExprs();
+    const build = (kind, draft) => buildStepsForAsset({
+      ...config, kind, draft, exprs: kind === 'character' ? exprs : [],
+    });
+    const charges = [];
+    if (textModel.execution_mode === 'cloud') {
+      const estimate = catalogQuote(routeSpec(textOptions, textModel))?.estimate;
+      charges.push({ kind: '文字设定', route: textModel, count: totalAssets, estimate });
+    }
+    let totalImages = 0;
+    let error = '';
+    const planned = {};
+    for (const [kind, count] of Object.entries(counts)) {
+      if (!count) continue;
+      const steps = build(kind, {});
+      planned[kind] = steps;
+      totalImages += steps.length * count;
+      for (const step of steps) {
+        const params = step.depends_on_first ? { ...step.params, image: '首图' } : step.params;
+        const issue = paramError(routeSpec(imageOptions, step), params);
+        if (issue) error ||= `${step.model_code} · ${step.label}：${issue}`;
+        if (step.execution_mode !== 'cloud') continue;
+        if (step.estimate?.quantity !== 1) error ||= `${step.model_code} · ${step.label} 没有匹配的单张清单价，请更换模型。`;
+        charges.push({ kind: '生图', route: step, count, estimate: step.estimate });
+      }
+    }
+    const theme = themeInput.value.trim();
+    const key = JSON.stringify([counts, theme, textModel, planned, charges]);
+    const stepsFor = (kind, draft, confirmed) => {
+      const filled = build(kind, draft);
+      return planned[kind].map((step, i) => ({
+        ...step, image_prompt: filled[i].image_prompt,
+        user_confirmed_cloud: confirmed && step.execution_mode === 'cloud',
+      }));
+    };
+    return { key, error, counts, totalAssets, totalImages, textModel, theme, stepsFor, charges };
+  }
 
   const updateSummary = () => {
-    const counts = readCounts();
-    const totalAssets = counts.character + counts.scene + counts.prop;
-    const isFull = modeSel.value === 'full';
-    const exprPerChar = selectedExprs().length;
-    const totalImages = counts.character * ((isFull ? 4 : 1) + exprPerChar)
-      + counts.scene * (isFull ? 4 : 1)
-      + counts.prop * (isFull ? 3 : 1);
-    const textM = parseModelVal(textSel.value);
-    const mainM = parseModelVal(mainSel.value);
-    const leadM = parseModelVal(leadSel.value);
-    const hasCloud = [textM, mainM, leadM].some((m) => m?.execution_mode === 'cloud');
+    const { error, counts, totalAssets, totalImages, charges } = readPlan();
+    if (error) {
+      summaryEl.textContent = error;
+      startBtn.disabled = true;
+      return;
+    }
+    const hasCloud = charges.length > 0;
     if (totalAssets === 0) {
       summaryEl.textContent = '请至少选择 1 个要抽取的资产数量。';
       startBtn.disabled = true;
@@ -664,26 +701,33 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
   mainInstSel.addEventListener('change', () => refreshComfyControls(false));
   leadInstSel.addEventListener('change', () => refreshComfyControls(true));
 
-  await Promise.all([refreshComfyControls(false), refreshComfyControls(true)]);
-  updateSummary();
-
   let running = false;
   let abortCtl = null;
   let createdCount = 0;
 
   const closeDialog = () => {
+    if (!dialog.isConnected) return;
+    signal?.removeEventListener('abort', closeDialog);
     if (abortCtl) abortCtl.abort();
     dialog.close();
     dialog.remove();
-    if (createdCount > 0 && typeof onComplete === 'function') onComplete();
+    if (!stale() && createdCount > 0 && typeof onComplete === 'function') onComplete();
   };
 
+  signal?.addEventListener('abort', closeDialog, { once: true });
+  dialog.addEventListener('close', closeDialog, { once: true });
   cancelBtn.addEventListener('click', closeDialog);
   closeX.addEventListener('click', closeDialog);
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
     closeDialog();
   });
+
+  startBtn.disabled = true;
+  await Promise.all([refreshComfyControls(false), refreshComfyControls(true)]);
+  if (!dialog.isConnected || stale()) return closeDialog();
+  startBtn.disabled = false;
+  updateSummary();
 
   const appendLog = (html) => {
     logEl.style.display = 'block';
@@ -693,31 +737,18 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     logEl.scrollTop = logEl.scrollHeight;
   };
 
-  const executeBatch = async () => {
-    const counts = readCounts();
-    const queue = [
-      ...Array.from({ length: counts.character }, () => 'character'),
-      ...Array.from({ length: counts.scene }, () => 'scene'),
-      ...Array.from({ length: counts.prop }, () => 'prop'),
-    ];
-    if (!queue.length) return;
-
-    const textModel = parseModelVal(textSel.value);
-    const mainModel = parseModelVal(mainSel.value);
-    const leadModel = parseModelVal(leadSel.value);
-    if (!textModel || !mainModel) return;
-
+  let pendingKey = null;
+  function invalidateQuote() {
+    pendingKey = null;
     cloudConfirmEl.style.display = 'none';
-    const theme = themeInput.value.trim();
-    const mode = modeSel.value;
-    const exprs = selectedExprs();
-    const mainInstanceId = mainInstSel.value ? Number(mainInstSel.value) : null;
-    const leadInstanceId = leadInstSel.value ? Number(leadInstSel.value) : null;
-    const mainCheckpoint = mainCkptSel.value || '';
-    const leadCheckpoint = leadCkptSel.value || '';
-    const mainRawLora = mainLoraSel.value || '';
-    const leadRawLora = leadLoraSel.value || '';
+  }
+  dialog.addEventListener('input', invalidateQuote);
+  dialog.addEventListener('change', invalidateQuote);
 
+  const executeBatch = async (plan, confirmed = false) => {
+    if (running || !dialog.open || stale() || plan.error || !plan.totalAssets || (plan.charges.length && !confirmed)) return;
+    invalidateQuote();
+    const { counts, textModel, theme, stepsFor, totalAssets } = plan;
     running = true;
     abortCtl = new AbortController();
     const controls = dialog.querySelectorAll('input, select');
@@ -731,14 +762,14 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     let submittedJobs = 0;
     let failedCount = 0;
 
-    for (let i = 0; i < queue.length; i += 1) {
+    for (let i = 0; i < totalAssets; i += 1) {
       if (abortCtl.signal.aborted || !dialog.isConnected) {
         appendLog('<span class="t-dim">⏹ 已手动中止剩余抽卡任务。</span>');
         break;
       }
-      const kind = queue[i];
+      const kind = i < counts.character ? 'character' : i < counts.character + counts.scene ? 'scene' : 'prop';
       const kLabel = ASSET_KIND_LABELS[kind];
-      summaryEl.textContent = `正在抽取第 ${i + 1} / ${queue.length} 个（${kLabel}）…`;
+      summaryEl.textContent = `正在抽取第 ${i + 1} / ${totalAssets} 个（${kLabel}）…`;
       try {
         let draft;
         for (let retry = 0; retry < 2; retry += 1) {
@@ -753,10 +784,12 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
             break;
           } catch (reqErr) {
             const transient = reqErr?.status === 503 || reqErr?.status === 504 || reqErr?.status === 429;
-            if (!transient || retry === 1 || reqErr?.name === 'AbortError' || abortCtl.signal.aborted) {
+            // 云端超时无法确认是否已计费，禁止替用户重新提交同一条。
+            if (textModel.execution_mode !== 'local' || !transient || retry === 1
+                || reqErr?.name === 'AbortError' || abortCtl.signal.aborted) {
               throw reqErr;
             }
-            summaryEl.textContent = `第 ${i + 1} / ${queue.length} 个（${kLabel}）连接波动，正在自动重试…`;
+            summaryEl.textContent = `第 ${i + 1} / ${totalAssets} 个（${kLabel}）连接波动，正在自动重试…`;
             await new Promise((r) => setTimeout(r, 1200));
             if (abortCtl.signal.aborted || !dialog.isConnected) break;
           }
@@ -775,25 +808,13 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
           global_scope: false,
         });
         createdCount += 1;
+        // 已发出的建档写入可能成功，关闭或中止后不得再为它发起生图。
+        if (abortCtl.signal.aborted || !dialog.open || stale()) {
+          if (dialog.open) appendLog('资产已创建，已中止后续生图。');
+          break;
+        }
 
-        const steps = buildStepsForAsset({
-          kind,
-          draft,
-          project,
-          mode,
-          imageOptions,
-          mainModel,
-          mainInstanceId,
-          mainCheckpoint,
-          mainRawLora,
-          mainComfyData,
-          leadModel,
-          leadInstanceId,
-          leadCheckpoint,
-          leadRawLora,
-          leadComfyData,
-          exprs: kind === 'character' ? exprs : [],
-        });
+        const steps = stepsFor(kind, draft, confirmed);
         const requestKey = globalThis.crypto?.randomUUID?.() || `batch-draw-${created.id}-${Date.now()}`;
         await api.enqueueAssetGeneration(projectId, created.id, {
           request_key: requestKey,
@@ -801,19 +822,20 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
           steps,
         });
         submittedJobs += steps.length;
-        appendLog(`✅ [${i + 1}/${queue.length}] ${escapeHtml(kLabel)}「<b>${escapeHtml(created.name)}</b>」已建档，提交 ${steps.length} 条后台生图任务`);
+        appendLog(`✅ [${i + 1}/${totalAssets}] ${escapeHtml(kLabel)}「<b>${escapeHtml(created.name)}</b>」已建档，提交 ${steps.length} 条后台生图任务`);
       } catch (err) {
         if (err?.name === 'AbortError' || abortCtl.signal.aborted) {
           appendLog('<span class="t-dim">⏹ 已中止当前抽卡。</span>');
           break;
         }
         failedCount += 1;
-        appendLog(`❌ [${i + 1}/${queue.length}] ${escapeHtml(kLabel)}抽卡失败：${escapeHtml(err?.message || String(err))}`);
+        appendLog(`❌ [${i + 1}/${totalAssets}] ${escapeHtml(kLabel)}抽卡失败：${escapeHtml(err?.message || String(err))}`);
       }
     }
 
     running = false;
     abortCtl = null;
+    if (!dialog.open || stale()) return;
     controls.forEach((el) => { el.disabled = false; });
     await Promise.all([refreshComfyControls(false), refreshComfyControls(true)]);
     cancelBtn.disabled = false;
@@ -821,31 +843,41 @@ export async function openBatchDrawDialog({ projectId, project, onComplete } = {
     startBtn.textContent = '再抽一批';
     startBtn.classList.remove('danger');
     startBtn.classList.add('primary');
-    summaryEl.textContent = `本轮结束：成功建档 ${createdCount} 个资产，提交 ${submittedJobs} 条后台生图任务${failedCount ? `（失败 ${failedCount} 个）` : ''}。生图已在后台排队，关闭弹窗即可在列表查看进度。`;
+    summaryEl.textContent = `本轮结束：成功建档 ${createdCount} 个资产，提交 ${submittedJobs} 条后台生图任务${failedCount ? `（失败 ${failedCount} 个）` : ''}。`
+      + (submittedJobs ? '生图已在后台排队，关闭弹窗即可在列表查看进度。' : '');
   };
 
-  cloudNoBtn.addEventListener('click', () => {
-    cloudConfirmEl.style.display = 'none';
-  });
+  cloudNoBtn.addEventListener('click', invalidateQuote);
   cloudYesBtn.addEventListener('click', () => {
-    void executeBatch();
+    if (!pendingKey || running) return;
+    const plan = readPlan();
+    if (plan.key !== pendingKey || plan.error) {
+      invalidateQuote();
+      updateSummary();
+      if (!plan.error) summaryEl.textContent = '抽卡设置已变化，请重新核对费用。';
+      return;
+    }
+    void executeBatch(plan, true);
   });
   startBtn.addEventListener('click', () => {
     if (running) {
-      if (abortCtl) abortCtl.abort();
+      abortCtl?.abort();
       return;
     }
-    const textModel = parseModelVal(textSel.value);
-    const mainModel = parseModelVal(mainSel.value);
-    const leadModel = parseModelVal(leadSel.value);
-    if (!textModel || !mainModel) return;
-    const hasCloud = [textModel, mainModel, leadModel].some((m) => m?.execution_mode === 'cloud');
-    if (hasCloud) {
-      cloudConfirmText.textContent = '本次包含云端模型调用，将产生对应云端费用，确认开始批量抽卡吗？';
+    const plan = readPlan();
+    if (plan.error || !plan.totalAssets) {
+      invalidateQuote();
+      updateSummary();
+      return;
+    }
+    if (plan.charges.length) {
+      pendingKey = plan.key;
+      cloudConfirmText.textContent = summarizeCharges(plan.charges) + '\n确认按以上设置开始批量抽卡吗？';
       cloudConfirmEl.style.display = 'flex';
       cloudYesBtn.focus();
       return;
     }
-    void executeBatch();
+    void executeBatch(plan);
   });
+  return dialog;
 }

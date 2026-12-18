@@ -1,4 +1,8 @@
-import { editor, selection } from './writing-state.js';
+import { extractionImportHtml, bindExtractionImport } from '../extraction-import.js';
+import { shotImportHtml, bindShotImport } from './writing-shot-import.js';
+import { episodeTarget } from './writing-episode-target.js';
+import { gotoEntry } from '../goto.js';
+import { editor } from './writing-state.js';
 import { confirmDanger, bindModalDismiss, escapeHtml } from '../util.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
@@ -14,33 +18,40 @@ let ex = null;
 let exOptionsSeq = 0;
 const EX_POLL_MS = 2000;
 
-function bindExtraction(root, docId) {
-  /* ---------- 抽取候选（W13） ---------- */
+function bindExtraction(root, docId, save) {
   const exModal = root.querySelector('#ex-modal');
   if (exModal) {
     const openEx = async () => {
-      // 抽取读的是盘上正文；没保存的改动没进文件，抽出来会缺这一截
-      if (editor.dirty && !(await confirmDanger({
-        title: '先保存再抽取',
-        body: '这一份还有<b>没保存的改动</b>。抽取读的是工作区里那一份，'
-            + '现在开始的话，编辑器里这些字不会进候选。',
-        okText: '丢掉改动，继续',
-      }))) return;
+      // 抽取以落盘版本为准。保存出错或保存期间继续输入时，不进入旧版的抽取流程。
+      if (editor.dirty) {
+        const agreed = await confirmDanger({
+          title: '保存正文后抽取',
+          body: '将当前改动保存为新版本，再从该版本抽取候选。确认后仍需选择是否提交模型。',
+          danger: false, okText: '保存并继续',
+        });
+        if (!agreed || !exModal.isConnected || !(await save()) || editor.dirty) return;
+      }
+      if (!exModal.isConnected) return;
       closeEx();
+      const title = root.querySelector('#doc-editor-title');
+      const doc = { id: docId, title: title.textContent, episode_id: Number(title.dataset.docEp) || null,
+        base_version: editor.draftVersion };
       ex = {
-        docId, pid: store.currentId, options: null, run: null,
-        items: [], assets: [], episodes: [], targetEpisodeId: null, refreshSeq: 0,
+        docId, doc, modal: exModal, pid: store.currentId, options: null, run: null,
+        items: [], assets: [], target: null, refreshSeq: 0, omitted: new Set(),
         kind: 'character', error: '', busy: false,
         instruction: '', confirm: false, force: false, timer: null,
         selectedProvider: '', selectedModel: '', availableModels: [], loadingModel: false,
       };
       exModal.hidden = false;
+      mountExisting(root, ex);
       paintEx(root);
       await loadExOptions(root);
     };
     root.querySelector('#doc-extract')?.addEventListener('click', openEx);
     exModal.addEventListener('click', (e) => { if (e.target === exModal) closeEx(); });
     bindModalDismiss(exModal, closeEx);
+    return () => { if (ex?.modal === exModal) closeEx(); };
   }
 }
 
@@ -58,38 +69,102 @@ const EX_FIELDS = {
           ['suggested_prompt', '建议提示词']],
   prop: [['description', '描述'], ['suggested_prompt', '建议提示词']],
   shot: [['scene', '场景'], ['summary', '内容'], ['shot_size', '景别'],
-         ['camera_move', '运镜'], ['duration_hint', '秒'], ['asset_refs', '引用']],
+         ['camera_move', '运镜'], ['duration_hint', '秒'], ['asset_refs', '引用'], ['dialogue', '对白']],
 };
+
+function isCurrent(state) {
+  return ex === state && state.modal.isConnected && state.pid === store.currentId;
+}
+
+// 抽取报价、恢复历史和载入 JSON 共用本次弹窗的查询，重试允许重新获取失败的数据。
+function loadMaterials(state) {
+  state.materials ??= Promise.all([api.assets(state.pid), api.episodes(state.pid)]).catch(err => {
+    state.materials = null;
+    throw err;
+  });
+  return state.materials;
+}
+
+// 历史和已有拆解入口不依赖模型报价。报价迟到也不能重画正在填写的导入表单。
+function mountExisting(root, state) {
+  const host = root.querySelector('#ex-existing');
+  host.inert = false;
+  host.innerHTML = `<button class="btn sm" id="ex-resume" hidden></button>${extractionImportHtml()}
+    <span class="modal-err" role="status" data-existing-error></span>`;
+  const resume = host.querySelector('#ex-resume');
+  const error = host.querySelector('[data-existing-error]');
+  const same = run => run.project_id === state.pid && run.doc_id === state.docId
+    && !run.stale && run.base_version === state.doc.base_version && run.current_version === run.base_version;
+  const show = async run => {
+    if (!isCurrent(state) || state.run || state.busy) return;
+    if (!same(run)) { error.textContent = '正文版本已变化，请刷新文档后再查看。'; return; }
+    state.busy = true;
+    host.inert = true;
+    error.textContent = '';
+    try {
+      // 报价即使未就绪也可以查看候选、入库和导入镜头。
+      const [assets, episodes] = await loadMaterials(state);
+      if (!isCurrent(state)) return;
+      state.assets = assets;
+      state.target = episodeTarget(episodes, state.doc.title);
+      await displayRun(root, state, run);
+    } catch (err) {
+      if (isCurrent(state)) error.textContent = err.message;
+    } finally {
+      if (isCurrent(state)) host.inert = false;
+      state.busy = false;
+    }
+  };
+  bindExtractionImport(host, state.doc, show);
+  resume.setAttribute('aria-busy', 'true');
+  api.extractRuns(state.pid, state.docId).then(runs => {
+    if (!isCurrent(state)) return;
+    const recent = runs.find(run => same(run)
+      && (run.status === 'pending' || (run.status === 'done' && run.counts?.pending)));
+    if (!recent) return;
+    resume.hidden = false;
+    resume.textContent = '继续上次抽取 · ' + (recent.status === 'pending' ? '进行中' : `${recent.counts.pending} 条待处理`);
+    resume.onclick = async () => {
+      if (state.busy) return;
+      resume.disabled = true;
+      try { await show(await api.extractRun(recent.id)); }
+      catch (err) { error.textContent = err.message; }
+      finally { resume.disabled = false; }
+    };
+  }).catch(() => { if (isCurrent(state)) error.textContent = '历史暂时不可用，可重新打开抽取。'; })
+    .finally(() => resume.removeAttribute('aria-busy'));
+}
+
+async function displayRun(root, state, run) {
+  const items = run.status === 'pending' ? [] : await api.extractItems(run.id);
+  if (!isCurrent(state)) return;
+  Object.assign(state, { run, items, page: 0, force: false, error: '', omitted: new Set(),
+    importedEpisode: null, importNote: '', includeAssets: new Set(),
+    kind: items.find(row => row.status === 'pending')?.kind || 'character' });
+  paintEx(root);
+  if (run.status === 'pending') pollEx(root);
+}
 
 async function loadExOptions(root) {
   if (!ex) return;
-  const target = ex;                 // 抓住这一次的对象，别在 await 之后再读全局
+  const target = ex;
   try {
-    const [options, assets, eps] = await Promise.all([
+    const [options, [assets, eps]] = await Promise.all([
       api.extractOptions(target.pid, target.docId),
-      api.assets(target.pid),
-      api.episodes(target.pid).catch(() => []),
+      loadMaterials(target),
     ]);
+    if (!isCurrent(target) || target.run) return;
     target.options = options;
     target.selectedProvider = options.provider || '';
     target.selectedModel = options.model || '';
     target.availableModels = Array.isArray(options.available_models) ? options.available_models : [];
     target.loadingModel = false;
     target.assets = assets;
-    target.episodes = eps;
-    const docEp = options?.episode_id ?? null;
-    if (docEp != null && eps.some((e) => e.id === docEp)) {
-      target.targetEpisodeId = docEp;
-    } else if (store.currentEpisodeId && eps.some((e) => e.id === store.currentEpisodeId)) {
-      target.targetEpisodeId = store.currentEpisodeId;
-    } else {
-      target.targetEpisodeId = eps[0]?.id ?? null;
-    }
+    target.target = episodeTarget(eps, target.doc.title);
   } catch (err) {
+    if (!isCurrent(target) || target.run) return;
     target.error = err.message;
   }
-  // 关弹窗会把 ex 置 null；这时候这一轮的结果已经没有归宿了，paint 也就不用再画
-  if (ex !== target) return;
   paintEx(root);
 }
 
@@ -160,31 +235,25 @@ async function selectExModel(root, provider, model) {
   }
 }
 
+function candidateCounts(total, counts) {
+  return [
+    `共 ${total} 条`, `待处理 ${counts.pending}`,
+    counts.accepted && `已入库 ${counts.accepted}`,
+    counts.merged && `已合并 ${counts.merged}`,
+    counts.rejected && `已驳回 ${counts.rejected}`,
+  ].filter(Boolean).join(' · ');
+}
+
 function paintEx(root) {
   const body = root.querySelector('#ex-body');
   const actions = root.querySelector('#ex-actions');
   if (!body || !actions || !ex) return;
   const err = ex.error ? `<p class="modal-err">${escapeHtml(ex.error)}</p>` : '';
-  if (!ex.options) {
-    // **取不到报价时让人自己填，但明说是预估**（2026-11-10 裁定，F11）。
-    //
-    // 原来这里只有一句"正在取计价与健康…"（取失败就永远停在这句），
-    // 于是服务端一抖，这个弹窗就彻底没法提交了——哪怕用户其实知道大概花多少。
-    // 现在的口径：服务端算不出来，就把"数量 × 单价"交给填的人，
-    // 但**必须打成预估**，进库时也按预估记账，不能混进官方价那本账。
-    //
-    // 关键约束：人工填的预估**不写 unit_price_micros 冒充官方价**。
-    // `services/extract_candidates.py` 会用清单里的官方价逐项校验，
-    // 填错就 422「单价与清单里的官方价不一致」——所以人工预估在这里
-    // 只用于"让人心里有数"，真要提交仍得等报价回来。这样不会出现
-    // "界面答应了、服务端拒了"的落差。
+  root.querySelector('#ex-existing').hidden = Boolean(ex.run);
+  if (!ex.options && !ex.run) {
     body.innerHTML = ex.error
-      ? `<p class="modal-meta">报价没取到：${escapeHtml(ex.error)}</p>
-         <p class="ai-estimate-note t-dim">
-           <span class="chip amber u-fs-10">预估</span>
-           这一笔的真实费用要以供应商账单为准；报价恢复后才能提交（数量与单价必须由服务端核）。</p>
-         ${err}`
-      : `<p class="modal-meta">正在取计价与健康…</p>${err}`;
+      ? `<p class="modal-meta">AI 抽取暂时不可用，仍可载入已有拆解。</p>${err}`
+      : '<p class="modal-meta">正在读取模型与报价…</p>';
     actions.innerHTML = `<button class="btn" id="ex-retry">重试取价</button>
       <button class="btn" id="ex-close">关闭</button>`;
     actions.querySelector('#ex-close')?.addEventListener('click', closeEx);
@@ -192,7 +261,7 @@ function paintEx(root) {
       () => { ex.error = ''; paintEx(root); loadExOptions(root); });
     return;
   }
-  const o = ex.options;
+  const o = ex.options || ex.doc;
   if (!ex.run) {
     const isLocal = o.execution_mode === 'local';
     body.innerHTML = `
@@ -303,29 +372,6 @@ function paintEx(root) {
               data-ex-kind="${k}">${labels[k]} ${n}</button>`;
   }).join('');
   const pendingShots = ex.kind === 'shot' ? list.filter((i) => i.status === 'pending') : [];
-  const pendingAssetCount = ex.items.filter((i) => i.kind !== 'shot' && i.status === 'pending').length;
-  const fixedEpId = o.episode_id ?? null;
-  const fixedEp = fixedEpId != null ? ex.episodes.find((e) => e.id === fixedEpId) : null;
-  const pendingAssetBanner = ex.kind === 'shot' && pendingShots.length && pendingAssetCount > 0
-    ? `<div class="bar warn">还有 ${pendingAssetCount} 条角色／场景／道具候选未入库。建议先入库或合并资产再导入镜头，导入时会自动按名称绑定引用。</div>` : '';
-  const targetEpisodeBar = ex.kind === 'shot' && pendingShots.length
-    ? (fixedEpId != null
-        ? `<p class="modal-meta">目标创作单元：<b>${escapeHtml(fixedEp ? `第 ${fixedEp.seq} 集 · ${fixedEp.title}` : `分集 #${fixedEpId}`)}</b>（继承当前文档所属分集）</p>`
-        : (ex.episodes.length
-            ? `<div class="row u-gap-8 u-mt-6"><label for="ex-shot-ep">目标创作单元</label>
-                <select id="ex-shot-ep" class="ctl sm u-w-auto">
-                  ${ex.episodes.map((ep) => `<option value="${ep.id}"${ep.id === ex.targetEpisodeId ? ' selected' : ''}>第 ${ep.seq} 集 · ${escapeHtml(ep.title)}</option>`).join('')}
-                </select></div>`
-            : `<div class="bar warn">当前项目还没有创作单元，请先新建一集后再导入镜头。</div>`))
-    : '';
-  const shotBar = ex.kind === 'shot' && pendingShots.length
-    ? `<div class="row u-between u-wrap u-gap-8 u-mt-8" id="ex-shot-bar">
-        <div class="row u-gap-8">
-          <button type="button" class="btn xs" id="ex-shot-all">全选待入库 (${pendingShots.length})</button>
-          <button type="button" class="btn xs" id="ex-shot-none">全不选</button>
-        </div>
-        <span class="t-desc" id="ex-shot-count">已选 ${pendingShots.length} / ${pendingShots.length} 镜</span>
-      </div>` : '';
   const pageSize = 100;
   const pages = ex.kind === 'shot' ? 1 : Math.max(1, Math.ceil(list.length / pageSize));
   const page = ex.page = Math.min(ex.page || 0, pages - 1);
@@ -335,10 +381,11 @@ function paintEx(root) {
   const exportBtn = ex.kind === 'shot' && list.length
     ? `<a class="btn sm" target="_blank" rel="noopener"
           href="/api/extract/runs/${run.id}/shots.md">导出 Markdown</a>` : '';
-  const canImportShots = fixedEpId != null || ex.targetEpisodeId != null;
   const importShotsBtn = ex.kind === 'shot' && pendingShots.length
-    ? `<button type="button" class="btn primary sm" id="ex-import-shots" ${canImportShots ? '' : 'disabled'}>🎬 导入选中镜头 (${pendingShots.length})</button>` : '';
-  const dedupedBanner = run.deduped
+    ? `<button type="button" class="btn primary sm" id="ex-import-shots">🎬 导入选中镜头 (${pendingShots.length})</button>` : '';
+  const dedupedBanner = run.deduped && run.model_code === 'local-json'
+    ? '<div class="bar ok">这份拆解已载入过，保留上次的入库进度。</div>'
+    : run.deduped
     ? `<div class="bar ok row u-between u-wrap u-gap-8">
         <span>已命中 24 小时内同正文、同模型、同额外要求的抽取缓存（未重复计费）。</span>
         <button type="button" class="btn xs" id="ex-force-rerun">忽略缓存重新抽取</button>
@@ -347,28 +394,27 @@ function paintEx(root) {
     ${dedupedBanner}
     <div class="row u-between u-wrap u-gap-8">
       <div class="ai-ops" id="ex-kinds">${tabs}</div>
-      <span id="ex-counts" class="t-desc">共 ${ex.items.length} 条 · 待处理 ${run.counts.pending} ·
-        已入库 ${run.counts.accepted} · 已合并 ${run.counts.merged} · 已驳回 ${run.counts.rejected}</span>
+      <span id="ex-counts" class="t-desc" role="status">${escapeHtml(candidateCounts(ex.items.length, run.counts))}</span>
     </div>
     <p class="modal-meta">${escapeHtml(run.note || '')}</p>
-    ${pendingAssetBanner}
-    ${targetEpisodeBar}
-    ${shotBar}
+    ${ex.importNote ? `<p class="bar ok" id="ex-import-note" role="status">${escapeHtml(ex.importNote)}</p>` : ''}
+    ${err}
+    ${shotImportHtml(ex, pendingShots)}
     ${pages > 1 ? `<div class="row u-gap-6">
       <button type="button" class="btn xs" id="ex-prev" ${page ? '' : 'disabled'}>上一页</button>
       <span>${page + 1} / ${pages}</span>
       <button type="button" class="btn xs" id="ex-next" ${page + 1 < pages ? '' : 'disabled'}>下一页</button>
     </div>` : ''}
-    <div class="ex-list">${cards}</div>
-    ${err}`;
+    <div class="ex-list">${cards}</div>`;
   actions.innerHTML = `
     <button class="btn" id="ex-close">关闭</button>${exportBtn}${importShotsBtn}
-    <a class="btn" href="#assets/0" id="ex-goto-assets">去资产中心看结果</a>`;
+    ${ex.importedEpisode ? '<button type="button" class="btn primary sm" id="ex-goto-shots">查看已导入分镜</button>' : ''}
+    <button type="button" class="btn sm" id="ex-goto-assets">去资产中心</button>`;
   body.querySelector('#ex-prev')?.addEventListener('click', () => { ex.page--; paintEx(root); });
   body.querySelector('#ex-next')?.addEventListener('click', () => { ex.page++; paintEx(root); });
   if (ex.kind !== 'shot') bindMergePicker(body.querySelector('.ex-list'), ex.assets, ex.kind);
-  body.querySelector('#ex-shot-ep')?.addEventListener('change', (e) => {
-    ex.targetEpisodeId = Number(e.target.value) || null;
+  actions.querySelector('#ex-goto-shots')?.addEventListener('click', () => {
+    gotoEntry({ module: 'writing', sub: 2, episode_id: ex.importedEpisode, project_id: ex.pid, onEnter: closeEx });
   });
   body.querySelector('#ex-force-rerun')?.addEventListener('click', () => {
     ex.run = null;
@@ -383,78 +429,34 @@ function paintEx(root) {
   actions.querySelector('#ex-close')?.addEventListener('click', closeEx);
   actions.querySelector('#ex-goto-assets')?.addEventListener('click', () => {
     closeEx();
-    window.dispatchEvent(new CustomEvent('app:go', { detail: 'assets' }));
+    gotoEntry({ module: 'assets' });
   });
-  const syncShotCount = () => {
-    const chks = [...body.querySelectorAll('.ex-shot-chk')];
-    const picked = chks.filter((c) => c.checked).length;
-    const cntEl = body.querySelector('#ex-shot-count');
-    if (cntEl) cntEl.textContent = `已选 ${picked} / ${chks.length} 镜`;
-    const impBtn = actions.querySelector('#ex-import-shots');
-    if (impBtn) {
-      impBtn.disabled = picked === 0 || !canImportShots;
-      impBtn.textContent = `🎬 导入选中镜头 (${picked})`;
-    }
-  };
-  body.querySelectorAll('.ex-shot-chk').forEach((c) => c.addEventListener('change', syncShotCount));
-  body.querySelector('#ex-shot-all')?.addEventListener('click', () => {
-    body.querySelectorAll('.ex-shot-chk').forEach((c) => { c.checked = true; });
-    syncShotCount();
-  });
-  body.querySelector('#ex-shot-none')?.addEventListener('click', () => {
-    body.querySelectorAll('.ex-shot-chk').forEach((c) => { c.checked = false; });
-    syncShotCount();
-  });
-  actions.querySelector('#ex-import-shots')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const itemIds = [...body.querySelectorAll('.ex-shot-chk:checked')].map((c) => Number(c.value));
-    if (!itemIds.length) return;
-    try {
-      btn.disabled = true;
-      const payload = { item_ids: itemIds };
-      const targetEp = fixedEpId ?? ex.targetEpisodeId;
-      if (targetEp) payload.episode_id = Number(targetEp);
-      const res = await api.extractImportShots(run.id, payload);
-      if (res?.episode_id) {
-        selection.pickedEpisodeId = Number(res.episode_id);
-        store.currentEpisodeId = selection.pickedEpisodeId;
-        api.setContext(store.currentId, selection.pickedEpisodeId).catch(() => {});
-      }
-      ex.run = await api.extractRun(run.id);
-      ex.items = await api.extractItems(run.id);
-      ex.error = '';
-      paintEx(root);
-      const created = Array.isArray(res?.created_shot_ids) ? res.created_shot_ids.length : 0;
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: `已导入 ${created} 条分镜，可到「分镜表 / 镜头工作台」继续生成关键帧`, kind: 'ok' },
-      }));
-    } catch (err) {
-      ex.error = err.message || '导入镜头失败';
-      paintEx(root);
-    }
-  });
+  const state = ex;
+  bindShotImport(root, state, () => isCurrent(state), () => paintEx(root));
   bindExCards(root);
 }
 
 function exCard(item) {
   const p = item.payload || {};
   const title = p.name || p.summary || `候选 #${item.id}`;
-  const fields = (EX_FIELDS[item.kind] || []).filter(([key]) => p[key]).map(([key, label]) => {
+  const fields = (EX_FIELDS[item.kind] || []).map(([key, label]) => {
     const value = Array.isArray(p[key]) ? p[key].join('、') : p[key];
+    if (!value) return '';
     return `<div><span class="grp">${label}</span>${escapeHtml(String(value))}</div>`;
   }).join('');
+  const selectable = item.kind === 'shot' && item.status === 'pending';
   const evidence = item.evidence || {};
-  const targets = item.kind === 'shot' || item.status !== 'pending' ? '' : `
+  const targets = item.kind === 'shot' || item.status !== 'pending' || !store.can('asset:write') ? '' : `
       <button type="button" class="btn sm" data-ex-target="${item.id}" value="">并到已有资产…</button>
       <button class="btn sm" data-ex-merge="${item.id}">合并</button>
       <button class="btn sm" data-ex-accept="${item.id}">入库</button>`;
   return `
     <div class="ex-card" data-ex-card="${item.id}">
       <div class="row u-between u-gap-8">
-        <div>${item.kind === 'shot' && item.status === 'pending'
-          ? `<input type="checkbox" class="ex-shot-chk" value="${item.id}" checked aria-label="选中此镜头入库"> `
+        <div>${selectable
+          ? `<label class="ex-shot-title"><input type="checkbox" class="ex-shot-chk" value="${item.id}" ${ex.omitted.has(item.id) ? '' : 'checked'}> `
           : ''}<span class="chip ${item.kind === 'shot' ? 'amber' : 'blue'}">${escapeHtml(item.kind_label)}</span>
-          <b>${escapeHtml(title)}</b>
+          <b>${escapeHtml(title)}</b>${selectable ? '</label>' : ''}
           ${item.confidence != null ? `<span class="t-desc">把握 ${item.confidence}</span>` : ''}</div>
         <span class="chip ${item.status === 'pending' ? 'gray' : 'green'}">${escapeHtml(item.status_label)}</span>
       </div>
@@ -499,8 +501,7 @@ function bindExCards(root) {
         && items.every((item, i) => item.id === previous[i].id && item.kind === previous[i].kind);
       Object.assign(state, { run, items, error: '' });
       if (!canPatch) { paintEx(root); return; }
-      const counts = run.counts;
-      root.querySelector('#ex-counts').textContent = `共 ${items.length} 条 · 待处理 ${counts.pending} · 已入库 ${counts.accepted} · 已合并 ${counts.merged} · 已驳回 ${counts.rejected}`;
+      root.querySelector('#ex-counts').textContent = candidateCounts(items.length, run.counts);
       const byId = new Map(items.map((item, i) => [item.id, i]));
       for (const el of list.querySelectorAll('[data-ex-card]')) {
         const i = byId.get(Number(el.dataset.exCard));
@@ -538,18 +539,7 @@ async function submitEx(root) {
       force: Boolean(ex.force),
     });
     if (state !== ex) return;
-    ex.page = 0;
-    ex.run = run;
-    ex.items = [];
-    ex.force = false;
-    if (run.status === 'pending') {
-      paintEx(root);
-      pollEx(root);
-    } else {
-      state.items = await api.extractItems(run.id);
-      if (state !== ex) return;
-      paintEx(root);
-    }
+    await displayRun(root, state, run);
   } catch (err) {
     if (state !== ex) return;
     ex.error = err.message;

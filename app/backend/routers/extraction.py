@@ -4,7 +4,7 @@
 再把候选按人读的形状回给前端。所有候选都必须带原文逐字证据；
 确认之前一个字节都不进 asset。
 """
-from fastapi import (APIRouter, Depends, HTTPException, Query, Response,
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request, Response,
                      status as http_status)
 
 import access
@@ -12,7 +12,7 @@ import docai
 import extraction
 import services
 from deps import require_permission
-from models import (ExtractAcceptIn, ExtractItemOut, ExtractMergeIn, ExtractRejectIn,
+from models import (ExtractAcceptIn, ExtractFileIn, ExtractItemOut, ExtractMergeIn, ExtractRejectIn,
                     ExtractRunOut, ExtractShotImportIn, ExtractShotImportOut,
                     ExtractSubmitIn, ExtractionDecisionOut,
                     ExtractionOptionsOut)
@@ -106,12 +106,25 @@ def submit_extraction(project_id: int, payload: ExtractSubmitIn,
     return ExtractRunOut(**out)
 
 
+@router.post("/projects/{project_id}/extract/import", response_model=ExtractRunOut)
+def import_extraction(project_id: int, payload: ExtractFileIn,
+                      user=Depends(require_permission("doc:write"))) -> ExtractRunOut:
+    doc = _doc(project_id, payload.doc_id, user, "write")
+    try:
+        row, reused = services.extraction_import_file(doc, payload, int(user["id"]))
+    except services.ExtractConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except extraction.ExtractInvalid as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return ExtractRunOut(**services.extraction_view(row), deduped=reused)
+
+
 @router.get("/projects/{project_id}/extract/runs", response_model=list[ExtractRunOut])
-def list_extractions(project_id: int, limit: int = Query(30, ge=1),
+def list_extractions(project_id: int, limit: int = Query(30, ge=1), doc_id: int | None = Query(None, ge=1),
                      user=Depends(require_permission("doc:read"))) -> list[ExtractRunOut]:
     access.ensure(user, project_id, "read")
     limit = max(1, min(int(limit), 100))
-    runs = extraction_runs.list_runs(project_id, limit)
+    runs = extraction_runs.list_runs(project_id, limit, doc_id=doc_id)
     return [ExtractRunOut(**row) for row in services.extraction_views(runs)]
 
 
@@ -190,14 +203,31 @@ def export_shots(run_id: int,
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.post("/extract/runs/{run_id}/shot-matches")
+def preview_matches(run_id: int, payload: ExtractShotImportIn,
+                    user=Depends(require_permission("doc:write")),
+                    _=Depends(require_permission("asset:read"))) -> dict:
+    run = _run(run_id, user, "write")
+    try:
+        return services.asset_import_plan(run_id, run["project_id"], payload)
+    except services.ExtractConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/extract/runs/{run_id}/import-shots", response_model=ExtractShotImportOut)
-def import_extract_shots(run_id: int,
+def import_extract_shots(run_id: int, request: Request,
                          payload: ExtractShotImportIn | None = None,
                          user=Depends(require_permission("doc:write"))) -> ExtractShotImportOut:
     """导入选中的镜头候选。未指定 item_ids 时导入整批，并自动匹配资产。"""
     body = payload or ExtractShotImportIn()
+    if body.include_dialogue and "audio:write" not in request.state.permissions:
+        raise HTTPException(403, "同时登记台词需要音频写权限")
+    if body.asset_item_ids and "asset:write" not in request.state.permissions:
+        raise HTTPException(403, "一并入库需要资产写权限")
     try:
         out = services.extraction_import_shots(run_id, body, user)
+    except services.ExtractConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except services.ExtractMissing as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except extraction.ExtractInvalid as exc:

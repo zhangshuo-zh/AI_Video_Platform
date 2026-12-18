@@ -170,7 +170,8 @@ def create_project(payload: ProjectIn,
         project_repo.create(name, payload.description.strip(),
                             _clean_tags(payload.tags), user["id"], members,
                             art_style=payload.art_style, genre_style=payload.genre_style,
-                            style_notes=payload.style_notes, commercial_mode=payload.commercial_mode))
+                            style_notes=payload.style_notes, commercial_mode=payload.commercial_mode,
+                            delivery_mode=payload.delivery_mode))
 
 
 @router.get("/tags", response_model=list[dict])
@@ -196,7 +197,7 @@ def update_project(project_id: int, payload: ProjectPatch,
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="项目名不能为空")
-    optional_fields = payload.model_dump(include={"genre_style", "style_notes", "commercial_mode"}, exclude_unset=True)
+    optional_fields = payload.model_dump(include={"genre_style", "style_notes", "commercial_mode", "delivery_mode"}, exclude_unset=True)
     row = project_repo.update(project_id, name, payload.description.strip(),
                               _clean_tags(payload.tags),
                               art_style=payload.art_style, **optional_fields)

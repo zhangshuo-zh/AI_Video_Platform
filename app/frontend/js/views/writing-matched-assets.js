@@ -1,6 +1,6 @@
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { escapeHtml } from '../util.js';
-import { openDetail } from '../router.js';
+import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { editorMatcher } from './writing-match.js';
@@ -49,7 +49,7 @@ function bindMatchedAssets(root, ta) {
     listEl.querySelectorAll('[data-matched-asset]').forEach((el) => {
       const jump = () => {
         const id = Number(el.dataset.matchedAsset);
-        if (Number.isFinite(id)) openDetail('assets', id);
+        if (Number.isFinite(id)) gotoEntry({ module: 'assets', sub: 0, asset_id: id });
       };
       el.addEventListener('click', jump);
       el.addEventListener('keydown', (e) => {

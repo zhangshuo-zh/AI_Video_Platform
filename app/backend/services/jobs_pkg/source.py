@@ -3,6 +3,11 @@ from repositories.content import assets, shots, variants
 from repositories.jobs import jobs as job_repo
 import hashlib
 import json
+import sqlite3
+
+from log import get_logger
+from schemas.content import ShotJobSummary
+from .shot_summary import shot_job_summaries, shot_media_states
 
 
 
@@ -10,7 +15,7 @@ import json
 
 def shot_source_version(shot, loaded_assets: dict | None = None,
                         loaded_variants: dict | None = None) -> str:
-    """这一镜"源内容"的指纹：内容、提示词、时长、引用资产及资产的版本信息。
+    """兼容旧作业、去重和局部返工的源指纹。0093 后的作业按实际输入另判变化。
 
     为什么不覆盖模型与参数：换模型不改变"这一镜讲什么、引用谁"，那是 Job 参数
     快照与成本账要回答的问题；把模型塞进指纹会让"换条便宜的轨"变成"素材过期"，
@@ -72,33 +77,73 @@ def shot_source_version(shot, loaded_assets: dict | None = None,
 
 
 
-def shots_view(episode_id: int) -> list[dict]:
-    """分镜列表 + 每镜「成片会用到的那条视频作业是否基于旧源内容」。
-
-    标记放在服务端算：前端拿不到分镜源指纹（它需要读引用资产的版本信息），
-    让浏览器自己判断等于把口径复制一份到 JS 里。
-
-    回库次数是算过的：作业一条、分镜一条、这一集引用到的资产一条，共三次。
-    逐镜 `shots.get()` ＋逐资产 `assets.get()` 的老写法在 13 镜一集上是 20+ 次，
-    而创作中心每次打开一集都要走这条路。
-    """
-    rows = shots.list_by_episode(episode_id)
-    latest = job_repo.latest_succeeded_videos_by_shot(episode_id)
+def load_shot_references(rows: list, project_id: int | None) -> tuple[dict, dict]:
+    """分镜列表和合成共用两次批量读取。旧镜头可能只存了形态，须从形态回查资产。"""
     asset_ids: set[int] = set()
     variant_ids: set[int] = set()
-    for row in rows:
-        if int(row["id"]) not in latest:
-            continue                      # 没有可用视频作业的镜头不判过期，省掉一批资产读
-        asset_ids |= shot_asset_ids(row)
-        variant_ids |= shot_variant_ids(row)
-    loaded = assets.get_many(sorted(asset_ids)) if asset_ids else {}
-    loaded_variants = variants.get_many(sorted(variant_ids)) if variant_ids else {}
+    for shot in rows:
+        asset_ids.update(shot_asset_ids(shot))
+        variant_ids.update(shot_variant_ids(shot))
+    return _scoped_references(asset_ids, variant_ids, project_id)
+
+
+def _scoped_references(asset_ids: set[int], variant_ids: set[int], project_id: int | None, *,
+                       purposes: bool = False) -> tuple[dict, dict]:
+    """分镜和成片按归属过滤同一批主资产与形态。"""
+    forms = variants.get_many(variant_ids) if variant_ids else {}
+    ids = asset_ids.union(v["asset_id"] for v in forms.values())
+    owners = (assets.get_many(ids, with_image_purposes=True) if purposes else assets.get_many(ids)) if ids else {}
+    if project_id is not None:
+        owners = {aid: a for aid, a in owners.items() if a["project_id"] in (None, project_id)}
+        forms = {vid: v for vid, v in forms.items() if v["asset_id"] in owners}
+    return owners, forms
+
+
+def continuity_assets(shot, owners: dict, forms: dict) -> list[dict]:
+    """仅记录本镜引用的名称、类型和稳定编号，同名资产与形态按父资产主键区分。"""
+    by_owner: dict[int, list[dict]] = {}
+    for vid in sorted(shot_variant_ids(shot)):
+        variant = forms.get(vid)
+        if variant is not None:
+            by_owner.setdefault(variant["asset_id"], []).append({"id": vid, "name": variant["name"]})
+    return [
+        {"id": aid, "kind": owners[aid]["kind"], "name": owners[aid]["name"],
+         "variants": by_owner.get(aid, [])}
+        for aid in sorted(shot_asset_ids(shot) | by_owner.keys()) if aid in owners
+    ]
+
+
+def shots_view(episode_id: int, *, job_project_id: int | None = None,
+               asset_project_id: int | None = None) -> list[dict]:
+    """按集批量读取，作业摘要和「源已变」共用每镜工作版视频。"""
+    rows = shots.list_by_episode(episode_id)
+    summaries: dict[int, ShotJobSummary] | None = None
+    if job_project_id is not None and rows:
+        try:
+            aggregates = job_repo.shot_job_aggregates(episode_id, job_project_id)
+            states = shot_media_states(aggregates)
+            summaries = shot_job_summaries(aggregates, states)
+        except (sqlite3.Error, OSError) as exc:
+            get_logger(__name__).warning("shot_summary_unavailable episode=%d error=%s",
+                                         episode_id, type(exc).__name__)
+    if summaries is not None:
+        latest = {row["shot_id"]: row for row in aggregates
+                  if row["capability"] == "video" and row["media_id"] is not None}
+    else:
+        from services.artifact_state import load_artifact_states
+        latest = job_repo.working_videos(episode_id)
+        states = load_artifact_states(job for job in latest.values() if job["source_action_json"])
+    scope = rows if asset_project_id is not None else [row for row in rows if row["id"] in latest]
+    loaded, loaded_variants = load_shot_references(scope, asset_project_id)
     out = []
     for row in rows:
         job = latest.get(int(row["id"]))
         stale = bool(job and job_source_stale(
-            job, shot=row, loaded_assets=loaded, loaded_variants=loaded_variants))
-        out.append({"shot": row, "source_stale": stale})
+            job, shot=row, loaded_assets=loaded, loaded_variants=loaded_variants,
+            state=states.get(job["media_id"] if summaries is not None else job["id"])))
+        summary = (summaries.get(int(row["id"])) or ShotJobSummary()) if summaries is not None else None
+        refs = continuity_assets(row, loaded, loaded_variants) if asset_project_id is not None else None
+        out.append({"shot": row, "source_stale": stale, "job_summary": summary, "continuity_assets": refs})
     return out
 
 
@@ -130,7 +175,7 @@ def shot_variant_ids(shot) -> set[int]:
 
 
 def job_source_stale(job, shot=None, loaded_assets: dict | None = None,
-                     loaded_variants: dict | None = None) -> bool:
+                     loaded_variants: dict | None = None, *, state=None) -> bool:
     """这条作业的产物是不是基于**旧版**分镜／资产生的。
 
     没有 `source_version` 的作业（0031 之前落的）一律不判过期：那时候平台确实
@@ -156,4 +201,12 @@ def job_source_stale(job, shot=None, loaded_assets: dict | None = None,
         shot = shots.get(int(shot_id))
     if shot is None:
         return False
+    if ("source_inputs_json" in keys and job["source_inputs_json"]) or (
+            "source_action_json" in keys and job["source_action_json"]):
+        from .dependencies import inspect_source, source_action
+        report = inspect_source(job, shot, loaded_assets, loaded_variants)
+        if not report["changes"]:
+            return False
+        action = source_action(job, report, state)
+        return not action or action["action"] != "reuse"
     return shot_source_version(shot, loaded_assets, loaded_variants) != version

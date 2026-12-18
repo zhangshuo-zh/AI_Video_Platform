@@ -12,9 +12,13 @@ from fastapi import HTTPException, UploadFile
 
 import jobfiles
 from config import JOBS_DIR
+from composition.foley_recipe import COAST, RAIN, groups_for
+from media_upload import MediaCopy
+from pilots import enabled
 
-SOURCES = ("surf", "wind", "steps", "cloth", "disc", "ring")
-TRACKS = {"surf": "海浪", "wind": "风声", "action": "动作拟音", "ring": "阵纹共鸣"}
+# Public aliases retained for old importers.
+SOURCES = tuple(member for group in COAST["groups"].values() for member in group["members"])
+TRACKS = {key: group["label"] for key, group in COAST["groups"].items()}
 WAV_LIMIT = 48_000 * 4 * 120 + 65536
 
 
@@ -35,33 +39,48 @@ def latest(project_id: int) -> dict | None:
     pointer = project_dir(project_id) / "latest"
     if not pointer.is_file():
         return None
-    revision = pointer.read_text()
+    return read(project_id, pointer.read_text())
+
+
+def read(project_id: int, revision: str) -> dict:
     folder = revision_dir(project_id, revision)
-    return {"revision": revision, "recipe": json.loads((folder / "recipe.json").read_text())}
+    try:
+        recipe = json.loads((folder / "recipe.json").read_text())
+        groups_for(recipe)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+        raise HTTPException(422, "已存拟音清单格式无效") from exc
+    return {"revision": revision, "recipe": recipe}
 
 
-class _WaveCopy:
-    """wave 按顺序读取时同步落盘并摘要，故意不暴露 seek/tell。"""
+def catalog(project_id: int) -> dict:
+    root = project_dir(project_id)
+    pointer = root / "latest"
+    versions = []
+    for path in root.glob("*/recipe.json"):
+        revision = path.parent.name
+        if not re.fullmatch(r"[0-9a-f]{32}", revision):
+            continue
+        try:
+            recipe = read(project_id, revision)["recipe"]
+            preset = RAIN if recipe.get("version") == 2 else COAST
+            versions.append({"revision": revision, "duration": recipe["duration"],
+                             "version": preset["version"], "title": preset["title"],
+                             "saved_at": path.stat().st_mtime})
+        except (HTTPException, OSError):
+            continue  # An unreadable historical revision must not hide the others.
+    return {"coast": COAST, "rain": RAIN if enabled("foley_v2") else None,
+            "latest": pointer.read_text() if pointer.is_file() else None,
+            "versions": sorted(versions, key=lambda item: item["saved_at"], reverse=True)}
 
-    def __init__(self, source, target):
-        self.source = source
-        self.target = target
-        self.digest = hashlib.sha256()
-        self.size = 0
 
-    def read(self, size=-1):
-        chunk = self.source.read(min(size, 256 * 1024) if size >= 0 else 256 * 1024)
-        self.size += len(chunk)
-        if self.size > WAV_LIMIT:
-            raise HTTPException(413, "拟音 WAV 超出大小限制")
-        self.target.write(chunk)
-        self.digest.update(chunk)
-        return chunk
+def _ensure_enabled(recipe: dict) -> None:
+    if recipe.get("version", 1) == 2 and not enabled("foley_v2"):
+        raise HTTPException(403, "室内雨夜试点已关闭，已存版本仅供回听")
 
 
 def _save_track(upload, path, count):
     with path.open("xb") as target:
-        stream = _WaveCopy(upload.file, target)
+        stream = MediaCopy(upload.file, target, WAV_LIMIT, "拟音 WAV 超出大小限制")
         with wave.open(cast(BinaryIO, stream), "rb") as wav:
             if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(),
                     wav.getnframes()) != (2, 2, 48_000, count):
@@ -73,10 +92,7 @@ def _save_track(upload, path, count):
                     raise ValueError
                 remaining -= len(block)
         # 保留 data 块之后的元数据，摘要覆盖整个原文件。
-        while stream.read(256 * 1024):
-            pass
-        if stream.size != upload.size:
-            raise ValueError
+        stream.finish(upload.size)
     return {"sha256": stream.digest.hexdigest(), "bytes": stream.size,
             "channels": 2, "sample_rate": 48000, "sample_width": 2, "frames": count}
 
@@ -114,19 +130,17 @@ def save(project_id: int, raw: str, uploads: dict[str, UploadFile]) -> dict:
         if len(raw) > 100_000:
             raise ValueError
         recipe = json.loads(raw)
-        seconds = float(recipe["duration"])
-        if (not .025 <= seconds <= 120 or set(recipe["tracks"]) != set(SOURCES)
-                or not isinstance(recipe["cues"], list) or len(recipe["cues"]) > 200):
-            raise ValueError
-        recipe["duration"] = seconds
-        for name in SOURCES:
+        groups = groups_for(recipe)
+        _ensure_enabled(recipe)
+        seconds = recipe["duration"]
+        for name in recipe["tracks"]:
             recipe["tracks"][name]["file"] = f"{name}.wav"
         data = json.dumps(recipe, ensure_ascii=False, allow_nan=False)
-    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError) as exc:
         raise HTTPException(422, "拟音清单格式无效") from exc
-    expected = {f"source-{name}" for name in SOURCES} | {f"mix-{name}" for name in TRACKS}
+    expected = {f"source-{name}" for name in recipe["tracks"]} | {f"mix-{name}" for name in groups}
     if set(uploads) != expected:
-        raise HTTPException(422, "需要六条源 WAV 和四条已渲染分轨")
+        raise HTTPException(422, f"需要 {len(recipe['tracks'])} 条源 WAV 和 {len(groups)} 条已渲染分轨")
     root = project_dir(project_id)
     root.mkdir(parents=True, exist_ok=True)
     revision = uuid.uuid4().hex
@@ -161,19 +175,37 @@ def save(project_id: int, raw: str, uploads: dict[str, UploadFile]) -> dict:
 
 def freeze(project_id: int, revision: str, duration_ms: int) -> tuple[dict, list[dict]]:
     folder = revision_dir(project_id, revision)
-    recipe = json.loads((folder / "recipe.json").read_text())
+    frozen = read(project_id, revision)
+    recipe = frozen["recipe"]
+    _ensure_enabled(recipe)
     if abs(recipe["duration"] * 1000 - duration_ms) > 2:
         raise HTTPException(422, "拟音与正式成片时间线时长不一致")
+    manifest = folder / "tracks.json"
+    try:
+        tracks = json.loads(manifest.read_text()) if manifest.exists() else None
+        if tracks is None and recipe.get("version") == 2:
+            raise ValueError
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, "拟音校验清单损坏或缺失") from exc
+
+    def verify(key: str) -> tuple[Path, str]:
+        path = folder / f"{key}.wav"
+        try:
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if tracks is not None and tracks[key]["sha256"] != digest:
+                raise ValueError
+        except (KeyError, TypeError, ValueError, OSError) as exc:
+            raise HTTPException(422, f"拟音分轨 {key} 缺失或校验失败") from exc
+        return path, digest
+
+    frozen["source_sha256"] = {name: verify(f"source-{name}")[1] for name in recipe["tracks"]}
     audio = []
-    for name, label in TRACKS.items():
-        path = folder / f"mix-{name}.wav"
-        if not path.is_file():
-            raise HTTPException(422, f"缺少冻结分轨 {label}")
-        with path.open("rb") as stream:
-            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+    for name, group in groups_for(recipe).items():
+        path, checksum = verify(f"mix-{name}")
         audio.append({
-            "kind": "sfx", "speaker": label, "path": jobfiles.relative(path),
+            "kind": "sfx", "speaker": group["label"], "path": jobfiles.relative(path),
             "start_ms": 0, "duration_ms": duration_ms, "bytes": path.stat().st_size,
             "sha256": checksum,
         })
-    return {"revision": revision, "recipe": recipe}, audio
+    return frozen, audio

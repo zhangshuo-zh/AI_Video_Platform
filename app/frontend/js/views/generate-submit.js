@@ -1,7 +1,8 @@
+import { formEstimate, modelSpec, paramError, takeCloudQuote } from '../model-submission.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { HEALTH_LABEL } from '../validation.js';
-import { writeReworkDraft } from '../episode-work.js';
+import { checkIssueTarget, writeReworkDraft } from '../episode-work.js';
 import { submissionIdentity } from '../submission.js';
 
 const jobSubmission = submissionIdentity();
@@ -27,9 +28,12 @@ export function createJobSubmit({
       if (submitBusy) return;
       submitBusy = true;
       const submitBtn = root.querySelector('#jm-submit');
+      const form = context().rework?.issue && root.querySelector('#job-modal .modal-body');
       if (submitBtn) submitBtn.disabled = true;
       try {
         const { linked, rework, draftState, requireReferenceImage, requireLastFrame } = context();
+        // 防止预检等待期间新输入的内容被较早的提交结果清除。
+        if (form) form.inert = true;
         const errEl = root.querySelector('#jm-error');
         errEl.textContent = '';
         const projectId = Number(root.querySelector('#jm-project').value);
@@ -51,6 +55,8 @@ export function createJobSubmit({
           errEl.textContent = '请选择支持尾帧的模型，并填写尾帧。';
           return;
         }
+        const problem = paramError(modelSpec(selectedOption?.()), params);
+        if (problem) { errEl.textContent = problem; return; }
         const body = {
           project_id: projectId, capability, prompt,
           params, input_refs: rework?.inputRefs || [],
@@ -60,6 +66,14 @@ export function createJobSubmit({
           body.rework_of_job_id = rework.id;
         }
         if (linked?.episodeId) body.episode_id = linked.episodeId;
+        if (linked?.segment) {
+          const length = linked.segment.end_frame - linked.segment.start_frame;
+          if (mode === 'default' || !Number.isInteger(params.frames) || params.frames < length || params.frames > length + 4) {
+            errEl.textContent = `请明确选择支持首尾帧的模型，帧数设为 ${length} 至 ${length + 4}。`;
+            return;
+          }
+          body.segment_source = linked.segment;
+        }
         if (linked?.shotId) body.shot_id = linked.shotId;
         if (mode !== 'default') {
           const option = selectedOption();
@@ -80,25 +94,17 @@ export function createJobSubmit({
         }
 
         if (isCloud()) {
-          const rawPrice = root.querySelector('#jm-price').value.trim();
-          const qty = Number(root.querySelector('#jm-qty').value);
-          const price = Number(rawPrice);
-          const source = root.querySelector('#jm-source').value.trim();
-          if (!(qty > 0) || rawPrice === '' || !(price >= 0) || !source) {
-            errEl.textContent = '云端作业要填数量、单价和价格来源。';
+          const estimate = formEstimate(root);
+          if (!estimate) {
+            errEl.textContent = '请核对云端数量、单价和价格来源。数量须为正且最多三位小数，单价最多六位小数。';
             return;
           }
-          if (!root.querySelector('#jm-confirm').checked) {
+          const accepted = takeCloudQuote(root.querySelector('#jm-confirm'), estimate);
+          if (!accepted) {
             errEl.textContent = '请先勾选确认按供应商计费。';
             return;
           }
-          body.estimate = {
-            quantity: qty, unit: root.querySelector('#jm-unit').value,
-            unit_price_micros: Math.round(price * 1_000_000),
-            currency: root.querySelector('#jm-currency').value,
-            source,
-          };
-          body.user_confirmed_cloud = true;
+          Object.assign(body, accepted);
         }
 
         // 0037：提交前跑一次统一预检（有镜头才跑——纯文本/资产生成没有"这一镜"可查）。
@@ -144,6 +150,14 @@ export function createJobSubmit({
         // 按钮在这里**已经**灰了（入口处），不必再 disabled 一次。
         try {
           const submittingDraft = draftState;
+          if (rework?.issue) {
+            // 预检可能耗时，派发可在此期间被撤销。无法复查时保留草稿。
+            await checkIssueTarget(projectId, body.episode_id, body.shot_id, rework.id, rework.issue);
+            if (!alive() || context().draftState !== submittingDraft || context().linked !== linked
+                || store.currentId !== projectId || store.currentEpisodeId !== body.episode_id) return;
+            body.rework_issue_id = rework.issue.id;
+            body.rework_issue_revision = rework.issue.revision;
+          }
           body.idempotency_key = submittingDraft?.data.attemptKey || jobSubmission.key(body);
           const job = await api.submitJob(body);
           jobSubmission.clear();
@@ -165,6 +179,7 @@ export function createJobSubmit({
         // 任何一条把 busy 留在 true，这个弹窗的提交按钮就**永久变灰**，
         // 人只能刷新整页才能再提交一次。外层 try/finally 就是为这个兜的。
         submitBusy = false;
+        if (form) form.inert = false;
         if (submitBtn) submitBtn.disabled = false;
       }
     }

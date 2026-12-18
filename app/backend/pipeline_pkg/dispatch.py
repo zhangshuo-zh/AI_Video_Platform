@@ -206,6 +206,7 @@ def _sync_review_nodes(run, nodes) -> None:
             pipeline_repo.finish_node(
                 node["id"], NODE_DONE, expect=NODE_REVIEW, review_id=sign["id"],
                 output={"review_item_id": sign["id"], "anchor": sign["anchor"],
+                        **sign.get("binding", {}),
                         "note": sign["note"], "signed_by": sign["signed_by_name"] or ""})
             pipeline_repo.add_event(run["id"], node["id"], "node_completed",
                                     {"review_item_id": sign["id"]})

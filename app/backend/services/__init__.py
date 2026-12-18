@@ -17,6 +17,7 @@
     doc_ai          文档 AI 操作（选项、提交、预览、应用）
     extraction      文本抽取候选
     review          文档审核中心
+    artifact_state  批量产物清单、可用媒体与当版签字
     artifact_review 产物审核（关键帧与镜头视频的人工验收）
     workbench       首页工作台跨模块待办聚合
     audio           音频中心
@@ -28,6 +29,9 @@
     model_environment 运行时路径、密钥指纹与密文配置
     content_operations 分镜引用校验、表单字段与视频截帧
     content_units   创作单元、分镜与资产元数据、档案保存
+    production_pkg  分集图板、补拍片段、待审整镜和制作成本
+    frame_references 首尾帧路径及实际执行回执
+    scene_references 分集场景参考搭配与按镜锁定
     asset_media     图片上传、摘除与文件清理
     asset_vision    参考图一致性提示词草案
 
@@ -57,9 +61,21 @@
 """
 
 
+from .ollama_models import OLLAMA_ROUTE, OllamaCatalog, enabled_endpoints, model_key
+from .asset_models import OllamaOffline, select_model
+from .artifact_state import (
+    ArtifactState, artifact_version, artifact_version_of_manifest, current_signatures,
+    load_artifact_states, load_manifests, matches_selection, media_index, resolve_artifact_state,
+    _artifact_anchors, _job_id_of, _job_reviewable,
+)
+from .asset_matching import AssetIndex, asset_import_plan, resolve_asset_plan
+from .review_issues import (
+    create_review_issue, dispatch_source_issue, prepare_source_issue, review_issues, update_review_issue,
+)
+from .media_selection import input_media_path, matches_output, shot_input
+from .issue_work import episode_issue_work, validate_issue_submission, validate_rework_cut
 from .artifact_review import (
-    artifact_version,
-    artifact_version_of_manifest, _artifact_anchors, _job_id_of, _job_reviewable, job_review_state,
+    job_review_state,
     job_review_queue, job_checklist, job_checklist_save, job_retry_batch,
     retry_failed_jobs,
     retry_unavailable_jobs,
@@ -98,7 +114,7 @@ from .errors import (
 )
 
 from .extract_candidates import (
-    _extract_run_materialize, _extraction_content, extraction_submit, _STATUS_LABELS,
+    _extract_run_materialize, _extraction_content, extraction_submit, extraction_import_file, _STATUS_LABELS,
     _ITEM_LABELS, extraction_view, extraction_views, extraction_item_view, extraction_items,
     _load_extract_item, _candidate_fields, extraction_accept, extraction_merge,
     extraction_reject, extraction_import_shots
@@ -162,12 +178,14 @@ from .content_units import (
     duplicate_shot, rename_episode, reorder_episodes,
     reorder_shots,
     list_episodes, create_episode, set_episode_status, delete_episode,
-    episode_asset_presets, save_episode_asset_preset, delete_episode_asset_preset,
+    check_preset_slot, episode_asset_presets, save_episode_asset_preset, delete_episode_asset_preset,
     list_shots, asset_preparation, create_shot, update_shot, delete_shot,
     list_assets, create_asset, get_asset, update_asset,
     set_asset_cover, asset_shots, get_character_profile, put_character_profile,
     list_variants, asset_row, asset_reference_rows,
 )
+from .frame_references import asset_frame_path, reference_uses
+from .scene_references import scene_reference_catalog, apply_scene_references
 from .asset_media import (
     INBOX_DIR, delete_asset, import_inbox_images, upload_asset_image, delete_asset_image,
     upload_variant_image, delete_variant_image, set_image_purpose,
@@ -178,6 +196,8 @@ from .variant_usage import delete_variant, variant_deletion_impact
 from .asset_candidates import asset_candidate_review, update_asset_candidate_review, import_asset_candidates
 
 from .asset_vision import reverse_prompt
+from .vision_ollama import (VISION_CREDENTIAL, checked_local_vision, local_vision_models,
+                            ollama_vision_chat, vision_message_text, vision_slot)
 from .asset_random import (
     APPEARANCE_ATTR_SPECS, ATTR_SPECS_BY_KIND, PROP_ATTR_SPECS, SCENE_ATTR_SPECS,
     compose_consistency_prompt, random_character, refine_asset_prompt, reroll_character_attribute,
@@ -189,7 +209,12 @@ from .cloud_models import (
     is_retired_cloud_model, sync_all_cloud_models, sync_gemini_cloud_models, with_gemini_cloud_models,
 )
 
+from .production_pkg import (keyframe_board, production_cost, production_receipts,
+                             segment_media, segment_rework, segment_source, segment_submission)
+
 __all__ = [
+    "keyframe_board", "production_cost", "production_receipts",
+    "segment_media", "segment_rework", "segment_source", "segment_submission",
     "duplicate_shot",
     "rename_episode",
     "reorder_episodes",
@@ -233,6 +258,8 @@ __all__ = [
     'delete_episode',
     'list_shots',
     'asset_preparation',
+    'asset_frame_path', 'reference_uses',
+    'scene_reference_catalog', 'apply_scene_references', 'check_preset_slot',
     'episode_asset_presets',
     'save_episode_asset_preset',
     'delete_episode_asset_preset',
@@ -267,6 +294,8 @@ __all__ = [
     'variant_deletion_impact',
     'set_image_purpose',
     'reverse_prompt',
+    'VISION_CREDENTIAL', 'checked_local_vision', 'local_vision_models',
+    'ollama_vision_chat', 'vision_message_text', 'vision_slot',
     'random_character',
     'refine_asset_prompt',
     'translate_asset_prompt',
@@ -341,6 +370,10 @@ __all__ = [
     "affix_view",
     "adapt_text_params",
     "apply_doc_ai",
+    "OLLAMA_ROUTE", "OllamaCatalog", "OllamaOffline", "enabled_endpoints", "model_key", "select_model",
+    "ArtifactState", "current_signatures", "load_artifact_states",
+    "input_media_path", "matches_output", "shot_input",
+    "load_manifests", "matches_selection", "media_index", "resolve_artifact_state",
     "artifact_version",
     "artifact_version_of_manifest",
     "audio_batch_tts",
@@ -362,7 +395,7 @@ __all__ = [
     "extraction_items",
     "extraction_merge",
     "extraction_reject",
-    "extraction_submit",
+    "extraction_import_file", "extraction_submit",
     "extraction_view",
     "extraction_views",
     "issue_view",
@@ -374,6 +407,10 @@ __all__ = [
     "retry_failed_jobs",
     "retry_unavailable_jobs",
     "job_retry_batch",
+    "AssetIndex", "asset_import_plan", "resolve_asset_plan",
+    "dispatch_source_issue", "prepare_source_issue",
+    "create_review_issue", "review_issues", "update_review_issue",
+    "episode_issue_work", "validate_issue_submission", "validate_rework_cut",
     "job_review_batch",
     "job_review_queue",
     "job_review_sign",

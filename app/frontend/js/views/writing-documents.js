@@ -1,22 +1,22 @@
+import { gotoEntry } from '../goto.js';
 import { store } from '../store.js';
 import { KIND_LABEL, TAB_KIND, DOC_STATUS, SHARED_DOC_PRESETS, bindRenameEpisodeModal } from './writing-shared.js';
 import { api } from '../api.js';
 import { errorBox, escapeHtml, bindSubChips, bindRetryButtons, run, confirmDanger, bindModalDismiss } from '../util.js';
-import { getParam, setParam, setSub } from '../navstate.js';
+import { getParam } from '../navstate.js';
 import { selection, editor, clearEditor } from './writing-state.js';
 import { editorHtml, mountEditor } from './writing-editor.js';
 import { refDrawer, refDrawerHtml, mountRefDrawer } from './writing-references.js';
 import { newDocModal, editDocMetaModal, renameEpisodeModal, newEpisodeModal, aiModalHtml, extractModalHtml } from './writing-modals.js';
 import { closeAi } from './writing-rewrite.js';
 import { closeNewDraft, bindNewDocument } from './writing-draft.js';
-import { guardEdit } from '../edit-session.js';
-import { openDetail, closeDetail } from '../router.js';
+import { closeDetail } from '../router.js';
 
 /* =======================================================================
    小说 / 剧本：文档列表 + 编辑器 + 版本历史
    ======================================================================= */
 
-async function renderDocs(tab, subRow) {
+async function renderDocs(tab, subRow, { signal, clearDetail }) {
   const project = store.current;
   if (!project) {
     return `<section class="view on">
@@ -32,7 +32,8 @@ async function renderDocs(tab, subRow) {
   const kind = TAB_KIND[tab];
   let docs = [];
   let err = null;
-  try { docs = await api.documents(project.id, kind); } catch (e) { err = e; }
+  try { docs = await api.documents(project.id, kind, { signal }); } catch (e) { err = e; }
+  if (signal?.aborted || project.id !== store.currentId) return '';
   if (err) {
     return `<section class="view on">
       <div class="page-head"><h1>创作中心</h1><p>${KIND_LABEL[kind]}</p>
@@ -46,7 +47,7 @@ async function renderDocs(tab, subRow) {
   const focus = getParam('writing');
   if (focus !== undefined && !Number.isNaN(Number(focus))) {
     if (docs.some((d) => d.id === Number(focus))) selection.pickedDocId = Number(focus);
-    setParam('writing', undefined);
+    else clearDetail?.();
   }
   if (!docs.some((d) => d.id === selection.pickedDocId)) selection.pickedDocId = docs.length ? docs[0].id : null;
 
@@ -59,7 +60,8 @@ async function renderDocs(tab, subRow) {
     // 只有"这份文档还没读过"才拉正文：draft 里可能装着人正在写的东西，不能覆盖
     if (editor.draft === null || editor.draftVersion === null || editor.draftFor !== current.id) {
       try {
-        const data = await api.docContent(current.id);
+        const data = await api.docContent(current.id, { signal });
+        if (signal?.aborted || project.id !== store.currentId) return '';
         editor.draft = data.content;
         editor.draftVersion = data.version;
         if (editor.draftFor !== current.id) editor.briefDraft = null;
@@ -73,7 +75,7 @@ async function renderDocs(tab, subRow) {
     body = `<div class="card"><div class="empty">
       <div class="empty-t">${docs.length ? '选一份来写' : '还没有' + KIND_LABEL[kind] + '文档'}</div>
       <p>${docs.length ? '左边点一份，或者新建一份。'
-                       : (canWrite ? '新建一份，正文会落到工作区里并生成第一次提交。'
+                       : (canWrite ? '点「导入原稿」打开 .txt 或 .md 文件，可同时新建一集。手写或 AI 起草请点左侧分集旁的 +。'
                                    : '等项目里有人建第一份——只读角色看不到新建钮。')}</p>
     </div></div>`;
   }
@@ -186,7 +188,7 @@ async function renderDocs(tab, subRow) {
     <div class="page-head">
       <h1>创作中心</h1>
       <p>${KIND_LABEL[kind]} · ${escapeHtml(project.name)}${current ? ' / ' + escapeHtml(current.title) : ''}</p>
-      <div class="right">${subRow}</div>
+      <div class="right">${canWrite ? '<button class="btn sm primary" type="button" id="doc-import">导入原稿</button>' : ''}${subRow}</div>
     </div>
 
     <div class="as-split doc-split${treeCollapsedNow ? ' is-tree-collapsed' : ''}" id="doc-split">
@@ -236,12 +238,8 @@ function resetEditor() {
 function mountDocs(root, tab) {
   const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
   const canWrite = store.can('doc:write');
-  bindSubChips(root, async (i) => {
-    if (!(await guardEdit({ view: 'writing', project: store.currentId, sub: i }))) return;
-    if (i !== tab) resetEditor();          // 换的是另一类文档，草稿不能跟着带过去
-    setSub('writing', i);
-    refresh();
-  });
+  bindSubChips(root, sub => gotoEntry({ module: 'writing', sub,
+    onEnter: sub === tab ? undefined : resetEditor }));
   // 复数：集/镜那一屏可能同时出现两张错误卡（:1346 与 :1506），
   // 只绑第一颗等于第二颗是死的（2026-11-10 自查）。
   bindRetryButtons(root, refresh);
@@ -274,10 +272,7 @@ function mountDocs(root, tab) {
       if (e.target.closest('button')) return;
       const id = Number(el.dataset.doc);
       if (id === selection.pickedDocId) return;
-      if (!(await guardEdit({ view: 'writing', project: store.currentId, sub: tab, document: id }))) return;
-      resetEditor();
-      selection.pickedDocId = id;
-      openDetail('writing', id);           // 地址带上文档 id，刷新/粘贴回得来
+      gotoEntry({ module: 'writing', sub: tab, param: id, onEnter: resetEditor });
     });
   });
 
@@ -414,13 +409,11 @@ function mountDocs(root, tab) {
           content: '',
         });
       }, { btn });
-      if (!ok || !created) return;
-      resetEditor();
-      selection.pickedDocId = created.id;
-      refresh();
+      if (!ok || !created || !btn.isConnected) return;
+      gotoEntry({ module: 'writing', sub: tab, param: created.id, onEnter: resetEditor });
     });
   });
-  bindNewDocument(root, tab, refresh, resetEditor);
+  bindNewDocument(root, tab, resetEditor);
   /* ---------- 修改文档标题（不重置编辑器未保存草稿） ---------- */
   const metaModal = root.querySelector('#dm-modal');
   if (metaModal) {

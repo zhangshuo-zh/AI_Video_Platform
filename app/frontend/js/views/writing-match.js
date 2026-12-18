@@ -1,42 +1,56 @@
-// 每个编辑器实例只索引一次。按 UTF-16 码元分桶，与原来的 includes 保持一致。
+// 与服务端 AssetIndex 共享样例。这里只做本地高亮，未消歧的并列候选全部显示。
 export function createMatcher(assets) {
-  const buckets = new Map();
+  const words = new Map(), buckets = new Map();
   let overlap = 0;
   assets.forEach((asset, i) => {
-    const words = [asset.name, ...(Array.isArray(asset.aliases) ? asset.aliases : [])]
-      .map((v) => String(v || '').trim()).filter((v) => v.length >= 2).map((v) => v.toLowerCase());
-    for (const word of new Set(words)) {
-      const prefix = word.slice(0, 2);
-      if (!buckets.has(prefix)) buckets.set(prefix, []);
-      buckets.get(prefix).push({ word, i });
-      overlap = Math.max(overlap, word.length - 1);
+    const names = [asset.name, ...(Array.isArray(asset.aliases) ? asset.aliases : [])]
+      .map(v => String(v || '').trim().toLowerCase());
+    for (const word of new Set(names)) {
+      if ([...word].length < 2) continue;
+      if (!words.has(word)) {
+        words.set(word, new Map());
+        const prefix = word.slice(0, 2);
+        if (!buckets.has(prefix)) buckets.set(prefix, []);
+        buckets.get(prefix).push(word);
+        overlap = Math.max(overlap, word.length - 1);
+      }
+      const kinds = words.get(word);
+      const rank = (word === names[0] ? 0 : 2) + (asset.project_id === null ? 1 : 0);
+      if (!kinds.has(asset.kind) || rank < kinds.get(asset.kind).rank)
+        kinds.set(asset.kind, { rank, indexes: [] });
+      const entry = kinds.get(asset.kind);
+      if (rank === entry.rank) entry.indexes.push(i);
     }
   });
+  for (const list of buckets.values()) list.sort((a, b) => b.length - a.length);
   let cache = new Map();
-  return (value) => {
+  return value => {
     const text = value.toLowerCase();
-    const hits = new Set();
-    const next = new Map();
-    // 按段落边界复用，跨段名称由尾部重叠区覆盖。一次只保留上一稿。
+    const hits = new Set(), next = new Map();
+    let carry = 0;
     const step = Math.max(4096, overlap);
     for (let start = 0; start < text.length;) {
       let end = Math.min(text.length, start + step);
       const newline = start + text.slice(start, end).lastIndexOf('\n');
       if (end < text.length && newline >= start + step / 2) end = newline + 1;
       const block = text.slice(start, end + overlap);
-      let local = cache.get(block) || next.get(block);
+      const size = end - start;
+      const key = `${carry}:${size}:${block}`;
+      let local = cache.get(key) || next.get(key);
       if (!local) {
-        local = new Set();
-        for (let pos = 0; pos + 1 < block.length; pos++) {
-          const group = buckets.get(block.slice(pos, pos + 2));
-          if (!group) continue;
-          for (const { word, i } of group) {
-            if (!local.has(i) && block.startsWith(word, pos)) local.add(i);
-          }
+        const indexes = new Set();
+        let pos = carry;
+        while (pos < size) {
+          const word = buckets.get(block.slice(pos, pos + 2))?.find(w => block.startsWith(w, pos));
+          if (!word) { pos++; continue; }
+          for (const v of words.get(word).values()) for (const i of v.indexes) indexes.add(i);
+          pos += word.length;
         }
+        local = { indexes, carry: pos - size };
       }
-      next.set(block, local);
-      for (const i of local) hits.add(i);
+      carry = local.carry;
+      next.set(key, local);
+      for (const i of local.indexes) hits.add(i);
       start = end;
     }
     cache = next;
@@ -78,7 +92,7 @@ export function editorMatcher(assets, deliver) {
             if (data.version === version) deliver(data.hits);
             else sendLatest(); // 计算期间的连续输入只派发最后一稿
           };
-          worker.postMessage({ assets: assets.map(({ name, aliases }) => ({ name, aliases })) });
+          worker.postMessage({ assets: assets.map(({ name, aliases, kind, project_id }) => ({ name, aliases, kind, project_id })) });
         } catch { fallback(); return; }
       }
       if (worker) {

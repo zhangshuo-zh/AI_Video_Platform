@@ -40,6 +40,9 @@ def _health_of(reg: dict, probe: bool = False) -> dict:
     "要连一次才知道，去哪儿连"。这条边界的理由写在 `adapters.health()` 的
     注解里——列表接口一次拼几十行，每行发一次 HTTP，等于打开一页扫一遍网。
     """
+    if not reg["enabled"]:
+        return {"state": "unknown", "detail": "已停用，未探测",
+                "adapter": None, "key_env": ""}
     if reg["backend"] == "remote":
         return {"state": "unknown",
                 "detail": "远程自建：参数与计价按清单同一档认，端点是否在线归「引擎实例」那张表；"

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import errno
-import shutil
+import hashlib
 import json
+import shutil
 import uuid
 import zipfile
 from pathlib import Path
@@ -11,9 +12,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 import jobfiles
 from composition import service as composition_service
-from composition import subtitles
-from composition.timeline import crossfade_overlap_ms
-from composition.validators import resolve_timeline_media
+from composition.timing import placements
+from composition.validators import MediaInvalid, resolve_timeline_audio, resolve_timeline_media, verify_inputs
 from repositories.compositions import compositions
 
 
@@ -30,31 +30,25 @@ def _build_fcpxml(ep_tag: str, shots: list[dict], audio: list[dict],
     ]
     spine_items: list[str] = []
     audio_clips_xml: list[str] = []
-    offset_ms = 0
-    prev_dur_ms = 0
-
-    for idx, s in enumerate(shots):
+    spans = placements(shots)
+    for idx, (s, span) in enumerate(zip(shots, spans, strict=True)):
         res_id = f"r_v{idx + 1}"
         seq = int(s.get("seq") or idx + 1)
         rel_name = xml_escape(s.get("_export_rel") or f"media/{ep_tag}_Shot{seq:03d}.mp4")
-        dur_ms = max(100, int(s.get("duration_ms") or 1000))
-        if idx > 0:
-            ov_ms = crossfade_overlap_ms(prev_dur_ms, dur_ms, str(s.get("transition") or "cut"))
-            offset_ms = max(0, offset_ms - ov_ms)
+        dur_ms = span.duration_ms
+        raw_ms = int(s.get("raw_duration_ms") or (dur_ms + int(s.get("trim_in_ms") or 0)))
         trim_in_ms = max(0, int(s.get("trim_in_ms") or 0))
         title = xml_escape(f"{ep_tag}_Shot{seq:03d}")
         resources.append(
             f'<asset id="{res_id}" name="{title}" src="./{rel_name}" '
-            f'start="0s" duration="{_fcpxml_time(dur_ms + trim_in_ms, fps)}" hasVideo="1" format="r1"/>'
+            f'start="0s" duration="{_fcpxml_time(raw_ms, fps)}" hasVideo="1" format="r1"/>'
         )
         spine_items.append(
             f'<asset-clip name="{title}" ref="{res_id}" '
-            f'offset="{_fcpxml_time(offset_ms, fps)}" '
+            f'offset="{_fcpxml_time(span.start_ms, fps)}" '
             f'start="{_fcpxml_time(trim_in_ms, fps)}" '
             f'duration="{_fcpxml_time(dur_ms, fps)}"/>'
         )
-        offset_ms += dur_ms
-        prev_dur_ms = dur_ms
 
     for idx, a in enumerate(audio):
         res_id = f"r_a{idx + 1}"
@@ -80,7 +74,7 @@ def _build_fcpxml(ep_tag: str, shots: list[dict], audio: list[dict],
         *[f'    {item}' for item in resources],
         '  </resources>',
         f'  <library><event name="{xml_escape(ep_tag)}"><project name="{xml_escape(ep_tag)}">',
-        f'    <sequence format="r1" duration="{_fcpxml_time(max(offset_ms, 100), fps)}">',
+        f'    <sequence format="r1" duration="{_fcpxml_time(spans[-1].end_ms if spans else 100, fps)}">',
         '      <spine>',
         *[f'        {item}' for item in spine_items],
         *[f'        {item}' for item in audio_clips_xml],
@@ -99,15 +93,12 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
     video_segments: list[dict] = []
     audio_segments: list[dict] = []
 
-    cursor_us = 0
-    prev_dur_ms = 0
-    for idx, s in enumerate(shots):
+    spans = placements(shots)
+    for idx, (s, span) in enumerate(zip(shots, spans, strict=True)):
         seq = int(s.get("seq") or idx + 1)
         rel_name = s.get("_export_rel") or f"media/{ep_tag}_Shot{seq:03d}.mp4"
-        dur_ms = max(100, int(s.get("duration_ms") or 1000))
-        if idx > 0:
-            ov_ms = crossfade_overlap_ms(prev_dur_ms, dur_ms, str(s.get("transition") or "cut"))
-            cursor_us = max(0, cursor_us - ov_ms * 1000)
+        dur_ms = span.duration_ms
+        raw_ms = int(s.get("raw_duration_ms") or (dur_ms + int(s.get("trim_in_ms") or 0)))
         dur_us = dur_ms * 1000
         trim_in_us = max(0, int(s.get("trim_in_ms") or 0)) * 1000
         mat_id = str(uuid.uuid4())
@@ -116,7 +107,7 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
             "path": f"./{rel_name}",
             "material_name": f"{ep_tag}_Shot{seq:03d}",
             "type": "photo" if (s.get("video") or {}).get("media_kind") == "image" else "video",
-            "duration": dur_us + trim_in_us,
+            "duration": raw_ms * 1000,
             "width": int((s.get("video") or {}).get("width") or width),
             "height": int((s.get("video") or {}).get("height") or height),
         })
@@ -124,12 +115,10 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
             "id": str(uuid.uuid4()),
             "material_id": mat_id,
             "source_timerange": {"start": trim_in_us, "duration": dur_us},
-            "target_timerange": {"start": cursor_us, "duration": dur_us},
+            "target_timerange": {"start": span.start_ms * 1000, "duration": dur_us},
             "track_index": 0,
             "transition": str(s.get("transition") or "cut"),
         })
-        cursor_us += dur_us
-        prev_dur_ms = dur_ms
 
     for idx, a in enumerate(audio):
         cid = int(a.get("clip_id") or idx + 1)
@@ -155,7 +144,7 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
         "id": str(uuid.uuid4()),
         "name": ep_tag,
         "version": 360000,
-        "duration": cursor_us,
+        "duration": spans[-1].end_ms * 1000 if spans else 0,
         "canvas_config": {"width": width, "height": height, "ratio": f"{width}:{height}"},
         "materials": {
             "videos": materials_videos,
@@ -169,9 +158,19 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
     }
 
 
-def write_media(zf: zipfile.ZipFile, src: Path, name: str) -> None:
+def write_media(zf: zipfile.ZipFile, src: Path, name: str, expected_digest: str | None = None) -> None:
+    """对写进 ZIP 的字节复核摘要，避免预检后到打包前换件。"""
     stored = src.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm", ".aac", ".mp3", ".m4a", ".flac", ".ogg"}
-    zf.write(src, arcname=name, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
+    member = zipfile.ZipInfo.from_file(src, arcname=name)
+    member.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    checksum = hashlib.sha256() if expected_digest is not None else None
+    with src.open("rb") as origin, zf.open(member, "w") as target:
+        for chunk in iter(lambda: origin.read(1024 * 1024), b""):
+            if checksum:
+                checksum.update(chunk)
+            target.write(chunk)
+    if checksum and checksum.hexdigest() != expected_digest:
+        raise composition_service.CompositionInvalid(f"工程包文件 {name} 内容已变更，请核对后重新合成")
 
 
 def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
@@ -192,18 +191,21 @@ def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
 
     foley = timeline.get("foley")
     approved_media = None
+    # 普通工程包仅含剪辑草稿与输入文件。拟音包另含成片，必须通过整条审核。
     if foley:
         from repositories.jobs import jobs
-        from services.artifact_review import job_review_state
+        from services.artifact_state import load_artifact_states
+        from services.media_selection import matches_output
 
         job = jobs.get(row["job_id"]) if row["job_id"] else None
-        state = job_review_state(job) if job is not None else {}
-        if not any(sign["anchor"] == "artifact" and sign["decision"] == "approved"
-                   for sign in state.get("signatures", [])):
-            raise composition_service.CompositionInvalid("请先在审核中心通过整条成片产物，再导出")
+        if job is None or job["project_id"] != project_id or job["episode_id"] != episode_id:
+            raise composition_service.CompositionInvalid("没有与该成片对应的作业")
+        state = load_artifact_states([job], project_id=project_id, verify=True)[job["id"]]
         approved_media = jobfiles.resolve_artifact(row["output_path"] or "")
-        if not approved_media or composition_service._sha256(approved_media) != row["sha256"]:
+        if row["output_path"] and (not approved_media or not row["sha256"] or not matches_output(state, row)):
             raise composition_service.CompositionInvalid("已审核的成片文件缺失或已变更")
+        if not approved_media or not state.whole_approved:
+            raise composition_service.CompositionInvalid("请先在审核中心通过整条成片产物，再导出")
 
     width = int(row["width"] or params.get("width") or 1280)
     height = int(row["height"] or params.get("height") or 720)
@@ -229,7 +231,7 @@ def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
     audio_sources: list[tuple[dict, Path, str]] = []
     for idx, clip in enumerate(audio):
         cid = int(clip.get("clip_id") or idx + 1)
-        src = jobfiles.resolve_artifact(str(clip.get("path") or ""))
+        src = resolve_timeline_audio(project_id, clip)
         suffix = src.suffix if src is not None and src.suffix else ".wav"
         kind = str(clip.get("kind") or "audio")
         export_rel = f"audio/{ep_tag}_Audio{cid:03d}_{kind}{suffix}"
@@ -245,32 +247,47 @@ def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
             "导出工程包失败，以下媒体文件缺失：" + "；".join(missing)
         )
 
-    extra_sources = {}
+    if timeline.get("project_id") != project_id or timeline.get("episode", {}).get("id") != episode_id:
+        raise composition_service.CompositionInvalid("时间线归属与成片不符，请重新发起合成")
+    try:
+        verify_inputs(timeline, probe=False)
+    except MediaInvalid as exc:
+        raise composition_service.CompositionInvalid(exc.message) from exc
+
+    extra_sources: dict[str, tuple[Path, str]] = {}
     if foley and approved_media:
-        from composition.foley_store import SOURCES, revision_dir
+        from composition.foley_store import revision_dir
+        from composition.foley_recipe import groups_for
 
         folder = revision_dir(project_id, foley["revision"])
-        extra_sources[f"{ep_tag}.mp4"] = approved_media
-        for name in SOURCES:
+        extra_sources[f"{ep_tag}.mp4"] = (approved_media, row["sha256"])
+        try:
+            groups_for(foley["recipe"])  # Frozen paths must be valid even after a rollback.
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+            raise composition_service.CompositionInvalid("冻结的拟音清单损坏") from exc
+        for name in foley["recipe"]["tracks"]:
             source = folder / f"source-{name}.wav"
             if not source.is_file():
                 raise composition_service.CompositionInvalid(f"冻结的拟音源分轨 {name} 不在了")
-            extra_sources[f"foley/{name}.wav"] = source
+            digest = foley.get("source_sha256", {}).get(name)
+            if not digest:
+                raise composition_service.CompositionInvalid(f"拟音源分轨 {name} 缺少校验信息，请重新合成")
+            extra_sources[f"foley/{name}.wav"] = (source, digest)
     size = sum(src.stat().st_size for _, src, _ in shot_sources + audio_sources)
-    size += sum(src.stat().st_size for src in extra_sources.values())
+    size += sum(src.stat().st_size for src, _digest in extra_sources.values())
     if shutil.disk_usage(destination.parent).free < size + 16 * 1024**2:
         raise OSError(errno.ENOSPC, "工程包临时空间不足")
 
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for _shot, src, export_rel in shot_sources:
-            write_media(zf, src, export_rel)
+        for shot, src, export_rel in shot_sources:
+            write_media(zf, src, export_rel, shot["video"]["sha256"])
 
-        for _clip, src, export_rel in audio_sources:
-            write_media(zf, src, export_rel)
+        for clip, src, export_rel in audio_sources:
+            write_media(zf, src, export_rel, clip["sha256"])
 
         if foley and approved_media:
-            for arcname, source in extra_sources.items():
-                write_media(zf, source, arcname)
+            for arcname, (source, digest) in extra_sources.items():
+                write_media(zf, source, arcname, digest)
             zf.writestr("foley/composition-mix.json", json.dumps({
                 "bgm_ducking": params.get("bgm_ducking", True),
                 "audio_gains_db": params.get("audio_gains_db", {}),
@@ -287,16 +304,9 @@ def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
             if sub_list[0].get("suffix") == ".vtt":
                 srt_rel = f"subtitles/{ep_tag}.vtt"
         elif sub_list:
-            sp = str(sub_list[0].get("path") or "")
-            sub_file = (jobfiles.resolve_subtitle(project_id, sp)
-                        if sp.startswith("subtitles/") else jobfiles.resolve_artifact(sp))
-            if sub_file is not None and sub_file.is_file():
-                sub_bytes = sub_file.read_bytes()
-        if sub_bytes is None:
-            try:
-                sub_bytes = subtitles.build_srt_text(project_id, episode_id).encode("utf-8")
-            except subtitles.SubtitleInvalid:
-                sub_bytes = b""
+            raise composition_service.CompositionInvalid("时间线字幕快照损坏，请重新发起合成")
+        else:
+            sub_bytes = (timeline.get("draft_srt") or "").encode("utf-8")
         if sub_bytes:
             zf.writestr(srt_rel, sub_bytes)
         else:

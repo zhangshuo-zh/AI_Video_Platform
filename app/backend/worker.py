@@ -33,8 +33,9 @@ import pipeline
 import runners
 import seasons
 import validations
+from artifact_fingerprint import fingerprint
 from asset_studio_pkg import batches as asset_batches
-from composition import ffmpeg_runner, interpolate
+from composition import ffmpeg_runner, incremental, interpolate
 from composition.service import record_success as record_composition
 from composition.validators import MediaInvalid
 from config import (RESOURCE_CLASSES, WORKER_LEASE_SECONDS,
@@ -43,6 +44,7 @@ from config import (RESOURCE_CLASSES, WORKER_LEASE_SECONDS,
 from lease_heartbeat import heartbeat
 from log import get_logger
 from migrate import migrate
+from job_media import is_splice
 from repositories.jobs import JobOwnershipLost, jobs
 from worker_pkg import process_groups
 from worker_pkg.output import OutputLog, private_output_values
@@ -133,7 +135,7 @@ STOP = False
 
 def _pump(proc: subprocess.Popen[bytes], log, job, wid: str, deadline: float | None = None,
           private_values: tuple[str, ...] = (),
-          capture: Callable[[bytes], None] | None = None) -> None:
+          capture: Callable[[bytes], None] | None = None, *, log_output: bool = True) -> None:
     """流式记日志，按时钟检查取消与续租，直至子进程退出。
 
     用 os.read + select 而不是 readline：模型输出里有 tqdm 的 \r 进度条，
@@ -175,17 +177,20 @@ def _pump(proc: subprocess.Popen[bytes], log, job, wid: str, deadline: float | N
                        adapters.MANIFEST_VERSION, label="心跳")
                     last_beat = now
             if fd is None:
-                if proc.poll() is not None:
+                # 短探测进程关闭管道后常在几毫秒内退出，避免每段固定多等 50 ms。
+                try:
+                    proc.wait(timeout=0.05)
                     break
-                time.sleep(0.05)
-                continue
+                except subprocess.TimeoutExpired:
+                    continue
             ready, _, _ = select.select([fd], [], [], 0.2)
             if ready:
                 chunk = os.read(fd, 8192)
                 if not chunk:
                     fd = None
                 else:
-                    output.write(chunk)
+                    if log_output:
+                        output.write(chunk)
                     if capture is not None:
                         capture(chunk)
             if fd is not None and proc.poll() is not None:
@@ -218,7 +223,8 @@ def _composition_heartbeat(job, wid):
     return heartbeat(min(2.0, max(0.1, WORKER_LEASE_SECONDS / 3)), renew)
 
 
-def _run_postprocess(argv: list[str], label: str, log, job, wid: str, deadline: float) -> str:
+def _run_postprocess(argv: list[str], label: str, log, job, wid: str, deadline: float,
+                     peaks: list[int] | None = None) -> str:
     tail = bytearray()
 
     def capture(chunk: bytes) -> None:
@@ -231,11 +237,14 @@ def _run_postprocess(argv: list[str], label: str, log, job, wid: str, deadline: 
         with process_groups.spawn(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT,
                               env=_child_env(None)) as proc:
+            watch = _RssWatch(proc.pid).start() if peaks is not None else None
             try:
                 _pump(proc, log, job, wid, deadline=deadline, capture=capture)
             finally:
                 if proc.poll() is None:
                     _terminate(proc)
+                if watch is not None and peaks is not None:
+                    peaks.append(watch.stop())
     except OSError as exc:
         raise interpolate.InterpolateUnavailable(f"{label}执行失败：{type(exc).__name__}") from exc
     if proc.returncode != 0:
@@ -243,15 +252,8 @@ def _run_postprocess(argv: list[str], label: str, log, job, wid: str, deadline: 
     return tail.decode("utf-8", errors="replace")
 
 
-def _run_spec(job, spec: runners.RunSpec, log, wid: str,
-              extra: dict) -> tuple[list[str], int, str | None]:
-    """起真子进程。没有 shell，没有字符串拼接，argv 就是 argv。
-
-    返回 (产物, 耗时, provider 请求 ID)。云端请求 ID 来自 cloud_run.py 的
-    回执文件；本地作业没有这个东西，第三项就是 None。
-    """
-    started = time.monotonic()
-    deadline = started + WORKER_MAX_RUNTIME_SECONDS
+def _execute_spec_process(job, spec: runners.RunSpec, log, wid: str, extra: dict, deadline: float):
+    sampled_kb = 0
     child_rss_kb = 0
     _write(log, "命令：" + json.dumps(_argv_for_record(spec.argv),
                                       ensure_ascii=False))
@@ -301,6 +303,33 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
             pass
 
     extra["command"] = _argv_for_record(spec.argv)
+    return return_code, private_values, child_rss_kb, sampled_kb
+
+
+def _run_spec(job, spec: runners.RunSpec, log, wid: str,
+              extra: dict) -> tuple[list[str], int, str | None]:
+    """起真子进程。没有 shell，没有字符串拼接，argv 就是 argv。
+
+    返回 (产物, 耗时, provider 请求 ID)。云端请求 ID 来自 cloud_run.py 的
+    回执文件；本地作业没有这个东西，第三项就是 None。
+    """
+    started = time.monotonic()
+    deadline = started + WORKER_MAX_RUNTIME_SECONDS
+    peaks: list[int] = []
+
+    def execute_step(argv: list[str], label: str) -> str:
+        _write(log, "增量合成：" + label)
+        return _run_postprocess(argv, label, log, job, wid, deadline,
+                                peaks if argv[0] == spec.argv[0] else None)
+
+    if spec.runner == "ffmpeg" and incremental.try_render(job, spec, execute_step):
+        return_code, private_values, sampled_kb = 0, (), 0
+        child_rss_kb = _rss_kb(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+    else:
+        return_code, private_values, child_rss_kb, sampled_kb = _execute_spec_process(
+            job, spec, log, wid, extra, deadline)
+    if spec.meta.get("render"):
+        _write(log, "合成方式：" + json.dumps(spec.meta["render"], ensure_ascii=False))
     extra["runner"] = spec.runner
     extra.update({k: v for k, v in spec.meta.items()
                   if k not in ("command", "request_path", "result_path")})
@@ -308,7 +337,7 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
         Path(spec.meta.get("metrics_path", ""))) if spec.meta.get("metrics_path") else {}
     extra.pop("metrics_path", None)
     extra["child_max_rss_kb"] = child_rss_kb
-    extra["child_peak_rss_sampled_kb"] = sampled_kb
+    extra["child_peak_rss_sampled_kb"] = max([sampled_kb, *peaks])
 
     receipt = (runners.provider_receipt(spec, private_values=private_values)
                if spec.meta.get("result_path") else {})
@@ -393,6 +422,45 @@ def _write_terminal(write, *args, **kwargs):
             time.sleep(0.1 * (attempt + 1))
 
 
+def _splice(job, wid, outputs, log, log_path, cpu_start):
+    from fastapi import HTTPException
+    from services.production_pkg import segment_tasks
+
+    deadline = time.monotonic() + WORKER_MAX_RUNTIME_SECONDS if WORKER_MAX_RUNTIME_SECONDS else None
+    child_start = _cpu_totals()[1]
+
+    def command(argv):
+        data = bytearray()
+
+        def collect(chunk):
+            if len(data) + len(chunk) > 8 * 1024 * 1024:
+                raise JobFailure("bad_params", "片段校验报告过大")
+            data.extend(chunk)
+
+        with process_groups.spawn(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, env=_child_env(None)) as proc:
+            try:
+                _pump(proc, log, job, wid, deadline=deadline, capture=collect, log_output=False)
+            finally:
+                if proc.poll() is None:
+                    _terminate(proc)
+        if proc.returncode != 0:
+            raise JobFailure("bad_params", "片段解码或拼接失败，请检查视频格式、完整性与可用空间")
+        return data.decode("utf-8")
+
+    def commit(path, elapsed, sha):
+        jobs.succeed(job["id"], wid, jobfiles.relative(log_path), [path], elapsed,
+                     resources=_resources(cpu_start, elapsed, child_start, extra={"artifact_sha256": [sha]}))
+
+    try:
+        segment_tasks.run_splice(job, wid, outputs, command, lambda: _check_composition_lease(job, wid), commit)
+    except HTTPException as exc:
+        raise JobFailure("bad_params", str(exc.detail)) from exc
+    except OSError as exc:
+        raise JobFailure("adapter_failed", "拼接失败，请检查 FFmpeg、原件和可用空间") from exc
+    _write(log, "状态：succeeded，局部返工已通过逐帧与音轨校验")
+
+
 def process(job, wid: str, limits: dict | None = None) -> None:
     """跑一条已领取的作业：校验 → 执行 → 落状态。异常全部归一成失败或待核对。"""
     logs, outputs = jobfiles.ensure_dirs(job["id"])
@@ -416,6 +484,19 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                 raise JobOwnershipLost(job["id"], wid, "starting")
             composing = job["provider_code"] == "ffmpeg"
             with _composition_heartbeat(job, wid) if composing else nullcontext():
+                if job["provider_code"] in ("sd-scripts", "lora-compare", "lora-sample"):
+                    from worker_pkg import training
+                    deadline = time.monotonic() + WORKER_MAX_RUNTIME_SECONDS if WORKER_MAX_RUNTIME_SECONDS else None
+                    with _composition_heartbeat(job, wid):
+                        paths, elapsed, extra = training.run(job, wid, outputs, log, _pump,
+                            lambda: _check_composition_lease(job, wid), _terminate, deadline)
+                    _write_terminal(jobs.succeed, job["id"], wid, jobfiles.relative(log_path), paths,
+                                    elapsed, resources=_resources(cpu_start, elapsed, extra=extra))
+                    _write(log, "训练中心产物已校验，等待人工复核")
+                    return
+                if is_splice(job):
+                    _splice(job, wid, outputs, log, log_path, cpu_start)
+                    return
                 params, spec = _validate(job, outputs)
                 _write(log, f"参数通过白名单：{json.dumps(params, ensure_ascii=False)}")
                 request_id = None
@@ -424,6 +505,9 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                 else:
                     child_cpu_start = _cpu_totals()[1]
                     paths, elapsed, request_id = _run_spec(job, spec, log, wid, extra)
+                if paths and job["capability"] in ("video", "image", "audio"):
+                    proof = fingerprint(jobfiles.artifacts(json.dumps(paths)), verify=True)
+                    extra["artifact_sha256"] = list(proof.digests)
                 if composing:
                     _check_composition_lease(job, wid)
             _write_terminal(jobs.succeed, job["id"], wid, jobfiles.relative(log_path), paths,

@@ -1,17 +1,21 @@
-import { openAssetPreparation } from './asset-preparation.js';
-import { openBatchDrawDialog } from './asset-batch-draw.js';
-import { openCharacterQaDialog } from './asset-character-qa.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindSubChips, confirmDanger, escapeHtml, run, subChipRow } from '../util.js';
+import { bindSubChips, confirmDanger, escapeHtml, run, subChipRow, withBusy } from '../util.js';
 import { getParam } from '../navstate.js';
-import { currentViewId, openDetail, renderView } from '../router.js';
-import { renderDetail, mountDetail, setAssetGapTarget, setNewAssetKind } from './asset-detail.js';
+import { currentViewId, openDetail } from '../router.js';
+import { gotoEntry } from '../goto.js';
+import { lazyModule } from '../lazy-module.js';
+import { setAssetGapTarget, setNewAssetKind } from './asset-entry.js';
 import { openReferenceImage } from './asset-reference-actions.js';
-import { assignReferenceSlots, PROP_USE_STATE_SLOT } from './asset-reference-slots.js';
-import studio from './asset-studio.js';
-import triage from './asset-triage.js';
-import { WS_LABELS, setStudioTarget, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
+import { assignReferenceSlots, PROP_USE_STATE_SLOT } from './asset-reference-spec.js';
+import { WS_LABELS, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
+
+const detail = lazyModule(new URL('./asset-detail.js', import.meta.url));
+const studio = lazyModule(new URL('./asset-studio.js', import.meta.url));
+const triage = lazyModule(new URL('./asset-triage.js', import.meta.url));
+const preparation = lazyModule(new URL('./asset-preparation.js', import.meta.url));
+const batchDraw = lazyModule(new URL('./asset-batch-draw.js', import.meta.url));
+const characterQa = lazyModule(new URL('./asset-character-qa.js', import.meta.url));
 
 /**
  * 资产中心：角色／场景／道具的东家，也是三个工作区的调度者。
@@ -47,6 +51,7 @@ const COMPLETE_TITLES = {
 
 // 筛选状态放模块级：切分类不清空搜索词（指令 §3.1-B 明写"保留搜索词与其他条件"），
 // 批量操作后整页重画也要还在。和项目中心 v0.57 同一条纪律。
+let batchProject = null;
 let batchSelectMode = false;
 const selectedAssetIds = new Set();
 
@@ -326,16 +331,16 @@ function bindCards(root) {
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
       const id = Number(btn.dataset.gapAsset);
-      setAssetGapTarget(id, btn.dataset.gapPurpose, Number(btn.dataset.gapVariant) || null);
-      openDetail('assets', id);
+      gotoEntry({
+        module: 'assets', sub: 0, asset_id: id,
+        onEnter: () => setAssetGapTarget(id, btn.dataset.gapPurpose, Number(btn.dataset.gapVariant) || null),
+      });
     });
   });
   root.querySelectorAll('[data-studio]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      setStudioTarget(Number(btn.dataset.studio));
-      setWsIndex(1);
-      window.dispatchEvent(new CustomEvent('app:refresh'));
+      gotoEntry({ module: 'assets', sub: 1, studioTarget: { assetId: Number(btn.dataset.studio) } });
     });
   });
   root.querySelectorAll('[data-del-asset]').forEach((btn) => {
@@ -381,7 +386,8 @@ function bindCards(root) {
         syncBatchBar(root, sortShown(lastList));
         return;
       }
-      openDetail('assets', Number(el.dataset.open));
+      const id = Number(el.dataset.open);
+      if (getParam('assets') !== id) openDetail('assets', id);
     });
   });
   root.querySelectorAll('[data-preview]').forEach((image) => {
@@ -393,14 +399,67 @@ function bindCards(root) {
   });
 }
 
+function pageModule(detailId) {
+  if (detailId) return detail;
+  if (wsIndex() === 1) return studio;
+  if (wsIndex() === 2) return triage;
+  return null;
+}
+
+function bindTools(root, signal, refresh) {
+  const project = store.current;
+  const projectId = project.id;
+  const isCurrent = () => !signal?.aborted && store.currentId === projectId
+    && currentViewId() === 'assets' && !getParam('assets') && wsIndex() === 0;
+  let opening = false;
+  let dialog;
+  function bind(selector, feature, open) {
+    const btn = root.querySelector(selector);
+    btn?.addEventListener('click', async () => {
+      if (opening || dialog?.isConnected || !isCurrent()) return;
+      opening = true;
+      try {
+        await withBusy(btn, '加载中…', async () => {
+          const mod = await feature.load();
+          if (isCurrent() && btn.isConnected) dialog = await open(mod);
+        });
+      } catch {
+        if (isCurrent()) window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { kind: 'err', text: '工具加载失败，请检查连接后再次点击重试。' },
+        }));
+      } finally {
+        opening = false;
+      }
+    });
+  }
+  bind('#asset-preparation', preparation, (mod) => mod.openAssetPreparation({ signal }));
+  bind('#btn-batch-draw', batchDraw, (mod) => mod.openBatchDrawDialog({
+    projectId, project, signal, isCurrent, onComplete: () => { if (isCurrent()) refresh(); },
+  }));
+  bind('#btn-character-qa', characterQa, (mod) => mod.openCharacterQaDialog({ projectId, signal }));
+}
+
 export default {
-  async render() {
+  async render({ signal } = {}) {
     const detailId = getParam('assets');
-    if (detailId) return renderDetail(detailId);
-    // 另外两个工作区各自成页：它们读的是同一批接口，但界面结构完全不同，
-    // 塞进这一张卡片里只会让两边的显隐条件互相打架
-    if (wsIndex() === 1) return studio.render();
-    if (wsIndex() === 2) return triage.render();
+    const page = pageModule(detailId);
+    if (page) {
+      let mod;
+      try {
+        mod = await page.load();
+      } catch {
+        if (signal?.aborted) return '';
+        return `<section class="view on">
+          <div class="page-head"><h1>${detailId ? '资产详情' : '资产中心'}</h1></div>
+          <div class="card"><div class="empty">
+            <div class="empty-t" role="alert">页面加载失败，请检查连接后重试。</div>
+            <p><button class="btn primary" data-asset-module-retry>重试</button>
+              <button class="btn" data-asset-library>返回资产库</button></p>
+          </div></div></section>`;
+      }
+      if (signal?.aborted) return '';
+      return detailId ? mod.renderDetail(detailId, { signal }) : mod.default.render({ signal });
+    }
 
     const project = store.current;
     if (!project) {
@@ -415,9 +474,15 @@ export default {
 
     const episodeId = store.currentEpisodeId;
     const [assetResult, needsResult] = await Promise.allSettled([
-      api.assets(project.id, kindCode() || undefined, scope),
-      episodeId && store.can('doc:read') ? api.assetPreparation(episodeId) : Promise.resolve(null),
+      api.assets(project.id, kindCode() || undefined, scope, { signal }),
+      episodeId && store.can('doc:read') ? api.assetPreparation(episodeId, { signal }) : Promise.resolve(null),
     ]);
+    if (signal?.aborted || store.currentId !== project.id) return '';
+    if (batchProject !== project.id || !store.can('asset:write')) {
+      batchProject = project.id;
+      batchSelectMode = false;
+      selectedAssetIds.clear();
+    }
     lastError = assetResult.status === 'rejected' ? (assetResult.reason?.message || '未知错误') : '';
     const needs = needsResult.status === 'fulfilled' ? needsResult.value : null;
     const variantNames = new Map((needs?.variants || []).map((row) => [row.id, row.name]));
@@ -522,26 +587,30 @@ export default {
     </section>`;
   },
 
-  mount(root) {
+  mount(root, signal) {
+    const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
+    const retry = root.querySelector('[data-asset-module-retry]');
+    if (retry) {
+      retry.addEventListener('click', () => { retry.disabled = true; refresh(); });
+      root.querySelector('[data-asset-library]').addEventListener('click', () =>
+        gotoEntry({ module: 'assets', sub: 0 }));
+      return;
+    }
     const detailId = getParam('assets');
-    if (detailId) return mountDetail(root, detailId);
-    if (wsIndex() === 1) return studio.mount(root);
-    if (wsIndex() === 2) return triage.mount(root);
+    const mod = pageModule(detailId)?.peek();
+    if (mod) return detailId ? mod.mountDetail(root, detailId, signal) : mod.default.mount(root, signal);
 
-    // 工作区切换器（窄屏才可见）：它改的是二级导航，与侧栏同一个值。
-    // **必须带 refresh()**：≤860px 时侧栏那一层整块隐藏（app.css 的 .nav-sub），
-    // 这一排 chip 是唯一的出口；只写 setWsIndex 就是"点了没反应、下次刷新莫名跳过去"
-    // ——全仓八处 bindSubChips 只有这一处漏了（本轮修的第四条）。
-    bindSubChips(root, (i) => { setWsIndex(i); window.dispatchEvent(new CustomEvent('app:refresh')); });
+    // 窄屏侧栏隐藏时，页内切换器仍走同一路由与离页确认。
+    bindSubChips(root, setWsIndex);
 
     const toDetail = root.querySelector('#assets-topick');
     toDetail?.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('app:go', { detail: 'projects' }));
+      gotoEntry({ module: 'projects' });
     });
-    if (detailId || !store.current) return;
+    if (!store.current) return;
 
-    const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
-    root.querySelector('#asset-preparation')?.addEventListener('click', openAssetPreparation);
+    const projectId = store.currentId;
+    bindTools(root, signal, refresh);
     const searchEl = root.querySelector('#asset-search');
     const filters = root.querySelector('#asset-filters');
 
@@ -607,6 +676,7 @@ export default {
       paintGrid(root, lastList);
     });
     root.querySelector('#asset-batch-delete-btn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
       const ids = Array.from(selectedAssetIds);
       if (!ids.length) return;
       const go = await confirmDanger({
@@ -614,12 +684,12 @@ export default {
         okText: '确认删除',
         body: `<p>确定要删除选中的 <b>${ids.length}</b> 个资产及其参考图文件吗？此操作不可撤销。</p><p class="t-dim">正被分镜引用的资产，或您无权修改的全局资产将被安全跳过。</p>`,
       });
-      if (!go) return;
+      if (!go || signal?.aborted || store.currentId !== projectId) return;
       let out = null;
       const ok = await run('批量删除资产', async () => {
-        out = await api.batchDeleteAssets(store.currentId, ids);
-      }, { btn: e.currentTarget });
-      if (!ok || !out) return;
+        out = await api.batchDeleteAssets(projectId, ids);
+      }, { btn });
+      if (!ok || !out || signal?.aborted || store.currentId !== projectId) return;
       const delSet = new Set(out.deleted_ids || []);
       delSet.forEach((did) => selectedAssetIds.delete(did));
       const failList = out.failed || [];
@@ -633,23 +703,9 @@ export default {
       refresh();
     });
 
-    /* ---------- 批量抽卡工作台弹窗 ---------- */
-    root.querySelector('#btn-batch-draw')?.addEventListener('click', () => {
-      openBatchDrawDialog({
-        projectId: store.currentId,
-        project: store.current,
-        onComplete: () => refresh(),
-      });
-    });
-
-    root.querySelector('#btn-character-qa')?.addEventListener('click', () => {
-      openCharacterQaDialog({ projectId: store.currentId });
-    });
-
     /* ---------- 新建资产（直接进入空白详情建档页） ---------- */
     root.querySelector('#btn-new-asset')?.addEventListener('click', () => {
-      setNewAssetKind(kindCode() || 'character');
-      openDetail('assets', 'new');
+      gotoEntry({ module: 'assets', sub: 0, param: 'new', onEnter: () => setNewAssetKind(kindCode()) });
     });
   },
 };

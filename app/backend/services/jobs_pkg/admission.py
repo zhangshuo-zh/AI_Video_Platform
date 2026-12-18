@@ -1,8 +1,11 @@
 """作业服务 admission 域。"""
+import json
 from ..errors import JobInvalid, NoRoute
+from ..ollama_models import OLLAMA_ROUTE, OllamaCatalog
 from ..providers import _ProviderRoute, resolve_provider
 from composition.lip_sync import LipSyncInvalid, resolve_lip_sync_inputs
 from db import transaction
+from model_pricing import matches_catalog
 from repositories.job_inputs import job_links
 from repositories.content import shots
 from repositories.engine_instances import EngineInstanceError
@@ -31,12 +34,39 @@ class PreparedJob:
     existing: sqlite3.Row | None = None
 
 
+class JobReplayConflict(JobInvalid):
+    """提交键已归属其他项目或其他问题，不能返回该作业。"""
+
+
+def checked_replay(payload, existing: sqlite3.Row) -> sqlite3.Row:
+    """首次查键、预检快照及并发冲突均按同一归属规则处理。"""
+    if existing["project_id"] != payload.project_id:
+        raise JobReplayConflict("这个幂等键已被别的作业占用")
+    segment = getattr(payload, "segment_source", None)
+    saved = existing["segment_source_json"] if "segment_source_json" in existing.keys() else None
+    if saved or segment:
+        fields = ("episode_id", "shot_id", "capability", "execution_mode", "provider_code", "model_code")
+        if (not saved or not segment or json.loads(saved) != segment.model_dump()
+                or any(existing[k] != getattr(payload, k) for k in fields)
+                or payload.rework_of_job_id or existing["prompt_snapshot"] != payload.prompt
+                or json.loads(existing["params_json"]) != payload.params):
+            raise JobReplayConflict("提交编号已用于不同的补拍内容，请核对区间和模型")
+    # 普通作业仍按原有的项目与键重放。任一侧关联了问题，就要核对完整来源。
+    issue_fields = ("rework_issue_id", "rework_issue_revision")
+    if any(existing[k] is not None or getattr(payload, k, None) is not None for k in issue_fields):
+        fields = (*issue_fields, "episode_id", "shot_id", "capability", "rework_of_job_id")
+        if any(existing[k] != getattr(payload, k, None) for k in fields):
+            raise JobReplayConflict("这个提交编号与当前返工问题不符，请重新打开草稿")
+    return existing
+
+
 def _intent_of(payload) -> dict:
     # 幂等键在分配 agent_run id 后填入，其余提交内容必须与预校验一致。
     fields = (
         "project_id", "episode_id", "shot_id", "capability", "execution_mode",
         "provider_code", "model_code", "engine_instance_id", "prompt", "params", "input_refs", "priority",
-        "estimate", "user_confirmed_cloud", "rework_of_job_id",
+        "estimate", "user_confirmed_cloud", "rework_of_job_id", "rework_issue_id", "rework_issue_revision",
+        "segment_source",
     )
     return deepcopy({name: getattr(payload, name, None) for name in fields})
 
@@ -87,7 +117,13 @@ def resolve_job_route(capability: str, mode: str | None, provider: str = "",
     adapter = route["adapter"]
     is_comfyui = (capability, mode, adapter.code, model) == COMFYUI_ROUTE
     alternatives = (adapter.code, *adapter.aliases) if mode == "cloud" else (adapter.code,)
-    registration = registration_repo.resolve_registration((capability, mode, provider, model), alternatives)
+    known = None
+    if (capability, mode, adapter.code) == OLLAMA_ROUTE:
+        registrations = registration_repo.registrations()
+        if reason := OllamaCatalog(registrations).rejection(model):
+            raise JobInvalid(f"Ollama 模型「{model}」{reason}，请重新选择")
+        known = registration_repo.registration_index(registrations)
+    registration = registration_repo.resolve_registration((capability, mode, provider, model), alternatives, known=known)
     if registration is not None and not registration["enabled"]:
         raise JobInvalid(f"{provider}/{model} 这条登记已停用（enabled=0）："
                          "请到模型仓库把它启用")
@@ -191,11 +227,7 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
     if payload.idempotency_key:
         existing = job_repo.by_key(payload.idempotency_key)
         if existing is not None:
-            # 键撞上了但项目不同＝有人把别人的键拿来用了。不能把那条作业回给他，
-            # 连 id 都不能回——那等于通过幂等键泄露了别的项目的作业号。
-            if existing["project_id"] != payload.project_id:
-                raise JobInvalid("这个幂等键已被别的作业占用")
-            return PreparedJob(_intent_of(payload), {}, created_by, existing)
+            return PreparedJob(_intent_of(payload), {}, created_by, checked_replay(payload, existing))
 
     rework_id = getattr(payload, "rework_of_job_id", None)
     if rework_id is not None:
@@ -265,6 +297,11 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
         if errors:
             raise JobInvalid("；".join(errors))
 
+        if mode == "cloud" and payload.estimate:
+            spec = next((m for m in route["adapter"].models if m.code == model), None)
+            if not matches_catalog(spec, payload.params, payload.estimate):
+                raise JobInvalid("当前规格与清单报价不一致，请重新核对价格。手工报价请注明实际来源")
+
     if requested_instance_id is not None and instance is None:
         raise JobInvalid(f"供应商 {provider} 不支持绑定引擎实例")
     _service_engine_gate(capability, mode, provider, model, instance)
@@ -274,10 +311,19 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
     # 分镜作业记下"提交那一刻的源内容指纹"：改完剧本或资产之后，
     # 成片／产线拿它和当前指纹一比就知道这条产物是不是过期了。
     source_version = ""
+    segment_json = None
+    source_inputs = None
+    if getattr(payload, "segment_source", None):
+        from ..production_pkg.segment_submission import prepare_segment
+
+        segment_json, source_version = prepare_segment(payload, created_by)
     if payload.shot_id:
         shot = shots.get(int(payload.shot_id))
         if shot is not None:
             source_version = shot_source_version(shot)
+            if capability in ("image", "video"):
+                from .dependencies import snapshot
+                source_inputs = snapshot(shot, payload.project_id, payload.params or {})
 
     row = {
         "project_id": payload.project_id,
@@ -294,13 +340,21 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
         "params": payload.params,
         "input_refs": payload.input_refs,
         "rework_of_job_id": rework_id,
+        "rework_issue_id": getattr(payload, "rework_issue_id", None),
+        "rework_issue_revision": getattr(payload, "rework_issue_revision", None),
         "priority": payload.priority,
         "idempotency_key": payload.idempotency_key,
         "user_confirmed_cloud": payload.user_confirmed_cloud,
         "source_version": source_version,
+        "source_inputs_json": source_inputs,
+        "segment_source_json": segment_json,
         "created_by": created_by,
         **cost,
     }
+    if capability == "video" and (payload.shot_id or segment_json) and provider not in ("ffmpeg", "mock"):
+        from ..production_pkg.forecast import freeze
+
+        row["forecast_json"] = freeze(row)
     return PreparedJob(_intent_of(payload), deepcopy(row), created_by)
 
 
@@ -311,19 +365,25 @@ def submit_job(payload, created_by: int | None, *, prepared: PreparedJob | None 
     elif payload.idempotency_key:
         existing = job_repo.by_key(payload.idempotency_key)
         if existing is not None:
-            if existing["project_id"] != payload.project_id:
-                raise JobInvalid("这个幂等键已被别的作业占用")
-            return existing
+            return checked_replay(payload, existing)
     if prepared.created_by != created_by or prepared.intent != _intent_of(payload):
         raise JobInvalid("作业内容在预校验后发生变化，请重新校验")
     if prepared.existing is not None:
         if prepared.existing["idempotency_key"] != payload.idempotency_key:
             raise JobInvalid("幂等键在预校验后发生变化，请重新校验")
-        return prepared.existing
+        return checked_replay(payload, prepared.existing)
     row = deepcopy(prepared.row)
     row["idempotency_key"] = payload.idempotency_key
     try:
         with transaction():
+            if row.get("segment_source_json"):
+                from ..production_pkg.segment_submission import recheck_segment
+
+                recheck_segment(row, created_by)
+            if row.get("rework_issue_id") is not None or row.get("rework_issue_revision") is not None:
+                from ..issue_work import validate_issue_submission
+
+                validate_issue_submission(row, created_by)
             check_model_licenses(row["project_id"], row["capability"], row["execution_mode"],
                                  row["provider_code"], row["model_code"], row["params"])
             return job_repo.create(row)
@@ -336,6 +396,4 @@ def submit_job(payload, created_by: int | None, *, prepared: PreparedJob | None 
         existing = job_repo.by_key(payload.idempotency_key) if payload.idempotency_key else None
         if existing is None:
             raise exc
-        if existing["project_id"] != payload.project_id:
-            raise JobInvalid("这个幂等键已被别的作业占用") from exc
-        return existing
+        return checked_replay(payload, existing)

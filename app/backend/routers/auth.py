@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from config import COOKIE_SECURE, SESSION_HOURS
 from deps import COOKIE_NAME, require_user
+from pilots import switches
 from models import AuthProfileOut, OkOut, PasswordChangeOut
 from repositories.users import login_throttle, sessions, users
 from security import (LOGIN_PASSWORD_MAX, LOGIN_USERNAME_MAX, PASSWORD_MAX, PASSWORD_MIN,
@@ -59,6 +60,7 @@ def _profile(user) -> dict:
             "is_superuser": bool(user["is_superuser"]),
             "must_change_password": bool(user["must_change_password"]),
         },
+        "pilots": switches(),
         "roles": users.roles_for(user["id"]),
         "permissions": sorted(users.permissions_for(user)),
     }

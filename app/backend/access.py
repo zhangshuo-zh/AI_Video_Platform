@@ -14,6 +14,17 @@ from fastapi import HTTPException
 from db import read_snapshot
 from ranks import user_rank
 from repositories import access_scope
+from repositories.users import users
+
+
+def recheck_permission(user_id: int, code: str) -> sqlite3.Row:
+    """耗时的上传、解码结束后，在写事务中重新核验账号与权限。"""
+    actor = users.get_by_id(user_id)
+    if actor is None or not actor["is_active"] or actor["must_change_password"]:
+        raise HTTPException(403, "账号状态已变化，请重新登录")
+    if code not in users.permissions_for(actor):
+        raise HTTPException(403, f"缺少权限：{code}")
+    return actor
 
 
 

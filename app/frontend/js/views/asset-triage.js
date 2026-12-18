@@ -1,3 +1,4 @@
+import { gotoEntry } from '../goto.js';
 import { referenceDialog } from './asset-reference-actions.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
@@ -286,9 +287,9 @@ export default {
 
     bindRetryButtons(root, refresh);
     // 与资产创作同一个理由：窄屏侧栏二级导航收起，这一排 chip 是唯一出口
-    bindSubChips(root, (i) => { setWsIndex(i); refresh(); });
+    bindSubChips(root, setWsIndex);
     root.querySelector('[data-goto-extract]')?.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('app:go', { detail: 'writing' }));
+      gotoEntry({ module: 'writing' });
     });
     root.querySelectorAll('[data-pick-run]').forEach((el) => {
       el.addEventListener('click', () => { clear(); runId = Number(el.dataset.pickRun); refresh(); });

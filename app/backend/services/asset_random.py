@@ -35,8 +35,10 @@ from schemas.assets import (
 from schemas.content import _appearance_attrs_of, clean_appearance_attrs
 from schemas.enums import ASSET_KINDS, AssetKind
 
+from .asset_models import _checked_cloud_model, select_model
 from .asset_vision_transport import _VisionError, _request
 from .content_operations import ContentOperationError
+from .ollama_models import enabled_endpoints
 
 _MAX_REQUESTS = BoundedSemaphore(4)
 _OLLAMA_LAUNCH_LOCK = Lock()
@@ -375,107 +377,43 @@ def _resolve_secret(env_name: str) -> str:
         return ""
 
 
-def _match_ollama_model(models: list[str], explicit_model: str) -> str | None:
-    norm = explicit_model.strip()
-    if not norm:
-        return None
-    alt = norm[:-7] if norm.endswith(":latest") else f"{norm}:latest"
-    return next((m for m in models if m == norm or m == alt), None)
-
-
-def _pick_ollama_model(models: list[str], explicit_model: str | None) -> str:
-    if explicit_model:
-        hit = _match_ollama_model(models, explicit_model)
-        if hit:
-            return hit
-    return models[0]
-
-
-def _extract_ollama_models(tags: object) -> list[str]:
-    if not isinstance(tags, dict):
-        return []
-    raw_models = tags.get("models")
-    if not isinstance(raw_models, list):
-        return []
-    out: list[str] = []
-    for m in raw_models:
-        if isinstance(m, dict):
-            name = m.get("name")
-            if isinstance(name, str):
-                out.append(name)
-    return out
-
-
-def _ollama_endpoint_and_model(explicit_model: str | None, deadline: float) -> tuple[str, str]:
-    candidates: list[tuple[str, bool]] = []
-    online_with_models = False
-    for inst in engine_instances.instances():
-        if inst["engine_code"] != "ollama" or not inst["enabled"]:
-            continue
-        endpoint = str(inst["endpoint"] or "").rstrip("/")
-        if not endpoint:
-            continue
-        try:
-            parsed = urlsplit(endpoint)
-            if parsed.username or parsed.password or parsed.query or parsed.fragment:
-                continue
-        except ValueError:
-            continue
-        is_local = (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
-        candidates.append((endpoint, is_local))
+def _ollama_listings(deadline: float):
+    offline: list[str] = []
+    online = False
+    for endpoint in enabled_endpoints(engine_instances.instances()):
         try:
             tags = _request(endpoint + "/api/tags", label="Ollama", deadline=deadline, idle=2.5)
         except _VisionError:
+            if urlsplit(endpoint).hostname in _LOOPBACK_HOSTS:
+                offline.append(endpoint)
             continue
-        models = _extract_ollama_models(tags)
-        if models:
-            online_with_models = True
-            if explicit_model:
-                hit = _match_ollama_model(models, explicit_model)
-                if hit:
-                    return endpoint, hit
-                continue
-            return endpoint, models[0]
+        online = True
+        yield endpoint, tags
 
+    if not _ALLOW_AUTO_START.get():
+        return
     launch_note = ""
-    if _ALLOW_AUTO_START.get():
-        local_endpoints = [ep for ep, is_local in candidates if is_local]
-        for endpoint in local_endpoints:
-            with _OLLAMA_LAUNCH_LOCK:
-                result = engine_launch.launch("ollama", endpoint)
-            if not result.reachable:
-                launch_note = result.message
-                continue
-            try:
-                tags = _request(endpoint + "/api/tags", label="Ollama",
-                                deadline=min(deadline, time.monotonic() + 5), idle=3.0)
-            except _VisionError:
-                continue
-            models = _extract_ollama_models(tags)
-            if models:
-                online_with_models = True
-                if result.started:
-                    _OLLAMA_STARTED.set(True)
-                if explicit_model:
-                    hit = _match_ollama_model(models, explicit_model)
-                    if hit:
-                        return endpoint, hit
-                    continue
-                return endpoint, models[0]
-            launch_note = "已启动本地 Ollama，但尚未拉取任何文本模型"
+    for endpoint in offline:
+        with _OLLAMA_LAUNCH_LOCK:
+            result = engine_launch.launch("ollama", endpoint)
+        if not result.reachable:
+            launch_note = result.message
+            continue
+        try:
+            tags = _request(endpoint + "/api/tags", label="Ollama",
+                            deadline=min(deadline, time.monotonic() + 5), idle=3.0)
+        except _VisionError:
+            continue
+        online = True
+        _OLLAMA_STARTED.set(result.started)
+        yield endpoint, tags
+    if launch_note and not online:
+        raise _VisionError(503, f"未找到可用的 Ollama 文本模型（自动拉起结果：{launch_note}），"
+                           "请检查模型或切换云端通道", unavailable=True)
 
-    if explicit_model and online_with_models:
-        raise _VisionError(
-            422,
-            f"已启用的 Ollama 实例中未找到指定模型「{explicit_model}」，请确认模型名称或先拉取该模型",
-        )
-    if launch_note:
-        raise _VisionError(
-            503,
-            f"未找到可用的 Ollama 文本模型（自动拉起结果：{launch_note}），请检查模型或切换云端通道",
-            unavailable=True,
-        )
-    raise _VisionError(503, "未找到可用的 Ollama 文本模型，请检查本地实例或切换云端通道", unavailable=True)
+
+def _ollama_endpoint_and_model(explicit_model: str | None, deadline: float) -> tuple[str, str]:
+    return select_model(_ollama_listings(deadline), explicit_model)
 
 
 def _run_ollama(instruction: str, model: str | None, deadline: float) -> tuple[str, str]:
@@ -494,10 +432,10 @@ def _run_ollama(instruction: str, model: str | None, deadline: float) -> tuple[s
 
 
 def _run_deepseek(instruction: str, model: str | None, deadline: float) -> tuple[str, str]:
+    chosen = _checked_cloud_model("deepseek", model or _DEFAULT_DEEPSEEK_MODEL)
     key = _resolve_secret("DEEPSEEK_API_KEY")
     if not key:
         raise _VisionError(424, "未配置 DEEPSEEK_API_KEY", unavailable=True)
-    chosen = model or _DEFAULT_DEEPSEEK_MODEL
     base = (os.environ.get("DEEPSEEK_BASE_URL") or cloud_run.DEFAULT_DEEPSEEK_BASE).rstrip("/")
     result = _request(f"{base}/chat/completions", label="DeepSeek", deadline=deadline, idle=60, token=key, body={
         "model": chosen,
@@ -515,10 +453,10 @@ def _run_deepseek(instruction: str, model: str | None, deadline: float) -> tuple
 
 
 def _run_gemini(instruction: str, model: str | None, deadline: float) -> tuple[str, str]:
+    chosen = _checked_cloud_model("gemini", model or _DEFAULT_GEMINI_MODEL)
     key = _resolve_secret("GEMINI_API_KEY")
     if not key:
         raise _VisionError(424, "未配置 GEMINI_API_KEY", unavailable=True)
-    chosen = model or _DEFAULT_GEMINI_MODEL
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", chosen):
         raise _VisionError(422, "Gemini 模型名称格式无效")
     base = (os.environ.get("GEMINI_BASE_URL") or cloud_run.DEFAULT_GEMINI_BASE).rstrip("/")
@@ -538,11 +476,11 @@ def _run_gemini(instruction: str, model: str | None, deadline: float) -> tuple[s
 
 def _run_chatgpt(user_id: int, project_id: int, instruction: str,
                  model: str | None, deadline: float) -> tuple[str, str]:
+    chosen = _checked_cloud_model("chatgpt", model or "gpt-6.1-terra")
     try:
         token = chatgpt_plan.access_token(user_id, timeout=15)
     except (OSError, ValueError, TypeError, KeyError):
         raise _VisionError(424, "ChatGPT 授权不可用", unavailable=True) from None
-    chosen = model or "gpt-6.1-terra"
     metrics: dict = {}
     started = time.monotonic()
     state = "failed"
@@ -656,16 +594,21 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
                 try:
                     raw, used_model = runner()
                 except _VisionError as exc:
-                    if exc.status_code == 503 and exc.unavailable and attempt == 0 and (deadline - time.monotonic()) >= 15:
+                    # 云端请求未收到响应时可能已经计费。仅对本地连接故障自动重试。
+                    if (used_provider == "ollama" and exc.status_code == 503 and exc.unavailable
+                            and attempt == 0 and (deadline - time.monotonic()) >= 15):
                         last_err = exc
                         time.sleep(0.6)
                         continue
+                    if used_provider != "ollama" and exc.status_code == 503 and exc.unavailable:
+                        raise ContentOperationError(503, f"云端模型（{used_provider}）响应未确认，"
+                                                    "未自动重试，请先核对调用记录") from None
                     if exc.status_code != 504:
                         raise
                     if used_provider == "ollama":
                         detail = f"生成{concept}超时，本地模型首次加载可能较慢，请稍后重试或切换其他文本模型"
                     else:
-                        detail = (f"云端模型（{used_provider}）生成{concept}超时，请稍后重试或切换较快的模型，"
+                        detail = (f"云端模型（{used_provider}）生成{concept}超时，未自动重试，请核对调用记录后再试或切换较快的模型，"
                                   "例如 gemini-4-hydrogen、gemini-3.8-flash 或 gemini-3-flash-preview")
                     raise ContentOperationError(504, detail) from None
                 try:
@@ -679,42 +622,20 @@ def _execute_text_json(project_id: int, user_id: int, instruction: str,
             assert last_err is not None
             raise last_err
 
-        if execution_mode == "local" or provider == "ollama":
+        # 自动模式只在本地实例中选择。云端调用需要界面确认后显式指定。
+        if execution_mode != "cloud" or provider == "ollama":
             return finish(lambda: _run_ollama(instruction, model, deadline), "ollama")
 
-        if execution_mode == "cloud":
-            default_p, default_m = _pick_cloud_provider()
-            target_p = provider or default_p
-            target_m = model or (default_m if target_p == default_p else None)
-            if target_p == "deepseek":
-                return finish(lambda: _run_deepseek(instruction, target_m, deadline), "deepseek")
-            if target_p == "gemini":
-                return finish(lambda: _run_gemini(instruction, target_m, deadline), "gemini")
-            if target_p == "chatgpt":
-                return finish(lambda: _run_chatgpt(user_id, project_id, instruction, target_m, deadline), "chatgpt")
-            raise ContentOperationError(422, f"随机{label}暂不支持云端通道「{target_p or '未配置'}」，请切回本地 Ollama、DeepSeek 或 Gemini")
-
-        # auto: 本地 Ollama 优先，其次已配置的云端文本通道
-        try:
-            return finish(lambda: _run_ollama(instruction, model, deadline), "ollama")
-        except _VisionError as exc:
-            if not exc.unavailable:
-                raise
-        cloud_p, cloud_m = _pick_cloud_provider()
-        if cloud_p == "deepseek" and _resolve_secret("DEEPSEEK_API_KEY"):
-            return finish(lambda: _run_deepseek(instruction, cloud_m, deadline), "deepseek")
-        if cloud_p == "gemini" and _resolve_secret("GEMINI_API_KEY"):
-            return finish(lambda: _run_gemini(instruction, cloud_m, deadline), "gemini")
-        if _resolve_secret("DEEPSEEK_API_KEY"):
-            return finish(lambda: _run_deepseek(instruction, None, deadline), "deepseek")
-        if _resolve_secret("GEMINI_API_KEY"):
-            return finish(lambda: _run_gemini(instruction, None, deadline), "gemini")
-        try:
-            return finish(lambda: _run_chatgpt(user_id, project_id, instruction, None, deadline), "chatgpt")
-        except _VisionError as exc:
-            if not exc.unavailable:
-                raise
-        raise _VisionError(503, "暂无可用的文本模型通道，请先在「模型中心」配置 Ollama 或云端文本模型")
+        default_p, default_m = _pick_cloud_provider()
+        target_p = provider or default_p
+        target_m = model or (default_m if target_p == default_p else None)
+        if target_p == "deepseek":
+            return finish(lambda: _run_deepseek(instruction, target_m, deadline), "deepseek")
+        if target_p == "gemini":
+            return finish(lambda: _run_gemini(instruction, target_m, deadline), "gemini")
+        if target_p == "chatgpt":
+            return finish(lambda: _run_chatgpt(user_id, project_id, instruction, target_m, deadline), "chatgpt")
+        raise ContentOperationError(422, f"随机{label}暂不支持云端通道「{target_p or '未配置'}」，请切回本地 Ollama、DeepSeek 或 Gemini")
     finally:
         _ALLOW_AUTO_START.reset(allow_tok)
         _OLLAMA_STARTED.reset(started_tok)

@@ -26,6 +26,20 @@ RESOURCE_CLASS_SQL = (
     "WHEN capability IN ('tts','music','audio') THEN 'audio' "
     "ELSE capability END")
 
+# 窄查询统一把媒体作业命名为 j。列表仅投影原件摘要，不把模型参数和运行采样整块带回。
+ARTIFACT_RECEIPT_SQL = """
+    j.provider_code,
+    CASE WHEN j.provider_code='local-import' AND json_valid(j.params_json)
+         THEN json_object('sha256', json_extract(j.params_json, '$.sha256'))
+         ELSE json_object() END AS params_json,
+    CASE WHEN j.provider_code='local-import' OR j.resources_json IS NULL OR j.resources_json=''
+         THEN json_object()
+         WHEN json_valid(j.resources_json) THEN
+              CASE WHEN json_type(j.resources_json)='object'
+                   THEN json_object('artifact_sha256', json_extract(j.resources_json, '$.artifact_sha256'))
+                   ELSE 'null' END
+         ELSE 'null' END AS resources_json"""
+
 # A live slot is released by recovery only after its lease has expired.
 EXPIRED_LEASE_SQL = ("lease_expired_at(lease_until, lease_wall_snapshot, lease_boot_id, "
                      "lease_deadline, datetime('now','localtime'))")
@@ -142,6 +156,11 @@ def retry_reason(row, *, allow_cloud: bool = True,
     return ""
 
 
+
+
+def batch_retry_reason(row) -> str:
+    """看板计数与实际批量重投使用同一套限制。"""
+    return retry_reason(row, allow_cloud=False, allow_attention=False)
 
 
 class JobOwnershipLost(RuntimeError):

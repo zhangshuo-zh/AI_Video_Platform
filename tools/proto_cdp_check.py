@@ -9,6 +9,7 @@
 import base64
 import json
 import os
+from pathlib import Path
 import socket
 import struct
 import subprocess
@@ -270,7 +271,7 @@ def run_checks(cdp):
 
     # 6) 运行时与权重页
     print("   点击结果：", click(cdp, ".nav-sub .sub[data-sub='2']"))
-    check("运行时页有真实路径", body_has(cdp, "/Users/zhangshuo/FastVideo"))
+    check("运行时页有真实路径", body_has(cdp, os.environ.get("FASTVIDEO_FASTMETAL_HOME", str(Path.home() / "FastVideo"))))
     check("运行时页标了需要新接口", body_has(cdp, "GET /api/runtime"))
 
     # 7) 切主题：断言"变了"而不是"变成白天"——初值由本机小时决定，

@@ -5,6 +5,7 @@ from db import transaction
 from log import get_logger
 from workspace import workspace_write
 
+from file_state import same_file_version
 from config import DOC_MAX_BYTES, LOCK_MINUTES
 from datetime import datetime
 from paths import describe as describe_path
@@ -81,8 +82,13 @@ def create_document(project_id: int, episode_id: int | None, kind: str,
 
     def discard_own_file():
         # 外部编辑器也可修改工作区。文件被替换或已登记时保留。
-        if target.is_file() and target.stat() == written and not docs.path_taken(rel_path):
-            target.unlink(missing_ok=True)
+        try:
+            if (not docs.path_taken(rel_path) and same_file_version(written, target.lstat())
+                    and target.read_bytes() == content.encode("utf-8")
+                    and same_file_version(written, target.lstat())):
+                target.unlink(missing_ok=True)
+        except FileNotFoundError:
+            return
 
     try:
         commit = gitrepo.commit_file(

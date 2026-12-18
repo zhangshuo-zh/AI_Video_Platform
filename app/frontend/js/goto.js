@@ -10,33 +10,68 @@
  * `module`／`sub` 说去哪儿，`shot_id`／`asset_id`／`job_id` 说去了要打开哪一个。
  */
 import { store } from './store.js';
-import { setJobListStatus, setParam, setSub, setShotEntry } from './navstate.js';
-import { renderView } from './router.js';
+import { canVisit, renderView } from './router.js';
+import { hasView } from './views/index.js';
 
-/** 认不出的 entry 就什么也不做——按钮点了没反应比跳错地方好。 */
+const valid = (id) => Number.isSafeInteger(id) && id > 0;
+
+function reject(text) {
+  window.dispatchEvent(new CustomEvent('app:toast', { detail: { kind: 'err', text } }));
+  return false;
+}
+
+/**
+ * 业务入口只描述目标。缺省留在当前项目，显式跨项目跳转须来自可信的用户操作。
+ * 同步返回能否受理，页面落地、取消和失败由路由管理。草稿与回跳位置不进入地址栏。
+ */
 export function gotoEntry(entry) {
-  if (!entry || !entry.module) return false;
-  if (entry.sub !== undefined && entry.sub !== null) setSub(entry.module, Number(entry.sub));
-  if (entry.module === 'shot' && entry.shot_id) {
-    setParam('shot', Number(entry.shot_id));
-    setShotEntry({ shotId: Number(entry.shot_id), jobId: Number(entry.job_id) || null,
-      focus: entry.focus || (entry.job_id ? 'review' : ''), pendingFocus: Boolean(entry.focus || entry.job_id),
-      reviewReturn: entry.reviewReturn, work: entry.work });
-  } else if (entry.module === 'assets' && entry.asset_id) {
-    setParam('assets', Number(entry.asset_id));
-  } else if (['generate', 'review'].includes(entry.module) && entry.job_id) {
-    setParam(entry.module, Number(entry.job_id));
-  } else if (entry.module === 'generate' && entry.job_status) {
-    setParam('generate', null);
-    setJobListStatus(entry.job_status);
+  const id = entry?.module;
+  if (!hasView(id)) return false;
+  if (!canVisit(id)) return reject('没有访问该页面的权限。');
+  const prefill = id === 'generate' ? entry.jobPrefill : null;
+  const agent = id === 'agents' ? entry.agentPrefill : null;
+  const projectId = entry.project_id ?? prefill?.projectId ?? entry.reviewReturn?.projectId;
+  const project = projectId == null ? store.currentId : Number(projectId);
+  const episodeId = entry.episode_id ?? prefill?.episodeId ?? agent?.episode_id;
+  const episode = episodeId == null ? undefined : Number(episodeId);
+  const shot = entry.shot_id == null ? null : Number(entry.shot_id);
+  const crossProject = project !== store.currentId;
+  if ((crossProject && (!entry.switchProject || !store.activeProjects.some(p => p.id === project)))
+    || (episode != null && !valid(episode))
+    || (prefill?.projectId != null && Number(prefill.projectId) !== project)
+    || (prefill?.episodeId != null && Number(prefill.episodeId) !== episode)
+    || (agent?.episode_id != null && Number(agent.episode_id) !== episode)
+    || (shot != null && (!valid(shot) || (id === 'audio' && !valid(episode ?? (!crossProject && store.currentEpisodeId)))))) {
+    return reject('定位目标与当前项目不符，请重新选择。');
   }
-  renderView(entry.module);
-  // 带着集号跳转时把顶栏上下文也对齐过去：页面装着第 3 集、顶栏写着第 1 集，
-  // 是这类「跳过去看」最容易出现的自相矛盾。放在 render 之后是有意的——
-  // `selectEpisode` 会派发一次刷新，先落目标页再刷新，才不会出现「闪回原页」。
-  if (entry.episode_id && Number(entry.episode_id) !== store.currentEpisodeId) {
-    store.selectEpisode(Number(entry.episode_id));
+  if ((prefill || agent) && !store.can('job:submit')) return reject('没有提交生成作业的权限。');
+  const target = { project, episode, param: entry.param };
+  if (entry.taskOrigin) target.taskOrigin = entry.taskOrigin;
+  if (typeof entry.onEnter === 'function') target.onEnter = entry.onEnter;
+  if (entry.sub != null) target.sub = Number(entry.sub);
+  if (id === 'audio') target.param = shot;
+  else if (id === 'shot' && shot) {
+    target.param = shot;
+    target.shotEntry = { shotId: shot, jobId: Number(entry.job_id) || null,
+      focus: entry.focus || (entry.job_id ? 'review' : ''), pendingFocus: Boolean(entry.pendingFocus || entry.focus || entry.job_id),
+      reviewReturn: entry.reviewReturn, work: entry.work };
+    if (entry.segmentReturn) target.shotEntry.segmentReturn = entry.segmentReturn;
+  } else if (id === 'assets' && entry.studioTarget) {
+    target.sub = 1;
+    target.studioTarget = { ...entry.studioTarget, projectId: project };
+  } else if (id === 'assets' && entry.asset_id) {
+    target.sub ??= 0;
+    target.param = Number(entry.asset_id);
+  } else if (['generate', 'review'].includes(id) && entry.job_id) {
+    if (id === 'review') target.sub ??= 1;
+    target.param = Number(entry.job_id);
+  } else if (id === 'generate' && entry.job_status) {
+    target.jobStatus = entry.job_status;
   }
+  if (id === 'review' || id === 'composition') target.reviewReturn = entry.reviewReturn;
+  if (prefill) target.jobPrefill = prefill;
+  if (agent) { target.agentPrefill = agent; target.sub = 0; }
+  void renderView(id, target);
   return true;
 }
 

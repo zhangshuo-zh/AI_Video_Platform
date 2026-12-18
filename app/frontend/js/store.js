@@ -1,4 +1,5 @@
 import { guardEdit } from './edit-session.js';
+import { clearEpisodeTargets, clearProjectTargets } from './navstate.js';
 /**
  * 前端唯一的状态源：项目列表、类型字典、当前选中的项目。
  * 视图只读 store，改状态一律走这里再派发 app:refresh。
@@ -18,6 +19,8 @@ try {
 let selectSeq = 0;
 let projectsSeq = 0;
 let contextSeq = 0;
+let pendingEpisodeWrite = null;
+let switchingProject = false;
 let contextWrites = Promise.resolve();
 function writeContext(project, episode) {
   const request = contextWrites.then(() => api.setContext(project, episode));
@@ -92,11 +95,15 @@ export const store = {
   // 各页再各自记一个"我选中的集"，就会出现顶栏第 3 集、工作台第 1 集。
   episodes: [],
   currentEpisodeId: null,
+  get switchingProject() { return switchingProject; },
+  get pendingEpisodeWrite() { return pendingEpisodeWrite?.promise; },
   // 登录态：user 是后端 /api/auth/me 给的那一份，permissions 是权限点数组。
   // 界面按 can() 决定显不显示某个操作；真正的拦截在服务端，前端这层只是别让人白点。
   user: null,
   permissions: [],
   roles: [],
+  pilots: {},
+  pilotEnabled(key) { return this.pilots[key] === true; },
   // worker 在线状态与队列长度：顶栏、侧栏脚、首页共用这一份，别各拉各的
   worker: null,
   workerError: null,
@@ -113,6 +120,7 @@ export const store = {
     this.user = me.user;
     this.permissions = me.permissions;
     this.roles = me.roles || [];
+    this.pilots = me.pilots || {};
   },
 
   clearSession() {
@@ -120,6 +128,7 @@ export const store = {
     this.user = null;
     this.permissions = [];
     this.roles = [];
+    this.pilots = {};
   },
 
   can(code) {
@@ -183,6 +192,9 @@ export const store = {
   resetProject(id) {
     ++contextSeq;
     ++selectSeq;
+    pendingEpisodeWrite = null;
+    switchingProject = false;
+    if (id !== this.currentId) clearProjectTargets();
     this.currentId = id;
     this.episodes = [];
     this.currentEpisodeId = null;
@@ -199,6 +211,7 @@ export const store = {
   /** 读服务端上下文。项目换了就顺带把这一集的清单拉一次——顶栏那个下拉要用它。 */
   async loadContext() {
     let seq = ++contextSeq;
+    pendingEpisodeWrite = null;
     const alive = () => seq === contextSeq;
     try {
       const ctx = await api.context();
@@ -232,64 +245,107 @@ export const store = {
     if (!pid) { this.episodes = []; this.currentEpisodeId = null; return []; }
     try {
       const out = await api.episodes(pid);
-      if (ok()) this.episodes = out;
+      if (ok()) this.updateEpisodes(pid, out);
     } catch {
       if (ok()) this.episodes = [];
     }
     return this.episodes;
   },
 
-  /** 换集：先本地重绘，再上报服务端。失败要回滚，否则顶栏说的和服务端存的不是一回事。 */
-  async selectEpisode(id) {
-    if (!(await guardEdit({ project: this.currentId, episode: id }))) return;
-    const seq = ++contextSeq;
-    const before = this.currentEpisodeId;
-    this.currentEpisodeId = id;
-    window.dispatchEvent(new CustomEvent('app:refresh'));
-    writeContext(this.currentId, id)
-      .catch(() => {
-        if (seq !== contextSeq) return;
-        this.currentEpisodeId = before;
-        window.dispatchEvent(new CustomEvent('app:refresh'));
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { text: '这一集没记住：上下文写回失败，可能是项目已不可见', kind: 'err' } }));
-      });
+  // 分镜表已经取过同一份清单，可直接供顶栏使用。删掉最后一集也要同步置空。
+  updateEpisodes(project, episodes) {
+    if (project !== this.currentId) return;
+    this.episodes = episodes;
+    if (!this.currentEpisode && !pendingEpisodeWrite) this.currentEpisodeId = null;
   },
 
-  async select(id) {
-    if (!(await guardEdit({ project: id }))) return;
+  /** 顶栏可先显示所选集。跨页跳转由路由统一做编辑确认，等写回成功后再渲染。 */
+  async selectEpisode(id, { waitForSave = false } = {}) {
+    const project = this.currentId;
+    if (!(await guardEdit({ project, episode: id })) || project !== this.currentId) return false;
+    const result = this.commitEpisode(id, { optimistic: !waitForSave, refreshOnFailure: true });
+    if (waitForSave) return result;
+    window.dispatchEvent(new CustomEvent('app:refresh', { detail: { selection: true } }));
+  },
+
+  // 已通过编辑守卫的入口共用同一条串行队列。同集重复点击只等原请求。
+  commitEpisode(id, { optimistic = false, refreshOnFailure = false } = {}) {
+    const project = this.currentId;
+    if (switchingProject) return this.commitProject(project, { episode: id, refresh: refreshOnFailure });
+    if (pendingEpisodeWrite?.id === id) return pendingEpisodeWrite.promise;
+    if (!pendingEpisodeWrite && this.currentEpisodeId === id) return Promise.resolve(true);
+    const seq = ++contextSeq;
+    // 连切 A→B→C 时，B 和 C 都可能失败。只能退回最后一次真正写成功的集。
+    const saved = pendingEpisodeWrite?.saved || { id: this.currentEpisodeId };
+    if (optimistic) this.currentEpisodeId = id;
+    const promise = writeContext(project, id)
+      .then(() => {
+        saved.id = id;
+        if (seq !== contextSeq) return false;
+        clearEpisodeTargets();
+        this.currentEpisodeId = id;
+        return true;
+      })
+      .catch(() => {
+        if (seq !== contextSeq) return;
+        this.currentEpisodeId = saved.id;
+        if (refreshOnFailure) window.dispatchEvent(new CustomEvent('app:refresh'));
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { text: '这一集没记住：上下文写回失败，可能是项目已不可见', kind: 'err' } }));
+        return false;
+      })
+      .finally(() => {
+        if (seq === contextSeq) pendingEpisodeWrite = null;
+      });
+    pendingEpisodeWrite = { id, saved, promise };
+    return promise;
+  },
+
+  async select(id, options) {
+    if (!(await guardEdit({ project: id }))) return false;
+    return this.commitProject(id, options);
+  },
+
+  // 跨项目深链将项目和集一次写回，不先写一个空集再由业务页补写。
+  async commitProject(id, { created, episode = null, refresh = true } = {}) {
+    if (created && created.id === id) {
+      ++projectsSeq; // 新项目已经创建，先在本地可见，避免列表回读失败时重复提交。
+      this.projects = [created, ...this.projects.filter(p => p.id !== id)];
+    }
+    const intent = ++selectSeq;
+    const supersedes = switchingProject;
+    switchingProject = true;
+    // 与切集串行，服务端确认前保留原项目。连选时只有最后一次能换掉页面。
+    try {
+      await writeContext(id, episode);
+    } catch {
+      if (intent !== selectSeq) return false;
+      switchingProject = false;
+      // 较早的请求可能刚在服务端成功，以实际落库结果恢复项目和集。
+      if (supersedes) await this.loadContext();
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: '这个项目没记住：上下文写回失败，可能是项目已不可见', kind: 'err' } }));
+      window.dispatchEvent(new CustomEvent('app:refresh'));
+      return false;
+    }
+    if (intent !== selectSeq) return false;
     this.resetProject(id);
-    // 换项目＝换项目的所有并发请求作废。
-    //
-    // 原来三条链（setContext / loadEpisodes / openProject）各跑各的、回来就无条件
-    // 写回状态。A→B 连点时，A 的 episodes 若比 B 晚回来，就会把 B 的集列表盖掉；
-    // 服务端上下文也可能被 A 的 setContext 抢在 B 后面写进去。界面上就是
-    // 「顶栏写着 B、集下拉里是 A 的集」，而且没有任何报错——只能刷新。
-    //
-    // 用一个单调递增的序号：每条链落地前对一次，对不上就整个放弃（连 refresh
-    // 也不派，否则会用旧数据重绘一次新页面）。
+    this.currentEpisodeId = episode;
     const seq = selectSeq;
     const alive = () => seq === selectSeq;
-    // 先立刻重绘：切项目这件事不该等网络
-    window.dispatchEvent(new CustomEvent('app:refresh'));
-    if (!id) { writeContext(null, null).catch(() => {}); return; }
-    // setContext 失败不再静默吞掉：它和 selectEpisode 是同一件事（都是写服务端
-    // 上下文），那边失败会回滚 + 提示，这里至少要说一句，否则「选了项目但没记住」
-    // 这个事实只能靠人下次刷新时自己发现。
-    writeContext(id, null).catch(() => {
-      if (!alive()) return;
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: '这个项目没记住：上下文写回失败，可能是项目已不可见',
-          kind: 'err' } }));
-    });
-    this.loadEpisodes(id, alive)
+    if (refresh) window.dispatchEvent(new CustomEvent('app:refresh'));
+    if (!id) return true;
+    const episodes = this.loadEpisodes(id, alive);
+    if (!refresh) {
+      api.openProject(id).catch(() => {});
+      await episodes;
+      return alive() && this.currentEpisodeId === episode;
+    }
+    episodes.then(() => { if (alive()) window.dispatchEvent(new CustomEvent('app:context')); });
+    // 集清单先更新顶栏。列表按最近使用重排后，与集清单合并一次刷新。
+    const recent = api.openProject(id).then(() => (alive() ? this.load() : this));
+    Promise.allSettled([episodes, recent])
       .then(() => { if (alive()) window.dispatchEvent(new CustomEvent('app:refresh')); });
-    // 上报"打开过"只为让列表下次按最近使用排序，失败也不吭声。
-    // 但 v0.62 起"最后打开"成了界面上看得见的一列：只写库不回读，
-    // 人点完一行看到的还是破折号，等于界面在说谎 ⇒ 成功后静默回读一次再重绘。
-    // 项目几十个、2—5 个人用，多一个 GET 换界面自洽，值。
-    api.openProject(id).then(() => (alive() ? this.load() : this))
-      .then(() => { if (alive()) window.dispatchEvent(new CustomEvent('app:refresh')); })
-      .catch(() => {});
+    return true;
   },
 };

@@ -12,10 +12,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status as http_status
+from fastapi import File, Form, UploadFile
 from fastapi.responses import FileResponse
 from image_previews import thumbnail_response
 
 import access
+from job_media import is_splice
+import pilots
 import error_catalog
 import job_state
 import jobfiles
@@ -38,7 +41,10 @@ from repositories.projects import projects as project_repo
 
 from services.jobs_pkg.views import JobFilters as JobFilters
 from services.jobs_pkg import views
+from services.jobs_pkg.admission import JobReplayConflict, checked_replay
+from services.jobs_pkg.media_import import import_shot_media
 from schemas.jobs import JobComfyWorkflowOut
+from schemas.segment_rework import SegmentSource
 
 
 router = APIRouter(prefix="/api", tags=["jobs"])
@@ -61,6 +67,26 @@ def _check_links(payload: JobSubmitIn) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+class ShotMediaOut(BaseModel):
+    job_id: int
+    capability: Literal["image", "video"]
+    reused: bool = False
+
+
+@router.post("/shots/{shot_id}/media", response_model=ShotMediaOut,
+             status_code=http_status.HTTP_201_CREATED)
+def upload_shot_media(shot_id: int, file: UploadFile = File(...), expected_revision: int = Form(..., gt=0),
+                      request_key: str | None = Form(None, min_length=1, max_length=80),
+                      expected_seq: int | None = Form(None, gt=0),
+                      expected_episode_id: int | None = Form(None, gt=0),
+                      expected_episode_seq: int | None = Form(None, gt=0),
+                      user=Depends(require_permission("job:submit"))) -> dict:
+    """登记本地关键帧或镜头视频。批量导入视频时须同时传入分集 ID、集号和镜号，重复内容沿用原版本。"""
+    return import_shot_media(shot_id, file, expected_revision, request_key, user,
+                             expected_seq=expected_seq, expected_episode_id=expected_episode_id,
+                             expected_episode_seq=expected_episode_seq)
+
+
 @router.post("/jobs", response_model=JobOut, status_code=http_status.HTTP_202_ACCEPTED)
 def create_job(payload: JobSubmitIn, response: Response,
                user=Depends(require_permission("job:submit"))) -> JobOut:
@@ -69,16 +95,16 @@ def create_job(payload: JobSubmitIn, response: Response,
 
     # 幂等：同一个 key 再来一次，返回已有那条，不重复执行、也不重复扣费。
     # 已经被别的项目占用时只回一句"被占用"，不把那条作业的内容带出来。
-    if payload.idempotency_key:
-        existing = jobs.by_key(payload.idempotency_key)
-        if existing is not None:
-            if existing["project_id"] != payload.project_id:
-                raise HTTPException(status_code=409, detail="这个幂等键已被占用")
-            response.status_code = http_status.HTTP_200_OK
-            return JobOut.from_row(existing)
-
     try:
+        if payload.idempotency_key:
+            existing = jobs.by_key(payload.idempotency_key)
+            if existing is not None:
+                row = checked_replay(payload, existing)
+                response.status_code = http_status.HTTP_200_OK
+                return JobOut.from_row(row)
         row = services.submit_job(payload, user["id"])
+    except JobReplayConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except services.JobInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return JobOut.from_row(row)
@@ -170,8 +196,15 @@ def job_costs(project_id: int | None = None,
 
 
 @router.get("/jobs/{job_id}", response_model=JobDetailOut)
-def job_detail(job_id: int, user=Depends(require_permission("job:read"))) -> JobDetailOut:
-    return JobDetailOut(**services.job_detail_view(_load(job_id, user)))
+def job_detail(job_id: int, request: Request, user=Depends(require_permission("job:read"))) -> JobDetailOut:
+    job = _load(job_id, user)
+    detail = JobDetailOut(**services.job_detail_view(job))
+    if job["segment_source_json"]:
+        detail.segment_source = SegmentSource.model_validate_json(job["segment_source_json"])
+    if job["rework_issue_id"] and "review:read" in request.state.permissions and pilots.enabled("review_issues"):
+        detail.rework_issue_id = job["rework_issue_id"]
+        detail.rework_issue_revision = job["rework_issue_revision"]
+    return detail
 
 
 @router.get("/jobs/{job_id}/comfyui-workflow", response_model=JobComfyWorkflowOut)
@@ -249,6 +282,13 @@ def cancel_job(job_id: int, user=Depends(require_permission("job:cancel"))) -> J
 def retry_job(job_id: int, confirm_uncertain: bool = False,
               user=Depends(require_permission("job:submit"))) -> JobOut:
     row = _load(job_id, user)
+    if row["provider_code"] == "lora-sample":
+        raise HTTPException(status_code=409, detail="请在训练中心退回旧候选，再按最新诊断补图")
+    if row["provider_code"] in ("sd-scripts", "lora-compare"):
+        access.recheck_permission(user["id"], "system:config")
+        access.ensure(user, row["project_id"], "write")
+    if is_splice(row):
+        access.ensure(user, row["project_id"], "write")
     reason = retry_reason(row)
     if reason:
         raise HTTPException(status_code=409, detail=reason)

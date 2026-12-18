@@ -15,6 +15,7 @@ export function newDocModal(projectId) {
           <div id="nd-pane-manual">
             <div class="modal-body">
               <div class="form-grid">
+                <div id="nd-target" hidden></div>
                 <label for="nd-title">标题</label>
                 <input id="nd-title" class="ctl" maxlength="80" autocomplete="off"
                        placeholder="例如 第一章 取火">
@@ -41,7 +42,7 @@ export function newDocModal(projectId) {
                   <input type="file" id="nd-file-input" accept=".txt,.md,text/plain,text/markdown" hidden>
                 </div>
               </div>
-              <p class="modal-err" id="nd-manual-error"></p>
+              <p class="modal-err" id="nd-manual-error" role="status"></p>
             </div>
             <div class="modal-actions">
               <button class="btn" id="nd-cancel">取消</button>
@@ -135,7 +136,10 @@ export function extractModalHtml() {
     <div class="modal" id="ex-modal" hidden>
       <div class="modal-box wide">
         <div class="modal-head neutral">抽取候选</div>
-        <div class="modal-body" id="ex-body"></div>
+        <div class="modal-body">
+          <div id="ex-existing" hidden></div>
+          <div id="ex-body"></div>
+        </div>
         <div class="modal-actions" id="ex-actions"></div>
       </div>
     </div>`;

@@ -197,6 +197,14 @@ def _validate(job, outputs: Path) -> tuple[dict, runners.RunSpec | None]:
             raise JobFailure("bad_params", "；".join(errors))
         return params, None
 
+    if "source_inputs_json" in job.keys() and job["source_inputs_json"]:
+        from services.jobs_pkg.dependencies import verify_images
+
+        try:
+            verify_images(job, params)
+        except (runners.RunnerUnavailable, OSError, ValueError, KeyError) as exc:
+            raise JobFailure("bad_params", "输入图片已变动或不可用，请核对后重新提交") from exc
+
     # 成片合成不是模型适配器：provider=ffmpeg 的作业由 composition 包构造命令。
     # 它同样走这一条 Job 链路（领取、租约、取消、日志、产物），只是 argv 不同。
     if job["provider_code"] == "ffmpeg":

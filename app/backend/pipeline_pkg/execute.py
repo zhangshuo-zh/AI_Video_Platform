@@ -5,15 +5,19 @@ import json
 import services
 
 from db import in_transaction, transaction
+from file_state import file_sha256
 from repositories.audio import clips
 from repositories.content import episodes, shots
 from repositories.jobs import jobs as job_repo
 from repositories.pipeline import NODE_DONE, NODE_FAILED, NODE_PENDING, NODE_REVIEW, NODE_RUNNING, NODE_SKIPPED, pipeline_repo
 from repositories.projects import projects as project_repo
+from services.media_selection import shot_input
 from types import SimpleNamespace
 
 from .constants import JOB_NODES, REVIEW_NODES
-from .graph import _idempotency_key, _shot_of_key, _snapshot_of, _upstream_image, _upstream_job, _upstream_video
+from .graph import (
+    _idempotency_key, _review_binding, _shot_of_key, _snapshot_of, _upstream_image, _upstream_job, _upstream_media,
+)
 from .run_create import _pick_document, _ref_image_state
 
 
@@ -70,20 +74,18 @@ def _submit_job_node(run, node: dict, by_key: dict, pending=None) -> None:
 
     if node["node_type"] == "lip_sync":
         sid = node_input.get("shot_id")
-        src_video = _upstream_video(node, by_key)
-        src_image = None if src_video else _upstream_image(node, by_key)
-        shot_row = shots.get(int(sid)) if sid else None
-        if not src_video and not src_image and shot_row is not None:
-            latest_v = job_repo.list(None, shot_id=int(sid), capability="video",
-                                     status="succeeded", limit=1)
-            if latest_v:
-                try:
-                    v_paths = json.loads(latest_v[0]["result_paths_json"] or "[]")
-                    src_video = str(v_paths[0]) if v_paths else None
-                except ValueError:
-                    pass
-            if not src_video and str(shot_row["first_frame_image"] or "").strip():
-                src_image = str(shot_row["first_frame_image"]).strip()
+        # 空串表示指定的来源被撤回或发生变化，不自动替换为别的作业。
+        src_video = _upstream_media(node, by_key, "video")
+        src_image = _upstream_media(node, by_key, "image") if src_video is None else None
+        if src_image:
+            source = jobfiles.resolve_artifact(src_image)
+            src_image = str(source) if source else ""
+        if src_video is None and src_image is None and sid and (shot_row := shots.get(int(sid))) is not None:
+            kind, path = shot_input(run["project_id"], shot_row)
+            if kind == "video":
+                src_video = path
+            elif kind == "image":
+                src_image = path
         audio_rel = str(params.get("audio_path") or "").strip()
         clip_id = params.get("clip_id")
         if not audio_rel and sid:
@@ -187,7 +189,7 @@ def _reject_dispatch(run, node, code, message):
                                     {"reason": code, "detail": message[:200]})
 
 
-def compose_shot_jobs(run) -> dict[int, int] | None:
+def compose_shot_jobs(run, *, bindings: dict[int, dict] | None = None) -> dict[int, int] | None:
     """这条运行里每一镜用哪条作业：取产线自己签过的那条，不取"最新成功"。
 
     为什么必须有这一层：产线的「镜头审核」签的是**某一条**作业的产物，而成片
@@ -214,6 +216,8 @@ def compose_shot_jobs(run) -> dict[int, int] | None:
         job_id = payload.get("job_id") or node["job_id"]
         if job_id:
             by_shot[shot_id] = int(job_id)
+            if bindings is not None and node["review_id"]:
+                bindings[shot_id] = _review_binding(node)
     if by_shot:
         return by_shot
     # 没有镜头审核节点（自定义模板只到生成）：仍用产线派出的作业，
@@ -248,8 +252,17 @@ def _commit_composition(run, node: dict, key: str) -> None:
         existing = job_repo.by_key(key)
         prepared = None
         if existing is None:
+            bindings: dict[int, dict] = {}
             prepared = prepare_composition(run["project_id"], run["episode_id"],
-                                           shot_jobs=compose_shot_jobs(run))
+                                           shot_jobs=compose_shot_jobs(run, bindings=bindings))
+            if bindings:
+                planned = {s["shot_id"]: s for s in prepared[1]["shots"]}
+                for sid, binding in bindings.items():
+                    shot = planned.get(sid)
+                    if not shot:
+                        raise CompositionInvalid(f"审核过的镜头 #{sid} 已移出本集，请核对产线审核记录")
+                    if not binding.items() <= shot["video"].items():
+                        raise CompositionInvalid(f"第 {shot['seq']} 镜签字或采用的文件已变化，请重新审核")
         with transaction():
             if not pipeline_repo.begin_dispatch(node["id"], node["retry_count"]):
                 return
@@ -355,6 +368,8 @@ def _check_export_output(node: dict, by_key: dict) -> dict:
     info = validators.inspect(target)
     if info["bytes"] != view["bytes"]:
         raise _NodeFail("output_changed", "最终成片的大小与记录不一致")
+    if not view["sha256"] or file_sha256(target, verify=True) != view["sha256"]:
+        raise _NodeFail("output_changed", "最终成片的内容与合成记录不一致，请核对后重新合成")
     return {
         "composition_id": view["id"], "job_id": job_id,
         "version": view["version"], "sha256": view["sha256"],

@@ -18,7 +18,7 @@ import { submissionIdentity } from '../submission.js';
 import { api } from '../api.js';
 import { gotoEntry } from '../goto.js';
 import { store } from '../store.js';
-import { getParam, getSub, setParam, setSub, takeAgentPrefill } from '../navstate.js';
+import { getParam, getSub, takeAgentPrefill } from '../navstate.js';
 import { bindRetryButtons,
   agoText, bindModalDismiss, bindSubChips, escapeHtml, errorBox, run, skeleton, subChipRow,
 } from '../util.js';
@@ -455,7 +455,7 @@ export default {
       cache.overview = overview || { runs, counts: null };
     } catch (e) { err = e; }
 
-    if (openRunId && !runs.some((r) => r.id === openRunId)) openRunId = getParam('agents') ? openRunId : null;
+    openRunId = Number(getParam('agents')) || null;
     const orphanDetail = openRunId && !runs.some((r) => r.id === openRunId);
     const counts = (overview && overview.counts) || {};
     return `<section class="view on">
@@ -555,14 +555,13 @@ export default {
       </div>`;
   },
 
-  async mount(root) {
+  async mount(root, signal) {
+    const projectId = store.currentId;
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     mountChatGPTPlan(root, (id) => {
-      openRunId = id;
-      setParam('agents', id);
-      refresh();
+      gotoEntry({ module: 'agents', sub: 0, param: id });
     });
-    bindSubChips(root, (i) => { setSub('agents', i); refresh(); });
+    bindSubChips(root, sub => gotoEntry({ module: 'agents', sub }));
 
     // 错误卡上那颗「重试」必须接上（2026-11-10 自查修的真 bug）。
     // `util.errorBox()` 默认渲染**可点**的 `[data-retry]`，但全站没有
@@ -591,14 +590,12 @@ export default {
     root.querySelectorAll('[data-open-run]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = Number(btn.dataset.openRun);
-        openRunId = openRunId === id ? null : id;
-        setParam('agents', openRunId || undefined);
-        refresh();
+        gotoEntry({ module: 'agents', sub: 0, param: openRunId === id ? undefined : id });
       });
     });
     const openCreateModal = (presetGoal = '', presetEpisodeId = null) => run('准备发起', async () => {
       const [episodes, policies] = await Promise.all([
-        api.episodes(store.current.id),
+        api.episodes(projectId),
         store.can('system:config') ? api.modelPolicies() : Promise.resolve({ items: [] }),
       ]);
       // 有效期档位也得先从接口取：这一步原来完全没调 plan-options，
@@ -607,7 +604,9 @@ export default {
         project_id: String(store.current.id), goal: presetGoal, scene_key: '',
       });
       if (presetEpisodeId) qs.set('episode_id', String(presetEpisodeId));
+      if (signal?.aborted || projectId !== store.currentId) return;
       const opts = await api.agentPlanOptions(qs.toString());
+      if (signal?.aborted || projectId !== store.currentId) return;
       const slot = root.querySelector('#ag-modal-slot');
       if (!slot) return;
       slot.innerHTML = createModal(episodes, policies.items || [], opts || {});
@@ -749,10 +748,8 @@ function bindModal(modal, refresh) {
       body.idempotency_key = submission.key(body);
       const out = await api.createAgentRun(body);
       submission.clear();
-      openRunId = out.run.id;
-      setParam('agents', openRunId);
       close();
-      refresh();
+      gotoEntry({ module: 'agents', sub: 0, param: out.run.id });
     } catch (e) {
       errEl.hidden = false;
       errEl.textContent = e.message;

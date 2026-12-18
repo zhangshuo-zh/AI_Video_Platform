@@ -1,0 +1,32 @@
+.generation-steps {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.generation-steps .gs-source, .generation-steps .gs-views,
+.generation-steps > label:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.generation-steps .gs-source > div, .generation-steps > label .ctl {
+  flex: 1;
+  min-width: 8em;
+}
+.generation-steps .gs-source img {
+  width: 64px;
+  height: 84px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.generation-steps details { min-width: 0; }
+.generation-steps summary { cursor: pointer; font-weight: 600; }
+.generation-steps [data-cc-comfy-wrap] { margin-top: 8px; }
+.generation-steps [hidden] { display: none; }
+.generation-steps .ctl, .generation-steps .emp-pair { min-width: 0; max-width: 100%; }
+.generation-steps pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.generation-steps [data-cc-estimate] { margin: 0; }
+.generation-steps [data-cc-estimate].bad { color: var(--bad, #ba3d2d); }
+.gs-receipt { max-height: 55vh; overflow: auto; }

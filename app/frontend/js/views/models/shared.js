@@ -11,7 +11,6 @@
 import { api } from '../../api.js';
 import { store } from '../../store.js';
 import { escapeHtml, skeleton } from '../../util.js';
-import { getSub, setSub } from '../../navstate.js';
 import { HEALTH, VAL_BADGE, VAL_KIND_LABEL } from '../../validation.js';
 import { REG_SOURCES, unitLabel } from '../../enums.js';
 
@@ -41,7 +40,7 @@ export const HISTORY_PAGE = 50;
 
 export const norm = (s) => String(s || '').trim().toLowerCase();
 
-export const SUBS = ['模型仓库', '引擎管理', '调用策略', '运行监控'];
+export const SUBS = ['模型仓库', '引擎管理', '调用策略', '运行监控', '训练中心', '存储管理'];
 
 /* ---------------- 跨子页的可变状态 ----------------
  * 拆分之后这几份状态被两个以上的模块读写，所以必须住在 shared：
@@ -303,7 +302,7 @@ export function overviewCard(s) {
         <span class="hint">${s.engine_params_known || 0} 个参数已核验 ·
           ${(s.unintegrated_engines || []).length} 个未接入</span></span>
       <!-- 「任务」这一格兼差原来的页头按钮「查看运行异常」：那颗按钮做的事
-           其实就是 setSub(3)，等于一个跳转链接。跳转不该占页头一等位置，
+           其实就是去运行监控的跳转链接。跳转不该占页头一等位置，
            挂在这枚可点数字上，语义反而更紧（看到"跑 N"想追就点它）。 -->
       <span class="st" data-stlink="tasks" title="与生成中心同一个口径：${escapeHtml(cal.queued || '')} · 点这里去运行监控">任务
         <b>${queued}</b>

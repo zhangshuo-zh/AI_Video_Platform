@@ -175,7 +175,7 @@ class JobReviewOut(BaseModel):
     """一条作业的产物审核面（0025／裁定 D1）。
 
     与 `ReviewGateOut` 的区别：这里没有 gate——规则校验器读的是正文，产物没有正文。
-    "版本"是产物清单摘要 `base_version`（相对路径＋是否还在＋字节数的 sha256）：
+    "版本"是产物清单摘要 `base_version`（含每件文件的内容 SHA-256）：
     产物被清理或被新一次生成顶掉，旧签字立刻失配，不会挂着"通过"骗人。
     签字复用 `ReviewSignIn`，锚点是 `artifact`（整条）或 `artifact:<下标>`（某一件）。
     """
@@ -194,6 +194,9 @@ class JobReviewOut(BaseModel):
     status_label: str
     finished_at: str = ""
     artifacts: list[JobArtifactOut] = []
+    media_index: int | None = None
+    block_reason: str = ""
+    whole_approved: bool = False
     base_version: str = ""
     reviewable: bool = False
     reason: str = ""

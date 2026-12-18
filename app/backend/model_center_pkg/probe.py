@@ -11,7 +11,8 @@ def probe_all(fresh: bool = False) -> dict:
     """现查一次服务型引擎与云端已登记网关，再把同一份目录与四数一起返回。"""
     import cloud_probe
 
-    rows = [dict(r) for r in model_center.registrations()]
+    # 先过滤再按引擎去重，同一服务的其他启用档仍可正常检查。
+    rows = [dict(r) for r in model_center.registrations() if r["enabled"]]
     # 按引擎去重：同一个 engine_code 可能有两三行登记（同机同服务的不同档），
     # 逐行探等于把同一个端点问三遍，而结论是同一台机器给的。
     probed: dict[str, dict] = {}

@@ -15,7 +15,7 @@
  */
 import { api } from './api.js';
 import { escapeHtml } from './util.js';
-import { setSub } from './navstate.js';
+import { gotoEntry } from './goto.js';
 import { MODULES } from './modules.js';
 
 const POLL_MS = 20000;      // 20 秒一轮，与 worker 心跳同量级；不追实时
@@ -42,25 +42,13 @@ let keyNavHandler = null;
  *  2. `link_params.sub` 是**子页名**（人读的），而路由里的子页是**下标**：
  *     `#models/3` 才是运行监控。名字→下标要在这里换一次，因为 `MODULES`
  *     是前端才知道的东西，服务端不该存数字（它一改顺序就全错）。
- *  3. 只设 hash 不够：视图靠 `navstate.setSub()` 决定画哪一屏。
- *     不调它，页面会停在第一个子页——这正是第一版的表现（点"worker 掉线"
- *     落到了「模型仓库」而不是「运行监控」）。
  */
 function navigate(item) {
   const page = item.link_page || 'overview';
-  const subName = (item.link_params || {}).sub || '';
-  if (subName) {
-    const mod = MODULES.find((m) => m.id === page);
-    const index = (mod?.subs || []).indexOf(subName);
-    if (index >= 0) setSub(page, index);
-  }
-  // **必须走 `app:go` 事件，不能只改 `location.hash`**（2026-11-10 实测踩到）：
-  // 直接写 hash 只会改地址栏，`renderView()` 不会跑——页面停在原处。
-  // 实测那次的表现是：地址变成 #models 了，而侧栏高亮还在「资产库」、
-  // 主标题还是「生成中心」，即"地址跳了、页面没动"。
-  // `app:go` 是项目里"人主动换页"的唯一入口（app.js:753 接到 goView），
-  // 与 asset-detail / writing 那几处跳转用的是同一条路。
-  window.dispatchEvent(new CustomEvent('app:go', { detail: page }));
+  const { sub, job_id, project_id, episode_id, shot_id, asset_id } = item.link_params || {};
+  const index = MODULES.find(m => m.id === page)?.subs.indexOf(sub);
+  gotoEntry({ module: page, sub: index >= 0 ? index : undefined, job_id, project_id,
+    episode_id, shot_id, asset_id, switchProject: project_id != null });
 }
 
 /** 画面板。

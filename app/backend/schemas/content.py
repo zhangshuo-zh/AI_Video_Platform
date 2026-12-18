@@ -93,6 +93,9 @@ class EpisodeIn(BaseModel):
 
 class ShotReorderIn(BaseModel):
     shot_ids: list[int] = Field(min_length=1, max_length=500)
+    expected_shot_ids: list[int] | None = Field(
+        default=None, min_length=1, max_length=500,
+        description="调整前的整集镜头 ID 顺序。已变化时返回 409，旧客户端可省略。")
 
 
 class EpisodeReorderIn(BaseModel):
@@ -105,6 +108,32 @@ class EpisodeAssetPresetIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     asset_ids: list[int] = Field(default_factory=list, max_length=40)
     variant_ids: list[int] = Field(default_factory=list, max_length=40)
+
+
+class SceneImageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    asset_id: int = Field(gt=0)
+    variant_id: int | None = Field(default=None, gt=0)
+    path: str = Field(min_length=1, max_length=300)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    purpose: str = Field(max_length=100)
+    label: str = Field(min_length=1, max_length=300)
+
+
+class SceneTargetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shot_id: int = Field(gt=0)
+    expected_revision: int = Field(gt=0, strict=True)
+
+
+class SceneReferencesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=60)
+    expected_version: str | None = Field(default=None, max_length=64)
+    model_key: str = Field(min_length=1, max_length=160)
+    first: SceneImageIn
+    last: SceneImageIn | None = None
+    targets: list[SceneTargetIn] = Field(min_length=1, max_length=100)
 
 
 class ShotReferenceChangeIn(BaseModel):
@@ -148,8 +177,8 @@ class ShotReferenceRequirement(BaseModel):
     purpose: str = Field(min_length=1, max_length=30, pattern=r"^[^\r\n]+$")
 
 
-class ShotIn(BaseModel):
-    summary: str = Field(min_length=1, max_length=500)
+class _ShotFields(BaseModel):
+    """创建、整镜保存和局部编辑共用的可写字段。"""
     prompt: str = Field(default="", max_length=2000)
     duration: float = Field(default=5, gt=0, le=60)
     asset_ids: list[int] = []
@@ -171,6 +200,10 @@ class ShotIn(BaseModel):
     first_frame_image: str = Field(default="", max_length=300)
     last_frame_image: str = Field(default="", max_length=300)
 
+
+class ShotIn(_ShotFields):
+    summary: str = Field(min_length=1, max_length=500)
+
     @model_validator(mode="after")
     def _check_trim_window(self) -> "ShotIn":
         if self.trim_out_ms > 0 and self.trim_out_ms <= self.trim_in_ms:
@@ -180,12 +213,56 @@ class ShotIn(BaseModel):
 
 
 
+class ShotUpdateIn(ShotIn):
+    expected_revision: int | None = Field(default=None, gt=0, strict=True)
+
+
+class ShotPatchIn(_ShotFields):
+    """只把显式提交的字段合并进当前镜头，再按 ShotIn 校验完整剪辑区间。"""
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(gt=0, strict=True)
+    summary: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def _explicit_changes(self) -> "ShotPatchIn":
+        changed = self.model_fields_set - {"expected_revision"}
+        if not changed:
+            raise ValueError("请至少提交一个要修改的镜头字段")
+        if any(getattr(self, key) is None for key in changed):
+            raise ValueError("镜头字段不能为 null，请用空字符串或空列表清空")
+        return self
+
+
+class AdoptedVideoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job_id: int = Field(gt=0, le=2**63 - 1, strict=True)
+    artifact_index: int = Field(ge=0, strict=True)
+    artifact_version: str = Field(min_length=1, max_length=128)
+    review_id: int = Field(gt=0, strict=True)
+
+
+class ShotCutIn(BaseModel):
+    """显式 null 撤回。省略裁切时保留原剪点，避免采用动作悄悄重置粗剪。"""
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(gt=0, strict=True)
+    selection: AdoptedVideoIn | None
+    trim_in_ms: int | None = Field(default=None, ge=0, strict=True)
+    trim_out_ms: int | None = Field(default=None, ge=0, strict=True)
+    transition: ShotTransition | None = None
+
+
 class ShotExtractFrameIn(BaseModel):
     position: Literal["last", "first"] = "last"
     offset_ms: int | None = Field(default=None, ge=0)
     job_id: int | None = Field(default=None, gt=0)
     apply_to_next_shot: bool = True
     apply_to_self_last_frame: bool = False
+    artifact_index: int | None = Field(default=None, ge=0, strict=True)
+    expected_artifact_version: str | None = Field(default=None, min_length=1, max_length=64)
+    expected_revision: int | None = Field(default=None, gt=0, strict=True)
+    expected_next_shot_id: int | None = Field(default=None, gt=0, strict=True)
+    expected_next_revision: int | None = Field(default=None, gt=0, strict=True)
 
 
 class ShotExtractFrameOut(BaseModel):
@@ -207,10 +284,48 @@ class ContextIn(BaseModel):
 
 
 
+class ShotJobLatest(BaseModel):
+    id: int
+    capability: str
+    status: str
+
+
+class ShotCapabilitySummary(BaseModel):
+    id: int
+    status: str
+    total: int
+
+
+class ShotJobPreview(BaseModel):
+    job_id: int
+    capability: Literal["video", "image"]
+    index: int
+
+
+class ShotJobSummary(BaseModel):
+    total: int = 0
+    latest: ShotJobLatest | None = None
+    by_capability: dict[str, ShotCapabilitySummary] = Field(default_factory=dict)
+    preview: ShotJobPreview | None = None
+
+
+class ContinuityVariant(BaseModel):
+    id: int
+    name: str
+
+
+class ContinuityAsset(BaseModel):
+    id: int
+    kind: AssetKind
+    name: str
+    variants: list[ContinuityVariant]
+
+
 class ShotOut(BaseModel):
     id: int
     episode_id: int
     seq: int
+    revision: int
     summary: str
     prompt: str
     duration: float
@@ -230,15 +345,22 @@ class ShotOut(BaseModel):
     # 形态 id → 「父资产名 · 形态名」。分镜表要把 #57 翻成人话，
     # 让浏览器再为一串 id 逐个回查形态就是 N+1；列表接口一次带出来。
     variant_labels: dict[int, str] = {}
+    # null 表示未读取或不可见，空数组表示本镜未关联可用资产。
+    continuity_assets: list[ContinuityAsset] | None = None
     # 这一镜最新的成功作业是不是基于旧版分镜／资产生成的。只读标记，
-    # 不参与编辑回写：PUT 只认四个可编辑字段，带上它也会被忽略。
+    # 不参与编辑回写。
     source_stale: bool = False
+    # 列表按需加载。未读取或不可见用 null，只有 total=0 表示没有作业。
+    job_summary: ShotJobSummary | None = None
 
     @classmethod
     def from_row(cls, row, source_stale: bool = False,
-                 variant_labels: dict[int, str] | None = None) -> "ShotOut":
+                 variant_labels: dict[int, str] | None = None,
+                 continuity_assets: list[ContinuityAsset] | None = None,
+                 job_summary: ShotJobSummary | None = None) -> "ShotOut":
         keys = row.keys()
         return cls(id=row["id"], episode_id=row["episode_id"], seq=row["seq"],
+                   revision=int(row["revision"]) if "revision" in keys else 1,
                    summary=row["summary"], prompt=row["prompt"],
                    duration=row["duration"],
                    asset_ids=json.loads(row["asset_ids"] or "[]"),
@@ -265,7 +387,8 @@ class ShotOut(BaseModel):
                    reference_requirements=(json.loads(row["reference_requirements"])
                                            if "reference_requirements" in keys else []),
                    variant_labels=variant_labels or {},
-                   source_stale=bool(source_stale))
+                   continuity_assets=continuity_assets,
+                   source_stale=bool(source_stale), job_summary=job_summary)
 
 
 

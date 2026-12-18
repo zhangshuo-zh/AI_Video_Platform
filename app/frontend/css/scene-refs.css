@@ -1,0 +1,60 @@
+/* 分镜表与故事板共用的场景参考选择器。 */
+.asset-reference-dialog.scene-refs {
+  width: min(890px, calc(100% - 24px));
+  background: var(--sheet);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.scene-refs #sr-edit:not([hidden]),
+.scene-refs .sr-pair,
+.scene-refs #sr-gallery,
+.scene-refs .sr-pair label {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.scene-refs #sr-edit .ctl { display: block; width: 100%; min-width: 0; margin-top: 4px; }
+.scene-refs .sr-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.scene-refs .sr-pair label { gap: 0; }
+.scene-refs .sr-source { display: flex; justify-content: space-between; align-items: center; }
+.scene-refs #sr-gallery, .scene-refs #sr-shots, .scene-refs #sr-summary ul {
+  max-height: min(25vh, 220px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.scene-refs #sr-gallery { grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); }
+.scene-refs #sr-gallery article, .scene-refs #sr-slots > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 10px;
+}
+.scene-refs #sr-slots > div { background: var(--accent-soft); border-color: var(--accent-line); }
+.scene-refs #sr-slots b { grid-column: 1 / -1; color: var(--accent); }
+.scene-refs img { width: 68px; height: 76px; object-fit: contain; border-radius: 6px; background: var(--thumb); }
+.scene-refs article img { grid-row: span 2; }
+.scene-refs #sr-slots button { grid-column: 2; justify-self: start; }
+.scene-refs small { display: block; color: var(--ink-2); margin-top: 3px; }
+.scene-refs #sr-shots label, .scene-refs .sr-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.scene-refs #sr-shots label { cursor: pointer; }
+.scene-refs #sr-shots label:hover { background: var(--hover-soft); }
+.scene-refs #sr-shots span { flex: 1; min-width: min(100%, 115px); }
+.scene-refs #sr-shots strong { color: var(--accent); }
+.scene-refs .sr-tools { justify-content: space-between; }
+.scene-refs #sr-error:empty { display: none; }
+.scene-refs #sr-error { color: var(--ink); font-weight: 600; }
+.scene-refs p.hint { margin: 0; }
+@media (max-width: 620px) {
+  .scene-refs .sr-pair { grid-template-columns: minmax(0, 1fr); }
+  .scene-refs #sr-shots small { width: 100%; }
+}

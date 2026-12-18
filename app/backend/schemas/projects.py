@@ -19,6 +19,7 @@ class ProjectIn(BaseModel):
     description: str = Field(default="", max_length=500)
     art_style: ArtStyle = "2d"
     commercial_mode: Literal[0, 1] = 0
+    delivery_mode: Literal["standard", "animatic"] = "standard"
     genre_style: GenreStyle = "anime_fantasy"
     style_notes: str = Field(default="", max_length=200)
     tags: list[str] = []
@@ -96,6 +97,7 @@ class ProjectUpdateIn(BaseModel):
     description: str = Field(default="", max_length=500)
     art_style: ArtStyle = "2d"
     commercial_mode: Literal[0, 1] = 0
+    delivery_mode: Literal["standard", "animatic"] = "standard"
     genre_style: GenreStyle = "anime_fantasy"
     style_notes: str = Field(default="", max_length=200)
     tags: list[str] = []
@@ -124,6 +126,7 @@ class ProjectOut(BaseModel):
     description: str = ""
     art_style: str = "2d"
     commercial_mode: Literal[0, 1] = 0
+    delivery_mode: Literal["standard", "animatic"] = "standard"
     genre_style: GenreStyle = "anime_fantasy"
     style_notes: str = Field(default="", max_length=200)
     owner_id: int
@@ -160,6 +163,7 @@ class ProjectOut(BaseModel):
 
         return cls(id=row["id"], name=row["name"], status=row["status"],
                    commercial_mode=row["commercial_mode"],
+                   delivery_mode=row["delivery_mode"] if "delivery_mode" in keys else "standard",
                    description=row["description"],
                    art_style=(row["art_style"] if "art_style" in keys and row["art_style"] else "2d"),
                    genre_style=(row["genre_style"] if "genre_style" in keys and row["genre_style"]

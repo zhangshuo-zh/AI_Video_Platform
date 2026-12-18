@@ -85,7 +85,7 @@ function requestSignal(caller, timeoutMs) {
  * `opts.authEndpoint`：这个端点返回的 401 表示「口令错了」而不是「会话过期」。
  * 由调用方显式声明，不从 URL 反推——见 toJson 里那段注释。
  */
-async function request(url, init, opts) {
+export async function request(url, init, opts) {
   // 信号是调用方带进来的 ⇒ 中断是它自己的决定（换项目要作废旧请求之类），
   // 不该被包成「请求超时」；只有我们自己加的那个信号才代表超时。
   const lifetime = requestSignal(init?.signal, opts?.timeoutMs ?? TIMEOUT_MS);
@@ -105,7 +105,8 @@ async function request(url, init, opts) {
       out.outcomeUnknown = !!(init?.method && !['GET', 'HEAD'].includes(init.method));
       throw out;
     }
-    if ((!res || lifetime.signal.aborted) && init?.method && !['GET', 'HEAD'].includes(init.method)) {
+    // 收到成功状态后读取正文也可能中断，服务端已写入的请求仍须沿用原键核实。
+    if ((!res || res.ok || lifetime.signal.aborted) && init?.method && !['GET', 'HEAD'].includes(init.method)) {
       if (err && typeof err === 'object') err.outcomeUnknown = true;
     }
     throw err;
@@ -123,9 +124,15 @@ const send = (method, url, body, opts) => {
   }
   return request(url, init, opts);
 };
-const get = (url, { signal } = {}) => request(url, { signal });
+const get = (url, opts = {}) => request(url, { signal: opts.signal }, opts);
+export { get, send };
 // 登录类端点：它们的 401 是「口令错了」，要显式告诉 toJson 别挂过期闸门
 const AUTH_ENDPOINT = { authEndpoint: true };
+
+function checklistUrl(jobId, artifactIndex) {
+  const path = `/api/jobs/${jobId}/review-checklist`;
+  return Number.isInteger(artifactIndex) ? `${path}?artifact_index=${artifactIndex}` : path;
+}
 
 export const api = {
   me: () => get('/api/auth/me'),
@@ -241,7 +248,7 @@ export const api = {
   jobCosts: (projectId, opts) => get('/api/jobs/costs'
     + (projectId ? `?project_id=${projectId}` : ''), opts),
   providerOptions: (opts = {}) => get('/api/providers/available'
-    + (opts?.includeUnregistered ? '?include_unregistered=true' : '')),
+    + (opts?.includeUnregistered ? '?include_unregistered=true' : ''), opts),
   fetchFileBlob: async (url) => {
     const res = await fetch(url);
     if (!res.ok) throw new Error('无法读取原参考图');
@@ -402,22 +409,30 @@ export const api = {
   deleteEpisode: (id) => send('DELETE', `/api/episodes/${id}`),
   setEpisodeStatus: (id, status) => send('PATCH', `/api/episodes/${id}/status`, { status }),
 
-  assetPreparation: (eid) => get(`/api/episodes/${eid}/asset-preparation`),
+  assetPreparation: (eid, opts) => get(`/api/episodes/${eid}/asset-preparation`, opts),
+  episodeSceneRefs: (eid, assetId, opts) => get(`/api/episodes/${eid}/scene-references` +
+    (assetId ? '?' + new URLSearchParams({ asset_id: assetId }) : ''), opts),
+  applySceneRefs: (eid, body) => send('POST', `/api/episodes/${eid}/scene-references`, body),
   episodeAssetPresets: (eid) => get(`/api/episodes/${eid}/asset-presets`),
   saveEpisodeAssetPreset: (eid, body) => send('POST', `/api/episodes/${eid}/asset-presets`, body),
   deleteEpisodeAssetPreset: (eid, name) => send('DELETE', `/api/episodes/${eid}/asset-presets?` + new URLSearchParams({ name })),
-  shots: (eid) => get(`/api/episodes/${eid}/shots`),
+  shots: (eid, { includeJobs = false, signal } = {}) =>
+    get(`/api/episodes/${eid}/shots${includeJobs ? '?include_jobs=true' : ''}`, { signal }),
   createShot: (eid, body) => send('POST', `/api/episodes/${eid}/shots`, body),
   // 整体改一镜：内容／提示词／时长／引用资产；镜号与所属集不在可改范围
+  saveShotCut: (id, body) => send('PUT', `/api/shots/${id}/cut`, body),
+  compareComposition: (id, body, opts) => send('POST', `/api/compositions/${id}/compare`, body, opts),
+  patchShot: (id, body) => send('PATCH', `/api/shots/${id}`, body),
   updateShot: (id, body) => send('PUT', `/api/shots/${id}`, body),
-  reorderShots: (eid, shotIds) => send('PUT', `/api/episodes/${eid}/shots/reorder`, { shot_ids: shotIds }),
+  reorderShots: (eid, shotIds, expectedShotIds) => send('PUT', `/api/episodes/${eid}/shots/reorder`,
+    { shot_ids: shotIds, expected_shot_ids: expectedShotIds }),
   duplicateShot: (id) => send('POST', `/api/shots/${id}/duplicate`),
   deleteShot: (id) => send('DELETE', `/api/shots/${id}`),
 
   // 文档（W05）：元数据在库里、正文在工作区里、版本在 Git 里。
   // 前端只传文档 id，一个接口都不接受路径 —— 路径由服务端生成并钉在库里，
   // "非法路径不可读写"这件事才有落脚的地方。
-  documents: (pid, kind) => get(`/api/projects/${pid}/documents${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`),
+  documents: (pid, kind, opts) => get(`/api/projects/${pid}/documents${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`, opts),
   createDocument: (pid, body) => send('POST', `/api/projects/${pid}/documents`, body),
   document: (id) => get(`/api/documents/${id}`),
   // 改标题与挂靠的分集。**不含路径**：改名不挪文件，历史是按路径记的
@@ -426,7 +441,7 @@ export const api = {
   patchDocument: (id, body) => send('PATCH', `/api/documents/${id}`, body),
   setDocumentStatus: (id, status) => send('PATCH', `/api/documents/${id}/status`, { status }),
   deleteDocument: (id) => send('DELETE', `/api/documents/${id}`),
-  docContent: (id) => get(`/api/documents/${id}/content`),
+  docContent: (id, opts) => get(`/api/documents/${id}/content`, opts),
   // expected_version 必填：不带版本后端直接 422，前端也不给"最后一次保存覆盖前一次"的便道
   saveDocContent: (id, content, expectedVersion) => send('PUT', `/api/documents/${id}/content`, { content, expected_version: expectedVersion }),
   // 拿锁不报错也拿不到就是 held：那是界面要显示的状态，不是要弹的失败
@@ -492,7 +507,8 @@ export const api = {
     }
     return get(`/api/projects/${pid}/extract/options?${q}`);
   },
-  extractRuns: (pid) => get(`/api/projects/${pid}/extract/runs`),
+  extractImportFile: (pid, body) => send('POST', `/api/projects/${pid}/extract/import`, body),
+  extractRuns: (pid, docId) => get(`/api/projects/${pid}/extract/runs${docId ? `?doc_id=${docId}` : ''}`),
   extractSubmit: (pid, body) => send('POST', `/api/projects/${pid}/extract/runs`, body),
   extractRun: (runId) => get(`/api/extract/runs/${runId}`),
   extractItems: (runId, params = {}) => get(`/api/extract/runs/${runId}/items?` + new URLSearchParams(
@@ -500,6 +516,7 @@ export const api = {
   extractAccept: (itemId, body = {}) => send('POST', `/api/extract/items/${itemId}/accept`, body),
   extractMerge: (itemId, assetId) => send('POST', `/api/extract/items/${itemId}/merge`, { asset_id: assetId }),
   extractReject: (itemId, reason = '') => send('POST', `/api/extract/items/${itemId}/reject`, { reason }),
+  extractMatches: (runId, body, signal) => send('POST', `/api/extract/runs/${runId}/shot-matches`, body, { signal }),
   extractImportShots: (runId, body = {}) => send('POST', `/api/extract/runs/${runId}/import-shots`, body),
 
   // 审核中心（W14）：校验报告按正文版本冻结，签字按锚点落
@@ -509,13 +526,20 @@ export const api = {
   reviewSign: (docId, body) => send('POST', `/api/documents/${docId}/review-sign`, body),
   // 产物审核（0025／D1）：审的是一条已成功作业的产物，签字仍只在审核中心落
   jobReviews: (pid) => get(`/api/projects/${pid}/job-reviews`),
-  jobReview: (jobId) => get(`/api/jobs/${jobId}/review`),
+  reviewIssues: (jobId, opts) => get(`/api/jobs/${jobId}/review-issues`, opts),
+  changeImpact: (eid, signal) => get(`/api/episodes/${eid}/change-impact`, { signal }),
+  decideChange: (eid, body) => send('POST', `/api/episodes/${eid}/change-impact`, body),
+  issueWork: (eid, { jobId, signal } = {}) => get(`/api/episodes/${eid}/issue-work` +
+    (jobId ? '?' + new URLSearchParams({ job_id: jobId }) : ''), { signal }),
+  createReviewIssue: (jobId, data) => send('POST', `/api/jobs/${jobId}/review-issues`, data),
+  updateReviewIssue: (jobId, issueId, data) => send('PATCH', `/api/jobs/${jobId}/review-issues/${issueId}`, data),
+  jobReview: (jobId, opts) => get(`/api/jobs/${jobId}/review`, opts),
   jobReviewSign: (jobId, body) => send('POST', `/api/jobs/${jobId}/review-sign`, body),
   // §8.2 审核质量清单：自动项每次现算（含 ffprobe），所以只在点开某一条时读
-  jobChecklist: (jobId) => get(`/api/jobs/${jobId}/review-checklist`),
+  jobChecklist: (jobId, { signal, artifactIndex } = {}) => get(checklistUrl(jobId, artifactIndex), { signal }),
   // 音频四类能力的真实状态（能不能提交、缺哪一件）：页面上的按钮按它来画，不按写死的文案
   audioCapabilities: () => get('/api/audio/capabilities'),
-  saveJobChecklist: (jobId, body) => send('POST', `/api/jobs/${jobId}/review-checklist`, body),
+  saveJobChecklist: (jobId, body, artifactIndex) => send('POST', checklistUrl(jobId, artifactIndex), body),
   // 批量签字：整批同一个结论，服务端逐条落地、逐条报原因
   jobReviewBatch: (body) => send('POST', '/api/jobs/review-batch', body),
   /** 批量重投：把这一集卡在失败／已取消的镜头一次重投（服务端逐条判，界面不自己筛）。*/
@@ -541,16 +565,33 @@ export const api = {
   retryPipelineNode: (id) => send('POST', `/api/pipeline/nodes/${id}/retry`),
 
   // 成片中心（阶段 D）：每次合成是一条普通 Job，版本只增不改
-  compositions: (pid, params = {}) => get(`/api/projects/${pid}/compositions?` + new URLSearchParams(
-      Object.fromEntries(Object.entries(params).filter(([, v]) => v)))),
+  compositions: (pid, params = {}, opts) => get(`/api/projects/${pid}/compositions?` + new URLSearchParams(
+      Object.fromEntries(Object.entries(params).filter(([, v]) => v))), opts),
   createComposition: (pid, body) => send('POST', `/api/projects/${pid}/compositions`, body),
-  composition: (id) => get(`/api/compositions/${id}`),
-  projectFoley: (id) => request(`/api/projects/${id}/foley`, {}, { timeoutMs: 60000 }),
+  composition: (id, opts) => get(`/api/compositions/${id}`, opts),
+  projectFoley: (id, { catalog, revision, signal } = {}) => {
+    const query = catalog ? '?catalog=true' : revision ? '?revision=' + encodeURIComponent(revision) : '';
+    return request(`/api/projects/${id}/foley` + query, { signal }, { timeoutMs: 60000 });
+  },
   saveProjectFoley: (id, body) => request(`/api/projects/${id}/foley`, { method: 'PUT', body }, { timeoutMs: 60000 }),
-  foleySource: (id, revision, track) => request(`/api/projects/${id}/foley/${revision}/${track}`,
-    {}, { timeoutMs: 60000, blob: true }),
+  foleySource: (id, revision, track, signal) => request(`/api/projects/${id}/foley/${revision}/${track}`,
+    { signal }, { timeoutMs: 60000, blob: true }),
   previewFoley: (id, body) => request(`/api/projects/${id}/foley-preview`,
     { method: 'POST', body }, { timeoutMs: 60000, blob: true }),
+  visualPlan: (id, signal) => get(`/api/compositions/${id}/quality/visual`, { signal, timeoutMs: 30000 }),
+  visualReferences: (id, key, signal) => get(`/api/compositions/${id}/quality/visual/references/${encodeURIComponent(key)}`, { signal, timeoutMs: 30000 }),
+  checkVisual: (id, body, signal) => send('POST', `/api/compositions/${id}/quality/visual`, body,
+    { signal, timeoutMs: 160000 }),
+  collectVisualSample: (id, body, signal) => send('POST', `/api/compositions/${id}/quality/visual/samples`, body, {signal, timeoutMs:60000}),
+  visualSamples: (id, query, signal) => get(`/api/projects/${id}/quality/samples?${query}`, {signal, timeoutMs:60000}),
+  removeVisualSample: (id, sample, signal) => send('DELETE', `/api/projects/${id}/quality/samples/${sample}`, undefined, {signal}),
+  visualFeedback: (id, body, signal) => send('POST', `/api/compositions/${id}/quality/visual/feedback`, body,
+    { signal, timeoutMs: 60000 }),
+  deliveryQuality: (id, signal) => get(`/api/compositions/${id}/quality`, { signal, timeoutMs: 60000 }),
+  checkDelivery: (id, signal) => send('POST', `/api/compositions/${id}/quality`, undefined,
+    { signal, timeoutMs: 240000 }),
+  confirmQuality: (id, body, signal) => send('POST', `/api/compositions/${id}/quality/confirm`, body,
+    { signal, timeoutMs: 60000 }),
   compositionExportBundleUrl: (id) => `/api/compositions/${id}/export-bundle.zip`,
   // 字幕是"喂给一次合成的输入文件"，不进库、不进 Git 工作区；
   // 列表同时带回这台机器的 FFmpeg 能不能烧字幕，界面据此决定控件是可选还是禁用
@@ -562,7 +603,10 @@ export const api = {
     return request(`/api/projects/${pid}/composition-subtitles`, { method: 'POST', body: form });
   },
   deleteCompositionSubtitle: (pid, path) => send('DELETE', `/api/projects/${pid}/composition-subtitles?path=${encodeURIComponent(path)}`),
-  generateAutoSubtitles: (pid, eid) => send('POST', `/api/projects/${pid}/episodes/${eid}/composition-subtitles/auto`, {}),
+  generateAutoSubtitles: (pid, eid, fillMissing = true) =>
+    send('POST', `/api/projects/${pid}/episodes/${eid}/composition-subtitles/auto?fill_missing=${fillMissing}`, {}),
+  compositionSubtitleUrl: (pid, path) =>
+    `/api/projects/${pid}/composition-subtitles/download?path=${encodeURIComponent(path)}`,
 
   // 整季生产（阶段 E）：一季只是若干条单集运行的排产记录
   seasons: (pid) => get(`/api/projects/${pid}/seasons`),
@@ -596,12 +640,12 @@ export const api = {
 
   // 资产：scope 决定看自有／全局池／两者都要。默认 all——镜头要引用全局资产时
   // 得先搜得到它，否则"跨项目复用"这句话在界面上无处可点
-  assets: (pid, kind, scope) => get(`/api/projects/${pid}/assets?` + new URLSearchParams(
-      { ...(kind ? { kind } : {}), ...(scope && scope !== 'all' ? { scope } : {}) })),
-  characterQa: (pid) => get(`/api/projects/${pid}/assets/character-qa`),
+  assets: (pid, kind, scope, opts) => get(`/api/projects/${pid}/assets?` + new URLSearchParams(
+      { ...(kind ? { kind } : {}), ...(scope && scope !== 'all' ? { scope } : {}) }), opts),
+  characterQa: (pid, opts) => get(`/api/projects/${pid}/assets/character-qa`, opts),
   createAsset: (pid, body) => send('POST', `/api/projects/${pid}/assets`, body),
   assetImportInbox: (pid) => send('POST', `/api/projects/${pid}/assets/import-inbox`),
-  asset: (id) => get(`/api/assets/${id}`),
+  asset: (id, opts) => get(`/api/assets/${id}`, opts),
   // 整体提交：名称／类型／简介／提示词／别名／标签／范围一次改完。
   // 同一个字段不留第二个编辑入口，所以没有"只改标签"这种半截接口
   updateAsset: (id, body) => send('PUT', `/api/assets/${id}`, body),
@@ -617,7 +661,7 @@ export const api = {
   assetCandidateReview: (aid, jid) => get(`/api/assets/${aid}/candidate-review/${jid}`),
   setAssetCandidateReview: (aid, jid, body) => send('PUT', `/api/assets/${aid}/candidate-review/${jid}`, body),
   batchImportAssetCandidates: (aid, body) => send('POST', `/api/assets/${aid}/generated-images/batch`, body),
-  assetShots: (id) => get(`/api/assets/${id}/shots`),
+  assetShots: (id, opts) => get(`/api/assets/${id}/shots`, opts),
   deleteAsset: (id) => send('DELETE', `/api/assets/${id}`),
   batchDeleteAssets: (pid, assetIds) => send('POST', `/api/projects/${pid}/assets/batch-delete`, { asset_ids: assetIds }),
   uploadAssetImage: (id, file) => {
@@ -631,9 +675,9 @@ export const api = {
 
   // 资产增强（0033）：人物档案、命名形态、生成与产物导入。
   // 视图里不散落裸 fetch——同一个接口的错误处理要只有一份。
-  assetProfile: (id) => get(`/api/assets/${id}/character-profile`),
+  assetProfile: (id, opts) => get(`/api/assets/${id}/character-profile`, opts),
   saveAssetProfile: (id, body) => send('PUT', `/api/assets/${id}/character-profile`, body),
-  assetVariants: (id) => get(`/api/assets/${id}/variants`),
+  assetVariants: (id, opts) => get(`/api/assets/${id}/variants`, opts),
   createAssetVariant: (id, body) => send('POST', `/api/assets/${id}/variants`, body),
   updateAssetVariant: (vid, body) => send('PUT', `/api/asset-variants/${vid}`, body),
   // 204 没有响应体，toJson 已经认这个情况（回 null）
@@ -650,8 +694,9 @@ export const api = {
   },
   deleteAssetVariantImage: (vid, path) => send('DELETE', `/api/asset-variants/${vid}/images?path=${encodeURIComponent(path)}`),
   assetGenerationSubmit: (pid, body) => send('POST', `/api/projects/${pid}/asset-generations`, body),
+  previewAssetGeneration: (pid, aid, body) => send('POST', `/api/projects/${pid}/assets/${aid}/generation-steps/preview`, body),
   enqueueAssetGeneration: (pid, aid, body) => send('POST', `/api/projects/${pid}/assets/${aid}/generation-steps`, body),
-  assetGenerationSteps: (pid, aid) => get(`/api/projects/${pid}/assets/${aid}/generation-steps`),
+  assetGenerationSteps: (pid, aid, opts) => get(`/api/projects/${pid}/assets/${aid}/generation-steps`, opts),
   retryAssetGenerationStep: (pid, aid, stepId) => send('POST', `/api/projects/${pid}/assets/${aid}/generation-steps/${stepId}/retry`),
   assetRandomCharacter: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/random-character`, body, { timeoutMs: 120_000, ...opts }),
   assetRerollAttribute: (pid, body, opts = {}) => send('POST', `/api/projects/${pid}/assets/reroll-attribute`, body, { timeoutMs: 120_000, ...opts }),
@@ -666,34 +711,50 @@ export const api = {
   // 恒为空，而两侧都是 `catch { gens = [] }`，错误被演成"还没有记录"。
   // 需要读响应头（X-Total-Count 之类）的接口不走 get/send，自己裸 fetch；
   // 现在只有 jobs（列表面板）和 providerValidations（验证历史）这两处。
-  assetGenerations: (pid, assetId, limit = 50) => get(`/api/projects/${pid}/asset-generations?`
-    + new URLSearchParams({ ...(assetId ? { target_asset_id: assetId } : {}), limit })),
+  assetGenerations: (pid, assetId, limit = 50, opts) => get(`/api/projects/${pid}/asset-generations?`
+    + new URLSearchParams({ ...(assetId ? { target_asset_id: assetId } : {}), limit }), opts),
   assetImportImage: (id, body) => send('POST', `/api/assets/${id}/generated-images`, body),
 
   /* ---------- 项目生产工作台（0037） ---------- */
   // 上下文在服务端，不在 localStorage：顶栏、工作台、预检、成片四入口必须认同一个集
   context: () => get('/api/context'),
   setContext: (projectId, episodeId) => send('PUT', '/api/context', { project_id: projectId ?? null, episode_id: episodeId ?? null }),
-  production: (pid, episodeId, includeShotTasks = false) => get(`/api/projects/${pid}/production?`
+  production: (pid, episodeId, includeShotTasks = false, { signal } = {}) => get(`/api/projects/${pid}/production?`
     + new URLSearchParams({ ...(episodeId ? { episode_id: episodeId } : {}),
-      ...(includeShotTasks ? { include_shot_tasks: true } : {}) })),
-  shotWorkbench: (sid, jobId) => get(`/api/shots/${sid}/workbench${jobId ? `?job_id=${encodeURIComponent(jobId)}` : ''}`),
-  extractShotFrame: (sid, body = {}) => send('POST', `/api/shots/${sid}/extract-frame`, body),
-  assetImpact: (id) => get(`/api/assets/${id}/impact`),
+      ...(includeShotTasks ? { include_shot_tasks: true } : {}) }), { signal }),
+  shotWorkbench: (sid, jobId, { signal } = {}) => get(`/api/shots/${sid}/workbench${jobId ? `?job_id=${encodeURIComponent(jobId)}` : ''}`, { signal }),
+  importShotMedia: async (sid, revision, file, key, { target, signal } = {}) => {
+    const body = new FormData();
+    body.append('file', file, file.name);
+    body.append('expected_revision', revision);
+    body.append('request_key', key);
+    if (target) {
+      body.append('expected_seq', target.shotSeq);
+      body.append('expected_episode_id', target.episodeId);
+      body.append('expected_episode_seq', target.episodeSeq);
+    }
+    const result = await request(`/api/shots/${sid}/media`, { method: 'POST', body, signal }, { timeoutMs: 180_000 });
+    if (!Number.isSafeInteger(result?.job_id) || result.job_id < 1) {
+      throw Object.assign(new Error('导入结果未确认，请用原文件重试核实'), { outcomeUnknown: true });
+    }
+    return result;
+  },
+  extractShotFrame: (sid, body = {}) => send('POST', `/api/shots/${sid}/extract-frame`, body, { timeoutMs: 60_000 }),
+  assetImpact: (id, opts) => get(`/api/assets/${id}/impact`, opts),
   precheckShot: (sid, params = {}) => get(`/api/precheck/shot/${sid}?` + new URLSearchParams(params)),
   precheckEpisode: (pid, episodeId, templateId) => get(`/api/projects/${pid}/precheck?` + new URLSearchParams({
       episode_id: episodeId, ...(templateId ? { template_id: templateId } : {}),
     })),
-  compositionPrecheck: (pid, episodeId, subtitlePath) => get(`/api/projects/${pid}/composition-precheck?` + new URLSearchParams({
-      episode_id: episodeId, ...(subtitlePath ? { subtitle_path: subtitlePath } : {}),
+  compositionPrecheck: (pid, episodeId, subtitlePath, mode = 'standard') => get(`/api/projects/${pid}/composition-precheck?` + new URLSearchParams({
+      episode_id: episodeId, mode, ...(subtitlePath ? { subtitle_path: subtitlePath } : {}),
     })),
-  knowledgeAffixes: (pid) => get(`/api/projects/${pid}/knowledge/affixes`),
+  knowledgeAffixes: (pid, opts) => get(`/api/projects/${pid}/knowledge/affixes`, opts),
   knowledgeNotebooklmBundleUrl: (pid) => `/api/projects/${pid}/knowledge/notebooklm-bundle`,
   createKnowledgeAffix: (pid, body) => send('POST', `/api/projects/${pid}/knowledge/affixes`, body),
   updateKnowledgeAffix: (pid, id, body) => send('PUT', `/api/projects/${pid}/knowledge/affixes/${id}`, body),
   deleteKnowledgeAffix: (pid, id) => send('DELETE', `/api/projects/${pid}/knowledge/affixes/${id}`),
-  knowledgeConsistency: (pid, status = '') => get(`/api/projects/${pid}/knowledge/consistency`
-    + (status ? `?status=${encodeURIComponent(status)}` : '')),
+  knowledgeConsistency: (pid, status = '', opts) => get(`/api/projects/${pid}/knowledge/consistency`
+    + (status ? `?status=${encodeURIComponent(status)}` : ''), opts),
   scanKnowledgeConsistency: (pid) => send('POST', `/api/projects/${pid}/knowledge/consistency/scan`, {}),
   resolveKnowledgeIssue: (pid, id, action) => send(
     'POST', `/api/projects/${pid}/knowledge/consistency/${id}/resolve`, { action },

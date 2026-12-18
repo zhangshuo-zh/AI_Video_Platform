@@ -412,14 +412,20 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
     # 真鼠标事件：划过右边缘打开（悬停），点一下页签（浏览器会把焦点留在按钮上），
     # 再把鼠标移开——340ms 后照常收起。守卫如果只写"焦点在里面就不收"，
     # 鼠标用户点一次面板就再也收不掉了。
-    rect = ev("""(() => {
-      const t = document.querySelector('#rd-tabs [data-rd-tab].on').getBoundingClientRect();
-      return JSON.stringify({ x: Math.round(t.x + t.width / 2), y: Math.round(t.y + t.height / 2) });
-    })()""")
-    pos = json.loads(rect)
+    # Escape 刚合起时面板还在平移，不能拿收起中的页签坐标点击展开后的面板。
     cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1430, y=300)
-    hovered = wait_for("document.getElementById('right-dock').classList.contains('open')")
-    time.sleep(0.5)
+    hovered = wait_for("""(() => {
+      const dock = document.getElementById('right-dock');
+      return dock.classList.contains('open') && dock.getBoundingClientRect().right <= innerWidth
+        && !dock.getAnimations().some(a => a.playState === 'running');
+    })()""", timeout=3)
+    pos = ev("""(() => {
+      const dock = document.getElementById('right-dock');
+      const tab = dock.querySelector('#rd-tabs [data-rd-tab].on');
+      const t = tab.getBoundingClientRect();
+      const x = Math.round(t.x + t.width / 2), y = Math.round(t.y + t.height / 2);
+      return { x, y, hit: tab.contains(document.elementFromPoint(x, y)) };
+    })()""")
     cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=pos["x"], y=pos["y"])
     time.sleep(0.2)
     cdp.cmd("Input.dispatchMouseEvent", type="mousePressed", x=pos["x"], y=pos["y"],
@@ -427,11 +433,13 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
     cdp.cmd("Input.dispatchMouseEvent", type="mouseReleased", x=pos["x"], y=pos["y"],
             button="left", clickCount=1)
     time.sleep(0.3)
-    clicked = ev("document.getElementById('right-dock').classList.contains('open')")
+    clicked = pos["hit"] and ev("""document.getElementById('right-dock').classList.contains('open')
+        && document.activeElement.matches('#rd-tabs [data-rd-tab].on')""")
     cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=300, y=420)
-    time.sleep(1.0)
-    checks["mouse_hover_opens_and_leaving_closes"] = bool(hovered and clicked) and ev(
-        "!document.getElementById('right-dock').classList.contains('open')")
+    closed = wait_for("!document.getElementById('right-dock').classList.contains('open')", timeout=2)
+    checks["mouse_hover_opens_and_leaving_closes"] = bool(hovered and clicked and closed)
+    if not checks["mouse_hover_opens_and_leaving_closes"]:
+        print("右侧面板", {"hovered": hovered, "pos": pos, "clicked": clicked, "closed": closed}, flush=True)
 
     # 侧栏同一套（只量悬停开合，不点导航项——点了会换视图）
     cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=6, y=300)

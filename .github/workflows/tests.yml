@@ -171,6 +171,58 @@ jobs:
         working-directory: .
         run: python tools/production_browser_check.py
 
+      - name: 分镜写入、真实截帧与音频定位（空库）
+        working-directory: .
+        run: |
+          python tools/shot_edit_browser_check.py
+          python tools/audio_target_browser_check.py
+
+      - name: 工作台签字、预演交付、作业清单与跨集导航（空库）
+        working-directory: .
+        run: |
+          python tools/production_consistency_browser_check.py
+          python tools/shot_context_browser_check.py
+          python tools/navigation_context_browser_check.py
+          python tools/shot_job_summary_browser_check.py
+
+      - name: 镜头工作区、分镜调序与资产按需加载（空库）
+        working-directory: .
+        run: |
+          python tools/shot_desk_browser_check.py
+          python tools/shot_list_browser_check.py
+          python tools/asset_lazy_browser_check.py
+
+      - name: 制作试点（空库，含真实媒体）
+        working-directory: .
+        run: |
+          python tools/scene_references_browser_check.py
+          python tools/review_issues_browser_check.py
+          python tools/generation_steps_browser_check.py
+          python tools/foley_recipe_browser_check.py
+
+      - name: 原稿导入、镜头素材、台词、字幕与成片审核（空库）
+        working-directory: .
+        run: |
+          python tools/manuscript_browser_check.py
+          python tools/shot_media_browser_check.py
+          node tools/shot_filename_check.mjs
+          python tools/shot_batch_media_browser_check.py
+          python tools/continuity_browser_check.py
+          python tools/issue_work_browser_check.py
+          python tools/issue_rework_draft_browser_check.py
+          python tools/keyframe_board_browser_check.py
+          python tools/segment_rework_browser_check.py
+          python tools/submission_browser_check.py
+          python tools/production_cost_browser_check.py
+          python tools/audio_edit_browser_check.py
+          python tools/subtitle_browser_check.py
+          python tools/final_review_browser_check.py
+          python tools/delivery_quality_browser_check.py
+          python tools/visual_quality_browser_check.py
+          python tools/artifact_binding_browser_check.py
+          python tools/episode_cut_browser_check.py
+          python tools/change_impact_browser_check.py
+
       # 壳的键盘可达性：一级／二级导航与右侧监工浮窗都住在 app.js／right-dock.js，
       # 不用真键盘事件（CDP 输入管线）就验不出"Enter 到底能不能按开"。
       - name: 导航与右侧浮窗键盘可达

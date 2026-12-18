@@ -9,7 +9,8 @@ import {
   rememberLora, rememberedCheckpoint, rememberedInstanceId, rememberedLora,
   resolveComfyAutoLora,
 } from '../comfyui.js';
-import { bindRetryButtons, bindSubChips, confirmDanger, escapeHtml, formatMoney, run, subChipRow } from '../util.js';
+import { bindRetryButtons, bindSubChips, confirmDanger, escapeHtml, run, subChipRow } from '../util.js';
+import { catalogQuote, estimateMicros, modelSpec, paramError, paramValue, quoteMoney, takeCloudQuote } from '../model-submission.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
 import { JOB_ACTIVE, jobTone, publicStatus, validationText } from '../validation.js';
 import { ASSET_KIND_LABELS, unitLabel } from '../enums.js';
@@ -111,7 +112,6 @@ function newDraft(kind = 'character') {
     textMode: 'full', textTargetField: '', sourceExcerpt: '', textParams: {},
     imageTrack: 'local', imageProvider: '', imageModel: '',
     imagePrompt: '', imageVariantId: 0, imageParams: {}, imageProfileId: null,
-    cloudConfirm: false,
     textJob: null, imageJob: null,
     preview: null, candidates: null, jobMeta: null, candidateReview: null, imageHistory: null, variants: [],
     sections: [], reused: false, editing: null,
@@ -164,44 +164,17 @@ function chosenOption(which, d) {
     .find((o) => o.provider === d[`${which}Provider`] && o.model === d[`${which}Model`]) || null;
 }
 
-/** 单价从清单取。没登记价格的档位返回 null，由界面与提交两头都说清楚。 */
-function priceOf(option, modelCode) {
-  const model = (option && option.models || []).find((m) => m.code === modelCode);
-  return (model && model.prices && model.prices[0]) || null;
-}
-
-function paramsOf(option, modelCode) {
-  const model = (option && option.models || []).find((m) => m.code === modelCode);
-  return (model && model.params) || [];
-}
-
-/**
- * 这一档**能不能吃参考图**：只看清单登记过的输入参数（`image_inputs`，
- * 由 adapters 里 `type=="image"` 的参数数出来）。
- * 不按模型名字猜——"I2V"三个字不足以证明 mflux 那一档也能收参考图，它不能。
- * 认不出来就报"清单没登记"，而不是默认"应该支持"。
- */
-function refInputsOf(option, modelCode) {
-  const model = (option && option.models || []).find((m) => m.code === modelCode);
-  return (model && model.image_inputs) || [];
-}
-
-function fmtMoney(micros, currency) {
-  // 原来这一格自己写死 `¥${…toFixed(4)}`：清单里换成美元计价时，界面照样发一个 ¥，
-  // 而那笔钱到底按什么币种扣是供应商那边说了算——对账的数不能靠界面猜币种。
-  // util.formatMoney 才是唯一出口：币种从数据里来，小数位按金额大小自适应。
-  return formatMoney(micros, currency);
-}
-
-/** 云端确认单：数量与单价都取清单默认那一档，页面不自己算价。 */
-function estimateFor(which, d) {
-  if (d[`${which}Track`] !== 'cloud') return null;
-  const option = chosenOption(which, d);
-  const price = priceOf(option, d[`${which}Model`]);
-  if (!price) return null;
-  return { quantity: price.default_quantity || 1, unit: price.unit,
-           unit_price_micros: price.amount_micros, currency: price.currency,
-           source: price.source };
+function costPanel(which, d) {
+  if (d[`${which}Track`] !== 'cloud') return '';
+  const quote = catalogQuote(modelSpec(chosenOption(which, d)), paramsFor(which, d), which === 'image' ? 'image' : null);
+  if (!quote) return '<p class="t-desc">当前规格没有唯一适用的清单价，请选择有报价的模型或调整参数。</p>';
+  const { estimate: e, price } = quote;
+  const unit = escapeHtml(unitLabel(e.unit));
+  return `<p class="t-dim">单价 ${quoteMoney(e.unit_price_micros, e.currency)} / ${unit}
+    · ${e.quantity} ${unit} · 预估 ${quoteMoney(estimateMicros(e), e.currency)}
+    <br>${escapeHtml(price.label || '')} · ${escapeHtml(e.source)}${price.note ? ' · ' + escapeHtml(price.note) : ''}</p>
+    <label class="chk"><input type="checkbox" data-cloud-confirm="${which}">
+    <span>确认本次${which === 'text' ? '文字设定' : '图像生成'}按云端报价计费</span></label>`;
 }
 
 /** 只带清单登记过的参数；没填的与空字符串都不发，让服务端按默认走。 */
@@ -266,7 +239,6 @@ function trackPanel(d, which) {
     : (engines.find((e) => e.hasHealthy)?.provider || engines[0]?.provider || '');
   const filteredList = activeProvider ? list.filter((o) => o.provider === activeProvider) : list;
   const chosen = chosenOption(which, d);
-  const price = chosen ? priceOf(chosen, d[`${which}Model`]) : null;
   const title = capability === 'text' ? '文本模型' : '图像模型';
   const engineOpts = engines.map((e) => {
     const mark = e.hasHealthy ? `（${e.count}）` : `（${e.count} · 不可用）`;
@@ -293,20 +265,6 @@ function trackPanel(d, which) {
   const why = chosen
     ? `<p class="t-dim">状态：<span class="chip ${chosen.state === 'ok' ? 'green' : 'amber'}">${escapeHtml(chosen.state)}</span> · ${escapeHtml(validationText(chosen.validation))}${chosen.validationAt ? `（${escapeHtml(chosen.validationAt)}）` : ''}</p>`
     : (list.length ? '<p class="t-dim">请选择可用模型槽位。</p>' : '');
-  const cost = d[`${which}Track`] === 'cloud'
-    ? (price
-      ? `<p class="t-dim">单价 ${fmtMoney(price.amount_micros, price.currency)}`
-        + ` / ${escapeHtml(unitLabel(price.unit))}`
-        + `｜预计 ${price.default_quantity ?? '—'} ${escapeHtml(unitLabel(price.unit))}`
-        + ` ≈ ${fmtMoney((price.default_quantity || 0) * price.amount_micros, price.currency)}`
-        + `｜出处：${escapeHtml(price.source)}</p>`
-      : `<p class="t-desc">这一档没登记计价，不能提交云端计费作业。</p>`)
-    : '';
-  const confirm = d[`${which}Track`] === 'cloud'
-    ? `<label class="chk"><input type="checkbox" data-cloud-confirm="${which}"
-        ${d.cloudConfirm ? 'checked' : ''}>
-      <span>我已知晓云端模型调用可能产生费用，并确认本次提交</span></label>`
-    : '';
   return `
     <div class="as-track">
       <div class="as-actions" style="gap:6px">
@@ -324,7 +282,8 @@ function trackPanel(d, which) {
           <option value="">${filteredList.length ? '选择模型' : '这一轨没有槽位'}</option>${opts}
         </select>
       </div>
-      ${hint}${why}${cost}${confirm}
+      ${hint}${why}
+      <div data-quote="${which}">${costPanel(which, d)}</div>
     </div>`;
 }
 
@@ -458,7 +417,7 @@ function textPanel(d) {
 function paramRows(d, which) {
   const option = chosenOption(which, d);
   if (!option) return '';
-  const params = paramsOf(option, d[`${which}Model`]);
+  const params = modelSpec(option)?.params || [];
   if (!params.length) {
     return '<p class="t-desc">这一档没有登记可调参数；提交时只带提示词。</p>';
   }
@@ -479,8 +438,8 @@ function paramRows(d, which) {
         <label class="chk"><input type="checkbox" data-param="${escapeHtml(key)}"
           ${val ? 'checked' : ''}><span>${escapeHtml(p.note || '')}</span></label>`;
     }
-    const range = p.minimum != null || p.maximum != null
-      ? `（${p.minimum ?? '不限'}—${p.maximum ?? '不限'}）` : '';
+    const range = p.min != null || p.max != null
+      ? `（${p.min ?? '不限'}—${p.max ?? '不限'}）` : '';
     if (p.type === 'str') {
       // 字符串参数给 textarea：单行 input 装不下换行，而"写进结果文件的文本"
       // 这类参数靠的正是一行一个标记的换行。数字与布尔仍按原样给控件。
@@ -502,7 +461,7 @@ function paramRows(d, which) {
 
 function imagePanel(d) {
   const option = chosenOption('image', d);
-  const refs = option ? refInputsOf(option, d.imageModel) : [];
+  const refs = modelSpec(option)?.image_inputs || [];
   const refNote = !option ? ''
     : (refs.length
       ? `<p class="t-desc">这一档登记了参考图输入参数（${escapeHtml(refs.join('／'))}）。`
@@ -858,7 +817,6 @@ export default {
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     const clearImageProfile = () => {
       d.imageProfileId = null;
-      d.cloudConfirm = false;
     };
     // 判活问的是"本视图自己渲染出来的那一格还在不在"，不是 body 里有没有 root
     const alive = (sel) => Boolean(root.querySelector(sel));
@@ -881,7 +839,7 @@ export default {
     // 页头那一排工作区 chip 必须在这里绑：≤860px 时侧栏二级导航整块隐藏，
     // 而这三个工作区各有各的页头——以前只有「资产库」自己画了切换器，
     // 人从资产库切进「资产创作」之后，窄屏上就再也回不去了（2026-11-04 实测）。
-    bindSubChips(root, (i) => { setWsIndex(i); refresh(); });
+    bindSubChips(root, setWsIndex);
     // 「知道了」不在这里绑：那颗钮在 #as-notice 里，而 #as-notice 每 tick 被重画一次，
     // 绑在 mount 就等于"作业在飞时关不掉"。它住在 bindLive() 里（见那个函数末尾）。
 
@@ -977,26 +935,17 @@ export default {
       d.imageVariantId = Number(e.target.value) || 0;
       refresh();
     });
-    root.querySelectorAll('[data-param]').forEach((el) => {
-      el.addEventListener('change', () => {
-        // data-param 带轨名前缀（text|temperature、image|width）：两条轨都可能有
-        // 同名参数，混在一个对象里就成了"改图像的宽度顺手改了文字"
-        const [which, name] = el.dataset.param.split('|');
-        const bag = d[`${which}Params`] ||= {};
-        if (el.type === 'checkbox') {
-          bag[name] = el.checked;
-        } else if (el.type === 'number') {
-          // 数字档必须按数字发：清单的类型检查认的是 float/int，
-          // 把 "640" 当字符串发过去会被判成"类型应为 int"，人看到的是参数报错而不是自己填错了
-          const n = Number(el.value);
-          bag[name] = el.value === '' || Number.isNaN(n) ? el.value : n;
-        } else {
-          bag[name] = el.value;
-        }
-      });
-    });
-    root.querySelectorAll('[data-cloud-confirm]').forEach((el) => {
-      el.addEventListener('change', () => { d.cloudConfirm = el.checked; });
+    root.querySelectorAll('[data-param]').forEach(el => {
+      const [which, name] = el.dataset.param.split('|');
+      const spec = modelSpec(chosenOption(which, d));
+      const type = spec?.params?.find(p => p.name === name)?.type;
+      const changed = () => {
+        (d[`${which}Params`] ||= {})[name] = paramValue(el, type);
+        const panel = root.querySelector(`[data-quote="${which}"]`);
+        if (panel) panel.innerHTML = costPanel(which, d);
+      };
+      el.addEventListener('input', changed);
+      el.addEventListener('change', changed);
     });
     const imgTplSel = root.querySelector('#as-img-template');
     if (imgTplSel) {
@@ -1134,6 +1083,20 @@ export default {
     /* ---------- 提交生成 ---------- */
     const submit = async (which, body) => {
       if (d[which === 'text' ? 'busyText' : 'busyImage']) return;
+      const spec = modelSpec(chosenOption(which, d));
+      const problem = paramError(spec, body.params);
+      if (problem) { d.notice = problem; patchStatus(root, d); return; }
+      if (body.execution_mode === 'cloud') {
+        const quote = catalogQuote(spec, body.params, which === 'image' ? 'image' : null);
+        const check = root.querySelector(`[data-cloud-confirm="${which}"]`);
+        const accepted = takeCloudQuote(check, quote?.estimate);
+        if (!accepted) {
+          d.notice = quote ? '请先确认本次云端费用。' : '这组参数没有适用的清单价格，请核对模型。';
+          patchStatus(root, d);
+          return;
+        }
+        Object.assign(body, accepted);
+      }
       d[which === 'text' ? 'busyText' : 'busyImage'] = true;
       patchStatus(root, d);
       let out = null;
@@ -1154,8 +1117,6 @@ export default {
         ? `这次的内容和已在队列里的作业 #${out.job_id} 完全一样，平台没有重复排队。`
             + '要再来一批请点「换一批」或改提示词。'
         : `已排进队列：作业 #${out.job_id}（${publicStatus(out.status)}）`;
-      // 确认是一次性的：下一次云端提交要重新勾一次，不然就成了"一直有效"的授权
-      d.cloudConfirm = false;
       refresh();      // 新作业要换的不只是状态：幂等回显与按钮文案也跟着变
     };
 
@@ -1173,7 +1134,6 @@ export default {
         draft_consistency_prompt: d.targetId > 0 ? '' : d.consistency,
         execution_mode: d.textTrack, provider_code: d.textProvider,
         model_code: d.textModel, params: paramsFor('text', d),
-        estimate: estimateFor('text', d), user_confirmed_cloud: d.cloudConfirm,
       };
       if (nonce) head.idempotency_key = nonce;
       return head;
@@ -1196,7 +1156,6 @@ export default {
         model_code: d.imageModel,
         ...(d.imageProvider === 'comfyui' && d.imageInstanceId > 0 ? { engine_instance_id: d.imageInstanceId } : {}),
         params: paramsFor('image', d),
-        estimate: estimateFor('image', d), user_confirmed_cloud: d.cloudConfirm,
       };
       if (nonce) body.idempotency_key = nonce;
       return body;
@@ -1479,7 +1438,6 @@ function bindCandidateReview(root, d) {
         d.imagePrompt = job.prompt_snapshot;
         d.imageParams = { ...job.params };
         d.imageProfileId = null;
-        d.cloudConfirm = false;
         d.dirty = true;
         d.notice = '已填回该候选所属作业的参数和提示词，可调整后点「换一批」。';
       }

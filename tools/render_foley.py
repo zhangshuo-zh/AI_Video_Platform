@@ -4,9 +4,13 @@ import argparse
 import json
 import subprocess
 import wave
+import sys
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app" / "backend"))
+from composition.foley_recipe import groups_for  # noqa: E402
 
 RATE = 48000
 
@@ -21,6 +25,7 @@ def write_wave(path, signal):
 
 def render(manifest, destination):
     recipe = json.loads(manifest.read_text())
+    groups = groups_for(recipe)
     duration = recipe["duration"]
     count = round(duration * RATE)
     if count < 1200:
@@ -80,21 +85,24 @@ def render(manifest, destination):
             length, attack, release = shape
             duck_db += depth*np.clip(relative/attack, 0, 1)*np.clip((length-relative)/release, 0, 1)
     ambience_gain *= 10**(-duck_db[:,None]/20)
-    tail_at, tail_duration = recipe["ring_tail"]
-    tail = np.clip((time-tail_at)/tail_duration, 0, 1)
-    tracks["ring"] *= ((.5+.5*np.cos(np.pi*tail))**.8)[:,None]
-    surf, wind = tracks["surf"], tracks["wind"]
-    bed = (surf+wind)*ambience_gain
-    master = bed+tracks["steps"]+tracks["cloth"]+tracks["disc"]+tracks["ring"]
+    stems = {}
+    for name, group in groups.items():
+        stem = sum(tracks[key] for key in group["members"])
+        if group.get("duck"):
+            stem *= ambience_gain
+        if "tail" in group:
+            tail_at, tail_duration = group["tail"]
+            tail = np.clip((time-tail_at)/tail_duration, 0, 1)
+            stem *= ((.5+.5*np.cos(np.pi*tail))**.8)[:,None]
+        stems[group.get("output", name)] = stem
+    master = sum(stems.values())
     edges = fade(time/.025)*fade((duration-time)/.4)
     master *= edges
     peak = np.max(np.abs(master))
-    gain = .72/peak if peak else 1
+    gain = recipe.get("preview_gain", .72/peak if peak else 1)
     destination.mkdir(parents=True, exist_ok=True)
     write_wave(destination/"master.wav", master*gain)
-    for name, signal in {"surf":surf*ambience_gain,"wind":wind*ambience_gain,
-                         "action":tracks["steps"]+tracks["cloth"]+tracks["disc"],
-                         "resonance":tracks["ring"]}.items():
+    for name, signal in stems.items():
         write_wave(destination/f"{name}.wav", signal*edges*gain)
 
 
@@ -107,7 +115,9 @@ def main():
     args = parser.parse_args()
     render(args.manifest, args.output_directory)
     if args.video:
-        gain = json.loads(args.manifest.read_text()).get("master_gain_db", 0)
+        recipe = json.loads(args.manifest.read_text())
+        # Browser snapshots already include the master trim in the reference gain.
+        gain = 0 if "preview_gain" in recipe else recipe.get("master_gain_db", 0)
         subprocess.run([
             args.ffmpeg, "-v", "error", "-y", "-i", str(args.video),
             "-i", str(args.output_directory / "master.wav"), "-map", "0:v", "-map", "1:a",

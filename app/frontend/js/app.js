@@ -6,8 +6,8 @@ import { mountHelpTips } from './help-tips.js';
 import { MODULES, subIcon } from './modules.js';
 import { store } from './store.js';
 import { api } from './api.js';
-import { renderView, currentViewId } from './router.js';
-import { setParam, setSub } from './navstate.js';
+import { gotoEntry } from './goto.js';
+import { canVisit as allowed, renderView as goView, refreshView } from './router.js';
 import { escapeHtml, announce, setInert } from './util.js';
 import { applyPicks, restorePicks } from './pick.js';
 import { mountNotifications, stopNotifications } from './notifications.js';
@@ -96,11 +96,6 @@ function paintWorker() {
 
 /* ---------------- 侧栏 ---------------- */
 
-function allowed(entry) {
-  // perms 是"任一即可"；没有 perms 的模块人人可见
-  return !entry?.perms || entry.perms.some((code) => store.can(code));
-}
-
 function buildNav() {
   const nav = document.getElementById('nav');
   // 没权限的模块连入口都不给（真正的拦截在服务端，这里只是别让人白点）
@@ -135,25 +130,20 @@ function buildNav() {
   }).join('');
 }
 
-// 渲染完再同步顶栏：项目中心的 render 会重拉列表，当前项目被删或归档时会换人，
-// 只同步一次的话顶部还挂着旧项目名。所有"换视图"的入口都走这里。
-async function goView(id) {
-  await renderView(id);
-  syncChrome();
-}
-
-function resolveHashView(fallback = 'overview') {
-  const [rawView, rawSub, rawDeep] = (location.hash.replace('#', '') || fallback).split('/');
+function goHashView(event) {
+  if (event && event.newURL !== location.href) return;
+  const fallback = store.can('project:read') ? 'production' : 'overview';
+  const [rawView, rawSub, deep] = (location.hash.replace('#', '') || fallback).split('/');
   const entry = MODULES.find((m) => m.id === rawView);
   const view = (entry && !allowed(entry)) ? 'overview' : rawView;
-  if (rawSub !== undefined && rawSub !== '') setSub(view, Number(rawSub));
+  const rawDeep = view === 'shot' && !deep && /^a[1-9]\d*$/.test(rawSub) ? rawSub : deep;
+  const options = { param: undefined, fromHash: true, previousURL: event?.oldURL, requestedURL: event?.newURL };
+  if (view === rawView && rawSub !== undefined && rawSub !== '') options.sub = Number(rawSub);
   // a57 这种写法：只有数字部分认，别的都当没给（粘错地址不该渲染出一个空详情壳）
-  if (view === rawView && (/^a\d+$/.test(rawDeep || '') || (view === 'assets' && rawDeep === 'anew'))) {
-    setParam(view, rawDeep === 'anew' ? 'new' : Number(rawDeep.slice(1)));
-  } else if (!rawDeep) {
-    setParam(view, undefined);
+  if (view === rawView && ((/^a[1-9]\d*$/.test(rawDeep || '') && Number.isSafeInteger(Number(rawDeep.slice(1)))) || (view === 'assets' && rawDeep === 'anew'))) {
+    options.param = rawDeep === 'anew' ? 'new' : Number(rawDeep.slice(1));
   }
-  return view;
+  return goView(view, options);
 }
 
 function bindNav() {
@@ -165,16 +155,11 @@ function bindNav() {
       const group = sub.closest('.nav-sub');
       const index = [...group.querySelectorAll('.sub')].indexOf(sub);
       const viewId = sub.closest('.nav-group').querySelector('.nav-item').dataset.v;
-      group.querySelectorAll('.sub').forEach((x) => x.classList.remove('on'));
-      sub.classList.add('on');
-      setSub(viewId, index);
-      // 点侧栏（含二级标签）＝回列表：详情参数不清掉的话，
-      // 从资产详情点"资产中心"会停在原来那条资产上，看着像侧栏没反应
-      setParam(viewId, undefined);
-      goView(viewId);
+      // 编辑取消时保留当前页签和详情。路由落地后再同步高亮。
+      gotoEntry({ module: viewId, sub: index });
       return;
     }
-    if (item) { setParam(item.dataset.v, undefined); goView(item.dataset.v); }
+    if (item) gotoEntry({ module: item.dataset.v });
   };
   nav.addEventListener('click', (e) => {
     activate(e.target.closest('.sub'), e.target.closest('.nav-item'));
@@ -723,7 +708,7 @@ function setupPalette() {
     if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
     if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
     if (e.key === 'Enter' && shown[index]) {
-      goView(shown[index].id);
+      gotoEntry({ module: shown[index].id });
       close();
     }
   });
@@ -731,7 +716,7 @@ function setupPalette() {
   pal.addEventListener('click', (e) => { if (e.target === pal) close(); });
   list.addEventListener('click', (e) => {
     const it = e.target.closest('.pal-item');
-    if (it) { goView(it.dataset.v); close(); }
+    if (it) { gotoEntry({ module: it.dataset.v }); close(); }
   });
 }
 
@@ -1071,8 +1056,7 @@ function setupDockSidebar() {
     const btn = subBtn || titleBtn;
     if (!btn) return;
     const viewId = btn.dataset.v;
-    if (subBtn) setSub(viewId, Number(subBtn.dataset.subIdx));
-    setParam(viewId, undefined);
+    const sub = subBtn ? Number(subBtn.dataset.subIdx) : undefined;
     if (e.detail === 0 && isDockMode()) {
       const back = nav.querySelector(`.nav-item[data-v="${CSS.escape(viewId)}"]`);
       hideFlyout();
@@ -1080,7 +1064,7 @@ function setupDockSidebar() {
     } else {
       closeDock();
     }
-    goView(viewId);
+    gotoEntry({ module: viewId, sub });
   });
 
   // 浮卡里的键盘退路：←／Esc 收起浮卡、焦点回到刚才那个一级项。
@@ -1271,15 +1255,14 @@ async function startApp() {
   await store.loadContext();
   buildNav();
   syncChrome();
-  const view = resolveHashView(store.can('project:read') ? 'production' : 'overview');
-  await renderView(view);
+  await goHashView();
 }
 
 async function boot() {
   mountHelpTips();
   setupTheme();       // 要在问身份之前：未登录时能看见的只有闸门里那枚切换钮
   setupDockSidebar();
-  setupRightQueueDock({ isReady: () => appStarted, onNavigate: goView });
+  setupRightQueueDock({ isReady: () => appStarted, onNavigate: gotoEntry });
   // 通知铃铛（0049）：DOM 就绪就能挂；未登录时接口 401，refresh 内部 catch
   // 掉、不显示角标——所以不必等身份回来。
   mountNotifications();
@@ -1294,21 +1277,28 @@ async function boot() {
   // 视图自己的 render 可能改当前项目（项目中心进入时会重拉列表，当前项被删或归档
   // 就退回在产第一个）。所以渲染完要再同步一次顶栏——先同步的那次拿的是旧状态，
   // 会出现"列表里已经没有这个项目、顶栏还写着它"。
-  window.addEventListener('app:go', (e) => goView(e.detail));
-  window.addEventListener('hashchange', () => {
+  window.addEventListener('app:context', syncChrome);
+  window.addEventListener('app:go', (e) => gotoEntry({ module: e.detail }));
+  window.addEventListener('hashchange', (event) => {
     if (!appStarted) return;
-    void goView(resolveHashView(store.can('project:read') ? 'production' : 'overview'));
+    void goHashView(event);
   });
   // 轻提示的统一出口：视图只派事件，不各自攒一个浮层
   window.addEventListener('app:toast', (e) => toast(e.detail?.text || '', e.detail?.kind || 'info'));
   let refreshTimer = 0;
-  window.addEventListener('app:refresh', () => {
+  window.addEventListener('app:refresh', (event) => {
     // 一次操作常连发两三条（保存 + 刷新列表 + 切集）。合并成一次重绘，
     // 既少闪一下，也不让刚恢复的焦点被下一次重绘再冲掉。
     clearTimeout(refreshTimer);
+    // 用户直接选集同样代表一次新导航，不让它在防抖期内落到后续点击之后。
+    if (event.detail?.selection) {
+      syncChrome();
+      void refreshView({ selection: true });
+      return;
+    }
     refreshTimer = setTimeout(async () => {
       syncChrome();
-      await goView(currentViewId() || 'overview');
+      await refreshView();
     }, 80);
   });
   // 会话过期的出口（W02-a）：api.js 认到 401 就派这条。原来只有启动那一次

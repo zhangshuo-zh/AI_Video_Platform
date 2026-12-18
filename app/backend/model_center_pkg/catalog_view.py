@@ -4,10 +4,9 @@ import adapters
 from typing import Any
 from repositories.providers import providers
 from .slots import _SLOT_MODELS
-import engines
 from repositories.model_center import model_center
 from .labels import _tags_of
-from .slots import _find_adapter, _health_of, _manifest_axis, _slot_current_model, _status_detail_of, _status_of, health_row
+from .slots import _find_adapter, _health_of, _manifest_axis, _slot_current_model, _status_detail_of, _status_of
 from .verification import _kinds_of, _verification_index, verified_kinds
 
 
@@ -261,6 +260,9 @@ def _orphan_row(reg, *, probe: bool = False, verification: dict | None = None) -
         kinds = _kinds_of(verification, reg["capability"], reg["backend"],
                           reg["provider"], reg["model_code"])
     spec: dict = {"image_inputs": [], "params": [], "prices": []}
+    health = _health_of(reg, probe)
+    detail = ("清单里没有这个 provider／这一档：参数不猜、运行方式不猜，提交侧会被拒"
+              + ("（已有验证记录，但清单缺规格这件事不变）" if kinds else ""))
     return {
         "kind": "orphan", "capability": reg["capability"], "backend": reg["backend"],
         "provider": reg["provider"], "provider_label": "",
@@ -278,13 +280,10 @@ def _orphan_row(reg, *, probe: bool = False, verification: dict | None = None) -
         "key_env_hint": adapter.key_env if adapter else "",
         "image_inputs": [], "params": [],
         "tags": _tags_of(reg["capability"], spec, reg, kinds),
-        "health": adapters.health(health_row(reg), probe_service=probe,
-                                 probe_timeout=engines.LIST_TIMEOUT_SECONDS),
+        "health": health,
         "validation_kinds": sorted(kinds),
-        "status": "registration_only",
-        "status_detail": "清单里没有这个 provider／这一档：参数不猜、运行方式不猜，"
-                         "提交侧会被拒"
-                         + ("（已有验证记录，但清单缺规格这件事不变）" if kinds else ""),
+        "status": "registration_only" if reg["enabled"] else "disabled",
+        "status_detail": detail if reg["enabled"] else health["detail"],
         "created_at": reg["created_at"], "updated_at": reg["updated_at"],
     }
 

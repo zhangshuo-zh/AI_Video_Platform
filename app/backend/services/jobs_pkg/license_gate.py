@@ -14,6 +14,9 @@ _COMMERCIAL_TYPES = {"apache2", "mit", "commercial_ok", "comm_under_5m"}
 
 def check_model_licenses(project_id: int, capability: str, mode: str, provider: str,
                          model: str, params: dict) -> None:
+    if mode == "local" and (params.get("lora") or params.get("workflow_json")):
+        from services.training_pkg.lora_use import check_release
+        check_release(params)
     adapter = adapters.find(capability, mode, provider)
     names = {provider}
     if adapter:

@@ -2,7 +2,7 @@
 
 三条纪律跟着任务书走：
 
-1. **只读**。这一族接口不建作业、不改状态、不签字；写操作仍归各自模块
+1. **读写分离**。看板不建作业、不签字。变更处理单独记理由或创建返工问题，执行仍归各自模块
    （提交在生成中心、签字在审核中心、合成在成片中心）。工作台只是把它们
    的数字摊在一屏上。
 2. **上下文不是权限**。`/api/context` 存的是"这个人上次站在哪一集"，
@@ -12,15 +12,20 @@
    界面上不许再算第二遍——否则"工作台说 3 镜待生成、生成中心说 4 条排队"
    这种事故迟早会来。
 """
-from fastapi import APIRouter, Depends, HTTPException, Query
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 import access
 import precheck
 import production
 from deps import require_permission, require_user
-from models import ContextIn, ContextOut, PrecheckOut, ProjectProductionOut, ShotWorkbenchOut
+from models import ContextIn, ContextOut, PrecheckOut, ProjectProductionOut, ShotWorkbenchOut, VideoForecast
 from repositories.content import episodes
 from repositories.context import context
+from production_pkg.delivery import episode_deliveries
+from production_pkg.changes import ChangeAction, act, episode_changes
 
 router = APIRouter(prefix="/api", tags=["production"])
 
@@ -29,6 +34,29 @@ def _view(row) -> dict:
     if row is None:
         return {"project_id": None, "episode_id": None}
     return {"project_id": row["project_id"], "episode_id": row["episode_id"]}
+
+
+@router.get("/projects/{project_id}/video-forecast", response_model=VideoForecast)
+def video_forecast(project_id: int, hourly_rate: Decimal | None = Query(None, ge=0, le=1_000_000, decimal_places=6),
+                   user=Depends(require_permission("job:read"))) -> dict:
+    from services.production_pkg.forecast import options
+
+    access.ensure(user, project_id, "read")
+    return options(project_id, hourly_rate)
+
+
+@router.get("/episodes/{episode_id}/change-impact")
+def changes(episode_id: int, user=Depends(require_permission("job:read")),
+            _=Depends(require_permission("review:read"))) -> dict:
+    project = access.ensure_by("episode", episode_id, user, "read", "分集")
+    return episode_changes(project["id"], episode_id)
+
+
+@router.post("/episodes/{episode_id}/change-impact")
+def change_decision(episode_id: int, payload: ChangeAction, user=Depends(require_permission("review:sign")),
+                    _=Depends(require_permission("job:read"))) -> dict:
+    project = access.ensure_by("episode", episode_id, user, "write", "分集")
+    return act(project["id"], episode_id, payload, user["id"])
 
 
 @router.get("/context", response_model=ContextOut)
@@ -72,7 +100,7 @@ def put_context(payload: ContextIn, user=Depends(require_user)) -> dict:
 
 
 @router.get("/projects/{project_id}/production", response_model=ProjectProductionOut)
-def project_production(project_id: int, episode_id: int | None = None,
+def project_production(request: Request, project_id: int, episode_id: int | None = None,
                        include_shot_tasks: bool = False,
                        user=Depends(require_permission("project:read"))
                        ) -> ProjectProductionOut:
@@ -86,9 +114,18 @@ def project_production(project_id: int, episode_id: int | None = None,
             target = row["episode_id"]
     if target is None and eps:
         target = int(eps[0]["id"])
-    overview = production.project_overview(project_id, current_episode_id=target)
-    board = (production.episode_board(project_id, int(target), include_shot_tasks=include_shot_tasks)
+    # 概览和当前集必须使用同一份产物清单与签字，避免重复查盘和读到不同版本。
+    deliveries = episode_deliveries(project_id)
+    overview = production.project_overview(project_id, current_episode_id=target,
+                                           episode_rows=eps, deliveries=deliveries)
+    board = (production.episode_board(project_id, int(target), include_shot_tasks=include_shot_tasks,
+                                       delivery=deliveries.get(target))
              if target is not None else {"stages": [], "next_tasks": []})
+    if board.get("handoffs"):
+        permissions = request.state.permissions
+        board["handoffs"] = [item for item in board["handoffs"]
+                             if (not item.get("job_id") or "job:read" in permissions)
+                             and (not item.get("audio_kind") or "audio:read" in permissions)]
     # `stats` 挂在这同一条接口上而不是新开一条：项目工作台一次读取就该同时给出
     # 「走到哪」与「跑了多少、花了多少、还要多久」；开两条迟早一处新一处旧。
     # 空板时 `episode_board` 只给 `{"stages": [], "next_tasks": []}`，
@@ -146,6 +183,7 @@ def episode_precheck_api(project_id: int, episode_id: int,
 @router.get("/projects/{project_id}/composition-precheck", response_model=PrecheckOut)
 def composition_precheck_api(project_id: int, episode_id: int,
                              subtitle_path: str | None = None,
+                             mode: Literal["standard", "animatic"] = "standard",
                              user=Depends(require_permission("job:read"))) -> dict:
     """合成前预检（11 项）。点「新建成片」之前先跑它，阻塞项直接定位到镜。"""
     access.ensure(user, project_id, "read")
@@ -153,7 +191,7 @@ def composition_precheck_api(project_id: int, episode_id: int,
     # 11 项里的 10 项才轮到归属检查。
     access.ensure_by("episode", episode_id, user, "read", "集")
     return precheck.composition_precheck(project_id, episode_id,
-                                         subtitle_path=subtitle_path)
+                                         subtitle_path=subtitle_path, mode=mode)
 
 
 @router.get("/shots/{shot_id}/workbench", response_model=ShotWorkbenchOut)

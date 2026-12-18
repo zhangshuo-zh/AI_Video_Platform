@@ -10,16 +10,9 @@ from composition.media_response import TemporaryMediaResponse
 from starlette.responses import FileResponse
 
 from config import FFMPEG_BIN
+from media_upload import MAX_VIDEO, save_upload
 
-MAX_VIDEO = 128 * 1024**2
 MAX_AUDIO = 48_000 * 4 * 120 + 1024
-
-
-def _copy(upload: UploadFile, destination: Path, limit: int) -> None:
-    if upload.size is None or not 0 < upload.size <= limit:
-        raise HTTPException(413, "文件超过混合拟音预览大小限制")
-    with destination.open("wb") as target:
-        shutil.copyfileobj(upload.file, target, length=1024**2)
 
 
 def mux(video: UploadFile, audio: UploadFile) -> FileResponse:
@@ -30,8 +23,8 @@ def mux(video: UploadFile, audio: UploadFile) -> FileResponse:
         directory = Path(lifetime.enter_context(TemporaryDirectory(prefix="fv-foley-")))
         picture, sound, result = [directory / name for name in ("video.mp4", "mix.wav", "preview.mp4")]
         try:
-            _copy(video, picture, MAX_VIDEO)
-            _copy(audio, sound, MAX_AUDIO)
+            save_upload(video, picture, MAX_VIDEO, "文件超过混合拟音预览大小限制")
+            save_upload(audio, sound, MAX_AUDIO, "文件超过混合拟音预览大小限制")
             subprocess.run([
                 ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file",
                 "-f", "mov", "-i", str(picture), "-protocol_whitelist", "file",

@@ -5,8 +5,11 @@ from workspace import PathError
 import jobfiles
 import json
 import services
+from services.artifact_state import load_artifact_states, media_index
+from services.media_selection import input_media_path, matches_output
 
 from repositories.documents import documents as docs
+from repositories.compositions import compositions
 from repositories.jobs import jobs as job_repo
 from repositories.reviews import reviews
 
@@ -41,8 +44,25 @@ def _find_approval(node: dict, node_input: dict):
         job = job_repo.get(job_id)
         if job is None:
             return None
-        version = services.artifact_version(job)
-        signs = reviews.signs(reviews.JOB, job_id, version)
+        state = load_artifact_states([job], project_id=job["project_id"])[job["id"]]
+        export = node["node_type"] == "export_review"
+        sign = state.whole_sign if export else state.sign
+        if sign is None or sign["decision"] not in ("approved", "rejected"):
+            return None
+        if sign["decision"] == "rejected":
+            return dict(sign)
+        if export:
+            comp = compositions.by_job(job["id"])
+            if not state.whole_approved or comp is None or not matches_output(state, comp):
+                return None
+        elif not state.approved:
+            # 纯演练的 mock 节点可以验收文本报告。报告只推进演练，绝不作为媒体接力。
+            if (job["provider_code"] == "mock" and sign["anchor"] == "artifact"
+                    and all(item["exists"] and item["size"] > 0 for item in state.manifest)
+                    and media_index(state.manifest, job["capability"]) is None):
+                return dict(sign)
+            return None
+        return {**dict(sign), "binding": state.binding}
     for sign in signs:
         if sign["decision"] in ("approved", "rejected"):
             return dict(sign)
@@ -62,12 +82,25 @@ def _idempotency_key(run, node: dict) -> str:
 
 
 
-def _upstream_image(node: dict, by_key: dict) -> str | None:
-    """顺着依赖往上找一张关键帧，返回经过边界校验的绝对路径。
+def _review_binding(node) -> dict:
+    """已签节点冻结签字及文件身份。旧节点至少应与原签字行相符。"""
+    if not node["review_id"]:
+        return {}
+    try:
+        output = json.loads(node["output_json"] or "{}")
+    except (TypeError, ValueError):
+        output = {}
+    result = {"review_id": node["review_id"]}
+    if isinstance(output, dict):
+        for name in ("artifact_index", "artifact_version", "sha256", "review_anchor"):
+            if name in output:
+                result[name] = output[name]
+    return result
 
-    直接依赖通常是审核节点（它自己不挂 Job），所以要往上多走几层；
-    只认 `image_generate` 的产物——把音频或视频文件当参考图喂进去是另一种事故。
-    """
+
+def _upstream_source(node: dict, by_key: dict, capability: str) -> tuple[int | None, dict]:
+    """遇到已审节点沿用当时签过的文件。没有审核节点才使用生成作业的当前选件。"""
+    gate = "image_review" if capability == "image" else "shot_review"
     seen: set[str] = set()
     stack = _deps_of(node)
     while stack:
@@ -79,45 +112,38 @@ def _upstream_image(node: dict, by_key: dict) -> str | None:
         if not up:
             continue
         up_map = dict(up)
-        if up_map.get("node_type") == "image_generate" and up_map.get("job_id"):
-            job = job_repo.get(up_map["job_id"])
-            if job is not None and job["status"] == "succeeded":
-                target = jobfiles.artifact_at(job["result_paths_json"], 0)
-                if target is not None:
-                    return str(target)
+        if up_map.get("node_type") == gate and up_map.get("review_id"):
+            try:
+                job_id = json.loads(up_map["input_json"])["job_id"]
+            except (KeyError, TypeError, ValueError):
+                return None, _review_binding(up_map)
+            return job_id, _review_binding(up_map)
+        if up_map.get("node_type") == f"{capability}_generate" and up_map.get("job_id"):
+            return int(up_map["job_id"]), {}
         stack += _deps_of(up)
-    return None
+    return None, {}
 
 
+def _upstream_media(node: dict, by_key: dict, capability: str) -> str | None:
+    jid, binding = _upstream_source(node, by_key, capability)
+    if jid is None and not binding:
+        return None
+    job = job_repo.get(jid) if jid else None
+    if job is None or job["status"] != "succeeded" or job["capability"] != capability:
+        return ""
+    return input_media_path(job, binding)
+
+
+def _upstream_image(node: dict, by_key: dict) -> str | None:
+    """关键帧使用经过边界校验的绝对路径。"""
+    rel = _upstream_media(node, by_key, "image")
+    target = jobfiles.resolve_artifact(rel) if rel else None
+    return str(target) if target else None
 
 
 def _upstream_video(node: dict, by_key: dict) -> str | None:
-    """顺着依赖往上找一条镜头视频产物相对路径/绝对路径，给对口型节点用。"""
-    seen: set[str] = set()
-    stack = _deps_of(node)
-    while stack:
-        key = stack.pop()
-        if key in seen:
-            continue
-        seen.add(key)
-        up = by_key.get(key)
-        if not up:
-            continue
-        up_map = dict(up)
-        if up_map.get("node_type") == "video_generate" and up_map.get("job_id"):
-            job = job_repo.get(up_map["job_id"])
-            if job is not None and job["status"] == "succeeded":
-                target = jobfiles.artifact_at(job["result_paths_json"], 0)
-                if target is not None:
-                    try:
-                        paths = json.loads(job["result_paths_json"] or "[]")
-                    except ValueError:
-                        paths = []
-                    if paths:
-                        return str(paths[0])
-                    return str(target)
-        stack += _deps_of(up)
-    return None
+    """对口型节点使用镜头视频相对路径。"""
+    return _upstream_media(node, by_key, "video") or None
 
 
 def _deps_of(node) -> list[str]:

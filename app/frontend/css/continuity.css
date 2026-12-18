@@ -1,0 +1,86 @@
+/* 两侧等宽，窄屏仍能并排比较，点击单侧可放大。 */
+.ct-dialog.modal { padding: 12px; text-align: left; white-space: normal; }
+.ct-dialog .modal-box.wide { width: min(1120px,100%); max-height: calc(100dvh - 24px); padding: 0; }
+.ct-dialog .modal-head, .ct-dialog .modal-actions, .ct-frames header, .ct-scrub, .ct-refs,
+.ct-info, .ct-inspect, .ct-step, .ct-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.ct-dialog .modal-head, .ct-dialog .modal-actions, .ct-inspect { justify-content: space-between; }
+.ct-dialog .modal-head, .ct-dialog .modal-actions { flex: none; }
+.ct-dialog .modal-head strong { font-size: 16px; }
+.ct-dialog .hint { font-size: 12px; font-weight: 400; margin: 0; line-height: 1.55; color: var(--ink-2); }
+#ct-title { display: block; margin-bottom: 3px; }
+.ct-dialog .modal-body { min-width: 0; min-height: 0; padding: 14px 18px; overscroll-behavior: contain; }
+.ct-dialog .modal-body:empty { padding: 0; }
+.ct-nav { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.65fr) auto; gap: 12px; }
+.ct-dialog select {
+  max-width: 100%; min-width: 0; height: 34px; padding: 0 8px; font: inherit; font-size: 13px;
+  color: var(--ink); background: var(--field); border: 1px solid var(--line-strong); border-radius: var(--r-ctl);
+  text-overflow: ellipsis; cursor: pointer;
+}
+.ct-step { justify-content: center; font-variant-numeric: tabular-nums; }
+.ct-step span { min-width: 42px; text-align: center; }
+.ct-info { min-height: 42px; margin: 3px 0; padding: 5px 0; }
+.ct-info label { display: flex; gap: 8px; align-items: center; margin-left: auto; font-size: 12px; flex-wrap: wrap; }
+.ct-info select { height: 28px; font-size: 12px; }
+.ct-frames { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.ct-frames article {
+  display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); background: var(--panel);
+  border-radius: 12px; overflow: hidden;
+}
+.ct-frames header { padding: 10px 14px; font-size: 14px; }
+.ct-frames header strong { color: var(--ink); }
+.ct-screen {
+  background: #10141c; color: #cbd3df; font-size: 13px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; width: 100%; aspect-ratio: 16/9; overflow: hidden; gap: 8px;
+}
+.ct-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ct-scrub { padding: 8px 14px 6px; flex-wrap: nowrap; }
+.ct-scrub input { flex: 1; width: 100%; min-width: 40px; accent-color: var(--accent); cursor: pointer; }
+.ct-scrub input:disabled { opacity: .4; cursor: default; }
+.ct-scrub output { min-width: 74px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ct-dialog .ct-frames p { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.6; padding: 4px 14px; overflow-wrap: anywhere; }
+.ct-refs { padding: 5px 14px 12px; gap: 5px; }
+.ct-dialog .chip { max-width: 100%; height: auto; min-height: 23px; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+.ct-frames .ct-actions { padding: 10px 14px; margin-top: auto; border-top: 1px solid var(--line); }
+.ct-frames [data-ct-issue] { margin-left: auto; color: var(--accent); }
+.ct-inspect { margin-top: 12px; }
+.ct-dialog .ct-alert { color: var(--warn); }
+#ct-alert:not(:empty) { font-size: 13px; color: var(--bad); margin-top: 10px; }
+@media (max-width: 760px) {
+  .ct-dialog .modal-body, .ct-dialog .modal-head, .ct-dialog .modal-actions { padding: 10px 12px; }
+  .ct-nav { grid-template-columns: minmax(0,1fr); gap: 6px; }
+  .ct-step { justify-content: space-between; }
+  .ct-info label { margin-left: 0; }
+  .ct-frames { gap: 6px; }
+  .ct-frames .ct-actions { padding: 8px; gap: 6px; }
+  #ct-status { flex: 1 1 130px; }
+  .ct-frames .btn { min-height: 30px; }
+}
+@media (max-height: 490px) {
+  .ct-dialog .modal-box.wide { overflow-y: auto; }
+  .ct-dialog .modal-body { flex: none; }
+}
+.ct-screen [data-ct-zoom] {
+  display: block; padding: 0; width: 100%; height: 100%; background: transparent;
+  border: 0; cursor: zoom-in; position: relative;
+}
+.ct-screen [data-ct-zoom]:focus-visible { outline-offset: -3px; }
+.ct-screen [data-ct-zoom]::after {
+  content: '放大'; position: absolute; bottom: 6px; right: 6px; color: #fff;
+  font-size: 11px; padding: 3px 6px; border-radius: 4px; background: rgb(0 0 0 / 56%);
+}
+.ct-dialog [data-zoom] .ct-frames { grid-template-columns: minmax(0,1fr); }
+.ct-dialog [data-zoom=left] [data-ct-side=right],
+.ct-dialog [data-zoom=right] [data-ct-side=left] { display: none; }
+.ct-dialog [data-zoom] .ct-screen { max-height: 52dvh; }
+.ct-dialog [data-zoom] [data-ct-zoom] { cursor: zoom-out; }
+.ct-dialog [data-zoom] [data-ct-zoom]::after { content: '返回双画面'; }
+@media (max-width: 760px) {
+  .ct-dialog .ct-frames header, .ct-dialog .ct-frames p, .ct-scrub, .ct-refs { padding: 6px 8px; gap: 4px; }
+  .ct-dialog .ct-frames p { font-size: 12px; }
+  .ct-scrub { flex-wrap: wrap; justify-content: center; }
+  .ct-scrub output { text-align: center; }
+  .ct-frames .ct-actions .btn { flex: 1 0 100%; }
+  .ct-frames .ct-screen { min-height: 78px; }
+}

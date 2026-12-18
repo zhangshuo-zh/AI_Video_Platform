@@ -220,6 +220,31 @@ def test_自动字幕采用成功视频的实际时长(stage):
     assert saved is not None and saved.read_text() == text
 
 
+@pytest.mark.parametrize("has_dialogue", [False, True])
+def test_未烧录的工程包仅在整集无台词时回退到描述(stage, tmp_path, has_dialogue):
+    from zipfile import ZipFile
+
+    from composition import service as composition_service
+    from composition.exporter import build_export_bundle_zip
+    from repositories.audio import clips
+
+    _signed(stage)
+    pid, eid = stage["project_id"], stage["episode_id"]
+    if has_dialogue:
+        clips.create(project_id=pid, episode_id=eid, shot_id=stage["shot_ids"][1],
+                     kind="dialogue", speaker="甲", text="是我。", created_by=stage["user_id"])
+    version = composition_service.create(pid, eid, stage["user_id"])
+    bundle = tmp_path / "bundle.zip"
+    build_export_bundle_zip(version["id"], bundle)
+    with ZipFile(bundle) as archive:
+        name, = (name for name in archive.namelist() if name.endswith(".srt"))
+        text = archive.read(name).decode("utf-8")
+    if has_dialogue:
+        assert "是我。" in text and "第一镜" not in text and "第二镜" not in text
+    else:
+        assert "第一镜" in text and "第二镜" in text
+
+
 def test_导出工程沿用叠化时间码且缺件拦截(stage, tmp_path):
     from composition.exporter import _build_fcpxml, _build_jianying_draft, build_export_bundle_zip
     from composition import service as composition_service
@@ -246,3 +271,63 @@ def test_导出工程沿用叠化时间码且缺件拦截(stage, tmp_path):
         build_export_bundle_zip(comp["id"], tmp_path / "bundle.zip")
     assert "第 1 镜视频素材缺失" in str(exc.value)
     assert "第 2 镜视频素材缺失" in str(exc.value)
+
+
+def test_只读回执按项目与提交人查原版(as_role, people, stage, fresh_project):  # noqa: F811
+    _signed(stage)
+    pid = stage["project_id"]
+    url = f"/api/projects/{pid}/compositions"
+    c = as_role("editor")
+    key = uuid.uuid4().hex
+    query = {"request_key": key}
+    assert c.get(url, params=query).json() == []
+    assert not c.get(url).json()
+    body = {"episode_id": stage["episode_id"], "idempotency_key": key}
+    first = c.post(url, json=body).json()
+    second = c.post(url, json={**body, "idempotency_key": uuid.uuid4().hex}).json()
+    assert second["version"] == 2
+    receipt, = c.get(url, params=query).json()
+    assert receipt["job_id"] == first["job_id"] and receipt["id"] == first["id"]
+    assert not receipt["timeline"] and "composition_request_sha256" not in receipt["params"]
+    assert c.get(url, params={"request_key": "unknown"}).json() == []
+    assert c.get(f"/api/projects/{fresh_project()}/compositions", params=query).json() == []
+    project_repo.add_member(pid, people["viewer"]["id"], people["editor"]["id"])
+    assert as_role("viewer").get(url, params=query).json() == []
+    assert as_role("outsider").get(url, params=query).status_code == 404
+    assert len(c.get(url).json()) == 2
+
+
+def test_原请求复用但换集改混音改字幕不能冒领旧版(as_role, stage):  # noqa: F811
+    _signed(stage)
+    c = as_role("editor")
+    url = f"/api/projects/{stage['project_id']}/compositions"
+    body = {"episode_id": stage["episode_id"], "fps": 16, "idempotency_key": uuid.uuid4().hex,
+            "audio_gains_db": {"music": -3, "dialogue": 2}}
+    first = c.post(url, json=body)
+    assert first.status_code == 201
+    for change in ({"episode_id": body["episode_id"] + 1}, {"fps": 24}, {"audio_gains_db": {"music": 1}},
+                   {"subtitle_path": "other.srt"}, {"bgm_ducking": False}, {"width": 640}):
+        assert c.post(url, json={**body, **change}).status_code == 409
+    body["audio_gains_db"] = {"dialogue": 2, "music": -3}
+    assert c.post(url, json=body).json()["id"] == first.json()["id"]
+    assert len(c.get(url).json()) == 1
+
+
+def test_提交回执初查落后仍复用同一版(stage, monkeypatch):  # noqa: F811
+    from composition import service
+
+    _signed(stage)
+    ids = (stage["project_id"], stage["episode_id"], stage["user_id"])
+    key = uuid.uuid4().hex
+    original = service.create(*ids, idempotency_key=key)
+    lookup = service.submission_id
+    reads = 0
+
+    def delayed(*args, **kwargs):
+        nonlocal reads
+        reads += 1
+        return None if reads == 1 else lookup(*args, **kwargs)
+
+    monkeypatch.setattr(service, "submission_id", delayed)
+    assert service.create(*ids, idempotency_key=key)["id"] == original["id"]
+    assert len(service.list_for_project(ids[0])) == 1

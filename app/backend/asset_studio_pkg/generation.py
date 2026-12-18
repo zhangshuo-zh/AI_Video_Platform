@@ -5,7 +5,7 @@ from models import ASSET_GEN_OPERATIONS, JOB_STATUSES, JobSubmitIn
 from repositories.content import assets as asset_repo
 from repositories.content import variants as variant_repo
 from repositories.jobs import jobs as job_repo
-from types import SimpleNamespace
+from model_pricing import catalog_price, estimate_for
 from typing import Literal
 import adapters
 import hashlib
@@ -45,20 +45,23 @@ def _cloud_estimate(capability: str, payload, model_code: str, provider_code: st
         raise AssetGenInvalid(f"模型档 {model.code} 没登记计价，不能提交云端计费作业")
     if payload.estimate is None:
         raise AssetGenInvalid("云端作业要带预计成本（数量、单位、单价、币种与价格来源）")
-    price = next((p for p in model.prices if p.unit == payload.estimate.unit), None)
-    if price is None:
+    if not any(p.unit == payload.estimate.unit for p in model.prices):
         units = "／".join(p.unit for p in model.prices)
         raise AssetGenInvalid(f"这一档登记的计价单位是 {units}，提交的是 "
                               f"{payload.estimate.unit}；单位对不上就不算钱")
+    price = catalog_price(model, payload.params, unit=payload.estimate.unit)
+    if price is None:
+        raise AssetGenInvalid("当前参数没有唯一适用的清单报价，请核对模型规格")
+    if payload.estimate.currency != price.currency:
+        raise AssetGenInvalid("提交币种与清单不一致，请重新确认报价")
     if payload.estimate.unit_price_micros != price.amount_micros:
         raise AssetGenInvalid(f"单价与清单不一致：清单登记的是 {price.amount_micros} micros，"
                               f"提交的是 {payload.estimate.unit_price_micros}；"
                               "先到系统设置核对价格，不要按旧价提交")
-    return SimpleNamespace(
-        quantity=payload.estimate.quantity, unit=price.unit,
-        unit_price_micros=price.amount_micros, currency=price.currency,
-        source=price.source)
-
+    confirmed = estimate_for(price, payload.params)
+    if price.unit == "image" and payload.estimate.quantity != confirmed.quantity:
+        raise AssetGenInvalid("提交数量与单次出图清单不一致，请重新确认报价")
+    return confirmed.model_copy(update={"quantity": payload.estimate.quantity})
 
 
 def generation_summary(job, ref: AssetGenerationRefs | None = None) -> dict:
@@ -111,7 +114,8 @@ def recent_generations(project_id: int, asset_id: int | None = None,
 
 
 
-def submit_generation(project_id: int, payload, created_by: int | None) -> dict:
+def submit_generation(project_id: int, payload, created_by: int | None, *,
+                      template_refs: tuple[str, ...] = ()) -> dict:
     """提交一次资产生成（文字设定或图像候选）。
 
     这里做的是"拼提示词 + 判归属 + 核价格"，然后交给 `submit_job`：
@@ -190,7 +194,7 @@ def submit_generation(project_id: int, payload, created_by: int | None) -> dict:
         prompt=prompt, params=payload.params,
         input_refs=build_refs(operation, payload.target_asset_id,
                               payload.target_variant_id, mode,
-                              tuple(field for _label, field in sections)),
+                              tuple(field for _label, field in sections)) + list(template_refs),
         idempotency_key=key,
         user_confirmed_cloud=payload.user_confirmed_cloud, priority=0)
 
@@ -201,6 +205,8 @@ def submit_generation(project_id: int, payload, created_by: int | None) -> dict:
             raise AssetGenInvalid("云端作业要先勾「我已知晓可能产生费用」；"
                                   "没勾就不建作业，一次都发不出去")
         confirmed = _cloud_estimate(capability, payload, submit.model_code, submit.provider_code)
+        if template_refs and (confirmed.currency != payload.estimate.currency or confirmed.source != payload.estimate.source):
+            raise AssetGenInvalid("派单前报价币种或来源已变更，请重新预览并确认")
         submit = submit.model_copy(update={"estimate": confirmed})
 
     job = _submit_job(submit, created_by)

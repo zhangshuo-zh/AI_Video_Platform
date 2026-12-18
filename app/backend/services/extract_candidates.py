@@ -7,16 +7,26 @@ import adapters
 import extraction
 import jobfiles
 import json
+import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from collections import defaultdict
 
+from config import JOBS_DIR
 from db import transaction
+from dialogue import dialogue_line
+from repositories.audio import clips
+from models import ExtractAcceptIn, ExtractFileIn
+from .jobs_pkg.local_results import register_local_result
 from repositories.content import assets, episodes, shots, variants
 from repositories.documents import documents as docs
 from repositories.extraction import runs as extraction_runs
 from repositories.jobs import jobs as job_repo
 
+from ._text_jobs import _commit_text_job
 from .doc_ai import adapt_text_params, resolve_text_job_cost, text_ai_route
 from .documents import read_content
+from .asset_matching import AssetIndex, asset_import_plan, resolve_asset_plan
 from .errors import ExtractConflict, ExtractMissing
 
 _audit_log = _get_logger(__name__)
@@ -88,6 +98,63 @@ def _extraction_content(run, source: dict | Exception | None = None) -> str:
 
 
 
+def _current_source(doc, version: str) -> dict:
+    source = _read_extraction_source(doc)
+    if isinstance(source, Exception):
+        raise ExtractConflict("原文档已删除或无法读取，不能再按这条证据入库")
+    if source["version"] != version:
+        raise ExtractConflict("文档在抽取之后被改过，旧证据不能再用；请重新抽取")
+    return source
+
+
+def extraction_import_file(doc, payload: ExtractFileIn, uid: int):
+    """把已有拆解送进同一候选区。载入本身不创建资产或分镜，也不向模型发起请求。"""
+    raw = payload.raw.encode("utf-8")
+    if len(raw) > 1024 * 1024:
+        raise extraction.ExtractInvalid("拆解文件最大为 1 MiB")
+    source = _current_source(doc, payload.base_version)
+    try:
+        items, note = extraction.parse_output(source["content"], payload.raw)
+        json.dumps(items, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (RecursionError, OverflowError, UnicodeError, ValueError) as exc:
+        raise extraction.ExtractInvalid("拆解文件的层级、数值或字符无效") from exc
+    if not items:
+        raise extraction.ExtractInvalid("没有能对上本文的候选，请核对原稿和每条 evidence.quote")
+    digest = hashlib.sha256(raw).hexdigest()
+    version = source["version"]
+    key = hashlib.sha256(f"{uid}:{doc['id']}:{version}:{digest}".encode()).hexdigest()
+
+    def recheck():
+        current = docs.get(doc["id"])
+        if current is None:
+            raise ExtractConflict("原稿已删除，请重新打开")
+        _current_source(current, version)
+        if current["episode_id"] != doc["episode_id"] or current["project_id"] != doc["project_id"]:
+            raise ExtractConflict("文档归属有变，请重新打开")
+
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=JOBS_DIR, prefix=".extract-") as tmp:
+        path = Path(tmp) / "original.json"
+        path.write_bytes(raw)
+        with register_local_result(
+            project_id=doc["project_id"], episode_id=doc["episode_id"], uid=uid, capability="text",
+            staged=path, params={"sha256": digest, "doc_id": doc["id"], "operation": "extract-import"},
+            key=f"extract-file:{key}", source_version=version, prompt_snapshot="载入本地拆解 JSON",
+            validate=recheck,
+        ) as jid:
+            found = extraction_runs.by_job(jid)
+            if found:
+                return found, True
+            row = extraction_runs.create_run(
+                project_id=doc["project_id"], doc_id=doc["id"], job_id=jid, created_by=uid,
+                doc_title=doc["title"], base_version=version, content_hash=version,
+                model_code="local-json", prompt_version=extraction.PROMPT_VERSION,
+            )
+            extraction_runs.insert_items(row["id"], items)
+            extraction_runs.set_status(row["id"], "done", "本地拆解 · " + note, materialized=True)
+            return extraction_runs.get_run(row["id"]), False
+
+
 def extraction_submit(doc, payload, created_by: int | None) -> dict:
     """把一次抽取落成 text Job，24 小时内同文同模型同提示词同要求直接复用。"""
     data = read_content(doc)
@@ -109,51 +176,34 @@ def extraction_submit(doc, payload, created_by: int | None) -> dict:
     if errors:
         raise extraction.ExtractInvalid("；".join(errors))
 
-    if not getattr(payload, "force", False):
-        existing = extraction_runs.find_recent(
+    def find_recent():
+        return extraction_runs.find_recent(
             doc["id"], data["version"], route["model"].code,
             extraction.PROMPT_VERSION, inst_hash)
-        if existing is not None:
-            return {"run": existing, "deduped": True}
 
-    # Job 行与抽取运行行必须在**同一个事务**里落（裁定 D2）。
-    # 原来是两次独立提交：进程在中间死掉，就会留下一条"没有归属的付费 Job"——
-    # 抽取页看不见它（run 没建），成本账里却有它（job 建了），而这笔钱是云端调用，
-    # 供应商那边可能已经计了费。两步都是纯库内写，不碰 Git／磁盘／网络，
-    # 正好落在 `transaction()` 允许的边界里。
-    with transaction():
-        job = job_repo.create({
-            "project_id": doc["project_id"],
-            "episode_id": doc["episode_id"],
-            "shot_id": None,
-            "capability": "text",
-            "kind": "text",
-            "execution_mode": route["execution_mode"],
-            "provider_code": route["provider"],
-            "model_code": route["model"].code,
-            "adapter_version": adapters.MANIFEST_VERSION,
-            "prompt_snapshot": prompt,
-            "params": params,
-            "input_refs": [{
-                "operation": "extract",
-                "doc_id": doc["id"],
-                "doc_title": doc["title"],
-                "base_version": data["version"],
-                "prompt_version": extraction.PROMPT_VERSION,
-                "instruction_hash": inst_hash,
-            }],
-            "priority": 0,
-            "user_confirmed_cloud": user_confirmed_cloud,
-            "created_by": created_by,
-            **cost,
-        })
-        run = extraction_runs.create_run(
-            project_id=doc["project_id"], doc_id=doc["id"], job_id=job["id"],
+    def create_run(job_id: int):
+        return extraction_runs.create_run(
+            project_id=doc["project_id"], doc_id=doc["id"], job_id=job_id,
             doc_title=doc["title"], base_version=data["version"],
             content_hash=data["version"], model_code=route["model"].code,
             prompt_version=extraction.PROMPT_VERSION, created_by=created_by,
             instruction=inst_clean, instruction_hash=inst_hash)
-    return {"run": run, "deduped": False}
+
+    refs = [{
+        "operation": "extract",
+        "doc_id": doc["id"],
+        "doc_title": doc["title"],
+        "base_version": data["version"],
+        "prompt_version": extraction.PROMPT_VERSION,
+        "instruction_hash": inst_hash,
+    }]
+    run, deduped = _commit_text_job(
+        doc["project_id"], doc["episode_id"], route=route, prompt=prompt, params=params,
+        refs=refs, cost=cost, user_confirmed_cloud=user_confirmed_cloud, created_by=created_by,
+        find_existing=None if getattr(payload, "force", False) else find_recent,
+        link_job=create_run,
+    )
+    return {"run": run, "deduped": deduped}
 
 
 
@@ -307,11 +357,7 @@ def extraction_accept(item_id: int, overrides, user) -> dict:
     if row["status"] != "pending":
         raise ExtractConflict("这条候选已经处理过了，刷新后再看")
     doc = docs.get(run["doc_id"]) if run["doc_id"] else None
-    if doc is None:
-        raise ExtractConflict("原文档已删除，不能再按这条证据入库")
-    original = read_content(doc)
-    if original["version"] != run["base_version"]:
-        raise ExtractConflict("文档在抽取之后被改过，旧证据不能再用；请重新抽取")
+    original = _current_source(doc, run["base_version"])
     if overrides.variant_asset_id is not None or overrides.variant_name is not None:
         target_id = overrides.variant_asset_id
         variant_name = (overrides.variant_name or "").strip()
@@ -339,6 +385,10 @@ def extraction_accept(item_id: int, overrides, user) -> dict:
                 raise ExtractConflict("这条候选已经处理过了，刷新后再看")
         return {"item": extraction_runs.get_item(item_id), "asset": full_target}
 
+    return _create_asset_candidate(row, run, overrides, user)
+
+
+def _create_asset_candidate(row, run, overrides, user) -> dict:
     name, summary, prompt, aliases, tags = _candidate_fields(row, overrides)
     if not name:
         raise extraction.ExtractInvalid("资产名不能为空")
@@ -346,7 +396,7 @@ def extraction_accept(item_id: int, overrides, user) -> dict:
         raise extraction.ExtractInvalid("资产名最多 60 字")
     with transaction():
         if assets.exists_name(run["project_id"], row["kind"], name):
-            raise ExtractConflict("同一范围、同一类型里已经有这个名字；请用合并")
+            raise ExtractConflict(f"同一范围、同一类型里已经有这个名字「{name}」，请用合并")
         asset = assets.create(run["project_id"], row["kind"], name, summary, prompt,
                               aliases, tags)
         if not extraction_runs.decide(row["id"], "accepted", user["id"], asset["id"]):
@@ -364,6 +414,7 @@ def extraction_merge(item_id: int, asset_id: int, user) -> dict:
         raise extraction.ExtractInvalid("镜头候选只导出 Markdown，不入资产库")
     if row["status"] != "pending":
         raise ExtractConflict("这条候选已经处理过了，刷新后再看")
+    _current_source(docs.get(run["doc_id"]) if run["doc_id"] else None, run["base_version"])
     target = assets.get(asset_id)
     if target is None or (target["project_id"] not in (None, run["project_id"])):
         raise ExtractMissing("目标资产不存在")
@@ -413,40 +464,68 @@ def extraction_import_shots(run_id: int, payload, user: dict) -> dict:
     access.ensure(user, project_id, "write")
     _extract_run_materialize(run)
 
-    req_episode_id = getattr(payload, "episode_id", None)
-    doc = docs.get(run["doc_id"]) if run["doc_id"] is not None else None
-    if doc is not None and doc["episode_id"] is not None:
-        episode_id = int(doc["episode_id"])
-    elif req_episode_id is not None:
-        ep = episodes.get(int(req_episode_id))
-        if ep is None or int(ep["project_id"]) != project_id:
-            raise extraction.ExtractInvalid("目标创作单元不存在或不属于该项目")
-        episode_id = int(ep["id"])
-    else:
-        ep_rows = episodes.list_by_project(project_id)
-        if not ep_rows:
-            raise extraction.ExtractInvalid("项目中尚无创作单元，请先新建或指定创作单元")
-        episode_id = int(ep_rows[0]["id"])
-
-    item_ids = getattr(payload, "item_ids", None)
-    selected_ids = None if item_ids is None else set(item_ids)
     with transaction():
-        return _import_shot_candidates(run_id, project_id, episode_id, selected_ids, int(user["id"]))
+        fresh = extraction_runs.get_run(run_id)
+        if not fresh or fresh["project_id"] != project_id:
+            raise ExtractMissing("抽取任务不存在")
+        doc = docs.get(fresh["doc_id"]) if fresh["doc_id"] else None
+        # 早期离线候选无文档及 sha256 版本。按正文生成的候选在删稿后仍须阻断。
+        if fresh["doc_id"] or fresh["base_version"].startswith("sha256:"):
+            _current_source(doc, fresh["base_version"])
+            if fresh["status"] != "done":
+                raise ExtractConflict("这次抽取还没有可用的候选")
+        episode_id = _target_episode(project_id, doc, payload.episode_id)
+        selected = None if payload.item_ids is None else set(payload.item_ids)
+        matched, speaker_ids = resolve_asset_plan(asset_import_plan(run_id, project_id, payload), payload)
+        created = []
+        new_ids = {}
+        if payload.asset_item_ids:
+            entries = {r["id"]: r for r in extraction_runs.items(run_id)}
+            request_ids = list(dict.fromkeys(payload.asset_item_ids))
+            if not doc or not any(r["kind"] == "shot" and r["status"] == "pending"
+                                  and (selected is None or r["id"] in selected) for r in entries.values()):
+                raise ExtractConflict("请至少选一条本批待导入镜头，并核对最新状态")
+            for item_id in request_ids:
+                row = entries.get(item_id)
+                if not row or row["kind"] == "shot" or row["status"] != "pending":
+                    raise ExtractConflict("所选资产不属于本批待处理候选，请刷新后重选")
+                result = _create_asset_candidate(row, fresh, ExtractAcceptIn(), user)
+                created.append(result["asset"]["id"])
+                new_ids[-item_id] = result["asset"]["id"]
+        result = _import_shot_candidates(run_id, project_id, episode_id, selected, int(user["id"]),
+                                         include_dialogue=payload.include_dialogue,
+                                         matched=matched, new_ids=new_ids, speaker_ids=speaker_ids)
+        if created and not result["created_shot_ids"]:
+            raise ExtractConflict("所选镜头均已存在，资产也未写入，请核对分镜表")
+        result["created_asset_ids"] = created
+        return result
+
+
+def _target_episode(project_id: int, doc, requested: int | None) -> int:
+    if doc is not None and doc["episode_id"] is not None:
+        if requested is not None and requested != doc["episode_id"]:
+            raise ExtractConflict("文档所属分集与目标不符，请重新打开")
+        requested = doc["episode_id"]
+    if requested is not None:
+        ep = episodes.get(requested)
+        if not ep or ep["project_id"] != project_id:
+            raise extraction.ExtractInvalid("目标创作单元不存在或不属于该项目")
+        return int(ep["id"])
+    rows = episodes.list_by_project(project_id)
+    if not rows:
+        raise extraction.ExtractInvalid("项目中尚无创作单元，请先新建或指定创作单元")
+    if len(rows) > 1:
+        raise extraction.ExtractInvalid("这份文档由多集共用，请指定目标分集")
+    return int(rows[0]["id"])
 
 
 def _import_shot_candidates(run_id: int, project_id: int, episode_id: int,
-                            selected_ids: set[int] | None, user_id: int) -> dict:
+                            selected_ids: set[int] | None, user_id: int, *, include_dialogue: bool,
+                            matched: dict, new_ids: dict, speaker_ids: dict) -> dict:
     visible_assets = assets.list_visible(project_id)
-    exact_map: dict[str, int] = {}
-    multi_names: list[tuple[str, int]] = []
-    for asset_row in visible_assets:
-        name = str(asset_row["name"] or "").strip()
-        if not name:
-            continue
-        low = name.lower()
-        exact_map.setdefault(low, int(asset_row["id"]))
-        if len(name) >= 2:
-            multi_names.append((low, int(asset_row["id"])))
+    characters = {a["id"]: a["name"] for a in visible_assets if a["kind"] == "character"}
+    characters_index = AssetIndex(a for a in visible_assets if a["kind"] == "character")
+    dialogue_clip_ids: list[int] = []
 
     existing = shots.list_by_episode(episode_id)
     existing_pairs = {
@@ -498,23 +577,7 @@ def _import_shot_candidates(run_id: int, project_id: int, episode_id: int,
             skipped_item_ids.append(item_id)
             continue
 
-        matched_ids: list[int] = []
-        seen_ids: set[int] = set()
-        ref_tokens = [str(p.get("scene") or "").strip()] + [
-            str(x).strip() for x in (p.get("asset_refs") or [])
-        ]
-        for token in ref_tokens:
-            if not token:
-                continue
-            aid = exact_map.get(token.lower())
-            if aid is not None and aid not in seen_ids:
-                seen_ids.add(aid)
-                matched_ids.append(aid)
-        haystack = f"{summary} {' '.join(dialogue)}".lower()
-        for low_name, aid in multi_names:
-            if aid not in seen_ids and low_name in haystack:
-                seen_ids.add(aid)
-                matched_ids.append(aid)
+        matched_ids = [new_ids.get(i, i) for i in matched.get(item_id, [])]
 
         try:
             dur = float(p.get("duration_hint") or 5.0)
@@ -534,6 +597,19 @@ def _import_shot_candidates(run_id: int, project_id: int, episode_id: int,
         if row["status"] == "pending":
             extraction_runs.decide(item_id, "accepted", user_id, None)
         created_shot_ids.append(int(shot_row["id"]))
+        if include_dialogue:
+            speakers = [characters[aid] for aid in matched_ids if aid in characters]
+            for line in dialogue:
+                part = dialogue_line(line, characters_index.words, speakers, explicit=True)
+                if part:
+                    speaker, text = part
+                    # 同镜两人共用别名，按该句的明确选择落名，不能在整镜角色中二次猜测。
+                    selected = speaker_ids.get((item_id, speaker.lower()))
+                    if selected is not None:
+                        speaker = characters[new_ids.get(selected, selected)]
+                    clip = clips.create(project_id=project_id, episode_id=episode_id, shot_id=shot_row["id"],
+                                        kind="dialogue", speaker=speaker, text=text, created_by=user_id)
+                    dialogue_clip_ids.append(clip["id"])
         existing_pairs.add((summary, prompt))
         existing_summaries.add(summary)
         matched_assets += len(matched_ids)
@@ -544,4 +620,5 @@ def _import_shot_candidates(run_id: int, project_id: int, episode_id: int,
         "created_shot_ids": created_shot_ids,
         "skipped_item_ids": skipped_item_ids,
         "matched_assets": matched_assets,
+        "dialogue_clip_ids": dialogue_clip_ids,
     }

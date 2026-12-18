@@ -178,7 +178,7 @@ def _http_error(exc: HTTPError, label: str) -> _VisionError:
 def _request(url: str, *, label: str, deadline: float, idle: float,
             body: dict | None = None, token: str | None = None,
             extra_headers: dict[str, str] | None = None,
-            responses: bool = False, metrics: dict | None = None) -> dict | str:
+            responses: bool = False, metrics: dict | None = None, direct: bool = False) -> dict | str:
     headers = {"Accept": "text/event-stream, application/json" if responses else "application/json"}
     data = None
     if body is not None:
@@ -194,7 +194,8 @@ def _request(url: str, *, label: str, deadline: float, idle: float,
         # safe_urlopen blocks redirects; explicit validation protects configured engine targets.
         safenet.check_url(url)
         req = Request(url, data=data, headers=headers)
-        with safenet.safe_urlopen(req, timeout=_remaining(deadline, idle)) as response:
+        options = {"direct": True} if direct else {}
+        with safenet.safe_urlopen(req, timeout=_remaining(deadline, idle), **options) as response:
             ctype = response.headers.get_content_type()
             is_stream = bool(isinstance(body, dict) and body.get("stream"))
             if responses and (ctype == "text/event-stream" or (is_stream and ctype != "application/json")):

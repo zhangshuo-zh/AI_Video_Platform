@@ -81,7 +81,9 @@ def update_clip(clip_id: int, payload: AudioClipUpdateIn,
     if row["status"] in ("queued", "ready"):
         raise HTTPException(status_code=409, detail="作业进行中或已就绪；要改就新建一条")
     updated = clips.update(clip_id, kind=payload.kind, speaker=payload.speaker.strip(),
-                           text=payload.text.strip(), notes=payload.notes.strip())
+                           text=payload.text.strip(), notes=payload.notes.strip(), expected=row)
+    if updated is None:
+        raise HTTPException(status_code=409, detail="音频素材已变化，请刷新后核对")
     return AudioClipOut(**services.audio_clip_view(updated))
 
 

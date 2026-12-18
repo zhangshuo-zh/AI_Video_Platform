@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-from config import BASE_DIR
+from config import BASE_DIR, WORKER_STATE_DIR
 from worker_pkg import process_groups
 
 _audit_log = _get_logger(__name__)
@@ -61,9 +61,9 @@ _audit_log = _get_logger(__name__)
 # `run.sh` 自己维护；这里只管网页起的。**两边不互相看不见**靠的不是共用
 # 同一个文件，而是"都在同一台机器的进程表里"——`stop` 之外的操作都按
 # 实际进程判活，不靠文件。
-RUN_DIR = BASE_DIR / "data" / "run"
+RUN_DIR = WORKER_STATE_DIR / "run"
 PID_DIR = RUN_DIR / "workers"
-LOG_DIR = BASE_DIR / "data" / "logs"
+LOG_DIR = WORKER_STATE_DIR / "logs"
 # 保留旧名字指向第一个 PID 文件的位置，仅为兼容可能存在的引用与测试。
 WORKER_PID = RUN_DIR / "worker.pid"
 WORKER_LOG = LOG_DIR / "worker.log"

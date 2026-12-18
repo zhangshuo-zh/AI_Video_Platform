@@ -318,7 +318,7 @@ def rife_weights_dir() -> Path | None:
     if raw:
         return Path(raw).expanduser()
     cache = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface"))
-    hub = cache / "hub" / ("models--mlx-community--RIFE-%s" % config.RIFE_MODEL_VERSION)
+    hub = Path(os.environ.get("HF_HUB_CACHE") or cache / "hub") / ("models--mlx-community--RIFE-%s" % config.RIFE_MODEL_VERSION)
     for snap in sorted((hub / "snapshots").glob("*")) if (hub / "snapshots").is_dir() else []:
         if (snap / "model.safetensors").is_file():
             return snap

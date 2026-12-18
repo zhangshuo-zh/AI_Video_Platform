@@ -1,3 +1,4 @@
+import { gotoEntry } from '../goto.js';
 import { normTags, tagCell, tagChips } from './project-tags.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
@@ -187,6 +188,13 @@ function rowsFor(projects) {
   }).join('');
 }
 
+function deliverySelect(prefix) {
+  return `<select id="${prefix}-delivery" class="ctl">
+    <option value="standard">正式成片（预演只供确认）</option>
+    <option value="animatic">动态故事板（已签预演计入交付）</option>
+  </select>`;
+}
+
 export default {
   async render() {
     // 每次进项目中心都重拉一次：集/镜/资产的计数和成本累计都会变，
@@ -289,6 +297,9 @@ export default {
                 <input id="np-name" placeholder="例如 梦华录" autocomplete="off" maxlength="60">
                 <span class="pf-hint-inline">1—60 字，前后空格会自动去掉</span>
               </div>
+
+              <label for="np-delivery" class="top">交付目标</label>
+              <div class="pf-ctl">${deliverySelect('np')}</div>
 
               <label for="np-art-style" class="top">渲染维度</label>
               <div class="pf-ctl">
@@ -414,6 +425,9 @@ export default {
             <label class="modal-label" for="ed-desc">项目介绍</label>
             <textarea id="ed-desc" class="ctl" rows="4" maxlength="500"
                       placeholder="一两句话说清这个项目做什么、给谁看"></textarea>
+            <label class="modal-label" for="ed-delivery">交付目标</label>
+            ${deliverySelect('ed')}
+
             <label class="modal-label" for="ed-art-style">渲染维度</label>
             <select id="ed-art-style" class="ctl">
               <option value="2d">2D 日漫赛璐璐（清晰线稿 + 平涂光影）</option>
@@ -494,7 +508,7 @@ export default {
   mount(root) {
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     root.querySelector('#proj-reload')?.addEventListener('click', refresh);
-    const goWriting = () => window.dispatchEvent(new CustomEvent('app:go', { detail: 'writing' }));
+    const goWriting = () => gotoEntry({ module: 'writing' });
     // 页面级提示（新建成功、归档／恢复完成）：说一句话就够，不打断操作
     const noteEl = root.querySelector('#proj-msg');
     const setNote = (text) => {
@@ -958,6 +972,7 @@ export default {
     if (newBtn) {
       newBtn.addEventListener('click', async () => {
         npName.value = ''; npTags.value = ''; npDesc.value = '';
+        root.querySelector('#np-delivery').value = 'standard';
         npCreate.disabled = false;
         const err = root.querySelector('#np-err');
         if (err) { err.hidden = true; err.textContent = ''; }
@@ -1000,16 +1015,17 @@ export default {
           const created = await api.createProject({
             name, description: npDesc.value.trim(),
             art_style: root.querySelector('#np-art-style')?.value || '2d',
+            delivery_mode: root.querySelector('#np-delivery').value,
             genre_style: root.querySelector('#np-genre-style')?.value || 'anime_fantasy',
             style_notes: (root.querySelector('#np-style-notes')?.value || '').trim(),
             commercial_mode: root.querySelector('#np-commercial-mode')?.checked ? 1 : 0,
             tags, member_ids: memberIds,
           });
-          await store.load();
-          store.currentId = created.id;
+          if (!npCreate.isConnected) return;
+          const selected = await store.select(created.id, { created });
           closeNew();
           keepOrder = false;
-          setNote(`已创建《${created.name}》，并设为当前项目`
+          setNote(`已创建《${created.name}》` + (selected ? '，并设为当前项目' : '，请在项目列表中选择')
             + `${cut ? '；标签超出上限的部分已截掉' : ''}`);
           refresh();
         } catch (err) {
@@ -1053,6 +1069,7 @@ export default {
       edName.value = p.name;
       edDesc.value = p.description || '';
       const edArtStyle = root.querySelector('#ed-art-style');
+      root.querySelector('#ed-delivery').value = p.delivery_mode || 'standard';
       if (edArtStyle) edArtStyle.value = p.art_style || '2d';
       const edGenreStyle = root.querySelector('#ed-genre-style');
       if (edGenreStyle) edGenreStyle.value = p.genre_style || 'anime_fantasy';
@@ -1092,6 +1109,7 @@ export default {
         await api.updateProject(editingId, {
           name, description: edDesc.value.trim(),
           art_style: root.querySelector('#ed-art-style')?.value || '2d',
+          delivery_mode: root.querySelector('#ed-delivery').value,
           genre_style: root.querySelector('#ed-genre-style')?.value || 'anime_fantasy',
           style_notes: (root.querySelector('#ed-style-notes')?.value || '').trim(),
           commercial_mode: root.querySelector('#ed-commercial-mode')?.checked ? 1 : 0,

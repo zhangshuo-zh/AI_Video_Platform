@@ -1,10 +1,11 @@
-import { bindAssetModels, CONCEPT_BY_KIND, PROP_GENERATION_MODES, renderCharacterTools } from './asset-detail-models.js';
+import { bindAssetModels, CONCEPT_BY_KIND, PROP_GENERATION_MODES, renderCharacterTools, textModelOptions } from './asset-detail-models.js';
 import { bindAssetAiEditor } from './asset-detail-ai.js';
 import { bindAssetGenerationDialogs, completeCoverMeta } from './asset-detail-generation.js';
 import { bindAssetForm, ATTR_FIELDS_BY_KIND } from './asset-detail-form.js';
 import { bindAssetVariants } from './asset-detail-variants.js';
 import { bindAssetReferences, pendingImages, clearPendingImages, uploadPendingImages } from './asset-detail-references.js';
 import { bindAssetJobDrawer } from './asset-job-drawer.js';
+import { generationRequestKey } from './generation-steps.js';
 import { watchAssetGenerations } from './asset-generation-watch.js';
 import { openCharacterAppearances } from './asset-appearances.js';
 import { openReferenceUsage } from './asset-reference-usage.js';
@@ -13,10 +14,11 @@ import { assignReferenceSlots } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import { bindModalDismiss, escapeHtml, formatMoney, run, safeOpenUrl } from '../util.js';
-import { HEALTH_LABEL, jobTone, publicStatus } from '../validation.js';
-import { setParam, setSub } from '../navstate.js';
+import { jobTone, publicStatus } from '../validation.js';
+import { gotoEntry } from '../goto.js';
+import { getParam } from '../navstate.js';
 import { closeDetail, openDetail } from '../router.js';
-import { setStudioTarget } from './asset-workspaces.js';
+import { setAssetDetailSection, setNewAssetKind, takeAssetEntry } from './asset-entry.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 
 
@@ -37,7 +39,6 @@ let cache = null;   // 本次挂载拿到的资产、引用、档案与形态，
 let refs = [];
 let renderSnapSeq = 0;
 const renderSnapshots = new Map();
-let newAssetKind = 'character';
 const TURNAROUND_STORAGE_KEY = 'avp.turnaround.pending';
 function loadTurnaroundPending() {
   try {
@@ -75,12 +76,13 @@ function getPendingFollowupsForAsset(assetId, steps = null, gens = null) {
     }
     for (const step of stepList) {
       if (step.status !== 'waiting' || step.job_id) continue;
-      const lead = leadByBatch.get(step.batch_id);
+      const lead = step.template ? null : leadByBatch.get(step.batch_id);
       const leadGen = lead?.job_id ? genMap.get(Number(lead.job_id)) : null;
       items.push({
         parent: { jobId: lead?.job_id || null, variantId: step.variant_id || null },
         spec: {
           label: step.label,
+          template: step.template,
           purpose: step.purpose,
           execution_mode: leadGen?.execution_mode || '',
           provider_code: leadGen?.provider_code || '',
@@ -128,8 +130,10 @@ function renderRecentGensMarkup(gens, assetId = null, steps = null) {
     const slotLabel = turnaroundJobLabels.get(Number(j.job_id)) || '';
     const titleText = `${j.operation_label || j.operation}${slotLabel ? ` · ${slotLabel}` : ''}`;
     const when = j.finished_at || j.created_at || '';
+    const snapshot = steps?.find((step) => step.job_id === j.job_id)?.template;
     const metaParts = [
       `作业 #${j.job_id}`,
+      snapshot ? `补侧背面 v${snapshot.version}` : '',
       `${j.execution_mode === 'cloud' ? '云端' : '本地'} ${j.provider_code || ''}/${j.model_code || ''}`,
       j.checkpoint ? `权重 ${j.checkpoint}` : '',
       j.lora ? `风格 ${j.lora}` : '',
@@ -151,7 +155,8 @@ function renderRecentGensMarkup(gens, assetId = null, steps = null) {
   const pendingRowHtml = ({ parent, spec }) => {
     const p = spec.params || {};
     const metaParts = [
-      parent.jobId ? `依赖作业 #${parent.jobId} 完成后自动提交` : '等待前置作业完成后自动提交',
+      spec.template ? `补侧背面 v${spec.template.version} · 参考封面定妆照`
+        : (parent.jobId ? `依赖作业 #${parent.jobId} 完成后自动提交` : '等待前置作业完成后自动提交'),
       spec.provider_code ? `${spec.execution_mode === 'cloud' ? '云端' : '本地'} ${spec.provider_code || ''}/${spec.model_code || ''}` : '',
       p.checkpoint ? `权重 ${p.checkpoint}` : '',
       p.lora ? `风格 ${p.lora}` : '',
@@ -161,13 +166,14 @@ function renderRecentGensMarkup(gens, assetId = null, steps = null) {
     <div class="ad-ref">
       <div>
         <div class="t-strong">资产图像候选 · ${escapeHtml(spec.label || spec.purpose || '接力视角')}
-          <span class="chip gray" title="等待前置参考图生成完成后自动入队">等待前置完成</span></div>
+          ${spec.template ? '<span class="chip gray">待派单</span>'
+            : '<span class="chip gray" title="等待前置参考图生成完成后自动入队">等待前置完成</span>'}</div>
         <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
       </div>
-      <span class="t-dim" style="font-size:12px">待自动接力</span>
+      <span class="t-dim" style="font-size:12px">${spec.template ? '已确认' : '待自动接力'}</span>
     </div>`;
   };
-  const pendingSuffix = pendingFollowups.length ? ` · 另有 ${pendingFollowups.length} 条待接力任务` : '';
+  const pendingSuffix = pendingFollowups.length ? ` · 另有 ${pendingFollowups.length} 条待提交任务` : '';
   const summaryText = allGens.length || pendingFollowups.length
     ? (oldGens.length
       ? `共 ${activeGens.length} 条记录（另有 ${oldGens.length} 条已重投的旧失败记录）${pendingSuffix}`
@@ -194,9 +200,9 @@ function trackTurnaroundJobs(submitted) {
   saveTurnaroundPending([...pendingTurnaroundJobs.filter((item) => !slots.has(slotKey(item))), ...submitted]);
 }
 
-async function enqueueTurnaround(projectId, assetId, variantId, steps) {
+async function enqueueTurnaround(projectId, assetId, variantId, steps, intent = null) {
   const request = {
-    request_key: globalThis.crypto?.randomUUID?.() || `asset-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    ...(intent || { request_key: generationRequestKey() }),
     variant_id: variantId,
     steps,
   };
@@ -210,7 +216,6 @@ async function enqueueTurnaround(projectId, assetId, variantId, steps) {
 let pendingTurnaroundNotice = null; // { assetId, kind, text } 创建后跳转到详情页时展示的三视图提交反馈
 let activeSection = 'basic';
 let activeSectionAssetKey = null;
-let nextSection = null;
 let keepDrawCardAssetId = null; // 生成角色设定集后保持抽卡面板展开，方便连续重抽或再抽新角色
 const imageUrl = (path) => `/files/${path}`;
 
@@ -227,38 +232,36 @@ function renderReferenceMiniStrip(slots) {
   </div>`;
 }
 
-export function setNewAssetKind(kind) {
-  newAssetKind = ['character', 'scene', 'prop'].includes(kind) ? kind : 'character';
+function canEditAsset(asset) {
+  return store.can('asset:write') && (asset?.project_id !== null || store.isManager);
 }
 
-export function setAssetDetailSection(sec) {
-  nextSection = sec;
+async function loadModels(asset, signal) {
+  if (!store.currentId || !canEditAsset(asset) || !store.can('job:submit')) return { textOptions: [], imageOptions: [] };
+  const rows = await api.providerOptions({ includeUnregistered: true, signal });
+  return {
+    textOptions: rows.filter((o) => o.capability === 'text'),
+    imageOptions: rows.filter((o) => o.capability === 'image'),
+  };
 }
 
-let pendingGapTarget = null;
-
-export function setAssetGapTarget(assetId, purpose, variantId) {
-  pendingGapTarget = { assetId, purpose, variantId };
-  setAssetDetailSection(variantId ? 'profile' : 'refs');
-}
-
-
-async function load(id) {
+async function load(id, signal) {
   let asset = null;
   try {
-    asset = await api.asset(id);
+    asset = await api.asset(id, { signal });
   } catch (err) {
     return { error: err.message || '读不到这条资产', status: err.status };
   }
+  if (signal?.aborted) return null;
   const [shotsRes, profileRes, variantsRes, gensRes, impactRes, optsRes, stepsRes] = await Promise.allSettled([
-    api.assetShots(id),
-    asset.kind === 'character' ? api.assetProfile(id) : Promise.resolve(null),
-    api.assetVariants(id),
-    store.currentId ? api.assetGenerations(store.currentId, id) : Promise.resolve([]),
-    asset.ref_shot_count > 0 ? api.assetImpact(id) : Promise.resolve(null),
-    store.can('job:submit') ? api.providerOptions({ includeUnregistered: true }) : Promise.resolve([]),
+    api.assetShots(id, { signal }),
+    asset.kind === 'character' ? api.assetProfile(id, { signal }) : Promise.resolve(null),
+    api.assetVariants(id, { signal }),
+    store.currentId && store.can('job:read') ? api.assetGenerations(store.currentId, id, 50, { signal }) : Promise.resolve([]),
+    asset.ref_shot_count > 0 ? api.assetImpact(id, { signal }) : Promise.resolve(null),
+    loadModels(asset, signal),
     store.currentId && store.can('job:read') && (asset.project_id == null || asset.project_id === store.currentId)
-      ? api.assetGenerationSteps(store.currentId, id) : Promise.resolve([]),
+      ? api.assetGenerationSteps(store.currentId, id, { signal }) : Promise.resolve([]),
   ]);
   // 读失败不演成"没有镜头引用它"：那会让人以为这条资产可以放心删
   const shots = shotsRes.status === 'fulfilled' ? shotsRes.value : [];
@@ -274,16 +277,12 @@ async function load(id) {
     : [];
   const gensError = gensRes.status === 'rejected' ? (gensRes.reason?.message || String(gensRes.reason)) : '';
   const impact = impactRes.status === 'fulfilled' ? impactRes.value : null;
-  const textOptions = optsRes.status === 'fulfilled'
-    ? (optsRes.value || []).filter((o) => o.capability === 'text')
-    : [];
-  const imageOptions = optsRes.status === 'fulfilled'
-    ? (optsRes.value || []).filter((o) => o.capability === 'image')
-    : [];
   return { asset, shots, refsError, profile, profileError, variants, variantsError,
     steps: stepsRes.status === 'fulfilled' ? stepsRes.value : [],
     stepsError: stepsRes.status === 'rejected' ? (stepsRes.reason?.message || '暂时无法读取') : '',
-           gens, gensError, impact, textOptions, imageOptions };
+    gens, gensError, impact,
+    ...(optsRes.status === 'fulfilled' ? optsRes.value : { optionsError: true, textOptions: [], imageOptions: [] }),
+  };
 }
 
 function renderAppearanceAttrFields(attrs, { kind, canEdit, canAi }) {
@@ -327,29 +326,28 @@ function renderAppearanceAttrsCard(attrs, options) {
     </div>`;
 }
 
-export async function renderDetail(id) {
+export async function renderDetail(id, { signal } = {}) {
   const isNew = id === 'new';
-  const requestedSection = nextSection;
-  nextSection = null;
-  if (isNew) clearPendingImages();
-  const newProviderOptions = isNew && store.can('job:submit')
-    ? await api.providerOptions({ includeUnregistered: true }).catch(() => [])
-    : [];
-  const newTextOptions = newProviderOptions.filter((o) => o.capability === 'text');
-  const newImageOptions = newProviderOptions.filter((o) => o.capability === 'image');
+  const existing = isNew ? null : await load(id, signal);
+  const models = isNew ? await loadModels(null, signal).catch(() => ({
+    optionsError: true, textOptions: [], imageOptions: [],
+  })) : null;
+  if (signal?.aborted) return '';
+  const entry = existing?.error ? {} : takeAssetEntry(id);
   const data = isNew ? {
     isNew: true,
     asset: {
-      id: null, project_id: store.currentId, kind: newAssetKind,
-      kind_label: ASSET_KIND_LABELS[newAssetKind] || '角色',
+      id: null, project_id: store.currentId, kind: entry.kind,
+      kind_label: ASSET_KIND_LABELS[entry.kind] || '角色',
       name: '', summary: '', consistency_prompt: '', tags: [], aliases: [],
       appearance_attrs: {}, ref_images: [], ref_shot_count: 0, image_purposes: {}, version: '',
       created_at: '', updated_at: '',
     },
     shots: [], refsError: '', profile: null, profileError: '',
     variants: [], variantsError: '', gens: [], gensError: '', impact: null,
-    textOptions: newTextOptions, imageOptions: newImageOptions,
-  } : await load(id);
+    ...models,
+  } : existing;
+  data.gap = entry.gap;
   const snapToken = String(++renderSnapSeq);
   renderSnapshots.set(snapToken, data);
   if (renderSnapshots.size > 8) {
@@ -366,7 +364,8 @@ export async function renderDetail(id) {
       <div class="card"><div class="empty">
         <div class="empty-t">打不开这条资产</div>
         <p>${escapeHtml(data.error)}${data.status === 404 ? '（可能已被删除）' : ''}</p>
-        <p><button class="btn" data-back>返回资产列表</button></p>
+        <p>${data.status === 404 ? '' : '<button class="btn primary" data-ad-retry>重试</button>'}
+          <button class="btn" data-back>返回资产列表</button></p>
       </div></div>
     </section>`;
   }
@@ -379,8 +378,8 @@ export async function renderDetail(id) {
   const impactCounts = data.impact?.counts || null;
   const signedCount = impactShots.filter((item) => item.signed).length;
   // 能不能改：全局要管理员，项目要 asset:write（服务端同样判一遍）
-  const canEdit = isNew ? store.can('asset:write') : (store.can('asset:write') && (!isGlobal || store.isManager));
-  const gap = pendingGapTarget?.assetId === a.id ? pendingGapTarget : null;
+  const canEdit = canEditAsset(a);
+  const gap = data.gap;
   const gapUpload = (target) => `<div class="ad-slot-bar" data-ad-gap-destination>
     <b>待补 · ${escapeHtml(target.purpose)}</b>
     ${canEdit ? `<label class="btn xs primary">上传此用途参考图
@@ -399,7 +398,7 @@ export async function renderDetail(id) {
     activeSection = 'basic';
     activeSectionAssetKey = sectionAssetKey;
   }
-  activeSection = requestedSection ?? activeSection;
+  activeSection = entry.section ?? activeSection;
   const validSections = isNew ? ['basic', 'refs'] : ['basic', 'refs', 'profile', 'usage'];
   if (!validSections.includes(activeSection)) activeSection = 'basic';
   const refCount = isNew ? pendingImages.length : (a.ref_images || []).length;
@@ -416,7 +415,7 @@ export async function renderDetail(id) {
       { key: 'usage', label: '生成与引用', count: usageCount },
     ];
 
-  const canDraw = canEdit && store.can('job:submit') && store.currentId;
+  const canDraw = canEdit && store.can('job:submit') && store.currentId && !data.optionsError;
   const drawHidden = !isNew && keepDrawCardAssetId !== a.id;
   const drawLabel = a.kind === 'character' ? '角色人设与设定图' : `${CONCEPT_BY_KIND[a.kind].title}生成`;
   const characterTools = canDraw ? renderCharacterTools(data, isNew, drawHidden) : { persona: '', images: '' };
@@ -442,6 +441,8 @@ export async function renderDetail(id) {
       </div>
 
       <div class="ad-panel" data-ad-panel="basic"${activeSection === 'basic' ? '' : ' hidden'}>
+        ${data.optionsError ? `<div class="bar warn" role="alert">模型列表暂时无法读取，仍可编辑基本信息。
+          <button class="btn sm" data-ad-retry>重新加载</button></div>` : ''}
         ${(characterTools.persona || characterTools.images) ? `
         <div class="card" id="ad-gen-studio-card">
           <div class="card-head"><h2 id="ad-gen-studio-title">AI ${a.kind_label}生成台</h2>
@@ -524,7 +525,7 @@ export async function renderDetail(id) {
                 </label>
               </div>
             </div>
-            ${a.ref_shot_count ? `<p class="note" style="margin-top:8px">当前被 <b>${a.ref_shot_count}</b> 条镜头引用${signedCount ? `（含 <b>${signedCount}</b> 条已签字正式产物）` : ''}${impactCounts?.stale ? `，其中 <b>${impactCounts.stale}</b> 镜源已过期` : ''}；修改一致性提示词或更换封面后，相关镜头产物将标记为源已变。</p>` : ''}
+            ${a.ref_shot_count ? `<p class="note" style="margin-top:8px">当前被 <b>${a.ref_shot_count}</b> 条镜头引用${signedCount ? `（含 <b>${signedCount}</b> 条已签字正式产物）` : ''}${impactCounts?.stale ? `，其中 <b>${impactCounts.stale}</b> 镜来源待复核` : ''}。修改一致性提示词或替换用过的参考图后，请在「本集变更」核对。</p>` : ''}
           </div>
         </div>
 
@@ -534,7 +535,7 @@ export async function renderDetail(id) {
             ${renderAppearanceAttrsCard(a.appearance_attrs, {
               kind: a.kind,
               canEdit,
-              canAi: Boolean(store.can('job:submit') && store.currentId),
+              canAi: Boolean(canDraw),
             })}
             <div class="ad-field ad-field-full">
               <label for="ad-prompt">一致性提示词</label>
@@ -550,31 +551,15 @@ export async function renderDetail(id) {
                 <p class="hint" id="ad-prompt-en-status" role="status"></p>
                 ${canEdit ? '<button type="button" class="btn xs" id="ad-keep-prompt-en" hidden>作为独立英文稿使用</button>' : ''}
                 ${canEdit ? `<div class="ad-ai-bar">
-                ${store.can('job:submit') && store.currentId ? (() => {
-                  const textOpts = data.textOptions || [];
-                  const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
-                  const preferred = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                    || textOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
-                    || textOpts.find((o) => !isBadHealth(o))
-                    || textOpts[0];
-                  const optHtml = textOpts.map((o, idx) => {
-                    const val = `${o.backend}|${o.provider}|${o.model}`;
-                    const sel = preferred && o === preferred ? ' selected' : (!preferred && idx === 0 ? ' selected' : '');
-                    const tag = o.backend === 'cloud' ? '云端' : '本地';
-                    const warn = isBadHealth(o) ? `（${HEALTH_LABEL[o.health_state] || '不可用'}）`
-                      : (o.validation_state === 'ok' ? '（已验证）' : '');
-                    return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
-                  }).join('');
-                  return `
+                ${canDraw ? `
                     <div class="ad-ai-group ad-ai-group-grow">
                       <select class="ctl sm ad-ai-model" id="ad-ai-model" aria-label="选择文本模型">
-                        ${optHtml || '<option value="">暂无可用文本模型</option>'}
+                        ${textModelOptions(data.textOptions)}
                       </select>
                       <button type="button" class="btn sm" id="ad-ai-refine">✨ AI 完善提示词</button>
                       <button type="button" class="btn sm" id="ad-ai-translate" title="将上方中文一致性提示词提炼翻译为 FLUX/ComfyUI 专用英文短语">🌐 译为英文</button>
                     </div>
-                  `;
-                })() : ''}
+                  ` : ''}
                   ${isNew ? '' : `<details class="ad-prompt-history" id="ad-prompt-history">
                     <summary>提示词历史</summary>
                     <div class="ad-prompt-history-list"></div>
@@ -613,10 +598,13 @@ export async function renderDetail(id) {
                     const btnText = isNew
                       ? meta.newBtnText
                       : (hasPrimary ? meta.hasPrimaryBtnText : meta.fallbackBtnText);
-                    return `<button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="${escapeHtml(meta.title)}">${btnText}</button>`;
+                    const template = hasPrimary && a.kind === 'character' && canDraw
+                      && a.project_id === store.currentId && store.pilotEnabled('generation_steps');
+                    return `${template ? '<button type="button" class="btn sm" data-step-template>补侧背面</button>' : ''}
+                      <button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="${escapeHtml(meta.title)}">${btnText}</button>`;
                   })() : ''}
                 ${a.kind === 'character'
-                  ? `${!isNew && canEdit && store.can('job:submit') && store.currentId && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
+                  ? `${!isNew && canDraw && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
                 ${a.kind === 'prop' && !isNew && canEdit && a.ref_images.length
                   ? '<button type="button" class="btn sm" data-prop-scale-card title="根据道具物理尺寸与已入槽主图，程序化合成 100mm 标尺与 180mm 成人手掌 / 1700mm 人体比例尺度卡">📏 生成尺度卡</button>' : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
@@ -801,7 +789,7 @@ export async function renderDetail(id) {
                 ${localRefs.length ? localRefs.map((s) => {
                   const imp = impactMap.get(Number(s.shot_id));
                   const impBadge = !imp ? ''
-                    : imp.stale ? '<span class="chip amber">源已变 · 建议重跑</span>'
+                    : imp.stale ? '<span class="chip amber">源已变 · 待复核</span>'
                     : imp.job_id ? `<span class="chip green">${imp.signed ? '已签字仍可用' : '产物仍可用'}</span>`
                     : '<span class="chip gray">未生成</span>';
                   return `
@@ -865,6 +853,10 @@ export function mountDetail(root, id) {
   const back = () => closeDetail('assets');
   root.querySelectorAll('[data-back]').forEach((el) => el.addEventListener('click', back));
 
+  root.querySelector('[data-ad-retry]')?.addEventListener('click', (event) => {
+    event.currentTarget.disabled = true;
+    refresh();
+  });
   if (!cache || cache.error) return;
   const isNew = Boolean(cache.isNew);
   let unmounted = false;
@@ -880,6 +872,7 @@ export function mountDetail(root, id) {
   let models;
   const form = bindAssetForm({
     root, id, a, projectId, isNew, kindSel, saveBtn, saveTvBtn, imageCard,
+    hasPendingImages: () => isNew && pendingImages.length > 0,
     cache, activeTab: () => activeSection, renderTvPreview: () => models?.renderTvPreview(),
   });
   const {
@@ -906,9 +899,8 @@ export function mountDetail(root, id) {
     btn.addEventListener('click', () => applySection(btn.dataset.switchTab));
   });
   applySection(activeSection);
-  if (pendingGapTarget?.assetId === a.id) {
-    const target = pendingGapTarget;
-    pendingGapTarget = null;
+  if (cache.gap) {
+    const target = cache.gap;
     const destination = root.querySelector('[data-ad-gap-destination]')
       || root.querySelector(`[data-ad-gap-slot="${CSS.escape(target.purpose)}"]`);
     if (destination) {
@@ -950,23 +942,18 @@ export function mountDetail(root, id) {
     });
   });
 
-  // 跳创作中心并定位到那一集：只留一个"下一次进去看哪一集"的提示，
-  // 不越界去改创作中心的状态
   // 档案编辑及形态改名、排序等维护操作跳到资产创作。
   root.querySelectorAll('[data-goto-studio]').forEach((btn) => {
     btn.addEventListener('click', () => {
       // 交棒而不是只切工作区：上一轮这里只把工作区切过去，创作页仍停在人
       // 上一次留下的草稿上，看起来像"点了没反应"。
-      setStudioTarget(cache.asset.id);
-      setSub('assets', 1);
-      closeDetail('assets');   // 它自己就会重渲染，不再另发一次跳转事件
+      gotoEntry({ module: 'assets', sub: 1, studioTarget: { assetId: cache.asset.id } });
     });
   });
 
   root.querySelectorAll('[data-goto-shot]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      setParam('writing', Number(btn.dataset.gotoShot));
-      window.dispatchEvent(new CustomEvent('app:go', { detail: 'writing' }));
+      gotoEntry({ module: 'writing', sub: 2, episode_id: Number(btn.dataset.gotoShot) });
     });
   });
 
@@ -1043,14 +1030,13 @@ export function mountDetail(root, id) {
     if (visible) void models?.syncComfyCheckpoint();
   };
   const openNewSameKindDraw = () => {
-    setNewAssetKind(currentKind());
-    openDetail('assets', 'new');
+    const kind = currentKind();
+    gotoEntry({ module: 'assets', sub: 0, param: 'new', onEnter: () => setNewAssetKind(kind) });
   };
   root.querySelector('#ad-new-draw')?.addEventListener('click', openNewSameKindDraw);
   root.querySelectorAll('[data-new-draw]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      setNewAssetKind('character');
-      openDetail('assets', 'new');
+      gotoEntry({ module: 'assets', sub: 0, param: 'new', onEnter: () => setNewAssetKind('character') });
     });
   });
   toggleDrawBtn?.addEventListener('click', () => {
@@ -1083,7 +1069,7 @@ export function mountDetail(root, id) {
         gridEl.innerHTML = renderAppearanceAttrFields(collectAppearanceAttrs(), {
           kind: k,
           canEdit: !kindSel.disabled,
-          canAi: Boolean(store.can('job:submit') && store.currentId),
+          canAi: Boolean(store.can('job:submit') && store.currentId && !cache.optionsError),
         });
       }
     }
@@ -1174,7 +1160,7 @@ export function mountDetail(root, id) {
   });
 
   bindAssetReferences({
-    root, id, a, isNew, refresh,
+    root, id, a, isNew, refresh, onPendingChange: onBasicFieldsChanged,
     canRefresh: () => !form.dirty && !unmounted && myMountToken === activeDetailMountToken,
   });
 
@@ -1204,6 +1190,8 @@ export function mountDetail(root, id) {
   });
   return () => {
     unmounted = true;
+    // 同一新建页刷新模型时保留已选文件，离页或切项目才释放预览。
+    if (isNew && (getParam('assets') !== 'new' || store.currentId !== projectId)) clearPendingImages();
     stopWatching();
     aiEditor.dispose();
     form.dispose();

@@ -41,6 +41,7 @@ export function watchAssetGenerations({
         const vName = hasVariant && variantNames.has(step.variant_id) ? variantNames.get(step.variant_id) : '';
         const title = vName && vName !== step.label ? `${vName} · ${step.label}` : step.label;
         return `<div>${escapeHtml(title)} · ${escapeHtml(jobLabel(step.status, labels[step.status]))}
+        ${step.template ? ` · 补侧背面 v${Number(step.template.version)}` : ''}
         ${step.error ? ` · ${escapeHtml(step.error)}` : ''}
         ${step.retryable && saveBtn && store.can('job:submit')
           ? `<button type="button" class="btn xs" data-retry-asset-step="${step.id}">重试这一步</button>`

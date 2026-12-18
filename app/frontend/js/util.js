@@ -56,13 +56,13 @@ async function runInner(label, fn) {
  */
 const CURRENCY_SIGNS = { CNY: '¥', USD: '$', EUR: '€' };
 
-export function formatMoney(micros, currency) {
+export function formatMoney(micros, currency, { exact = false } = {}) {
   if (micros == null) return '—';
   const sign = CURRENCY_SIGNS[currency] || (currency ? `${currency} ` : '');
   const amount = Math.abs(Number(micros)) / 1_000_000;
   const digits = amount > 0 && amount < 0.01 ? 4 : 2;
   return sign + amount.toLocaleString('zh-CN', {
-    minimumFractionDigits: digits, maximumFractionDigits: digits,
+    minimumFractionDigits: digits, maximumFractionDigits: exact ? 6 : digits,
   });
 }
 

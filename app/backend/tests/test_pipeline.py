@@ -30,7 +30,7 @@ from repositories.pipeline import pipeline_repo
 from repositories.projects import projects as project_repo
 from repositories.reviews import reviews
 
-# 合成节点那两条要真跑 FFmpeg 造产物。守卫**只能挂在那两条上，不能写成本文件的
+# 部分测试要真跑 FFmpeg 造产物。守卫**只能挂在需要媒体的用例，不能写成本文件的
 # pytestmark**——这一份有 30 多条测试，绝大多数与 ffmpeg 无关，
 # 模块级跳过等于在没有 ffmpeg 的机器上把整条产线回归悄悄关掉。
 # `_has_ffmpeg` 复用 test_composition 里那一个定义，不在这里再数一遍 PATH。
@@ -581,6 +581,7 @@ def test_产物被清理_审核那一档立刻失配(mock_route, people, clean_q
     assert mine["stale"] is True and mine["signatures"] == []
 
 
+@pytest.mark.skipif(not _has_ffmpeg(), reason="条件图接力需要生成真实 PNG")
 def test_条件图从上游关键帧接过来(mock_route, people, clean_queue):
     """默认轨是 I2V 时，视频节点的条件图必须来自上游关键帧产物。
 
@@ -592,7 +593,7 @@ def test_条件图从上游关键帧接过来(mock_route, people, clean_queue):
     tid = _template({"nodes": [
         {"key": "read_project", "type": "project_input", "depends_on": []},
         {"key": "keyframe", "type": "image_generate", "depends_on": ["read_project"],
-         "fan_out": "shot", "params": FAST},
+         "fan_out": "shot", "params": {**FAST, "media": "png"}},
         {"key": "shot_video", "type": "video_generate", "depends_on": ["keyframe"],
          "fan_out": "shot", "params": {"image": "", "steps": 4}},
     ]})
@@ -1447,7 +1448,9 @@ def test_dispatch_rolls_back_unlinked_jobs(mock_route, people, monkeypatch, kind
 
     def build_timeline(*args, **kwargs):
         assert db._HELD.get() is None
-        return {"shots": [{"video": {"path": "shot.mp4"}}]}
+        from repositories.content import shots
+        return {"shots": [{"shot_id": s["id"], "seq": s["seq"], "revision": s["revision"],
+                           "video": {"path": "shot.mp4"}} for s in shots.workbench_index(eid)]}
 
     def interrupt(*args):
         raise RuntimeError("关联写入中断")

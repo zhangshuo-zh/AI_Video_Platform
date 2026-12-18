@@ -162,13 +162,15 @@ class NoRedirect:
         self.handler = _Handler()
 
 
-def opener_without_redirects():
+def opener_without_redirects(*, direct: bool = False):
     """返回一个不跟随重定向的 opener（`urllib` 的 opener 可复用）。"""
     from urllib import request as _r
+    if direct:
+        return _r.build_opener(_r.ProxyHandler({}), NoRedirect().handler)
     return _r.build_opener(NoRedirect().handler)
 
 
-def safe_urlopen(req, *, timeout=None):
+def safe_urlopen(req, *, timeout=None, direct: bool = False):
     """`urlopen` 的替代品：不跟随 3xx，其余行为一致。
 
     为什么要有这个函数（而不是让六处各自 `build_opener`）：`opener_without_redirects()`
@@ -185,7 +187,7 @@ def safe_urlopen(req, *, timeout=None):
     要排在 `URLError` 之前单独说清楚，否则会被当成"网络不通"而丢掉"有人在指路"
     这个信息）。
     """
-    opener = opener_without_redirects()
+    opener = opener_without_redirects(direct=True) if direct else opener_without_redirects()
     if timeout is None:
         return opener.open(req)
     return opener.open(req, timeout=timeout)

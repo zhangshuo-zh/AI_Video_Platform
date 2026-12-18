@@ -12,7 +12,7 @@
  */
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { currentSubTab, getSub, setSub, setParam } from '../navstate.js';
+import { currentSubTab } from '../navstate.js';
 import { agoText, bindModalDismiss, bindSubChips, confirmDanger, errorBox, escapeHtml, formatMoney, run, subChipRow } from '../util.js';
 import { publicStatus } from '../validation.js';
 import { gotoEntry } from '../goto.js';
@@ -119,12 +119,6 @@ function progressBar(p) {
   return `<div class="pl-bar${done ? ' done' : ''}" role="img" aria-label="完成 ${pct}%">
       <i style="width:${pct}%"></i></div>
     <div class="t-desc">${p?.done ?? 0} / ${p?.total ?? 0} 完成${p?.failed ? ` · ${p.failed} 失败` : ''}${p?.waiting_review ? ` · ${p.waiting_review} 待审` : ''}${p?.attention ? ` · ${p.attention} 待核对` : ''}</div>`;
-}
-
-function goto(viewId, sub) {
-  setSub(viewId, sub);
-  setParam(viewId, undefined);
-  window.dispatchEvent(new CustomEvent('app:go', { detail: viewId }));
 }
 
 /** 发起运行弹窗：只收「哪一集、哪个模板」——参数由模板冻结，不在这里改。 */
@@ -484,13 +478,11 @@ function seasonModal(templates, episodes) {
 
 function bindSeasons(root, refresh) {
   root.querySelectorAll('[data-go-job]').forEach((btn) => {
-    btn.addEventListener('click', () => goto('generate', 0));
+    btn.addEventListener('click', () => gotoEntry({ module: 'generate', sub: 0, job_id: Number(btn.dataset.goJob) }));
   });
   root.querySelectorAll('[data-open-run]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      openRunId = Number(btn.dataset.openRun);
-      setSub('pipeline', 0);
-      refresh();
+      gotoEntry({ module: 'pipeline', sub: 0, onEnter: () => { openRunId = Number(btn.dataset.openRun); } });
     });
   });
   root.querySelector('#sp-worker-history')?.addEventListener('click', () => {
@@ -762,11 +754,11 @@ export default {
   async mount(root, signal) {
     // 空状态里的「去项目中心选」：一条直达，别让人自己去找侧栏
     root.querySelector('#pipeline-topick')?.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('app:go', { detail: 'projects' }));
+      gotoEntry({ module: 'projects' });
     });
     if (!store.current) return;
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
-    bindSubChips(root, (i) => { setSub('pipeline', i); refresh(); });
+    bindSubChips(root, sub => gotoEntry({ module: 'pipeline', sub }));
 
     const sseBadge = root.querySelector('#pl-sse-badge');
     let pipelineEs = null;
@@ -844,15 +836,13 @@ export default {
     root.querySelectorAll('[data-go-generate]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const jobId = Number(btn.dataset.goGenerate);
-        if (jobId) gotoEntry({ module: 'generate', sub: 0, job_id: jobId });
-        else goto('generate', 0);
+        gotoEntry({ module: 'generate', sub: 0, job_id: jobId });
       });
     });
     root.querySelectorAll('[data-go-review]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const jobId = Number(btn.dataset.goReview);
-        if (jobId) gotoEntry({ module: 'review', sub: 1, job_id: jobId });
-        else goto('review', 1);
+        gotoEntry({ module: 'review', sub: 1, job_id: jobId });
       });
     });
 

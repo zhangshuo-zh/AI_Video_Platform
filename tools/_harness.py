@@ -17,7 +17,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
@@ -58,130 +57,48 @@ def chrome_binary() -> str:
     raise SystemExit("找不到 Chrome/Chromium；装一个，或用 CHROME_BIN 指向可执行文件")
 
 
-# 本次进程建过的临时目录。**建了就要收**（见 `_cleanup_temp_dirs`）：
-# 一个 Chrome profile 是 50–110MB，浏览器验收跑一轮建一个，从不回收的话
-# `.pytest-tmp/` 一个月就能长到 1.6G——那不是磁盘太小，是这里少了一口气。
-_TEMP_DIRS: list[Path] = []
-_cleanup_hooked = False
+# 共用归属登记与进程锁，永不凭名称猜测旧目录是否可删。
+sys.path.insert(0, str(BACKEND))
+try:
+    import managed_storage
+finally:
+    sys.path.pop(0)
+_TEMP_DIRS: list[managed_storage.TestRun] = []
 
 
 def _cleanup_temp_dirs() -> None:
-    """进程退出时把自己建的临时目录删掉。
-
-    三条边界，缺一条就会把这件事做坏：
-    1. **只删自己建的**：`_TEMP_DIRS` 里是本次进程 `mkdtemp` 出来的路径，
-       不按前缀扫目录——按前缀扫会把并行的另一轮验收正在用的目录一起删掉。
-    2. **失败不炸**：进程已经在退出了，删不掉（被占用、权限）只该留个念想，
-       不该让一个跑完的验收变成非零退出。删不掉的下次 `--prune` 会收。
-    3. **`FASTVIDEO_KEEP_TMP=1` 时整个跳过**：调试验收脚本时经常需要回头看
-       库副本与 Chrome profile，那时候"清理"反而是帮倒忙。
-    """
-    if os.environ.get("FASTVIDEO_KEEP_TMP") == "1":
-        return
     while _TEMP_DIRS:
-        path = _TEMP_DIRS.pop()
-        # Chrome 被 terminate 之后还会短暂持有 profile 里的文件（写到一半的
-        # `Local State`、`Variations`），`rmtree` 在这种时刻会半途失败。
-        # 不重试的结果就是"每次都留下一个 12K 的残壳"——体积没关系，
-        # 但 `ls` 里永远多一条，人就会以为清理根本没生效。
-        for attempt in range(3):
-            shutil.rmtree(path, ignore_errors=True)
-            if not path.exists():
-                break
-            time.sleep(0.2 * (attempt + 1))
+        _TEMP_DIRS.pop().finish(failed=getattr(sys, "last_exc", None) is not None)
+
+
+atexit.register(_cleanup_temp_dirs)
 
 
 def temp_dir(prefix: str = "fv-check-") -> Path:
-    """建一个本次运行独占的临时目录，并登记进退出清理。
-
-    `FASTVIDEO_CHECK_TMP` 可把它指到工作区内（沙箱里 `/tmp` 的删除可能被拦）；
-    不设就退回系统临时目录。目录名带随机后缀，不会和上一轮撞。
-
-    返回的目录在进程正常退出时会被删掉；要留着看就把 `FASTVIDEO_KEEP_TMP=1`。
-    """
-    global _cleanup_hooked
-    base = os.environ.get("FASTVIDEO_CHECK_TMP")
-    if base:
-        Path(base).mkdir(parents=True, exist_ok=True)
-        path = Path(tempfile.mkdtemp(prefix=prefix, dir=base))
-    else:
-        path = Path(tempfile.mkdtemp(prefix=prefix))
-    _TEMP_DIRS.append(path)
-    if not _cleanup_hooked:
-        # 用 atexit 而不是让每个脚本自己 finally：九个脚本里已经有六个
-        # 只 terminate 进程、忘了删目录（`.pytest-tmp` 里 110 个 fv-* 就是这么来的）。
-        # 收在一处，新脚本什么都不用做就自动带上这一条。
-        atexit.register(_cleanup_temp_dirs)
-        _cleanup_hooked = True
-    return path
+    session = managed_storage.TestRun(prefix, os.environ.get("FASTVIDEO_CHECK_TMP"))
+    _TEMP_DIRS.append(session)
+    return session.path
 
 
 def prune_temp_dirs(base: Path | str | None = None, *, keep_prefix: str = "",
                     dry_run: bool = False) -> tuple[int, int]:
-    """清掉历史残留的 `fv-*` 临时目录，返回 (删了几个, 释放多少 MB)。
-
-    `atexit` 只保证**以后**不再漏；已经躺在地上的那一堆还得有人收一次。
-    这就是那个"有人"——`python tools/_harness.py --prune` 调它。
-
-    只认 `fv-`／`jscheck-` 前缀（这些是 `temp_dir()` 的默认前缀与脚本传进去的），
-    `keep_prefix` 可以再点名保留某一族（比如正在排查某一轮的目录）。
-    """
-    root = Path(base) if base else Path(os.environ.get(
-        "FASTVIDEO_CHECK_TMP", ROOT / ".pytest-tmp"))
-    if not root.is_dir():
+    root = base or os.environ.get("FASTVIDEO_CHECK_TMP", ROOT / ".pytest-tmp")
+    if not Path(root).is_dir():
         return 0, 0
-    removed = freed = 0
-    for path in root.iterdir():
-        if not _is_disposable(path):
-            continue
-        if keep_prefix and path.name.startswith(keep_prefix):
-            continue
-        size = (sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-                if path.is_dir() else path.stat().st_size)
-        if not dry_run:
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
-        removed += 1
-        freed += size
-    return removed, freed // (1024 * 1024)
+    return managed_storage.reap(root, keep_prefix=keep_prefix, dry_run=dry_run)
 
 
-# 这些前缀/名字是"跑一轮就丢"的产物，`prune_temp_dirs` 认它们：
-#   fv-*        浏览器验收的库副本与 Chrome profile（`temp_dir()` 建的）
-#   jscheck-*   `js_load_check.py` 的 Chrome profile
-#   test_*      pytest 的 basetemp 用例目录（--basetemp 指到这儿时留下的）
-#   bt／chk     basetemp 跑多轮后 pytest 自己的分桶目录
-#   diag_*.py   一次性取证脚本——跑完就该没，留在仓库里只会被下次提交带上
-_DISPOSABLE_PREFIXES = (
-    "fv-", "fvtest-",           # `temp_dir()` 与 conftest 的测试库副本
-    "jscheck-",                 # js_load_check 的 Chrome profile
-    "test_",                    # pytest basetemp 的用例目录
-    "bt", "chk",                # basetemp 跑多轮后 pytest 自己的分桶
-    "full", "findfail",         # 手动排查轮留下的分桶（同 basetemp 形状）
-)
-_DISPOSABLE_SUFFIXES = (".py",)     # 仅配合 diag_ 前缀，见下
-
-
-def _is_disposable(path: Path) -> bool:
-    """这一条是不是"跑一轮就丢"的临时产物。
-
-    为什么要有判据而不是"清空目录"：`FASTVIDEO_CHECK_TMP` 可能被人指到一个
-    还放着别的东西的目录（比如整个 `/tmp`）。清空目录是破坏性的，
-    认名字才敢删——名字不认识的原样留着，删不干净好过删错。
-    """
-    name = path.name
-    if name.startswith("diag_") and path.is_file() and name.endswith(_DISPOSABLE_SUFFIXES):
-        return True
-    return path.is_dir() and name.startswith(_DISPOSABLE_PREFIXES)
+class _StaticHandler(SimpleHTTPRequestHandler):
+    # 浏览器并发取模块时复用回环连接，避免每个文件新开 TCP 连接造成随机重置。
+    protocol_version = "HTTP/1.1"
+    timeout = 30
 
 
 def serve_static(root: Path = FRONTEND, port: int | None = None
                  ) -> tuple[ThreadingHTTPServer, int]:
     """起一个只读静态服务；返回 (httpd, port)，调用方负责 shutdown。"""
     port = port or free_port()
-    handler = partial(SimpleHTTPRequestHandler, directory=str(root))
+    handler = partial(_StaticHandler, directory=str(root))
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, port
@@ -240,7 +157,7 @@ def backend_python(backend: Path = BACKEND) -> Path:
 
 
 def start_service(port: int, python: Path | None = None,
-                  backend: Path = BACKEND) -> subprocess.Popen:
+                  backend: Path = BACKEND, *, frontend: Path | None = None) -> subprocess.Popen:
     """用后端自己的 venv 起 uvicorn；没有 venv（CI 的干净 runner）就退回当前解释器。
 
     原来写死 `.venv/bin/python`，CI 里 `pip install -r requirements.txt` 装的是
@@ -248,9 +165,17 @@ def start_service(port: int, python: Path | None = None,
     """
     if python is None:
         python = backend_python(backend)
+    args = ["-m", "uvicorn", "main:app", "--host", "127.0.0.1",
+            "--port", str(port), "--log-level", "warning"]
+    if frontend is not None:
+        # 只在测试子进程里切换静态资源目录，允许对临时前端副本验红。
+        args = ["-c", (
+            "import config, sys, uvicorn; from pathlib import Path; "
+            "config.FRONTEND_DIR = Path(sys.argv[1]); "
+            "uvicorn.run('main:app', host='127.0.0.1', port=int(sys.argv[2]), log_level='warning')"
+        ), str(frontend.resolve(strict=True)), str(port)]
     return subprocess.Popen(
-        [str(python), "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
-         "--port", str(port), "--log-level", "warning"],
+        [str(python), *args],
         cwd=str(backend), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
@@ -297,7 +222,7 @@ def _main(argv: list[str]) -> int:
     """
     if "--prune" not in argv:
         print("用法：python tools/_harness.py --prune [--dry-run] [--keep 前缀]")
-        print("  清掉 .pytest-tmp 下历史残留的 fv-*／jscheck-* 临时目录。")
+        print("  仅回收 .pytest-tmp 下有归属记录、已过保留期且空闲的测试目录。")
         print("  当前进程建的目录由 atexit 自动删；这条只收历史遗留。")
         return 2
     dry = "--dry-run" in argv

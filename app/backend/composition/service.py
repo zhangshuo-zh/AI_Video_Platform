@@ -15,10 +15,11 @@ import sqlite3
 import uuid
 
 import jobfiles
+from artifact_fingerprint import original_matches
 from config import (COMPOSE_FPS, COMPOSE_HEIGHT, COMPOSE_WIDTH)
 from db import transaction
 from repositories.compositions import compositions
-from repositories.content import episodes
+from repositories.content import episodes, shots
 from repositories.jobs import jobs as job_repo
 
 from composition import timeline as timeline_mod
@@ -97,11 +98,25 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
     episode = episodes.get(episode_id)
     if episode is None or episode["project_id"] != project_id:
         raise CompositionInvalid("这一集不属于该项目")
-    mode = str((params or {}).get("mode") or "standard")
+    params = dict(params or {})
+    cut_copy = params.get("cut_copy")
+    if cut_copy:
+        cut_copy = cut_copy.copy()
+        expected = cut_copy.pop("expected_digest", None)
+        row = compositions.get(cut_copy["base_id"])
+        if not row or row["project_id"] != project_id or row["episode_id"] != episode_id:
+            raise CompositionInvalid("只能复制本集成片")
+        original = json.loads(row["params_json"])
+        for key in ("width", "height", "fps", "audio_gains_db", "bgm_ducking"):
+            if key not in params:
+                params[key] = original.get(key)
+        if "foley_revision" not in params:
+            params["foley_revision"] = (json.loads(row["timeline_json"]).get("foley") or {}).get("revision")
+    mode = str(params.get("mode") or "standard")
     try:
         timeline = timeline_mod.build(
             project_id, episode_id, require_approved=True,
-            subtitle_path=subtitle_path, shot_jobs=shot_jobs, mode=mode)
+            subtitle_path=subtitle_path, shot_jobs=shot_jobs, mode=mode, cut_copy=cut_copy)
     except timeline_mod.CompositionInvalid as exc:
         raise CompositionInvalid(exc.message, exc.reasons) from exc
     # 参数在时间线之后定：没填分辨率时要按素材那一档出，而素材尺寸只有建好时间线才知道。
@@ -118,8 +133,14 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
             raise CompositionInvalid(str(exc.detail)) from exc
         timeline["foley"] = snapshot
         timeline["audio"] = [*timeline.get("audio", []), *tracks]
+    if params.get("rework"):
+        if cut_copy or shot_jobs is not None:
+            raise CompositionInvalid("问题返工请按当前工作版合成")
+        timeline["rework"] = params["rework"]
     frozen = _params(params, timeline)
-    audio_gains = (params or {}).get("audio_gains_db")
+    if cut_copy:
+        frozen["cut_copy"] = cut_copy
+    audio_gains = params.get("audio_gains_db")
     if audio_gains is not None or foley_revision:
         from schemas.composition import CompositionAudioGains
 
@@ -128,7 +149,29 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
         for clip in timeline["audio"]:
             if clip["kind"] in gains:
                 clip["gain_db"] = gains[clip["kind"]]
+    if cut_copy and expected:
+        from composition.versions import draft_digest
+
+        if expected != draft_digest(timeline, frozen):
+            raise CompositionConflict("选片、剪点或混音在预览后已更改，请重新核对副本")
     return episode, timeline, frozen
+
+
+def submission_id(project_id: int, user_id: int | None, key: str, *, digest: str | None = None) -> int | None:
+    """只查本人在此项目提交的成片。读取回执不创建、重试或替换任何作业。"""
+    job = job_repo.by_key(key)
+    if job is None:
+        return None
+    if job["project_id"] == project_id and job["created_by"] == user_id:
+        row = compositions.by_job(job["id"])
+        if row and row["project_id"] == project_id and row["created_by"] == user_id:
+            if digest is None:
+                return int(row["id"])
+            if json.loads(job["params_json"]).get("composition_request_sha256") == digest:
+                return int(row["id"])
+    if digest is not None:
+        raise CompositionConflict("提交标识已使用，请核对原成片。修改设置后请另建一版")
+    return None
 
 
 def create(project_id: int, episode_id: int, created_by: int | None, *,
@@ -142,27 +185,47 @@ def create(project_id: int, episode_id: int, created_by: int | None, *,
     产线签的是某一条，而成片默认取"最新成功"——不钉住就会被手抽重生成顶掉。
     """
     key = (idempotency_key or "").strip() or None
+    digest = None
     if key:
-        existing = job_repo.by_key(key)
-        if existing is not None:
-            row = compositions.by_job(existing["id"])
-            if row is not None:
-                return view(row["id"])
+        # 只绑定提交人确认过的输入。镜头后来又改过，也能找回原请求冻结的版本。
+        request = [project_id, episode_id, created_by, params or {}, subtitle_path, shot_jobs, pipeline_run_id]
+        digest = hashlib.sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        original = submission_id(project_id, created_by, key, digest=digest)
+        if original:
+            return view(original)
     prepared = prepare_composition(
         project_id, episode_id, params=params, subtitle_path=subtitle_path, shot_jobs=shot_jobs)
 
-    row = publish_composition(prepared, created_by, pipeline_run_id, key)
+    try:
+        row = publish_composition(prepared, created_by, pipeline_run_id, key, request_digest=digest)
+    except CompositionConflict:
+        # 两个请求可能同时通过初查，唯一索引决定哪一个先落库。
+        original = submission_id(project_id, created_by, key, digest=digest) if key else None
+        if not original:
+            raise
+        return view(original)
     return view(row["id"])
 
 
 def publish_composition(prepared, created_by: int | None, pipeline_run_id: int | None,
-                        key: str | None) -> sqlite3.Row:
+                        key: str | None, *, request_digest: str | None = None) -> sqlite3.Row:
     """把已验证的时间线与 Job 一起写入，供产线在同一事务内关联节点。"""
     episode, timeline, frozen = prepared
     project_id, episode_id = episode["project_id"], episode["id"]
     key = key or f"compose-{uuid.uuid4().hex}"
     try:
         with transaction():
+            expected = [(s["shot_id"], s["seq"], s.get("revision")) for s in timeline["shots"]]
+            current = [(s["id"], s["seq"], s["revision"]) for s in shots.workbench_index(episode_id)]
+            if expected != current:
+                raise CompositionConflict("预检期间镜头或剪点已修改，请刷新后重新提交")
+            if timeline.get("rework"):
+                from services.issue_work import validate_rework_cut
+
+                try:
+                    validate_rework_cut(project_id, episode_id, timeline["rework"], timeline)
+                except ValueError as exc:
+                    raise CompositionConflict(str(exc)) from exc
             version = compositions.next_version(episode_id)
             job = job_repo.create({
                 "project_id": project_id,
@@ -189,7 +252,10 @@ def publish_composition(prepared, created_by: int | None, pipeline_run_id: int |
                 timeline=timeline, params=frozen, job_id=job["id"],
                 created_by=created_by)
             # 参数里的 composition_id 要等行建出来才知道；回填到同一事务里
-            compositions.bind_job(job["id"], {"composition_id": row["id"], **frozen})
+            job_params = {"composition_id": row["id"], **frozen}
+            if request_digest:
+                job_params["composition_request_sha256"] = request_digest
+            compositions.bind_job(job["id"], job_params)
     except sqlite3.IntegrityError as exc:
         raise CompositionConflict(
             f"这一集的成片版本刚被另一次请求占用（{exc}）；刷新后再点一次") from exc
@@ -244,17 +310,22 @@ def record_success(job) -> None:
 
     只抄一次：重复调用是幂等的，已经填过就不覆盖——成片版本不可变。
     """
+    from services.artifact_state import load_artifact_states
+
     row = compositions.by_job(job["id"])
     if row is None or row["output_path"]:
         return
-    try:
-        paths = json.loads(job["result_paths_json"] or "[]")
-    except ValueError:
-        paths = []
-    rel = str(paths[0]) if paths else ""
-    target = jobfiles.resolve_artifact(rel) if rel else None
-    if target is None:
+    # Worker 手里是领取时的行，只有终态行才带有刚登记的产物清单。
+    if job["status"] != "succeeded":
+        job = job_repo.get(job["id"])
+    if job is None or job["status"] != "succeeded" or job["project_id"] != row["project_id"]:
         return
+    state = load_artifact_states([job], project_id=row["project_id"], verify=True)[job["id"]]
+    target = jobfiles.resolve_artifact(state.media_path) if state.usable else None
+    if target is None or not state.media_sha256 or state.media_index is None:
+        return
+    if not original_matches(job, state.media_sha256, state.media_index):
+        raise validators.MediaInvalid("成片内容与 Worker 记录的产物摘要不一致")
     receipt = jobfiles.job_dir(job["id"]) / "outputs" / f"{job['id']}-compose.json"
     info: dict = {}
     try:
@@ -265,7 +336,7 @@ def record_success(job) -> None:
     if not info:
         info = validators.inspect(target)
     compositions.record_output(
-        row["id"], output_path=rel, sha256=_sha256(target),
+        row["id"], output_path=state.media_path, sha256=state.media_sha256,
         bytes_=target.stat().st_size, duration_ms=info.get("duration_ms"),
         width=info.get("width"), height=info.get("height"))
 
@@ -290,6 +361,16 @@ def _view(row, job, status, *, include_timeline: bool) -> dict:
         params = json.loads(row["params_json"] or "{}")
     except ValueError:
         params = {}
+    if not params.get("mode"):
+        params["mode"] = timeline.get("mode") or "standard"
+    artifact_url = ""
+    if job and row["output_path"]:
+        try:
+            paths = json.loads(job["result_paths_json"] or "[]")
+            if isinstance(paths, list) and row["output_path"] in paths:
+                artifact_url = f"/api/jobs/{job['id']}/artifacts/{paths.index(row['output_path'])}"
+        except ValueError:
+            pass
     out = {
         "id": row["id"], "project_id": row["project_id"],
         "episode_id": row["episode_id"], "episode_seq": row["episode_seq"],
@@ -310,21 +391,24 @@ def _view(row, job, status, *, include_timeline: bool) -> dict:
         "width": row["width"] or params.get("width"),
         "height": row["height"] or params.get("height"),
         "created_at": row["created_at"], "updated_at": row["updated_at"],
-        "artifact_url": (f"/api/jobs/{row['job_id']}/artifacts/0"
-                         if row["job_id"] and row["output_path"] else ""),
+        "artifact_url": artifact_url,
+        "quality_summary": ({"checked_at": row["quality_checked"], "confirmed_at": row["quality_confirmed"],
+                             "errors": row["quality_errors"], "warnings": row["quality_warnings"]}
+                            if row["quality_checked"] else None),
     }
     if include_timeline:
+        if job and job["status"] == "succeeded":
+            try:
+                report = json.loads(job["resources_json"] or "{}").get("render")
+            except (ValueError, TypeError, AttributeError):
+                report = None
+            if isinstance(report, dict):
+                out["render"] = {key: report[key] for key in (
+                    "mode", "base_id", "base_version", "encoded", "reused", "audio", "reason") if key in report}
+        timeline.pop("draft_srt", None)
         subtitle_items = [{key: value for key, value in item.items() if key != "text"}
                           for item in timeline.get("subtitles") or []]
         out["timeline"] = {**timeline, "subtitles": subtitle_items}
         out["audio"] = timeline.get("audio") or []
         out["subtitles"] = subtitle_items
     return out
-
-
-def _sha256(path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()

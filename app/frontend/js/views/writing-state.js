@@ -1,5 +1,5 @@
 // 视图重绘保留选择与编辑会话。切稿时重置草稿，保留目录折叠偏好。
-const selection = { pickedEpisodeId: null, pickedDocId: null, docTreeCollapsed: false };
+const selection = { pickedDocId: null, docTreeCollapsed: false };
 
 /* 编辑器状态。放在模块级而不是每次 render 重取：人正在写的东西不能被一次刷新抹掉。
  *

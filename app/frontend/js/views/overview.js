@@ -1,5 +1,6 @@
+import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
-import { setJobListStatus } from '../navstate.js';
+import { canVisit } from '../router.js';
 import { MODULES } from '../modules.js';
 import { store } from '../store.js';
 import { escapeHtml, formatMoney } from '../util.js';
@@ -34,7 +35,7 @@ function todoStrip(data) {
       sub: '查看最新签字镜头' },
     { n: c.runs_active || 0, label: '运行中产线', go: 'pipeline',
       sub: '查看产线进度' },
-  ];
+  ].filter(item => canVisit(item.go));
   // worker 离线不是"有几条待办"，是"待办不会自己往前走"。
   // 它没有数量，塞进数字卡会变成一句"1"；单独一条提示，且即使零待办也要出现。
   const down = store.worker ? !store.worker.online : false;
@@ -125,7 +126,7 @@ export default {
       </button>`;
     };
     // 按 group 分组，组的先后按 MODULES 里第一次出现的顺序（与侧栏一致）
-    const visible = MODULES.filter((m) => m.id !== 'overview' && !m.utility && !m.hidden);
+    const visible = MODULES.filter((m) => m.id !== 'overview' && !m.utility && !m.hidden && canVisit(m));
     const groups = [];
     visible.forEach((m) => {
       const g = groups.find((x) => x.key === m.group);
@@ -146,6 +147,8 @@ export default {
         <h1>模块地图</h1>
         <p>查看在产项目的待办，进入对应的制作环节</p>
         <div class="right">
+          ${store.current && canVisit('production') ? `<button type="button" class="btn sm primary" data-go="production">
+            ${store.currentEpisode ? '第 ' + store.currentEpisode.seq + ' 集 · ' : ''}制作待办</button>` : ''}
           <span class="chip plain">在产项目 ${store.activeProjects.length}</span>
           <span class="chip ${w?.online ? 'green' : 'gray'}">Worker ${w?.online ? '在线' : '未接入'}</span>
         </div>
@@ -224,12 +227,10 @@ export default {
     </section>`;
   },
 
-  /** 卡片点击走事件，不直接 import router，避免循环依赖 */
   mount(root) {
     root.querySelectorAll('[data-go]').forEach((el) => {
       el.addEventListener('click', () => {
-        if (el.dataset.jobStatus) setJobListStatus(el.dataset.jobStatus);
-        window.dispatchEvent(new CustomEvent('app:go', { detail: el.dataset.go }));
+        gotoEntry({ module: el.dataset.go, job_status: el.dataset.jobStatus });
       });
     });
   },

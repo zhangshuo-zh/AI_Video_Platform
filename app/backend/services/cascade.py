@@ -1,4 +1,5 @@
 import gitrepo
+from repositories import training_supplements
 import jobfiles
 
 from config import FILES_DIR
@@ -42,6 +43,7 @@ def delete_project_cascade(project_id: int, actor: str = "平台") -> None:
     # 两份图清单都要收：asset.ref_images 是基础参考图，形态的图存在 asset_variant
     # 那一列里（0033）。只看前者删项目，形态图会变成没人认领的孤儿文件。
     images = project_repo.asset_images(project_id) + variants.images_by_project(project_id)
+    images += training_supplements.files(project=project_id)
     with workspace_write():
         doc_paths = docs.paths_by_project(project_id)
         # 作业行与它的日志／产物目录**不跟着删**（0039）：`job.project_id` 是

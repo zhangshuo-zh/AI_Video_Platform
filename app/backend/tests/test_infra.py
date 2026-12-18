@@ -414,17 +414,34 @@ def test_页内切换器改完导航必须重渲染():
     这一排 chip 是唯一出口，于是"点了没反应、下次刷新莫名跳过去"。全仓八处调用
     只有这一处漏，正是"同一个规矩八处各写一遍"的下场，所以钉成文件级判据。
     """
+    views = FRONTEND / "js" / "views"
+    # 资产三个工作区共享一个函数，其他页签直接提交导航意图。不能靠相邻监听器里的刷新蒙混过关。
+    shared = (views / "asset-workspaces.js").read_text()
+    assert re.search(r"function setWsIndex\(sub\)\s*\{\s*gotoEntry\(\{ module: 'assets', sub \}\)", shared)
     bad = []
-    # 2026-11-08 起 views/ 下还有一层子目录（models/repo.js 等），要一并扫到，
-    # 否则「再写一份 agoText」可以躲进子目录不被发现。
-    for f in list((FRONTEND / "js" / "views").glob("*.js")) + list((FRONTEND / "js" / "views").rglob("models/*.js")):
+    for f in views.rglob("*.js"):
         text = f.read_text()
-        for m in re.finditer(r"bindSubChips\(", text):
-            tail = text[m.start():m.start() + 300]      # 够看完一个箭头函数体
-            if not re.search(r"refresh\(\)|dispatchEvent", tail):
-                line_no = text[:m.start()].count("\n") + 1
+        for m in re.finditer(r"^\s*bindSubChips\(root,\s*([^;]+);", text, re.M):
+            if not re.match(r"(?:setWsIndex\)$|sub => gotoEntry\()", m.group(1)):
+                bad.append(f"{f.name}:{text[:m.start()].count(chr(10)) + 1}")
+    assert not bad, f"这些页内切换器没有通过统一入口导航：{bad}"
+
+
+def test_业务视图不得提前写跨页目标():
+    """编辑被取消时，导航意图不应留给下一页。项目、集由 store 独占写入。"""
+    views = FRONTEND / "js" / "views"
+    bypass = re.compile(
+        r"\bstore\.current(?:Episode)?Id\s*=(?!=)|new CustomEvent\(['\"]app:go"
+        r"|\b(?:setParam|setSub|setJobPrefill|setAgentPrefill|setJobListStatus|setReviewReturn|setStudioTarget)\("
+    )
+    bad = []
+    for f in views.rglob("*.js"):
+        for line_no, line in enumerate(f.read_text().splitlines(), 1):
+            if line.lstrip().startswith(("//", "*", "<!--")):
+                continue
+            if bypass.search(line):
                 bad.append(f"{f.name}:{line_no}")
-    assert not bad, f"这些页内切换器改完导航不重渲染：{bad}"
+    assert not bad, f"请把导航交给 gotoEntry 或由 store 处理选择：{bad}"
 
 
 def test_每个工作区都画得出切换器():
@@ -789,12 +806,10 @@ def test_样式表花括号配平():
 
 
 def test_建单路径只有这一份清单():
-    """`job_repo.create` 的直调点必须还是这四个，第五个一冒头就红。
+    """限制 `job_repo.create` 与 `job_repo.record_import` 直调点。新增入口必须说明如何校验和防止重复建单。
 
-    `services.submit_job()` 的文档写着"业务提交都走这里"，实际有三条旁路
-    （文档 AI／抽取／合成）——那三条各有各的闸门，但不能没人数着。
-    这条测试不替它们辩护，只是把"旁路不许再长"钉住；
-    要新增一条，就得同时在这里说清它的闸门是什么。
+    通用建单走 submit_job。文档 AI 与抽取各自验价，共用写事务内查重和建单。
+    合成建单有自己的幂等键与事务。导入成品只登记本地原件，按业务归属、请求键和摘要校验。
     """
     # 用 AST 数真调用，不按文本数：asset_studio.py 的模块注释里写着
     # "`job_repo.create()` 建过作业"，文本计数会把一句解释当成一条旁路。
@@ -807,22 +822,16 @@ def test_建单路径只有这一份清单():
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
-            if isinstance(func, ast.Attribute) and func.attr == "create":
+            if isinstance(func, ast.Attribute) and func.attr in ("create", "record_import"):
                 base = func.value
                 if isinstance(base, ast.Name) and base.id == "job_repo":
                     n += 1
         if n:
             hits[str(f.relative_to(BACKEND))] = n
-    # 2026-11-08 `services.py` 拆成 `services/` 包后，这三处落在各自模块里：
-    #   services/jobs.py            submit_job（唯一入口）
-    #   services/doc_ai_pkg/submission.py          文档 AI
-    #   services/extract_candidates.py  抽取
-    # composition 一处：合成建单，它带自己的幂等键与事务。
-    # **这张表的意义不变**：旁路不许再长；要新增一条，就得同时说清它的闸门。
     assert hits == {
         "services/jobs_pkg/admission.py": 1,
-        "services/doc_ai_pkg/submission.py": 1,
-        "services/extract_candidates.py": 1,
+        "services/jobs_pkg/local_results.py": 1,
+        "services/_text_jobs.py": 1,
         "composition/service.py": 1,
     }, (f"建单点与本表不符，新增旁路前先想清楚它过不过三条闸门：{hits}")
 
@@ -891,17 +900,19 @@ def test_切项目不连发三次整页重绘():
     原来 `store.select()` 派三次 `app:refresh`（立刻一次、loadEpisodes 回来一次、
     openProject + load 回来一次），每次都是整页 `innerHTML` 重写。
     即使动画已压掉，三次整页重写本身也会让列表闪、焦点丢。
-    这条钉"最多三条，且立刻那条不许少"：切项目不能白屏等网络。
+    写回成功后立刻通知换项目，集清单和最近打开合并为一次后续页面刷新。
+    写回失败的单独分支由导航浏览器回归校验。
     """
     from pathlib import Path
 
     js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "store.js").read_text()
-    seg = js[js.index("  async select(id) {"):]
-    seg = seg[:seg.index("\n  },")]
-    n = seg.count("app:refresh")
-    assert n <= 3, f"select() 派了 {n} 次 app:refresh，每次都是整页重写"
-    # 立刻重绘那一次必须在（切项目不能白屏等网络）
-    assert "先立刻重绘" in seg, "切项目不再立刻重绘了：点下去会像没反应"
+    seg = js.split("  async commitProject(", 1)[1].split("\n  },", 1)[0]
+    assert seg.index("await writeContext(id, episode)") < seg.index("this.resetProject(id)")
+    success = seg.split("this.resetProject(id)", 1)[1]
+    assert success.index("app:refresh") < success.index("this.loadEpisodes(")
+    assert success.count("app:refresh") <= 2, "切项目的成功路径最多发两次整页刷新"
+    assert "Promise.allSettled([episodes, recent])" in success
+
 
 def test_自绘下拉照抄原生控件的宽高():
     """夜间主题把 `<select>` 换成自绘按钮，两者的宽高必须一致。
@@ -937,7 +948,7 @@ def test_重绘当场就补自绘下拉():
                       if not line.strip().startswith(("//", "*", "/*")))
     assert "applyPicks(root)" in code, "路由没在渲染里补 applyPicks"
     assert "view.mount?.(root, owner.signal)" in code
-    code = code.split("export async function renderView(id)", 1)[1]
+    code = code.split("async function renderTarget(", 1)[1]
     i_mount = code.index("mountView(view, root)")
     i_pick = code.index("applyPicks(root)")
     assert i_mount < i_pick, "applyPicks 要在 mount 之后（视图可能刚插了 select）"
@@ -1179,6 +1190,10 @@ def test_视图里的_window_监听必须成对解绑():
         # 去掉注释行再找，避免注释里提到 window.addEventListener 被误判
         code = "\n".join(l for l in text.splitlines()
                          if not l.strip().startswith(("//", "*", "/*")))
+        if f.name == "audio-target.js":
+            # 顶栏切集时旧表单立即停用。仅豁免路由卸载时由 AbortSignal 自动移除的这一处，
+            # 缺少 signal、重复注册或新增其他监听仍须报错。
+            code = code.replace("if (signal) window.addEventListener('app:refresh', sync, { signal });", "", 1)
         if "window.addEventListener" in code or "document.addEventListener" in code:
             offenders.append(f.name)
     assert not offenders, (
@@ -2102,7 +2117,7 @@ def test_空状态必须给出下一步():
         '这些页面的「先选一个项目」空状态没有直达按钮，人得自己找侧栏：'
         + chr(10) + '  - ' + (chr(10) + '  - ').join(missing))
 
-    # B：按钮要被绑上点击（同一个文件里出现 addEventListener + app:go）
+    # B：按钮要被绑上点击（同一个文件里出现 addEventListener + gotoEntry）
     unbound = []
     for name, btnid in NEED.items():
         text = code_lines((views / name).read_text(encoding='utf-8'))

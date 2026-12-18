@@ -54,9 +54,11 @@ def _video_job(pid, eid, sid, client, source_version: str = "", resources=None):
 
 def _sign(pid, job_id, client, decision="approved"):
     from repositories.reviews import reviews
+    from repositories.jobs import jobs
+    version = services.artifact_version(jobs.get(job_id))
     me = client.get("/api/auth/me").json()["user"]["id"]
     return reviews.upsert_sign(project_id=pid, target_kind="job", target_id=job_id,
-                               gate_id=None, base_version="", anchor="sha",
+                               gate_id=None, base_version=version, anchor="artifact",
                                decision=decision, note="测试", user_id=me)
 
 
@@ -156,13 +158,7 @@ def test_音频段说清没接线(as_role, fresh_project, clean_queue):
     assert "尚未接入" in out["compose_ready"]["engine_note"]
 
 
-def test_能不能合成用的是同一份预检清单(as_role, fresh_project, clean_queue,
-                                        monkeypatch):
-    """`can_compose` 的阻塞项来自 `precheck.shot_precheck`，不是工作台自己数一遍。
-
-    这里把预检临时换成"没有阻塞"，只验**接线**：阻塞清单为空时 can_compose 才为真。
-    规则本身在 `tests/test_precheck.py` 里逐条钉。
-    """
+def test_生成无阻塞且视频已通过可直接合成(as_role, fresh_project, clean_queue, monkeypatch):
     c = as_role("editor")
     pid, eid, (sid,) = _setup(c)
     job = _video_job(pid, eid, sid, c)
@@ -173,6 +169,7 @@ def test_能不能合成用的是同一份预检清单(as_role, fresh_project, c
                                          "total": 0, "blocking": 0,
                                          "warnings": 0, "passed": 0})
     out = production.shot_workbench(sid)
+    assert out["compose_ready"]["can_generate"] is True
     assert out["compose_ready"]["can_compose"] is True
     assert out["compose_ready"]["blockers"] == []
 
@@ -265,11 +262,11 @@ def test_镜头列表和正式预览复用同一次产物扫描(as_role, clean_q
     monkeypatch.setattr(precheck, "shot_precheck", lambda *_: {"status": precheck.PASS, "items": [],
                         "total": 0, "blocking": 0, "warnings": 0, "passed": 0})
     observed = Counter()
-    original = jobfiles.artifacts
-    def scan(raw):
-        observed[raw] += 1
-        return original(raw)
-    monkeypatch.setattr(jobfiles, "artifacts", scan)
+    original = jobfiles.artifacts_many
+    def scan(manifests):
+        observed.update(manifests)
+        return original(manifests)
+    monkeypatch.setattr(jobfiles, "artifacts_many", scan)
     out = c.get(f"/api/shots/{sid}/workbench")
     assert out.status_code == 200, out.text
     body = out.json()

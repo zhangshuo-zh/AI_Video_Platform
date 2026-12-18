@@ -3,16 +3,18 @@
 唯一写入口就在这里：跑 gate、按锚点签字，文档与产物两档都在这一个模块里落。
 别的页面只读状态——签字带着版本与身份，版本一变旧签字就不再算数。
 """
-from fastapi import APIRouter, Depends, HTTPException, Request, status as http_status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status as http_status
 
 import access
 import agents as agents_mod           # 智能体的动作审批读它，不读步骤表之外的东西
+import pilots
 import reviewgate
 import services
 from deps import require_permission
 from models import (AgentActionQueueOut, AgentStepReviewOut, JobChecklistOut,
                     JobReviewBatchOut, JobReviewOut, ReviewBatchIn,
-                    ReviewCheckIn, ReviewGateOut, ReviewQueueItem, ReviewSignIn)
+                    ReviewCheckIn, ReviewGateOut, ReviewQueueItem, ReviewSignIn,
+                    ReviewIssueIn, ReviewIssueUpdate, ReviewIssuesOut, ReviewWorkOut)
 from repositories.agents import agent_runs
 from repositories.documents import documents as docs
 from repositories.jobs import jobs as job_repo
@@ -106,6 +108,7 @@ def job_review(job_id: int, request: Request,
 
 @router.get("/jobs/{job_id}/review-checklist", response_model=JobChecklistOut)
 def job_checklist_view(job_id: int,
+                       artifact_index: int | None = None,
                        user=Depends(require_permission("review:read"))) -> dict:
     """一条作业的审核清单：自动项现算 ＋ 人工项已存的结论 ＋ 能不能签字的结论。
 
@@ -113,15 +116,20 @@ def job_checklist_view(job_id: int,
     每条都要 ffprobe 一次才能填这栏，那是把队列页变成一次媒体扫描。
     清单只在人点开某一条时才算。
     """
-    return services.job_checklist(_job(job_id, user))
+    try:
+        return services.job_checklist(_job(job_id, user), artifact_index=artifact_index)
+    except reviewgate.ReviewInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/jobs/{job_id}/review-checklist", response_model=JobChecklistOut)
 def job_checklist_save_view(job_id: int, payload: ReviewCheckIn,
+                            artifact_index: int | None = None,
                             user=Depends(require_permission("review:sign"))) -> dict:
     """保存人工清单结论。项不属于这一类能力的清单整批拒（422），不往里掺野 code。"""
     try:
-        return services.job_checklist_save(_job(job_id, user, "write"), payload, user)
+        return services.job_checklist_save(_job(job_id, user, "write"), payload, user,
+                                           artifact_index=artifact_index)
     except services.ReviewNotReviewable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except reviewgate.ReviewInvalid as exc:
@@ -142,14 +150,9 @@ def job_review_batch_view(payload: ReviewBatchIn,
     """
     def sign_one(one):
         job = _job(int(one.job_id), user, "write")
-        if payload.decision == "approved":
-            checklist = services.job_checklist(job)
-            if not checklist["can_approve"]:
-                raise services.ReviewNotReviewable(
-                    f"作业 #{job['id']} 还不能签通过：{checklist['hint']}")
         return services.job_review_sign(
-            job, ReviewSignIn(anchor=one.anchor, decision=payload.decision,
-                              note=payload.note), user)
+            job, ReviewSignIn(anchor=one.anchor, decision=payload.decision, base_version=one.base_version,
+                              note=payload.note), user, require_checklist=True)
 
     return services.job_review_batch(payload.items, payload.decision,
                                      payload.note, user, sign_one)
@@ -245,3 +248,53 @@ def agent_step_review_sign(step_id: int, payload: ReviewSignIn,
             "note": ("批准已记下。这一步会在 worker 的下一拍被执行，"
                      "页面刷新即可看到进度——审批不自己动手，这是设计不是延迟"),
             "binding": "指纹变了（有人改了参数）这条签字就不算数，平台会重新等一次审批"}
+
+
+def _issue_job(job_id: int, user, need: str = "read"):
+    row = _job(job_id, user, need)
+    if not pilots.enabled("review_issues"):
+        raise HTTPException(403, "画面问题试点已关闭")
+    if not row["project_id"]:
+        raise HTTPException(404, "项目不存在")
+    return row
+
+
+def _write_issue(action, *args):
+    try:
+        return action(*args)
+    except services.ReviewMissing as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except services.ReviewStale as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/episodes/{episode_id}/issue-work", response_model=ReviewWorkOut)
+def episode_issue_work(episode_id: int, job_id: int | None = Query(None, gt=0, le=2**53-1),
+                       user=Depends(require_permission("review:read")),
+                       _=Depends(require_permission("job:read"))) -> dict:
+    project = access.ensure_by("episode", episode_id, user, "read", "分集")
+    if not pilots.enabled("review_issues"):
+        raise HTTPException(403, "画面问题试点已关闭")
+    return services.episode_issue_work(project["id"], episode_id, job_id)
+
+
+@router.get("/jobs/{job_id}/review-issues", response_model=ReviewIssuesOut)
+def job_issues(job_id: int, user=Depends(require_permission("review:read"))) -> dict:
+    return services.review_issues(_issue_job(job_id, user))
+
+
+@router.post("/jobs/{job_id}/review-issues", response_model=ReviewIssuesOut, status_code=201)
+def job_issue_create(job_id: int, payload: ReviewIssueIn,
+                     user=Depends(require_permission("review:sign"))) -> dict:
+    return _write_issue(services.create_review_issue, _issue_job(job_id, user, "write"), payload, user["id"])
+
+
+@router.patch("/jobs/{job_id}/review-issues/{issue_id}", response_model=ReviewIssuesOut)
+def job_issue_update(job_id: int, issue_id: int, payload: ReviewIssueUpdate, request: Request,
+                     user=Depends(require_permission("review:sign"))) -> dict:
+    if payload.action in {"dispatch", "cancel_dispatch", "verify"} and "job:read" not in request.state.permissions:
+        raise HTTPException(403, "缺少权限：job:read")
+    return _write_issue(services.update_review_issue, _issue_job(job_id, user, "write"),
+                        issue_id, payload, user["id"])

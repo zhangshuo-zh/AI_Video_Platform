@@ -13,7 +13,7 @@ from repositories.content import _images_of, variants
 from repositories import variant_references as refs
 from repositories.users import users
 
-from .asset_media import _asset_frame_path
+from .frame_references import asset_frame_path
 from .content_operations import ContentOperationError
 from .content_units import _purpose_key
 
@@ -40,7 +40,7 @@ def _impact(variant, shot_rows, presets, user, conn) -> dict:
     def shot_view(row) -> dict:
         return {**{key: row[key] for key in ("id", "project_name", "episode_seq", "seq")},
                 "frames": [field for field in by_field
-                           if _asset_frame_path(row[field], variant["asset_id"]) in paths]}
+                           if asset_frame_path(row[field], variant["asset_id"]) in paths]}
 
     visible_shots = [shot_view(row) for row in shot_rows if row["project_id"] in rights]
     selected = {row["id"] for row in shot_rows}

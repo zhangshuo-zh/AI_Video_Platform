@@ -57,8 +57,8 @@ from .gates import (
 )
 
 from .graph import (
-    _node_map, _find_approval, _idempotency_key, _upstream_image, _upstream_video, _deps_of, _shot_of_key,
-    _snapshot_of, _upstream_job
+    _node_map, _find_approval, _idempotency_key, _upstream_media, _upstream_image, _upstream_video, _deps_of, _shot_of_key,
+    _snapshot_of, _upstream_job, _review_binding, _upstream_source
 )
 
 from .run_control import (
@@ -114,6 +114,8 @@ __all__ = [
     "_existing_run_or_conflict",
     "_finalize",
     "_find_approval",
+    "_review_binding",
+    "_upstream_source",
     "_find_cycle",
     "_has_retry",
     "_idempotency_key",
@@ -134,6 +136,7 @@ __all__ = [
     "_sync_review_nodes",
     "_unreachable",
     "_update_node_input",
+    "_upstream_media",
     "_upstream_image",
     "_upstream_job",
     "_upstream_video",

@@ -1,8 +1,8 @@
+import { saveShotForm } from '../shot-edit.js';
 import { store } from '../store.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { escapeHtml, run, confirmDanger, mergeShotSpecsToPrompt, bindModalDismiss } from '../util.js';
 import { api } from '../api.js';
-import { selection } from './writing-state.js';
 
 function shotModalHtml() {
   if (!store.can('doc:write')) return '';
@@ -181,6 +181,7 @@ function bindShotEditor(root, refresh, shotCache) {
       if (!input || !shotEdit) return;
       const assetId = Number(input.dataset.referenceAsset);
       const variantId = Number(input.dataset.referenceVariant) || null;
+      shotEdit.requirementsChanged = true;
       shotEdit.referenceRequirements.set(`${assetId}/${variantId ?? ''}`, {
         asset_id: assetId, variant_id: variantId, value: input.value,
       });
@@ -274,6 +275,7 @@ function bindShotEditor(root, refresh, shotCache) {
     };
 
     const closeShot = () => {
+      if (shotModal?.querySelector('#sm-save[aria-busy="true"]')) return;
       shotEdit = null;
       if (shotModal) shotModal.hidden = true;
     };
@@ -284,18 +286,7 @@ function bindShotEditor(root, refresh, shotCache) {
         id: shot ? shot.id : null,
         selected: new Set(shot ? shot.asset_ids : []),
         sel: new Set(shot ? shot.variant_ids : []),
-        extra: shot ? {
-          shot_size: shot.shot_size || '',
-          camera_move: shot.camera_move || '',
-          aspect: shot.aspect || '',
-          style: shot.style || '',
-          negative_prompt: shot.negative_prompt || '',
-          trim_in_ms: Number(shot.trim_in_ms || 0),
-          trim_out_ms: Number(shot.trim_out_ms || 0),
-          transition: shot.transition || 'cut',
-          first_frame_image: shot.first_frame_image || '',
-          last_frame_image: shot.last_frame_image || '',
-        } : {},
+        original: shot,
         variants: {}, variantError: {}, variantOwners: new Map(), presets: [],
         referenceRequirements: new Map(), variantLabels: shot?.variant_labels || {},
         query: '',
@@ -338,14 +329,14 @@ function bindShotEditor(root, refresh, shotCache) {
     function paintPresetList() {
       const select = root.querySelector('#sm-preset');
       select.innerHTML = '<option value="">选择搭配</option>' + shotEdit.presets.map((preset, i) =>
-        `<option value="${i}">${escapeHtml(preset.name)}${preset.missing ? ' · 有失效引用' : ''}</option>`).join('');
+        `<option value="${i}">${escapeHtml(preset.name)}${preset.scene_refs ? ' · 仅套用资产和形态' : ''}${preset.missing ? ' · 有失效引用' : ''}</option>`).join('');
     }
 
     async function loadPresets(edit) {
       const request = (edit.presetRequest || 0) + 1;
       edit.presetRequest = request;
       try {
-        const presets = await api.episodeAssetPresets(selection.pickedEpisodeId);
+        const presets = await api.episodeAssetPresets(shotCache.episodeId);
         if (shotEdit !== edit || edit.presetRequest !== request) return;
         edit.presets = presets;
         paintPresetList();
@@ -386,7 +377,7 @@ function bindShotEditor(root, refresh, shotCache) {
         note.textContent = '请填写名称并选择至少一条资产。';
         return;
       }
-      const ok = await run('保存搭配', () => api.saveEpisodeAssetPreset(selection.pickedEpisodeId, {
+      const ok = await run('保存搭配', () => api.saveEpisodeAssetPreset(shotCache.episodeId, {
         name, asset_ids: [...edit.selected], variant_ids: [...edit.sel],
       }), { btn: event.currentTarget });
       if (ok && shotEdit === edit) {
@@ -402,7 +393,7 @@ function bindShotEditor(root, refresh, shotCache) {
       const button = event.currentTarget;
       if (!preset || !(await confirmDanger({ title: '删除资产搭配',
         body: `删除「${escapeHtml(preset.name)}」这套搭配？`, okText: '删除' })) || shotEdit !== edit) return;
-      const ok = await run('删除搭配', () => api.deleteEpisodeAssetPreset(selection.pickedEpisodeId, preset.name), { btn: button });
+      const ok = await run('删除搭配', () => api.deleteEpisodeAssetPreset(shotCache.episodeId, preset.name), { btn: button });
       if (ok && shotEdit === edit) await loadPresets(edit);
     });
 
@@ -427,7 +418,6 @@ function bindShotEditor(root, refresh, shotCache) {
         return;
       }
       const body = {
-        ...(shotEdit.extra || {}),
         summary,
         prompt: root.querySelector('#sm-prompt').value.trim(),
         duration,
@@ -437,14 +427,15 @@ function bindShotEditor(root, refresh, shotCache) {
         asset_ids: [...shotEdit.selected],
         // 服务端会保证父资产也在 asset_ids 里（只勾形态没勾人的那种手滑由它补上）
         variant_ids: [...shotEdit.sel],
-        reference_requirements: requirements,
+        // 没改用途时让服务端按保留的引用裁剪，避免表单分组改变原有顺序。
+        ...(!shotEdit.id || shotEdit.requirementsChanged ? { reference_requirements: requirements } : {}),
       };
       const saveBtn = root.querySelector('#sm-save');
       errEl.textContent = '';
       const edit = shotEdit;
       const ok = edit.id
-        ? await run('保存镜头', () => api.updateShot(edit.id, body), { btn: saveBtn })
-        : await run('新建镜头', () => api.createShot(selection.pickedEpisodeId, body), { btn: saveBtn });
+        ? await saveShotForm(edit.original, body, saveBtn, errEl, () => shotEdit === edit && saveBtn.isConnected)
+        : await run('新建镜头', () => api.createShot(shotCache.episodeId, body), { btn: saveBtn });
       if (!ok || shotEdit !== edit) return;
       closeShot();
       refresh();

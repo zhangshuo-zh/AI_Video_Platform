@@ -7,7 +7,7 @@ import { escapeHtml } from '../util.js';
 
 /** 质量清单那一屏（§8.2）。自动项只读、每次服务端现算；
  *  人工项是三枚按钮——勾完才能签通过，但驳回永远不需要先填表。 */
-export function checklistHtml(cl) {
+export function checklistHtml(cl, { compact = false } = {}) {
   if (!cl) return '';
   const LEVEL = { pass: 'green', warn: 'amber', block: 'red' };
   const auto = (cl.auto || []).map((a) => `<li>
@@ -27,6 +27,16 @@ export function checklistHtml(cl) {
         ${h.checked_by ? `<span class="t-dim">${escapeHtml(h.checked_by)} 看过</span>` : ''}
       </div></li>`).join('');
   const c = cl.counts || {};
+  if (compact) {
+    const alerts = (c.auto_blocking || 0) + (c.auto_warning || 0);
+    return `<div class="rev-checklist sd-checks">
+      <div class="sd-check-title"><strong>人工核对 · ${c.human_done || 0}/${c.human_required || 0}</strong>
+        <span role="status" class="chip ${cl.can_approve ? 'green' : 'amber'}">${escapeHtml(cl.decision_label)}</span></div>
+      <details ${alerts ? 'open' : ''}><summary>自动检查 ${c.auto_total || 0} 项 · 阻塞 ${c.auto_blocking || 0} · 提醒 ${c.auto_warning || 0}</summary>
+        <p class="hint">${escapeHtml(cl.hint || '')}</p><ul class="rev-check-list">${auto}</ul></details>
+      <ul class="rev-check-list">${human || '<li class="hint">无需人工检查。</li>'}</ul>
+    </div>`;
+  }
   return `<div class="card rev-checklist">
     <div class="card-head"><h2>质量清单</h2>
       <div class="right"><span class="chip ${cl.can_approve ? 'green' : 'amber'}">

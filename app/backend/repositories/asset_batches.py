@@ -84,7 +84,7 @@ def reset_step(conn, step_id):
 
 def pending_step(conn, step_id):
     return conn.execute(
-        """SELECT s.position, s.batch_id, b.asset_id, b.variant_id
+        """SELECT s.position, s.batch_id, s.request_json, b.asset_id, b.variant_id
            FROM asset_generation_step s JOIN asset_generation_batch b ON b.id = s.batch_id
            WHERE s.id = ? AND s.status = 'pending'""", (step_id,),
     ).fetchone()

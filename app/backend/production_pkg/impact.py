@@ -15,7 +15,7 @@ def asset_impact(asset_id: int, *, only_shot_ids: set[int] | None = None) -> dic
     """资产改动会影响哪些镜头与哪些下游产物（任务书 §6.3、场景三）。
 
     已有的 `GET /api/assets/{id}/shots` 只回答"谁引用了它"；这里再往前走一步，
-    把每条引用镜头的**最新正式视频是否因此判过期**一起给出——
+    把每条引用镜头的**工作版视频是否需要复核**一起给出——
     改一次形态却不知道要重跑哪几镜，是这平台最容易让人白花钱的地方。
 
     `only_shot_ids` 是给调用方的可见性闸：跨项目引用查得到，但"看不见就是不存在"
@@ -23,7 +23,7 @@ def asset_impact(asset_id: int, *, only_shot_ids: set[int] | None = None) -> dic
     """
     import services
     from repositories.jobs import jobs as job_repo
-    from repositories.reviews import reviews
+    from services.artifact_state import load_artifact_states
     from repositories.content import assets as asset_repo, variants as variant_repo
 
     row = asset_repo.get(asset_id)
@@ -38,7 +38,7 @@ def asset_impact(asset_id: int, *, only_shot_ids: set[int] | None = None) -> dic
     if only_shot_ids is not None:
         hits = {k: v for k, v in hits.items() if k in only_shot_ids}
 
-    latest_rows = job_repo.latest_succeeded_videos_by_episodes(
+    latest_rows = job_repo.working_videos(
         sorted({h["episode_id"] for h in hits.values()}))
     latest = {int(sid): dict(job) for sid, job in latest_rows.items() if sid in hits}
 
@@ -46,7 +46,7 @@ def asset_impact(asset_id: int, *, only_shot_ids: set[int] | None = None) -> dic
     # 原来这两句在循环里逐条 `shots.get()`／`reviews.signs()`——600 资产／1 500 镜头
     # 那一档量到的是**回库次数随引用镜头数增长**（18→54），正是规模基准要抓的那种。
     shot_rows = shots.get_many(list(hits))
-    sign_rows = reviews.signs_by_targets("job", [int(j["id"]) for j in latest.values()])
+    states = load_artifact_states(latest.values())
     fingerprinted = [shot for sid, shot in shot_rows.items()
                      if sid in latest and latest[sid]["source_version"]]
     asset_ids = set().union(*(services.shot_asset_ids(s) for s in fingerprinted))
@@ -57,17 +57,19 @@ def asset_impact(asset_id: int, *, only_shot_ids: set[int] | None = None) -> dic
     for hit in sorted(hits.values(), key=lambda h: (h["episode_id"], h["seq"])):
         job = latest.get(hit["shot_id"])
         stale = False
-        signed = False
+        state = states[job["id"]] if job is not None else None
         if job is not None:
             shot = shot_rows.get(hit["shot_id"])
             stale = bool(shot is not None and services.job_source_stale(
-                job, shot=shot, loaded_assets=loaded_assets, loaded_variants=loaded_variants))
-            signed = any(s["decision"] == "approved"
-                         for s in sign_rows.get(int(job["id"]), []))
+                job, shot=shot, loaded_assets=loaded_assets, loaded_variants=loaded_variants, state=state))
+
         items.append({**hit, "job_id": int(job["id"]) if job is not None else None,
-                      "stale": stale, "signed": signed,
-                      "recommend": ("源已变，建议重新生成这一镜" if stale else
-                                    "产物仍可用" if job is not None else "还没生成过")})
+                      "stale": stale, "signed": bool(state and state.approved),
+                      "media_ok": bool(state and state.usable),
+                      "recommend": ("还没生成过" if state is None else
+                                    "源已变，请在本集变更中核对沿用或返工" if stale else
+                                    state.block_reason if state.block_reason else
+                                    "当前版本尚未审核通过" if not state.approved else "产物仍可用")})
     return {"asset_id": asset_id, "name": row["name"], "kind": row["kind"],
             "updated_at": row["updated_at"], "shots": items,
             "counts": {"referencing": len(items),

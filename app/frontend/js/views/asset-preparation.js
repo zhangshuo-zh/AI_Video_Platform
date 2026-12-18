@@ -1,12 +1,9 @@
 import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
-import { setParam, setSub } from '../navstate.js';
-import { renderView } from '../router.js';
 import { store } from '../store.js';
 import { escapeHtml } from '../util.js';
-import { setAssetDetailSection } from './asset-detail.js';
+import { setAssetDetailSection } from './asset-entry.js';
 import { referenceDialog } from './asset-reference-actions.js';
-import { setStudioTarget } from './asset-workspaces.js';
 
 function collectNeeds(shots, assets, variants, missingPurposes) {
   const needs = new Map();
@@ -50,13 +47,21 @@ function collectNeeds(shots, assets, variants, missingPurposes) {
   return [...needs.values()];
 }
 
-export async function openAssetPreparation() {
+export async function openAssetPreparation({ signal } = {}) {
+  if (signal?.aborted) return;
   const projectId = store.currentId;
   const episodeId = store.currentEpisodeId;
   const dialog = referenceDialog('本场待备素材', '<div data-preparation><p role="status">正在读取当前集分镜…</p></div>');
   const host = dialog.querySelector('[data-preparation]');
+  const request = new AbortController();
+  const leave = () => dialog.close();
+  signal?.addEventListener('abort', leave, { once: true });
+  dialog.addEventListener('close', () => {
+    request.abort();
+    signal?.removeEventListener('abort', leave);
+  }, { once: true });
   try {
-    const { shots, assets: assetRows, variants: variantRows, missing_purposes: missingPurposes = [] } = await api.assetPreparation(episodeId);
+    const { shots, assets: assetRows, variants: variantRows, missing_purposes: missingPurposes = [] } = await api.assetPreparation(episodeId, { signal: request.signal });
     if (!dialog.open || projectId !== store.currentId || episodeId !== store.currentEpisodeId) return;
 
     const assets = new Map(assetRows.map((asset) => [asset.id, asset]));
@@ -103,17 +108,15 @@ export async function openAssetPreparation() {
       const button = event.target.closest('[data-prepare-asset]');
       if (!button) return;
       const id = Number(button.dataset.prepareAsset);
+      const entry = { module: 'assets', project_id: projectId };
       if (button.dataset.prepareEdit === 'true' && button.dataset.prepareVariant) {
-        setStudioTarget(id, Number(button.dataset.prepareVariant));
-        setParam('assets', null);
-        setSub('assets', 1);
+        entry.studioTarget = { assetId: id, variantId: Number(button.dataset.prepareVariant) };
       } else {
-        setAssetDetailSection('refs');
-        setParam('assets', id);
-        setSub('assets', 0);
+        entry.sub = 0;
+        entry.asset_id = id;
+        entry.onEnter = () => setAssetDetailSection('refs');
       }
-      dialog.close();
-      renderView('assets');
+      if (gotoEntry(entry)) dialog.close();
     });
     paint();
   } catch (error) {

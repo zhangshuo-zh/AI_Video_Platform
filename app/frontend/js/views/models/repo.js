@@ -9,7 +9,6 @@ import { store } from '../../store.js';
 import {
   agoText, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow, softFilter,
 } from '../../util.js';
-import { getSub, setSub } from '../../navstate.js';
 import { HEALTH, VAL_BADGE, VAL_KIND_LABEL, alertLabel } from '../../validation.js';
 import { REG_SOURCES, unitLabel } from '../../enums.js';
 import {

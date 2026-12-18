@@ -219,7 +219,13 @@ def run_tests() -> tuple[int, str]:
     """
     # basetemp 每次唯一：`pytest-of-<user>` 留在地上时，下一次
     # `mkdir(exist_ok=False)` 会直接 FileExistsError，整套用例变成 58 个 error。
-    base = tempfile.mkdtemp(prefix="fv-baseline-")
+    sys.path.insert(0, str(BACKEND))
+    try:
+        from managed_storage import TestRun
+    finally:
+        sys.path.pop(0)
+    session = TestRun("fv-baseline-", os.environ.get("FASTVIDEO_PYTEST_TMPDIR"))
+    base = str(session.path / "cases")
     args = ["-q", "--tb=line", "-p", "no:cacheprovider", "--basetemp", base]
     tmpdir = os.environ.get("FASTVIDEO_PYTEST_TMPDIR")
     if tmpdir:
@@ -248,6 +254,7 @@ def run_tests() -> tuple[int, str]:
     sys.stdout.write(text)
     sys.stdout.flush()
     m = re.search(r"(\d+) passed[^\n]*?in ([\d.]+)s", text)
+    session.finish(failed=bool(proc.returncode or m is None))
     if proc.returncode != 0 or m is None:
         raise SystemExit("pytest 未全绿，拒绝生成基线")
     return int(m.group(1)), m.group(0).split("in ", 1)[1].rstrip()
@@ -376,22 +383,12 @@ def preserve_baseline_line(pattern: str) -> list[str]:
     return ["尚未演练／待填写"]
 
 
-def preserve_labeled_lines(pattern: str) -> list[tuple[str, str]]:
-    """同 `preserve_baseline_line`，但连**行的标签一起**返回：[(标签, 正文)]。
-
-    为什么不能只保留正文：这几行的标签本身带信息——「真浏览器验收」
-    「真浏览器验收补充」「…补充之二」「…补充之三」是四批不同的工作，
-    按序号一眼能看出先后。只存正文再统一印成「补充」，
-    四条就变成四个一模一样的抬头，等于把"第几批"这个事实删掉
-    （2026-11-10 第一次修法就是这么错的，重生成后三条全印成「补充」）。
-    标签由文件自己带着，这里原样搬走，不重新发明。
-    """
-    if BASELINE.exists():
-        found = [(m.group("label"), m.group("body")) for m in
-                 re.finditer(pattern, BASELINE.read_text(encoding="utf-8"), re.M)]
-        if found:
-            return found
-    return [("真浏览器验收（人工登记，重生成基线不会自动更新）", "尚未演练／待填写")]
+def manual_records(text: str) -> list[str]:
+    """保留 §4 的每条人工记录，包括没有冒号的验收结果与训练实测。"""
+    section = text.partition("## 4. 演练与备份记录")[2].partition("\n## ")[0]
+    drills = ("- 最近一次 Job 故障演练：", "- 最近一次备份恢复演练：", "- 最近一次产线故障演练：")
+    return [line for line in section.splitlines()
+            if line.startswith("- ") and not line.startswith(drills)]
 
 
 def build_md(facts: dict) -> str:
@@ -474,11 +471,8 @@ def build_md(facts: dict) -> str:
     a(f"- 最近一次 Job 故障演练：{facts['drill_job']}")
     a(f"- 最近一次备份恢复演练：{facts['drill_backup']}")
     a(f"- 最近一次产线故障演练：{facts['drill_pipeline']}")
-    # 真浏览器验收是一张**会一行一行往后追加**的单子（每补一套工具就多一条），
-    # 所以这里逐条渲染，且**连标签一起搬走**——标签带着"第几批"这个事实，
-    # 统一印成「补充」等于把序号删掉（见 `preserve_labeled_lines`）。
-    for label, entry in facts["drill_all"]:
-        a(f"- {label}：{entry}")
+    for entry in facts["drill_all"]:
+        a(entry)
     a("")
     # **这段以前不在 `build_md` 里，于是每重生成一次就被抹掉一次**（2026-11-10 补）。
     # 它记的是"历史读数不是现值"这条口径本身，被生成器吞掉最讽刺：
@@ -648,17 +642,10 @@ def check_docs(facts: dict) -> int:
         elif expected not in row.group(1):
             fails.append(f"发布基线.md: §1「{label}」写的是「{row.group(1).strip()}」，"
                          f"现算是「{expected}」——重跑一次生成")
-    # **§4 的真浏览器验收条数不能比盘上少**（2026-11-10 补）。
-    #
-    # 这一节是人工登记、生成器只负责搬运。而搬运曾经只搬第一条
-    # （`re.search` 取第一个匹配），于是一次重生成就把后面三条真跑过的
-    # 验收记录静默删掉，全部门禁绿灯——因为没有任何一道看这一节的条数。
-    # 条数只增不减：新增是"又验收了一套"，减少只可能是搬运出错或有人手删。
-    # 注意这里比的是**文件自身前后一致**（现读 vs 现读的条数），不涉及现算；
-    # 真要抓"重生成会不会丢"，得在生成前后各数一次——那条防线在
-    # `preserve_labeled_lines` 的返回全部匹配里，这里是它的兜底。
-    browser_rows = re.findall(r"^- 真浏览器验收[^：]*?：", base, re.M)
-    if not browser_rows:
+    records = manual_records(base)
+    if records != manual_records(build_md(facts)):
+        fails.append("发布基线.md 的人工验收和实测记录无法完整重生成")
+    if not any(row.startswith("- 真浏览器验收") for row in records):
         fails.append("发布基线.md: §4 一条「真浏览器验收」记录都没有了"
                      "（这一节是人工登记，不该被删空）")
     # 门禁 b：§11 端点目录 vs 现算路由（双向）。放在最后，让它排在数字后面——
@@ -710,15 +697,8 @@ def main() -> None:
              "drill_job": preserve_baseline_line(r"Job 故障演练：(.+)$")[0],
              "drill_backup": preserve_baseline_line(r"备份恢复演练：(.+)$")[0],
              "drill_pipeline": preserve_baseline_line(r"产线故障演练：(.+)$")[0],
-             # 真浏览器验收是**会追加的单子**，保留全部行（见 `preserve_labeled_lines`）。
-             # 正则要认全几种写法：旧的「真浏览器验收：」、v1.2 之后的
-             # 「真浏览器验收（人工登记…）：」，以及补充条目
-             # 「真浏览器验收补充（日期）：」「…补充之二（日期）：」——
-             # 中间夹着"补充"/"补充之二"，所以标签段用 `[^：]*?` 而不是
-             # `(?:（[^）]*）)?`（后者要求括号紧跟其后，补充条目一条都匹配不上）。
-             # label 用惰性匹配 + body 吃到行尾，标签原样留住（含"补充之二"）。
-             "drill_all": preserve_labeled_lines(
-                 r"^- (?P<label>真浏览器验收[^：]*?)：(?P<body>.+)$"),
+             "drill_all": (manual_records(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists()
+                           else ["- 真浏览器验收（人工登记，重生成基线不会自动更新）：尚未演练／待填写"]),
              # 探针是否降级（2026-11-09 外部审查第 8 条）。
              #
              # 原来 `probe_app()` 失败时把 `degraded` 写进它自己返回的 facts，

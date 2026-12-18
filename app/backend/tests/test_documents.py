@@ -754,3 +754,27 @@ def test_failed_delete_restores_body(as_role, fresh_project, monkeypatch):
     url = f"/api/documents/{doc['id']}"
     assert client.delete(url).status_code == 500
     assert client.get(url + "/content").json()["content"].strip() == "不能丢的正文"
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_creation_rollback_ignores_access_time_but_preserves_replacement(monkeypatch, fresh_project, external):
+    import os
+    from repositories.documents import documents
+
+    pid = fresh_project()
+    target = WORKSPACE_DIR / f"p{pid}/novel/读稿.md"
+
+    def fail(*args, **kwargs):
+        stamp = target.stat()
+        if external:
+            workspace.atomic_write(f"p{pid}/novel/读稿.md", "新稿\n")
+        os.utime(target, ns=(stamp.st_atime_ns - 5_000_000_000, stamp.st_mtime_ns))
+        raise RuntimeError("模拟登记失败")
+
+    monkeypatch.setattr(documents, "create", fail)
+    with pytest.raises(RuntimeError, match="登记失败"):
+        services.create_document(pid, None, "novel", "读稿", "原稿", "测试")
+    if external:
+        assert target.read_text() == "新稿\n"
+    else:
+        assert not target.exists()

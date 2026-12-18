@@ -26,7 +26,9 @@ from repositories.users import users
 from schemas.assets import (AssetGenIn, AssetGenerationBatchIn, AssetGenerationStepIn,
                             AssetGenerationStepOut, AssetImageImportIn)
 
-from .generation import submit_generation
+from .generation import _cloud_estimate, submit_generation
+from .policy import AssetGenInvalid
+from .generation_templates import cover_reference, freeze_entries
 from .images import import_generated_image_tx
 
 logger = get_logger(__name__)
@@ -64,9 +66,11 @@ def create_batch(project_id: int, asset_id: int, payload: AssetGenerationBatchIn
         raise HTTPException(422, detail="图像提示词不能为空")
     if any(step.execution_mode == "cloud" and not step.user_confirmed_cloud for step in steps):
         raise HTTPException(422, detail="请先确认云端图像作业的费用")
-    encoded = json.dumps(payload.model_dump(mode="json"), ensure_ascii=False, sort_keys=True)
+    # 保留历史普通批次的幂等键比对格式。
+    raw = payload.model_dump(mode="json", exclude={"template"} if payload.template is None else set())
+    encoded = json.dumps(raw, ensure_ascii=False, sort_keys=True)
     with transaction() as conn:
-        require_scope(project_id, asset_id, user, write=True)
+        asset = require_scope(project_id, asset_id, user, write=True)
         _check_variant(asset_id, payload.variant_id)
         existing = batches.find_batch(conn, project_id, payload.request_key)
         if existing is not None:
@@ -75,8 +79,18 @@ def create_batch(project_id: int, asset_id: int, payload: AssetGenerationBatchIn
                 raise HTTPException(409, detail="这次提交的批次标识已被占用")
             batch_id = existing["id"]
         else:
-            entries = [(purpose, step.label.strip() or purpose, step.depends_on_first, step.model_dump_json())
-                       for purpose, step in zip(purposes, steps)]
+            if payload.template:
+                entries = freeze_entries(project_id, asset, payload)
+            else:
+                # 原请求回放沿用原记录。新建批次先逐步复核，避免先入库后逐个失败。
+                for step in steps:
+                    if step.execution_mode == "cloud":
+                        try:
+                            _cloud_estimate("image", step, step.model_code, step.provider_code)
+                        except AssetGenInvalid as exc:
+                            raise HTTPException(422, detail=f"{step.purpose}：{exc}") from exc
+                entries = [(purpose, step.label.strip() or purpose, step.depends_on_first, step.model_dump_json())
+                           for purpose, step in zip(purposes, steps)]
             batch_id = batches.insert_batch(conn, project_id, asset_id, payload.variant_id, user["id"],
                                             payload.request_key, encoded, entries)
         return _views(batches.batch_rows(conn, batch_id))
@@ -99,7 +113,9 @@ def _views(rows) -> list[AssetGenerationStepOut]:
                 status = "waiting"
         retryable = status == "failed" and (not row["job_id"] or job_status == "succeeded"
                                           or (row["job_mode"] == "local" and job_status in ("failed", "cancelled")))
+        frozen = json.loads(row["request_json"])
         out.append(AssetGenerationStepOut(
+            template=frozen.get("template"), reference_sha256=frozen.get("reference_sha256"),
             id=row["id"], batch_id=row["batch_id"], variant_id=row["variant_id"],
             purpose=row["purpose"], label=row["label"], job_id=row["job_id"],
             status=status, error=error, retryable=retryable,
@@ -161,6 +177,13 @@ def complete_generation_step(conn, step_id: int | None, path: str) -> None:
     step = batches.pending_step(conn, step_id)
     if step is None:
         raise HTTPException(409, detail="生成步骤已变更")
+    frozen = json.loads(step["request_json"])
+    if frozen.get("template"):
+        # 补侧背面共用已保存的定妆照，侧面不是背面的母图。
+        batches.mark_imported(conn, step_id, path, None)
+        record_lineage(conn, step["asset_id"], step["variant_id"], path,
+                       frozen["params"]["image"], frozen["reference_sha256"])
+        return
     # 并行生成的步骤可能在首图之前入槽，后完成的一方负责补齐血缘。
     lead = step["position"] == 0
     digest = image_sha256(path) if lead else None
@@ -189,7 +212,8 @@ def _advance(step: sqlite3.Row) -> None:
     _check_variant(asset_id, variant_id)
     job_id = step["job_id"]
     if job_id is None:
-        spec = AssetGenerationStepIn.model_validate_json(step["request_json"])
+        frozen = json.loads(step["request_json"])
+        spec = AssetGenerationStepIn.model_validate(frozen)
         params = {**spec.params, "image": step["lead_path"]} if step["depends_on_first"] else spec.params
         request = AssetGenIn(
             operation="asset_image", target_asset_id=asset_id, target_variant_id=variant_id,
@@ -203,7 +227,13 @@ def _advance(step: sqlite3.Row) -> None:
             # tick 取快照后可能创建了新批次，在派单事务的写锁内确认此步仍待提交。
             if not batches.can_dispatch(conn, step["id"]):
                 return
-            job_id = submit_generation(project_id, request, user["id"])["job_id"]
+            if template := frozen.get("template"):
+                if cover_reference(project_id, asset_id) != (spec.params["image"], frozen["reference_sha256"]):
+                    raise HTTPException(409, detail="派单前定妆照已变更，请重新预览")
+                refs = (f"template:{template['key']}@{template['version']}", f"source_sha256:{frozen['reference_sha256']}")
+                job_id = submit_generation(project_id, request, user["id"], template_refs=refs)["job_id"]
+            else:
+                job_id = submit_generation(project_id, request, user["id"])["job_id"]
             batches.assign_job(conn, step["id"], job_id)
         return
     job = jobs.get(job_id)

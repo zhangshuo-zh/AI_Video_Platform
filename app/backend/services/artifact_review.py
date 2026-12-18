@@ -1,73 +1,22 @@
-import hashlib
 import sqlite3
 import jobfiles
-import json
 import reviewgate
 
+from artifact_fingerprint import fingerprint, original_matches
 from db import transaction
 from models import CAPABILITIES, JOB_STATUSES
 from repositories.audio import clips as audio_clips
 from repositories.content import shots
-from repositories.jobs import jobs as job_repo, retry_reason
+from repositories.jobs import batch_retry_reason, jobs as job_repo
 from repositories.reviews import reviews
 
-from .errors import ARTIFACT_ANCHOR, JobInvalid, ReviewNotReviewable
+from .artifact_state import (
+    ArtifactState, _artifact_anchors, _job_id_of, _job_reviewable, resolve_artifact_state,
+    artifact_version as artifact_version, artifact_version_of_manifest, load_artifact_states,
+)
+from .errors import JobInvalid, ReviewNotReviewable
 from .jobs import job_source_stale
 from .review import _review_signature_view
-
-
-def artifact_version(job) -> str:
-    """产物清单摘要：把"审的是哪一版产物"钉成一个可复算的令牌。
-
-    与文档的 `base_version` 同一条道理——签字必须绑在被审的东西上，东西变了
-    旧签字就不能算数。这里的"东西"是产物清单：相对路径 ＋ 是否还在 ＋ 字节数。
-    产物被清理、被新一次生成顶掉，摘要就变，界面显示"已失配"，
-    不会出现"文件早就没了、页面上还挂着通过"。
-    """
-    return artifact_version_of_manifest(jobfiles.artifacts(job["result_paths_json"]))
-
-
-def artifact_version_of_manifest(manifest: list[dict]) -> str:
-    """由**已算好的产物清单**求摘要。
-
-    单独抽出来是为了让批量路径（首页工作台一次算 200 条）能共用同一套
-    摘要口径：那边先用 `jobfiles.artifacts_many()` 一次列完所有目录，
-    再逐条调本函数。两处口径若各写一遍，就会出现"工作台说没签、详情页说签了"
-    这种最难查的分叉。
-    """
-    blob = json.dumps(manifest, ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
-
-
-
-
-def _artifact_anchors(manifest: list[dict]) -> list[str]:
-    """可签的锚点：整条作业，或某一件产物。下标越界的锚点一律拒。"""
-    return [ARTIFACT_ANCHOR] + [f"{ARTIFACT_ANCHOR}:{i}" for i in range(len(manifest))]
-
-
-
-
-def _job_id_of(job) -> int:
-    """作业行的主键有两种写法：`job_repo.get()` 给的是 `id`，
-    审核队列那条 SQL 为了跟 `shot_id`／`episode_id` 分得清，别成了 `job_id`。
-    两个都认，省得调用方记着"这一行是哪儿来的"。"""
-    keys = job.keys()
-    return job["id"] if "id" in keys else job["job_id"]
-
-
-
-
-def _job_reviewable(job, manifest: list[dict]) -> tuple[bool, str]:
-    """只有"已成功且有产物"的作业能审。原因要能说出口，不是简单的真假。"""
-    if job["status"] != "succeeded":
-        return False, (f"这条作业的状态是「{JOB_STATUSES.get(job['status'], job['status'])}」；"
-                       f"只有已成功的作业才有产物可审")
-    if not manifest:
-        return False, "这条作业没有登记任何产物，没有可审的对象"
-    return True, ""
-
-
 
 
 def job_review_state(job, can_sign: bool = False, *,
@@ -78,14 +27,19 @@ def job_review_state(job, can_sign: bool = False, *,
     `job_repo.get()` 时没有这几列，所以按"有没有这个键"取，不给就留空——
     比为了两列去多跑一次创作中心的查询划算。
     """
-    job_id = _job_id_of(job)
-    keys = job.keys()          # 队列 SQL 多带的那两列，详情那条没有
     manifest = jobfiles.artifacts(job["result_paths_json"])
-    reviewable, reason = _job_reviewable(job, manifest)
-    version = artifact_version_of_manifest(manifest) if reviewable else ""
     if signatures is None:
-        signatures = reviews.signs(reviews.JOB, job_id) if reviewable else []
-    signs = [row for row in signatures if row["base_version"] == version]
+        signatures = reviews.signs(reviews.JOB, _job_id_of(job)) if _job_reviewable(job, manifest)[0] else []
+    return _review_view(job, resolve_artifact_state(job, manifest, signatures), can_sign)
+
+
+def _review_view(job, state: ArtifactState, can_sign: bool = False) -> dict:
+    job_id = _job_id_of(job)
+    keys = job.keys()
+    manifest = state.manifest
+    reviewable, reason = _job_reviewable(job, manifest)
+    version = state.version if reviewable else ""
+    signs = state.current
     counts = {"approved": 0, "rejected": 0, "returned": 0}
     for row in signs:
         counts[row["decision"]] += 1
@@ -103,10 +57,11 @@ def job_review_state(job, can_sign: bool = False, *,
         "status_label": JOB_STATUSES.get(job["status"], job["status"]),
         "finished_at": job["finished_at"] or "",
         "artifacts": manifest,
-        "base_version": version,
+        "base_version": version, "media_index": state.media_index,
+        "block_reason": state.block_reason, "whole_approved": state.whole_approved,
         "reviewable": reviewable, "reason": reason,
         # 有签字落在别的版本上＝产物换过了，那些签字不能再算到这一版头上
-        "stale": len(signatures) != len(signs),
+        "stale": len(state.history) != len(signs),
         "counts": counts,
         "signatures": [_review_signature_view(row) for row in signs],
         "anchors": _artifact_anchors(manifest) if reviewable else [],
@@ -119,16 +74,16 @@ def job_review_state(job, can_sign: bool = False, *,
 def job_review_queue(project_id: int) -> list[dict]:
     """项目里的产物审核队列。签字批量取一次，不为每条作业各查一趟。"""
     rows = reviews.job_queue(project_id)
-    signs = reviews.signs_for_jobs(project_id, [r["job_id"] for r in rows])
-    by_job: dict[int, list[sqlite3.Row]] = {}
-    for row in signs:
-        by_job.setdefault(row["target_id"], []).append(row)
-    return [job_review_state(row, signatures=by_job.get(row["job_id"], [])) for row in rows]
+    states = load_artifact_states(rows, project_id=project_id)
+    return [_review_view(row, states[row["job_id"]]) for row in rows]
 
 
+def _check_index(manifest: list[dict], index: int | None) -> None:
+    if index is not None and not 0 <= index < len(manifest):
+        raise reviewgate.ReviewInvalid("所选文件不在本次产物清单里")
 
 
-def job_checklist(job) -> dict:
+def job_checklist(job, *, artifact_index: int | None = None) -> dict:
     """一条作业的审核清单：自动项现算，人工项从 `review_check` 读。
 
     三个来源都是别人的事实，这里只拼不判：
@@ -151,12 +106,15 @@ def job_checklist(job) -> dict:
                                                    shot_id=int(job["shot_id"]))]
     stale = bool(shot is not None and job_source_stale(job, shot=shot))
     stored = review_checks.get(review_checks.TARGET_KIND, int(job["id"]))
-    return reviewkit.checklist(job, shot=shot, clips=clips, stale=stale, checks=stored)
+    manifest = jobfiles.artifacts(job["result_paths_json"])
+    _check_index(manifest, artifact_index)
+    return reviewkit.checklist(job, shot=shot, clips=clips, stale=stale, checks=stored,
+                               artifacts=manifest, artifact_index=artifact_index)
 
 
 
 
-def job_checklist_save(job, payload, user) -> dict:
+def job_checklist_save(job, payload, user, *, artifact_index: int | None = None) -> dict:
     """保存人工清单结论。项不属于这一类能力的清单就整批拒——
     这个口子写的是 `review_check.code`，放过野 code 等于往枚举里掺脏值。"""
     import reviewkit
@@ -171,13 +129,16 @@ def job_checklist_save(job, payload, user) -> dict:
     if bad:
         raise reviewgate.ReviewInvalid(
             f"这些项不在 {job['capability']} 的清单里：" + "、".join(bad))
+    _check_index(manifest, artifact_index)
     version = artifact_version_of_manifest(manifest)
+    if payload.base_version and payload.base_version != version:
+        raise ReviewNotReviewable("产物版本已变化，请重新核对后再填清单")
     for item in payload.items:
         review_checks.upsert(
             project_id=int(job["project_id"]), target_kind=review_checks.TARGET_KIND,
             target_id=int(job["id"]), code=item.code, state=item.state,
             note=item.note, base_version=version, user_id=user["id"])
-    return job_checklist(job)
+    return job_checklist(job, artifact_index=artifact_index)
 
 
 
@@ -206,7 +167,7 @@ def _retry_project_candidates(project_id: int, candidates_fn, *, user_id: int | 
             latest_by_engine.setdefault(str(r["engine_code"]), int(r["id"]))
 
         for row in candidates_fn():
-            if retry_reason(row, allow_cloud=False, allow_attention=False):
+            if batch_retry_reason(row):
                 skipped_count += 1
             elif limit is not None and len(retried) >= limit:
                 remaining_count += 1
@@ -272,7 +233,7 @@ def job_retry_batch(project_id: int, episode_id: int, *, user_id: int | None = N
         row = latest[shot_id]
         # 能不能重投只有 `repositories.jobs.retry_reason()` 一处说了算。
         # 批量额外收紧两档（结果未知、云端计费）用开关传进去，不再手抄状态集合。
-        reason = retry_reason(row, allow_cloud=False, allow_attention=False)
+        reason = batch_retry_reason(row)
         if reason:
             skipped.append({"shot_id": shot_id, "job_id": int(row["id"]),
                             "reason": reason})
@@ -334,7 +295,7 @@ def job_review_batch(items, decision: str, note: str, user, sign_one) -> dict:
 
 
 
-def job_review_sign(job, payload, user) -> dict:
+def job_review_sign(job, payload, user, *, require_checklist: bool = False) -> dict:
     """给一条作业的产物签字。锚点必须在当前产物清单里，版本必须对得上。
 
     产线的 `image_review`／`shot_review` 节点就调这里——**审核结论只有这一个
@@ -342,28 +303,44 @@ def job_review_sign(job, payload, user) -> dict:
     """
     import reviewkit
 
-    # 清单可能探测媒体，放在写锁外。临界区内再核对清单文件与签字版本。
-    if (payload.decision == "approved" and reviewkit.ENFORCE_CHECKLIST_ON_SINGLE_SIGN
-            and job["capability"] in reviewkit.HUMAN_ITEMS):
-        checklist = job_checklist(job)
-        if not checklist["can_approve"]:
-            raise reviewgate.ReviewInvalid(
-                f"人工清单还没看完，不能签通过：{checklist['hint']}")
+    manifest = jobfiles.artifacts(job["result_paths_json"])
+    reviewable, reason = _job_reviewable(job, manifest)
+    if not reviewable:
+        raise ReviewNotReviewable(reason)
+    if payload.anchor not in _artifact_anchors(manifest):
+        raise reviewgate.ReviewInvalid("这个锚点不在本次产物清单里")
+    proof = fingerprint(manifest, verify=True)
+    if payload.base_version and payload.base_version != proof.version:
+        raise ReviewNotReviewable("产物版本已变化，请重新打开并核对后再签字")
+    if payload.decision == "approved":
+        index = int(payload.anchor.split(":")[1]) if ":" in payload.anchor else None
+        if (None in proof.digests if index is None else not proof.digests[index]):
+            raise ReviewNotReviewable("产物文件缺失或无法校验，不能签通过，请重新生成或退回")
+        indices = range(len(manifest)) if index is None else (index,)
+        if any(not original_matches(job, proof.digests[i] or "", i) for i in indices):
+            raise ReviewNotReviewable("产物与导入或生成时的内容不符，请恢复原件或作为新版本导入")
+        if require_checklist or (reviewkit.ENFORCE_CHECKLIST_ON_SINGLE_SIGN
+                                 and job["capability"] in reviewkit.HUMAN_ITEMS):
+            checklist = job_checklist(job, artifact_index=index)
+            if checklist["version"] != proof.version:
+                raise ReviewNotReviewable("产物版本已变化，请重新核对后再签字")
+            if not checklist["can_approve"]:
+                raise reviewgate.ReviewInvalid(
+                    f"作业 #{job['id']} 还不能签通过，人工清单还没看完或有阻塞项：{checklist['hint']}")
 
     # 与 GC 互斥，文件确认与签字之间不能插入清理。缺件仍可驳回或退回。
     with transaction():
-        manifest = jobfiles.artifacts(job["result_paths_json"])
-        reviewable, reason = _job_reviewable(job, manifest)
-        if not reviewable:
-            raise ReviewNotReviewable(reason)
-        if payload.decision == "approved" and any(not item["exists"] for item in manifest):
-            raise ReviewNotReviewable("产物文件缺失，不能签通过，请重新生成或退回")
-        version = artifact_version_of_manifest(manifest)
-        if payload.anchor not in _artifact_anchors(manifest):
-            raise reviewgate.ReviewInvalid("这个锚点不在本次产物清单里")
+        # 清单探测期间作业登记也可能变化，不能用路由初次读取的路径替新产物签字。
+        fresh = job_repo.get(_job_id_of(job))
+        if fresh is None or fresh["project_id"] != job["project_id"]:
+            raise ReviewNotReviewable("作业已变更，请重新打开审核")
+        if (fresh["status"] != "succeeded" or fresh["result_paths_json"] != job["result_paths_json"]
+                or not proof.matches(jobfiles.artifacts(fresh["result_paths_json"]))):
+            raise ReviewNotReviewable("产物版本已变化，请重新打开并核对后再签字")
         reviews.upsert_sign(
             project_id=job["project_id"], target_kind=reviews.JOB,
             target_id=_job_id_of(job),
-            gate_id=None, base_version=version, anchor=payload.anchor,
+            gate_id=None, base_version=proof.version, anchor=payload.anchor,
+            artifact_sha256_json=proof.encoded,
             decision=payload.decision, note=payload.note, user_id=user["id"])
     return job_review_state(job, can_sign=True)

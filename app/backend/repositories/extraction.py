@@ -33,6 +33,10 @@ class ExtractionRepository:
             return conn.execute(f"{_RUN_SELECT} WHERE r.id = ?",
                                 (cursor.lastrowid,)).fetchone()
 
+    def by_job(self, job_id: int) -> sqlite3.Row | None:
+        with get_conn() as conn:
+            return conn.execute(f"{_RUN_SELECT} WHERE r.job_id = ?", (job_id,)).fetchone()
+
     def get_run(self, run_id: int) -> sqlite3.Row | None:
         with get_conn() as conn:
             return conn.execute(f"{_RUN_SELECT} WHERE r.id = ?", (run_id,)).fetchone()
@@ -45,11 +49,14 @@ class ExtractionRepository:
             rows = conn.execute(f"{_RUN_SELECT} WHERE r.id IN ({marks})", run_ids)
             return {row["id"]: row for row in rows}
 
-    def list_runs(self, project_id: int, limit: int = 30) -> list[sqlite3.Row]:
+    def list_runs(self, project_id: int, limit: int = 30, *, doc_id: int | None = None) -> list[sqlite3.Row]:
+        query = f"{_RUN_SELECT} WHERE r.project_id = ?"
+        args = [project_id]
+        if doc_id is not None:
+            query += " AND r.doc_id = ?"
+            args.append(doc_id)
         with get_conn() as conn:
-            return conn.execute(
-                f"{_RUN_SELECT} WHERE r.project_id = ? ORDER BY r.id DESC LIMIT ?",
-                (project_id, limit)).fetchall()
+            return conn.execute(query + " ORDER BY r.id DESC LIMIT ?", (*args, limit)).fetchall()
 
     def find_recent(self, doc_id: int, content_hash: str, model_code: str,
                     prompt_version: str, instruction_hash: str = "") -> sqlite3.Row | None:

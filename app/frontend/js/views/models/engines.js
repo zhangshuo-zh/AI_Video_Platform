@@ -11,7 +11,7 @@ import { store } from '../../store.js';
 import {
   agoText, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, formatMoney, run, subChipRow,
 } from '../../util.js';
-import { getSub, setSub } from '../../navstate.js';
+import { gotoEntry } from '../../goto.js';
 import { enhanceSelect } from '../../pick.js';
 import { VAL_KIND_LABEL, alertLabel } from '../../validation.js';
 import { REG_SOURCES, unitLabel } from '../../enums.js';
@@ -853,8 +853,8 @@ export function openProbeResults(payload, cloudRows) {
   host.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
   host.querySelector('[data-manage-engines]').addEventListener('click', () => {
-    close(); setSub('models', 1);
-    window.dispatchEvent(new CustomEvent('app:go', { detail: 'models' }));
+    close();
+    gotoEntry({ module: 'models', sub: 1 });
   });
   host.querySelector('[data-recheck]').addEventListener('click', async (event) => {
     const btn = event.currentTarget;

@@ -13,20 +13,19 @@
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
 from pathlib import Path
 
-from config import (FFMPEG_BIN, FILES_DIR, COMPOSE_CRF, COMPOSE_INTERPOLATE, COMPOSE_PRESET)
+from config import (FFMPEG_BIN, COMPOSE_CRF, COMPOSE_INTERPOLATE, COMPOSE_PRESET)
 from jobfiles import resolve_artifact, resolve_subtitle
-from paths import resolve_within
 from runners import RunSpec, RunnerUnavailable
 
-from composition import interpolate, validators
+from composition import incremental, interpolate, validators
+from composition.encoding import audio_args, concat_line, snapshot_digest, video_codec, video_filters
 from composition.lip_sync import LipSyncInvalid, resolve_lip_sync_inputs
-from composition.timeline import crossfade_overlap_ms
+from composition.timing import placements
 from composition.validators import MediaInvalid, resolve_timeline_media
 
 
@@ -116,6 +115,11 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
     except ValueError as exc:
         raise CompositionJobInvalid("成片记录里的时间线读不出来") from exc
 
+    if timeline.get("project_id", row["project_id"]) != row["project_id"]:
+        raise CompositionJobInvalid("成片时间线与项目不符")
+    if (timeline.get("schema") == validators.TIMELINE_SCHEMA
+            and timeline.get("episode", {}).get("id") != row["episode_id"]):
+        raise CompositionJobInvalid("成片时间线与分集不符")
     shots = timeline.get("shots") or []
     if not shots:
         raise CompositionJobInvalid("时间线里没有镜头")
@@ -165,32 +169,25 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
 
     concat_path = outputs / f"{job['id']}-inputs.txt"
     shot_targets: list[tuple[dict, Path]] = []
-    lines = []
-    has_trim_or_transition = is_animatic
+    # concat 解复用器假定各输入参数一致。中途变分辨率会重建滤镜图，
+    # 让混音从头开始，甚至出现 MP4 标称时长正确、实际解码音频重复。
+    sizes = {(s["video"].get("width"), s["video"].get("height")) for s in shots}
+    per_shot = is_animatic or len(sizes) > 1
     for shot in shots:
         vinfo = shot.get("video") or {}
         rel = vinfo.get("path") or ""
-        if vinfo.get("source_root") == "files":
-            target = resolve_within(FILES_DIR, rel)
-            if target is not None and not target.is_file():
-                target = None
-        else:
-            target = resolve_artifact(rel) or resolve_timeline_media(vinfo)
+        target = (resolve_artifact(rel) if vinfo.get("source_root", "jobs") == "jobs"
+                  else resolve_timeline_media(vinfo))
         if target is None:                       # verify_inputs 刚查过，这里是双保险
             raise CompositionJobInvalid(f"第 {shot.get('seq')} 镜的媒体文件不在了")
         shot_targets.append((shot, target))
         trim_in_ms = max(0, int(shot.get("trim_in_ms") or 0))
         trim_out_ms = max(0, int(shot.get("trim_out_ms") or 0))
         transition = str(shot.get("transition") or "cut")
-        if vinfo.get("media_kind") != "image":
-            lines.append(_concat_line(target))
-            if trim_in_ms > 0:
-                lines.append(f"inpoint {trim_in_ms / 1000.0:.3f}")
-            if trim_out_ms > 0:
-                lines.append(f"outpoint {trim_out_ms / 1000.0:.3f}")
         if trim_in_ms > 0 or trim_out_ms > 0 or transition in ("crossfade", "fade_black"):
-            has_trim_or_transition = True
-    if not has_trim_or_transition:
+            per_shot = True
+    if not per_shot:
+        lines = [concat_line(target) for _, target in shot_targets]
         concat_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     output = outputs / f"{job['id']}-compose.mp4"
@@ -215,7 +212,9 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
         if sub_target is None:
             raise CompositionJobInvalid("字幕文件不在了")
 
-    if has_trim_or_transition:
+    spans = placements(shots)
+    total_ms = spans[-1].end_ms
+    if per_shot:
         argv = [ffmpeg, "-hide_banner", "-y"]
         for shot_item, target in shot_targets:
             vinfo = shot_item.get("video") or {}
@@ -225,64 +224,25 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
             else:
                 argv += ["-i", str(target)]
         video_inputs_count = len(shot_targets)
-        total_ms = 0
-        prev_shot_dur_ms = 0
         for idx, shot in enumerate(shots):
-            trim_in_ms = max(0, int(shot.get("trim_in_ms") or 0))
-            trim_out_ms = max(0, int(shot.get("trim_out_ms") or 0))
-            transition = str(shot.get("transition") or "cut")
-            dur_ms = max(100, int(shot.get("duration_ms") or 0))
-            seg_parts: list[str] = []
-            if trim_in_ms > 0 or trim_out_ms > 0:
-                trim_expr = f"trim=start={trim_in_ms / 1000.0:.3f}"
-                if trim_out_ms > 0:
-                    trim_expr += f":end={trim_out_ms / 1000.0:.3f}"
-                seg_parts.append(f"{trim_expr},setpts=PTS-STARTPTS")
-            else:
-                seg_parts.append("setpts=PTS-STARTPTS")
-            seg_parts.append(
-                f"fps={encode_fps},scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p"
-            )
-            if transition == "fade_black":
-                dur_s = dur_ms / 1000.0
-                fade_d = min(0.35, dur_s * 0.25)
-                out_st = max(0.0, dur_s - fade_d)
-                seg_parts.append(
-                    f"fade=t=in:st=0:d={fade_d:.3f},fade=t=out:st={out_st:.3f}:d={fade_d:.3f}"
-                )
-            chains.append(f"[{idx}:v]" + ",".join(seg_parts) + f"[sv{idx}]")
+            chains.append(f"[{idx}:v]" + video_filters(shot, width, height, encode_fps) + f"[sv{idx}]")
 
-        if len(shots) == 1:
-            merged_label = "[sv0]"
-            total_ms = int(shots[0].get("duration_ms") or 0)
-        else:
-            merged_label = "[sv0]"
-            total_ms = int(shots[0].get("duration_ms") or 0)
-            prev_shot_dur_ms = total_ms
-            for idx in range(1, len(shots)):
-                cur_dur_ms = int(shots[idx].get("duration_ms") or 0)
-                tr = str(shots[idx].get("transition") or "cut")
-                ov_ms = crossfade_overlap_ms(prev_shot_dur_ms, cur_dur_ms, tr)
-                out_label = f"[vm{idx}]"
-                if ov_ms > 0:
-                    offset_s = max(0.0, (total_ms - ov_ms) / 1000.0)
-                    chains.append(
-                        f"{merged_label}[sv{idx}]xfade=transition=fade:"
-                        f"duration={ov_ms / 1000.0:.3f}:offset={offset_s:.3f}{out_label}"
-                    )
-                    total_ms = total_ms + cur_dur_ms - ov_ms
-                else:
-                    chains.append(f"{merged_label}[sv{idx}]concat=n=2:v=1:a=0{out_label}")
-                    total_ms += cur_dur_ms
-                merged_label = out_label
-                prev_shot_dur_ms = cur_dur_ms
+        merged_label = "[sv0]"
+        for idx, span in enumerate(spans[1:], start=1):
+            out_label = f"[vm{idx}]"
+            if span.overlap_ms:
+                chains.append(
+                    f"{merged_label}[sv{idx}]xfade=transition=fade:"
+                    f"duration={span.overlap_ms / 1000:.3f}:offset={span.start_ms / 1000:.3f}{out_label}"
+                )
+            else:
+                chains.append(f"{merged_label}[sv{idx}]concat=n=2:v=1:a=0{out_label}")
+            merged_label = out_label
         if sub_target is not None:
             chains.append(f"{merged_label}{_subtitle_filter(sub_target)}[v]")
         else:
             chains.append(f"{merged_label}null[v]")
     else:
-        total_ms = sum(int(shot.get("duration_ms") or 0) for shot in shots)
         argv = [ffmpeg, "-hide_banner", "-y",
                 "-f", "concat", "-safe", "0", "-i", str(concat_path)]
         video_inputs_count = 1
@@ -298,90 +258,22 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
     if total_ms <= 0:
         total_ms = int(timeline.get("total_duration_ms") or 0)
 
-    audio = timeline.get("audio") or []
-    audio_inputs: list[Path] = []
-    for clip in audio:
-        target = resolve_artifact(clip.get("path") or "")
-        if target is None:
-            raise CompositionJobInvalid(f"音频素材 #{clip.get('clip_id')} 的文件不在了")
-        if timeline.get("foley") and clip.get("sha256"):
-            with target.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != clip.get("sha256"):
-                    raise CompositionJobInvalid("冻结的拟音分轨已变更")
-        audio_inputs.append(target)
-    for target in audio_inputs:
-        argv += ["-i", str(target)]
-
     bgm_ducking = bool(
         params.get("bgm_ducking") if "bgm_ducking" in params else frozen_params.get("bgm_ducking", True)
     )
-    dialogue_windows: list[tuple[float, float]] = []
-    if bgm_ducking and audio:
-        for index, clip in enumerate(audio):
-            if clip.get("kind") in ("dialogue", "narration"):
-                s_ms = max(0, int(clip.get("start_ms") or 0))
-                d_ms = int(clip.get("duration_ms") or 0)
-                if d_ms <= 0:
-                    try:
-                        d_ms = int(validators.inspect(audio_inputs[index]).get("duration_ms") or 0)
-                    except MediaInvalid:
-                        d_ms = 0
-                if d_ms <= 0:
-                    d_ms = 2000
-                dialogue_windows.append((s_ms / 1000.0, (s_ms + max(200, d_ms)) / 1000.0))
-
-    # New mixes preserve each track's level. Old snapshots retain the historical amix law.
-    independent_levels = "audio_gains_db" in frozen_params or bool(timeline.get("foley"))
-    has_extra_tracks = any(not clip.get("sha256") for clip in audio)
-    bgm_ducked = False
-    maps = ["-map", "[v]"]
-    if audio_inputs:
-        labels = []
-        for index, clip in enumerate(audio):
-            start = max(0, int(clip.get("start_ms") or 0))
-            labels.append(f"[a{index}]")
-            format_chain = "aresample=48000,aformat=channel_layouts=stereo," if independent_levels else ""
-            chain = f"[{video_inputs_count + index}:a]{format_chain}adelay={start}|{start}"
-            gain = float(clip.get("gain_db", 0))
-            if gain:
-                chain += f",volume={gain:.3f}dB"
-            if clip.get("kind") == "music" and bgm_ducking and dialogue_windows:
-                if independent_levels:
-                    # Attack leads speech by 100 ms, then release over 250 ms.
-                    windows = [
-                        f"clip((t-({st:.3f})+0.100)/0.100,0,1)*clip(({en:.3f}+0.250-t)/0.250,0,1)"
-                        for st, en in dialogue_windows
-                    ]
-                    envelope = windows[0]
-                    for window in windows[1:]:
-                        envelope = f"max({envelope},{window})"
-                    chain += f",volume='1-0.72*({envelope})':eval=frame"
-                else:
-                    enable_expr = "+".join(
-                        f"between(t,{st:.3f},{en:.3f})" for st, en in dialogue_windows
-                    )
-                    chain += f",volume=0.28:enable='{enable_expr}'"
-                bgm_ducked = True
-            chains.append(chain + f"[a{index}]")
-        sample_mix = "amix=inputs={}:duration=longest:dropout_transition=0:normalize={}".format(
-            len(labels), 0 if independent_levels else 1
-        )
-        if independent_levels and has_extra_tracks:
-            sample_mix += f",alimiter=limit=0.95:level=0:latency=1,apad,atrim=duration={total_ms/1000:.3f}"
-        chains.append("".join(labels) + sample_mix + "[a]")
-        maps += ["-map", "[a]", "-c:a", "aac", "-b:a", "256k" if timeline.get("foley") else "192k"]
-    else:
-        maps += ["-an"]
-
-    argv += [
-        "-filter_complex", ";".join(chains), *maps,
-        "-c:v", "libx264", "-preset", COMPOSE_PRESET, "-crf", str(COMPOSE_CRF),
-        # encode_fps 而不是 fps：补帧开着时这里要按源帧率编，把 16→24 交给 RIFE；
-        # 补帧关掉时 encode_fps 就等于 fps，行为与加这道之前逐字一致。
-        "-pix_fmt", "yuv420p", "-r", str(encode_fps), "-movflags", "+faststart",
-        str(output),
-    ]
-
+    try:
+        audio_inputs, audio_maps, bgm_ducked = audio_args(
+            timeline, video_inputs_count=video_inputs_count, bgm_ducking=bgm_ducking,
+            independent_levels="audio_gains_db" in frozen_params or bool(timeline.get("foley")), total_ms=total_ms)
+    except MediaInvalid as exc:
+        raise CompositionJobInvalid(exc.message) from exc
+    profile = incremental.profile(timeline, frozen_params, width, height, fps, interp_plan, bgm_ducking)
+    argv += ["-filter_complex", ";".join(chains), *audio_inputs, "-map", "[v]", *audio_maps]
+    argv += video_codec(encode_fps)
+    if profile:
+        argv += incremental.force_keys(shots, fps)
+    argv += ["-movflags", "+faststart", str(output)]
+    audio = timeline.get("audio") or []
     expected = {"width": width, "height": height, "fps": fps,
                 "total_duration_ms": total_ms, "audio": bool(audio)}
     return RunSpec(
@@ -390,10 +282,9 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
               "composition_id": composition_id,
               "mode": "animatic" if is_animatic else str(frozen_params.get("mode") or "standard"),
               "bgm_ducking": bgm_ducked,
-              "timeline_sha": hashlib.sha256(
-                  json.dumps(timeline, ensure_ascii=False, sort_keys=True)
-                  .encode("utf-8")).hexdigest(),
-              "inputs": len(shots), "audio_inputs": len(audio_inputs),
+              "timeline_sha": snapshot_digest(timeline),
+              "inputs": len(shots), "audio_inputs": len(audio),
+              "render_profile": profile, "params_sha": snapshot_digest(frozen_params),
               "transitions": [str(s.get("transition") or "cut") for s in shots],
               # 补帧计划交给 worker：这一段跑在 ffmpeg 之后、post_check 之前。
               # 不补帧时是 None，worker 那一步整个跳过，行为与加这道之前逐字一致。
@@ -420,6 +311,18 @@ def post_check(spec: RunSpec) -> dict:
             f"合成结果的平均帧率是 {got_fps or '读不出来'}，要求 {want_fps}；"
             + ("补帧那一道没生效" if spec.meta.get("interp") else "编码帧率不对"))
     info = {**info, "avg_fps": got_fps, "frames": got_frames}
+    # 排队期间和 FFmpeg 运行期间均可能改判或换文件。回执写入前再确认这一版仍可交付。
+    if spec.meta.get("composition_id"):
+        from repositories.compositions import compositions
+
+        row = compositions.get(spec.meta["composition_id"])
+        try:
+            timeline = json.loads(row["timeline_json"]) if row else None
+        except (TypeError, ValueError):
+            timeline = None
+        if not timeline or snapshot_digest(timeline) != spec.meta.get("timeline_sha"):
+            raise MediaInvalid("合成期间时间线已变更，请重新发起合成")
+        validators.verify_inputs(timeline, probe=False)
     # 注意这里先判原始字符串再构造 Path：`Path("")` 会变成 `.`，
     # 于是 `if str(receipt)` 对空值也是真，接着 `.with_suffix(".json.tmp")`
     # 就在根目录上炸成 ValueError。生产路径永远带回执，所以这颗雷一直埋着；
@@ -438,18 +341,13 @@ def post_check(spec: RunSpec) -> dict:
             "bgm_ducking": bool(spec.meta.get("bgm_ducking")),
             "expected": expected,
             "observed": info,
+            "render": spec.meta.get("render"),
         }
         tmp = receipt.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True),
                        encoding="utf-8")
         os.replace(tmp, receipt)
     return info
-
-
-def _concat_line(path: Path) -> str:
-    # concat 清单用的是 FFmpeg 自己的转义：单引号写成 '\''，反斜杠写成 \\
-    text = str(path).replace("\\", "\\\\").replace("'", "'\\''")
-    return f"file '{text}'"
 
 
 def _subtitle_filter(path: Path) -> str:

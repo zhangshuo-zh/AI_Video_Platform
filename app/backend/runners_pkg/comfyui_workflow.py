@@ -182,8 +182,11 @@ def _comfyui_workflow_payload(
             },
         }
         return wf_kontext
+    workflow: dict[str, dict] = {}
+    model_ref = _attach_comfyui_lora(workflow, params, ["1", 0])
     if init_filename:
         return {
+            **workflow,
             "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
             "2": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_text, "clip": ["1", 1]}},
             "3": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["1", 1]}},
@@ -192,7 +195,7 @@ def _comfyui_workflow_payload(
             "6": {
                 "class_type": "KSampler",
                 "inputs": {
-                    "model": ["1", 0],
+                    "model": model_ref,
                     "positive": ["2", 0],
                     "negative": ["3", 0],
                     "latent_image": ["5", 0],
@@ -208,6 +211,7 @@ def _comfyui_workflow_payload(
             "8": {"class_type": "SaveImage", "inputs": {"images": ["7", 0], "filename_prefix": f"job_{seed}"}},
         }
     return {
+        **workflow,
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
         "2": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_text, "clip": ["1", 1]}},
         "3": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["1", 1]}},
@@ -215,7 +219,7 @@ def _comfyui_workflow_payload(
         "5": {
             "class_type": "KSampler",
             "inputs": {
-                "model": ["1", 0],
+                "model": model_ref,
                 "positive": ["2", 0],
                 "negative": ["3", 0],
                 "latent_image": ["4", 0],

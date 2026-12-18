@@ -1,7 +1,8 @@
+import { gotoEntry } from '../goto.js';
 import usersPanel from './system-users.js';
 import rolesPanel from './system-roles.js';
 import runtimePanel from './system-runtime.js';
-import { getSub, setSub } from '../navstate.js';
+import { getSub } from '../navstate.js';
 import { bindSubChips, subChipRow } from '../util.js';
 
 /**
@@ -35,10 +36,7 @@ export default {
   },
 
   mount(root) {
-    bindSubChips(root, (i) => {
-      setSub('system-config', i);
-      window.dispatchEvent(new CustomEvent('app:refresh'));
-    });
+    bindSubChips(root, sub => gotoEntry({ module: 'system-config', sub }));
     const sub = getSub('system-config') ?? 0;
     // 三页各自挂：写成 `sub === 1 ? roles : users` 时第三页**永远不挂载**
     // ——DOM 画出来了、按钮点下去没反应，而 render 那条路完全正常，

@@ -311,7 +311,7 @@ export function gcCleanerCard() {
       ${items.length ? `<div class="table-wrap"><table class="table">
         <thead><tr><th>选</th><th>作业</th><th>能力 / 状态</th><th>可释放</th><th>目标文件</th><th>原因</th></tr></thead>
         <tbody>${rows}</tbody>
-      </table></div>` : '<p class="hint u-mb-0">当前没有可安全回收的历史废片；正在运行、最新成功、已签字及分镜/成片/音频引用的作业均受严格保护。</p>'}
+      </table></div>` : '<p class="hint u-mb-0">当前没有可安全回收的历史废片；正在运行、最新成功、已签字及分镜、采用版、成片或音频引用的作业均受保护。</p>'}
     </div>
   </div>`;
 }

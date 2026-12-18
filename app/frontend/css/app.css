@@ -849,6 +849,17 @@ main{min-width:0;display:flex;flex-direction:column}
    中间用一条淡竖线分开，避免两个可点文字看起来像一个长标题被折成两行。 */
 .ep-crumb{padding-left:12px;border-left:1px solid var(--line)}
 .ep-crumb .proj-pick b{font-weight:600}
+.topbar-in .crumb,.topbar-in .proj-pick{min-width:0}
+.topbar-in .proj-pick b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar-in .ep-crumb{flex-shrink:0}
+@media(max-width:640px){
+  .topbar .topbar-in{gap:6px;padding-inline:10px}
+  .topbar-in .ep-crumb{padding-left:0;border:0}
+  .topbar-in .proj-pick{padding-inline:6px;gap:3px}
+  .topbar-in #cur-path{display:none}
+  .topbar-in .top-right{gap:4px}
+  .topbar-in .proj-menu:not(.right){position:fixed;left:auto;right:10px;top:52px;max-width:calc(100vw - 20px)}
+}
 /* 合成前检查那一栏：状态徽章 + 计数 + 清单，窄屏下靠 .table-wrap 之外自己折行 */
 .cp-pre ul.hint{margin:4px 0 0;padding-left:16px}
 .cp-pre p{margin:0 0 4px}
@@ -3272,6 +3283,15 @@ p.modal-meta.ex-form-intro{display:flex;align-items:baseline;justify-content:spa
 
 /* ---------- W15：音频素材台账 ---------- */
 .audio-new{border-bottom:1px solid var(--line)}
+.audio-tabs .sub-chip{display:inline-flex;cursor:pointer}
+.audio-cap-panel summary{padding:12px 16px;cursor:pointer;font-weight:600}
+.audio-cap-panel summary .hint{margin-inline-start:8px;font-weight:400}
+.audio-cap-panel>p{margin:0 16px}
+.audio-cap-panel .audio-cap-why{white-space:normal;overflow-wrap:anywhere}
+[data-audio-project] .audio-new .ctl{max-width:100%}
+[data-audio-project] audio{display:block;min-width:180px;width:100%}
+[data-audio-project] td.r{white-space:normal}
+[data-audio-project] td.r .btn{margin-block:2px}
 .audio-text{max-width:430px;line-height:1.6}
 
 /* ---------- W16：项目看板 ---------- */
@@ -3389,7 +3409,7 @@ p.modal-meta.ex-form-intro{display:flex;align-items:baseline;justify-content:spa
 #cp-modal .ctl{width:100%}
 /* 字幕那一栏：选择器铺满、下面的小工具横排；
    禁用态由服务端给的"这台机器烧不了"决定，样式上要说清这不是没传文件 */
-.cp-srt-wrap{display:grid;gap:6px}
+.cp-srt-wrap{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0}
 .cp-srt-tools{gap:6px;flex-wrap:wrap}
 .cp-srt-upload{display:inline-flex;align-items:center}
 .cp-srt-hint{font-size:11.5px;line-height:1.6;color:var(--ink-3);margin:0}
@@ -4744,10 +4764,16 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .wb-trim-window{position:absolute;top:0;bottom:0;background:var(--accent-tint);border-left:2px solid var(--accent);border-right:2px solid var(--accent);pointer-events:none;transition:left var(--fast) var(--ease),width var(--fast) var(--ease)}
 .wb-trim-playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--ok);pointer-events:none}
 .wb-trim-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--ink-2);font-family:var(--mono)}
+.wb-trim-scrubber{grid-template-columns:minmax(0,1fr)}
+.wb-trim-bar>.row,[data-frame-capture]{flex-wrap:wrap;min-width:0;max-width:100%}
+.wb-trim-bar .ctl,[data-frame-capture] .ctl,.audio-new .ctl,
+.wb-trim-bar .fv-pick,[data-frame-capture] .fv-pick,.audio-new .fv-pick{max-width:100%;min-width:0}
 .wb-trim-ranges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .wb-trim-range{width:100%;accent-color:var(--accent);cursor:pointer}
 .wb-trim-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:end}
-.wb-trim-field{display:grid;gap:4px;font-size:11.5px;color:var(--ink-2);min-width:0}
+.wb-trim-field{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;font-size:11.5px;color:var(--ink-2);min-width:0}
+/* 增强选择器会记住初次渲染时的像素宽度，单列控件随弹窗和视口一起缩放。 */
+.wb-trim-field>.fv-pick,.wb-ab-pane>.fv-pick,#cp-modal :is(.cp-srt-wrap,.modal-body)>.fv-pick{width:100% !important;min-width:0 !important}
 .sb-view-toggle{display:inline-flex;align-items:center;gap:4px;padding:2px;border-radius:var(--r-ctl);background:var(--panel-2);border:1px solid var(--line);flex-shrink:0;white-space:nowrap}
 .sb-view-toggle .btn.on{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);box-shadow:var(--primary-sh)}
 .ep-mode-row{min-height:36px;align-items:center}
@@ -4796,7 +4822,8 @@ tbody tr.ag-detail-row,tbody tr.ag-detail-row:hover{background:var(--hover-soft)
 .cp-track-seg.video{background:var(--accent-tint);border-color:var(--accent-line);color:var(--accent)}
 .cp-track-seg.animatic{background:var(--warn-soft);border-color:var(--warn-line);color:var(--warn)}
 .cp-track-seg.voice{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
-.cp-track-seg.sub{background:var(--panel-2);border-color:var(--line-strong);color:var(--ink-2)}
+.cp-track-seg.rejected{background:var(--bad-soft);border-color:var(--bad-line);color:var(--bad)}
+.cp-track-seg.unknown,.cp-track-seg.sub{background:var(--panel-2);border-color:var(--line-strong);color:var(--ink-2)}
 .cp-track-seg.bgm{background:var(--warn-soft);border-color:var(--warn-line);color:var(--warn)}
 .cp-track-seg:hover{filter:brightness(.96);z-index:2}
 

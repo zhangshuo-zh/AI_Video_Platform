@@ -5,7 +5,7 @@ let pending = null;
 export function setEditSession(value) { session = value; }
 export function guardEdit(target) {
   if (!session?.dirty() || session.matches(target)) return Promise.resolve(true);
-  if (pending) return pending.then(() => guardEdit(target));
+  if (pending) return pending.then(ok => ok && guardEdit(target));
   const active = session;
   if (active.confirmDiscard) {
     pending = active.confirmDiscard().then((ok) => {

@@ -5,8 +5,7 @@ import json
 import os
 import re
 import time
-from threading import BoundedSemaphore, Lock
-from urllib.parse import urlsplit
+from threading import Lock
 
 from cryptography.exceptions import InvalidTag
 
@@ -20,20 +19,17 @@ from repositories.model_center import model_center
 from repositories.providers import providers as provider_repo
 from schemas.assets import AssetReversePromptIn, AssetReversePromptOut, _image_purposes_of
 
-from .asset_vision_images import _prepare_reference
+from .asset_vision_images import _SLOTS_BY_KIND, _prepare_reference, _select_images
+from .asset_models import OllamaOffline, _checked_cloud_model, select_model
 from .asset_vision_transport import _VisionError, _remaining, _request
+from .ollama_models import enabled_endpoints
+from .vision_ollama import VISION_CREDENTIAL, ollama_vision_chat, vision_message_text, vision_slot
 from .content_operations import ContentOperationError
 
 _DEFAULT_CHATGPT_MODEL = "gpt-6.1-terra"
 _DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview"
 _DEFAULT_DASHSCOPE_MODEL = "qwen-vl-max-latest"
 _DASHSCOPE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
-_VISION_MODEL = re.compile(r"(?:qwen[\w.]*-?vl|vision|llava|minicpm-v|gemma3(?!n)|pixtral|internvl|moondream)", re.I)
-_SLOTS_BY_KIND = {
-    "character": ("封面定妆", "三视图", "面部特写", "侧面90°", "背面180°", "背面细节"),
-    "scene": ("全景定调", "机位结构", "光影时段", "材质细节"),
-    "prop": ("正面全貌", "材质细节", "比例对照", "展开状态"),
-}
 _SLOT_FOCUS = {
     "封面定妆": "定基准造型和主配色，背景和姿势仅供观察",
     "三视图": "核对三面轮廓、比例和背部结构，正侧背是同一对象",
@@ -64,29 +60,12 @@ _ANNOTATION = re.compile(
     re.I,
 )
 _CJK = re.compile(r"[\u3400-\u9fff\U00020000-\U000323af]")
-_CREDENTIAL = re.compile(r"\b(?:authorization\s*[:=]|bearer\s+|sk-[a-z0-9_-]{12,})", re.I)
 _MAX_PROMPT = 1000
 _MAX_RAW_PROMPT = 32_000
-_MAX_REQUESTS = BoundedSemaphore(4)
 _TOTAL_SECONDS = 125.0
 _OLLAMA_DOWN_TTL = 20.0
 _ollama_down: dict[str, float] = {}
 _ollama_lock = Lock()
-
-
-def _select_images(ref_images: list[str], purposes: dict[str, str],
-                   requested: list[str], kind: str) -> list[str]:
-    if not ref_images:
-        raise ContentOperationError(400, "这个资产还没有参考图，先上传至少一张参考图")
-    if requested:
-        if any(path not in ref_images for path in requested):
-            raise ContentOperationError(400, "指定的参考图不属于当前资产")
-        return list(dict.fromkeys(requested))
-    slots = _SLOTS_BY_KIND[kind]
-    chosen = [next((path for path in ref_images if purposes.get(path) == slot), "") for slot in slots]
-    if not chosen[0]:
-        chosen[0] = next((path for path in ref_images if not purposes.get(path)), ref_images[0])
-    return list(dict.fromkeys(path for path in [*chosen, *ref_images] if path))[:4]
 
 
 def _instruction(row, kind: str, slots: list[str], language: str) -> str:
@@ -125,7 +104,7 @@ def _tags(value: object) -> list[str]:
 
 
 def _valid_tag(tag: str, lang: str) -> bool:
-    return bool(tag) and not _ANNOTATION.search(tag) and not _CREDENTIAL.search(tag) and len(tag) <= 200 \
+    return bool(tag) and not _ANNOTATION.search(tag) and not VISION_CREDENTIAL.search(tag) and len(tag) <= 200 \
         and (lang != "en" or not _CJK.search(tag))
 
 
@@ -133,7 +112,7 @@ def _finalize(text: str, language: str) -> str:
     if len(text) > _MAX_RAW_PROMPT:
         raise _VisionError(502, "看图通道返回的提示词过长")
     text = re.sub(r"\A\s*```[\w-]*\s*|\s*```\s*\Z", "", text.strip())
-    if _CREDENTIAL.search(text):
+    if VISION_CREDENTIAL.search(text):
         raise _VisionError(502, "看图通道返回了无法安全使用的内容")
     try:
         obj = json.loads(text)
@@ -227,49 +206,31 @@ def _finalize(text: str, language: str) -> str:
     raise _VisionError(502, "看图通道未返回符合所选语言的可用提示词")
 
 
-def _ollama_model(model: str | None, deadline: float, *, allow_cached_skip: bool = False) -> tuple[str, str]:
-    inspected = 0
-    now = time.monotonic()
-    for inst in engine_instances.instances():
-        if inst["engine_code"] != "ollama" or not inst["enabled"]:
-            continue
-        endpoint = str(inst["endpoint"] or "").rstrip("/")
-        if not endpoint:
-            continue
-        try:
-            parsed = urlsplit(endpoint)
-            if parsed.username or parsed.password or parsed.query or parsed.fragment:
-                continue
-        except ValueError:
-            continue
+def _ollama_listings(deadline: float, allow_cached_skip: bool):
+    probe_error = None
+    for endpoint in enabled_endpoints(engine_instances.instances()):
         if allow_cached_skip:
             with _ollama_lock:
-                if _ollama_down.get(endpoint, 0.0) > now:
+                if _ollama_down.get(endpoint, 0.0) > time.monotonic():
                     continue
-        inspected += 1
-        if inspected > 3:
-            break
         try:
             result = _request(endpoint + "/api/tags", label="Ollama", deadline=deadline, idle=1.5)
         except _VisionError as exc:
             if exc.unavailable:
                 with _ollama_lock:
                     _ollama_down[endpoint] = time.monotonic() + _OLLAMA_DOWN_TTL
+            else:
+                probe_error = exc
             continue
         with _ollama_lock:
             _ollama_down.pop(endpoint, None)
-        records = result.get("models") if isinstance(result, dict) else None
-        if not isinstance(records, list):
-            continue
-        for entry in records:
-            name = entry.get("name") if isinstance(entry, dict) else None
-            if not isinstance(name, str):
-                continue
-            if (model and (name == model or name == model + ":latest")) or (
-                not model and _VISION_MODEL.search(name)
-            ):
-                return endpoint, name
-    raise _VisionError(503, "未找到可用的 Ollama 看图模型，请检查实例和已安装模型", unavailable=True)
+        yield endpoint, result
+    if probe_error:
+        raise probe_error
+
+
+def _ollama_model(model: str | None, deadline: float, *, allow_cached_skip: bool = False) -> tuple[str, str]:
+    return select_model(_ollama_listings(deadline, allow_cached_skip), model, vision=True)
 
 
 def _image_parts(images: list[str], *, responses: bool) -> list[dict]:
@@ -281,28 +242,11 @@ def _image_parts(images: list[str], *, responses: bool) -> list[dict]:
     return parts
 
 
-def _message_text(value: object) -> str:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        return "\n".join(part["text"] for part in value if isinstance(part, dict)
-                         and part.get("type") == "text" and isinstance(part.get("text"), str))
-    return ""
-
-
 def _run_ollama(images: list[str], instruction: str, model: str | None, deadline: float,
                 *, allow_cached_skip: bool = False) -> tuple[str, str]:
     endpoint, chosen = _ollama_model(model, min(deadline, time.monotonic() + 8),
                                      allow_cached_skip=allow_cached_skip)
-    result = _request(endpoint + "/api/chat", label="Ollama", deadline=deadline, idle=50, body={
-        "model": chosen, "messages": [{"role": "user", "content": instruction, "images": images}],
-        "format": "json", "think": False, "stream": False,
-        "options": {"temperature": 0.15, "num_predict": 1800},
-    })
-    if not isinstance(result, dict) or result.get("done") is False or result.get("done_reason") == "length":
-        raise _VisionError(502, "Ollama 返回未完成，请更换模型或减少参考图")
-    message = result.get("message")
-    return _message_text(message.get("content") if isinstance(message, dict) else None), chosen
+    return ollama_vision_chat(endpoint, chosen, images, instruction, deadline, request=_request), chosen
 
 
 def _chatgpt_token(user_id: int, deadline: float) -> str:
@@ -334,7 +278,7 @@ def _pick_chatgpt_model(user_id: int, explicit: str | None) -> str:
 
 def _run_chatgpt(user_id: int, token: str, images: list[str], instruction: str,
                  model: str | None, deadline: float, *, project_id: int | None = None) -> tuple[str, str]:
-    chosen = _pick_chatgpt_model(user_id, model)
+    chosen = _checked_cloud_model("chatgpt", _pick_chatgpt_model(user_id, model))
     metrics: dict = {}
     started = time.monotonic()
     state = "failed"
@@ -360,7 +304,7 @@ def _run_chatgpt(user_id: int, token: str, images: list[str], instruction: str,
 
 def _run_dashscope(token: str, images: list[str], instruction: str,
                    model: str | None, deadline: float) -> tuple[str, str]:
-    chosen = model or _DEFAULT_DASHSCOPE_MODEL
+    chosen = _checked_cloud_model("dashscope", model or _DEFAULT_DASHSCOPE_MODEL)
     result = _request(_DASHSCOPE_URL, label="通义千问 VL", deadline=deadline, idle=45, token=token, body={
         "model": chosen, "messages": [{"role": "user", "content": [
             {"type": "text", "text": instruction}, *_image_parts(images, responses=False)]}],
@@ -371,7 +315,7 @@ def _run_dashscope(token: str, images: list[str], instruction: str,
     if not isinstance(first, dict) or first.get("finish_reason") in ("length", "content_filter"):
         raise _VisionError(502, "通义千问 VL 未返回完整提示词")
     msg = first.get("message")
-    value = _message_text(msg.get("content") if isinstance(msg, dict) else None)
+    value = vision_message_text(msg.get("content") if isinstance(msg, dict) else None)
     return value if token not in value else "", chosen
 
 
@@ -394,7 +338,7 @@ def _configured_gemini_model(explicit: str | None) -> str:
 
 def _run_gemini(key: str, images: list[str], instruction: str,
                 model: str | None, deadline: float) -> tuple[str, str]:
-    chosen = _configured_gemini_model(model)
+    chosen = _checked_cloud_model("gemini", _configured_gemini_model(model))
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", chosen):
         raise _VisionError(422, "Gemini 模型名称格式无效")
     parts: list[dict] = [{"text": instruction}]
@@ -430,12 +374,8 @@ def _resolve_secret(env_name: str) -> str:
 
 
 def reverse_prompt(asset_id: int, user_id: int, payload: AssetReversePromptIn) -> AssetReversePromptOut:
-    if not _MAX_REQUESTS.acquire(blocking=False):
-        raise ContentOperationError(503, "当前看图任务较多，请稍后重试")
-    try:
+    with vision_slot():
         return _reverse_prompt(asset_id, user_id, payload, time.monotonic() + _TOTAL_SECONDS)
-    finally:
-        _MAX_REQUESTS.release()
 
 
 def _reverse_prompt(asset_id: int, user_id: int, payload: AssetReversePromptIn,
@@ -466,15 +406,13 @@ def _reverse_prompt(asset_id: int, user_id: int, payload: AssetReversePromptIn,
                                      provider=provider, model=used_model, used_images=paths)
 
     provider = payload.provider
-    local_error: _VisionError | None = None
     if provider in ("auto", "ollama"):
         try:
             return draft(_run_ollama(images, instruction, model, min(deadline, time.monotonic() + 55),
                                      allow_cached_skip=(provider == "auto")), "ollama")
-        except _VisionError as exc:
+        except OllamaOffline:
             if provider == "ollama":
                 raise
-            local_error = exc
 
     if provider in ("auto", "chatgpt"):
         try:
@@ -499,6 +437,4 @@ def _reverse_prompt(asset_id: int, user_id: int, payload: AssetReversePromptIn,
         return draft(_run_dashscope(key, images, instruction, model, deadline), "dashscope")
     if provider == "dashscope":
         raise _VisionError(424, "未配置 DASHSCOPE_API_KEY，请在参数管理「供应商密钥」或环境变量中配置")
-    if local_error is not None and not local_error.unavailable:
-        raise local_error
     raise _VisionError(503, "暂无可用的看图模型通道，请检查 Ollama、ChatGPT 授权、Gemini 或通义千问配置")

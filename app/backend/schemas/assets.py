@@ -246,13 +246,38 @@ class AssetGenerationStepIn(BaseModel):
     depends_on_first: bool = False
 
 
+class AssetStepTemplateIn(BaseModel):
+    key: Literal["character_turnaround"]
+    version: int = Field(ge=1)
+    style: Literal["2d", "25d", "3d"]
+    budgets_micros: dict[
+        Annotated[str, Field(pattern=r"^[A-Z]{3}$")],
+        Annotated[int, Field(strict=True, ge=0, le=2_000_000_000_000)],
+    ] = Field(default_factory=dict, max_length=2)
+    preview_digest: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
+
+
+class AssetStepPreviewOut(BaseModel):
+    template: AssetStepTemplateIn
+    reference_path: str
+    reference_sha256: str
+    job_count: int
+    costs_micros: dict[str, int]
+    unknown_count: int
+    blockers: list[str]
+    steps: list[AssetGenerationStepIn]
+
+
 class AssetGenerationBatchIn(BaseModel):
+    template: AssetStepTemplateIn | None = None
     request_key: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._:-]+$")
     variant_id: int | None = Field(default=None, gt=0)
     steps: list[AssetGenerationStepIn] = Field(min_length=1, max_length=32)
 
 
 class AssetGenerationStepOut(BaseModel):
+    template: AssetStepTemplateIn | None = None
+    reference_sha256: str | None = None
     id: int
     batch_id: int
     variant_id: int | None

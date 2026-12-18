@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from decimal import Decimal
+from model_pricing import catalog_price, estimate_for
 
 import adapters
 import agent_tools
@@ -130,26 +130,19 @@ def plan_route(scene_key: str = "") -> dict:
 
 def plan_estimate(route: dict):
     """给"算计划"那条云端作业凑一张预计成本单——数字全部来自适配器清单。"""
-    from models import JobEstimateIn
 
     if route.get("backend") != "cloud":
         return None
     adapter = adapters.find("text", "cloud", route.get("provider") or "")
     spec = next((m for m in (adapter.models if adapter else ())
                  if m.code == route.get("model")), None)
-    if spec is None or not spec.prices:
+    price = catalog_price(spec, {})
+    if price is None:
         raise AgentInvalid(
             f"云端这一档 {route.get('provider')}/{route.get('model')} "
             "在清单里没有计价条目：平台不猜价格，所以这次计划不能提交到云端。"
             "要么先在模型中心把价格核进清单，要么把文本的默认轨改回本地")
-    price = spec.prices[0]
-    return JobEstimateIn(
-        quantity=Decimal(str(price.default_quantity)),
-        unit=price.unit,
-        unit_price_micros=price.amount_micros,
-        currency=price.currency,
-        source=price.source or f"适配器清单 {adapters.MANIFEST_VERSION}",
-    )
+    return estimate_for(price, {})
 
 
 def create_run(*, project_id: int, episode_id: int | None, goal: str,

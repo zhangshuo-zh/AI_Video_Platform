@@ -57,6 +57,15 @@ HUMAN_ITEMS: dict[str, list[dict]] = {
     ],
 }
 
+# 成片沿用审核项编号和必看规则，历史记录仍可回显。审核对象是整集，问题按成片语境显示。
+_COMPOSITION_PROMPTS = {
+    "content.matches_prompt": ("内容与分镜顺序", "镜头齐全、顺序正确，开头和结尾符合剧本吗？"),
+    "content.subject_consistency": ("跨镜连续性", "切镜前后，人物、服饰、道具和场景能接上吗？"),
+    "content.motion_ok": ("剪辑与节奏", "动作衔接自然吗？检查切点、转场和意外停顿。"),
+    "content.no_defect": ("画面与声音质量", "有无黑帧、闪烁、破音或声音中断？配乐是否盖住对白？"),
+    "content.dialogue_sync": ("对白与字幕同步", "台词、口型、字幕和镜头时间能对上吗？无对白可选不适用。"),
+}
+
 # 待裁一件事：清单要求要不要下沉到**单条签字接口**。
 # 现行为（False）＝要求只住在批量接口与审核中心界面（按钮禁用）；
 # 脚本与产线节点走 `services.job_review_sign` 仍能直接签通过。
@@ -73,13 +82,15 @@ DURATION_TOLERANCE = 0.25
 MIN_ARTIFACT_BYTES = 1024
 
 
-def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict]) -> list[dict]:
+def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict],
+                artifact_index: int | None = None) -> list[dict]:
     """自动项：每次现算，一条都不入库。"""
     import services
 
     items: list[dict] = []
     artifacts = checked_exists or jobfiles.artifacts(job["result_paths_json"])
-    missing = [a["path"] for a in artifacts if not a.get("exists")]
+    inspected = artifacts if artifact_index is None else [artifacts[artifact_index]]
+    missing = [a["path"] for a in inspected if not a.get("exists")]
     if missing:
         items.append({"code": "artifact.exists", "level": "block",
                       "label": "产物文件在盘上",
@@ -90,9 +101,9 @@ def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict]) -> li
     else:
         items.append({"code": "artifact.exists", "level": "pass",
                       "label": "产物文件在盘上",
-                      "detail": f"{len(artifacts)} 件，共 {sum(int(a.get('size') or 0) for a in artifacts)} 字节"})
+                      "detail": f"{len(inspected)} 件，共 {sum(int(a.get('size') or 0) for a in inspected)} 字节"})
 
-    small = [a["path"] for a in artifacts if a.get("exists") and int(a.get("size") or 0) < MIN_ARTIFACT_BYTES]
+    small = [a["path"] for a in inspected if a.get("exists") and int(a.get("size") or 0) < MIN_ARTIFACT_BYTES]
     if small:
         items.append({"code": "artifact.size", "level": "warn",
                       "label": "产物大小合理",
@@ -100,11 +111,18 @@ def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict]) -> li
 
     # 媒体真读得出来才算数：合成取片时同样要 ffprobe，这里提前一次，
     # 免得"审核签了通过、合成当天才说不认"。
-    first = next((a for a in artifacts if a.get("exists")), None)
+    if artifact_index is not None:
+        targets = [artifacts[artifact_index]]
+    else:
+        # 跳过说明文件。按件审核只验证选件，整条审核须覆盖所有同类媒体。
+        targets = [item for i, item in enumerate(artifacts)
+                   if services.media_index(artifacts, job["capability"], index=i) is not None]
+        if not targets:
+            targets = artifacts[:1]
     info: dict = {}
-    if first is not None:
+    for target_item in targets:
         try:
-            target = jobfiles.resolve_artifact(first["path"])
+            target = jobfiles.resolve_artifact(target_item["path"])
             if target is None:
                 raise validators.MediaInvalid("产物文件已不在磁盘上")
             info = validators.inspect(target)
@@ -112,6 +130,8 @@ def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict]) -> li
             items.append({"code": "media.readable", "level": "block",
                           "label": "媒体读得出来",
                           "detail": f"ffprobe 读不出：{type(exc).__name__}"})
+            info = {}
+            break
     if info:
         items.append({"code": "media.readable", "level": "pass",
                       "label": "媒体读得出来",
@@ -150,7 +170,7 @@ def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict]) -> li
 
 def checklist(job, *, shot=None, clips=None, stale: bool = False,
               checks: dict[str, dict] | None = None,
-              artifacts: list[dict] | None = None) -> dict:
+              artifacts: list[dict] | None = None, artifact_index: int | None = None) -> dict:
     """一条作业的完整审核面：自动项 ＋ 人工项 ＋ 能不能签字的结论。
 
     `checks` 是已存的人工结论（code → 行），由调用方一次批量读好传进来——
@@ -161,12 +181,18 @@ def checklist(job, *, shot=None, clips=None, stale: bool = False,
     checks = checks or {}
     clips = clips or []
     items = HUMAN_ITEMS.get(job["capability"], [])
-    auto = _auto_items(job, shot, clips, stale, artifacts or [])
+    version = services.artifact_version(job) if job["status"] == "succeeded" else ""
+    auto = _auto_items(job, shot, clips, stale, artifacts or [], artifact_index)
+    checks = {code: row for code, row in checks.items() if row.get("base_version") == version}
     blocking = [i for i in auto if i["level"] == "block"]
 
     human: list[dict] = []
     missing: list[str] = []
+    final_cut = "model_code" in job.keys() and job["model_code"] == "ffmpeg-compose-1"
     for item in items:
+        if final_cut and item["code"] in _COMPOSITION_PROMPTS:
+            label, question = _COMPOSITION_PROMPTS[item["code"]]
+            item = {**item, "label": label, "question": question}
         stored = checks.get(item["code"])
         required = bool(item.get("required"))
         # `required_if: has_dialogue`：这一镜没台词就不该逼人勾一项
@@ -187,7 +213,7 @@ def checklist(job, *, shot=None, clips=None, stale: bool = False,
     return {
         "job_id": int(job["id"]),
         "capability": job["capability"],
-        "version": services.artifact_version(job) if job["status"] == "succeeded" else "",
+        "version": version, "artifact_index": artifact_index,
         "auto": auto,
         "human": human,
         "counts": {

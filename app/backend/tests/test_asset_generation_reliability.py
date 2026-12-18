@@ -35,7 +35,7 @@ def _finish(job_id):
     jobs.succeed(job_id, worker, "", [jobfiles.relative(output)], 0)
 
 
-def test_slot_replacement_preserves_shot_and_job_image_references(as_role, fresh_project, delete_guard):
+def test_slot_replacement_preserves_shot_and_job_image_references(as_role, fresh_project, delete_guard, clean_queue):
     client = as_role("editor")
     project, asset, _ = _scene(client, fresh_project)
     asset_id = asset["id"]

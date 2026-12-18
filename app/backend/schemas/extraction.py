@@ -5,6 +5,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from .jobs import JobEstimateIn
 
 
+class ExtractFileIn(BaseModel):
+    """离线 JSON 只读作候选，正文、项目与版本始终取自服务端。"""
+    model_config = ConfigDict(extra="forbid")
+    doc_id: int = Field(gt=0, le=2**53-1)
+    base_version: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    raw: str = Field(min_length=2, max_length=1024 * 1024)
+
+
 class ExtractSubmitIn(BaseModel):
     """提交一次抽取。正文永远从文档 id 读，前端不传路径、也不传全文。
 
@@ -115,9 +123,21 @@ class ExtractionDecisionOut(BaseModel):
     item: dict[str, Any]
 
 
+class MatchBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    item_id: int = Field(gt=0)
+    token: str = Field(min_length=1, max_length=256)
+    kind: str = ""
+    asset_id: int
+
+
 class ExtractShotImportIn(BaseModel):
+    bindings: list[MatchBinding] = Field(default_factory=list, max_length=4000)
+    match_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     episode_id: int | None = None
     item_ids: list[int] | None = None
+    include_dialogue: bool = Field(default=False, strict=True)
+    asset_item_ids: list[int] = Field(default_factory=list, max_length=180)
 
 
 class ExtractShotImportOut(BaseModel):
@@ -126,4 +146,6 @@ class ExtractShotImportOut(BaseModel):
     created_shot_ids: list[int] = Field(default_factory=list)
     skipped_item_ids: list[int] = Field(default_factory=list)
     matched_assets: int = 0
+    created_asset_ids: list[int] = Field(default_factory=list)
+    dialogue_clip_ids: list[int] = Field(default_factory=list)
 

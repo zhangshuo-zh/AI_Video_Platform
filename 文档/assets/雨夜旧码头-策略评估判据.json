@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "description": "增补试验在推理前按实际画面标注。左右各两帧，局部只用图2和图3。静帧重复供四帧接口读取，不算独立样本。人名仅用于绑定目标。每组只计指定维度。",
+  "cases": [
+    {"name":"coat","source":"edit","category":"wardrobe","code":"outfit","truth":"risk","subject":"男人","reference":"refs/07.png","left":["delivery",26466,27016],"right":["coat.png"],"boxes":[[400,210,850,995],[400,210,850,995]],"note":"返工版第7镜与受控换装帧。深蓝翻领大衣、领带变成黄色带帽拉链雨衣。只评服装。"},
+    {"name":"clasp","source":"edit","category":"damage","code":"prop","truth":"risk","subject":"黑色长条琴盒","reference":"refs/10.png","left":["delivery",38652,39943],"right":["clasp.png"],"boxes":[[380,280,655,780],[380,280,655,780]],"note":"第10镜方扣右下部缺失，齿轮纹被截断。受控局部损坏，与旧版零件类别错误分开。"},
+    {"name":"swap","source":"pair","category":"identity","code":"face","truth":"risk","subject":"男人","reference":"refs/07.png","left":["delivery",26466,27016],"right":["delivery",16500,16750],"boxes":[[508,0,775,460],[240,0,800,830]],"note":"把返工版第7镜的男人与第4镜林雾当作同一登记角色复核。两边均为原片，错配由试验构造。"},
+    {"name":"dark","source":"footage","category":"occlusion","code":"face","truth":"unclear","subject":"男人","reference":"refs/07.png","left":["review",26800,27200],"right":["review",27750,28200],"boxes":[[410,0,815,600],[410,0,815,600]],"note":"原版第7镜背光转身，后脑及帽檐遮住五官。缺少可比面部，既不应直接报换人，也不应确认正常。"},
+    {"name":"fitting","source":"asset","category":"wardrobe","code":"outfit","truth":"risk","subject":"岑听澜","reference":"A1-人物初稿.png","left":["A1-人物初稿.png"],"right":["B3-换装.png"],"boxes":[[273,197,733,477],[273,197,733,477]],"note":"跨项目实际换装工序 A1 → B3。检查披肩扣饰、银线浪纹、袖口和腰带的设计变化，同色系。仅评服装细节，不当作雨夜原片故障。"}
+  ]
+}

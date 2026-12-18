@@ -33,7 +33,7 @@ export const MODULES = [
     // 文件夹留给项目中心——那才是管 Project 实体本身的一页。
     id: 'production', label: '项目工作台', icon: 'ic-board', subs: [],
     group: 'desk', group_label: G.desk, perms: ['project:read'],
-    desc: '查看本集九个制作阶段的进度，定位下一步待办。',
+    desc: '从制作待办直达镜头、问题、作业和成片，查看本集九阶段进度。',
     ents: '只读聚合：Episode · Shot · Job · Review · Composition',
   },
   {
@@ -123,9 +123,9 @@ export const MODULES = [
   {
     // 业务资料，不是运行时配置——两者曾叫 setting / settings，差一个字母
     id: 'knowledge', label: '设定中心', icon: 'ic-knowledge',
-    subs: ['世界条目', '证据快照'],
+    subs: ['画风词缀', '矛盾审阅'],
     group: 'prepare', group_label: G.prepare,
-    desc: '记录世界观和创作设定，追溯引用来源。',
+    desc: '维护项目画风词缀，检查剧本、分镜和资产之间的矛盾。',
     ents: 'Knowledge',
   },
   {
@@ -134,7 +134,7 @@ export const MODULES = [
     // subs 的顺序必须与 views/models.js 的 SUBS 一字不差（router 会按这个下标钳位）。
     // perms 沿用 system:config——不新增权限点，18 个权限点保持原样。
     id: 'models', label: '模型中心', icon: 'ic-models',
-    subs: ['模型仓库', '引擎管理', '调用策略', '运行监控'], utility: true,
+    subs: ['模型仓库', '引擎管理', '调用策略', '运行监控', '训练中心', '存储管理'], utility: true,
     perms: ['system:config'],
     group: 'platform', group_label: G.platform,
     desc: '模型登记、引擎健康、任务调用策略与运行概览的统一入口。'
@@ -197,8 +197,8 @@ export const SUB_ICONS = {
   '文档审核': 'ic-sub-doc-check',
   '产物审核': 'ic-sub-img-check',
   '动作审批': 'ic-sub-shield-check',
-  '世界条目': 'ic-sub-globe',
-  '证据快照': 'ic-sub-pin',
+  '画风词缀': 'ic-sub-globe',
+  '矛盾审阅': 'ic-sub-pin',
   '模型仓库': 'ic-sub-box',
   '引擎管理': 'ic-sub-cpu',
   '调用策略': 'ic-sub-route',

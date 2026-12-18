@@ -1,3 +1,6 @@
+import { imageQuoteControl, quoteImages } from './asset-image-quote.js';
+import { imageCharges, summarizeCharges } from '../model-submission.js';
+import { confirmTemplate, coverSteps, renderTemplateEstimate, templateFields } from './generation-steps.js';
 import { buildPropUseStatePrompt } from './asset-view-plan.js';
 import { pendingImages } from './asset-detail-references.js';
 import { referenceDialog } from './asset-reference-actions.js';
@@ -5,7 +8,7 @@ import { PROP_USE_STATE_SLOT } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import { allComfyLoras, resolveComfyAutoLora } from '../comfyui.js';
-import { confirmDanger, escapeHtml, formatMoney, run } from '../util.js';
+import { confirmDanger, escapeHtml, run } from '../util.js';
 import { attachEngineFilter, supportsRefImage } from '../engine-model-picker.js';
 import { HEALTH_LABEL } from '../validation.js';
 import { openDetail } from '../router.js';
@@ -13,7 +16,6 @@ import { ASSET_KIND_LABELS } from '../enums.js';
 import {
   EXPRESSION_PRESETS, PROP_FOLLOWUP_PROMPTS, SCENE_FOLLOWUP_PROMPTS,
   buildCharacterBackPrompt, buildCharacterCloseupPrompt, buildCharacterSidePrompt,
-  characterComfySize,
 } from '../asset-slots.js';
 
 const COMPLETE_COVER_META = {
@@ -207,7 +209,12 @@ export function bindAssetGenerationDialogs({
       const jobCount = submitSpecs.length + followupSpecs.length;
       const kLabel = ASSET_KIND_LABELS[currentKind()] || '角色';
       const singleLabel = currentKind() === 'scene' ? '全景定调' : (currentKind() === 'prop' ? '正面全貌' : '正面定妆');
-      if (main.execution_mode === 'cloud' || lead.execution_mode === 'cloud') {
+      const charges = imageCharges([...submitSpecs, ...followupSpecs]);
+      if (charges.length) {
+        if (charges.some(c => !c.estimate)) {
+          if (tvStatus) tvStatus.textContent = '当前设定集缺少适用的云端清单价，请检查所选模型和参数。';
+          return;
+        }
         const desc = isHybrid
           ? `首图将提交至 <b>${escapeHtml(lead.provider_code)} / ${escapeHtml(lead.model_code)}</b>，完成后自动由 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b> 接力生成其余 ${followupSpecs.length} 张视角图。`
           : `将提交 <b>${jobCount} 条</b>生图任务到云端模型 <b>${escapeHtml(main.provider_code)} / ${escapeHtml(main.model_code)}</b>（按模型中心口径计费）。`;
@@ -217,7 +224,7 @@ export function bindAssetGenerationDialogs({
             : (isSet ? `更新${kLabel}并重新提交设定集生成` : `更新${kLabel}并重新提交云端${singleLabel}生成`),
           danger: false,
           okText: isNew ? '确认创建并生图' : '确认保存并生图',
-          body: `<p>将先${isNew ? '创建' : '保存'}${kLabel}「<b>${escapeHtml(payload.name)}</b>」。${desc}</p>`,
+          body: `<p>将先${isNew ? '创建' : '保存'}${kLabel}「<b>${escapeHtml(payload.name)}</b>」。${desc}</p><p style="white-space:pre-line">${escapeHtml(summarizeCharges(charges))}</p>`,
         });
         if (!go || isUnmounted() || !saveTvBtn.isConnected) return;
       }
@@ -345,6 +352,8 @@ export function bindAssetGenerationDialogs({
     const copyBtn = dialog.querySelector('[data-expr-copy]');
     const selectedExprs = () => EXPRESSION_PRESETS.filter((item) =>
       dialog.querySelector(`[data-expr-key="${item.key}"]`)?.checked);
+    const exprQuote = imageQuoteControl(submitBtn, estEl, modelSel, estimateForImage,
+      () => selectedExprs().map(() => ({ width: 1024, height: 1024, image: refPath })), '请至少勾选 1 种表情。');
     const updateEstimate = () => {
       const pickedExprs = selectedExprs();
       const count = pickedExprs.length;
@@ -352,21 +361,7 @@ export function bindAssetGenerationDialogs({
         promptPreviewEl.value = count ? buildExprCopyPrompt(pickedExprs, variant) : '';
       }
       if (copyBtn) copyBtn.disabled = !count;
-      const [mode, prov, mod] = (modelSel?.value || '').split('|');
-      const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
-      if (!count) {
-        estEl.textContent = '请至少勾选 1 种表情。';
-        submitBtn.disabled = true;
-        return;
-      }
-      submitBtn.disabled = false;
-      if (mode !== 'cloud') {
-        estEl.textContent = `预计提交 ${count} 条本地生图任务 · 无云端计费`;
-      } else if (est?.unit_price_micros != null) {
-        estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros * count, est.currency)}`;
-      } else {
-        estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
-      }
+      exprQuote.update();
     };
     copyBtn?.addEventListener('click', async () => {
       const text = promptPreviewEl?.value || '';
@@ -395,7 +390,9 @@ export function bindAssetGenerationDialogs({
       const items = selectedExprs();
       if (picked.length !== 3 || !items.length) return;
       const [execMode, providerCode, modelCode] = picked;
-      const estimate = estimateForImage(execMode, providerCode, modelCode);
+      const estimates = exprQuote.take();
+      if (!estimates) return;
+      const [estimate] = estimates;
       const isComfy = execMode === 'local' && providerCode === 'comfyui';
       const rawInstId = isComfy ? (exprInstSel?.value || exprInitInstVal) : '';
       const chosenInstanceId = rawInstId && rawInstId !== '__unused__' ? Number(rawInstId) : null;
@@ -465,8 +462,7 @@ export function bindAssetGenerationDialogs({
         }));
       } finally {
         if (submitBtn.isConnected) {
-          submitBtn.disabled = false;
-          submitBtn.textContent = '提交生成队列';
+          exprQuote.update();
         }
       }
     });
@@ -496,7 +492,8 @@ export function bindAssetGenerationDialogs({
     });
   });
 
-  root.querySelector('[data-complete-from-cover]')?.addEventListener('click', async (ev) => {
+  const openCoverDialog = async (ev) => {
+    const isTemplate = ev.currentTarget.hasAttribute('data-step-template');
     if (form.saving) return;
     const btn = ev.currentTarget;
     const curKind = currentKind();
@@ -518,9 +515,10 @@ export function bindAssetGenerationDialogs({
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: coverMeta.newEmptyErr, kind: 'err' } }));
       return;
     }
-    const imgOpts = cache.imageOptions || [];
+    const imgOpts = (cache.imageOptions || []).filter((opt) => !isTemplate
+      || (opt.provider !== 'mock' && opt.models?.some((model) => model.code === opt.model) && supportsRefImage(opt)));
     const tvSel = root.querySelector('#ad-tv-model');
-    const rawPick = tvSel?.value || (imgOpts[0]
+    const rawPick = (!isTemplate && tvSel?.value) || (imgOpts[0]
       ? `${imgOpts[0].backend}|${imgOpts[0].provider}|${imgOpts[0].model}` : '');
     if (!imgOpts.length && (!rawPick || rawPick.split('|').length !== 3)) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '请在模型中心配置生图模型。', kind: 'err' } }));
@@ -532,7 +530,7 @@ export function bindAssetGenerationDialogs({
       if (!payload) return;
     }
     const coreText = payload ? `${payload.consistency_prompt || ''} ${payload.summary || ''}` : `${a.consistency_prompt || ''} ${a.summary || ''}`;
-    const tvStyle = store.current?.art_style || '2d';
+    const projectStyle = store.current?.art_style || '2d';
     const genreKey = store.current?.genre_style || 'anime_fantasy';
     const wantsYouth = genreKey === 'cute_comedy' || /(幼年|童年|萝莉|正太|Q版|chibi)/i.test(coreText);
     const isFemale = /(女性|女子|女修|少女|1girl|\bfemale\b|\bwoman\b|\bgirl\b)/i.test(coreText)
@@ -540,9 +538,7 @@ export function bindAssetGenerationDialogs({
     const isMale = !isFemale && /(男性|男子|男修|少年|青年男|成年男|男|1boy|\bmale\b|\bman\b|\bboy\b)/i.test(coreText);
     const genderWord = isMale ? 'male ' : (isFemale ? 'female ' : '');
     const genderPronoun = isMale ? 'his' : (isFemale ? 'her' : 'their');
-    const isNon2D = tvStyle === '25d' || tvStyle === '3d';
     const negGender = isMale ? ', 1girl, female, woman, girl, breasts, skirt, lipstick' : (isFemale ? ', 1boy, male, man, beard' : '');
-    const negAntiChibi = isNon2D && !wantsYouth ? ', chibi, loli, shota, child, 2d, cel-shaded, lineart' : '';
     const isAncient = genreKey === 'xianxia' || genreKey === 'guofeng_wuxia';
     const negModernFootwear = isAncient
       ? ', striped socks, socks, stockings, modern shoes, leather shoes, oxfords, sneakers, sandals, flip-flops, bare feet, cropped pants, shorts, capri pants, exposed ankles, modern clothing'
@@ -550,17 +546,18 @@ export function bindAssetGenerationDialogs({
     const ancientLowerEn = isAncient
       ? ', wearing floor-length flowing traditional Chinese hanfu robes extending down to the ankles and traditional Chinese cloth boots matching the upper outfit'
       : '';
-    const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, jpeg artifacts, watermark, text${negAntiChibi}${negGender}${negModernFootwear}`;
-    const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, high angle, top-down view`;
-    const negThreeView = `${negCommon}, (four views, 4 views, four figures, duplicate view, 2 front views:1.4), high angle, top-down view`;
-    const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, over shoulder, profile, side view, palms facing viewer`;
     const sceneNegCommon = 'lowres, bad anatomy, worst quality, low quality, jpeg artifacts, watermark, text, people, character, person, human, crowd, split screen, collage, grid';
     const propNegCommon = 'lowres, bad anatomy, worst quality, low quality, jpeg artifacts, watermark, text, person, character, hands, fingers, holding, human';
-    const tplOpt = (tvTplSel?.value && cache.imageTemplates?.length)
+    const tplOpt = (!isTemplate && tvTplSel?.value && cache.imageTemplates?.length)
       ? cache.imageTemplates.find((t) => String(t.id) === String(tvTplSel.value)) : null;
     const tplParams = (tplOpt && typeof tplOpt.params === 'object' && tplOpt.params) ? tplOpt.params : {};
 
-    const buildViewSpecs = (ck, useMflux) => {
+    const buildViewSpecs = (ck, useMflux, style = projectStyle) => {
+      const isNon2D = style === '25d' || style === '3d';
+      const negAntiChibi = isNon2D && !wantsYouth ? ', chibi, loli, shota, child, 2d, cel-shaded, lineart' : '';
+      const negCommon = `lowres, bad anatomy, bad hands, worst quality, low quality, jpeg artifacts, watermark, text${negAntiChibi}${negGender}${negModernFootwear}`;
+      const negSingle = `${negCommon}, multiple views, character sheet, grid, collage, high angle, top-down view`;
+      const negBackOnly = `${negSingle}, face, eyes, nose, mouth, smile, looking at viewer, over shoulder, profile, side view, palms facing viewer`;
       const sceneWideParams = useMflux
         ? { width: 1024, height: 576 }
         : { width: 1280, height: 720, ...(ck === 'comfyui' ? { negative_prompt: sceneNegCommon } : {}) };
@@ -637,7 +634,8 @@ export function bindAssetGenerationDialogs({
       ? String(pendingImages.find((it) => it.slotKey === coverMeta.primaryPurpose)?.slotKey || pendingImages[0]?.slotKey || '').trim()
       : String(a.image_purposes?.[preCheckPath] || '').trim();
     const preSkippedPurpose = previewSpecs.some((s) => s.purpose === preCoverPurpose) ? preCoverPurpose : coverMeta.primaryPurpose;
-    const preFollowSpecs = previewSpecs.filter((s) => s.purpose !== preSkippedPurpose);
+    const preFollowSpecs = previewSpecs.filter((s) => s.purpose !== preSkippedPurpose
+      && (!isTemplate || ['侧面90°', '背面180°'].includes(s.purpose)));
 
     const optHtml = imgOpts.length
       ? imgOpts.map((o) => {
@@ -655,10 +653,13 @@ export function bindAssetGenerationDialogs({
     const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
     const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
     const initLoraVal = (tvLoraSel?.value === '__unused__' ? tvLoraSel?.dataset.lastComfyValue : tvLoraSel?.value) ?? 'auto';
-    const dialog = referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
+    const advanced = `<label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
+      ${renderDialogComfyFields('cc', initInstHtml, initCkptHtml, isTemplate ? 'auto' : initLoraVal)}`;
+    const dialog = isTemplate
+      ? referenceDialog('定妆照补侧背面', templateFields(a, preCheckPath, projectStyle, checksHtml, advanced))
+      : referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
       <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
-      <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
-      ${renderDialogComfyFields('cc', initInstHtml, initCkptHtml, initLoraVal)}
+      ${advanced}
       <div>
         <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 20px">${checksHtml}</div>
@@ -671,35 +672,46 @@ export function bindAssetGenerationDialogs({
     const modelSel = dialog.querySelector('[data-cc-model]');
     if (modelSel && imgOpts.length) {
       attachEngineFilter(modelSel, imgOpts, {
-        storageKey: 'asset_detail_image',
+        storageKey: isTemplate ? '' : 'asset_detail_image',
         healthLabel: HEALTH_LABEL,
         engineAriaLabel: '按主图补全生图引擎',
         requireRefImage: true,
       });
       const rawOpt = imgOpts.find((o) => `${o.backend}|${o.provider}|${o.model}` === rawPick);
-      if (rawPick && (!rawOpt || supportsRefImage(rawOpt)) && [...modelSel.options].some((o) => o.value === rawPick && !o.disabled)) {
+      if (!isTemplate && rawPick && (!rawOpt || supportsRefImage(rawOpt)) && [...modelSel.options].some((o) => o.value === rawPick && !o.disabled)) {
         modelSel.value = rawPick;
       }
     }
     const {
       instSel: ccInstSel, ckptSel: ccCkptSel, loraSel: ccLoraSel, syncComfy: syncDialogComfy,
-    } = mountDialogComfyController(dialog, 'cc', modelSel, { syncTv: true });
+    } = mountDialogComfyController(dialog, 'cc', modelSel, { syncTv: !isTemplate, isolated: isTemplate });
 
     const estEl = dialog.querySelector('[data-cc-estimate]');
     const submitBtn = dialog.querySelector('[data-cc-submit]');
+    dialog.querySelector('[data-step-budget]')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitBtn?.click();
+      }
+    });
     const selectedPurposes = () => {
       const checked = new Set(
         [...dialog.querySelectorAll('[data-cc-purpose]:checked')].map((el) => el.dataset.ccPurpose),
       );
       return preFollowSpecs.filter((sp) => checked.has(sp.purpose)).map((sp) => sp.purpose);
     };
+    function coverQuote(purposes) {
+      const params = preFollowSpecs.filter(s => purposes.has(s.purpose))
+        .map(s => ({ ...tplParams, ...s.params, image: preCheckPath }));
+      return quoteImages(modelSel.value, params, estimateForImage);
+    }
     const updateEstimate = () => {
       const count = selectedPurposes().length;
       const selOptEl = modelSel?.selectedOptions?.[0];
       const [mode, prov, mod] = (modelSel?.value || '').split('|');
-      const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
       syncDialogComfy();
-      if (selOptEl?.disabled) {
+      estEl.classList.remove('bad');
+      if (!modelSel?.value || selOptEl?.disabled) {
         estEl.textContent = '当前所选模型不支持传入参考图，请改选支持参考图的引擎（如 ComfyUI / 云端模型）。';
         submitBtn.disabled = true;
         return;
@@ -709,13 +721,14 @@ export function bindAssetGenerationDialogs({
         submitBtn.disabled = true;
         return;
       }
-      submitBtn.disabled = false;
-      if (mode !== 'cloud') estEl.textContent = `预计提交 ${count} 条本地生图任务（${prov || '本地'} / ${mod || '默认'}）· 无云端计费`;
-      else if (est?.unit_price_micros != null) estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros * count, est.currency)}`;
-      else estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
+      const { estimates, label, missing } = coverQuote(new Set(selectedPurposes()));
+      submitBtn.disabled = !isTemplate && missing;
+      estEl.style.whiteSpace = 'pre-line';
+      estEl.textContent = isTemplate ? renderTemplateEstimate(dialog, mode, prov, mod, estimates) : label;
     };
     modelSel?.addEventListener('change', updateEstimate);
     dialog.querySelectorAll('[data-cc-purpose]').forEach((cb) => cb.addEventListener('change', updateEstimate));
+    dialog.querySelector('[data-step-budget]')?.addEventListener('input', updateEstimate);
     updateEstimate();
     dialog.querySelector('[data-cc-cancel]')?.addEventListener('click', () => dialog.close());
 
@@ -725,16 +738,14 @@ export function bindAssetGenerationDialogs({
       const chosenPurposes = new Set(selectedPurposes());
       if (picked.length !== 3 || !chosenPurposes.size) return;
       const [execMode, providerCode, modelCode] = picked;
-      const estimate = estimateForImage(execMode, providerCode, modelCode);
-      if (execMode === 'cloud') {
-        const feeTip = estimate?.unit_price_micros != null
-          ? `（预估费用 ${formatMoney(estimate.unit_price_micros * chosenPurposes.size, estimate.currency)}）`
-          : '（按模型中心口径计费）';
+      const quote = coverQuote(chosenPurposes);
+      if (!isTemplate && execMode === 'cloud') {
+        if (quote.missing) { updateEstimate(); return; }
         const go = await confirmDanger({
           title: `按主图补全其余 ${chosenPurposes.size} 个${coverMeta.unitWord}`,
           danger: false,
           okText: '确认提交云端生图',
-          body: `<p>将提交 <b>${chosenPurposes.size} 条</b>图生图任务到云端模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b>${feeTip}。</p>`,
+          body: `<p style="white-space:pre-line">${escapeHtml(quote.label)}</p>`,
         });
         if (!go || isUnmounted() || !dialog.isConnected || !submitBtn.isConnected || form.saving) return;
       }
@@ -747,21 +758,25 @@ export function bindAssetGenerationDialogs({
       btn.disabled = true;
       btn.textContent = '准备中…';
 
+      const current = () => !isUnmounted() && dialog.isConnected && dialog.open && store.currentId === projectId;
+      const tvStyle = dialog.querySelector('[data-step-style]')?.value || projectStyle;
+      const fields = dialog.querySelectorAll('.generation-steps input, .generation-steps select:not(:disabled)');
+      if (isTemplate) fields.forEach((field) => { field.disabled = true; });
       let targetAsset = a;
       let navigated = false;
       try {
         // 未刷新本地 ComfyUI 时自动探测一次，确保实例与权重就绪
-        if (providerCode === 'comfyui' && (!models.checkpointData?.ok || (!ccCkptSel?.value && !tvCkptSel?.value))) {
+        if (!isTemplate && providerCode === 'comfyui' && (!models.checkpointData?.ok || (!ccCkptSel?.value && !tvCkptSel?.value))) {
           await syncComfyCheckpoint();
           if (!models.checkpointData?.ok) await syncComfyCheckpointsOnly({ force: true });
           if (isUnmounted() || !dialog.isConnected) return;
         }
-        const chosenInstanceId = providerCode === 'comfyui' && (ccInstSel?.value || tvInstSel?.value)
-          ? Number(ccInstSel?.value || tvInstSel?.value)
-          : null;
-        const chosenCheckpoint = providerCode === 'comfyui'
-          ? resolveSmartComfyCheckpoint((ccCkptSel && !ccCkptSel.disabled ? ccCkptSel.value : '') || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : ''))
-          : '';
+        const instance = ccInstSel?.value || (!isTemplate && tvInstSel?.value);
+        const chosenInstanceId = providerCode === 'comfyui' && instance ? Number(instance) : null;
+        const pickedCheckpoint = (ccCkptSel && !ccCkptSel.disabled ? ccCkptSel.value : '')
+          || (tvCkptSel && !tvCkptSel.disabled ? tvCkptSel.value : '');
+        const chosenCheckpoint = providerCode !== 'comfyui' ? ''
+          : (isTemplate ? (ccCkptSel?.value || '') : resolveSmartComfyCheckpoint(pickedCheckpoint));
         const rawLora = providerCode === 'comfyui'
           ? (ccLoraSel ? ccLoraSel.value : (tvLoraSel && !tvLoraSel.disabled ? tvLoraSel.value : ''))
           : '';
@@ -786,43 +801,29 @@ export function bindAssetGenerationDialogs({
         }
 
         const coverPurpose = String(targetAsset.image_purposes?.[coverRefPath] || a.image_purposes?.[coverRefPath] || '').trim();
-        const allViewSpecs = buildViewSpecs(providerCode, providerCode === 'mflux');
+        const allViewSpecs = buildViewSpecs(providerCode, providerCode === 'mflux', tvStyle);
         const skippedPurpose = allViewSpecs.some((s) => s.purpose === coverPurpose) ? coverPurpose : coverMeta.primaryPurpose;
         const followSpecs = allViewSpecs.filter((s) => s.purpose !== skippedPurpose && chosenPurposes.has(s.purpose));
 
+        const steps = coverSteps(followSpecs, {
+          kind: curKind, mode: execMode, provider: providerCode, model: modelCode,
+          instance: chosenInstanceId, checkpoint: chosenCheckpoint, lora: chosenLora,
+          params: tplParams, image: coverRefPath,
+        });
+        if (!isTemplate && execMode === 'cloud') {
+          for (const step of steps) {
+            step.estimate = estimateForImage(execMode, providerCode, modelCode, step.params);
+          }
+          if (JSON.stringify(steps.map(s => s.estimate)) !== JSON.stringify(quote.estimates)) {
+            throw new Error('视角或报价已变化，请重新核对费用。');
+          }
+        }
+        const intent = isTemplate
+          ? await confirmTemplate(dialog, projectId, targetAsset, steps, tvStyle, current) : null;
+        if (isTemplate && (!intent || !current())) return;
         btn.textContent = '提交中…';
         submitBtn.textContent = '提交中…';
-        const steps = followSpecs.map((sp) => ({
-              purpose: sp.purpose,
-              label: sp.label,
-              image_prompt: sp.prompt,
-              execution_mode: execMode,
-              provider_code: providerCode,
-              model_code: modelCode,
-              ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
-              params: (() => {
-                const next = {
-                  ...tplParams,
-                  ...sp.params,
-                  ...characterComfySize(curKind, chosenCheckpoint, sp.purpose),
-                  image: coverRefPath,
-                  ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
-                };
-                if (providerCode === 'comfyui') {
-                  if (chosenLora) {
-                    next.lora = chosenLora;
-                    next.lora_strength = 0.55;
-                  } else {
-                    delete next.lora;
-                    delete next.lora_strength;
-                  }
-                }
-                return next;
-              })(),
-              estimate,
-              user_confirmed_cloud: execMode === 'cloud',
-        }));
-        await enqueueTurnaround(projectId, targetAsset.id, null, steps);
+        await enqueueTurnaround(projectId, targetAsset.id, null, steps, intent);
         if (dialog.open) dialog.close();
         window.dispatchEvent(new CustomEvent('app:toast', {
             detail: {
@@ -835,6 +836,11 @@ export function bindAssetGenerationDialogs({
           openDetail('assets', targetAsset.id);
         }
       } catch (err) {
+        if (isTemplate && current()) {
+          estEl.textContent = err?.message || '预览或提交失败，请重新核对输入';
+          estEl.classList.add('bad');
+          return;
+        }
         if (dialog.open) dialog.close();
         window.dispatchEvent(new CustomEvent('app:toast', {
           detail: { text: `补全视角异常：${err?.message || err || '未知错误'}`, kind: 'err' },
@@ -844,6 +850,7 @@ export function bindAssetGenerationDialogs({
           openDetail('assets', targetAsset.id);
         }
       } finally {
+        if (isTemplate) fields.forEach((field) => { field.disabled = false; });
         setSavingAsset(false);
         if (!navigated && btn.isConnected) {
           btn.disabled = false;
@@ -855,5 +862,7 @@ export function bindAssetGenerationDialogs({
         }
       }
     });
-  });
+  };
+  root.querySelector('[data-complete-from-cover]')?.addEventListener('click', openCoverDialog);
+  root.querySelector('[data-step-template]')?.addEventListener('click', openCoverDialog);
 }

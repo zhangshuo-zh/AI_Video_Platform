@@ -232,6 +232,41 @@ def _valid_prompt_id(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is not None
 
 
+def _upload_controls(request: dict, workflow: dict, endpoint: str, receipt: Path,
+                     headers: dict[str, str], timeout: int) -> None:
+    """Only the worker can supply named maps, adjacent to this job's receipt."""
+    paths = request.get("control_images")
+    if paths is None:
+        return
+    allowed = ("openpose", "depth", "portrait", "detail", "repair")
+    if (not isinstance(paths, dict) or not paths or not set(paths) <= set(allowed)
+            or ("repair" in paths and (len(paths) != 1 or not request.get("init_image")))
+            or ("detail" in paths and "portrait" not in paths)
+            or ("portrait" in paths and (request.get("init_image") or not {"openpose", "depth"} & set(paths)))
+            or not re.fullmatch(r"http://(?:localhost|127\.0\.0\.1):[0-9]{1,5}", endpoint)):
+        raise ValueError("控制图只能提交到本机 ComfyUI")
+    if "repair" in paths:
+        source = receipt.parent / "repair-source.png"
+        if (request["init_image"] != str(source) or source.is_symlink() or not source.is_file()
+                or source.stat().st_nlink != 1 or source.stat().st_size > 4 * 1024**2):
+            raise ValueError("局部重绘输入文件不符合要求")
+    targets = {}
+    for key in allowed:
+        matches = [n["inputs"] for n in workflow.values() if isinstance(n, dict)
+                   and n.get("class_type") == "LoadImage" and isinstance(n.get("inputs"), dict)
+                   and n["inputs"].get("image") == f"__CONTROL_{key}__"]
+        if len(matches) != int(key in paths):
+            raise ValueError("控制图占位与文件不匹配")
+        if matches:
+            path = receipt.parent / f"control-{key}.png"
+            if (paths[key] != str(path) or path.is_symlink() or not path.is_file()
+                    or path.stat().st_nlink != 1 or path.stat().st_size > 4 * 1024**2):
+                raise ValueError("控制图位置或大小不符合要求")
+            targets[key] = matches[0], path
+    for inputs, path in targets.values():
+        inputs["image"] = _comfyui_upload_image(endpoint, path, headers, timeout)
+
+
 def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
                     receipt_path: Path, headers: dict[str, str], timeout: int) -> tuple[str, list[str]] | int:
     selected: dict[str, str] = {}
@@ -265,6 +300,12 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
             name = inputs[field] = selected[ctype]
         if isinstance(name, str) and name.strip() and name not in used_checkpoints:
             used_checkpoints.append(name)
+
+    try:
+        _upload_controls(request, workflow, endpoint, receipt_path, headers, timeout)
+    except (OSError, HTTPException, ValueError, RecursionError) as exc:
+        return _finish(receipt_path, ok=False, code="comfyui_control_failed",
+                       message=f"上传控制图失败：{exc}", endpoint=endpoint)
 
     init_image = str(request.get("init_image") or "").strip()
     if init_image:

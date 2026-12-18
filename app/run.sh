@@ -14,6 +14,10 @@ set -euo pipefail
 # 在别的目录跑 uvicorn main:app 会直接 ModuleNotFoundError
 cd "$(dirname "$0")/backend"
 
+# 加载本机可选的模型路径，调用方显式设置优先。
+if [ -r "$HOME/.config/ai-workbench/paths.sh" ]; then
+  . "$HOME/.config/ai-workbench/paths.sh"
+fi
 HOST="${FASTVIDEO_HOST:-127.0.0.1}"
 PORT="${FASTVIDEO_PORT:-8000}"
 RUN_DIR="data/run"

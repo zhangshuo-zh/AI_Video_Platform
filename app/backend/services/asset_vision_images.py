@@ -18,12 +18,33 @@ from paths import resolve_within
 
 from .content_operations import ContentOperationError
 
+_SLOTS_BY_KIND = {
+    "character": ("封面定妆", "三视图", "面部特写", "侧面90°", "背面180°", "背面细节"),
+    "scene": ("全景定调", "机位结构", "光影时段", "材质细节"),
+    "prop": ("正面全貌", "材质细节", "比例对照", "展开状态"),
+}
+
 _MAX_SOURCE = 10 * 1024 * 1024
 _MAX_PIXELS = 20_000_000
 _MAX_ENCODED = 768 * 1024
 _CACHE_ENTRIES = 24
 _cache: OrderedDict[tuple[bytes, int], str] = OrderedDict()
 _cache_lock = Lock()
+
+
+def _select_images(ref_images: list[str], purposes: dict[str, str],
+                   requested: list[str], kind: str) -> list[str]:
+    if not ref_images:
+        raise ContentOperationError(400, "这个资产还没有参考图，先上传至少一张参考图")
+    if requested:
+        if any(path not in ref_images for path in requested):
+            raise ContentOperationError(400, "指定的参考图不属于当前资产")
+        return list(dict.fromkeys(requested))
+    slots = _SLOTS_BY_KIND[kind]
+    chosen = [next((path for path in ref_images if purposes.get(path) == slot), "") for slot in slots]
+    if not chosen[0]:
+        chosen[0] = next((path for path in ref_images if not purposes.get(path)), ref_images[0])
+    return list(dict.fromkeys(path for path in [*chosen, *ref_images] if path))[:4]
 
 
 def _read_reference(rel: str) -> bytes:

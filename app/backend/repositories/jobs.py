@@ -23,6 +23,7 @@ from repositories.jobs_parts.common import (        # noqa: F401
     _like_escape,
     _loads,
     _require_owned,
+    batch_retry_reason,
     clamp_limit,
     resource_class,
     retry_reason,
@@ -31,7 +32,7 @@ from repositories.jobs_parts.common import (        # noqa: F401
 jobs = JobRepository()
 
 __all__ = [
-    "JobRepository", "jobs", "retry_reason", "resource_class", "clamp_limit",
+    "JobRepository", "jobs", "retry_reason", "batch_retry_reason", "resource_class", "clamp_limit",
     "JobOwnershipLost", "RESOURCE_CLASS_SQL", "COPY_FIELDS", "BILLABLE_WHERE",
     "JOB_ACTIVE_STATUSES", "RETRYABLE_JOB_STATUSES",
 ]

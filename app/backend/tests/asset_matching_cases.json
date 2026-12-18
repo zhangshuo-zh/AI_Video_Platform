@@ -1,0 +1,19 @@
+{
+  "assets": [
+    {"id":1,"project_id":1,"kind":"character","name":"岑听澜","aliases":["阿澜","Alan","阿姐"]},
+    {"id":2,"project_id":null,"kind":"character","name":"岑听澜","aliases":[]},
+    {"id":3,"project_id":1,"kind":"character","name":"雨橙","aliases":["阿姐","岑听澜"]},
+    {"id":4,"project_id":1,"kind":"scene","name":"长桥","aliases":[]},
+    {"id":5,"project_id":1,"kind":"character","name":"长桥","aliases":[]},
+    {"id":6,"project_id":1,"kind":"scene","name":"长桥码头","aliases":["旧码头"]},
+    {"id":7,"project_id":1,"kind":"prop","name":"灯","aliases":[]}
+  ],
+  "cases":[
+    ["阿澜走过旧码头",[1,6]],
+    ["aLaN和岑听澜",[1]],
+    ["阿姐站在长桥码头",[1,3,6]],
+    ["长桥灯亮了",[4,5]],
+    ["灯",[]],
+    ["长桥码头，长桥",[4,5,6]]
+  ]
+}

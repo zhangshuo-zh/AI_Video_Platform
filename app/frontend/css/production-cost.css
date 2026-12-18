@@ -1,0 +1,43 @@
+.pcost-dialog.modal { padding: 12px; text-align: left; white-space: normal; }
+.pcost-dialog .modal-box.wide { width: min(980px,100%); max-height: calc(100dvh - 24px); padding: 0; }
+.pcost-dialog .modal-head, .pcost-line:not([hidden]), .pcost-link { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pcost-dialog .modal-head, #pcost-overview > .pcost-line { justify-content: space-between; }
+.pcost-dialog .modal-head, #pcost-status { flex: none; }
+.pcost-dialog .modal-body { overflow: auto; overscroll-behavior: contain; min-width: 0; min-height: 0;
+  padding: 18px 22px; font-variant-numeric: tabular-nums; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.pcost-dialog p { margin: 5px 0; }
+.pcost-sums { display: flex; flex-wrap: wrap; gap: 3px 14px; color: var(--ink-2); }
+.pcost-dialog select, #pcost-rate { font-size: 13px; max-width: 100%; padding: 6px; width: auto; }
+#pcost-rate { width: 98px; }
+.pcost-money, #pcost-preview:not(:empty), .pcost-empty {
+  border: 1px solid var(--line); background: var(--accent-soft); border-radius: 12px; padding: 12px 16px; margin: 14px 0;
+}
+.pcost-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.pcost-metrics strong { display: block; font-size: 22px; color: var(--accent); line-height: 1.45; }
+.pcost-times { padding: 0 16px; margin-bottom: 12px; }
+.pcost-times strong { color: var(--ink); font-size: 16px; }
+.pcost-note { margin-bottom: 14px; }
+.pcost-note summary { cursor: pointer; color: var(--accent); }
+.pcost-note p, #pcost-add span, .pcost-item small { color: var(--ink-2); font-size: 12px; }
+#pcost-ledger .pcost-line { margin: 14px 0 8px; justify-content: space-between; }
+.pcost-item { display: grid; align-items: center; grid-template-columns: 1fr 1.25fr 1fr 1.4fr;
+  gap: 8px; border-top: 1px solid var(--line); padding: 12px 0; }
+.pcost-item small { display: block; }
+.pcost-item[data-pcost-state="used"] > div:first-child small { color: var(--accent); }
+.pcost-link { min-width: 0; }
+.pcost-link select { min-width: 0; flex: 1; }
+#pcost-status:not(:empty) { padding: 10px 20px; font-size: 13px; border-top: 1px solid var(--line); max-height: 22dvh;
+  overflow: auto; overflow-wrap: anywhere; }
+.pcost-warn, .pcost-item[data-pcost-state="failed"] > div:first-child small { color: var(--bad); }
+@media (max-width: 730px) {
+  .pcost-dialog .modal-head, .pcost-dialog .modal-body, .pcost-money { padding: 10px; }
+  .pcost-dialog .modal-head { font-size: 14px; }
+  .pcost-dialog .btn { min-height: 34px; }
+  .pcost-dialog .modal-body { font-size: 12px; }
+  .pcost-times { padding: 0; }
+  .pcost-metrics { gap: 5px; }
+  .pcost-metrics strong { font-size: 15px; }
+  .pcost-times strong { font-size: 13px; }
+  .pcost-item { grid-template-columns: 1fr 1fr; }
+  .pcost-link { grid-column: 1/-1; }
+}

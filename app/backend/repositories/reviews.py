@@ -15,6 +15,7 @@ import json
 import sqlite3
 
 from db import get_conn
+from .jobs_parts.common import ARTIFACT_RECEIPT_SQL
 
 DOCUMENT = "document"
 JOB = "job"
@@ -29,8 +30,8 @@ AGENT_ACTION_ANCHOR = "execute"
 # 「可以被人审的作业」的列清单与判据：单项目版与多项目版共用一份，
 # 只差作用域（`j.project_id = ?` / `IN (...)`）和窗口层。各写一份的话，
 # 改一次判据（例如以后要排除某种 provider）就得记得改两处。
-_JOB_QUEUE_COLUMNS = """j.id AS job_id, j.project_id, j.capability, j.kind,
-          j.execution_mode, j.provider_code, j.model_code,
+_JOB_QUEUE_COLUMNS = f"""j.id AS job_id, j.project_id, j.capability, j.kind,
+          j.execution_mode, {ARTIFACT_RECEIPT_SQL}, j.model_code,
           j.shot_id, j.episode_id, j.status,
           j.result_paths_json, j.finished_at,
           s.seq AS shot_seq, e.seq AS episode_seq, e.title AS episode_title"""
@@ -116,22 +117,36 @@ class ReviewRepository:
 
     def upsert_sign(self, *, project_id: int, target_kind: str, target_id: int,
                     gate_id: int | None, base_version: str, anchor: str,
-                    decision: str, note: str, user_id: int) -> sqlite3.Row:
+                    decision: str, note: str, user_id: int,
+                    artifact_sha256_json: str | None = None) -> sqlite3.Row:
         """同一对象、同一版、同一锚点改判：UNIQUE 冲突时更新，不叠第二条。"""
+        if target_kind == JOB and artifact_sha256_json is None:
+            # 内部调用也必须留下凭据。只对本次写入且版本一致的签字计算，禁止追认历史。
+            import jobfiles
+            from artifact_fingerprint import fingerprint
+
+            with get_conn() as conn:
+                job = conn.execute("SELECT result_paths_json FROM job WHERE id=? AND project_id=?",
+                                   (target_id, project_id)).fetchone()
+            if job:
+                proof = fingerprint(jobfiles.artifacts(job["result_paths_json"]), verify=True)
+                if proof.version == base_version:
+                    artifact_sha256_json = proof.encoded
         with get_conn() as conn:
             conn.execute(
                 """INSERT INTO review_item
                    (project_id, target_kind, target_id, gate_id, base_version,
-                    anchor, decision, note, signed_by)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    anchor, decision, note, signed_by, artifact_sha256_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(target_kind, target_id, base_version, anchor) DO UPDATE SET
                        gate_id = excluded.gate_id,
+                       artifact_sha256_json = excluded.artifact_sha256_json,
                        decision = excluded.decision,
                        note = excluded.note,
                        signed_by = excluded.signed_by,
                        signed_at = datetime('now','localtime')""",
                 (project_id, target_kind, target_id, gate_id, base_version, anchor,
-                 decision, note, user_id))
+                 decision, note, user_id, artifact_sha256_json))
             return conn.execute(
                 """SELECT r.*, u.display_name AS signed_by_name
                      FROM review_item r LEFT JOIN app_user u ON u.id = r.signed_by
@@ -250,7 +265,8 @@ class ReviewRepository:
                           FROM job j
                          WHERE j.project_id IN ({marks}) AND {_JOB_QUEUE_WHERE}
                      )
-                     SELECT q.job_id, q.project_id, q.result_paths_json, r.base_version
+                     SELECT q.job_id, q.project_id, q.result_paths_json, r.base_version,
+                            r.anchor, r.artifact_sha256_json
                        FROM recent q
                        LEFT JOIN review_item r ON r.target_kind='job' AND r.target_id=q.job_id
                                               AND r.project_id=q.project_id AND r.anchor=?

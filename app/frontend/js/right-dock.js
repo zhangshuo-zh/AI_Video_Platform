@@ -584,7 +584,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     goBtn.addEventListener('click', () => {
       const dest = targetView();
       closeDock();
-      onNavigate(dest);
+      onNavigate({ module: dest, sub: dest === 'models' ? 3 : 0 });
     });
   }
 
@@ -593,7 +593,7 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
     if (item) {
       const dest = item.dataset.procId && store.can('system:config') ? 'models' : 'generate';
       closeDock();
-      onNavigate(dest);
+      onNavigate({ module: dest, sub: dest === 'models' ? 3 : 0, job_id: Number(item.dataset.jobId) || undefined });
     }
   });
 

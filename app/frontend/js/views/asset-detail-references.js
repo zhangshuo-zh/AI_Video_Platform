@@ -27,7 +27,7 @@ export async function uploadPendingImages(created) {
   }
 }
 
-export function bindAssetReferences({ root, id, a, isNew, refresh, canRefresh }) {
+export function bindAssetReferences({ root, id, a, isNew, refresh, canRefresh, onPendingChange }) {
   root.querySelector('[data-prop-scale-card]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     let out = null;
@@ -135,8 +135,9 @@ export function bindAssetReferences({ root, id, a, isNew, refresh, canRefresh })
   bindDimBadges(root);
 
   const uploadOneFile = async (file, slot = null, triggerEl = null, purpose = slot?.key) => {
+    const owner = root.querySelector('[data-ad-snap]');
     const prepared = await prepareSlotUpload(file, slot);
-    if (!prepared) return;
+    if (!prepared || !owner?.isConnected) return;
     if (isNew) {
       if (slot) {
         const existingIdx = pendingImages.findIndex((p) => p.slotKey === slot.key);
@@ -148,6 +149,7 @@ export function bindAssetReferences({ root, id, a, isNew, refresh, canRefresh })
       const entry = { file: prepared.file, url: URL.createObjectURL(prepared.file), slotKey: slot?.key || null };
       if (slot?.isCover) pendingImages.unshift(entry);
       else pendingImages.push(entry);
+      onPendingChange?.();
       paintPending();
       return;
     }
@@ -243,6 +245,7 @@ export function bindAssetReferences({ root, id, a, isNew, refresh, canRefresh })
         const i = Number(btn.dataset.rmPending);
         const [removed] = pendingImages.splice(i, 1);
         if (removed?.url) URL.revokeObjectURL(removed.url);
+        onPendingChange?.();
         paintPending();
       });
     });

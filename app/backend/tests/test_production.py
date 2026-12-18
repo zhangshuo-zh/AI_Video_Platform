@@ -210,7 +210,7 @@ def test_下一步任务来自真实缺口且不含未接线的音频(as_role, f
     from repositories.reviews import reviews
     job = job_repo.latest_succeeded_videos_by_shot(eid)[sid]
     reviews.upsert_sign(project_id=pid, target_kind="job", target_id=job["id"],
-                        gate_id=None, base_version="", anchor="x",
+                        gate_id=None, base_version=services.artifact_version(job), anchor="artifact",
                         decision="approved", note="测试签字",
                         user_id=people_id(c))
     after = c.get(f"/api/projects/{pid}/production?episode_id={eid}"
@@ -490,7 +490,6 @@ def _measure_selects(monkeypatch, operation):
 def test_项目概览批量汇总保留口径且查询不随集数增长(as_role, fresh_project, clean_queue, monkeypatch):
     from db import get_conn
     from repositories.compositions import compositions
-    from repositories.production import production as repo
     from repositories.content import episodes
     client = as_role("editor")
     pid = fresh_project("editor")
@@ -521,23 +520,25 @@ def test_项目概览批量汇总保留口径且查询不随集数增长(as_role
     assert first["per_episode"][0]["composition_versions"] == 2
     assert first["per_episode"][0]["delivered"] is False
     more = [episodes.create(pid, f"第 {i + 2} 集")["id"] for i in range(8)]
-    jid = history(more[0], None, "succeeded")
+    current = _succeeded_video_job(pid, more[0], None)
+    jid = current["id"]
     compositions.create(project_id=pid, episode_id=more[0], pipeline_run_id=None,
                         version=1, timeline={}, params={}, job_id=jid, created_by=None)
     reviews.upsert_sign(project_id=pid, target_kind="job", target_id=jid, gate_id=None,
-                        base_version="", anchor="new", decision="approved", note="", user_id=me)
+                        base_version=services.artifact_version(current), anchor="artifact",
+                        decision="approved", note="", user_id=me)
     second, large = _measure_selects(monkeypatch, lambda: production.project_overview(
         pid, current_episode_id=more[0]))
     assert second["episodes"] == 9 and second["delivered_episodes"] == 1
     assert second["current"]["episode_id"] == more[0]
     for item in second["per_episode"]:
         e = item["episode_id"]
-        old_comp = repo.composition_delivery(e)
-        assert item["shots"] == repo.shot_gaps(e)["total"]
-        assert item["videos_succeeded"] == repo.job_status_by_shot(e).get(
-            "video", {}).get("succeeded", {}).get("shots", 0)
-        assert item["composition_versions"] == old_comp["versions"]
-        assert item["delivered"] == (old_comp["latest_status"] == "succeeded" and old_comp["signed"] > 0)
+        board = production.episode_board(pid, e)
+        assert item["shots"] == board["shots"]
+        assert item["videos_succeeded"] == int(e == eid)
+        assert item["composition_versions"] == board["counts"]["composition_versions"]
+        assert item["delivered"] == bool(board["stages"][-1]["done"])
+    assert client.get(f"/api/projects/{pid}/production").json()["overview"]["progress"] == 11.1
     assert small == large and large <= 6, (small, large)
 
 
@@ -589,12 +590,9 @@ def test_先失败后成功不计为失败且解析排队不误报已处置(as_r
     j_fail = job_repo.create({"project_id": pid, "episode_id": eid, "shot_id": s1,
                               "capability": "video", "kind": "video_local",
                               "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1"})
-    j_ok = job_repo.create({"project_id": pid, "episode_id": eid, "shot_id": s1,
-                            "capability": "video", "kind": "video_local",
-                            "execution_mode": "local", "provider_code": "mock", "model_code": "mock-1"})
     with get_conn() as conn:
         conn.execute("UPDATE job SET status = 'failed' WHERE id = ?", (j_fail["id"],))
-        conn.execute("UPDATE job SET status = 'succeeded' WHERE id = ?", (j_ok["id"],))
+    _succeeded_video_job(pid, eid, s1)
     doc = services.create_document(pid, eid, "script", "第1集", "正文", "editor")["row"]
     j_parse = job_repo.create({"project_id": pid, "episode_id": eid,
                                "capability": "text", "kind": "text",
@@ -609,3 +607,148 @@ def test_先失败后成功不计为失败且解析排队不误报已处置(as_r
     assert stages["video"]["done"] == 1 and stages["video"]["failed"] == 0
     assert stages["parse"]["status"] == "进行中"
     assert "排队或运行中" in stages["parse"]["note"]
+
+
+def test_预演独立签字且仅在项目明确选择时交付(as_role, fresh_project, clean_queue):
+    from repositories.compositions import compositions
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    eid = _episode(c, pid)
+
+    def add(version, mode, legacy=False):
+        job = _succeeded_video_job(pid, eid, None)
+        compositions.create(project_id=pid, episode_id=eid, pipeline_run_id=None,
+                            version=version, timeline={"mode": mode},
+                            params={} if legacy else {"mode": mode},
+                            job_id=job["id"], created_by=None)
+        reviews.upsert_sign(project_id=pid, target_kind="job", target_id=job["id"],
+                            gate_id=None, base_version=services.artifact_version(job),
+                            anchor="artifact", decision="approved", note="", user_id=people_id(c))
+        return jobfiles.artifact_at(job["result_paths_json"], 0)
+
+    def check(delivered, preview=True):
+        body = c.get(f"/api/projects/{pid}/production?episode_id={eid}").json()
+        ep = body["overview"]["per_episode"][0]
+        assert ep["delivered"] is delivered
+        assert ep["preview_confirmed"] is preview
+        assert bool(body["board"]["stages"][-1]["done"]) is delivered
+        return ep["delivery_mode"]
+
+    add(1, "animatic", legacy=True)
+    assert check(False) == "standard"
+    url = f"/api/projects/{pid}"
+    assert c.put(url, json={"name": "测试", "delivery_mode": "other"}).status_code == 422
+    assert c.put(url, json={"name": "测试", "delivery_mode": "animatic"}).status_code == 200
+    assert c.put(url, json={"name": "旧客户端保留目标"}).status_code == 200
+    assert check(True) == "animatic"
+    assert c.put(url, json={"name": "正式", "delivery_mode": "standard"}).status_code == 200
+    formal = add(2, "standard")
+    preview = add(3, "animatic")
+    check(True)
+    preview.unlink()
+    check(True, False)
+    formal.write_bytes(b"replaced")
+    check(False, False)
+
+
+def test_本集按资产和镜头去重并保留原因(as_role, fresh_project):
+    from repositories.content import assets
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    eid = _episode(c, pid)
+    aid = assets.create(pid, "character", "阿昭", "", "", [])["id"]
+    for _ in range(2):
+        _shot(c, eid, asset_ids=[aid])
+    _shot(c, eid, prompt="")
+    def board():
+        data = c.get(f"/api/projects/{pid}/production?episode_id={eid}&include_shot_tasks=true").json()["board"]
+        return {s["key"]: s for s in data["stages"]}, data["shot_tasks"]
+    stages, tasks = board()
+    a = stages["assets"]
+    assert (a["total"], a["pending"], a["done"]) == (1, 1, 0)
+    assert "2 镜受影响" in a["note"] and "2 类问题" in a["note"]
+    assert len(tasks) == 2 and all("一致性提示词" in t["note"] for t in tasks)
+    assert (stages["storyboard"]["done"], stages["storyboard"]["pending"]) == (2, 1)
+    from db import get_conn
+    with get_conn() as conn:
+        conn.execute("""UPDATE asset SET ref_images='["img.png"]' WHERE id=?""", (aid,))
+        conn.execute("UPDATE shot SET prompt = CASE WHEN seq=1 THEN '' ELSE '提示词' END WHERE episode_id=?", (eid,))
+    stages, tasks = board()
+    assert (stages["storyboard"]["done"], stages["storyboard"]["pending"]) == (1, 2)
+    assert "缺一致性提示词" in stages["assets"]["note"] and "缺参考图" not in stages["assets"]["note"]
+    with get_conn() as conn:
+        conn.execute("UPDATE asset SET consistency_prompt='青衣' WHERE id=?", (aid,))
+    stages, tasks = board()
+    assert not tasks and stages["assets"]["pending"] == 0 and stages["assets"]["done"] == 1
+
+
+def test_返工当版通过清空待办且旧版签字不抵扣(as_role, fresh_project, clean_queue):
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    eid = _episode(c, pid)
+    sid = _shot(c, eid)["id"]
+    def signed_job(decision):
+        job = _succeeded_video_job(pid, eid, sid)
+        reviews.upsert_sign(project_id=pid, target_kind="job", target_id=job["id"],
+                            gate_id=None, base_version=services.artifact_version(job), anchor="artifact",
+                            decision=decision, note="", user_id=people_id(c))
+        return job
+    def check(pending):
+        board = production.episode_board(pid, eid, include_shot_tasks=True)
+        stage = next(s for s in board["stages"] if s["key"] == "review")
+        assert stage["pending"] == board["counts"]["unsigned"] == pending
+        assert stage["done"] == 1 - pending
+        assert len(board["shot_tasks"]) == pending
+    signed_job("approved")
+    signed_job("returned")
+    check(1)
+    job = signed_job("approved")
+    check(0)
+    jobfiles.artifact_at(job["result_paths_json"], 0).write_bytes(b"new-cut")
+    check(1)
+
+
+def test_交付目标新建即生效且单次请求不重复扫描成片(as_role, clean_queue, monkeypatch):
+    from repositories.compositions import compositions
+    c = as_role("editor")
+    created = c.post("/api/projects", json={"name": "交付故事板", "delivery_mode": "animatic"})
+    assert created.status_code == 201 and created.json()["delivery_mode"] == "animatic"
+    pid = created.json()["id"]
+    eid = _episode(c, pid)
+    job = _succeeded_video_job(pid, eid, None)
+    compositions.create(project_id=pid, episode_id=eid, pipeline_run_id=None, version=1,
+                        timeline={}, params={"mode": "animatic"}, job_id=job["id"], created_by=None)
+    scans = []
+    real = jobfiles.artifacts_many
+
+    def track(paths):
+        scans.extend(paths)
+        return real(paths)
+
+    monkeypatch.setattr(jobfiles, "artifacts_many", track)
+    data = c.get(f"/api/projects/{pid}/production?episode_id={eid}").json()
+    assert data["overview"]["current"]["delivery_mode"] == "animatic"
+    assert not data["overview"]["current"]["delivered"]
+    assert scans.count(job["result_paths_json"]) == 1
+
+
+def test_形态用途缺口与本集阶段指向同一镜(as_role, fresh_project):
+    from repositories.content import assets, variants
+    from db import get_conn
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    eid = _episode(c, pid)
+    aid = assets.create(pid, "character", "冬梨", "", "白衣", [])["id"]
+    vid = variants.create(asset_id=aid, variant_type="outfit", name="常服")["id"]
+    with get_conn() as conn:
+        conn.execute("""UPDATE asset_variant SET ref_images='["v.png"]' WHERE id=?""", (vid,))
+    shot = _shot(c, eid, asset_ids=[aid], variant_ids=[vid],
+                 reference_requirements=[{"asset_id": aid, "variant_id": vid, "purpose": "side"}])
+    board = production.episode_board(pid, eid, include_shot_tasks=True)
+    assert board["stages"][2]["pending"] == 1
+    assert board["shot_tasks"] == [{"shot_id": shot["id"], "seq": 1, "group": "assets",
+                                    "note": "缺指定用途的参考图"}]
+    with get_conn() as conn:
+        conn.execute("""UPDATE asset_variant SET image_purposes='{"v.png":"side"}' WHERE id=?""", (vid,))
+    board = production.episode_board(pid, eid, include_shot_tasks=True)
+    assert board["stages"][2]["pending"] == 0 and not board["shot_tasks"]

@@ -11,7 +11,8 @@ import re
 from pathlib import Path
 
 import jobfiles
-from composition import timeline, validators
+from composition import validators
+from composition.timing import layout, trim_window
 from config import FFMPEG_BIN
 from repositories.audio import clips as audio_repo
 from repositories.content import episodes, shots
@@ -65,15 +66,19 @@ def _timestamp_ms(value: str) -> int:
     return seconds * 1000 + int(fraction)
 
 
-def snapshot(target: Path, relative_path: str) -> dict:
-    """冻结字幕原文和可导航的时间点，保留 FFmpeg 对字幕文本的解释权。"""
+def read_checked(target: Path) -> tuple[bytes, str]:
+    """下载和时间线冻结使用同一份有界读取结果，避免校验后再打开文件。"""
     try:
         with target.open("rb") as stream:
             content = stream.read(MAX_SUBTITLE_BYTES + 1)
     except OSError as exc:
         raise SubtitleInvalid("字幕文件暂时读不到") from exc
-    suffix = check(target.name, content)
-    text = content.decode("utf-8-sig")
+    return content, check(target.name, content)
+
+
+def cue_intervals(text: str) -> tuple[list[dict], int]:
+    """冻结、工程字幕与交付检查共用 SRT/VTT 时间解析。坏时间行不进播放器。"""
+    invalid = 0
     cues = []
     for block in re.split(r"\n[ \t]*\n", text.replace("\r\n", "\n").replace("\r", "\n")):
         lines = block.strip().splitlines()
@@ -86,9 +91,21 @@ def snapshot(target: Path, relative_path: str) -> dict:
                 if end > start:
                     cues.append({"start_ms": start, "end_ms": end,
                                  "text": "\n".join(lines[index + 1:])})
+                else:
+                    invalid += 1
                 break
+        else:
+            invalid += 1
+    return sorted(cues, key=lambda cue: cue["start_ms"]), invalid
+
+
+def snapshot(target: Path, relative_path: str) -> dict:
+    """冻结字幕原文和可导航的时间点，保留 FFmpeg 对字幕文本的解释权。"""
+    content, suffix = read_checked(target)
+    text = content.decode("utf-8-sig")
+    cues, _ = cue_intervals(text)
     return {"path": relative_path, "bytes": len(content), "suffix": suffix,
-            "text": text, "cues": sorted(cues, key=lambda cue: cue["start_ms"])}
+            "text": text, "cues": cues}
 
 
 def availability() -> dict:
@@ -108,8 +125,13 @@ def _fmt_srt_ts(ms: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
 
 
-def build_srt_text(project_id: int, episode_id: int) -> str:
-    """按一集分镜实际/计划时长与台词生成 `.srt` 字幕文本（供存盘与工程包导出复用）。"""
+def _cue_text(value: str | None) -> str:
+    # SRT 的空行代表一个时间段结束，不能照搬台词段落中的空行。
+    return "\n".join(line.strip() for line in (value or "").splitlines() if line.strip())
+
+
+def build_srt_text(project_id: int, episode_id: int, *, fill_missing: bool | None = True) -> str:
+    """按实际或计划时长排字幕。None 供工程包使用，仅在整集没有台词时用分镜描述。"""
     ep = episodes.get(episode_id)
     if ep is None or int(ep["project_id"]) != int(project_id):
         raise SubtitleInvalid("创作单元不存在或不属于当前项目")
@@ -117,28 +139,20 @@ def build_srt_text(project_id: int, episode_id: int) -> str:
     if not shot_rows:
         raise SubtitleInvalid("这一集还没有分镜，无法生成字幕")
 
-    latest_videos = job_repo.latest_succeeded_videos_by_shot(episode_id)
+    latest_videos = job_repo.working_videos(episode_id)
     audio_rows = audio_repo.list(project_id, None, episode_id)
-    lines_by_shot: dict[int, list[str]] = {}
-    for clip in audio_rows:
-        sid = clip["shot_id"]
-        if sid is None or clip["kind"] not in ("dialogue", "narration"):
-            continue
-        text = str(clip["text"] or "").strip()
-        if text:
-            lines_by_shot.setdefault(int(sid), []).append(text)
+    from services.artifact_state import load_artifact_states
 
-    cursor = 0
-    prev_dur_ms = 0
-    blocks: list[str] = []
-    cue_idx = 0
-    for idx, shot in enumerate(shot_rows):
+    states = load_artifact_states(latest_videos.values(), project_id=project_id)
+    timed: list[dict] = []
+    for shot in shot_rows:
         sid = int(shot["id"])
         keys = shot.keys()
         raw_ms = max(100, int(round(float(shot["duration"] or 5.0) * 1000)))
         video_job = latest_videos.get(sid)
         if video_job is not None:
-            target = jobfiles.artifact_at(video_job["result_paths_json"], 0)
+            state = states[video_job["id"]]
+            target = jobfiles.resolve_artifact(state.media_path) if state.usable and not state.block_reason else None
             if target is not None:
                 try:
                     info = validators.inspect(target)
@@ -149,29 +163,56 @@ def build_srt_text(project_id: int, episode_id: int) -> str:
         trim_in_ms = max(0, int(shot["trim_in_ms"] or 0)) if "trim_in_ms" in keys else 0
         trim_out_ms = max(0, int(shot["trim_out_ms"] or 0)) if "trim_out_ms" in keys else 0
         transition = str((shot["transition"] if "transition" in keys else "cut") or "cut")
-        eff_in = min(trim_in_ms, raw_ms)
-        eff_out = min(trim_out_ms, raw_ms) if trim_out_ms > 0 else raw_ms
-        dur_ms = max(100, eff_out - eff_in)
-        if idx > 0:
-            ov = timeline.crossfade_overlap_ms(prev_dur_ms, dur_ms, transition)
-            cursor = max(0, cursor - ov)
-        start_ms = cursor
-        end_ms = cursor + dur_ms
-        cursor = end_ms
-        prev_dur_ms = dur_ms
+        try:
+            first, last = trim_window(trim_in_ms, trim_out_ms, raw_ms, strict=False)
+        except ValueError as exc:
+            raise SubtitleInvalid(f"第 {shot['seq']} 镜的{exc}") from exc
+        timed.append({"shot_id": sid, "summary": shot["summary"], "transition": transition,
+                      "duration_ms": last - first})
 
-        cue_lines = lines_by_shot.get(sid)
-        cue_text = "\n".join(cue_lines) if cue_lines else str(shot["summary"] or "").strip()
+    starts, _ = layout(timed)
+    for row in timed:
+        row["start_ms"] = starts[row["shot_id"]]
+    text = srt_for_shots(timed, audio_rows, fill_missing=fill_missing)
+    if not text:
+        if fill_missing is False:
+            raise SubtitleInvalid("本集没有关联到分镜的台词或旁白。请先登记台词，或勾选「无台词时补分镜描述」。")
+        raise SubtitleInvalid("分镜缺少可用的台词或描述文本，无法生成字幕")
+    return text
+
+
+def srt_for_shots(shot_rows: list[dict], audio_rows: list, *, fill_missing: bool | None) -> str:
+    """用实际入片的起点和时长写字幕，工程包与普通生成使用相同的补文规则。"""
+    lines_by_shot: dict[int, list[str]] = {}
+    # 音频中心按类型、倒序展示。字幕按登记先后排列，保留同镜多句台词和旁白的顺序。
+    for clip in sorted(audio_rows, key=lambda row: row["id"]):
+        sid = clip["shot_id"]
+        if sid is None or clip["kind"] not in ("dialogue", "narration"):
+            continue
+        text = _cue_text(clip["text"])
+        if text:
+            lines_by_shot.setdefault(int(sid), []).append(text)
+
+    if fill_missing is None:
+        fill_missing = not any(int(shot["shot_id"]) in lines_by_shot for shot in shot_rows)
+
+    blocks: list[str] = []
+    cue_idx = 0
+    for shot in shot_rows:
+        sid = int(shot["shot_id"])
+        start_ms = shot["start_ms"]
+        end_ms = start_ms + shot["duration_ms"]
+        cue_text = "\n".join(lines_by_shot.get(sid, []))
+        if not cue_text and fill_missing:
+            cue_text = _cue_text(shot["summary"])
         if cue_text:
             cue_idx += 1
             blocks.append(f"{cue_idx}\n{_fmt_srt_ts(start_ms)} --> {_fmt_srt_ts(end_ms)}\n{cue_text}")
 
-    if not blocks:
-        raise SubtitleInvalid("分镜缺少可用的台词或描述文本，无法生成字幕")
-    return "\n\n".join(blocks) + "\n"
+    return "\n\n".join(blocks) + "\n" if blocks else ""
 
 
-def generate_srt_from_shots(project_id: int, episode_id: int) -> str:
+def generate_srt_from_shots(project_id: int, episode_id: int, *, fill_missing: bool = True) -> str:
     """按一集分镜实际/计划时长与台词自动生成 `.srt` 字幕并落盘到项目字幕目录。"""
-    raw = build_srt_text(project_id, episode_id).encode("utf-8")
-    return jobfiles.save_subtitle(project_id, raw, ".srt")
+    raw = build_srt_text(project_id, episode_id, fill_missing=fill_missing).encode("utf-8")
+    return jobfiles.save_subtitle(project_id, raw, check("auto.srt", raw))

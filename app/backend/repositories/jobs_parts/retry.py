@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 from enum import Enum
 
+from job_media import is_splice
 from db import get_conn, transaction
 
 
@@ -112,8 +113,8 @@ class JobsRetryMixin:
                         params_json, input_refs_json, status, priority, idempotency_key,
                         retry_of_job_id, attempt, user_confirmed_cloud, quantity, unit,
                         unit_price_micros, cost_micros, currency, pricing_snapshot_json,
-                        billable_status, source_version, created_by, engine_instance_id)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        billable_status, source_version, created_by, engine_instance_id, segment_source_json, source_inputs_json, rework_of_job_id)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (original["project_id"], original["episode_id"], original["shot_id"],
                      original["capability"], original["kind"], original["execution_mode"],
                      original["provider_code"], original["model_code"],
@@ -126,7 +127,8 @@ class JobsRetryMixin:
                      original["cost_micros"], original["currency"],
                      original["pricing_snapshot_json"], billable,
                      original["source_version"] if "source_version" in original.keys() else "",
-                     created_by, next_instance_id),
+                     created_by, next_instance_id, original["segment_source_json"], original["source_inputs_json"],
+                     original["rework_of_job_id"] if is_splice(original) else None),
                 )
             conn.execute(
                 """UPDATE job SET superseded_by_job_id = ?,

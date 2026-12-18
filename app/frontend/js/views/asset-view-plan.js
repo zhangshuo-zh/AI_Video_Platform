@@ -403,9 +403,6 @@ export function planAssetViews(payload, {
     specs[0].prompt = `${styleZh}角色正面全身立绘，远景完整构图，从头顶发饰到双脚鞋履必须100%完整入镜，脚踏纯白地面、严禁半身或到大腿裁切，单人居中站立面向镜头，清晰展示东亚面容、指定发色发型、服装、古风靴履与配饰，纯白无杂色背景，无文字水印。角色设定：${anchorCoreDesc}`.slice(0, 3800);
   }
 
-  const estimate = estimateForImage(execMode, providerCode, modelCode);
-  const leadEstimate = isHybrid ? estimateForImage(leadExecMode, leadProviderCode, leadModelCode) : estimate;
-
   const chosenTpl = tvTplSel?.value
     ? cachedImgProfiles.find((p) => String(p.id) === tvTplSel.value)
     : null;
@@ -451,7 +448,6 @@ export function planAssetViews(payload, {
     provider_code: providerCode,
     model_code: modelCode,
     ...(chosenInstanceId ? { engine_instance_id: chosenInstanceId } : {}),
-    estimate,
   }));
   const supportsRefFollowup = isRefCapableComfy || providerCode === 'volcengine' || providerCode === 'openai' || providerCode === 'gemini';
   const useTwoStage = isSet && (supportsRefFollowup || isHybrid);
@@ -461,7 +457,6 @@ export function planAssetViews(payload, {
     const runMode = useLead ? leadExecMode : execMode;
     const runProv = useLead ? leadProviderCode : providerCode;
     const runMod = useLead ? leadModelCode : modelCode;
-    const runEst = useLead ? leadEstimate : estimate;
     const runInst = runProv === 'comfyui' ? (useLead ? (leadInstanceId || chosenInstanceId) : chosenInstanceId) : null;
     const submitParams = useLead && runProv !== 'comfyui'
       ? (() => {
@@ -486,9 +481,11 @@ export function planAssetViews(payload, {
       provider_code: runProv,
       model_code: runMod,
       ...(runInst ? { engine_instance_id: runInst } : {}),
-      estimate: runEst,
     };
   });
+  for (const step of [...submitSpecs, ...followupSpecs]) {
+    step.estimate = estimateForImage(step.execution_mode, step.provider_code, step.model_code, step.params);
+  }
   return { isSet, isHybrid, submitSpecs, followupSpecs, templateName: chosenTpl?.name,
     promptSource: isLocalImg && hasFreshEn && !useQwenLeadPrompt
       ? (englishState === 'manual' ? '独立英文稿' : '当前中文的英文译稿') : '当前中文设定' };

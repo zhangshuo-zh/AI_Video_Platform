@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from db import get_conn
+from .compositions import COMPOSITION_MODE_SQL
 
 
 class WorkbenchRepository:
@@ -59,9 +60,10 @@ class WorkbenchRepository:
         marks = ",".join("?" * len(project_ids))
         with get_conn() as conn:
             return conn.execute(
-                f"""SELECT j.id AS job_id, j.episode_id, j.shot_id, ri.base_version
+                f"""SELECT j.id AS job_id, j.episode_id, ri.id AS review_id
                       FROM shot s
                       JOIN episode e ON e.id = s.episode_id
+                      JOIN project p ON p.id = e.project_id
                       JOIN job j ON j.shot_id = s.id
                                 AND j.episode_id = s.episode_id AND j.project_id = e.project_id
                                 AND j.capability = 'video'
@@ -73,7 +75,8 @@ class WorkbenchRepository:
                      WHERE e.project_id IN ({marks})
                        AND NOT EXISTS (
                             SELECT 1 FROM composition c
-                             WHERE c.episode_id = s.episode_id
+                             WHERE c.episode_id = s.episode_id AND c.project_id = e.project_id
+                               AND {COMPOSITION_MODE_SQL} = p.delivery_mode
                                AND c.created_at >= ri.signed_at)""",
                 project_ids).fetchall()
 

@@ -68,6 +68,27 @@ def _shots(client, pid, eid, n):
     return out
 
 
+def test_board_retry_count_uses_latest_local_video_in_selected_episode(as_role, fresh_project):
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    eid = episodes.create(pid, "第一集")["id"]
+    other = episodes.create(pid, "第二集")["id"]
+    s1, s2, s3 = _shots(c, pid, eid, 3)
+    _job(c, pid, eid, s1["id"])
+    _job(c, pid, eid, s2["id"], mode="cloud", provider="deepseek", model="deepseek-chat")
+    _job(c, pid, eid, s3["id"], status="needs_attention")
+
+    def eligible(episode):
+        result = c.get(f"/api/projects/{pid}/production?episode_id={episode}")
+        return result.json()["board"]["counts"]["videos_retryable"]
+
+    assert eligible(eid) == 1
+    assert eligible(other) == 0
+    result = c.post("/api/jobs/retry-batch", json={"episode_id": eid})
+    assert result.json()["counts"]["retried"] == 1
+    assert eligible(eid) == 0
+
+
 def test_只重投本机失败的那几镜(as_role, fresh_project):
     c = as_role("editor")
     pid = fresh_project("editor")

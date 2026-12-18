@@ -53,10 +53,10 @@ SHOTS = [
     ("v110-production-retry-batch.png", "#production",
      [("click", "#pb-retry-failed"), ("click", "[data-d-ok]"),
       ("wait", 1.5), ("anchor", "下一步")], 1000),
-    ("v110-shot-workbench.png", "{shot_main}", [], None),
+    ("v114-shot-preview.png", "{shot_main}", [], None),
     # 有签字对象的那一镜：⑦ 审核这一屏要拍到就地签字与共用清单
-    ("v110-shot-workbench-review.png", "{shot_review}",
-     [("anchor", "⑦ 审核")], 1300),
+    ("v114-shot-review.png", "{shot_review}",
+     [("click", "[data-panel=review]"), ("sel", "#sw-review-target")], 1300),
     ("v110-review-checklist.png", "#review/1",
      [("click", "[data-open-job]"), ("anchor", "质量清单")], 1300),
     # 产线失败节点：点开运行，滚到那一格的七字段目录

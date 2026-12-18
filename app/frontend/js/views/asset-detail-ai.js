@@ -6,6 +6,22 @@ import { ASSET_KIND_LABELS } from '../enums.js';
 
 import { CONCEPT_BY_KIND } from './asset-detail-models.js';
 
+function selectedTextModel(select) {
+  const parts = select?.value?.split('|');
+  if (parts?.length !== 3) return { mode: 'auto', providerCode: null, modelCode: null };
+  const [mode, providerCode, modelCode] = parts;
+  return { mode, providerCode, modelCode };
+}
+
+function confirmCloudText(action, provider, model, okText) {
+  return confirmDanger({
+    title: `使用云端文本模型${action}`,
+    danger: false,
+    okText,
+    body: `<p>将使用 <b>${escapeHtml(provider)} / ${escapeHtml(model)}</b> ${escapeHtml(action)}，可能产生云端调用费用。</p>`,
+  });
+}
+
 // AI 回稿只写表单草稿，由表单模块管理快照和保存。
 export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, form }) {
   const {
@@ -46,24 +62,15 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
   });
   randBtn?.addEventListener('click', async () => {
     const modelSel = root.querySelector('#ad-rand-model') || root.querySelector('#ad-ai-model');
-    const picked = modelSel?.value ? modelSel.value.split('|') : null;
-    const mode = picked && picked.length === 3 ? picked[0] : 'auto';
-    const providerCode = picked && picked.length === 3 ? picked[1] : null;
-    const modelCode = picked && picked.length === 3 ? picked[2] : null;
+    const { mode, providerCode, modelCode } = selectedTextModel(modelSel);
     const randKind = currentKind();
     const randKindLabel = ASSET_KIND_LABELS[randKind] || '角色';
     const randConcept = CONCEPT_BY_KIND[randKind] || CONCEPT_BY_KIND.character;
-    const randSettingWord = randKind === 'character' ? '角色人设' : (randKind === 'scene' ? '场景设定' : '道具设定');
     if (mode === 'cloud') {
-      const go = await confirmDanger({
-        title: `使用云端文本模型生成随机${randKindLabel}`,
-        danger: false,
-        okText: '确认生成',
-        body: `<p>当前将使用云端文本模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 随机生成${randSettingWord}，可能产生少量云端调用费用。</p>`,
-      });
+      const go = await confirmCloudText(`生成随机${randKindLabel}设定`, providerCode, modelCode, '确认生成');
       if (!go || !randBtn.isConnected) return;
     }
-    const modelLabel = providerCode && modelCode ? `${providerCode} / ${modelCode}` : '默认文本模型';
+    const modelLabel = providerCode && modelCode ? `${providerCode} / ${modelCode}` : '自动选择本地 Ollama';
     const startedAt = Date.now();
     const ctl = new AbortController();
     randAbort = ctl;
@@ -153,17 +160,9 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
     const spec = fields.find((f) => f.key === field);
     const label = spec ? spec.label : field;
     const modelSel = root.querySelector('#ad-rand-model') || root.querySelector('#ad-ai-model');
-    const picked = modelSel?.value ? modelSel.value.split('|') : null;
-    const mode = picked && picked.length === 3 ? picked[0] : 'auto';
-    const providerCode = picked && picked.length === 3 ? picked[1] : null;
-    const modelCode = picked && picked.length === 3 ? picked[2] : null;
+    const { mode, providerCode, modelCode } = selectedTextModel(modelSel);
     if (mode === 'cloud') {
-      const go = await confirmDanger({
-        title: `使用云端文本模型重骰「${label}」`,
-        danger: false,
-        okText: '确认重骰',
-        body: `<p>当前将使用云端文本模型 <b>${escapeHtml(providerCode)} / ${escapeHtml(modelCode)}</b> 单独重设「${escapeHtml(label)}」，可能产生少量云端调用费用。</p>`,
-      });
+      const go = await confirmCloudText(`重骰「${label}」`, providerCode, modelCode, '确认重骰');
       if (!go || !btn.isConnected) return;
     }
     const prevText = btn.textContent;
@@ -204,33 +203,25 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
     }
   });
 
-  const translateCurrentPrompt = async (source, kind) => {
+  // 保留发起时的通道和模型。等待扩写期间改选另一通道，只影响下一次操作。
+  const translateCurrentPrompt = async (source, kind, { mode, providerCode, modelCode }) => {
     if (!source || !store.currentId) return '';
     const previousEnglish = promptEnField?.value;
     const previousSource = promptEnSource?.value;
-    const modelSel = root.querySelector('#ad-ai-model') || root.querySelector('#ad-rand-model');
-    const picked = modelSel?.value ? modelSel.value.split('|') : null;
-    const mode = picked && picked.length === 3 ? picked[0] : 'auto';
-    const providerCode = picked && picked.length === 3 ? picked[1] : null;
-    const modelCode = picked && picked.length === 3 ? picked[2] : null;
-    try {
-      const res = await api.assetTranslatePrompt(store.currentId, {
-        kind,
-        consistency_prompt: source,
-        execution_mode: mode,
-        provider_code: providerCode,
-        model_code: modelCode,
-      });
-      const en = String(res?.image_prompt_en || '').trim().slice(0, 3000);
-      if (en && promptEnField?.isConnected && promptEnField.value === previousEnglish
-          && promptEnSource?.value === previousSource && root.querySelector('#ad-prompt').value.trim() === source) {
-        setPromptEn(en, source);
-        onBasicFieldsChanged();
-      }
-      return en;
-    } catch {
-      return '';
+    const res = await api.assetTranslatePrompt(store.currentId, {
+      kind,
+      consistency_prompt: source,
+      execution_mode: mode,
+      provider_code: providerCode,
+      model_code: modelCode,
+    });
+    const en = String(res?.image_prompt_en || '').trim().slice(0, 3000);
+    if (en && promptEnField?.isConnected && promptEnField.value === previousEnglish
+        && promptEnSource?.value === previousSource && root.querySelector('#ad-prompt').value.trim() === source) {
+      setPromptEn(en, source);
+      onBasicFieldsChanged();
     }
+    return en;
   };
   const aiBtn = root.querySelector('#ad-ai-refine');
   const aiTranslateBtn = root.querySelector('#ad-ai-translate');
@@ -255,18 +246,25 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
       root.querySelector('#ad-prompt')?.focus();
       return;
     }
+    const selected = selectedTextModel(root.querySelector('#ad-ai-model') || root.querySelector('#ad-rand-model'));
+    if (selected.mode === 'cloud') {
+      const go = await confirmCloudText('翻译提示词', selected.providerCode, selected.modelCode, '确认翻译');
+      if (!go || !aiTranslateBtn.isConnected || root.querySelector('#ad-prompt').value.trim() !== zh) return;
+    }
     aiTranslateBtn.disabled = true;
     const prevText = aiTranslateBtn.textContent;
     aiTranslateBtn.textContent = '翻译中…';
     if (aiStatus) aiStatus.textContent = '正在翻译提炼为 FLUX 英文短语…';
     try {
-      const en = await translateCurrentPrompt(zh, currentKind());
+      const en = await translateCurrentPrompt(zh, currentKind(), selected);
       if (!aiTranslateBtn.isConnected) return;
       if (aiStatus) {
         aiStatus.textContent = root.querySelector('#ad-prompt').value.trim() !== zh
           ? '中文设定已变化，可按当前内容重新翻译。'
           : (en ? '翻译已返回，请核对英文生图提示词后保存。' : '翻译结果为空，请检查文本模型配置。');
       }
+    } catch (error) {
+      if (aiStatus && aiTranslateBtn.isConnected) aiStatus.textContent = `翻译失败：${error.message || error}`;
     } finally {
       if (aiTranslateBtn.isConnected) {
         aiTranslateBtn.disabled = false;
@@ -284,35 +282,27 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
       promptEl?.focus();
       return;
     }
+    const selected = selectedTextModel(root.querySelector('#ad-ai-model'));
     aiBtn.disabled = true;
     if (aiStatus) aiStatus.textContent = '正在检查可用文本模型…';
     try {
       const options = await api.providerOptions({ includeUnregistered: true });
       if (!aiBtn.isConnected) return;
       const textOpts = (options || []).filter((o) => o.capability === 'text');
-      const modelSel = root.querySelector('#ad-ai-model');
-      const picked = modelSel?.value ? modelSel.value.split('|') : null;
-      const chosen = picked && picked.length === 3
-        ? textOpts.find((o) => o.backend === picked[0] && o.provider === picked[1] && o.model === picked[2])
-        : null;
-      if (picked && !chosen) {
+      const chosen = textOpts.find((o) => o.backend === selected.mode
+        && o.provider === selected.providerCode && o.model === selected.modelCode);
+      if (selected.mode !== 'auto' && !chosen) {
         if (aiStatus) aiStatus.textContent = '所选文本模型已不可用，请重新选择。';
         return;
       }
-      const healthy = textOpts.filter((o) => o.health_state === 'ok');
-      const pool = healthy.length ? healthy : textOpts;
-      const slot = chosen || pool.find((o) => o.backend === 'local') || pool[0];
+      const local = textOpts.filter((o) => o.backend === 'local' && o.provider === 'ollama');
+      const slot = chosen || local.find((o) => o.health_state === 'ok') || local[0];
       if (!slot) {
-        if (aiStatus) aiStatus.textContent = '暂无可用文本模型，请先到「模型中心」配置文本槽位';
+        if (aiStatus) aiStatus.textContent = '暂无可用的本地 Ollama 模型，请检查模型中心或手动选择云端模型';
         return;
       }
-      if (slot.backend === 'cloud' && slot.provider !== 'chatgpt') {
-        const go = await confirmDanger({
-          title: '使用云端文本模型完善提示词',
-          danger: false,
-          okText: '确认提交',
-          body: `<p>当前将使用云端文本模型 <b>${escapeHtml(slot.adapter_label || slot.provider)} / ${escapeHtml(slot.model)}</b> 扩写提示词，可能产生少量云端调用费用。</p>`,
-        });
+      if (slot.backend === 'cloud') {
+        const go = await confirmCloudText('完善提示词', slot.adapter_label || slot.provider, slot.model, '确认提交');
         if (!go || !aiBtn.isConnected) {
           if (aiStatus) aiStatus.textContent = '';
           return;
@@ -387,8 +377,10 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
             const promptEnEl = root.querySelector('#ad-prompt-en');
             if (promptEnEl && refinedEn) {
               setPromptEn(refinedEn.slice(0, 3000), promptEl.value.trim());
-            } else if (promptEnEl && store.currentId) {
-              void translateCurrentPrompt(promptEl.value.trim(), currentKind());
+            } else if (promptEnEl && store.currentId && slot.backend === 'local' && slot.provider === 'ollama') {
+              void translateCurrentPrompt(promptEl.value.trim(), kind, {
+                mode: slot.backend, providerCode: slot.provider, modelCode: slot.model,
+              }).catch(() => {}); // 本地补译不阻塞已完成的中文扩写，仍可手动重译。
             }
             promptEl.focus();
             onBasicFieldsChanged();

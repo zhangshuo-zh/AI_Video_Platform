@@ -13,14 +13,40 @@
    会改数据的用例一律自己建项目（名字带 uuid），不假设库里干净。
 """
 import os
-import tempfile
+from managed_storage import TestRun, reap
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 # ↓ 必须在任何项目 import 之前
-_TMP = Path(tempfile.mkdtemp(prefix="fvtest-"))
+_RUN = TestRun(base=os.getenv("FASTVIDEO_CHECK_TMP"))
+_TMP = _RUN.path / "isolated"
+_TMP.mkdir()
+_LOCAL = None
+
+
+def pytest_configure(config):
+    global _LOCAL
+    root = Path(__file__).resolve().parents[3] / ".pytest-tmp"
+    if root.is_dir() and not root.is_symlink():
+        reap(root)
+    if not config.option.basetemp:
+        config.option.basetemp = str(_RUN.path / "cases")
+    elif Path(config.option.basetemp).resolve().is_relative_to(root):
+        _LOCAL = TestRun(base=root)
+        config.option.basetemp = str(_LOCAL.path / "cases")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if _LOCAL is not None:
+        _LOCAL.finish(failed=bool(exitstatus))
+    _RUN.finish(failed=bool(exitstatus))
+
+
 os.environ["FASTVIDEO_DB"] = str(_TMP / "test.db")
+os.environ["FASTVIDEO_WORKER_STATE_DIR"] = str(_TMP / "worker-state")
+os.environ.pop("FASTVIDEO_AUTO_START_WORKER", None)
+os.environ.pop("FASTVIDEO_WORKER_GROUP_DIR", None)
 os.environ["FASTVIDEO_FILES"] = str(_TMP / "files")
 # 稿件工作区也必须在临时目录里：不设在 import main 之前，测试就会在真正的
 # backend/data/workspace 里建 Git 仓库、把测试文档提交进去——那是污染用户的稿子目录。

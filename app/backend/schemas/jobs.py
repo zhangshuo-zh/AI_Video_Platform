@@ -6,6 +6,7 @@ import job_state
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .enums import BACKENDS, BILLABLE_LABELS, CAPABILITIES, ERROR_LABELS, JOB_STATUSES, BillingUnit
+from .segment_rework import SegmentSource
 
 
 _ResourceLimit = Annotated[int, Field(ge=0, le=64)]
@@ -41,6 +42,7 @@ class JobEstimateIn(BaseModel):
 
 
 class JobSubmitIn(BaseModel):
+    segment_source: SegmentSource | None = None
     project_id: int
     episode_id: int | None = None
     shot_id: int | None = None
@@ -54,6 +56,8 @@ class JobSubmitIn(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
     params: dict = {}
     rework_of_job_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    rework_issue_id: int | None = Field(default=None, strict=True, gt=0, le=2**53 - 1)
+    rework_issue_revision: int | None = Field(default=None, strict=True, gt=0, le=2**53 - 1)
     input_refs: list[str] = Field(default_factory=list, max_length=20)
     idempotency_key: str | None = Field(default=None, max_length=120,
                                          pattern=r"^[A-Za-z0-9._:-]+$")
@@ -185,6 +189,9 @@ class JobOut(BaseModel):
 
 
 class JobDetailOut(JobOut):
+    segment_source: SegmentSource | None = None
+    rework_issue_id: int | None = None
+    rework_issue_revision: int | None = None
     rental_cost_micros: int | None = None
     rental_currency: str = ""
     rental_gpu_name: str = ""

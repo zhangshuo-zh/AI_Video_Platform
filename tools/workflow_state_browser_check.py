@@ -29,16 +29,16 @@ def check(cdp: CDP, directory: Path | None) -> dict:
       sheet.rel='stylesheet';sheet.href='/css/app.css';
       await new Promise((resolve,reject)=>{sheet.onload=resolve;sheet.onerror=reject;document.head.append(sheet)});
       const {store}=await import('/js/store.js'),{api}=await import('/js/api.js');
-      const {setSub,takeJobListStatus}=await import('/js/navstate.js');
+      const {setSub}=await import('/js/navstate.js');
       const writing=(await import('/js/views/writing.js')).default;
       const root=document.querySelector('#view-root'),q=s=>root.querySelector(s);
       const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
       const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return; await new Promise(r=>setTimeout(r,15))}
         throw Error('等待超时 '+fn)};
       const checks={};
-      window.probe={store,api,root,q,tick,wait,checks,takeJobListStatus};
+      window.probe={store,api,root,q,tick,wait,checks};
       store.projects=[{id:1,name:'潮汐异动',status:'active'},{id:2,name:'云海之上',status:'active'}];
-      store.currentId=1;store.currentEpisodeId=12;store.permissions=['doc:write','job:submit'];
+      store.currentId=1;store.currentEpisodeId=12;store.permissions=['doc:write','job:read','job:submit'];
       store.load=async()=>store;
       api.documents=async()=>[{id:71,title:'第一章 · 归潮',summary:'旧码头上的钟停在了十二点。',kind:'novel',
         episode_id:12,status:'draft',rel_path:'test.md',created_at:'2026-12-15',updated_at:'2026-12-15'}];
@@ -109,7 +109,10 @@ def check(cdp: CDP, directory: Path | None) -> dict:
       api.generationProfiles=id=>new Promise((resolve,reject)=>pending.push({id,reject,done:()=>resolve([
         {id:+id,name:id==='1'?'潮汐异动 · 远景':'云海之上 · 拂晓',project_id:+id,capability:'video'},
         {id:11,name:'电影宽幅',project_id:null,capability:'video'}])}));
-      root.innerHTML=await generate.render();probe.dispose=generate.mount(root);await tick();
+      const generation=new AbortController();
+      root.innerHTML=await generate.render({signal:generation.signal});
+      const dispose=generate.mount(root,generation.signal);
+      probe.dispose=()=>{generation.abort();dispose?.()};await tick();
       q('#gen-new').click();await tick();
       const project=q('#jm-project'),templates=q('#jm-template');
       const select=value=>{project.value=value;project.dispatchEvent(new Event('change',{bubbles:true}))};
@@ -126,7 +129,7 @@ def check(cdp: CDP, directory: Path | None) -> dict:
     })()""")
     capture("generate")
     cdp.eval("""(async()=>{
-      const {api,store,root,q,tick,checks,takeJobListStatus}=probe;
+      const {api,store,root,q,tick,checks,wait}=probe;
       probe.dispose?.();
       const overview=(await import('/js/views/overview.js')).default;
       let resolveWorker,called=0;
@@ -140,8 +143,15 @@ def check(cdp: CDP, directory: Path | None) -> dict:
       checks.moduleNav=!!q('button.mod[data-go="writing"]') && !!q('.mod-icon use[href="#ic-writing"]');
       checks.cards=root.querySelectorAll('.wb-card').length===5 && q('.wb-card b').textContent==='5';
       Array.from(root.querySelectorAll('.wb-card')).find(el=>el.textContent.includes('待核对账单')).click();
-      checks.billingFilter=takeJobListStatus()==='needs_attention';
-      q('.wb-card.bad').click();checks.failureFilter=takeJobListStatus()==='failed';
+      const {renderView}=await import('/js/router.js');
+      store.loadWorker=async()=>store.worker;
+      await wait(()=>q('#gen-status'));
+      checks.billingFilter=q('#gen-status').value==='needs_attention';
+      await renderView('overview');
+      q('.wb-card.bad').click();
+      await wait(()=>q('#gen-status'));
+      checks.failureFilter=q('#gen-status').value==='failed';
+      await renderView('overview');
       document.documentElement.dataset.theme='day';
     })()""")
     capture("overview")

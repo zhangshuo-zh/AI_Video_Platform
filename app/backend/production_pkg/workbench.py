@@ -1,31 +1,31 @@
 """production workbench 业务域。"""
 from __future__ import annotations
 
-from log import get_logger as _get_logger
+import json
+from typing import TYPE_CHECKING
 
 from repositories.content import episodes, shots
 from .audio import _audio_wired
 
-_audit_log = _get_logger(__name__)
+if TYPE_CHECKING:
+    from services.artifact_state import ArtifactState
 
 
+def _sign_view(row) -> dict:
+    return {"decision": row["decision"], "note": row["note"], "anchor": row["anchor"],
+            "signed_by": row["signed_by_name"] or "", "signed_at": row["signed_at"]}
 
-def _job_rows(job_rows, signs: dict[int, dict]) -> list[dict]:
+
+def _job_rows(job_rows, states: dict[int, ArtifactState]) -> list[dict]:
     """把作业行摊成界面要的档案条目：签字与产物一起给。
 
     为什么在服务端拼：这些字段（谁签的、什么时候、产物叫什么、花了多少钱）
     分属 `job`／`review_item`／`result_paths_json` 三处，让浏览器各调一次再拼
     就是三次往返加一份前端口径——而前端那份口径迟早和后端对不上。
     """
-    import jobfiles
-
     out = []
     for job in job_rows:
-        try:
-            artifacts = jobfiles.artifacts(job["result_paths_json"])
-        except (OSError, TypeError, ValueError) as exc:
-            _audit_log.debug("_job_rows_fallback error=%s", type(exc).__name__)
-            artifacts = []          # 脏 JSON 不该把整个工作台打挂，产物读不到就说读不到
+        state = states[int(job["id"])]
         out.append({
             "job_id": int(job["id"]), "status": job["status"],
             "capability": job["capability"], "provider": job["provider_code"],
@@ -36,8 +36,11 @@ def _job_rows(job_rows, signs: dict[int, dict]) -> list[dict]:
             "error_code": job["error_code"], "error_message": job["error_message"],
             "attempt": job["attempt"], "retry_of_job_id": job["retry_of_job_id"],
             "rework_of_job_id": job["rework_of_job_id"],
-            "params": job["params_json"], "artifacts": artifacts,
-            "sign": signs.get(int(job["id"])),
+            "params": job["params_json"], "artifacts": state.manifest,
+            "artifact_version": state.version, "media_index": state.media_index,
+            "review_id": state.binding["review_id"],
+            "block_reason": state.block_reason, "whole_approved": state.whole_approved,
+            "media_ok": state.usable, "sign": _sign_view(state.sign) if state.sign else None,
         })
     return out
 
@@ -46,20 +49,15 @@ def _job_rows(job_rows, signs: dict[int, dict]) -> list[dict]:
 def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
     """单镜头生产工作台（任务书 §6.1 八段）。
 
-    一屏要回答的是"这一镜走到哪、还差什么、能不能进合成"。八段的数据
-    分别来自 `job`／`review_item`／`asset`／`asset_variant`／`audio_clip`，
-    这里只做拼装，**不新建任何事实**：正式关键帧与正式视频仍然是
-    "最新那条已签字的成功作业"，判据与 `composition/timeline.build()` 同源。
-
-    "能不能合成"那一栏不自己列规则——它直接引用 `precheck.shot_precheck()`，
-    于是镜头工作台、生成中心弹窗、产线发起三处看到的是同一份阻塞清单。
+    采用版优先。尚未采用时正式预览展示最近通过且有可用媒体的版本，手动合成核对最新成功视频，
+    不回退到更早的通过版本。重新生成的模型、费用和环境另由生成预检说明。
     """
     import precheck
     import services
     from repositories.audio import clips as audio_repo
     from repositories.content import assets as asset_repo, variants as variant_repo
     from repositories.jobs import jobs as job_repo
-    from repositories.reviews import reviews
+    from services.artifact_state import load_artifact_states, matches_selection, media_index
 
     shot = shots.get(shot_id)
     if shot is None:
@@ -67,12 +65,16 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
     episode = episodes.get(int(shot["episode_id"]))
     project_id = int(episode["project_id"]) if episode else None
 
+    window = 50
+
     def _jobs(capability: str):
         return job_repo.list([project_id] if project_id else None,
-                             capability=capability, shot_id=shot_id, limit=50)
+                             capability=capability, shot_id=shot_id, limit=window)
 
     image_jobs, video_jobs = _jobs("image"), _jobs("video")
     by_capability = {"image": image_jobs, "video": video_jobs}
+    older = (job_repo.approved_shot_candidates(project_id, shot_id) if project_id is not None
+             and any(len(group) == window for group in by_capability.values()) else [])
 
     def include_job(row):
         if row is None or row["project_id"] != project_id or row["shot_id"] != shot_id:
@@ -83,6 +85,14 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
 
     target = job_repo.get(job_id) if job_id is not None else None
     include_job(target)
+    # 成功视频可能被 50 条较新的失败记录挤出列表，仍要核验实际取片的作业。
+    latest_video = job_repo.working_videos(int(shot["episode_id"])).get(shot_id)
+    adopted = json.loads(shot["adopted_video_json"] or "null")
+    # 候选读取原始审核状态，采用凭据单独核对，避免失效后无法重新选择同一作业的其他件。
+    if adopted and latest_video:
+        include_job(job_repo.get(latest_video["id"]))
+    else:
+        include_job(latest_video)
     visible_ids = {int(job["id"]) for jobs in by_capability.values() for job in jobs}
     sources = {int(job["rework_of_job_id"]) for jobs in by_capability.values() for job in jobs
                if job["rework_of_job_id"] is not None}
@@ -90,55 +100,39 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
     source_rows = job_repo.get_many(missing_sources, with_derived=False)
     for source_id in missing_sources:
         include_job(source_rows.get(source_id))
-    job_ids = [int(j["id"]) for j in list(image_jobs) + list(video_jobs)]
-    sign_rows = reviews.signs_for_jobs(project_id, job_ids) if job_ids and project_id is not None else []
-    # 同一作业可能有多条改判记录：`upsert_sign` 保证同锚点只有一行，
-    # 但历史锚点（换过产物）会留下多行——界面要的是最新那一次的结论。
-    signs: dict[int, dict] = {}
-    for row in sorted(sign_rows, key=lambda r: str(r["signed_at"])):
-        signs[int(row["target_id"])] = {
-            "decision": row["decision"], "note": row["note"],
-            "signed_by": row["signed_by_name"] or "", "signed_at": row["signed_at"],
-            "anchor": row["anchor"]}
+    states = load_artifact_states([*older, *image_jobs, *video_jobs], project_id=project_id)
 
-    def _formal(rows):
-        """图像/视频的「正式产物」展示字段＝最新一条"成功且签过通过"的作业。
+    def _formal(capability):
+        rows = [*by_capability[capability], *(job for job in older if job["capability"] == capability)]
+        selected = max((job for job in rows if states[job["id"]].approved and states[job["id"]].usable),
+                       key=lambda job: (str(job["finished_at"] or ""), int(job["id"])), default=None)
+        include_job(selected)
+        return selected
 
-        注意：**合成判定不读它**。成片只认"每镜最新一条成功视频"（`MAX(id)`），
-        签字是独立条件；把"签过 approved"混进合成选择器，会出现
-        "最新那条还没签、更早签过的顶上来"→ 工作台说能合成、成片却拒收。
-        """
-        for job in sorted(rows, key=lambda r: (str(r["finished_at"] or ""), int(r["id"])),
-                          reverse=True):
-            if job["status"] == "succeeded" and (signs.get(int(job["id"])) or {}).get(
-                    "decision") == "approved":
-                return job
-        return None
-
-    formal_image, formal_video = _formal(image_jobs), _formal(video_jobs)
-    # 与 `composition/timeline.build()` 同一个出处：最新一条成功视频作业。
-    # `can_compose` 与「源已变」都读它，签字单独算。
-    video_by_shot = job_repo.latest_succeeded_videos_by_shot(int(shot["episode_id"]))
-    latest_video = video_by_shot.get(int(shot_id))
-    signed_video = bool(latest_video is not None and (
-        signs.get(int(latest_video["id"])) or {}).get("decision") == "approved")
+    formal_image, formal_video = _formal("image"), _formal("video")
+    latest_id = int(latest_video["id"]) if latest_video is not None else None
+    latest_state = states.get(latest_id) if latest_id is not None else None
+    lost = bool(adopted and (not latest_state or latest_id is None
+                             or not matches_selection(latest_state, adopted, latest_id)))
+    signed_video = bool(latest_state and latest_state.approved and not lost)
+    if adopted:
+        formal_video = latest_video if signed_video else None
 
     asset_ids = sorted(services.shot_asset_ids(shot))
     variant_ids = sorted(services.shot_variant_ids(shot))
     loaded_assets = asset_repo.get_many(asset_ids) if asset_ids else {}
     loaded_variants = variant_repo.get_many(variant_ids) if variant_ids else {}
     stale_video = bool(latest_video and services.job_source_stale(
-        latest_video, shot=shot, loaded_assets=loaded_assets, loaded_variants=loaded_variants))
-    import json as _json
+        latest_video, shot=shot, loaded_assets=loaded_assets, loaded_variants=loaded_variants, state=latest_state))
     refs = [{
         "id": int(row["id"]), "name": row["name"], "kind": row["kind"],
-        "images": len(_json.loads(row["ref_images"] or "[]")),
+        "images": len(json.loads(row["ref_images"] or "[]")),
         "consistency_prompt": row["consistency_prompt"] or "",
         "updated_at": row["updated_at"]} for row in loaded_assets.values()]
     ref_variants = [{
         "id": int(v["id"]), "asset_id": int(v["asset_id"]),
-        "name": v["name"], "variant_type": v["variant_type"],
-        "images": len(_json.loads(v["ref_images"] or "[]"))
+        "name": v["name"], "variant_type": v["variant_type"], "prompt": v["prompt"] or "",
+        "images": len(json.loads(v["ref_images"] or "[]"))
         if "ref_images" in v.keys() else 0,
         # `get_many` 给的是 sqlite3.Row，没有 `.get()`：这里必须按键取，
         # 并且要容得下"父资产已被删/不在这个项目里"。上一版写成 `.get("name", "")`，
@@ -152,11 +146,30 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
     audio_wired = _audio_wired()
 
     check = precheck.shot_precheck(shot_id)
-    blockers = [i for i in check["items"] if i["level"] == precheck.BLOCK]
+    generation_blockers = [i for i in check["items"] if i["level"] == precheck.BLOCK]
+    blockers = []
+
+    def block(code: str, text: str):
+        blockers.append({"code": code, "level": precheck.BLOCK, "text": text,
+                         "locate": {"shot_id": shot_id, "job_id": latest_id}})
+
+    if lost:
+        block("video.adoption", f"本集采用版 #{adopted['job_id']} 文件或签字已失效，请重新采用或撤回")
+    elif latest_state is None:
+        block("video.missing", "还没有成功的视频作业")
+    else:
+        if stale_video:
+            block("video.source", "分镜或生成输入已变化，请在本集变更中确认沿用或返工")
+        if not signed_video:
+            code = "video.media" if media_index(latest_state.manifest, "video") is None else "video.review"
+            block(code, f"作业 #{latest_id} {latest_state.block_reason or '当前版本尚未审核通过'}")
     compose_ready = {
+        "job_id": latest_id,
+        "media_ok": bool(latest_state and latest_state.usable),
+        "can_generate": not generation_blockers, "generation_blockers": generation_blockers,
         # 展示口径：有没有一条签过通过的正式视频。
         "video_ok": formal_video is not None,
-        # 判定口径：最新那条成功视频签过没有（与成片取片同一条）。
+        # 与手动合成取片同一条。
         "signed_ok": signed_video,
         "source_ok": not stale_video,
         "audio_ok": all(c["status"] == "ready" for c in clips) if clips else True,
@@ -167,17 +180,20 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
         "engine_note": ("配音/音乐执行引擎尚未接入，音频段只能登记台账"
                         if not any(v["runner_wired"] for v in audio_wired.values()) else ""),
         "blockers": blockers,
-        "can_compose": (latest_video is not None and signed_video
-                        and not stale_video and not blockers),
+        "can_compose": not blockers,
     }
 
-    next_shot = shots.next_in_episode(int(shot["episode_id"]), int(shot["seq"]))
-    image_items, video_items = _job_rows(image_jobs, signs), _job_rows(video_jobs, signs)
+    index = shots.workbench_index(int(shot["episode_id"]))
+    next_shot = next((nxt for current, nxt in zip(index, index[1:]) if current["id"] == shot_id), None)
+    image_items, video_items = _job_rows(image_jobs, states), _job_rows(video_jobs, states)
     items_by_id = {item["job_id"]: item for item in image_items + video_items}
     return {
         "shot_id": shot_id, "project_id": project_id,
         "episode_id": int(shot["episode_id"]),
+        "shot_index": [{"id": row["id"], "seq": row["seq"], "summary": row["summary"]} for row in index],
         "next_shot_id": int(next_shot["id"]) if next_shot is not None else None,
+        "next_shot_revision": int(next_shot["revision"]) if next_shot is not None else None,
+        "next_shot_first_frame_image": next_shot["first_frame_image"] if next_shot is not None else None,
         "setting": {
             "seq": int(shot["seq"]), "summary": shot["summary"],
             "prompt": shot["prompt"], "duration": float(shot["duration"]),
@@ -200,7 +216,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
                  "missing_variants": [v for v in variant_ids if v not in loaded_variants]},
         "keyframes": {"jobs": image_items,
                       "formal_job_id": (int(formal_image["id"]) if formal_image else None)},
-        "videos": {"jobs": video_items,
+        "videos": {"jobs": video_items, "adopted": adopted, "adoption_invalid": lost,
                    "formal_job_id": (int(formal_video["id"]) if formal_video else None),
                    "source_stale": stale_video},
         "audio": {"clips": [{"id": int(c["id"]), "kind": c["kind"],
@@ -212,10 +228,9 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
         "preview": {
             "formal_video": items_by_id[int(formal_video["id"])] if formal_video else None,
             "formal_keyframe": items_by_id[int(formal_image["id"])] if formal_image else None},
-        "review": {"signs": [{"job_id": int(r["target_id"]), "decision": r["decision"],
-                              "note": r["note"], "signed_at": r["signed_at"],
-                              "signed_by": r["signed_by_name"] or ""}
-                             for r in sign_rows],
+        "review": {"signs": [{"job_id": key, **_sign_view(row), "current": row in state.current,
+                              "base_version": row["base_version"]}
+                             for key, state in states.items() if key in items_by_id for row in state.history],
                    # 待签列表必须是**普通 dict**：直接把 sqlite3.Row 塞进响应，
                    # FastAPI 的 JSON 序列化会在 `type_adapter.dump_json` 里炸
                    # （"Unable to serialize unknown type: sqlite3.Row"），
@@ -224,8 +239,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
                                 "prompt": j["prompt_snapshot"],
                                 "finished_at": j["finished_at"]}
                                for j in video_jobs if j["status"] == "succeeded"
-                               and (signs.get(int(j["id"])) or {}).get("decision")
-                               != "approved"]},
+                               and not states[j["id"]].approved]},
         "compose_ready": compose_ready,
         "precheck": check,
     }

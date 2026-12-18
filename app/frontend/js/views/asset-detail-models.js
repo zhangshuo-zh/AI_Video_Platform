@@ -1,3 +1,4 @@
+import { imageCharges, imageEstimate, summarizeCharges } from '../model-submission.js';
 import { planAssetViews } from './asset-view-plan.js';
 import { slotsForKind } from './asset-reference-slots.js';
 import { store } from '../store.js';
@@ -10,7 +11,7 @@ import {
   rememberedCheckpoint, rememberedInstanceId, rememberedLora,
   resolveComfyAutoLora,
 } from '../comfyui.js';
-import { escapeHtml, formatMoney } from '../util.js';
+import { escapeHtml } from '../util.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import { HEALTH_LABEL } from '../validation.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
@@ -77,24 +78,27 @@ export const CONCEPT_BY_KIND = {
   prop: { title: '道具设定', term: '道具设定', theme: '例如：齿轮怀表、星纹罗盘' },
 };
 
-export function renderCharacterTools(data, isNew, hidden) {
-  const { kind } = data.asset;
-  const concept = CONCEPT_BY_KIND[kind];
-  const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
-  const textOpts = data.textOptions || [];
+const isBadHealth = (o) => ['missing', 'unconfigured', 'unregistered'].includes(o.health_state);
+
+export function textModelOptions(textOpts = []) {
   const textPref = textOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
     || textOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
     || textOpts.find((o) => !isBadHealth(o))
     || textOpts[0];
-  const textOptHtml = textOpts.map((o, idx) => {
+  return textOpts.map((o, idx) => {
     const val = `${o.backend}|${o.provider}|${o.model}`;
     const sel = textPref && o === textPref ? ' selected' : (!textPref && idx === 0 ? ' selected' : '');
     const tag = o.backend === 'cloud' ? '云端' : '本地';
     const warn = isBadHealth(o)
-      ? (o.backend === 'local' && o.provider === 'ollama' ? '（未启动，将自动拉起）' : `（${HEALTH_LABEL[o.health_state] || '不可用'}）`)
+      ? (o.backend === 'local' && o.provider === 'ollama' ? '（本机管理员可尝试自动启动）' : `（${HEALTH_LABEL[o.health_state] || '不可用'}）`)
       : (o.validation_state === 'ok' ? '（已验证）' : '');
     return `<option value="${escapeHtml(val)}"${sel}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${warn}</option>`;
-  }).join('');
+  }).join('') || '<option value="">自动选择本地 Ollama（不会转云端）</option>';
+}
+
+export function renderCharacterTools(data, isNew, hidden) {
+  const { kind } = data.asset;
+  const concept = CONCEPT_BY_KIND[kind];
   const imgOpts = data.imageOptions || [];
   const imgPref = imgOpts.find((o) => o.backend === 'local' && !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
     || imgOpts.find((o) => !isBadHealth(o) && (o.health_state === 'ok' || o.validation_state === 'ok'))
@@ -145,7 +149,7 @@ export function renderCharacterTools(data, isNew, hidden) {
         <div class="ad-character-field ad-persona-model-field">
           <span id="ad-rand-model-label">${concept.term}模型</span>
           <select class="ctl" id="ad-rand-model" aria-labelledby="ad-rand-model-label">
-            ${textOptHtml || '<option value="">暂无可用文本模型</option>'}
+            ${textModelOptions(data.textOptions)}
           </select>
         </div>
       </div>
@@ -366,7 +370,7 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
     }
     loraSel.dataset.touched = '0';
   };
-  const mountDialogComfyController = (dialog, prefix, modelSel, { syncTv = false } = {}) => {
+  const mountDialogComfyController = (dialog, prefix, modelSel, { syncTv = false, isolated = false } = {}) => {
     const comfyWrap = dialog.querySelector(`[data-${prefix}-comfy-wrap]`);
     const instWrap = dialog.querySelector(`[data-${prefix}-inst-wrap]`);
     const ckptWrap = dialog.querySelector(`[data-${prefix}-ckpt-wrap]`);
@@ -376,14 +380,22 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
     const loraSel = dialog.querySelector(`[data-${prefix}-lora]`);
     instSel?.querySelector('option[data-unused-opt]')?.remove();
     ckptSel?.querySelector('option[data-unused-opt]')?.remove();
-    const initInstVal = tvInstSel?.value === '__unused__' ? (tvInstSel?.dataset.lastComfyValue || '') : (tvInstSel?.value || '');
-    const initCkptVal = tvCkptSel?.value === '__unused__' ? (tvCkptSel?.dataset.lastComfyValue || '') : (tvCkptSel?.value || '');
+    const originalSelection = (field) => {
+      if (isolated) return '';
+      return (field?.value === '__unused__' ? field.dataset.lastComfyValue : field?.value) || '';
+    };
+    const initInstVal = originalSelection(tvInstSel);
+    const initCkptVal = originalSelection(tvCkptSel);
+    if (isolated) {
+      if (instSel) instSel.value = '';
+      if (ckptSel) ckptSel.value = '';
+    }
     if (instSel && initInstVal) instSel.value = initInstVal;
     if (ckptSel && initCkptVal) ckptSel.value = initCkptVal;
     let comfyLoaded = false;
     let instCount = Math.max(0, (instSel?.options?.length || 0) - (instSel?.options?.[0]?.value === '' ? 1 : 0));
     const applyDisabled = (isComfy) => {
-      if (comfyWrap) comfyWrap.hidden = false;
+      if (comfyWrap) comfyWrap.hidden = isolated && !isComfy;
       setComfySelectUnused(instSel, isComfy, '无需填写');
       setComfySelectUnused(ckptSel, isComfy, '无需填写');
       setComfySelectUnused(loraSel, isComfy, '无需填写');
@@ -405,14 +417,14 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
       const currentInst = instSel?.value ? Number(instSel.value) : null;
       if ((instId ?? null) !== currentInst) return;
       checkpointData = data;
-      const preferred = ckptSel.value || initCkptVal || rememberedCheckpoint();
+      const preferred = ckptSel.value || initCkptVal || (isolated ? '' : rememberedCheckpoint());
       const html = checkpointOptionsMarkup(data, preferred, getComfyRecommendContext());
       ckptSel.innerHTML = html;
       if (preferred && [...ckptSel.options].some((o) => o.value === preferred)) ckptSel.value = preferred;
       if (loraSel) {
         const preferredLora = (loraSel.dataset.touched === '1' && loraSel.value !== '__unused__')
           ? loraSel.value
-          : (rememberedLora() ?? 'auto');
+          : (isolated ? 'auto' : rememberedLora() ?? 'auto');
         loraSel.innerHTML = loraOptionsMarkup(data, preferredLora);
         syncLoraForCheckpoint(loraSel, ckptSel.value, data);
       }
@@ -439,7 +451,7 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
       applyDisabled(isComfy);
       if (!isComfy || comfyLoaded) return;
       comfyLoaded = true;
-      const hintInstVal = instSel?.value || initInstVal || rememberedInstanceId();
+      const hintInstVal = instSel?.value || initInstVal || (isolated ? '' : rememberedInstanceId());
       const hintInstNum = hintInstVal ? Number(hintInstVal) : null;
       const [instances] = await Promise.all([
         loadComfyInstances(),
@@ -448,11 +460,16 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
       if (!dialog.isConnected) return;
       instCount = instances.length;
       if (instSel) {
-        const preferredInst = instSel.value || initInstVal || rememberedInstanceId();
+        const preferredInst = instSel.value || initInstVal || (isolated ? '' : rememberedInstanceId());
         instSel.innerHTML = instanceOptionsMarkup(instances, preferredInst);
         if (preferredInst && [...instSel.options].some((o) => o.value === String(preferredInst))) {
           instSel.value = String(preferredInst);
         }
+      }
+      if ((modelSel?.value || '').split('|')[1] !== 'comfyui') {
+        comfyLoaded = false;
+        applyDisabled(false);
+        return;
       }
       applyDisabled(true);
       const chosenInst = instSel?.value ? Number(instSel.value) : null;
@@ -461,14 +478,14 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
       }
     };
     instSel?.addEventListener('change', () => {
-      rememberInstanceId(instSel.value);
+      if (!isolated) rememberInstanceId(instSel.value);
       if (syncTv && tvInstSel && [...tvInstSel.options].some((o) => o.value === instSel.value)) tvInstSel.value = instSel.value;
       void refreshCheckpoints(instSel.value ? Number(instSel.value) : null);
     });
     ckptSel?.addEventListener('change', () => {
-      if (ckptSel.value && ckptSel.value !== '__unused__') rememberCheckpoint(ckptSel.value);
+      if (!isolated && ckptSel.value && ckptSel.value !== '__unused__') rememberCheckpoint(ckptSel.value);
       syncLoraForCheckpoint(loraSel, ckptSel.value, checkpointData, { forceAuto: true });
-      if (loraSel && loraSel.value !== '__unused__') rememberLora(loraSel.value);
+      if (!isolated && loraSel && loraSel.value !== '__unused__') rememberLora(loraSel.value);
       if (syncTv && tvCkptSel && [...tvCkptSel.options].some((o) => o.value === ckptSel.value)) {
         tvCkptSel.value = ckptSel.value;
         if (tvLoraSel && loraSel && [...tvLoraSel.options].some((o) => o.value === loraSel.value)) {
@@ -482,7 +499,7 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
     if (syncTv) {
       loraSel?.addEventListener('change', () => {
         loraSel.dataset.touched = '1';
-        if (loraSel.value !== '__unused__') rememberLora(loraSel.value);
+        if (!isolated && loraSel.value !== '__unused__') rememberLora(loraSel.value);
         if (tvLoraSel && [...tvLoraSel.options].some((o) => o.value === loraSel.value)) {
           tvLoraSel.value = loraSel.value;
           tvLoraSel.dataset.touched = '1';
@@ -493,7 +510,7 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
     } else {
       loraSel?.addEventListener('change', () => {
         loraSel.dataset.touched = '1';
-        if (loraSel.value !== '__unused__') rememberLora(loraSel.value);
+        if (!isolated && loraSel.value !== '__unused__') rememberLora(loraSel.value);
       });
     }
     return {
@@ -732,15 +749,8 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
       saveTvBtn.textContent = isNew ? '保存并生成设定集' : `为当前${kLabel}重生成设定集`;
     }
   });
-  const estimateForImage = (mode, prov, mod) => {
-    if (mode !== 'cloud' || prov === 'mock') return null;
-    const opt = (cache.imageOptions || []).find(
-      (o) => o.backend === mode && o.provider === prov && o.model === mod,
-    );
-    const modelPrices = opt?.models?.find((m) => m.code === mod)?.prices || opt?.models?.[0]?.prices || [];
-    const p = opt?.prices?.[0] || modelPrices[0];
-    return p ? { quantity: 1, unit: p.unit, unit_price_micros: p.amount_micros, currency: p.currency, source: p.source } : null;
-  };
+  const estimateForImage = (mode, provider, model, params) =>
+    imageEstimate(cache.imageOptions, mode, provider, model, params);
   const buildTurnaroundPlan = (payload) => planAssetViews(payload, {
     root, a, tvModelSel, tvModeSel, tvCkptSel, tvLoraSel, tvInstSel, tvTplSel,
     leadSel, leadGroup, leadCkptSel, leadLoraSel, leadInstanceId, leadCheckpointData,
@@ -759,21 +769,12 @@ export function bindAssetModels({ root, cache, a, isNew, imageCard, saveTvBtn, c
     const { isHybrid, submitSpecs, followupSpecs, templateName } = plan;
     const jobs = [...submitSpecs, ...followupSpecs];
     const estimateLabel = (specs) => {
-      const cloud = specs.filter((spec) => spec.execution_mode === 'cloud');
-      if (!cloud.length) return '本地运行 · 无云端计费';
-      const totals = new Map();
-      for (const { estimate } of cloud) {
-        if (!estimate || estimate.unit_price_micros == null) continue;
-        const { currency, unit_price_micros, quantity } = estimate;
-        totals.set(currency, (totals.get(currency) || 0) + unit_price_micros * quantity);
-      }
-      const prices = [...totals].map(([currency, micros]) => formatMoney(micros, currency));
-      if (cloud.some(({ estimate }) => estimate?.unit_price_micros == null)) prices.push('部分或全部云端任务暂无定价');
-      return prices.join(' · ');
+      const charges = imageCharges(specs);
+      return charges.length ? summarizeCharges(charges) : '本地运行 · 无云端计费';
     };
     const phaseLabel = (name, jobs) => `${name} ${jobs.length} 条 · ${jobs[0].provider_code} / ${jobs[0].model_code} · ${estimateLabel(jobs)}`;
     tvPreviewBody.innerHTML = `
-      <p>预计 ${jobs.length} 条任务 · ${escapeHtml(estimateLabel(jobs))}</p>
+      <p style="white-space:pre-line">预计 ${jobs.length} 条任务 · ${escapeHtml(estimateLabel(jobs))}</p>
       <p class="t-dim">主要提示词来源：${escapeHtml(plan.promptSource)}</p>
       ${isHybrid ? `<ul><li>${escapeHtml(phaseLabel('首图', submitSpecs))}</li>
         <li>${escapeHtml(phaseLabel('接力', followupSpecs))}</li></ul>` : ''}

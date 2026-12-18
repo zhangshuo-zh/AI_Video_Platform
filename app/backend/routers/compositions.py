@@ -5,20 +5,28 @@
 "成片记录与 Job 都已落库"。
 """
 import errno
+import json
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 
-from fastapi import (APIRouter, Depends, File, Form, HTTPException, UploadFile,
+from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile,
                      status as http_status)
 
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
 import access
+import pilots
 import jobfiles
-from starlette.responses import FileResponse
+from starlette.responses import FileResponse, Response
 
 from composition.media_response import TemporaryMediaResponse
-from composition import foley_store
+from composition.visual_regions import Region
+from composition import foley_store, quality, visual_report, visual_references, visual_library
+from services.asset_vision_transport import _VisionError
 from composition import exporter
 from composition import service as composition_service
 from composition import subtitles
@@ -26,6 +34,7 @@ from composition.subtitles import MAX_SUBTITLE_BYTES
 from deps import require_permission
 from models import CompositionIn, CompositionOut, SubtitleFileOut
 from repositories.compositions import compositions
+from schemas.composition import CutCompareIn
 
 router = APIRouter(prefix="/api", tags=["compositions"])
 
@@ -33,6 +42,8 @@ router = APIRouter(prefix="/api", tags=["compositions"])
 def _wrap(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
+    except _VisionError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
     except composition_service.CompositionMissing as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except composition_service.CompositionConflict as exc:
@@ -46,40 +57,237 @@ def _wrap(fn, *args, **kwargs):
 
 @router.get("/projects/{project_id}/compositions",
             response_model=list[CompositionOut])
-def list_compositions(project_id: int,
+def list_compositions(project_id: int, request_key: str | None = Query(None, min_length=1, max_length=120),
                       user=Depends(require_permission("job:read"))):
     access.ensure(user, project_id, "read")
+    if request_key is not None:
+        cid = composition_service.submission_id(project_id, user["id"], request_key.strip())
+        if not cid:
+            return []
+        return [CompositionOut(**_wrap(composition_service.view, cid, include_timeline=False))]
     return [CompositionOut(**row)
             for row in composition_service.list_for_project(project_id)]
+
+
+class QualityConfirmation(BaseModel):
+    token: str = Field(min_length=32, max_length=32)
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class VisualTarget(BaseModel):
+    token: str = Field(pattern=r"^[a-f0-9]{32}$")
+    key: str = Field(pattern=r"^[1-9][0-9]{0,8}-[1-9][0-9]{0,8}$")
+    model_config = {"extra": "forbid"}
+
+
+class VisualItem(VisualTarget):
+    asset_id: int = Field(strict=True, gt=0)
+    code: Literal["face", "outfit", "prop"]
+
+
+SampleCategory = Literal["general", "wardrobe", "identity", "damage", "occlusion"]
+
+
+class SampleInput(VisualItem):
+    category: SampleCategory
+    truth: Literal["risk", "clear", "unclear"]
+
+
+class VisualFeedback(VisualItem):
+    verdict: Literal["angle", "issue", "occluded", "reference", "undo"]
+    calibrate: bool = Field(default=False, strict=True)
+
+
+class VisualCheck(VisualTarget):
+    model_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+    region: Region | None = None
+    adaptive: Literal["start", "supplement"] | None = None
+    reference_keys: list[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] = Field(
+        default_factory=list, max_length=visual_references.MAX_SELECTED)
+
+
+def _quality_view(request, view):
+    return view if "asset:read" in request.state.permissions else visual_report.redact(view)
+
+
+def _can_check(request):
+    return bool({"job:submit", "review:sign"}.intersection(request.state.permissions))
+
+
+def _quality_row(composition_id, user, need):
+    row = compositions.get(composition_id)
+    if not row:
+        raise HTTPException(404, "成片记录不存在")
+    access.ensure(user, row["project_id"], need)
+    return row
+
+
+@router.get("/compositions/{composition_id}/quality")
+def quality_report(composition_id: int, request: Request, user=Depends(require_permission("job:read"))):
+    return _quality_view(request, _wrap(quality.latest, _quality_row(composition_id, user, "read")))
+
+
+@router.post("/compositions/{composition_id}/quality")
+def inspect_delivery(composition_id: int, request: Request, user=Depends(require_permission("job:read"))):
+    if not _can_check(request):
+        raise HTTPException(403, "需要提交作业或审核签字权限")
+    return _quality_view(request, _wrap(quality.run, _quality_row(composition_id, user, "write"), user["id"]))
+
+
+@router.get("/compositions/{composition_id}/quality/visual")
+def visual_options(composition_id: int, request: Request, user=Depends(require_permission("job:read"))):
+    if "asset:read" not in request.state.permissions:
+        raise HTTPException(403, "视觉检查需要资产读取权限")
+    return _wrap(quality.visual_options, _quality_row(composition_id, user, "read"), _can_check(request))
+
+
+@router.get("/compositions/{composition_id}/quality/visual/references/{key}")
+def reference_options(composition_id: int, key: str, request: Request, response: Response,
+                      user=Depends(require_permission("job:read"))):
+    if "asset:read" not in request.state.permissions:
+        raise HTTPException(403, "查看参考图需要资产读取权限")
+    response.headers["Cache-Control"] = "private, no-store"
+    return _wrap(quality.reference_options, _quality_row(composition_id, user, "read"), key)
+
+
+@router.post("/compositions/{composition_id}/quality/visual")
+def visual_check(composition_id: int, payload: VisualCheck, request: Request,
+                 user=Depends(require_permission("job:read"))):
+    if not _can_check(request) or "asset:read" not in request.state.permissions:
+        raise HTTPException(403, "需要资产读取权限及提交作业或审核签字权限")
+    return _wrap(quality.inspect_group, _quality_row(composition_id, user, "write"), user["id"],
+                 payload.token, payload.key, payload.model_key, payload.reference_keys, payload.region, payload.adaptive)
+
+
+@router.post("/compositions/{composition_id}/quality/visual/feedback")
+def visual_feedback(composition_id: int, payload: VisualFeedback, request: Request,
+                    user=Depends(require_permission("review:sign"))):
+    if not {"job:read", "asset:read"}.issubset(request.state.permissions):
+        raise HTTPException(403, "逐项复核需要作业和资产读取权限")
+    return _wrap(quality.review_item, _quality_row(composition_id, user, "write"), user["id"], payload)
+
+
+def _require_sample(request, write=False):
+    permissions = {"asset:read", "job:read"}
+    if write:
+        permissions.add("review:sign")
+    if not permissions.issubset(request.state.permissions):
+        raise HTTPException(403, "样本库需要作业、资产读取权限，维护另需审核签字权限")
+
+
+@router.post("/compositions/{composition_id}/quality/visual/samples")
+def collect_sample(composition_id: int, payload: SampleInput, request: Request,
+                   user=Depends(require_permission("review:sign"))):
+    _require_sample(request, write=True)
+    return _wrap(visual_library.add, _quality_row(composition_id, user, "write"), user["id"], payload)
+
+
+@router.get("/projects/{project_id}/quality/samples")
+def sample_library(project_id: int, request: Request, response: Response, category: SampleCategory | None = None,
+                   code: Literal["face", "outfit", "prop"] | None = None, common: bool = False,
+                   model_key: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
+                   user=Depends(require_permission("job:read"))):
+    _require_sample(request)
+    access.ensure(user, project_id, "read")
+    response.headers["Cache-Control"] = "private, no-store"
+    return visual_library.evaluate(project_id, category, code, model_key, common)
+
+
+@router.delete("/projects/{project_id}/quality/samples/{sample_id}")
+def remove_sample(project_id: int, sample_id: int, request: Request, user=Depends(require_permission("review:sign"))):
+    _require_sample(request, write=True)
+    access.ensure(user, project_id, "write")
+    if not visual_library.remove(project_id, sample_id):
+        raise HTTPException(404, "样本不存在或已移除")
+    return {"removed": sample_id}
+
+
+@router.post("/compositions/{composition_id}/quality/confirm")
+def confirm_delivery(composition_id: int, payload: QualityConfirmation, request: Request,
+                     user=Depends(require_permission("review:sign"))):
+    if "job:read" not in request.state.permissions:
+        raise HTTPException(403, "需要作业读取权限")
+    return _wrap(quality.confirm, _quality_row(composition_id, user, "write"), user["id"],
+                 payload.token, payload.reason, asset_read="asset:read" in request.state.permissions)
+
+
+def _composition_detail(view: dict, request: Request) -> CompositionOut:
+    """新建、同键重放和查看历史共用同一读权限。旧成片不从当前分镜反推资产。"""
+    if "review:read" not in request.state.permissions or not pilots.enabled("review_issues"):
+        view.get("timeline", {}).pop("rework", None)
+    if "asset:read" not in request.state.permissions:
+        for shot in view.get("timeline", {}).get("shots", []):
+            shot.pop("continuity_assets", None)
+    return CompositionOut(**view)
+
+
+def _options(payload: CompositionIn) -> dict:
+    # 副本仅用用户显式修改的参数覆盖历史混音、帧率与分辨率。
+    options = payload.model_dump(exclude={"episode_id", "subtitle_path", "idempotency_key"})
+    if not payload.rework:
+        options.pop("rework", None)
+    if payload.cut_copy:
+        options = {k: v for k, v in options.items() if k in payload.model_fields_set}
+    return options
 
 
 @router.post("/projects/{project_id}/compositions",
              response_model=CompositionOut,
              status_code=http_status.HTTP_201_CREATED)
-def create_composition(project_id: int, payload: CompositionIn,
+def create_composition(project_id: int, payload: CompositionIn, request: Request,
                        user=Depends(require_permission("job:submit"))):
     access.ensure(user, project_id, "write")
+    if payload.rework and (not pilots.enabled("review_issues")
+                           or not {"review:read", "job:read"}.issubset(request.state.permissions)):
+        raise HTTPException(403, "请先开启画面问题并确认审核与作业读取权限")
     view = _wrap(composition_service.create, project_id, payload.episode_id,
-                 user["id"], params={
-                     "width": payload.width, "height": payload.height,
-                     "fps": payload.fps, "mode": payload.mode,
-                     "bgm_ducking": payload.bgm_ducking,
-                     "foley_revision": payload.foley_revision,
-                     "audio_gains_db": (payload.audio_gains_db.model_dump()
-                                        if payload.audio_gains_db is not None else None)},
+                 user["id"], params=_options(payload),
                  idempotency_key=payload.idempotency_key,
                  subtitle_path=payload.subtitle_path)
-    return CompositionOut(**view)
+    return _composition_detail(view, request)
 
 
 @router.get("/compositions/{composition_id}", response_model=CompositionOut)
-def get_composition(composition_id: int,
+def get_composition(composition_id: int, request: Request,
                     user=Depends(require_permission("job:read"))):
     row = compositions.get(composition_id)
     if row is None:
         raise HTTPException(status_code=404, detail="成片记录不存在")
     access.ensure(user, row["project_id"], "read")
-    return CompositionOut(**_wrap(composition_service.view, composition_id))
+    return _composition_detail(_wrap(composition_service.view, composition_id), request)
+
+
+@router.post("/compositions/{composition_id}/compare")
+def compare_composition(composition_id: int, payload: CutCompareIn,
+                        user=Depends(require_permission("job:read"))) -> dict:
+    """比较历史版、工作版或编辑中的副本。只读，不排队。"""
+    from composition.versions import difference, draft_digest, signed
+
+    row = compositions.get(composition_id)
+    if row is None:
+        raise HTTPException(404, "成片记录不存在")
+    pid, eid = row["project_id"], row["episode_id"]
+    access.ensure(user, pid, "read")
+    before, params = json.loads(row["timeline_json"]), json.loads(row["params_json"])
+    result = {"signed": signed(row), "version": row["version"], "blocking": []}
+    if payload.other_id:
+        other = compositions.get(payload.other_id)
+        if not other or other["project_id"] != pid or other["episode_id"] != eid:
+            raise HTTPException(404, "本集找不到该版本")
+        after, new_params = json.loads(other["timeline_json"]), json.loads(other["params_json"])
+    else:
+        form = payload.draft
+        if form and (form.episode_id != eid or not form.cut_copy or form.cut_copy.base_id != composition_id):
+            raise HTTPException(422, "副本与本集成片不匹配")
+        try:
+            _, after, new_params = composition_service.prepare_composition(
+                pid, eid, params=_options(form) if form else None,
+                subtitle_path=form.subtitle_path if form else None)
+        except composition_service.CompositionInvalid as exc:
+            return {**result, "blocking": exc.reasons or [exc.message]}
+    if not before.get("shots") or not after.get("shots"):
+        raise HTTPException(422, "该历史版本缺少镜头快照")
+    return {**result, "digest": draft_digest(after, new_params), **difference(before, after, params, new_params)}
 
 
 _export_slots = BoundedSemaphore(2)
@@ -110,7 +318,7 @@ def export_composition_bundle(composition_id: int,
 
 # ---------- 字幕（烧进画面的那一路输入） ----------
 #
-# 三条接口都不建库表：字幕是"喂给一次合成的输入文件"，台账语义在时间线快照里
+# 字幕接口都不建库表：字幕是"喂给一次合成的输入文件"，台账语义在时间线快照里
 # （发起合成时把路径与字节数冻进 timeline_json），这里只管网上的文件本身。
 
 @router.get("/projects/{project_id}/composition-subtitles",
@@ -118,6 +326,23 @@ def export_composition_bundle(composition_id: int,
 def list_subtitles(project_id: int, user=Depends(require_permission("job:read"))):
     access.ensure(user, project_id, "read")
     return _subtitle_out(project_id)
+
+
+@router.get("/projects/{project_id}/composition-subtitles/download", response_class=Response)
+def download_subtitle(project_id: int, path: str, user=Depends(require_permission("job:read"))):
+    """独立下载本项目 SRT/VTT，无需本机 FFmpeg 具备字幕烧录能力。"""
+    access.ensure(user, project_id, "read")
+    target = jobfiles.resolve_subtitle(project_id, path)
+    if target is None or jobfiles.relative(target) != f"subtitles/{project_id}/{target.name}":
+        raise HTTPException(status_code=404, detail="这份字幕不在了")
+    try:
+        content, suffix = subtitles.read_checked(target)
+    except subtitles.SubtitleInvalid as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
+    filename = f"subtitle-{project_id}-{target.stem[:8]}" if target.stem.isalnum() and target.stem.isascii() else "subtitle"
+    return Response(content, media_type="application/x-subrip" if suffix == ".srt" else "text/vtt",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}{suffix}"',
+                             "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @router.post("/projects/{project_id}/composition-subtitles",
@@ -155,12 +380,12 @@ def delete_subtitle(project_id: int, path: str,
 @router.post("/projects/{project_id}/episodes/{episode_id}/composition-subtitles/auto",
              response_model=SubtitleFileOut,
              status_code=http_status.HTTP_201_CREATED)
-def auto_generate_subtitle(project_id: int, episode_id: int,
+def auto_generate_subtitle(project_id: int, episode_id: int, fill_missing: bool = True,
                            user=Depends(require_permission("job:submit"))):
     """按一集分镜台词与时长自动生成 `.srt` 字幕文件并加入项目字幕清单。"""
     access.ensure(user, project_id, "write")
     try:
-        generated_path = subtitles.generate_srt_from_shots(project_id, episode_id)
+        generated_path = subtitles.generate_srt_from_shots(project_id, episode_id, fill_missing=fill_missing)
     except subtitles.SubtitleInvalid as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
     out = _subtitle_out(project_id)
@@ -189,8 +414,13 @@ def preview_foley(project_id: int, video: UploadFile = File(...), audio: UploadF
 
 
 @router.get("/projects/{project_id}/foley")
-def get_foley(project_id: int, user=Depends(require_permission("job:read"))):
+def get_foley(project_id: int, catalog: bool = False, revision: str | None = None,
+              user=Depends(require_permission("job:read"))):
     access.ensure(user, project_id, "read")
+    if catalog:
+        return foley_store.catalog(project_id)
+    if revision is not None:
+        return foley_store.read(project_id, revision)
     return foley_store.latest(project_id)
 
 
@@ -198,14 +428,17 @@ def get_foley(project_id: int, user=Depends(require_permission("job:read"))):
 def put_foley(project_id: int, recipe: str = Form(...), stems: list[UploadFile] = File(...),
               user=Depends(require_permission("job:submit"))):
     access.ensure(user, project_id, "write")
-    return foley_store.save(project_id, recipe, {file.filename or "": file for file in stems})
+    files = {file.filename or "": file for file in stems}
+    if len(files) != len(stems):
+        raise HTTPException(422, "拟音分轨名称重复")
+    return foley_store.save(project_id, recipe, files)
 
 
 @router.get("/projects/{project_id}/foley/{revision}/{track}")
 def get_foley_source(project_id: int, revision: str, track: str,
                      user=Depends(require_permission("job:read"))):
     access.ensure(user, project_id, "read")
-    if track not in foley_store.SOURCES:
+    if track not in foley_store.read(project_id, revision)["recipe"]["tracks"]:
         raise HTTPException(404, "拟音源分轨不存在")
     path = foley_store.revision_dir(project_id, revision) / f"source-{track}.wav"
     if not path.is_file():

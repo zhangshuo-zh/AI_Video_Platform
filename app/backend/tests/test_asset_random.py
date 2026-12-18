@@ -776,3 +776,43 @@ def test_character_prompt_includes_recent_project_visuals(as_role, seeded, monke
     for i in range(3, 9):
         assert f"发式{i}号 / 服装{i}号" in hint
     assert "发色、主色调、体型和服饰轮廓" in hint
+
+
+@pytest.mark.parametrize(("provider", "registered"), [
+    ("deepseek", "DeepSeek-api"), ("gemini", "google-gemini"), ("chatgpt", "ChatGPT"),
+])
+def test_disabled_cloud_text_registration_blocks_explicit_and_slot(
+        as_role, seeded, monkeypatch, register_tier, provider, registered):
+    from services import asset_random as ar
+
+    code = "disabled-text-test"
+    register_tier("text", "cloud", registered, code, enabled=False)
+    monkeypatch.setattr(ar.provider_repo, "slot", lambda *a: {"provider": provider, "enabled": 1, "model": code})
+    monkeypatch.setattr(ar, "_resolve_secret", lambda *a: "fake-key")
+    monkeypatch.setattr(ar.chatgpt_plan, "access_token", lambda *a, **kw: "fake-token")
+    monkeypatch.setattr(ar, "_request", lambda *a, **kw: pytest.fail("停用后不应提交"))
+    url = f"/api/projects/{seeded['project_id']}/assets/random-character"
+    client = as_role("editor")
+    for payload in [{"model_code": code, "provider_code": provider}, {}]:
+        result = client.post(url, json={"execution_mode": "cloud", **payload})
+        assert result.status_code == 422 and "停用" in result.json()["detail"]
+
+
+@pytest.mark.parametrize(("mode", "expected_calls"), [("cloud", 1), ("local", 2)])
+def test_ambiguous_service_failure_retries_only_locally(as_role, seeded, monkeypatch, mode, expected_calls):
+    from services import asset_random as ar
+    from services.asset_vision_transport import _VisionError
+
+    calls = []
+
+    def fail(*args):
+        calls.append(args)
+        raise _VisionError(503, "连接中断", unavailable=True)
+
+    provider = "deepseek" if mode == "cloud" else "ollama"
+    monkeypatch.setattr(ar, "_run_" + provider, fail)
+    monkeypatch.setattr(ar.time, "sleep", lambda _: None)
+    result = as_role("editor").post(f"/api/projects/{seeded['project_id']}/assets/random-character", json={
+        "execution_mode": mode, "provider_code": provider, "model_code": "unregistered-model",
+    })
+    assert result.status_code == 503 and len(calls) == expected_calls

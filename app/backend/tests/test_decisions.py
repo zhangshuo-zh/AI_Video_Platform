@@ -5,6 +5,7 @@
 删账号那一段不是原子写，就会在某一天留下"半套转移"。
 所以断言都写具体集合与具体数字，不写 `status_code < 500` 这种永远绿的。
 """
+import re
 import uuid
 from pathlib import Path
 
@@ -212,9 +213,12 @@ def test_三个默认角色的权限点随之减到位():
 
 def test_代码里再也没有引用这两个权限点的地方():
     """撤干净才算撤：留一处 `require_permission('setting:read')` 就是留一扇永远 403 的门。"""
+    # “setting: dict” 是响应字段声明，JS 解构也会出现冒号。只查权限命名空间。
+    retired = re.compile(r"\bsetting:[a-zA-Z_*]")
+    assert retired.search("setting:read") and retired.search("setting:write")
     py = [p.name for p in BACKEND.rglob("*.py")
           if ".venv" not in p.parts and p.parts[-2] != "tests"
-          and "setting:" in p.read_text(encoding="utf-8", errors="ignore")]
+          and retired.search(p.read_text(encoding="utf-8", errors="ignore"))]
     assert py == [], f"还有代码引用已撤的权限点：{py}"
     # 只有两条迁移可以提到它们：0002 的 seed 与 0024 的撤销都是历史事实
     sql = sorted(p.name for p in (BACKEND / "migrations").glob("*.sql")
@@ -224,5 +228,5 @@ def test_代码里再也没有引用这两个权限点的地方():
     # 表现为"按钮再也不出现"，比报错更难查
     js_root = BACKEND.parent / "frontend"
     js = [p.name for p in js_root.rglob("*.js")
-          if "setting:" in p.read_text(encoding="utf-8", errors="ignore")]
+          if retired.search(p.read_text(encoding="utf-8", errors="ignore"))]
     assert js == [], f"前端还在判断已撤的权限点：{js}"

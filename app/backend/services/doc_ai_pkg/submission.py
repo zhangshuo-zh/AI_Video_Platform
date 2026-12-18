@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 import adapters
 import docai
-from db import transaction
 from repositories.jobs import jobs as job_repo
+from .._text_jobs import _commit_text_job
 from ..errors import Conflict
 from .routing import adapt_text_params, text_ai_route
 from .pricing import resolve_text_job_cost
@@ -51,33 +51,15 @@ def _identity(payload, project_id, user_id, operation, doc_id=None):
 def _create_text_job(project_id, episode_id, *, route, prompt, params, refs, cost,
                      user_confirmed_cloud, created_by, identity: _Submission | None) -> sqlite3.Row:
     """三个文本入口均在验价和权限检查后调用，保留各自的输入快照。"""
-    data = {
-        "project_id": project_id,
-        "episode_id": episode_id,
-        "shot_id": None,
-        "capability": "text",
-        "kind": "text",
-        "execution_mode": route["execution_mode"],
-        "provider_code": route["provider"],
-        "model_code": route["model"].code,
-        "adapter_version": adapters.MANIFEST_VERSION,
-        "prompt_snapshot": prompt,
-        "params": params,
-        "input_refs": refs,
-        "priority": 0,
-        "user_confirmed_cloud": user_confirmed_cloud,
-        "created_by": created_by,
-        **cost,
-    }
-    # 远程探活、计价和组装提示词均已完成，短写事务仅保护最终查重与建单。
-    with transaction():
-        if identity is not None:
-            existing = identity.existing()
-            if existing is not None:
-                return existing
-            refs[0]["submission_digest"] = identity.fingerprint
-            data["idempotency_key"] = identity.key
-        return job_repo.create(data)
+    if identity is not None:
+        refs[0]["submission_digest"] = identity.fingerprint
+    job, _ = _commit_text_job(
+        project_id, episode_id, route=route, prompt=prompt, params=params, refs=refs,
+        cost=cost, user_confirmed_cloud=user_confirmed_cloud, created_by=created_by,
+        idempotency_key=identity.key if identity else None,
+        find_existing=identity.existing if identity else None,
+    )
+    return job
 
 
 def submit_project_draft_job(project_id: int, payload, created_by: int | None,

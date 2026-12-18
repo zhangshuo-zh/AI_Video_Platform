@@ -1,0 +1,47 @@
+.ri-panel {
+  min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-card);
+  background: var(--panel); color: var(--ink); font-size: 13px;
+}
+.ri-panel [hidden], [data-issue-screen] [hidden] { display: none !important; }
+.ri-panel summary { cursor: pointer; font-weight: 600; }
+.ri-count { float: right; font-weight: 500; color: var(--ink-2); }
+.ri-panel[open] summary { margin-bottom: 10px; }
+.ri-panel[aria-busy] :is(.ri-toolbar, .ri-editor, .ri-list) { pointer-events: none; opacity: .7; }
+.sd-screen:has(.ri-panel[open]) { position: static; }
+.ri-panel [data-issue-screen] {
+  position: relative; margin: 8px auto; width: 100%; max-width: 760px; aspect-ratio: 16/9;
+  overflow: hidden; background: var(--media-bg); border-radius: var(--r-ctl);
+}
+.ri-panel [data-issue-screen] :is(video,img) {
+  position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; object-fit: contain;
+}
+.ri-layer {
+  position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; z-index: 1;
+  cursor: crosshair; background: transparent; border: 0; outline-offset: -4px;
+}
+.ri-pin {
+  position: absolute; transform: translate(-50%, -50%); min-width: 23px; height: 23px;
+  display: grid; place-items: center; border-radius: 99px; padding: 0 4px; pointer-events: none;
+  background: #ffd269; border: 2px solid white; box-shadow: 0 0 0 2px #211904cf, 0 2px 8px #0006;
+  z-index: 2; color: #311e00; font-size: 12px; font-weight: 700;
+}
+.ri-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ri-row, .ri-editor form {
+  padding: 10px; border-radius: var(--r-ctl); background: var(--panel-2); margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.ri-row p { white-space: pre-wrap; margin: 8px 0; }
+.ri-row.ri-selected { box-shadow: inset 3px 0 var(--accent); }
+.ri-editor form { display: grid; gap: 10px; }
+.ri-editor textarea { width: 100%; resize: vertical; }
+.ri-editor label { display: grid; gap: 4px; flex: 1 1 7em; min-width: 0; font-size: 12px; color: var(--ink-2); }
+.ri-editor input.ctl { width: 100%; min-width: 0; }
+.ri-owner {
+  min-width: 0; max-width: 100%; height: 32px; padding: 0 6px; border: 1px solid var(--line);
+  background: var(--panel); border-radius: var(--r-ctl); font: inherit; color: var(--ink);
+}
+.ri-message:not(:empty) { margin-block: 8px; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .ri-panel { padding: 9px; }
+  .ri-panel .btn { min-height: 34px; }
+}

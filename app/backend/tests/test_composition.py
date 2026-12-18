@@ -180,7 +180,8 @@ def test_镜头与音频的问题同一次说完(fresh_project, people, clean_qu
     assert "音频素材" in text and "文件不在" in text, text
 
 
-def test_音频按镜头起点混入成片(stage):
+@pytest.mark.parametrize("uploaded", [False, True], ids=["job", "uploaded"])
+def test_音频按镜头起点混入成片(stage, as_role, tmp_path, uploaded):
     """音频不是"贴上去就行"：镜头 2 的台词要从镜头 2 的起点开始，
     所以 offset 必须按实际时长累计算；成片验收还要确认音轨真的存在。"""
     for job in stage["jobs"]:
@@ -198,7 +199,13 @@ def test_音频按镜头起点混入成片(stage):
         project_id=stage["project_id"], episode_id=stage["episode_id"],
         shot_id=stage["shot_ids"][1], kind="dialogue", speaker="燧人",
         text="火。", created_by=stage["user_id"])
-    audio_repo.finish(clip["id"], status="ready", path=rel, duration_ms=800)
+    if uploaded:
+        response = as_role("editor").post(f"/api/audio-clips/{clip['id']}/upload",
+                                           files={"file": ("voice.wav", voice.read_bytes(), "audio/wav")})
+        assert response.status_code == 200, response.text
+        rel = response.json()["path"]
+    else:
+        audio_repo.finish(clip["id"], status="ready", path=rel, duration_ms=800)
 
     comp = composition_service.create(
         stage["project_id"], stage["episode_id"], stage["user_id"],
@@ -212,6 +219,40 @@ def test_音频按镜头起点混入成片(stage):
     info = validators.inspect(path)
     assert info["has_audio"]
     assert "aac" in info["audio_codecs"]
+    if uploaded:
+        from zipfile import ZipFile
+        from composition.exporter import build_export_bundle_zip
+
+        import precheck
+        import reviewkit
+
+        project = stage["project_id"]
+        checks = reviewkit.checklist(job_repo.get(comp["job_id"]))
+        assert any(item["label"] == "跨镜连续性" for item in checks["human"])
+        assert reviewkit.HUMAN_ITEMS["video"][0]["label"] == "画面对提示词"
+        result = precheck.composition_precheck(project, stage["episode_id"])
+        duration = view["timeline"]["total_duration_ms"]
+        expected = f"总长 {round(duration / 1000, 1)} 秒"
+        assert duration > 0 and any(i["code"] == "timeline.ok" and expected in i["text"]
+                                    for i in result["items"]), result["items"]
+        frozen = view["timeline"]["audio"][0]
+        assert frozen["path"] == rel and frozen["source_root"] == "files"
+        assert validators.resolve_timeline_audio(project + 1, frozen) is None
+        bundle = tmp_path / "mix.zip"
+        build_export_bundle_zip(comp["id"], bundle)
+        with ZipFile(bundle) as archive:
+            name, = [n for n in archive.namelist() if n.startswith("audio/") and n.endswith(".wav")]
+            assert archive.read(name) == voice.read_bytes()
+        external = validators.resolve_timeline_audio(project, frozen)
+        assert external
+        external.unlink()
+        external.symlink_to(voice)
+        assert validators.resolve_timeline_audio(project, frozen) is None
+        result = precheck.composition_precheck(project, stage["episode_id"])
+        assert any(i["code"] == "timeline.blocking" and i["locate"]["module"] == "audio" for i in result["items"])
+        assert not any(i["code"] == "audio.ok" for i in result["items"])
+        with pytest.raises(validators.MediaInvalid, match="音频素材"):
+            validators.verify_inputs(view["timeline"])
 
 
 # ---------- 字幕（后端有滤镜才谈得上烧） ----------

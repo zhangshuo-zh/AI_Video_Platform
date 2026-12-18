@@ -2,6 +2,20 @@
 from __future__ import annotations
 import adapters
 
+from .state import DOING, DONE, FAILED, NEEDS, PENDING, _stage
+
+
+def audio_stage(audio: dict, wired: dict) -> dict:
+    ready, drafts, failed, queued = (sum(counts.get(key, 0) for counts in audio.values())
+                                     for key in ("ready", "draft", "failed", "queued"))
+    total = ready + drafts + failed + queued
+    state = FAILED if failed else NEEDS if drafts else DOING if queued else DONE if ready else PENDING
+    summary = (f"{ready} 条就绪，{drafts} 条草稿，{queued} 条排队，{failed} 条失败" if total
+               else "未登记音频，可按需添加")
+    return _stage("audio", status=state, done=ready, total=total, pending=drafts + queued,
+                  failed=failed, note=f"{summary}。{_audio_stage_note(wired)}",
+                  entry={"module": "audio", "sub": 0, "action": ""})
+
 
 
 def _audio_wired() -> dict:

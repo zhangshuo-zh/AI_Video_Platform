@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from job_media import SPLICE_MODEL
 from db import read_snapshot
 
 from .common import BILLABLE_WHERE
@@ -18,6 +19,49 @@ def _resource_number(path: str) -> str:
 class JobsCostMixin:
     if TYPE_CHECKING:
         def _scope(self, project_ids: list[int] | None) -> tuple[str, list[int]]: ...
+
+    def video_samples(self, project_id: int, *, route: tuple | None = None) -> list[dict]:
+        """只投影计量字段。相同供应商任务多次取回仅计一次，先去重再按规格分组。"""
+        clause = ""
+        args: list = [project_id]
+        if route:
+            clause = "AND j.execution_mode=? AND j.provider_code=? AND j.model_code=? AND j.engine_instance_id IS ?"
+            args.extend(route)
+        with read_snapshot() as conn:
+            rows = conn.execute(f"""
+                WITH attempts AS (
+                  SELECT j.id,j.execution_mode AS mode,j.provider_code AS provider,j.model_code AS model,
+                         j.engine_instance_id AS instance_id,j.elapsed_ms,
+                         CASE WHEN j.provider_code='ffmpeg' THEN 'splice'
+                              WHEN j.segment_source_json IS NOT NULL THEN 'segment' ELSE 'whole' END AS operation,
+                         CASE WHEN json_valid(j.params_json) THEN j.params_json ELSE '{{}}' END AS p,
+                         i.hourly_price_micros AS rate,i.currency AS engine_currency,
+                         j.currency,j.actual_cost_micros,j.cost_micros,j.billable_status,
+                         {_resource_number("adapter_metrics.prompt_encode_s")} AS encode_s,
+                         row_number() OVER (PARTITION BY j.provider_code,COALESCE(NULLIF(j.provider_request_id,''),j.id)
+                                             ORDER BY j.actual_cost_micros IS NOT NULL DESC,j.id DESC) AS rn
+                    FROM job j LEFT JOIN engine_instance i ON i.id=j.engine_instance_id
+                   WHERE j.project_id=? AND j.capability='video' AND j.status='succeeded'
+                     AND j.elapsed_ms>0 AND j.provider_code NOT IN ('local-import','mock')
+                     AND (j.provider_code!='ffmpeg' OR j.model_code='{SPLICE_MODEL}')
+                     AND (j.shot_id IS NOT NULL OR j.segment_source_json IS NOT NULL) {clause}
+                ), samples AS (
+                    SELECT *, json_extract(p,'$.width') AS width,json_extract(p,'$.height') AS height,
+                           json_extract(p,CASE WHEN operation='splice' THEN '$.frame_count' ELSE '$.frames' END) AS frames
+                      FROM attempts WHERE rn=1
+                )
+                SELECT mode,provider,model,instance_id,operation,width,height,frames,rate,engine_currency,
+                       count(*) AS n,round(avg(elapsed_ms)) AS avg_ms,
+                       sum(encode_s>1) AS cold,sum(encode_s<=1) AS warm,
+                       avg(CASE WHEN encode_s>1 THEN encode_s END) AS cold_s,
+                       avg(CASE WHEN encode_s<=1 THEN encode_s END) AS warm_s,
+                       CASE WHEN count(DISTINCT currency)=1 AND count(currency)=count(*) THEN min(currency) END AS currency,
+                       CASE WHEN count(actual_cost_micros)=count(*) THEN round(avg(actual_cost_micros)) END AS actual,
+                       CASE WHEN count(cost_micros)=count(*) AND min(billable_status IN ('known','pending_reconciliation'))
+                            THEN round(avg(cost_micros)) END AS quoted
+                  FROM samples GROUP BY mode,provider,model,instance_id,operation,width,height,frames
+                 ORDER BY n DESC,mode,provider,model,instance_id,width,height,frames""", args)
+            return [dict(row) for row in rows]
 
     def cost_summary(self, project_ids: list[int] | None) -> dict:
         """按币种 × 能力汇总。金额口径见 `BILLABLE_WHERE`，项目看板共用那一条。"""

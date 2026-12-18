@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """项目生产工作台与镜头工作台的真浏览器验收（0037 P0-5）。
 
 为什么必须单独一个验收脚本而不是只看 pytest：
@@ -12,21 +11,66 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+import secrets
+import shutil
 import sys
+import tempfile
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import model_center_browser_check as mc     # noqa: E402  复用同一套壳
-import proto_cdp_check as P                 # noqa: E402
+import model_center_browser_check as mc
+import proto_cdp_check as P
 
 BASE = mc.BASE
 results: list[tuple[str, bool, str]] = []
+
+
+FORM_RECORDER = """
+window.q = s => document.querySelector(s);
+window.qa = s => [...document.querySelectorAll(s)];
+window.visible = el => !!el && el.getClientRects().length > 0 && !el.disabled;
+"""
+SIGN_RECORDER = FORM_RECORDER + """
+window.signBody = null;
+const send = window.fetch;
+window.fetch = (input, init) => {
+  const url = new URL(input.url || input, location.href);
+  if (url.pathname.endsWith('/review-sign')) window.signBody = JSON.parse(init.body);
+  return send(input, init);
+};
+"""
+
+
+def choose_file(c, selector: str, file: Path):
+    assert file.is_file(), file
+    choose_files(c, selector, [file])
+
+
+def choose_files(c, selector: str, files: list[Path]):
+    """多选文件，或向 webkitdirectory 控件提交一个目录，让 Chrome 实际遍历。"""
+    assert files and (all(p.is_file() for p in files) or (len(files) == 1 and files[0].is_dir())), files
+    root = c.cmd("DOM.getDocument")["root"]["nodeId"]
+    node = c.cmd("DOM.querySelector", nodeId=root, selector=selector)["nodeId"]
+    assert node, selector
+    c.cmd("DOM.setFileInputFiles", nodeId=node, files=[str(p.resolve()) for p in files])
+
+
+def viewport(c, width, height):
+    c.cmd("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=width < 500)
+
+
+def capture(c, folder, name, delay=360):
+    if folder:
+        folder.mkdir(parents=True, exist_ok=True)
+        c.eval(f"new Promise(r=>setTimeout(r,{delay}))")
+        (folder / f"{name}.png").write_bytes(base64.b64decode(c.cmd("Page.captureScreenshot", format="png")["data"]))
 
 
 def check(name, ok, detail=""):
@@ -35,7 +79,7 @@ def check(name, ok, detail=""):
           + (f"  · {detail}" if detail else ""), flush=True)
 
 
-def api(path, token, method="GET", body=None):
+def api(path, token, method="GET", body=None, *, timeout=10):
     """用同一个 admin 会话打接口，把验收要的数据真建出来。
 
     不用 sqlite 直插：那样验的是"我造的数据"，不是"接口能不能造出这条路"。
@@ -44,9 +88,47 @@ def api(path, token, method="GET", body=None):
                                  data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json",
                                           "Cookie": f"fv_session={token}"})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read()
         return json.loads(raw) if raw else {}
+
+
+@contextmanager
+def mutated_frontend(path: str, original: str, change: str):
+    """只修改一次性副本里的一个匹配项，不改工作区，也不影响并发验收。"""
+    with tempfile.TemporaryDirectory(prefix="fv-frontend-") as tmp:
+        frontend = Path(tmp) / "frontend"
+        shutil.copytree(mc.H.FRONTEND, frontend)
+        target = (frontend / path).resolve(strict=True)
+        assert target.is_relative_to(frontend.resolve())
+        source = target.read_text(encoding="utf-8")
+        assert source.count(original) == 1, (path, original)
+        target.write_text(source.replace(original, change), encoding="utf-8")
+        yield frontend
+
+
+@contextmanager
+def isolated_browser(recorder="", *, frontend: Path | None = None):
+    """一次性空库、服务端与浏览器，需要执行队列时在上下文中按需导入 Worker。"""
+    os.environ.update(FASTVIDEO_TEST_SKIP_ENV="1", FASTVIDEO_ALLOW_MOCK="1",
+                      FASTVIDEO_ADMIN_PASSWORD=secrets.token_urlsafe(24))
+    mc.prepare_env(copy_live=False)
+    token = mc.mint_admin_session()
+    service = mc.H.start_service(mc.PORT, frontend=frontend)
+    chrome = None
+    try:
+        mc.wait_server()
+        port = mc.H.free_port()
+        chrome = mc.start_chrome(port)
+        c = P.CDP(mc.H.wait_cdp(port))
+        for name in ("Page", "Runtime", "Network"):
+            c.cmd(name + ".enable")
+        c.cmd("Network.setCookie", name="fv_session", value=token, url=mc.BASE, path="/", httpOnly=True)
+        c.cmd("Page.addScriptToEvaluateOnNewDocument", source=mc.COLLECT_ERRORS + "\n" + recorder)
+        yield c, token
+    finally:
+        mc.H.stop(chrome)
+        mc.H.stop(service)
 
 
 def seed(token):
@@ -361,9 +443,9 @@ def check_timeline_render(cdp, data):
       }};
       window.dispatchEvent(new CustomEvent('app:refresh'));
     }})()""")
-    time.sleep(0.7)
-    P.click(cdp, f'[data-open-comp="{comp_id}"]')
-    time.sleep(0.7)
+    click_when_ready(cdp, f'[data-open-comp="{comp_id}"]')
+    assert wait_for(cdp, f"""!!document.querySelector('[data-composition-id="{comp_id}"] .cp-track-seg.sub')"""), \
+        P.eval_js(cdp, "document.querySelector('#cp-detail-host')?.innerText")
     check("一条跨镜字幕只画一个块，200ms 对白按实际宽度",
           P.eval_js(cdp, """(() => {
             const sub = [...document.querySelectorAll('.cp-track-seg.sub')];
@@ -381,7 +463,7 @@ def check_timeline_render(cdp, data):
 
 MUTATIONS = {
     "goto.js 丢掉审核 job_id": "审核入口精确选中旧版本，完整档案默认折叠",
-    "shot-workbench.js 对比 B 忽略 rework_of_job_id": "返工候选默认对比来源作业",
+    "shot-comparison.js 对比 B 忽略 rework_of_job_id": "返工候选默认对比来源作业",
     "composition.js 对白强制至少 400ms": "一条跨镜字幕只画一个块，200ms 对白按实际宽度",
     "generate.js 对每次提交新建幂等键": "跨刷新重试只建立一条返工作业且实参正确",
     "episode-work.js 忽略已保存的待办游标": "重载工作台保留同组与当前镜头",
@@ -403,6 +485,7 @@ def main():
          "--host", "127.0.0.1", "--port", str(mc.PORT), "--log-level", "warning"],
         cwd=str(mc.BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     data = None
+    worker = chrome = None
     try:
         mc.wait_server()
         worker = subprocess.Popen(
@@ -429,7 +512,6 @@ def main():
             check_timeline_render(cdp, data)
             errors = P.eval_js(cdp, "window.__errs || []")
             check("审核返工没有 JS 异常", not errors, str(errors)[:200])
-            chrome.terminate()
             passed = sum(ok for _, ok, _ in results)
             print(f"\n{passed}/{len(results)} 通过")
             if passed != len(results):
@@ -572,7 +654,7 @@ def main():
               == ["script", "parse", "assets", "storyboard", "video",
                   "audio", "review", "compose", "deliver"])
         check("分镜阶段数字对得上（3 镜）",
-              [s for s in stats["board"]["stages"] if s["key"] == "storyboard"][0]["total"] == 3)
+              next(s for s in stats["board"]["stages"] if s["key"] == "storyboard")["total"] == 3)
         tasks = P.eval_js(cdp, "document.querySelectorAll('#view-root li').length")
         check("「下一步」有真实任务而不是空壳", tasks > 0, f"{tasks} 条")
         audio_in_tasks = P.eval_js(cdp, "(() => {const t=[...document.querySelectorAll("
@@ -595,6 +677,13 @@ def main():
         sections = P.eval_js(cdp, "[...document.querySelectorAll('#view-root .card-head h2')]"
                                   ".map(e => e.textContent.trim())")
         check("镜头工作台八段齐全", len(sections or []) == 8, "／".join(sections or []))
+        check("普通工作台先显示预览，可展开完整档案",
+              P.eval_js(cdp, """(() => {
+                const details = document.querySelector('.sw-other-sections');
+                if (!details || details.open || !document.querySelector('#sw-trim-scrubber')?.offsetWidth) return false;
+                details.querySelector('summary').click();
+                return details.open;
+              })()"""))
         check("设定段把 0037 五栏显示出来",
               P.body_has(cdp, "全景") and P.body_has(cdp, "画面比例"))
         check("引用段点名了这条资产", P.body_has(cdp, "阿昭"))
@@ -770,8 +859,11 @@ def main():
         mc.go(cdp, f"{BASE}/#audio/0")
         time.sleep(1.2)
         audio_text = P.text_of(cdp, "#view-root") or ""
-        check("音频中心顶上摆的是服务端能力表，不是四行写死的话",
-              "这一页现在能干什么" in audio_text
+        check("音频可见能力统计和导入入口", "生成能力" in audio_text and "可提交" in audio_text, audio_text[:100])
+        P.click(cdp, ".audio-cap-panel summary")
+        audio_text = P.text_of(cdp, "#view-root") or ""
+        check("展开音频能力表展示服务端诊断",
+              "生成能力" in audio_text
               and ("没有一类能真正执行" in audio_text
                    or "已经能提交执行" in audio_text),
               audio_text[:70].replace("\n", " "))
@@ -894,7 +986,7 @@ def main():
               if "这一屏不算的" in texts else "没找到那一行")
         check("钱与进度那一行说清口径（本地作业不计价）",
               "计费" in texts and ("不计价" in texts or "CNY" in texts or "USD" in texts),
-              ",".join([w for w in ("计费", "未定价", "不给推算") if w in texts]))
+              ",".join([w for w in ("计费", "未定价", "还差") if w in texts]))
         disk_text = P.text_of(cdp, "#view-root") or ""
         check("磁盘那一行与预检同句：有样本说预计、没样本退回提醒线",
               ("作业目录剩" in disk_text or "读不到作业目录" in disk_text)
@@ -920,6 +1012,16 @@ def main():
               str(team_texts[2])[:80])
 
         # ---------- P2 批量重投卡住的镜头 ----------
+        check("预检定位后保留第 4 集，别集失败不展示本集重投",
+              P.eval_js(cdp, f"""Number(document.querySelector('#pb-episode').value) === {data['ep4']['id']}
+                && !document.querySelector('#pb-retry-failed')"""))
+        P.eval_js(cdp, f"""(() => {{
+          const pick=document.querySelector('#pb-episode'); pick.value='{ep_id}';
+          pick.dispatchEvent(new Event('change', {{bubbles:true}}));
+        }})()""")
+        check("切回第 1 集后可重投当前集的 1 镜",
+              wait_for(cdp, f"""document.querySelector('#pb-retry-failed')?.dataset.episode === '{ep_id}'
+                && document.querySelector('#pb-retry-failed').textContent.includes('（1）')"""))
         retry_seen = P.eval_js(cdp, "(() => { const b = document.querySelector('#pb-retry-failed');"
                                     " return b ? b.textContent.trim() : ''; })()")
         check("失败镜头存在时才有「重投卡住的镜头」那颗钮（只读账号与零失败时不摆）",
@@ -955,13 +1057,12 @@ def main():
               "找到" if "没读数" in mem_line else mem_line[-120:])
 
         est = stats["estimate"]
-        # 推算那一句要么按样本给数、要么明说不给；两种都必须出现其中一种原话，
-        # 不能靠页面上别处有个「分钟」就判过。
-        phrase = "有样本原话" if est["minutes"] is not None else "没样本原话"
-        need = ("按本项目已完成视频作业的均值" if est["minutes"] is not None
-                else "不给推算")
-        check(f"推算值那一句跟着样本走（{phrase}）", need in texts,
-              f"接口 minutes={est['minutes']}｜剩余 {est['remaining_shots']} 镜｜要找「{need}」")
+        # 该项目用 mock 和导入件。检查服务端没有把它们纳入成功整镜，并精确核对页面原因。
+        reason = P.text_of(cdp, "[data-schedule-basis]") or ""
+        check("排期排除模拟、导入和失败作业，页面说明缺少依据",
+              est["minutes"] is None and est["sample_jobs"] == 0 and not est["groups"]
+              and bool(est["basis"]) and reason.strip() == est["basis"],
+              f"成功整镜样本 {est['sample_jobs']}｜剩余 {est['remaining_shots']} 镜｜{reason}")
         nav_counts = P.eval_js(cdp, """(() => {
           const items = [...document.querySelectorAll('.nav-item')];
           const hit = items.filter((a) => a.textContent.includes('统计')).length;
@@ -1022,7 +1123,7 @@ def main():
               bool(plan) == ("留空就与素材同尺寸" in modal), f"plan={bool(plan)}")
 
         # ---------- 窄屏与异常 ----------
-        for hash_, name in (("#production", "项目工作台"), ("#shot/0/a%s" % shot_id, "镜头工作台")):
+        for hash_, name in (("#production", "项目工作台"), (f"#shot/0/a{shot_id}", "镜头工作台")):
             cdp.cmd("Emulation.setDeviceMetricsOverride", width=380, height=760,
                     deviceScaleFactor=1, mobile=True)
             mc.go(cdp, f"{BASE}/{hash_}")
@@ -1039,15 +1140,10 @@ def main():
         check_draft_restore(cdp, token, data)
         check_task_continuation(cdp, token, data)
         check_timeline_render(cdp, data)
-        chrome.terminate()
     finally:
-        try:
-            worker.terminate()
-            worker.wait(timeout=25)
-        except Exception:
-            pass
-        proc.terminate()
-        time.sleep(0.4)
+        mc.H.stop(chrome)
+        mc.H.stop(worker, grace=25)
+        mc.H.stop(proc)
 
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"\n{passed}/{len(results)} 通过")

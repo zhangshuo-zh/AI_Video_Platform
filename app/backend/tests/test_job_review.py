@@ -265,13 +265,14 @@ def test_审核队列超过200条时仍保留较早待签作业(as_role, fresh_p
             "UPDATE job SET status = 'succeeded', result_paths_json = ? WHERE id = ?",
             [(json.dumps([f"mock/{jid}.png"]), jid) for jid in created_ids],
         )
-    manifest_read = Mock(wraps=jobfiles.artifacts)
+    manifest_read = Mock(wraps=jobfiles.artifacts_many)
     single_sign_query = Mock(side_effect=AssertionError("队列应走批量签字读取"))
-    monkeypatch.setattr(jobfiles, "artifacts", manifest_read)
+    monkeypatch.setattr(jobfiles, "artifacts_many", manifest_read)
     monkeypatch.setattr(reviews, "signs", single_sign_query)
     monkeypatch.setattr(reviews, "counts", single_sign_query)
     queue = c.get(f"/api/projects/{pid}/job-reviews").json()
     assert len(queue) == 202
     assert created_ids[0] in {item["job_id"] for item in queue}
-    assert manifest_read.call_count == len(queue)
+    manifest_read.assert_called_once()
+    assert len(manifest_read.call_args.args[0]) == len(queue)
     single_sign_query.assert_not_called()

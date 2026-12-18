@@ -11,6 +11,21 @@ from .common import CLEAR_LEASE_SQL, EXPIRED_LEASE_SQL, JobStateConflict, _check
 
 class JobsStateMixin:
 
+    def splice_progress(self, job_id: int, worker_id: str, progress: float) -> bool:
+        with get_conn() as conn:
+            return conn.execute(f"""
+                UPDATE job SET progress=? WHERE id=? AND worker_id=? AND status='running'
+                    AND NOT {EXPIRED_LEASE_SQL}""", (progress, job_id, worker_id)).rowcount == 1
+
+    def finish_splice(self, job_id: int, worker_id: str, metadata: dict) -> None:
+        """与 succeed 共用写事务，取消、丢租或后续提交失败时一起回滚。"""
+        with get_conn() as conn:
+            cur = conn.execute(f"""
+                UPDATE job SET progress=1, params_json=? WHERE id=? AND worker_id=?
+                    AND status='running' AND NOT {EXPIRED_LEASE_SQL}""",
+                (json.dumps(metadata, ensure_ascii=False), job_id, worker_id))
+            _require_owned(cur, job_id, worker_id, "splice")
+
     def succeed(self, job_id: int, worker_id: str, log_path: str,
                 result_paths: list[str], elapsed_ms: int, return_code: int = 0,
                 resources: dict | None = None,

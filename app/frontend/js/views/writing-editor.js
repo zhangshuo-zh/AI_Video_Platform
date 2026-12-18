@@ -6,7 +6,6 @@ import { editor, selection } from './writing-state.js';
 import { bindMatchedAssets } from './writing-matched-assets.js';
 import { api } from '../api.js';
 import { setEditSession } from '../edit-session.js';
-import { setSub, setParam } from '../navstate.js';
 import { bindRewrite } from './writing-rewrite.js';
 import { bindExtraction } from './writing-extraction.js';
 import { runAiSummaryExtract, cancelSummary } from './writing-summary.js';
@@ -284,7 +283,7 @@ function mountEditor(root, tab, refresh, resetEditor) {
       if (brief?.dirty() && !(await brief.save())) return;
       if (editor.dirty) await save();
     },
-    discard: resetEditor, cancel: () => { setSub('writing', tab); setParam('writing', undefined); window.dispatchEvent(new CustomEvent('app:refresh')); },
+    discard: resetEditor,
   });
   saveBtn?.addEventListener('click', save);
   ta.addEventListener('keydown', (e) => {
@@ -324,8 +323,8 @@ function mountEditor(root, tab, refresh, resetEditor) {
   });
   bindVersions(root, docId);
   bindRewrite(root, ta, docId);
-  bindExtraction(root, docId);
-  return () => { brief?.dispose(); dispose(); };
+  const disposeExtraction = bindExtraction(root, docId, save);
+  return () => { disposeExtraction?.(); brief?.dispose(); dispose(); };
 }
 
 function bindBrief(root, ta, docId) {

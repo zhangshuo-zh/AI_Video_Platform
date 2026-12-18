@@ -90,6 +90,7 @@ class RolePermIn(BaseModel):
 class AuthProfileOut(BaseModel):
     model_config = ConfigDict(extra="allow")
     user: dict[str, Any]
+    pilots: dict[str, bool] = Field(default_factory=dict)
     roles: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
 

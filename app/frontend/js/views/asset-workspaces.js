@@ -1,5 +1,6 @@
 import { store } from '../store.js';
-import { getSub, setSub } from '../navstate.js';
+import { gotoEntry } from '../goto.js';
+import { getSub } from '../navstate.js';
 
 /**
  * 资产中心三个工作区的公共件。
@@ -24,31 +25,9 @@ export const wsIndex = () => Math.min(WORKSPACES.length - 1, Math.max(0, getSub(
 
 export const wsKey = () => WORKSPACES[wsIndex()].key;
 
-export function setWsIndex(i) { setSub('assets', i); }
+export function setWsIndex(sub) { gotoEntry({ module: 'assets', sub }); }
 
-/**
- * 「到创作工作区改**这一条**」的交棒。
- *
- * 为什么不走 navstate 的 params：`#assets/1/a57` 里那个 `a57` 是**详情页**的深链，
- * 渲染分发看到它就整页交给 asset-detail.js 了。创作页要的是"选中目标资产那一格"，
- * 是同一模块里的另一个状态——把两件事挤进一个参数，结果就是上一轮那种
- * 「点了『去资产创作改』却停在资产库详情」的错觉。
- *
- * 也不进地址栏：它是一次交棒，刷新之后不该再弹一次（和分镜→生成中心的
- * `jobPrefill` 同一个道理，见 navstate.js 顶上那段注释）。
- */
-let studioTarget = null;
-
-export function setStudioTarget(assetId, variantId = null) {
-  studioTarget = { projectId: store.currentId, assetId: Number(assetId), variantId };
-}
-
-/** 一次交棒，只在发起跳转的项目里生效。 */
-export function takeStudioTarget(projectId) {
-  const target = studioTarget;
-  studioTarget = null;
-  return target?.projectId === projectId ? target : null;
-}
+export { takeStudioTarget } from '../navstate.js';
 
 /**
  * 「现在有没有人在推队列」那一枚 chip。资产库与资产创作共用一份写法：

@@ -18,8 +18,8 @@ const TONE = {
   missing_slots: 'gray',
 };
 
-export async function openCharacterQaDialog({ projectId }) {
-  if (!projectId) return;
+export async function openCharacterQaDialog({ projectId, signal }) {
+  if (!projectId || signal?.aborted) return;
   const host = document.createElement('div');
   host.className = 'modal';
   host.innerHTML = `
@@ -45,7 +45,14 @@ export async function openCharacterQaDialog({ projectId }) {
   let activeFilter = '';
   let report = null;
 
-  const close = () => host.remove();
+  const owner = new AbortController();
+  const refresh = host.querySelector('#qa-refresh');
+  const close = () => {
+    signal?.removeEventListener('abort', close);
+    owner.abort();
+    host.remove();
+  };
+  signal?.addEventListener('abort', close, { once: true });
   bindModalDismiss(host, close);
   host.querySelector('#qa-close')?.addEventListener('click', close);
 
@@ -98,13 +105,20 @@ export async function openCharacterQaDialog({ projectId }) {
   }
 
   async function scan() {
+    if (refresh.disabled || owner.signal.aborted) return;
+    refresh.disabled = true;
+    report = null;
+    tabsEl.replaceChildren();
     summaryEl.innerHTML = '<span class="t-dim">正在扫描项目角色成图（表情撞脸 / 顶部留白 / 关键视图）…</span>';
     listEl.innerHTML = '';
     try {
-      report = await api.characterQa(projectId);
-      renderReport();
+      report = await api.characterQa(projectId, { signal: owner.signal });
+      if (!owner.signal.aborted) renderReport();
     } catch (err) {
+      if (owner.signal.aborted) return;
       summaryEl.innerHTML = `<span class="t-bad">质检扫描失败：${escapeHtml(err?.message || '未知错误')}</span>`;
+    } finally {
+      refresh.disabled = false;
     }
   }
 
@@ -121,6 +135,7 @@ export async function openCharacterQaDialog({ projectId }) {
     close();
     if (id) openDetail('assets', id);
   });
-  host.querySelector('#qa-refresh')?.addEventListener('click', scan);
-  await scan();
+  refresh.addEventListener('click', scan);
+  void scan();
+  return host;
 }

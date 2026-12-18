@@ -1,12 +1,13 @@
 // The browser and tools/render_foley.py use the same 48 kHz timeline.
 export const rate = 48000;
 const clip = (x) => Math.max(0, Math.min(1, x));
-export const trackGroups = { surf: ['surf'], wind: ['wind'], action: ['steps', 'cloth', 'disc'], ring: ['ring'] };
-
-export function renderFoley(recipe, inputs, solo) {
+export function renderFoley(recipe, groups, inputs, solo) {
+  const channels = Object.entries(groups).filter(([name]) => !solo || name === solo);
+  const needed = new Set(channels.flatMap(([, group]) => group.members));
   const count = Math.round(recipe.duration * rate);
   const tracks = {};
   for (const [name, settings] of Object.entries(recipe.tracks)) {
+    if (!needed.has(name)) continue;
     const source = inputs[name];
     if (source.length !== count * 2) throw new Error(name + ' 的时长与清单不符');
     let peak = 0;
@@ -30,7 +31,7 @@ export function renderFoley(recipe, inputs, solo) {
   }
   const moves = [];
   for (const cue of recipe.cues) {
-    if (cue.at === cue.original_at) continue;
+    if (cue.at === cue.original_at || !needed.has(cue.track)) continue;
     const [start, end] = cue.source.map((time) => Math.round(time*rate));
     const target = start + Math.round((cue.at-cue.original_at)*rate);
     if (start < 0 || end <= start || end > count || target < 0 || target+end-start > count) {
@@ -49,7 +50,9 @@ export function renderFoley(recipe, inputs, solo) {
   }
 
   const [dipStart, dipRelease, dipEnd, dipAttack, depth] = recipe.ambience_dip;
-  const [tailStart, tailDuration] = recipe.ring_tail;
+  const buses = channels.map(([, group]) => ({
+    ...group, samples: group.members.map((name) => tracks[name]),
+  }));
   const output = new Float64Array(count*2);
   let peak = 0;
   for (let i = 0; i < count; i++) {
@@ -63,16 +66,21 @@ export function renderFoley(recipe, inputs, solo) {
         : clip(relative/attack)*clip((span-relative)/release));
     }
     const ambience = (1-depth*clip((t-dipStart)/dipAttack)*clip((dipEnd-t)/dipRelease))*10**(-duckDb/20);
-    const tail = (.5+.5*Math.cos(Math.PI*clip((t-tailStart)/tailDuration)))**.8;
-    for (let c = 0; c < 2; c++) {
-      const j = i*2+c;
-      const surf = solo && solo !== 'surf' ? 0 : tracks.surf[j];
-      const wind = solo && solo !== 'wind' ? 0 : tracks.wind[j];
-      const action = solo && solo !== 'action' ? 0 : tracks.steps[j]+tracks.cloth[j]+tracks.disc[j];
-      const ring = solo && solo !== 'ring' ? 0 : tracks.ring[j]*tail;
-      output[j] = ((surf+wind)*ambience+action+ring)*clip(t/.025)*clip((recipe.duration-t)/.4);
-      peak = Math.max(peak, Math.abs(output[j]));
+    const edge = clip(t/.025)*clip((recipe.duration-t)/.4);
+    for (const {samples, duck, tail} of buses) {
+      let gain = duck ? ambience : 1;
+      if (tail) gain *= (.5+.5*Math.cos(Math.PI*clip((t-tail[0])/tail[1])))**.8;
+      let left = 0, right = 0;
+      for (const sample of samples) {
+        left += sample[2*i];
+        right += sample[2*i+1];
+      }
+      output[2*i] += left * gain;
+      output[2*i+1] += right * gain;
     }
+    output[2*i] *= edge;
+    output[2*i+1] *= edge;
+    peak = Math.max(peak, Math.abs(output[2*i]), Math.abs(output[2*i+1]));
   }
   return {output, gain: (peak ? .72/peak : 1)*10**((recipe.master_gain_db ?? 0)/20)};
 }

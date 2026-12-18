@@ -10,9 +10,8 @@
    所以 `STAGES` 只是一张展示顺序表，`stage.status` 由数据算出，
    上游没做完也不拦下游（先建资产再写剧本同样合法）。真正会拦人的只有
    `precheck`（提交与合成那两道），那是另一回事。
-2. **数字只有一个出处**。镜头数走 `shot_gaps()`，视频数走 `job_status_by_shot()`，
-   签字数走 `unsigned_succeeded_videos()`，成片走 `composition_delivery()`；
-   这里不重抄任何一条 SQL 口径，也不自己数 `len(list)` 之外的东西。
+2. **数字只有一个出处**。分镜、资产和当前审核待办走 episode_progress，
+   合成与交付走 episode_deliveries，签字和可用产物均按 artifact_state 解析。
 3. **没接线的东西不许给动作**，但**先要问清楚"现在接没接"**。
    `runners.build()` 里配音（`_voxcpm`）与音乐（`_ace_step`）**都已有分支**，
    口型的 Rhubarb 没接。所以"没接线"这句话不能写死——它要由 `_audio_wired()`

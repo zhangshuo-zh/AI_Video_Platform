@@ -1,16 +1,18 @@
+import { episodeTarget, episodeTargetHtml, bindEpisodeTarget, resolveEpisode } from './writing-episode-target.js';
+import { readUtf8File } from '../text-file.js';
 import { submitTextJob } from '../submission.js';
 import { charCount, SHARED_DOC_PRESETS, TAB_KIND, isAiTerminal } from './writing-shared.js';
 import { escapeHtml, run, bindModalDismiss } from '../util.js';
 import { runAiSummaryExtract, cancelSummary } from './writing-summary.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { selection, clearEditor } from './writing-state.js';
+import { clearEditor } from './writing-state.js';
 import { modelGridHtml, syncModelGrid } from './writing-model-picker.js';
 import { documentPriceHtml } from './writing-pricing.js';
 import { paintAssetPicker, paintReferencePicker } from './writing-context-picker.js';
 import { publicStatus } from '../validation.js';
 import { closeAi } from './writing-rewrite.js';
-import { openDetail } from '../router.js';
+import { gotoEntry } from '../goto.js';
 
 // 项目级 AI 起草（分集右侧「+」）。和文档内改写分开：起草提交前不创建文档，
 // 结果只进结构化预览，确认保存才落盘。jobId 一旦拿到就只认它。
@@ -39,7 +41,12 @@ const ND_ENDINGS = [
   '西西弗斯式回到原点',
 ];
 
-function bindNewDocument(root, tab, refresh, resetEditor) {
+function openCreatedDocument(created, tab, project, onEnter) {
+  gotoEntry({ module: 'writing', sub: tab, project_id: project, episode_id: created.episode_id,
+    param: created.id, onEnter });
+}
+
+function bindNewDocument(root, tab, resetEditor) {
   /* ---------- 新建（弹窗）：分集默认 AI 起草，切换可导入外部稿件；共用直接手动新建 ---------- */
   const modal = root.querySelector('#nd-modal');
   if (modal) {
@@ -61,7 +68,24 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
     const aiPane = root.querySelector('#nd-pane-ai');
     const BODY_PLACEHOLDER_MANUAL = '可以先空着，建好再写';
     const BODY_PLACEHOLDER_IMPORT = '请粘贴外部小说／剧本正文，或点击右上角导入 .txt / .md 文件';
+    const project = store.currentId;
+    const targetField = root.querySelector('#nd-target');
     let newDocTargetEpId = null;
+    let target = null;
+    let reader = null;
+    let saving = false;
+    const active = () => !modal.hidden && modal.isConnected && project === store.currentId;
+    function paintTarget() {
+      targetField.hidden = !target;
+      targetField.innerHTML = target ? episodeTargetHtml('nd', target, { shared: true }) : '';
+      if (target) bindEpisodeTarget(targetField, target);
+    }
+    function abortRead() {
+      reader?.abort();
+      reader = null;
+      bodyEl.readOnly = false;
+      saveBtn.disabled = false;
+    }
 
     const setManualError = (text) => {
       if (manualErrorEl) manualErrorEl.textContent = text || '';
@@ -71,27 +95,28 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
       bodyCountEl.textContent = `${charCount(bodyEl.value).toLocaleString('en-US')} 字`;
     };
     const syncManualPane = () => {
-      const isEpisode = newDocTargetEpId != null;
-      if (summaryRowEl) summaryRowEl.hidden = !isEpisode;
-      if (fileBtn) fileBtn.hidden = !isEpisode;
+      const importing = Boolean(target) || newDocTargetEpId != null;
+      if (summaryRowEl) summaryRowEl.hidden = !importing;
+      if (fileBtn) fileBtn.hidden = false;
       if (bodyEl) {
-        bodyEl.classList.toggle('is-import', isEpisode);
-        bodyEl.rows = isEpisode ? 12 : 5;
-        bodyEl.placeholder = isEpisode ? BODY_PLACEHOLDER_IMPORT : BODY_PLACEHOLDER_MANUAL;
+        bodyEl.classList.toggle('is-import', importing);
+        bodyEl.rows = importing ? 12 : 5;
+        bodyEl.placeholder = importing ? BODY_PLACEHOLDER_IMPORT : BODY_PLACEHOLDER_MANUAL;
       }
-      if (saveBtn) saveBtn.textContent = isEpisode ? '导入并保存' : '建这份文档';
+      if (saveBtn) saveBtn.textContent = importing ? '导入并保存' : '建这份文档';
     };
 
     const close = () => {
+      if (saving) return;
+      abortRead();
       closeNewDraft(root);
-      saveBtn.disabled = false;
     };
 
     const setMode = (mode, { focusTitle = false } = {}) => {
       const isAi = mode === 'ai';
       const isEpisode = newDocTargetEpId != null;
       // 分集新建的两个 Tab 都保持宽模式，切换时宽度不跳；全项目共用保持紧凑宽度。
-      boxEl?.classList.toggle('wide', isAi || isEpisode);
+      boxEl?.classList.toggle('wide', isAi || isEpisode || Boolean(target));
       syncManualPane();
       if (manualPane) manualPane.hidden = isAi;
       if (aiPane) aiPane.hidden = !isAi;
@@ -121,17 +146,21 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
       });
     };
 
-    const openNewDoc = (presetEpId, groupLabel) => {
+    const openNewDoc = (presetEpId, groupLabel, importing = false) => {
+      abortRead();
       cancelSummary(summaryEl);
       newDocTargetEpId = presetEpId;
-      headEl.textContent = groupLabel ? `新建文档 · ${groupLabel}` : '新建文档';
-      titleEl.value = ''; bodyEl.value = '';
+      target = importing ? episodeTarget(store.episodes) : null;
+      paintTarget();
+      headEl.textContent = importing ? `导入${tab === 1 ? '剧本' : '小说'}原稿`
+        : groupLabel ? `新建文档 · ${groupLabel}` : '新建文档';
+      titleEl.value = ''; delete titleEl.dataset.fileTitle; bodyEl.value = '';
       if (summaryEl) summaryEl.value = '';
       if (fileInput) fileInput.value = '';
       setManualError('');
       updateBodyCount();
-      titlePresetsEl.hidden = newDocTargetEpId != null;
-      if (newDocTargetEpId == null) renderTitlePresets();
+      titlePresetsEl.hidden = importing || newDocTargetEpId != null;
+      if (!titlePresetsEl.hidden) renderTitlePresets();
       if (ndDraft?.timer) clearTimeout(ndDraft.timer);
       ndDraft = null;
       ndDraftOptionsSeq += 1;
@@ -144,7 +173,8 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
         setMode('ai');
         startNdDraftSetup(root);
       } else {
-        setMode('manual', { focusTitle: true });
+        setMode('manual', { focusTitle: !importing });
+        if (importing) fileBtn.focus();
       }
     };
 
@@ -164,23 +194,42 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
       });
     });
     fileBtn?.addEventListener('click', () => fileInput?.click());
-    fileInput?.addEventListener('change', () => {
+    fileInput?.addEventListener('change', async () => {
       const file = fileInput.files && fileInput.files[0];
       if (!file) { fileInput.value = ''; return; }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const text = typeof reader.result === 'string' ? reader.result : '';
-        if (bodyEl) bodyEl.value = text;
+      fileInput.value = '';
+      abortRead();
+      const current = reader = new AbortController();
+      bodyEl.readOnly = saveBtn.disabled = true;
+      try {
+        if (!/\.(txt|md)$/i.test(file.name)) throw new Error('请选择 .txt 或 .md 文件。');
+        if (!file.size) throw new Error('文件为空，请重新选择。');
+        const text = await readUtf8File(file, current.signal);
+        if (reader !== current || !active()) return;
+        if (!text.trim() || text.includes('\0')) throw new Error('未找到有效的正文内容。');
+        bodyEl.value = text;
         updateBodyCount();
         setManualError('');
-        if (titleEl && !titleEl.value.trim()) {
-          const base = String(file.name || '').replace(/\.(txt|md)$/i, '').trim().slice(0, 80);
-          if (base) titleEl.value = base;
+        if (!titleEl.value.trim() || titleEl.value === titleEl.dataset.fileTitle) {
+          titleEl.value = String(file.name).replace(/\.(txt|md)$/i, '').trim().slice(0, 80);
+          titleEl.dataset.fileTitle = titleEl.value;
         }
-      };
-      reader.onerror = () => setManualError('读取文件失败，请重试');
-      reader.onloadend = () => { fileInput.value = ''; };
-      reader.readAsText(file, 'utf-8');
+        if (target) {
+          const input = targetField.querySelector('input');
+          input.placeholder = titleEl.value.slice(0, 60) || '默认使用文档标题';
+        }
+      } catch (err) {
+        if (reader === current && active()) setManualError(err.message + (bodyEl.value ? '原正文已保留。' : ''));
+      } finally {
+        if (reader === current) {
+          reader = null;
+          bodyEl.readOnly = saveBtn.disabled = false;
+        }
+      }
+    });
+    root.querySelector('#doc-import')?.addEventListener('click', () => openNewDoc(null, '', true));
+    titleEl.addEventListener('input', () => {
+      if (target) targetField.querySelector('input').placeholder = titleEl.value.trim().slice(0, 60) || '默认使用文档标题';
     });
 
     // 分组右侧的「+」与空态里的「＋ 新建」都走这里：记录目标分组后直接开新建文档弹窗
@@ -204,9 +253,10 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
     const create = async () => {
       const title = titleEl.value.trim();
       if (!title) { titleEl.focus(); return; }
-      const isEpisode = newDocTargetEpId != null;
+      if (reader || saving || !active()) return;
+      const importing = Boolean(target) || newDocTargetEpId != null;
       const content = bodyEl.value;
-      if (isEpisode && !content.trim()) {
+      if (importing && !content.trim()) {
         const msg = '请先贴入或导入正文内容';
         setManualError(msg);
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: 'warn' } }));
@@ -214,22 +264,30 @@ function bindNewDocument(root, tab, refresh, resetEditor) {
         return;
       }
       setManualError('');
-      const summary = isEpisode ? String(summaryEl?.value || '').trim() : '';
+      const summary = importing ? String(summaryEl?.value || '').trim() : '';
       let created = null;
-      const ok = await run('新建', async () => {
-        created = await api.createDocument(store.currentId, {
-          episode_id: newDocTargetEpId,
+      saving = true;
+      manualPane.querySelector('.modal-body').inert = true;
+      modeTabsEl.inert = true;
+      const ok = await run(target ? '导入' : '新建', async () => {
+        const episodeId = target
+          ? await resolveEpisode(target, title, active, paintTarget)
+          : newDocTargetEpId;
+        if (!active()) return;
+        created = await api.createDocument(project, {
+          episode_id: episodeId,
           kind: TAB_KIND[tab],
           title,
           content,
           summary,
         });
       }, { btn: saveBtn });
-      if (!ok || !created) return;           // 失败时弹窗留着，填的字还在
+      saving = false;
+      manualPane.querySelector('.modal-body').inert = false;
+      modeTabsEl.inert = false;
+      if (!ok || !created || !active()) return;
       close();
-      resetEditor();
-      selection.pickedDocId = created.id;
-      refresh();
+      openCreatedDocument(created, tab, project, resetEditor);
     };
     saveBtn?.addEventListener('click', create);
     root.querySelector('#nd-cancel')?.addEventListener('click', close);
@@ -814,12 +872,10 @@ async function saveNdDraftDocument(root) {
       content: String(form.content || ''),
     });
     if (!created || created.id == null) throw new Error('后端没有返回新文档 id');
-    const newId = created.id;
+    if (ndDraft !== target) return;
     closeNewDraft(root);
-    clearEditor();
-    closeAi();
-    selection.pickedDocId = newId;
-    openDetail('writing', newId);
+    openCreatedDocument(created, target.kind === 'script' ? 1 : 0, target.pid,
+      () => { clearEditor(); closeAi(); });
   } catch (err) {
     if (ndDraft !== target) return;
     target.busy = false;

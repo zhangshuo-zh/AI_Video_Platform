@@ -2,7 +2,7 @@
 from ..errors import JobInvalid
 from models import CAPABILITIES, CostBucket, CostCurrencyOut, CostSummaryOut, LocalCostOut
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from model_pricing import amount_micros
 from repositories.jobs import jobs as job_repo
 from repositories.jobs_parts.common import JobStateConflict as _RepoStateConflict
 from .errors import JobMissing
@@ -29,8 +29,7 @@ def _cost_of(payload, mode: str, created_by: int | None) -> dict:
         if estimate is None:
             raise JobInvalid("云端作业必须带预计成本（数量、单位、单价、币种与价格来源）")
         quantity = estimate.quantity
-        cost_micros = int((quantity * Decimal(estimate.unit_price_micros))
-                          .quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        cost_micros = amount_micros(estimate)
         snapshot = {
             "quantity": str(quantity),
             "unit": estimate.unit,

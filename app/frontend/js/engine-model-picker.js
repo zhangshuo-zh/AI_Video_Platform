@@ -1,3 +1,4 @@
+import { modelSpec } from './model-submission.js';
 import { escapeHtml } from './util.js';
 
 const STORAGE_PREFIX = 'anim_model_choice_';
@@ -26,8 +27,8 @@ export function supportsRefImage(opt) {
   if (opt?.provider === 'mock') return true; // 内置测试假适配器兼作图生图流程验收
   const models = Array.isArray(opt?.models) ? opt.models : [];
   if (!models.length) return true;
-  const matched = models.find((m) => m.code === opt.model);
-  if (!matched) return true;
+  const matched = modelSpec(opt);
+  if (!matched) return false;
   const params = Array.isArray(matched.params) ? matched.params : [];
   if (!params.length) return true;
   return params.some((p) => p?.name === 'image');
@@ -168,7 +169,7 @@ export function attachEngineFilter(modelSel, options = [], cfg = {}) {
       const isBad = BAD_HEALTH.has(o.health_state);
       const warn = isBad
         ? (o.backend === 'local' && o.provider === 'ollama'
-          ? '（未启动，将自动拉起）'
+          ? '（本机管理员可尝试自动启动）'
           : `（${healthLabel[o.health_state] || '不可用'}）`)
         : (o.validation_state === 'ok' ? '（已验证）' : '');
       const refSuffix = noRef ? '（不支持参考图）' : '';

@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import BinaryIO, cast, get_args
 
 import asset_studio
-import jobfiles
+from file_state import same_file_version
 from config import FILES_DIR
 from db import transaction
-from repositories import asset_images
+from repositories import asset_images, training_supplements
 from imagetypes import ALLOWED_TYPES, MAX_IMAGE_BYTES, is_heic, looks_like
 from log import get_logger
 from models import AssetImagePurposeIn, AssetInboxSlot, AssetReferenceReplacementIn, AssetOut, VariantOut
@@ -22,11 +22,12 @@ from paths import listdir_empty, resolve_within
 from repositories.content import ImageSlotDataError, _images_of, assets, shots
 from repositories.content import variants as variant_repo
 from repositories.jobs import jobs as job_repo
-from repositories.reviews import reviews
 from repositories.production import production
 
+from .artifact_state import load_artifact_states
 from .content_operations import ContentOperationError
 from .jobs import shot_variant_ids
+from .frame_references import asset_frame_path, reference_uses
 
 INBOX_DIR = FILES_DIR.parent / "inbox"
 _INBOX_SUFFIXES = "|".join(get_args(AssetInboxSlot))
@@ -85,7 +86,7 @@ def delete_asset(asset_id: int, refs) -> None:
             raise ContentOperationError(status_code=404, detail="资产不存在")
         # 清单解析与"删文件只允许删 FILES_DIR 里面"这两件事都已有出处
         # （`_images_of` 认坏 JSON、`remove_imported_file` 走 `resolve_within`）。
-        images = _images_of(row)
+        images = list(_images_of(row)) + training_supplements.files(asset=asset_id)
         assets.delete(asset_id)
 
     for rel in images:
@@ -193,8 +194,7 @@ def _store_inbox_image(asset_id: int, project_id: int, is_manager: bool,
 
 def _same_inbox_file(inbox_fd: int, filename: str, original: os.stat_result) -> bool:
     current = os.stat(filename, dir_fd=inbox_fd, follow_symlinks=False)
-    return (os.path.samestat(original, current) and original.st_size == current.st_size
-            and original.st_mtime_ns == current.st_mtime_ns)
+    return same_file_version(original, current)
 
 
 def _import_inbox_file(inbox_fd: int, filename: str, asset_id: int, slot: AssetInboxSlot | None,
@@ -352,57 +352,20 @@ def set_image_purpose(asset_id: int, payload: AssetImagePurposeIn) -> None:
             purposes.pop(payload.path, None)
         asset_images.save_purposes(conn, asset_id, variant_id, purposes)
 
-_FRAME_KEYS = {"first_frame_image": "image", "last_frame_image": "last_frame_image"}
-
-
-def _asset_frame_path(value: str, asset_id: int) -> str | None:
-    if not isinstance(value, str) or not value:
-        return None
-    for prefix in ("/api/files/", "/files/", "files/"):
-        if value.startswith(prefix):
-            value = value[len(prefix):]
-            break
-    path = Path(value)
-    if path.is_absolute():
-        parent = next((root for root in (FILES_DIR.absolute(), FILES_DIR.resolve()) if path.is_relative_to(root)), None)
-        if parent is None:
-            return None
-        path = path.relative_to(parent)
-    if len(path.parts) != 2 or path.parts[0] != str(asset_id) or path.name == "..":
-        return None
-    return path.as_posix()
-
-
-def _reference_uses(project_id: int, asset_id: int) -> list[dict]:
-    uses = []
-    for row in job_repo.video_reference_receipts(project_id):
-        receipt = json.loads(row["resources_json"])
-        for field, key in _FRAME_KEYS.items():
-            path = _asset_frame_path(receipt.get(key, ""), asset_id)
-            if path:
-                current = row[field] or ""
-                replaceable = not current or _asset_frame_path(current, asset_id) == path
-                uses.append({**{name: row[name] for name in ("job_id", "shot_id", "seq",
-                                                            "episode_id", "episode_seq")},
-                             "path": path, "field": field, "current": current if replaceable else "",
-                             "replaceable": replaceable})
-    return uses
-
-
 def asset_reference_usage(project_id: int, asset_id: int) -> list[dict]:
-    uses = _reference_uses(project_id, asset_id)
-    signs = reviews.signs_by_targets("job", {row["job_id"] for row in uses})
+    uses = reference_uses(project_id, asset_id)
+    jobs = job_repo.get_many({row["job_id"] for row in uses}, with_derived=False)
+    states = load_artifact_states(jobs.values(), project_id=project_id)
     available = {path for path in {row["path"] for row in uses}
                  if (target := resolve_within(FILES_DIR, path)) is not None and target.is_file()}
     return [{**row, "image_available": row["path"] in available,
-             "signed": any(sign["decision"] == "approved"
-                                 for sign in signs.get(row["job_id"], []))}
+             "signed": row["job_id"] in states and states[row["job_id"]].approved}
             for row in uses]
 
 
 def replace_asset_references(project_id: int, asset_id: int,
                              payload: AssetReferenceReplacementIn) -> int:
-    if _asset_frame_path(payload.old_path, asset_id) != payload.old_path:
+    if asset_frame_path(payload.old_path, asset_id) != payload.old_path:
         raise ContentOperationError(422, "旧图路径不属于这条资产")
     if payload.new_path == payload.old_path:
         raise ContentOperationError(422, "请选择另一张图")
@@ -415,9 +378,9 @@ def replace_asset_references(project_id: int, asset_id: int,
             registered.update(_images_of(variant))
         target = resolve_within(FILES_DIR, payload.new_path)
         if (target is None or not target.is_file()
-                or _asset_frame_path(payload.new_path, asset_id) != payload.new_path):
+                or asset_frame_path(payload.new_path, asset_id) != payload.new_path):
             raise ContentOperationError(422, "替换图必须属于这条资产且仍可读取")
-        uses = _reference_uses(project_id, asset_id)
+        uses = reference_uses(project_id, asset_id)
         prior_frames = {(row["shot_id"], row["field"]) for row in uses if row["path"] == payload.new_path}
         eligible = {(row["shot_id"], row["field"], row["current"])
                     for row in uses
@@ -435,14 +398,20 @@ def replace_asset_references(project_id: int, asset_id: int,
 
 
 def character_appearances(project_id: int, asset_id: int) -> list[dict]:
-    rows = production.recent_character_appearances(project_id, asset_id, limit=8)
+    rows = production.recent_character_appearances(project_id, asset_id)
+    states = load_artifact_states(rows, project_id=project_id)
+    selected = set()
     variant_rows = {row["id"]: row for row in variant_repo.list_by_asset(asset_id)}
     items = []
     for row in rows:
+        state = states[row["job_id"]]
+        if row["shot_id"] in selected or not state.approved or not state.usable:
+            continue
+        selected.add(row["shot_id"])
         names = [variant_rows[vid]["name"] for vid in sorted(shot_variant_ids(row)) if vid in variant_rows]
-        index = next((i for i, art in enumerate(jobfiles.artifacts(row["result_paths_json"]))
-                      if art["exists"] and Path(art["path"]).suffix.lower() in {".mp4", ".webm", ".mov", ".m4v"}), None)
         items.append({**{key: row[key] for key in ("shot_id", "seq", "summary", "episode_id",
                                                 "episode_seq", "job_id", "finished_at")},
-                      "variant_names": names, "artifact_index": index})
+                      "variant_names": names, "artifact_index": state.media_index})
+        if len(items) == 8:
+            break
     return items

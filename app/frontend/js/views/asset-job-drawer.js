@@ -1,3 +1,4 @@
+import { readJobArtifacts, artifactSection, bindArtifactRetry } from '../job-artifacts.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { confirmDanger, duration, errorBox, escapeHtml, formatMoney, run, skeleton } from '../util.js';
@@ -16,29 +17,11 @@ export function bindAssetJobDrawer(root, refresh) {
     openAdJobId = null;
     if (jobDrawer) jobDrawer.hidden = true;
   };
-  const renderAdJobArtifacts = (jobId, arts) => (arts || []).length ? arts.map((art, i) => {
-    const name = art.path.split('/').pop() || art.path;
-    const url = api.jobArtifactUrl(jobId, i);
-    const ext = name.split('.').pop().toLowerCase();
-    let preview = '';
-    if (art.exists && /^(mp4|webm|mov|m4v)$/.test(ext)) {
-      preview = `<video class="artifact-video" controls preload="metadata" src="${url}"></video>`;
-    } else if (art.exists && /^(png|jpg|jpeg|webp|gif)$/.test(ext)) {
-      preview = `<img class="artifact-image" src="${url}" alt="${escapeHtml(name)}" loading="lazy">`;
-    } else if (art.exists && /^(mp3|wav|m4a|flac|ogg)$/.test(ext)) {
-      preview = `<audio class="artifact-audio" controls preload="metadata" src="${url}"></audio>`;
-    }
-    return `<div class="artifact-item">
-      <a class="artifact" href="${url}" target="_blank" rel="noopener">
-        <span>${escapeHtml(name)}</span>
-        <i>${art.exists ? `${(art.size / 1024).toFixed(1)} KB` : '文件已不在'}</i>
-      </a>
-      ${preview}
-    </div>`;
-  }).join('') : '<p class="hint">还没有产物。</p>';
-
+  bindArtifactRetry(jobDrawerBody, () => openAdJobId);
+  let request = 0;
   const openAdJobDrawer = async (jobId) => {
     if (!jobDrawer || !jobDrawerBody) return;
+    const ticket = ++request;
     openAdJobId = jobId;
     jobDrawer.hidden = false;
     jobDrawer.focus();
@@ -48,11 +31,10 @@ export function bindAssetJobDrawer(root, refresh) {
     try {
       const [job, artsRes, diag] = await Promise.all([
         api.job(jobId),
-        api.jobArtifacts(jobId).catch(() => ({ items: [] })),
+        readJobArtifacts(jobId),
         api.jobDiagnosis(jobId).catch(() => null),
       ]);
-      if (openAdJobId !== jobId || !jobDrawer.isConnected) return;
-      const arts = artsRes?.items || [];
+      if (request !== ticket || openAdJobId !== jobId || !jobDrawer.isConnected) return;
       if (jobDrawerSub) {
         jobDrawerSub.innerHTML = `
           <span class="chip ${jobTone(job.status)}">${escapeHtml(publicStatus(job.status))}</span>
@@ -93,8 +75,7 @@ export function bindAssetJobDrawer(root, refresh) {
             : '本地作业不计费（记 0 元）')}
         </div>
         ${errHtml}
-        <h3 class="drawer-h">产物（${arts.length}）</h3>
-        ${renderAdJobArtifacts(job.id, arts)}
+        ${artifactSection(job.id, artsRes)}
         ${job.prompt_snapshot ? `<h3 class="drawer-h">提示词快照</h3><pre class="code-block">${escapeHtml(job.prompt_snapshot)}</pre>` : ''}`;
       jobDrawerBody.querySelector('[data-ad-retry-job]')?.addEventListener('click', async (ev) => {
         const retryBtn = ev.currentTarget;
@@ -135,7 +116,7 @@ export function bindAssetJobDrawer(root, refresh) {
         });
       });
     } catch (err) {
-      if (openAdJobId === jobId && jobDrawer.isConnected) {
+      if (request === ticket && openAdJobId === jobId && jobDrawer.isConnected) {
         jobDrawerBody.innerHTML = errorBox('作业详情', err, false);
       }
     }

@@ -7,7 +7,11 @@ from contextlib import nullcontext
 
 from db import get_conn
 
-from .common import _like_escape, clamp_limit
+from .common import ARTIFACT_RECEIPT_SQL, _like_escape, clamp_limit
+
+
+def _import_refs(sha256: str) -> str:
+    return json.dumps(["source_sha256:" + sha256])
 
 
 def _listing_where(project_ids: list[int] | None, status: str | None,
@@ -64,9 +68,10 @@ class JobsCrudMixin:
                     params_json, input_refs_json, status, priority, idempotency_key,
                     user_confirmed_cloud, quantity, unit, unit_price_micros,
                     cost_micros, currency, pricing_snapshot_json, billable_status,
-                    source_version, created_by, rework_of_job_id, engine_instance_id)
+                    source_version, created_by, rework_of_job_id, engine_instance_id,
+                    rework_issue_id, rework_issue_revision, segment_source_json, source_inputs_json, forecast_json)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'queued',
-                           ?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (data["project_id"], data.get("episode_id"), data.get("shot_id"),
                  data["capability"], data["kind"], data["execution_mode"],
                  data["provider_code"], data["model_code"],
@@ -83,11 +88,69 @@ class JobsCrudMixin:
                  data.get("billable_status", "not_billable"),
                  data.get("source_version", ""),
                  data.get("created_by"), data.get("rework_of_job_id"),
-                 data.get("engine_instance_id")),
+                 data.get("engine_instance_id"), data.get("rework_issue_id"), data.get("rework_issue_revision"),
+                 data.get("segment_source_json"), data.get("source_inputs_json"), data.get("forecast_json")),
             )
             return conn.execute("SELECT * FROM job WHERE id = ?",
                                 (cur.lastrowid,)).fetchone()
 
+
+    def record_import(self, *, project_id: int, episode_id: int | None, shot_id: int | None,
+                      capability: str, source_version: str, params: dict, uid: int,
+                      key: str | None, filename: str, prompt_snapshot: str,
+                      rework_of_job_id: int | None = None, elapsed_ms: int | None = None,
+                      source_inputs_json: str | None = None) -> tuple[int, str]:
+        """原件已经过业务校验。直接登记产物，没有排队、模型运行或 Worker 状态转移。"""
+        with get_conn() as conn:
+            cur = conn.execute(
+                """INSERT INTO job
+                   (project_id, episode_id, shot_id, capability, kind, execution_mode,
+                    provider_code, model_code, prompt_snapshot, params_json, input_refs_json,
+                    status, finished_at, idempotency_key, source_version, created_by,
+                    rework_of_job_id, elapsed_ms, source_inputs_json)
+                   VALUES (?,?,?,?,?,'local','local-import',?,?,?,?,
+                           'succeeded',datetime('now','localtime'),?,?,?,?,?,?)""",
+                (project_id, episode_id, shot_id, capability,
+                 "video_local" if capability == "video" else capability,
+                 "片段返工" if rework_of_job_id else "本地导入", prompt_snapshot, json.dumps(params, ensure_ascii=False),
+                 _import_refs(params["sha256"]), key, source_version, uid, rework_of_job_id, elapsed_ms, source_inputs_json),
+            )
+            assert cur.lastrowid is not None
+            path = f"{cur.lastrowid}/outputs/{filename}"
+            conn.execute("UPDATE job SET result_paths_json=? WHERE id=?",
+                         (json.dumps([path]), cur.lastrowid))
+            return cur.lastrowid, path
+
+    def record_source_action(self, job_id: int, action: dict) -> None:
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET source_action_json=? WHERE id=?",
+                         (json.dumps(action, ensure_ascii=False), job_id))
+
+    def segment_candidates(self, *, project_id: int, episode_id: int, source_job_id: int,
+                           source_version: str) -> builtins.list[sqlite3.Row]:
+        """独立生成的短片只在相应原版的片段返工中列出，不作为整镜候选。"""
+        with get_conn() as conn:
+            return conn.execute(
+                f"""SELECT id, status, capability, result_paths_json, segment_source_json,
+                           {ARTIFACT_RECEIPT_SQL} FROM job j
+                   WHERE segment_source_json IS NOT NULL AND episode_id = ?
+                     AND json_extract(segment_source_json, '$.job_id') = ? AND project_id = ?
+                     AND shot_id IS NULL AND capability = 'video' AND status = 'succeeded'
+                     AND source_version = ? ORDER BY id DESC LIMIT 100""",
+                (episode_id, source_job_id, project_id, source_version),
+            ).fetchall()
+
+    def batch_video_import(self, *, shot_id: int, uid: int, source_version: str,
+                           sha256: str) -> sqlite3.Row | None:
+        """仅复用本人对该镜头同一源版本的批量导入，保留单镜主动创建新版本的能力。"""
+        with get_conn() as conn:
+            return conn.execute(
+                """SELECT * FROM job WHERE shot_id = ? AND created_by = ? AND source_version = ?
+                     AND input_refs_json = ? AND provider_code = 'local-import'
+                     AND idempotency_key GLOB 'shot-batch:*' AND capability = 'video'
+                     AND status = 'succeeded' ORDER BY id DESC LIMIT 1""",
+                (shot_id, uid, source_version, _import_refs(sha256)),
+            ).fetchone()
 
     def get(self, job_id: int) -> sqlite3.Row | None:
         with get_conn() as conn:
@@ -276,6 +339,13 @@ class JobsCrudMixin:
                 "WHERE target_kind = 'job' AND decision = 'approved'",
                 "SELECT DISTINCT job_id FROM audio_clip WHERE job_id IS NOT NULL",
                 "SELECT DISTINCT job_id FROM composition WHERE job_id IS NOT NULL",
+                # 改判后仍需保留本集采用件、历史成片和排队快照所指的作业，供恢复与复核。
+                "SELECT j.id FROM shot s JOIN job j ON j.shot_id=s.id "
+                "AND j.id=json_extract(s.adopted_video_json, '$.job_id') WHERE s.adopted_video_json IS NOT NULL",
+                """SELECT DISTINCT j.id FROM composition c
+                   JOIN json_each(CASE WHEN json_valid(c.timeline_json) THEN c.timeline_json END, '$.shots') part
+                   JOIN job j ON j.id=CASE WHEN part.type='object' THEN json_extract(part.value,'$.video.job_id') END
+                            AND j.project_id=c.project_id AND j.episode_id=c.episode_id""",
                 "SELECT DISTINCT n.job_id FROM pipeline_node_run n "
                 "JOIN pipeline_run r ON r.id = n.run_id "
                 "WHERE n.job_id IS NOT NULL AND r.cancelled = 0 AND r.finished_at IS NULL",

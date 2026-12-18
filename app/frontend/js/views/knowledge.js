@@ -4,11 +4,13 @@
  * 2) 剧本/分镜/资产设定矛盾检查与审阅面板（支持全库扫描与逐条采纳/忽略/重开）
  */
 import { api } from '../api.js';
+import { MODULES } from '../modules.js';
+import { currentSubTab } from '../navstate.js';
 import { gotoEntry } from '../goto.js';
-import { setAgentPrefill } from '../navstate.js';
 import { store } from '../store.js';
-import { bindRetryButtons, confirmDanger, emptyBox, errorBox, escapeHtml, run } from '../util.js';
+import { bindRetryButtons, bindSubChips, subChipRow, confirmDanger, emptyBox, errorBox, escapeHtml, run } from '../util.js';
 
+const TABS = MODULES.find(m => m.id === 'knowledge').subs;
 const AFFIX_CATS = {
   general: '全局画风',
   lighting: '光影氛围',
@@ -39,7 +41,9 @@ const STATUS_LABEL = {
 
 let statusFilter = 'open';
 let editingAffix = null;
-let knAlive = true;
+// 同一账号和项目内切换页签保留未提交的词缀，离开后不把原项目的内容带入新项目。
+let affixDraft = null;
+let owner = null;
 
 function affixCard(a, canWrite) {
   const catText = AFFIX_CATS[a.category] || a.category;
@@ -94,8 +98,15 @@ function issueCard(item, canDocWrite) {
 }
 
 export default {
-  async render() {
+  async render({ signal } = {}) {
+    const tab = currentSubTab('knowledge', TABS);
     const project = store.current;
+    const nextOwner = `${store.user?.id}:${project?.id}`;
+    if (nextOwner !== owner) {
+      owner = nextOwner;
+      statusFilter = 'open';
+      editingAffix = affixDraft = null;
+    }
     if (!project) {
       editingAffix = null;
       return `<section class="view on"><div class="card"><div class="empty">
@@ -111,35 +122,32 @@ export default {
     let issues = [];
     let err = null;
     try {
-      [affixes, issues] = await Promise.all([
-        api.knowledgeAffixes(project.id),
-        api.knowledgeConsistency(project.id, statusFilter === 'all' ? '' : statusFilter),
-      ]);
+      if (tab === 0) affixes = await api.knowledgeAffixes(project.id, { signal });
+      else issues = await api.knowledgeConsistency(project.id, statusFilter === 'all' ? '' : statusFilter, { signal });
     } catch (e) {
       err = e;
     }
+    if (signal?.aborted || store.currentId !== project.id) return '';
     this._affixes = affixes;
-    this._issues = issues;
 
     const editing = editingAffix
       ? affixes.find((a) => a.id === editingAffix) || null
       : null;
+    if (tab === 0 && editingAffix && !editing && !err) editingAffix = affixDraft = null;
     const openCount = issues.filter((i) => i.status === 'open').length;
 
     return `<section class="view on">
       <div class="page-head">
         <h1>设定中心</h1>
-        <p>项目级画风词缀模板（生成弹窗一键注入）与剧本/分镜/资产一致性审阅</p>
+        <div class="row u-gap-6">${subChipRow(TABS, tab)}</div>
         <div class="right">
-          <span class="chip blue">词缀 ${affixes.length}</span>
-          <span class="chip ${openCount ? 'yellow' : 'green'}">当前视图 ${issues.length} 条</span>
+          ${err ? '' : tab === 0 ? `<span class="chip blue">词缀 ${affixes.length}</span>`
+            : `<span class="chip ${openCount ? 'yellow' : 'green'}">当前视图 ${issues.length} 条</span>`}
           <a class="btn sm" href="${api.knowledgeNotebooklmBundleUrl(project.id)}" download title="导出项目全部角色、档案、画风词缀、分集分镜与剧本文档为单个 Markdown，直接拖入 NotebookLM Pro 做防吃书检索">📚 导出 NotebookLM 设定包</a>
           ${store.can('job:submit') ? '<button class="btn bridge sm" id="kn-agent-audit" title="前往智能体中心发起全项目设定与资产矛盾扫描">智能体扫描矛盾 <span class="bridge-arrow" aria-hidden="true">→</span></button>' : ''}
         </div>
       </div>
-      ${err ? `<div class="card">${errorBox('设定中心', err)}</div>` : ''}
-      <div class="kn-grid">
-        <section class="kn-panel">
+      ${err ? `<div class="card">${errorBox(TABS[tab], err)}</div>` : tab === 0 ? `<section class="kn-panel">
           <div class="kn-panel-head">
             <h2>全局画风词缀库</h2>
             <span class="hint">勾选“默认注入”将在新建生成作业时自动高亮推荐</span>
@@ -177,9 +185,7 @@ export default {
               ? affixes.map((a) => affixCard(a, canAssetWrite)).join('')
               : emptyBox('还没有画风词缀', '新增一条正向/负向画风模板后，可在生成中心弹窗一键注入。')}
           </div>
-        </section>
-
-        <section class="kn-panel">
+        </section>` : `<section class="kn-panel">
           <div class="kn-panel-head">
             <h2>设定矛盾检查与审阅</h2>
             ${canDocWrite
@@ -202,21 +208,23 @@ export default {
               ? issues.map((item) => issueCard(item, canDocWrite)).join('')
               : emptyBox(
                 statusFilter === 'open' ? '当前没有待处理矛盾' : '该筛选下暂无记录',
-                '点击上方「扫描设定矛盾」，检查剧本说话人、分镜资产绑定与参考图缺口。',
+                canDocWrite ? '点击上方「扫描设定矛盾」，检查剧本说话人、分镜资产绑定与参考图缺口。'
+                  : '具备文档编辑权限的成员可发起扫描。',
               )}
           </div>
-        </section>
-      </div>
+        </section>`}
     </section>`;
   },
 
-  mount(root) {
-    knAlive = true;
+  mount(root, signal) {
     root.querySelector('#kn-topick')?.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('app:go', { detail: 'projects' }));
+      gotoEntry({ module: 'projects' });
     });
     if (!store.current) return;
     const pid = store.current.id;
+    const alive = () => !signal?.aborted && pid === store.currentId;
+    const affixes = this._affixes;
+    bindSubChips(root, sub => gotoEntry({ module: 'knowledge', sub, project_id: pid }));
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     const toast = (text, kind = 'ok') => window.dispatchEvent(
       new CustomEvent('app:toast', { detail: { text, kind } }),
@@ -224,12 +232,25 @@ export default {
 
     bindRetryButtons(root, refresh);
 
+    const form = root.querySelector('#kn-affix-form');
+    if (form) {
+      const fields = [...form.querySelectorAll('input,select,textarea')];
+      const key = field => field.type === 'checkbox' ? 'checked' : 'value';
+      for (const field of fields) {
+        if (affixDraft && field.id in affixDraft) field[key(field)] = affixDraft[field.id];
+      }
+      const remember = () => {
+        if (alive()) affixDraft = Object.fromEntries(fields.map(field => [field.id, field[key(field)]]));
+      };
+      form.addEventListener('input', remember);
+      form.addEventListener('change', remember);
+    }
     root.querySelector('#kn-affix-cancel')?.addEventListener('click', () => {
-      editingAffix = null;
+      editingAffix = affixDraft = null;
       refresh();
     });
 
-    root.querySelector('#kn-affix-form')?.addEventListener('submit', async (e) => {
+    form?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = root.querySelector('#kn-affix-name')?.value.trim() || '';
       const category = root.querySelector('#kn-affix-cat')?.value || 'general';
@@ -251,18 +272,20 @@ export default {
         sort_order: 0,
       };
       const editingId = editingAffix;
+      const submitted = affixDraft;
       const ok = await run(editingId ? '保存词缀' : '新增词缀', async () => {
         if (editingId) await api.updateKnowledgeAffix(pid, editingId, payload);
         else await api.createKnowledgeAffix(pid, payload);
       }, { btn: root.querySelector('#kn-affix-save') });
-      if (!ok || !knAlive) return;
-      editingAffix = null;
+      if (!ok || !alive()) return;
+      if (submitted === affixDraft) editingAffix = affixDraft = null;
       toast(editingId ? '词缀已更新' : '词缀已创建');
       refresh();
     });
 
     root.querySelectorAll('[data-affix-edit]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        affixDraft = null;
         editingAffix = Number(btn.dataset.affixEdit);
         refresh();
       });
@@ -271,7 +294,7 @@ export default {
     root.querySelectorAll('[data-affix-toggle-default]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = Number(btn.dataset.affixToggleDefault);
-        const target = (this._affixes || []).find((a) => a.id === id);
+        const target = affixes.find((a) => a.id === id);
         if (!target) return;
         const ok = await run('切换默认词缀', () => api.updateKnowledgeAffix(pid, id, {
           name: target.name,
@@ -281,7 +304,7 @@ export default {
           is_default: !target.is_default,
           sort_order: target.sort_order || 0,
         }), { btn });
-        if (ok && knAlive) refresh();
+        if (ok && alive()) refresh();
       });
     });
 
@@ -292,10 +315,10 @@ export default {
           title: '删除画风词缀',
           body: '删除后生成中心弹窗将不再展示该快捷词缀模板。',
           okText: '删除',
-        }))) return;
+        })) || !alive()) return;
         const ok = await run('删除词缀', () => api.deleteKnowledgeAffix(pid, id), { btn });
-        if (ok && knAlive) {
-          if (editingAffix === id) editingAffix = null;
+        if (ok && alive()) {
+          if (editingAffix === id) editingAffix = affixDraft = null;
           toast('词缀已删除');
           refresh();
         }
@@ -315,7 +338,7 @@ export default {
       const ok = await run('扫描设定矛盾', async () => {
         res = await api.scanKnowledgeConsistency(pid);
       }, { btn });
-      if (!ok || !knAlive || !res) return;
+      if (!ok || !alive() || !res) return;
       toast(`扫描完成：新增 ${res.new_count} 条 · 重开 ${res.reopened_count} 条 · 待处理共 ${res.open_count} 条`);
       refresh();
     });
@@ -326,23 +349,18 @@ export default {
         const id = Number(rawId);
         if (!id || !action) return;
         const ok = await run('更新审阅状态', () => api.resolveKnowledgeIssue(pid, id, action), { btn });
-        if (ok && knAlive) {
+        if (ok && alive()) {
           toast(action === 'adopt' ? '已采纳并执行联动处理' : action === 'ignore' ? '已忽略该提示' : '已重新打开');
           refresh();
         }
       });
     });
     root.querySelector('#kn-agent-audit')?.addEventListener('click', () => {
-      setAgentPrefill({
+      const agentPrefill = {
         goal: '对当前项目执行设定与资产一致性矛盾扫描，并将新发现的矛盾项写入设定中心审阅列表。',
         episode_id: null,
-      });
-      gotoEntry({ module: 'agents', sub: 0 });
+      };
+      gotoEntry({ module: 'agents', sub: 0, agentPrefill });
     });
-    return () => { knAlive = false; };
-  },
-
-  unmount() {
-    knAlive = false;
   },
 };

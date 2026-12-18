@@ -17,6 +17,8 @@ monkeypatch 成假函数，并且断言它有没有被调用——「403 那条�
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 import engine_launch
@@ -24,6 +26,14 @@ import engines
 from repositories.engine_instances import engine_instances
 
 SLOT = "http://127.0.0.1:7860"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_launch_commands(monkeypatch):
+    # 守护线程也会执行子进程。它调用全局 Popen 时不能误触发「引擎已启动」。
+    for name in ("subprocess", "shutil"):
+        module = getattr(engine_launch, name)
+        monkeypatch.setattr(engine_launch, name, SimpleNamespace(**vars(module)))
 
 
 @pytest.fixture

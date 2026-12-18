@@ -705,6 +705,47 @@ def test_目录读路径不出网(as_admin, clean_registrations, monkeypatch):
         engine_instances.delete(instance["id"])
 
 
+def test_disabled_registrations_skip_probes_until_reenabled(
+        as_admin, clean_registrations, monkeypatch):
+    import cloud_probe
+    import engines
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("停用的登记不应触发本地或云端探测")
+
+    monkeypatch.setattr(engines, "probe", unexpected)
+    monkeypatch.setattr(cloud_probe, "probe_one", unexpected)
+    ids = []
+    for capability, backend, provider, model in [
+        ("image", "local", "draw_things", "noobai-xl-epsilon-11"),
+        ("image", "local", "draw_things", "custom-ckpt"),
+        ("text", "cloud", "deepseek", "deepseek-flash"),
+    ]:
+        ids.append(model_center.create({
+            "capability": capability, "backend": backend, "provider": provider,
+            "model_code": model, "enabled": False,
+        })["id"])
+
+    for result in (as_admin.get("/api/models"), as_admin.post("/api/models/probe?fresh=1")):
+        assert result.status_code == 200
+        payload = result.json()
+        assert not payload.get("probed") and not payload.get("cloud")
+        rows = [it for it in payload["items"] if it.get("registration_id") in ids]
+        assert len(rows) == len(ids)
+        for row in rows:
+            assert row["status"] == "disabled"
+            assert row["status_detail"] == row["health"]["detail"] == "已停用，未探测"
+            assert row["health"]["state"] == "unknown"
+    assert _item_of(rows, "draw_things", "noobai-xl-epsilon-11")["in_manifest"]
+    monkeypatch.setattr(engines, "probe", lambda *args, **kwargs:
+                        engines.EngineStatus("ok", "服务在线", {}))
+    model_center.update(ids[0], {"enabled": True})
+    result = as_admin.post("/api/models/probe?fresh=1").json()
+    assert [p["engine_code"] for p in result["probed"]] == ["draw_things"]
+    assert _item_of(result["items"], "draw_things", "noobai-xl-epsilon-11")["health"]["state"] == "ok"
+    assert _item_of(result["items"], "draw_things", "custom-ckpt")["status"] == "disabled"
+
+
 def test_探测接口现查之后目录里那一格跟着变(as_admin, clean_registrations, monkeypatch):
     """`POST /api/models/probe` 是唯一会连网的那条路：它把状态写回整张目录。"""
     import engines as engines_mod

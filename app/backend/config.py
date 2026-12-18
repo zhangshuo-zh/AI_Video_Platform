@@ -63,6 +63,8 @@ def _env_path(name: str, default: Path) -> Path:
 
 # SQLite 库文件与上传文件都在 backend/data/ 下，方便整体搬走
 DB_PATH = _env_path("FASTVIDEO_DB", BASE_DIR / "data" / "platform.db")
+# 隔离验收进程不能读取现役守护策略或占用其 PID、进程组与日志。
+WORKER_STATE_DIR = _env_path("FASTVIDEO_WORKER_STATE_DIR", BASE_DIR / "data")
 FILES_DIR = _env_path("FASTVIDEO_FILES", BASE_DIR / "data" / "files")
 
 # 文档正文的工作区：一个 Git 仓库，小说/剧本的 Markdown 都落在这里。
@@ -107,6 +109,7 @@ FFPROBE_BIN = _env("FASTVIDEO_FFPROBE", "ffprobe")
 COMPOSE_WIDTH = _env_int("FASTVIDEO_COMPOSE_WIDTH", 1280)
 COMPOSE_HEIGHT = _env_int("FASTVIDEO_COMPOSE_HEIGHT", 720)
 COMPOSE_FPS = _env_int("FASTVIDEO_COMPOSE_FPS", 24)
+COMPOSE_INCREMENTAL = _env_bool("FASTVIDEO_COMPOSE_INCREMENTAL", True)
 COMPOSE_CRF = _env_int("FASTVIDEO_COMPOSE_CRF", 20)
 COMPOSE_PRESET = _env("FASTVIDEO_COMPOSE_PRESET", "veryfast")
 # 防呆：一集几百镜还硬合成会把临时目录与内存拖死；超过就明确拒绝，不静默截断。

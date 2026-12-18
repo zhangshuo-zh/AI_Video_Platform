@@ -176,6 +176,70 @@ def test_镜头候选导出_Markdown():
 
 # ---------- Job 闭环 ----------
 
+def test_并发提交相同抽取只建一个付费作业和一次运行(
+        as_role, fresh_project, clean_queue, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from db import in_transaction
+    from services import extract_candidates
+
+    doc, _, pid = _make_doc(fresh_project)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
+    gate = threading.Barrier(2, timeout=5)
+    price = extract_candidates.resolve_text_job_cost
+    find = services.extraction_runs.find_recent
+
+    def price_together(*args, **kwargs):
+        assert not in_transaction()
+        result = price(*args, **kwargs)
+        gate.wait()
+        return result
+
+    def find_together(*args, **kwargs):
+        result = find(*args, **kwargs)
+        # 稳定复现两个请求都在写事务外查空的窗口。事务内不可等另一个写者。
+        if not in_transaction():
+            gate.wait()
+        return result
+
+    def submit(_):
+        response = _submit(as_role("editor"), pid, doc["id"], force=False,
+                           provider="deepseek", model="deepseek-flash")
+        assert response.status_code == 202, response.text
+        return response.json()
+
+    monkeypatch.setattr(extract_candidates, "resolve_text_job_cost", price_together)
+    monkeypatch.setattr(services.extraction_runs, "find_recent", find_together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(submit, range(2))
+    with get_conn() as conn:
+        jobs = conn.execute("SELECT id FROM job WHERE project_id = ?", (pid,)).fetchall()
+        runs = conn.execute("SELECT id FROM extraction_run WHERE doc_id = ?", (doc["id"],)).fetchall()
+    assert (len(jobs), len(runs)) == (1, 1)
+    assert first["job_id"] == second["job_id"] == jobs[0]["id"]
+    assert first["id"] == second["id"] == runs[0]["id"]
+    assert {first["deduped"], second["deduped"]} == {True, False}
+
+
+def test_相同抽取复用前仍需确认计费且满24小时后重新建单(
+        as_role, fresh_project, clean_queue, monkeypatch):
+    doc, _, pid = _make_doc(fresh_project)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
+    client = as_role("editor")
+    route = {"provider": "deepseek", "model": "deepseek-flash"}
+    first = _submit(client, pid, doc["id"], **route)
+    assert first.status_code == 202, first.text
+    denied = _submit(client, pid, doc["id"], user_confirmed_cloud=False, **route)
+    assert denied.status_code == 422 and "确认" in denied.text
+    with get_conn() as conn:
+        conn.execute("UPDATE extraction_run SET created_at = datetime('now','localtime','-1 day') "
+                     "WHERE id = ?", (first.json()["id"],))
+    again = _submit(client, pid, doc["id"], **route)
+    assert again.status_code == 202, again.text
+    assert again.json()["deduped"] is False
+    assert again.json()["job_id"] != first.json()["job_id"]
+
+
 def test_提交去重_抽完落候选_并冻结版本(as_role, text_ai, fresh_project, clean_queue):
     doc, data, pid = _make_doc(fresh_project)
     c = as_role("editor")

@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from services.cloud_models import is_retired_cloud_model
 from services.errors import JobInvalid
+from services.ollama_models import OllamaCatalog, enabled_endpoints, model_key
 from services.jobs_pkg.admission import COMFYUI_ROUTE, resolve_job_route
 
 from schemas.enums import ValidationKind, ValidationState
@@ -121,6 +122,7 @@ def available_providers(
         {(r["capability"], r["backend"], r["provider"], r["model"])
          for r in rows}, by_model=True)
     registrations = registration_repo.registrations()
+    ollama = OllamaCatalog(registrations)
     known = registration_repo.registration_index(registrations)
     disabled_keys = {key for key, row in known.items() if not row["enabled"]}
     try:
@@ -134,6 +136,8 @@ def available_providers(
         if not row["enabled"] or not row["provider"].strip() or not row["model"].strip():
             continue
         key = _slot_model_key(row)
+        if ollama.matches_route(*key[:3]) and ollama.rejection(key[3]):
+            continue
         if key in disabled_keys or key == COMFYUI_ROUTE or is_retired_cloud_model(*key[1:]):
             continue
         adapter = adapters.find(row["capability"], row["backend"], row["provider"])
@@ -173,6 +177,7 @@ def available_providers(
     #   ② 只列**已启用**的登记（`model_registration.enabled`）；
     #   ③ 与槽位重复的不再列一遍（槽位那份已经在上面的循环里，且带槽位级的健康）。
     slot_keys = {(o.capability, o.backend, o.provider, o.model) for o in out}
+    seen_ollama = {model_key(key[3]) for key in slot_keys if ollama.matches_route(*key[:3])}
     extra: list[dict] = []
     for reg in registrations:
         key = (reg["capability"], reg["backend"], reg["provider"], reg["model_code"])
@@ -186,6 +191,10 @@ def available_providers(
             registration = registration_repo.resolve_registration(key, (adapter.code, *adapter.aliases), known=known)
             if registration is not None and not registration["enabled"]:
                 continue
+        if ollama.matches_route(*key[:3]):
+            if ollama.rejection(key[3]) or model_key(key[3]) in seen_ollama:
+                continue
+            seen_ollama.add(model_key(key[3]))
         extra.append({"reg": reg, "adapter": adapter, "key": key})
     if extra:
         # 这些档的验证史同样按档定向查：它们不在 provider_config 里，
@@ -255,24 +264,14 @@ def available_providers(
                 ))
         # 3) 在线 Ollama 实例上已拉取的全部文本模型（极短超时探测，离线秒跳过）。
         ollama_adapter = adapters.find("text", "local", "ollama")
-        for inst in engine_instances.instances():
-            if inst["engine_code"] != "ollama" or not inst["enabled"]:
-                continue
-            endpoint = str(inst["endpoint"] or "").rstrip("/")
-            if not endpoint:
-                continue
+        for endpoint in enabled_endpoints(engine_instances.instances()):
             probe = engines.probe("ollama", endpoint, timeout=engines.LIST_TIMEOUT_SECONDS)
             if probe.state != "ok":
                 continue
-            for m_name in probe.values.get("models") or ():
-                if not isinstance(m_name, str) or not m_name.strip():
+            for m_name in ollama.names(probe.values.get("models")):
+                if model_key(m_name) in seen_ollama:
                     continue
-                if "embed" in m_name.lower():
-                    continue
-                key = ("text", "local", "ollama", m_name)
-                if key in seen_keys or key in disabled_keys:
-                    continue
-                seen_keys.add(key)
+                seen_ollama.add(model_key(m_name))
                 out.append(ProviderOptionOut(
                     capability="text", capability_label=CAPABILITIES["text"],
                     backend="local", backend_label=BACKENDS["local"],

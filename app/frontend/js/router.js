@@ -1,8 +1,11 @@
+import { mountTaskTrail } from './task-trail.js';
+import { api } from './api.js';
 import { guardEdit } from './edit-session.js';
 import { store } from './store.js';
 /** 路由：按 id 渲染视图并同步侧栏高亮、地址栏 hash。 */
 import { loadView, hasView } from './views/index.js';
-import { getParam, getSub, setParam, setSub, setShotEntry } from './navstate.js';
+import { getParam, getSub, setParam, setSub, setShotEntry, stageRoute, syncAddress,
+  setJobPrefill, setAgentPrefill, setReviewReturn } from './navstate.js';
 import { MODULES } from './modules.js';
 import { escapeHtml, announce } from './util.js';
 import { applyPicks } from './pick.js';
@@ -15,6 +18,7 @@ let firstPaint = true;
 // 这里是所有渲染的唯一入口，所以在这一处判一次，十四个视图一起受益。
 let renderSeq = 0;
 let pendingRender;
+let navigating;
 let disposeView = null;
 function disposeCurrent() {
   const dispose = disposeView;
@@ -79,29 +83,65 @@ function restoreFocus(root, snap) {
   }
 }
 
+// 侧栏、命令面板、深链和业务入口共用同一份可见性规则，后端仍做权限校验。
+export function canVisit(item) {
+  const entry = typeof item === 'string' ? MODULES.find(m => m.id === item) : item;
+  return !!entry && (!entry.perms || entry.perms.some(code => store.can(code)));
+}
+
 export function currentViewId() {
   return currentId;
 }
 
 /** 打开某模块的详情：地址变成 #assets/1/a57，刷新与粘贴都回得到那一条。 */
 export function openDetail(viewId, param) {
-  setParam(viewId, param);
-  return renderView(viewId);
+  return renderView(viewId, { param });
 }
 
 export function closeDetail(viewId) {
-  setParam(viewId, undefined);
-  return renderView(viewId);
+  return renderView(viewId, { param: undefined });
 }
 
-export async function renderView(id) {
+// 旧页面的保存、轮询会延迟派发刷新。跨页期间它没有权力重新导航到来源页。
+export function refreshView({ selection = false } = {}) {
+  if (!selection && (store.switchingProject || (navigating && navigating.project === store.currentId))) return;
+  return renderView(currentId || 'overview');
+}
+
+export async function renderView(id, options = {}) {
+  if (hasView(id) && !canVisit(id)) return false;
   const seq = ++renderSeq;
+  const project = store.currentId;
   pendingRender?.abort();
-  const guardTarget = { view: id, project: store.currentId, sub: getSub(id) ?? (id === 'writing' ? 2 : 0) };
-  if (id === 'writing') guardTarget.document = getParam(id);
-  if (id === 'assets') guardTarget.asset = getParam(id);
+  const request = new AbortController();
+  pendingRender = request;
+  navigating = id !== currentId || Object.keys(options).length ? { project } : null;
+  try {
+    const shown = await renderTarget(id, options, seq, project, request.signal);
+    // 只在这一次地址栏导航取消或失败时复位。加载中刷新应仍访问所请求的地址。
+    if (!shown && seq === renderSeq && options.previousURL && location.href === options.requestedURL) {
+      history.replaceState(null, '', options.previousURL);
+    }
+    return shown;
+  } finally {
+    if (seq === renderSeq) {
+      pendingRender = null;
+      navigating = null;
+      window.dispatchEvent(new CustomEvent('app:context'));
+    }
+  }
+}
+
+async function renderTarget(id, options, seq, project, signal) {
+  let destination = options.project ?? project;
+  let episode = options.episode;
+  const sub = options.sub ?? getSub(id) ?? (id === 'writing' ? 2 : 0);
+  const detail = 'param' in options ? options.param : getParam(id);
+  const guardTarget = { view: id, project: destination, sub, episode };
+  if (id === 'writing') guardTarget.document = detail;
+  if (id === 'assets') guardTarget.asset = detail;
   if (!(await guardEdit(guardTarget))) return;
-  if (seq !== renderSeq) return;
+  if (seq !== renderSeq || project !== store.currentId) return;
   // 视图按需加载（2026-11-11 审计 F-06）。这一句必须在**任何** DOM 改动之前
   // await：取模块要走一次网络，中途人可能已经点了别处，等它回来再看 seq。
   // 所以「拿视图」放在最前面，拿不到就不必再动屏幕。
@@ -128,11 +168,60 @@ export async function renderView(id) {
         <p class="hint">页面代码没能取回来，请检查网络后重试。</p>
       <button class="btn" data-page-retry>重新加载本页</button>
       </div></div></section>`;
-    document.querySelector('[data-page-retry]')?.addEventListener('click', () => renderView(id));
+    document.querySelector('[data-page-retry]')?.addEventListener('click', () => renderView(id, options));
     return;
   }
-  // 取模块期间又发生了一次导航：这一次作废，不要覆盖更新的那一屏。
-  if (seq !== renderSeq) return;
+  // 只有通过编辑确认且仍为最新的目标才能写回。等待期间不改子页、详情和返回位置。
+  if (seq !== renderSeq || project !== store.currentId) return;
+  // 裸镜头深链只带镜号，先解析归属。工作台复用这次读取，避免二次请求。
+  let initialShot;
+  if (viewId === 'shot' && options.param && episode == null) {
+    try {
+      initialShot = await api.shotWorkbench(detail, options.shotEntry?.jobId, { signal });
+    } catch (error) {
+      if (signal.aborted) return;
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { kind: 'err', text: error.message || '读不到这一镜' } }));
+      if (!currentId) return renderView('shot', { param: undefined });
+      return;
+    }
+    if (signal.aborted || project !== store.currentId) return;
+    if (initialShot.project_id !== destination && !options.fromHash) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { kind: 'err', text: '镜头与目标项目不符，请重新选择。' } }));
+      return;
+    }
+    destination = initialShot.project_id;
+    episode = initialShot.episode_id;
+  }
+  // 粘贴链接时，另一个标签页可能刚新建项目。权限以最新的在产项目清单为准。
+  if (options.fromHash && destination !== project && !store.activeProjects.some(p => p.id === destination)) {
+    try { await store.load(); } catch { /* 仍需经过下面的可见性校验 */ }
+    if (signal.aborted) return;
+    project = store.currentId;
+  }
+  if (destination !== project || store.switchingProject) {
+    if (!store.activeProjects.some(p => p.id === destination)) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { kind: 'err', text: '目标项目不可用，请重新选择。' } }));
+      if (!currentId) return renderView('overview');
+      return;
+    }
+    if (!(await store.commitProject(destination, {
+      episode: episode ?? (destination === project ? store.currentEpisodeId : null), refresh: false,
+    }))) return;
+    project = destination;
+    if (navigating && seq === renderSeq) navigating.project = project;
+  } else if (episode != null) {
+    if (!(await store.commitEpisode(episode))) return;
+  } else if (store.pendingEpisodeWrite) {
+    await store.pendingEpisodeWrite;
+  }
+  if (seq !== renderSeq || project !== store.currentId || !canVisit(viewId)) return;
+  options.onEnter?.();
+  const selectedEpisode = store.currentEpisodeId;
+  stageRoute(viewId, options, signal,
+    () => project === store.currentId && selectedEpisode === store.currentEpisodeId);
 
   // 未知 id 已经在这里被换成 overview 了，下面所有落点都该用换过的那个：
   // 原来只有"画哪一屏"用了兜底值，而 `body[data-view]`、侧栏高亮、地址栏
@@ -141,13 +230,6 @@ export async function renderView(id) {
   //  nope-not-a-view。）CSS 与调试都读这个属性，它得和屏幕上那一屏一致。
   id = viewId;
 
-  // 换模块时把上一个模块的详情参数清掉：从资产详情跳去创作中心再跳回来，
-  // 应该回到列表，而不是莫名其妙落在那条旧资产上（它可能已经被删了）。
-  if (currentId && currentId !== id) {
-    setParam(currentId, undefined);
-    if (currentId === 'shot') setShotEntry(null);
-  }
-
   // 深链可能带着已经不存在的二级页下标（撤掉成本账之后的 #projects/2 就是这种），
   // 在渲染之前钳回第一项，视图和侧栏高亮看到的才是同一个值。
   const subCount = (MODULES.find((m) => m.id === id)?.subs || []).length;
@@ -155,7 +237,7 @@ export async function renderView(id) {
     // 模块根本没有二级页（项目中心 v0.46 起合并成一页）：
     // 清掉残留下标，地址栏下面才会归一成 #projects 而不是一直挂着 #projects/1
     setSub(id, undefined);
-  } else if (getSub(id) !== undefined && getSub(id) >= subCount) {
+  } else if (getSub(id) !== undefined && (!Number.isInteger(getSub(id)) || getSub(id) < 0 || getSub(id) >= subCount)) {
     setSub(id, 0);
   }
 
@@ -204,13 +286,10 @@ export async function renderView(id) {
   // "点了没反应"，控制台里才有一行红字。宁可摆一张"这一页没渲染出来"的卡片。
   let html;
   try {
-    const request = new AbortController();
-    pendingRender = request;
-    try {
-      html = await view.render({ signal: request.signal });
-    } finally {
-      if (pendingRender === request) pendingRender = null;
-    }
+    const clearDetail = () => {
+      if (!signal.aborted && project === store.currentId) setParam(id, undefined);
+    };
+    html = await view.render({ signal, initialShot, clearDetail });
   } catch (err) {
     dropMoveWatch();
     if (seq !== renderSeq) return;
@@ -225,13 +304,27 @@ export async function renderView(id) {
         <p class="hint">暂时无法读取页面数据，请检查连接后重试。</p>
       <button class="btn" data-page-retry>重新加载本页</button>
       </div></div></section>`;
-    document.querySelector('[data-page-retry]')?.addEventListener('click', () => renderView(id));
+    document.querySelector('[data-page-retry]')?.addEventListener('click', () => renderView(id, options));
     return;
   }
-  if (seq !== renderSeq) { dropMoveWatch(); return; }  // 已有更晚的导航在跑，这份作废
+  if (seq !== renderSeq || (project !== store.currentId && id !== 'projects')) { dropMoveWatch(); return; }  // 已有更晚的导航在跑，这份作废
+  // 换模块时把上一个模块的详情参数清掉：从资产详情跳去创作中心再跳回来，
+  // 应该回到列表，而不是莫名其妙落在那条旧资产上（它可能已经被删了）。
+  if (currentId && currentId !== id) {
+    setParam(currentId, undefined);
+    if (currentId === 'shot') setShotEntry(null);
+  }
+
+  // 只交给即将挂载的视图。取消、写回失败和迟到的页面不应提前消耗草稿。
+  if ('param' in options) {
+    if (id === 'generate') setJobPrefill(options.jobPrefill);
+    if (id === 'agents') setAgentPrefill(options.agentPrefill);
+    if (id === 'review' || id === 'composition') setReviewReturn(options.reviewReturn);
+  }
   disposeCurrent();
   root.innerHTML = html;
   mountView(view, root);
+  mountTaskTrail(root, id, options, (project, episode) => renderView('production', { project, episode }));
   // 夜间主题的把 `<select>` 换成自绘下拉，必须**在这一次渲染里就做完**。
   // 原来只靠 `app.js` 的 MutationObserver 补，带 80ms 去抖——于是每次重绘
   // （包括切项目）都先摆出原生 select、80ms 后才换成自绘的那个，两者宽度不同
@@ -241,6 +334,8 @@ export async function renderView(id) {
   // 视图 mount 之后再插 select 的那些地方）。
   applyPicks(root);
 
+  // 从长审核页回到待办时，让当前建议出现在屏内。同页保存/刷新仍保持原位置。
+  if (!sameView && (id === 'production' || options.taskOrigin)) window.scrollTo(0, 0);
   root.scrollTop = innerTop;
   root.scrollLeft = innerLeft;
   restoreFocus(root, focusSnap);
@@ -264,7 +359,7 @@ export async function renderView(id) {
   currentId = id;
   document.body.dataset.view = id;
   // 换页要报一次：单页应用里地址变了、整块内容换了，读屏却可能一个字都不说，
-  // 人还以为按钮没生效。`app:go` 才是"人主动换页"的入口，同视图重绘不报——
+  // 人还以为按钮没生效。同视图重绘不报——
   // 保存一次就念一遍页面名，那是噪音。
   if (!sameView) {
     // 名字只从 MODULES 取：视图对象上没挂名字（那几个文件导出的是
@@ -283,12 +378,6 @@ export async function renderView(id) {
       el.classList.toggle('on', i === (getSub(id) ?? view.subIndex ?? 0));
     });
   }
-  const subIndex = getSub(id);
-  const param = getParam(id);
-  // 有详情参数时二级下标不能省——地址是 #<view>/<sub>/a<id> 三段式，
-  // 少了中间那段，回来时就没法同时恢复"在哪个分类下"
-  let target = '#' + id;
-  if (param !== undefined) target += '/' + (subIndex ?? 0) + '/a' + param;
-  else if (subIndex !== undefined) target += '/' + subIndex;
-  if (location.hash !== target) history.replaceState(null, '', target);
+  syncAddress(id);
+  return true;
 }

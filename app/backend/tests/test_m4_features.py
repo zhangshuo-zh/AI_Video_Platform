@@ -628,7 +628,7 @@ def test_m4_lip_sync_endpoint_and_pipeline_node(as_role, people):
     png_file = _write_test_png(out_dir / f"{img_job['id']}-kf.png")
     img_log = out_dir.parent / "run.log"
     img_log.write_text("ok\n", encoding="utf-8")
-    job_repo.succeed(img_job["id"], "m4-ls-init", str(img_log), [str(png_file)], 10)
+    job_repo.succeed(img_job["id"], "m4-ls-init", str(img_log), [jobfiles.relative(png_file)], 10)
 
     wav_rel = f"audio/{pid}/line_{uuid.uuid4().hex[:6]}.wav"
     _write_test_wav(FILES_DIR / wav_rel, seconds=0.6)

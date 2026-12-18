@@ -1,3 +1,5 @@
+import { mountWorkbench } from './models/training.js';
+import { gotoEntry } from '../goto.js';
 /**
  * 模型中心（v0.99，0035）——**入口文件**，只做编排，不写渲染与交互。
  *
@@ -27,7 +29,7 @@ import { store } from '../store.js';
 import {
   bindModalDismiss, bindSubChips, closeModal, escapeHtml, run, subChipRow,
 } from '../util.js';
-import { getSub, setSub } from '../navstate.js';
+import { getSub } from '../navstate.js';
 import {
   SUBS, SUB_NEEDS, cache, MODALS, overviewCard, setPendingFilter, viewFilter, alertNotify,
 } from './models/shared.js';
@@ -145,6 +147,9 @@ export default {
         </div></div></section>`;
     }
 
+    if (sub === 4 || sub === 5) return `<section class="view on">
+      <div class="page-head"><h1>${SUBS[sub]}</h1><div class="right">${subChipRow(SUBS,sub)}</div></div>
+      <div id="wb-panel"></div></section>`;
     const load = await loadAll(sub);
     if (load.error) {
       return `<section class="view on">
@@ -179,7 +184,7 @@ export default {
         </div>
         <div class="right">
           ${subChipRow(SUBS, sub)}
-          <!-- 「查看运行异常」原来在这儿，做的事只是 setSub(3)，等于一颗跳转链接。
+          <!-- 「查看运行异常」原来在这儿，做的事只是跳到运行监控。
                跳转不该占页头一等位置，已挂到概览卡「任务」那格的可点数字上。 -->
           <button class="btn" id="mc-sync-cloud">🔄 同步云端模型</button>
           <button class="btn" id="mc-check-all">检查引擎连接</button>
@@ -193,10 +198,8 @@ export default {
   },
 
   mount(root) {
-    bindSubChips(root, (i) => {
-      setSub('models', i);
-      window.dispatchEvent(new CustomEvent('app:refresh'));
-    });
+    bindSubChips(root, sub => gotoEntry({ module: 'models', sub }));
+    if (root.querySelector('#wb-panel')) return mountWorkbench(root, getSub('models') === 4);
 
     /* ---------- 概览带：四个数点得下去（一处派发，四个子页都在顶部） ----------
        registered／available／attention 的行在模型仓库那张表里：当前就在
@@ -214,20 +217,16 @@ export default {
         if (e.target.closest('#mc-goto-monitor')) return;
         const kind = el.dataset.stlink;
         if (kind === 'engines') {
-          setSub('models', 1);
-          window.dispatchEvent(new CustomEvent('app:refresh'));
+          gotoEntry({ module: 'models', sub: 1 });
           return;
         }
         if (kind === 'tasks') {
-          setSub('models', 3);
-          window.dispatchEvent(new CustomEvent('app:refresh'));
+          gotoEntry({ module: 'models', sub: 3 });
           return;
         }
         if ((getSub('models') ?? 0) === 0 && viewFilter) { viewFilter(kind)(); return; }
         // 不在模型仓库那一屏：mountRepo 还没跑，把意图交给下一次装载
-        setPendingFilter(kind);
-        setSub('models', 0);
-        window.dispatchEvent(new CustomEvent('app:refresh'));
+        gotoEntry({ module: 'models', sub: 0, onEnter: () => setPendingFilter(kind) });
       });
     });
 
@@ -256,7 +255,7 @@ export default {
       }
     });
     root.querySelector('#mc-goto-monitor')?.addEventListener('click', () => {
-      setSub('models', 3); window.dispatchEvent(new CustomEvent('app:refresh'));
+      gotoEntry({ module: 'models', sub: 3 });
     });
     root.querySelector('#mc-check-all')?.addEventListener('click', async () => {
       const filled = cache.providers.filter((r) => r.provider);

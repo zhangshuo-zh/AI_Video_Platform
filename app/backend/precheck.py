@@ -334,13 +334,13 @@ def shot_precheck(shot_id: int, *, capability: str = "video",
     #   那条视频在成片口径里已经算过期；不提这句，人就会以为它能直接进成片。
     #   判定不另写一份：用 `services.job_source_stale`，与时间线取片同一个出处。
     from repositories.jobs import jobs as job_repo
-    latest = job_repo.latest_succeeded_videos_by_shot(
+    latest = job_repo.working_videos(
         int(shot["episode_id"])).get(int(shot_id))
     if latest is not None and services.job_source_stale(latest, shot=shot):
         items.append(_item("artifact.source_stale", WARN,
-                           f"第 {shot['seq']} 镜最新的正式视频（作业 #{latest['id']}）"
+                           f"第 {shot['seq']} 镜当前选用的视频（作业 #{latest['id']}）"
                            "是旧版分镜／资产生成的，源内容已变；"
-                           "要重新生成并重新签字才能进成片",
+                           "请在本集变更中确认沿用或返工后重新签字",
                            LOCATE["review"]))
 
     # 这一份清单整张都是**这一镜**的：给每条都补上镜头定位，
@@ -391,7 +391,7 @@ def episode_precheck(project_id: int, episode_id: int,
 
 
 def composition_precheck(project_id: int, episode_id: int,
-                         subtitle_path: str | None = None) -> dict:
+                         subtitle_path: str | None = None, *, mode: str = "standard") -> dict:
     """合成前预检（任务书 §9.1 的 11 项）。
 
     第 9 项"时间线有效性"直接调 `timeline.build(require_approved=True)`——
@@ -421,18 +421,23 @@ def composition_precheck(project_id: int, episode_id: int,
     # 3 视频文件有效性 ＋ 4 审核状态 ＋ 5 源版本（都由 timeline.build 一次判完）
     try:
         timeline = timeline_mod.build(project_id, episode_id,
-                                      require_approved=True,
+                                      require_approved=True, mode=mode,
                                       subtitle_path=subtitle_path)
         # 顺手把"不填分辨率会按哪一档出"带出去：发起弹窗要显示这一句，
         # 而它不能自己再算一遍众数——那是 `timeline.majority_size()` 的活。
         output_plan = timeline.get("output_size")
         items.append(_item("timeline.ok", PASS,
                       f"时间线可用：{len(timeline['shots'])} 镜、"
-                      f"总长 {round(timeline.get('duration_ms', 0) / 1000, 1)} 秒"))
+                      f"总长 {round(timeline.get('total_duration_ms', 0) / 1000, 1)} 秒"))
+        for shot in timeline["shots"]:
+            video = shot["video"]
+            if video["media_kind"] == "image":
+                text = f"第 {shot['seq']} 镜使用静帧预演。{video['review_note']}"
+                items.append(_item("timeline.preview", WARN, text, _shot_locate(text, shot_rows)))
     except timeline_mod.CompositionInvalid as exc:
         for reason in (exc.reasons or [exc.message]):
-            items.append(_item("timeline.blocking", BLOCK, reason,
-                               _shot_locate(reason, shot_rows)))
+            locate = LOCATE["audio"] if reason.startswith("音频素材") else _shot_locate(reason, shot_rows)
+            items.append(_item("timeline.blocking", BLOCK, reason, locate))
 
     # 6 音频完整性：有台词素材但还没出片的，合成时是"没声音"而不是失败
     audio = production.audio_status(episode_id)
@@ -443,7 +448,7 @@ def composition_precheck(project_id: int, episode_id: int,
         items.append(_item("audio.pending", WARN,
                           f"{not_ready} 条台词/旁白素材还没就绪，成片会缺配音",
                           LOCATE["audio"]))
-    else:
+    elif not any(item["code"] == "timeline.blocking" and item["locate"] == LOCATE["audio"] for item in items):
         items.append(_item("audio.ok", PASS, "台词素材没有欠账"))
 
     # 7 字幕文件 ＋ 8 字体依赖
@@ -480,4 +485,5 @@ def composition_precheck(project_id: int, episode_id: int,
 
     out = _rollup(items)
     out["output_plan"] = output_plan
+    out["mode"] = mode
     return out

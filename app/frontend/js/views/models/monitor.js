@@ -11,7 +11,7 @@ import { store } from '../../store.js';
 import {
   agoText, announce, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow,
 } from '../../util.js';
-import { getSub, setSub } from '../../navstate.js';
+import { getSub } from '../../navstate.js';
 import { gotoEntry } from '../../goto.js';
 import { HEALTH, JOB_STATUS, VAL_BADGE, VAL_KIND_LABEL, alertLabel } from '../../validation.js';
 import { REG_SOURCES, unitLabel } from '../../enums.js';

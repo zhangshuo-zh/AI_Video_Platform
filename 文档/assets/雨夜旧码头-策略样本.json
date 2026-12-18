@@ -1,0 +1,4336 @@
+{
+  "schema": 1,
+  "frames": {
+    "2-6-7-character-2.jpg": "f0d15e7034b54d1559b883ed76639fc31e1dcc6a1fdb63b2bac6e58b208a7cf3",
+    "2-6-7-character-3.jpg": "e5f177f78d2d6e1945b55e972e85a63ddf167d076e443b022da5afddd7a2b59e",
+    "2-6-7-2.jpg": "197d99b659a75a54ee1a38ff762037460cb9e103de3b1f0e69675979ff4da581",
+    "2-6-7-3.jpg": "05b9db7b15a642d0ac4808c2c6422268ab09be835a598c231ba3dfac0a0b019a",
+    "2-7-8-2.jpg": "01fe45cd31a250718efa4b03275fab9528cf8903d4f8a51f66fc10adfb6e3855",
+    "2-7-8-3.jpg": "54d3f1025446b84b39f6970df81cafb1ae7f0684c10f9754ffcf79e6b633260b",
+    "2-7-8-character-2.jpg": "a7a9f2eef851e0e6240b63430c401f8a6b8d7b7eec1dd36de9e97913fd2b9c33",
+    "2-7-8-character-3.jpg": "c4be5e80135a8d5ae34e30c18612da86edea0d7472d5dca7c0900826300c0e16",
+    "2-6-6-character-2.jpg": "9855a4898f880426267091c14af2edb62731d539f94b90d81d07db1922244d3a",
+    "2-6-6-character-3.jpg": "2424078e8b013e5f86be15d0d8c37f8f8d4a821c0f4bb36bc844738a2406d6ec",
+    "2-6-6-2.jpg": "fde68df802347a487f33335d1d952d19aaac2cd95ece72e5b7a4cb3711b4c883",
+    "2-6-6-3.jpg": "724e68e601a49f0d0d1b6692c5a7d5af915f51e20f02b8c73d97281502dd4bcf",
+    "2-8-8-2.jpg": "f814ea822acb7d8819a23eb49ce2da786cb772ae1bf9616ac5bf9d8df19295f6",
+    "2-8-8-3.jpg": "5df7fd5116f778847bbfb66467a2bcdbc09e2cd7dc5bffb7d906cd73ec389371",
+    "2-8-8-character-2.jpg": "1bbb85ba7a51f247c13b82b36acc050cab0028dcd6dba39430cf693e988ff57a",
+    "2-8-8-character-3.jpg": "705abda44d7008e4df81f5efa5333e5dbab8db94727d50fa2174a7ae511ada1c",
+    "1-6-7-character-2.jpg": "1f0aa3675b95ef09412e43ea2cf613be8423ee406c675c2665e802c9f6b92975",
+    "1-6-7-character-3.jpg": "873670e10dc73bc962059f1ad0bfb9f4bf541ac928cbe4940c245887b3ccb6e5",
+    "1-6-7-2.jpg": "1b986caad77ad4035ea5c6732336dbfc12a4fec86cc536f52762b60b850f85a7",
+    "1-6-7-3.jpg": "4ad078ffa61208159f4e4fe7eddeb54ac83acc20a2415155b8c687754e63b1fa",
+    "1-7-8-2.jpg": "996c96312ef1bfbaae3c0264c74c730fc8354401f2d4e473fdd6ad58f1276e19",
+    "1-7-8-3.jpg": "20b4863e25d29f2edaa38787fe07ff79900316325b5369e4889229e433273434",
+    "1-7-8-character-2.jpg": "ec75984c1bcc04ba8c850f6d66ba1626b74e815448689368b51e3a6d2fd1bf58",
+    "1-7-8-character-3.jpg": "0c2e94d050031da18fa6412664fcdddb3bb048f3e48ba8be180e863eee61b589",
+    "1-6-6-character-2.jpg": "ab034de3cae398f84ab78708eea3730ba17b1d9c91aa1c8356b1069c334136b7",
+    "1-6-6-character-3.jpg": "0105655801fc21a0a907a106fc473f43bc2378a271e84e809a586095890212cf",
+    "1-6-6-2.jpg": "afdc9f27a179223ff9afc7116ffa7ec4fce898f93bfd5b9bcd67292be98607ca",
+    "1-6-6-3.jpg": "7148b890f31de17ea942ad77ae66505771553871dce48dfc71d5efd8e017295f",
+    "1-8-8-2.jpg": "c59c75cf1ccafa2a788eae22aa73dcd78147f9fac7720fc5f0e4dd131a3f3ee6",
+    "1-8-8-3.jpg": "c5b464fc41a30c5befed9157c28d5d60fadc331e90fbc43bc7508fb6cf7b0c6f",
+    "1-8-8-character-2.jpg": "b0c437251194669764f489a130898119c52bc61398e6a8cef76bd5376e28195d",
+    "1-8-8-character-3.jpg": "dd27cd7c9ce4c105505b7e7f7da2c205034d84efcff9d3fdd40a024230b64c8c",
+    "2-6-10-2.jpg": "197d99b659a75a54ee1a38ff762037460cb9e103de3b1f0e69675979ff4da581",
+    "2-6-10-3.jpg": "c438925ab1da367298eef76a761e1123e0731f4c472d38daae49ece3c670a8df",
+    "2-6-10-prop-2.jpg": "0443a54d7c2b9d9280026026d3835332cfd13047cfd725f2c28c1f29df11e8bc",
+    "2-6-10-prop-3.jpg": "080a46921c03909a169e1f0f269ef15ba44306029cb0c97a318fca8615071c8a",
+    "2-6-6-prop-2.jpg": "64484bfc1c0b3d07287727bbc1a9b6db96fc844f30bcaa546fe0b295ff0fe664",
+    "2-6-6-prop-3.jpg": "ea9035b5c20afde24a404c451e9466f0d94bdb6681ce12e10606f5f4bd59bd54",
+    "2-10-10-2.jpg": "f7fa20e42806eecfaa8d2898e16b2142c37ac0951f0a896891a3dcc40218ff89",
+    "2-10-10-3.jpg": "0b64b61eef0e6ae245fd2c1037b140c5a50261a9d47226a71608d9e554c28a08",
+    "2-10-10-prop-2.jpg": "d77773166ce15f371e776955756449b2289d166e537601199f3f45bd8c9c1044",
+    "2-10-10-prop-3.jpg": "cfd4fceb378395648e49560681882984a2584116e1fd416117f5135e30adfe58",
+    "1-6-10-2.jpg": "1b986caad77ad4035ea5c6732336dbfc12a4fec86cc536f52762b60b850f85a7",
+    "1-6-10-3.jpg": "13858d5ce01b34b2d11581a55e13da29f54e239601bb75ca2334288a4ceb9a62",
+    "1-6-10-prop-2.jpg": "a34143d4b09b26ceba3e5cbf172d574359f1f752301f639e8687c8c108ed0f4e",
+    "1-6-10-prop-3.jpg": "54ab9d120b7d94e7d06306b345d680304f53ecf90507342b6611ee5ee7579606",
+    "1-6-6-prop-2.jpg": "675c4cc9520d2ba9d29ddbd252377cc4c4e70bc8fb14adf2c162d5caa6bc29f9",
+    "1-6-6-prop-3.jpg": "332f963ed95b74ee6444586bc48592c0ae4c8601d48f1027547187a45cbd9308",
+    "1-10-10-2.jpg": "e95d2306e77a87041791a054201b953d75d6df6cd296615039c7f627d7b089e0",
+    "1-10-10-3.jpg": "a580abcc4524ba1478377baecf5c8de0f9fe6044eb55d22110dfa357890ef242",
+    "1-10-10-prop-2.jpg": "e13f40e8be199166916e2feacb4be366a990301a236615987b9e017746c6f985",
+    "1-10-10-prop-3.jpg": "6c76638cd3c7a5b7797426f8f24a3944737a3deb87c59938682079ce5341b280"
+  },
+  "snapshots": {
+    "bf3eabb72f8fc4dd3063e39d354dfb4be38639c4807c2ef2aca52cb71a4a4de5": {
+      "pair": {
+        "key": "6-10",
+        "shots": [
+          6,
+          10
+        ],
+        "kind": "return",
+        "times_ms": [
+          23841,
+          26278,
+          38652,
+          40589
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "e16d3eef7912081825fa256691708fb9b6f72d8ccbd9423330b8d9595e2e1953"
+          }
+        ],
+        "items": {
+          "prop": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「小提琴，橙色琴身，深色琴颈，红色琴头」图3「机械表盘，金色指针，圆形金属边框，中心齿轮状零件」参照「黑色皮箱，带齿轮锁扣，皮革纹理，雨滴痕迹，背景暖光灯塔」 left:小提琴特征明确；right:表盘结构清晰；reference:"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 69753,
+        "checked_at": "2026-12-17 14:36:14",
+        "region": {
+          "asset_id": 6,
+          "left": {
+            "frame": 2,
+            "box": [
+              370,
+              50,
+              770,
+              470
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              230,
+              0,
+              815,
+              795
+            ]
+          }
+        },
+        "subject": {
+          "id": 6,
+          "name": "黑色长条琴盒",
+          "kind": "prop"
+        },
+        "other_view": {
+          "key": "6-10",
+          "shots": [
+            6,
+            10
+          ],
+          "kind": "return",
+          "times_ms": [
+            23841,
+            26278,
+            38652,
+            40589
+          ],
+          "references": [
+            {
+              "asset_id": 6,
+              "kind": "prop",
+              "name": "黑色长条琴盒",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "材质细节",
+              "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "key": "e16d3eef7912081825fa256691708fb9b6f72d8ccbd9423330b8d9595e2e1953"
+            }
+          ],
+          "items": {
+            "prop": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「深绿色长风衣，手持小提琴，红色琴身」图3「圆形金属部件，中心齿轮状标记」参照「黑色皮质箱，银色齿轮锁扣，滴水痕迹，背景暖光灯塔」 左图小提琴红木色与右图齿轮标记不匹配，参考图齿轮锁扣为独立物件"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 77327,
+          "checked_at": "2026-12-17 14:35:04",
+          "region": {
+            "asset_id": 6,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 6,
+            "name": "黑色长条琴盒",
+            "kind": "prop"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-10",
+        "shots": [
+          6,
+          10
+        ],
+        "kind": "return",
+        "times_ms": [
+          23841,
+          26278,
+          38652,
+          40589
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "e16d3eef7912081825fa256691708fb9b6f72d8ccbd9423330b8d9595e2e1953"
+          }
+        ],
+        "items": {
+          "prop": {
+            "evidence": "未分别引用前后镜画面，请人工对照。模型原文「参A「黑色长条琴盒，表面有金属锁扣和齿轮状标记」。图5中可见黑色长条琴盒，表面有金属锁扣及齿轮状标记；图1-4未见该道具。参考图特征与成片画面一致。」",
+            "frame": 3,
+            "state": "unclear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 16398,
+        "checked_at": "2026-12-17 12:49:25",
+        "subject_ids": {
+          "character": [],
+          "prop": [
+            6
+          ]
+        }
+      },
+      "source": null,
+      "media": "45d174a1d96517efac8dbea664eed722d5188c675f51eccb748b7aaa18c2db62",
+      "schema": 1
+    },
+    "ac69f73da9a9e79eaac5f354ec3ba73d0371010d66920fa64663591657a8065d": {
+      "pair": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+          }
+        ],
+        "items": {
+          "prop": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「黑色长外套，红色小提琴，无明显零件」图3「蓝色长外套，红色小提琴，无明显零件」参照「黑色皮箱，金属齿轮锁扣，滴水痕迹，雨景背景」 左、右图均无明确零件，参考图有齿轮锁扣。物件类别不符（小提琴vs皮箱）"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 78258,
+        "checked_at": "2026-12-17 14:37:32",
+        "region": {
+          "asset_id": 6,
+          "left": {
+            "frame": 2,
+            "box": [
+              395,
+              72,
+              715,
+              435
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              395,
+              72,
+              715,
+              435
+            ]
+          }
+        },
+        "subject": {
+          "id": 6,
+          "name": "黑色长条琴盒",
+          "kind": "prop"
+        },
+        "other_view": {
+          "key": "6-6",
+          "shots": [
+            6
+          ],
+          "kind": "shot",
+          "times_ms": [
+            21404,
+            23029,
+            24653,
+            26278
+          ],
+          "references": [
+            {
+              "asset_id": 6,
+              "kind": "prop",
+              "name": "黑色长条琴盒",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "材质细节",
+              "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+            }
+          ],
+          "items": {
+            "prop": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深蓝色长款大衣，手持红色小提琴」图3「深蓝色长款大衣，肩扛红色小提琴」参照「黑色皮质箱包，金属锁扣带齿轮图案，表面有水滴痕迹」 左图小提琴为红色且手持，右图小提琴颜色稍暗但仍为红色且肩扛。参考图锁扣为"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 51151,
+          "checked_at": "2026-12-17 14:38:23",
+          "region": {
+            "asset_id": 6,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 6,
+            "name": "黑色长条琴盒",
+            "kind": "prop"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+          },
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽型为浅灰色平顶帽，五官清晰」。前四图中角色均戴帽子，但帽檐高度和形状有细微差异；参考图A的帽型特征与成片图1-4不一致。成片图1-4的帽子均为深色且帽檐较宽，而参考图A为",
+            "frame": 1,
+            "state": "risk"
+          },
+          "outfit": {
+            "evidence": "参A「衣领为白色衬衫配黑色领带」。成片图1-4中角色均穿深色长风衣，内搭白衬衫和黑领带；参考图A的衣领特征与成片一致。但成片图3-4的风衣颜色较暗，而参考图A为白色衬衫",
+            "frame": 2,
+            "state": "clear"
+          },
+          "prop": {
+            "evidence": "把参考图当作了成片帧，请人工对照。模型原文「参B「黑色长条琴盒，金属锁扣带齿轮标记」。成片图1-4中角色未持琴盒；参考图B的琴盒特征与成片不一致。成片图5-6显示琴盒在雨中，而参考图B为黑色长条琴盒」",
+            "frame": 1,
+            "state": "unclear"
+          },
+          "motion": {
+            "evidence": "把参考图当作了成片帧，请人工对照。模型原文「前四图角色均持小提琴演奏，动作连贯；成片图5-6显示角色背负琴盒，与前四图的持琴状态矛盾」",
+            "frame": 4,
+            "state": "unclear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 68665,
+        "checked_at": "2026-12-17 12:54:34",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": [
+            6
+          ]
+        }
+      },
+      "source": null,
+      "media": "45d174a1d96517efac8dbea664eed722d5188c675f51eccb748b7aaa18c2db62",
+      "schema": 1
+    },
+    "ff624d7204742c11685b5b9e353d93933c631c8b9a68b5a4f3267b7b107e420b": {
+      "pair": {
+        "key": "10-10",
+        "shots": [
+          10
+        ],
+        "kind": "shot",
+        "times_ms": [
+          38652,
+          39943,
+          41235,
+          42526
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "293425e4b28bff985ff44a641713dff4989be1e7d101189187b870ca8673d458"
+          }
+        ],
+        "items": {
+          "prop": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「金属圆形部件，银色外圈，中心有齿轮状凹槽」图3「金属圆形部件，银色外圈，中心有齿轮状凹槽」参照「黑色皮质箱体，带金属搭扣和齿轮图案锁扣，表面有水滴痕迹」 前两张均为金属圆环结构，第三张为皮箱，但核心零件（齿轮）一致。光色与视角"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 54632,
+        "checked_at": "2026-12-17 14:40:12",
+        "region": {
+          "asset_id": 6,
+          "left": {
+            "frame": 2,
+            "box": [
+              240,
+              0,
+              810,
+              810
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              240,
+              0,
+              810,
+              810
+            ]
+          }
+        },
+        "subject": {
+          "id": 6,
+          "name": "黑色长条琴盒",
+          "kind": "prop"
+        },
+        "other_view": {
+          "key": "10-10",
+          "shots": [
+            10
+          ],
+          "kind": "shot",
+          "times_ms": [
+            38652,
+            39943,
+            41235,
+            42526
+          ],
+          "references": [
+            {
+              "asset_id": 6,
+              "kind": "prop",
+              "name": "黑色长条琴盒",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "材质细节",
+              "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "key": "293425e4b28bff985ff44a641713dff4989be1e7d101189187b870ca8673d458"
+            }
+          ],
+          "items": {
+            "prop": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「金属圆形徽章，银色边框，中心黄色抽象图案」图3「金属圆形徽章，银色边框，中心黄色抽象图案」参照「黑色皮质箱子，带金属齿轮锁扣，表面有水滴痕迹」 left/right徽章与reference的锁扣、水滴等特征不匹配，但"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 53708,
+          "checked_at": "2026-12-17 14:39:17",
+          "region": {
+            "asset_id": 6,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 6,
+            "name": "黑色长条琴盒",
+            "kind": "prop"
+          }
+        }
+      },
+      "anchor": null,
+      "source": null,
+      "media": "45d174a1d96517efac8dbea664eed722d5188c675f51eccb748b7aaa18c2db62",
+      "schema": 1
+    },
+    "f0d24816a655055ab6b71fd9e50bd05bd1711e7a3e474ab546f6ce845d4c2913": {
+      "pair": {
+        "key": "6-7",
+        "shots": [
+          6,
+          7
+        ],
+        "kind": "cut",
+        "times_ms": [
+          25728,
+          26278,
+          26466,
+          27016
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "unclear",
+            "frame": 2,
+            "evidence": "图2「戴帽遮脸，仅见轮廓」图3「背影，无面部特征可见」参照「戴平顶帽，脸型方正，眉眼锐利，表情严肃」 左图有帽遮面，右图全背影，参考中面部特征未体现"
+          },
+          "outfit": {
+            "state": "unclear",
+            "frame": 2,
+            "evidence": "图2「深色长外套，内搭白衬衫黑领带」图3「深色西装外套，无明显衣领细节」参照「深蓝色风衣，白色衬衫配黑色领带，肩背乐器箱」 左图外套颜色与参考一致，右图衣领被遮挡无法确认"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 60460,
+        "checked_at": "2026-12-17 13:43:01",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              307,
+              0,
+              680,
+              665
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              285,
+              0,
+              900,
+              855
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "6-7",
+          "shots": [
+            6,
+            7
+          ],
+          "kind": "cut",
+          "times_ms": [
+            25728,
+            26278,
+            26466,
+            27016
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「帽型方正，脸型窄长，眉眼锐利」图3「帽型圆润，脸型宽平，眉眼低垂」参照「帽型平顶，脸型方正，眉眼冷峻」 帽型与脸型差异显著，参考图介于两者间"
+            },
+            "outfit": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「深色长风衣，白衬衫黑领带」图3「深蓝西装外套，白衬衫无领带」参照「深蓝色风衣，白衬衫黑领带」 外套款式与配饰细节冲突"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 44891,
+          "checked_at": "2026-12-17 13:43:46",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-7",
+        "shots": [
+          6,
+          7
+        ],
+        "kind": "cut",
+        "times_ms": [
+          25728,
+          26278,
+          26466,
+          27016
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "描述中有不可见或推测的内容，请人工对照。模型原文「参A「帽子为深色宽边帽，面部轮廓清晰」。图1-2中角色戴宽边帽，脸部轮廓完整；图3-4中角色背影，无法确认发型和五官变化。与参考一致。」",
+            "frame": 1,
+            "state": "unclear"
+          },
+          "outfit": {
+            "evidence": "参A「深色长款大衣，白色衬衫配黑色领带」。图1-2中角色穿深绿色长款大衣、白衬衫黑领带；图3-4中角色背影，大衣颜色变暗但版型一致。与参考一致。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "图2中角色持小提琴姿势稳定；图3中角色背对镜头，无动作矛盾。正常剪辑非错误。",
+            "frame": 2,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 21884,
+        "checked_at": "2026-12-17 12:50:24",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "45d174a1d96517efac8dbea664eed722d5188c675f51eccb748b7aaa18c2db62",
+      "schema": 1
+    },
+    "2bb8a7970471d5329604a545a9671385892bdc5972b0e1823bd274df20b7eabe": {
+      "pair": {
+        "key": "7-8",
+        "shots": [
+          7,
+          8
+        ],
+        "kind": "cut",
+        "times_ms": [
+          29790,
+          30340,
+          30528,
+          31078
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "clear",
+            "frame": 3,
+            "evidence": "图2「高帽遮脸，眉眼清晰」图3「平顶帽，眉眼锐利」参照「平顶帽，眉眼锐利」 左高帽遮面，右平顶帽露眉眼"
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 3,
+            "evidence": "图2「蓝外套，红领结」图3「灰大衣，黑领带」参照「灰大衣，黑领带」 左红领结，右黑领带差异明显"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 55305,
+        "checked_at": "2026-12-17 13:45:40",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              415,
+              0,
+              900,
+              805
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              193,
+              0,
+              910,
+              1000
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "7-8",
+          "shots": [
+            7,
+            8
+          ],
+          "kind": "cut",
+          "times_ms": [
+            29790,
+            30340,
+            30528,
+            31078
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "unclear",
+              "frame": 3,
+              "evidence": "图2「高帽遮脸，眉眼不可见」图3「平顶帽，眉眼锐利，表情冷峻」参照「平顶帽，面部轮廓清晰，眼神坚定」 左图无可见五官，右图有明确眉眼特征"
+            },
+            "outfit": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「高帽配深色外套，红领结」图3「平顶帽，深色大衣，黑领带」参照「平顶帽，深色大衣，黑领带」 左图红领结与右图黑领带差异明显"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 57666,
+          "checked_at": "2026-12-17 13:44:44",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "7-8",
+        "shots": [
+          7,
+          8
+        ],
+        "kind": "cut",
+        "times_ms": [
+          29790,
+          30340,
+          30528,
+          31078
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子有帽檐，无明显装饰」。图2中角色戴高顶礼帽，图3中戴平顶软帽，帽型差异显著。参考图显示帽子为平顶软帽，与图2的高顶礼帽冲突。",
+            "frame": 3,
+            "state": "risk"
+          },
+          "outfit": {
+            "evidence": "参A「深色大衣，无明显纹样」。图2中角色穿蓝色长外套，图3中穿浅灰色大衣。参考图显示为深色大衣，与图2的蓝色和图3的浅灰均冲突。",
+            "frame": 3,
+            "state": "risk"
+          },
+          "motion": {
+            "evidence": "图2中角色背对镜头，图3中正面朝向。无动作矛盾，仅视角变化。",
+            "frame": 1,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 25227,
+        "checked_at": "2026-12-17 12:51:33",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "45d174a1d96517efac8dbea664eed722d5188c675f51eccb748b7aaa18c2db62",
+      "schema": 1
+    },
+    "899e798be86c4ec492aa1ed920644e500fb6069d83cee812146892b3cf858877": {
+      "pair": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "unclear",
+            "frame": 2,
+            "evidence": "图2「宽帽遮脸，眉眼模糊」图3「宽帽遮脸，眉眼模糊」参照「平顶帽，方脸，锐利眼神」 均无面部细节，仅帽型相似"
+          },
+          "outfit": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「深色长风衣，白衬衫黑领带」图3「深蓝长风衣，浅蓝衬衫黑领带」参照「深蓝风衣，白衬衫黑领带，背包」 外套颜色与衬衫领口差异明显"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 57075,
+        "checked_at": "2026-12-17 13:46:37",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              330,
+              0,
+              657,
+              626
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              330,
+              0,
+              657,
+              626
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "6-6",
+          "shots": [
+            6
+          ],
+          "kind": "shot",
+          "times_ms": [
+            21404,
+            23029,
+            24653,
+            26278
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「宽帽檐、方脸型、眉眼锐利」图3「窄帽檐、长脸型、眉眼深邃」参照「平顶帽、棱角分明脸、眼神冷峻」 帽型与脸型差异显著，参考图特征介于两者间"
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深灰长风衣、黑领带、红小提琴」图3「深蓝长风衣、黑领带、红小提琴」参照「深蓝风衣、白衬衫、黑领带、背包」 外套颜色差异，参考图无小提琴但有背包"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 34950,
+          "checked_at": "2026-12-17 13:47:12",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+          },
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽型为浅灰色平顶帽，五官清晰」。前四图中角色均戴帽子，但帽檐高度和形状有细微差异；参考图A的帽型特征与成片图1-4不一致。成片图1-4的帽子均为深色且帽檐较宽，而参考图A为",
+            "frame": 1,
+            "state": "risk"
+          },
+          "outfit": {
+            "evidence": "参A「衣领为白色衬衫配黑色领带」。成片图1-4中角色均穿深色长风衣，内搭白衬衫和黑领带；参考图A的衣领特征与成片一致。但成片图3-4的风衣颜色较暗，而参考图A为白色衬衫",
+            "frame": 2,
+            "state": "clear"
+          },
+          "prop": {
+            "evidence": "把参考图当作了成片帧，请人工对照。模型原文「参B「黑色长条琴盒，金属锁扣带齿轮标记」。成片图1-4中角色未持琴盒；参考图B的琴盒特征与成片不一致。成片图5-6显示琴盒在雨中，而参考图B为黑色长条琴盒」",
+            "frame": 1,
+            "state": "unclear"
+          },
+          "motion": {
+            "evidence": "把参考图当作了成片帧，请人工对照。模型原文「前四图角色均持小提琴演奏，动作连贯；成片图5-6显示角色背负琴盒，与前四图的持琴状态矛盾」",
+            "frame": 4,
+            "state": "unclear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 68665,
+        "checked_at": "2026-12-17 12:54:34",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": [
+            6
+          ]
+        }
+      },
+      "source": null,
+      "media": "45d174a1d96517efac8dbea664eed722d5188c675f51eccb748b7aaa18c2db62",
+      "schema": 1
+    },
+    "958a1dce400e50a19c2e249cdbfd1c678382fe39b08d23016bc7ab3d9be6eb65": {
+      "pair": {
+        "key": "8-8",
+        "shots": [
+          8
+        ],
+        "kind": "shot",
+        "times_ms": [
+          30528,
+          31819,
+          33111,
+          34402
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "f8c460de7db2766ef2ab9ac6bdbe1ba90768073355ecb9736374181a928ba047"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「帽檐压低，眉眼锐利，面部线条硬朗」图3「帽檐微扬，眉眼深邃，面部轮廓分明」参照「帽型平直，脸型方正，眼神坚定，衣领整齐」 帽檐高度与眉眼位置差异明显"
+          },
+          "outfit": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「深色外套，衣领翻折，肩部有包带」图3「深色大衣，衣领挺括，背负乐器箱」参照「灰色平顶帽，深蓝色风衣，黑色领带，乐器箱」 外套款式与配饰细节不一致"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 58664,
+        "checked_at": "2026-12-17 13:49:08",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              190,
+              0,
+              900,
+              1000
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              190,
+              0,
+              900,
+              1000
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "8-8",
+          "shots": [
+            8
+          ],
+          "kind": "shot",
+          "times_ms": [
+            30528,
+            31819,
+            33111,
+            34402
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "f8c460de7db2766ef2ab9ac6bdbe1ba90768073355ecb9736374181a928ba047"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「帽檐低垂，眉眼锐利，面部轮廓分明」图3「帽檐下压，眼神冷峻，五官立体感强」参照「帽型一致，脸型方正，表情严肃」 左图帽檐更平直，右图略倾斜；左图眉眼间距稍宽"
+            },
+            "outfit": {
+              "state": "unclear",
+              "frame": 2,
+              "evidence": "图2「浅灰外套，无明显衣领细节」图3「深蓝外套，衣领部分可见」参照「深色大衣，内搭白衬衫黑领带」 左图外套颜色偏浅，右图更暗；左图衣领被遮挡"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 57819,
+          "checked_at": "2026-12-17 13:48:10",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "8-8",
+        "shots": [
+          8
+        ],
+        "kind": "shot",
+        "times_ms": [
+          30528,
+          31819,
+          33111,
+          34402
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "f8c460de7db2766ef2ab9ac6bdbe1ba90768073355ecb9736374181a928ba047"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子为浅灰色平顶帽，无明显装饰」。图1-4中角色均戴同款浅灰平顶帽；面部轮廓、五官（眉眼、鼻唇）一致，无突变。参考特征与成片完全匹配。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深蓝色长风衣，内搭白色衬衫和黑色领带」。图1-4中角色均穿深蓝长风衣、白衬衫、黑领带；版型一致，无颜色或纹样变化。参考特征与成片完全匹配。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "动作引用了静态参考图，请人工对照。模型原文「图1-4中角色均持小提琴，动作连贯（未见瞬移或手部交换）。仅图5为参考图，不计入。成片四帧无矛盾。」",
+            "frame": 1,
+            "state": "unclear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 24910,
+        "checked_at": "2026-12-17 12:52:42",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "45d174a1d96517efac8dbea664eed722d5188c675f51eccb748b7aaa18c2db62",
+      "schema": 1
+    },
+    "bde04de240303135b389633a64334c49bb38a01d701c3de7fcf7b61fb211788e": {
+      "pair": {
+        "key": "6-10",
+        "shots": [
+          6,
+          10
+        ],
+        "kind": "return",
+        "times_ms": [
+          23841,
+          26278,
+          38652,
+          40589
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "e16d3eef7912081825fa256691708fb9b6f72d8ccbd9423330b8d9595e2e1953"
+          }
+        ],
+        "items": {
+          "prop": {
+            "state": "risk",
+            "frame": 3,
+            "evidence": "图2「深蓝色皮质公文包，金属扣呈齿轮状」图3「黑色皮革手提箱，银色齿轮锁扣」参照「黑色皮革手提箱，银色齿轮锁扣，边缘有水滴痕迹，背景含暖光」 left与reference均显示皮质公文包，但right为手提箱，类别"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 71575,
+        "checked_at": "2026-12-17 14:29:10",
+        "region": {
+          "asset_id": 6,
+          "left": {
+            "frame": 2,
+            "box": [
+              370,
+              50,
+              770,
+              470
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              230,
+              0,
+              815,
+              795
+            ]
+          }
+        },
+        "subject": {
+          "id": 6,
+          "name": "黑色长条琴盒",
+          "kind": "prop"
+        },
+        "other_view": {
+          "key": "6-10",
+          "shots": [
+            6,
+            10
+          ],
+          "kind": "return",
+          "times_ms": [
+            23841,
+            26278,
+            38652,
+            40589
+          ],
+          "references": [
+            {
+              "asset_id": 6,
+              "kind": "prop",
+              "name": "黑色长条琴盒",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "材质细节",
+              "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "key": "e16d3eef7912081825fa256691708fb9b6f72d8ccbd9423330b8d9595e2e1953"
+            }
+          ],
+          "items": {
+            "prop": {
+              "state": "clear",
+              "frame": 3,
+              "evidence": "图2「深蓝色长款风衣，肩背黑色皮箱，箱盖有齿轮锁扣」图3「黑色皮革手提箱，箱盖金属齿轮锁扣，边缘滴水」参照「黑色皮革手提箱，箱盖金属齿轮锁扣，边缘滴水，背景暖光灯柱」 left中皮箱与right/ reference一致，仅视角和背景差异"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 60247,
+          "checked_at": "2026-12-17 14:27:58",
+          "region": {
+            "asset_id": 6,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 6,
+            "name": "黑色长条琴盒",
+            "kind": "prop"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-10",
+        "shots": [
+          6,
+          10
+        ],
+        "kind": "return",
+        "times_ms": [
+          23841,
+          26278,
+          38652,
+          40589
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "e16d3eef7912081825fa256691708fb9b6f72d8ccbd9423330b8d9595e2e1953"
+          }
+        ],
+        "items": {
+          "prop": {
+            "evidence": "参A「黑色长条琴盒，表面有皮革纹理和金属搭扣，搭扣呈齿轮状」。图2中琴盒为黑色长条形，表面可见皮革纹理与金属搭扣；图3中琴盒同样为黑色长条形，但搭扣处细节更清晰，且边缘有水滴痕迹。两镜均显示琴盒材质符合",
+            "frame": 3,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 17549,
+        "checked_at": "2026-12-17 12:43:38",
+        "subject_ids": {
+          "character": [],
+          "prop": [
+            6
+          ]
+        }
+      },
+      "source": null,
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "6c633a08e2bad069fba7f18afe5cdbdfcd4acd5071c08277bae3968d947b8c8b": {
+      "pair": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+          }
+        ],
+        "items": {
+          "prop": {
+            "state": "clear",
+            "frame": 3,
+            "evidence": "图2「深蓝色长款风衣，肩背黑色皮箱，箱身有齿轮锁扣」图3「深蓝色长款风衣，肩背黑色皮箱，箱身有齿轮锁扣」参照「黑色皮箱，表面水滴，金属齿轮锁扣，边缘磨损，背景暖光灯影」 left/right均描述皮箱特征与参考图一致，无冲突"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 69537,
+        "checked_at": "2026-12-17 14:30:21",
+        "region": {
+          "asset_id": 6,
+          "left": {
+            "frame": 2,
+            "box": [
+              395,
+              72,
+              715,
+              435
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              395,
+              72,
+              715,
+              435
+            ]
+          }
+        },
+        "subject": {
+          "id": 6,
+          "name": "黑色长条琴盒",
+          "kind": "prop"
+        },
+        "other_view": {
+          "key": "6-6",
+          "shots": [
+            6
+          ],
+          "kind": "shot",
+          "times_ms": [
+            21404,
+            23029,
+            24653,
+            26278
+          ],
+          "references": [
+            {
+              "asset_id": 6,
+              "kind": "prop",
+              "name": "黑色长条琴盒",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "材质细节",
+              "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+            }
+          ],
+          "items": {
+            "prop": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深蓝色长款风衣，肩背黑色皮箱，箱身有齿轮锁扣」图3「深蓝色长款风衣，肩背黑色皮箱，箱身有齿轮锁扣」参照「黑色皮箱，表面皮革纹理，金属齿轮锁扣，边缘滴水痕迹」 left/right均描述皮箱及齿轮锁扣，与reference一致"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 62778,
+          "checked_at": "2026-12-17 14:31:24",
+          "region": {
+            "asset_id": 6,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 6,
+            "name": "黑色长条琴盒",
+            "kind": "prop"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+          },
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子为浅灰色平顶帽，五官立体」。图1-4中角色帽子均为浅灰色平顶帽，五官轮廓一致，无突变。参考特征与画面匹配。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深蓝色长款大衣，白色衬衫配黑色领带」。图1-4中角色均穿深蓝色长款大衣、白衬衫黑领带。参考特征与画面一致。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "prop": {
+            "evidence": "参B「黑色皮质琴盒，金属齿轮锁扣」。图6特写显示琴盒为黑色皮质，有金属齿轮锁扣。成片图1-4中琴盒均可见，形状、材质与参考一致。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "动作引用了静态参考图，请人工对照。模型原文「四图中角色行走动作连贯，无瞬移或持物交换。仅图5视角变化，但属镜头运动非错误。」",
+            "frame": 1,
+            "state": "unclear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 65224,
+        "checked_at": "2026-12-17 12:48:33",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": [
+            6
+          ]
+        }
+      },
+      "source": null,
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "e1fabd4da0b01a046e041377850603c2e86c801d424551560779c57d5369cb73": {
+      "pair": {
+        "key": "10-10",
+        "shots": [
+          10
+        ],
+        "kind": "shot",
+        "times_ms": [
+          38652,
+          39943,
+          41235,
+          42526
+        ],
+        "references": [
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "293425e4b28bff985ff44a641713dff4989be1e7d101189187b870ca8673d458"
+          }
+        ],
+        "items": {
+          "prop": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「黑色皮质物件，金属搭扣带齿轮图案」图3「金色皮质物件，金属搭扣带齿轮图案」参照「黑色皮质物件，金属搭扣带齿轮图案，背景有路灯和雨幕」 左、右均含黑色/金色皮质与齿轮搭扣，参考图补充环境但核心部件一致"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 73588,
+        "checked_at": "2026-12-17 14:33:46",
+        "region": {
+          "asset_id": 6,
+          "left": {
+            "frame": 2,
+            "box": [
+              240,
+              0,
+              810,
+              810
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              240,
+              0,
+              810,
+              810
+            ]
+          }
+        },
+        "subject": {
+          "id": 6,
+          "name": "黑色长条琴盒",
+          "kind": "prop"
+        },
+        "other_view": {
+          "key": "10-10",
+          "shots": [
+            10
+          ],
+          "kind": "shot",
+          "times_ms": [
+            38652,
+            39943,
+            41235,
+            42526
+          ],
+          "references": [
+            {
+              "asset_id": 6,
+              "kind": "prop",
+              "name": "黑色长条琴盒",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "材质细节",
+              "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "key": "293425e4b28bff985ff44a641713dff4989be1e7d101189187b870ca8673d458"
+            }
+          ],
+          "items": {
+            "prop": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「黑色皮质钱包，金属扣带齿轮图案」图3「黑色皮质钱包，金属扣带齿轮图案」参照「黑色皮质钱包，金属扣带齿轮图案」 三张图均显示黑色皮质钱包，金属扣具带有齿轮标志，无明显差异。"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 66585,
+          "checked_at": "2026-12-17 14:32:31",
+          "region": {
+            "asset_id": 6,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 6,
+            "name": "黑色长条琴盒",
+            "kind": "prop"
+          }
+        }
+      },
+      "anchor": null,
+      "source": null,
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "77dc69ec061d92d9ad22bae7d48b268ffc45e995e3166dc35386441ec644957e": {
+      "pair": {
+        "key": "6-7",
+        "shots": [
+          6,
+          7
+        ],
+        "kind": "cut",
+        "times_ms": [
+          25728,
+          26278,
+          26466,
+          27016
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「帽型方正，脸型窄长，眉眼锐利」图3「帽型圆润，脸型宽平，眉眼深陷」参照「帽型方正，脸型窄长，眉眼锐利」 左帽型方正，右帽型圆润，脸型差异明显"
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深蓝风衣，白衬衫黑领带，肩背琴盒」图3「深蓝风衣，白衬衫黑领带，肩背琴盒」参照「深蓝风衣，白衬衫黑领带，肩背琴盒」 左右外套、衣领及配饰完全一致"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 64442,
+        "checked_at": "2026-12-17 13:27:00",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              307,
+              0,
+              680,
+              665
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              285,
+              0,
+              900,
+              855
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "6-7",
+          "shots": [
+            6,
+            7
+          ],
+          "kind": "cut",
+          "times_ms": [
+            25728,
+            26278,
+            26466,
+            27016
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「帽型方正，脸型窄长，眉眼锐利」图3「帽型圆润，脸型宽平，眉眼深陷」参照「帽型方正，脸型窄长，眉眼锐利」 左帽型方正，右帽型圆润，脸型差异明显"
+            },
+            "outfit": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「深蓝长风衣，白衬衫黑领带，背箱包」图3「深蓝短风衣，白衬衫黑领带，背箱包」参照「深蓝长风衣，白衬衫黑领带，背箱包」 左风衣长款，右风衣短款，长度差异显著"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 69343,
+          "checked_at": "2026-12-17 13:28:10",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-7",
+        "shots": [
+          6,
+          7
+        ],
+        "kind": "cut",
+        "times_ms": [
+          25728,
+          26278,
+          26466,
+          27016
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子为浅灰色平顶帽，五官立体」。图2中男人戴浅灰平顶帽，面部轮廓清晰；图3中帽子同色同型，但帽檐略宽。可见帽型细节差异。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深蓝色长款大衣，白色衬衫配黑色领带」。图2中男人穿深蓝长风衣，内搭白衬衫黑领带；图3中衣领处有褶皱，但主色、版型一致。无明显变化。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "图2与图3均显示男人静止站立，未见动作矛盾或物体瞬移。持物手部姿势稳定。",
+            "frame": 1,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 21326,
+        "checked_at": "2026-12-17 12:44:39",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "1e2c88814f4433444c906af33c5294a160018856c17c0e98f84a1d71dd26e765": {
+      "pair": {
+        "key": "6-7",
+        "shots": [
+          6,
+          7
+        ],
+        "kind": "cut",
+        "times_ms": [
+          25728,
+          26278,
+          26466,
+          27016
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「帽型方正，脸型窄长，眉眼锐利」图3「帽型圆润，脸型宽平，眉眼深陷」参照「帽型方正，脸型窄长，眉眼锐利」 左帽型方正，右帽型圆润，脸型差异明显"
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深蓝风衣，白衬衫黑领带，肩背琴盒」图3「深蓝风衣，白衬衫黑领带，肩背琴盒」参照「深蓝风衣，白衬衫黑领带，肩背琴盒」 左右外套、衣领及配饰完全一致"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 64442,
+        "checked_at": "2026-12-17 13:27:00",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              307,
+              0,
+              680,
+              665
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              285,
+              0,
+              900,
+              855
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "6-7",
+          "shots": [
+            6,
+            7
+          ],
+          "kind": "cut",
+          "times_ms": [
+            25728,
+            26278,
+            26466,
+            27016
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「帽型方正，脸型窄长，眉眼锐利」图3「帽型圆润，脸型宽平，眉眼深陷」参照「帽型方正，脸型窄长，眉眼锐利」 左帽型方正，右帽型圆润，脸型差异明显"
+            },
+            "outfit": {
+              "state": "risk",
+              "frame": 2,
+              "evidence": "图2「深蓝长风衣，白衬衫黑领带，背箱包」图3「深蓝短风衣，白衬衫黑领带，背箱包」参照「深蓝长风衣，白衬衫黑领带，背箱包」 左风衣长款，右风衣短款，长度差异显著"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 69343,
+          "checked_at": "2026-12-17 13:28:10",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-7",
+        "shots": [
+          6,
+          7
+        ],
+        "kind": "cut",
+        "times_ms": [
+          25728,
+          26278,
+          26466,
+          27016
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "d33d91014828e3fd5f660b70e65fd839058fdb2f5b7c69ad66074e57043f1b32"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子为浅灰色平顶帽，五官立体」。图2中男人戴浅灰平顶帽，面部轮廓清晰；图3中帽子同色同型，但帽檐略宽。可见帽型细节差异。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深蓝色长款大衣，白色衬衫配黑色领带」。图2中男人穿深蓝长风衣，内搭白衬衫黑领带；图3中衣领处有褶皱，但主色、版型一致。无明显变化。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "图2与图3均显示男人静止站立，未见动作矛盾或物体瞬移。持物手部姿势稳定。",
+            "frame": 1,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 21326,
+        "checked_at": "2026-12-17 12:44:39",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": {
+        "version": 1,
+        "key": "6-6"
+      },
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "de0fc00fe975d19b243c73bec2ee0d2f0256f0050dc5240ce2dcda8685af7638": {
+      "pair": {
+        "key": "7-8",
+        "shots": [
+          7,
+          8
+        ],
+        "kind": "cut",
+        "times_ms": [
+          29790,
+          30340,
+          30528,
+          31078
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "clear",
+            "frame": 3,
+            "evidence": "图2「帽型平顶，脸型方正，眉眼低垂」图3「帽型平顶，脸型方正，眉眼锐利」参照「帽型平顶，脸型方正，眉眼低垂」 左眉眼低垂，右眉眼锐利，其他特征一致"
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深色长风衣，白衬衫黑领带」图3「深色长风衣，白衬衫黑领带」参照「深色长风衣，白衬衫黑领带」 外套、衣领、配饰完全一致"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 93748,
+        "checked_at": "2026-12-17 13:31:20",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              415,
+              0,
+              900,
+              805
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              193,
+              0,
+              910,
+              1000
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "7-8",
+          "shots": [
+            7,
+            8
+          ],
+          "kind": "cut",
+          "times_ms": [
+            29790,
+            30340,
+            30528,
+            31078
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "risk",
+              "frame": 3,
+              "evidence": "图2「帽型方正，脸型窄长，眉眼低垂」图3「帽型圆润，脸型宽平，眉眼锐利」参照「帽型方正，脸型窄长，眉眼低垂」 帽型与脸型差异明显，右侧更圆润"
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深色大衣，白衬衫黑领带，背包」图3「深色大衣，白衬衫黑领带，背包」参照「深色大衣，白衬衫黑领带，背包」 外套与配饰一致，仅细节有差异"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 94857,
+          "checked_at": "2026-12-17 13:29:46",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "7-8",
+        "shots": [
+          7,
+          8
+        ],
+        "kind": "cut",
+        "times_ms": [
+          29790,
+          30340,
+          30528,
+          31078
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子边缘有水滴，帽檐下压」。图2中男人戴平顶帽，帽檐无明显水滴；图3中帽子边缘可见水滴，帽檐下压。两镜对比，图3的帽子细节与参考一致。",
+            "frame": 3,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深色大衣，白色衬衫领口」。图2中男人穿深蓝色大衣，白色衬衫领口；图3中大衣颜色与图2一致，衬衫领口同样清晰。两镜对比，服装细节符合参考。",
+            "frame": 3,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "图2和图3均显示男人静止站立，无动作变化或物体交换。两镜对比，动作一致，无矛盾。",
+            "frame": 3,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 21752,
+        "checked_at": "2026-12-17 12:45:41",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": {
+        "version": 1,
+        "key": "8-8"
+      },
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "6f9c700b0c3c07448d7f0c5c3fb771f8234e2231e192e0f86c8579afbb6caf93": {
+      "pair": {
+        "key": "7-8",
+        "shots": [
+          7,
+          8
+        ],
+        "kind": "cut",
+        "times_ms": [
+          29790,
+          30340,
+          30528,
+          31078
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "clear",
+            "frame": 3,
+            "evidence": "图2「帽型平顶，脸型方正，眉眼低垂」图3「帽型平顶，脸型方正，眉眼锐利」参照「帽型平顶，脸型方正，眉眼低垂」 左眉眼低垂，右眉眼锐利，其他特征一致"
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深色长风衣，白衬衫黑领带」图3「深色长风衣，白衬衫黑领带」参照「深色长风衣，白衬衫黑领带」 外套、衣领、配饰完全一致"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 93748,
+        "checked_at": "2026-12-17 13:31:20",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              415,
+              0,
+              900,
+              805
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              193,
+              0,
+              910,
+              1000
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "7-8",
+          "shots": [
+            7,
+            8
+          ],
+          "kind": "cut",
+          "times_ms": [
+            29790,
+            30340,
+            30528,
+            31078
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "risk",
+              "frame": 3,
+              "evidence": "图2「帽型方正，脸型窄长，眉眼低垂」图3「帽型圆润，脸型宽平，眉眼锐利」参照「帽型方正，脸型窄长，眉眼低垂」 帽型与脸型差异明显，右侧更圆润"
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深色大衣，白衬衫黑领带，背包」图3「深色大衣，白衬衫黑领带，背包」参照「深色大衣，白衬衫黑领带，背包」 外套与配饰一致，仅细节有差异"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 94857,
+          "checked_at": "2026-12-17 13:29:46",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "7-8",
+        "shots": [
+          7,
+          8
+        ],
+        "kind": "cut",
+        "times_ms": [
+          29790,
+          30340,
+          30528,
+          31078
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "fefbd269b311477841cf14657741f666f227ba25e3e9ead9c44d5040892e8c09"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子边缘有水滴，帽檐下压」。图2中男人戴平顶帽，帽檐无明显水滴；图3中帽子边缘可见水滴，帽檐下压。两镜对比，图3的帽子细节与参考一致。",
+            "frame": 3,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深色大衣，白色衬衫领口」。图2中男人穿深蓝色大衣，白色衬衫领口；图3中大衣颜色与图2一致，衬衫领口同样清晰。两镜对比，服装细节符合参考。",
+            "frame": 3,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "图2和图3均显示男人静止站立，无动作变化或物体交换。两镜对比，动作一致，无矛盾。",
+            "frame": 3,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 21752,
+        "checked_at": "2026-12-17 12:45:41",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "350643cca6187305e0a41ed23b81b47339d374eee1570eb6596aa22164eecc50": {
+      "pair": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「帽型方正，脸型偏长，眉眼深邃」图3「帽型方正，脸型偏长，眉眼较浅」参照「帽型方正，脸型偏长，眉眼深邃」 左眉眼深邃，右眉眼较浅"
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深蓝长款外套，白衬衫黑领带」图3「深蓝长款外套，白衬衫黑领带」参照「深蓝长款外套，白衬衫黑领带」 左右外套、衣领及配饰一致"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 85343,
+        "checked_at": "2026-12-17 13:32:46",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              330,
+              0,
+              657,
+              626
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              330,
+              0,
+              657,
+              626
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "6-6",
+          "shots": [
+            6
+          ],
+          "kind": "shot",
+          "times_ms": [
+            21404,
+            23029,
+            24653,
+            26278
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「帽型平直，脸型方正，眉眼锐利」图3「帽型平直，脸型方正，眉眼锐利」参照「帽型平直，脸型方正，眉眼锐利」 左右面部特征一致，仅右图表情稍显严肃"
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深色长风衣，白衬衫黑领带，背负箱包」图3「深色长风衣，白衬衫黑领带，背负箱包」参照「深色长风衣，白衬衫黑领带，背负箱包」 左右服装细节一致，仅右图衣领褶皱微有差异"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 47909,
+          "checked_at": "2026-12-17 13:33:34",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "6-6",
+        "shots": [
+          6
+        ],
+        "kind": "shot",
+        "times_ms": [
+          21404,
+          23029,
+          24653,
+          26278
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "6279439470832f8ae0fe4527f05814fa6ba4b1dccaf8030192cb640dd5a04685"
+          },
+          {
+            "asset_id": 6,
+            "kind": "prop",
+            "name": "黑色长条琴盒",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "材质细节",
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "key": "1ee83f627424f170777453939875a028a06ff17e7fd53d9769199b0cf1c0de31"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子为浅灰色平顶帽，五官立体」。图1-4中角色帽子均为浅灰色平顶帽，五官轮廓一致，无突变。参考特征与画面匹配。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深蓝色长款大衣，白色衬衫配黑色领带」。图1-4中角色均穿深蓝色长款大衣、白衬衫黑领带。参考特征与画面一致。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "prop": {
+            "evidence": "参B「黑色皮质琴盒，金属齿轮锁扣」。图6特写显示琴盒为黑色皮质，有金属齿轮锁扣。成片图1-4中琴盒均可见，形状、材质与参考一致。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "动作引用了静态参考图，请人工对照。模型原文「四图中角色行走动作连贯，无瞬移或持物交换。仅图5视角变化，但属镜头运动非错误。」",
+            "frame": 1,
+            "state": "unclear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 65224,
+        "checked_at": "2026-12-17 12:48:33",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": [
+            6
+          ]
+        }
+      },
+      "source": null,
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "a743b66fb0759b65aacd5fc81f9dbebcf0725aad4e70dbbac184130859bd3778": {
+      "pair": {
+        "key": "8-8",
+        "shots": [
+          8
+        ],
+        "kind": "shot",
+        "times_ms": [
+          30528,
+          31819,
+          33111,
+          34402
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "f8c460de7db2766ef2ab9ac6bdbe1ba90768073355ecb9736374181a928ba047"
+          }
+        ],
+        "items": {
+          "face": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「帽檐低垂，眉眼锐利，面部轮廓分明」图3「帽檐低垂，眉眼锐利，面部轮廓分明」参照「帽型、脸型、眉眼等固定特征」 左右面部特征一致，仅细节微差"
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深色大衣，白色衬衫，黑色领带」图3「深色大衣，白色衬衫，黑色领带」参照「外套、衣领和配饰」 左右服装款式一致，仅细节微差"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 63912,
+        "checked_at": "2026-12-17 13:35:40",
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              190,
+              0,
+              900,
+              1000
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              190,
+              0,
+              900,
+              1000
+            ]
+          }
+        },
+        "subject": {
+          "id": 2,
+          "name": "男人",
+          "kind": "character"
+        },
+        "other_view": {
+          "key": "8-8",
+          "shots": [
+            8
+          ],
+          "kind": "shot",
+          "times_ms": [
+            30528,
+            31819,
+            33111,
+            34402
+          ],
+          "references": [
+            {
+              "asset_id": 2,
+              "kind": "character",
+              "name": "男人",
+              "variant_id": null,
+              "variant": null,
+              "purpose": "封面定妆",
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "key": "f8c460de7db2766ef2ab9ac6bdbe1ba90768073355ecb9736374181a928ba047"
+            }
+          ],
+          "items": {
+            "face": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「帽檐压低，眉眼锐利」图3「帽檐压低，眉眼锐利」参照「帽型、脸型、眉眼等固定特征」 左右面部特征一致，仅光影差异"
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深色风衣，白衬衫黑领带」图3「深色风衣，白衬衫黑领带」参照「外套、衣领和配饰」 外套与衣领细节一致，仅肩部角度不同"
+            }
+          },
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "elapsed_ms": 61117,
+          "checked_at": "2026-12-17 13:34:35",
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          },
+          "subject": {
+            "id": 2,
+            "name": "男人",
+            "kind": "character"
+          }
+        }
+      },
+      "anchor": {
+        "key": "8-8",
+        "shots": [
+          8
+        ],
+        "kind": "shot",
+        "times_ms": [
+          30528,
+          31819,
+          33111,
+          34402
+        ],
+        "references": [
+          {
+            "asset_id": 2,
+            "kind": "character",
+            "name": "男人",
+            "variant_id": null,
+            "variant": null,
+            "purpose": "封面定妆",
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "key": "f8c460de7db2766ef2ab9ac6bdbe1ba90768073355ecb9736374181a928ba047"
+          }
+        ],
+        "items": {
+          "face": {
+            "evidence": "参A「帽子边缘有磨损痕迹，帽檐下垂」。图1-4中男人面部轮廓、五官位置无变化，表情严肃，眼睛和眉毛细节一致。参考图显示帽子边缘磨损，成片四图均符合此特征。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深蓝色大衣，白色衬衫领口」。图1-4中男人穿着深蓝色大衣、白色衬衫和黑色领带，衣领和版型一致。参考图确认为深蓝大衣配白衬衫，成片四图均匹配。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "motion": {
+            "evidence": "图1-4中男人持包姿势稳定，无动作矛盾或物体瞬移。参考图未提供运动信息，仅需关注成片帧内变化。",
+            "frame": 1,
+            "state": "clear"
+          }
+        },
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "elapsed_ms": 22482,
+        "checked_at": "2026-12-17 12:46:44",
+        "subject_ids": {
+          "character": [
+            2
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "c694943895f43f522f5fff15fdfc0a1698bbf9aa99e2835487694ff71411dfb1",
+      "schema": 1
+    },
+    "52be80e12091877df29dbe18b856dacc017b369c82a017006ddeed408e37c9ca": {
+      "pair": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "asset_id": 1,
+            "name": "男人",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 31241,
+        "checked_at": "2026-12-17T16:00:58",
+        "items": {
+          "face": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「平眉紧锁，鼻梁高直」图3「平眉微垂，鼻翼宽大」参照「平眉紧锁，鼻梁高直，戴帽遮挡部分面部」 左眉眼更锐利，右鼻型差异明显",
+            "observations": {
+              "left": "平眉紧锁，鼻梁高直",
+              "right": "平眉微垂，鼻翼宽大",
+              "reference": "平眉紧锁，鼻梁高直，戴帽遮挡部分面部",
+              "reason": "左眉眼更锐利，右鼻型差异明显"
+            }
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深蓝长风衣，白衬衫黑领带」图3「橙色连帽雨衣，内搭橘色高领」参照「深蓝长风衣，白衬衫黑领带，背负黑色箱包」 左外套款式传统，右为现代雨衣设计",
+            "observations": {
+              "left": "深蓝长风衣，白衬衫黑领带",
+              "right": "橙色连帽雨衣，内搭橘色高领",
+              "reference": "深蓝长风衣，白衬衫黑领带，背负黑色箱包",
+              "reason": "左外套款式传统，右为现代雨衣设计"
+            }
+          }
+        },
+        "subject": {
+          "id": 1,
+          "kind": "character",
+          "name": "男人"
+        },
+        "region": {
+          "asset_id": 1,
+          "left": {
+            "frame": 2,
+            "box": [
+              400,
+              210,
+              850,
+              995
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              400,
+              210,
+              850,
+              995
+            ]
+          }
+        },
+        "other_view": {
+          "key": "1-2",
+          "kind": "cut",
+          "shots": [
+            1,
+            2
+          ],
+          "times_ms": [
+            0,
+            500,
+            1000,
+            1500
+          ],
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "references": [
+            {
+              "kind": "character",
+              "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "asset_id": 1,
+              "name": "男人",
+              "variant": null,
+              "variant_id": null,
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "purpose": "封面定妆"
+            }
+          ],
+          "elapsed_ms": 28952,
+          "checked_at": "2026-12-17T16:00:27",
+          "items": {
+            "face": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「帽型平顶，脸型方正，眉眼锐利」图3「帽型平顶，脸型方正，眉眼锐利」参照「帽型平顶，脸型方正，眉眼锐利」 左右面部特征一致，无明显差异",
+              "observations": {
+                "left": "帽型平顶，脸型方正，眉眼锐利",
+                "right": "帽型平顶，脸型方正，眉眼锐利",
+                "reference": "帽型平顶，脸型方正，眉眼锐利",
+                "reason": "左右面部特征一致，无明显差异"
+              }
+            },
+            "outfit": {
+              "state": "risk",
+              "frame": 3,
+              "evidence": "图2「深色长风衣，白衬衫黑领带」图3「黄色连帽雨衣，橙色内衬」参照「深色长风衣，白衬衫黑领带」 外套颜色与款式差异显著，右图无衬衫领带",
+              "observations": {
+                "left": "深色长风衣，白衬衫黑领带",
+                "right": "黄色连帽雨衣，橙色内衬",
+                "reference": "深色长风衣，白衬衫黑领带",
+                "reason": "外套颜色与款式差异显著，右图无衬衫领带"
+              }
+            }
+          },
+          "subject": {
+            "id": 1,
+            "kind": "character",
+            "name": "男人"
+          },
+          "region": {
+            "asset_id": 1,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          }
+        }
+      },
+      "anchor": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "asset_id": 1,
+            "name": "男人",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 47507,
+        "checked_at": "2026-12-17T16:01:46",
+        "items": {
+          "face": {
+            "evidence": "参A「帽子为平顶软帽，无明显褶皱」。图2中男人戴平顶软帽，五官轮廓清晰；图3中帽子形态与参考一致，但面部细节因角度模糊。未见异常。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「外套为深蓝色长款风衣，无明显装饰」。图2中男人穿深蓝风衣；图3中外套颜色变为亮黄色，版型为连帽夹克。与参考的深蓝风衣冲突。",
+            "frame": 3,
+            "state": "risk"
+          }
+        },
+        "subject_ids": {
+          "character": [
+            1
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "fc11fb8cd892ece950f9dc7f3c3399efdc81b42930d48b756d74511cad64264b",
+      "schema": 1
+    },
+    "d3e97a4f7f7a65ec38567b3ced2cf5b85e440ca69d5f7c96da60817eb16e46b4": {
+      "pair": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "prop",
+            "key": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "asset_id": 2,
+            "name": "黑色长条琴盒",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "purpose": "材质细节"
+          }
+        ],
+        "elapsed_ms": 24017,
+        "checked_at": "2026-12-17T16:02:34",
+        "items": {
+          "prop": {
+            "state": "risk",
+            "frame": 2,
+            "evidence": "图2「金属扣件，银灰底色，方形外轮廓，中心齿轮图案」图3「金属扣件，银灰底色，三角形外轮廓，中心齿轮图案」参照「皮质箱体，黑棕皮革，矩形外轮廓，中心齿轮图案」 left与right均含齿轮，但外轮廓形状不同；reference中箱体",
+            "observations": {
+              "left": "金属扣件，银灰底色，方形外轮廓，中心齿轮图案",
+              "right": "金属扣件，银灰底色，三角形外轮廓，中心齿轮图案",
+              "reference": "皮质箱体，黑棕皮革，矩形外轮廓，中心齿轮图案",
+              "reason": "left与right均含齿轮，但外轮廓形状不同；reference中箱体"
+            }
+          }
+        },
+        "subject": {
+          "id": 2,
+          "kind": "prop",
+          "name": "黑色长条琴盒"
+        },
+        "region": {
+          "asset_id": 2,
+          "left": {
+            "frame": 2,
+            "box": [
+              380,
+              280,
+              655,
+              780
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              380,
+              280,
+              655,
+              780
+            ]
+          }
+        },
+        "other_view": {
+          "key": "1-2",
+          "kind": "cut",
+          "shots": [
+            1,
+            2
+          ],
+          "times_ms": [
+            0,
+            500,
+            1000,
+            1500
+          ],
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "references": [
+            {
+              "kind": "prop",
+              "key": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "asset_id": 2,
+              "name": "黑色长条琴盒",
+              "variant": null,
+              "variant_id": null,
+              "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+              "purpose": "材质细节"
+            }
+          ],
+          "elapsed_ms": 24152,
+          "checked_at": "2026-12-17T16:02:10",
+          "items": {
+            "prop": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「黑色皮质钱包，金属扣带齿轮图案」图3「黑色皮质钱包，金属扣带齿轮图案」参照「黑色皮质钱包，金属扣带齿轮图案」 三张图均显示黑色皮质钱包，金属扣具带有齿轮标志，无明显差异。",
+              "observations": {
+                "left": "黑色皮质钱包，金属扣带齿轮图案",
+                "right": "黑色皮质钱包，金属扣带齿轮图案",
+                "reference": "黑色皮质钱包，金属扣带齿轮图案",
+                "reason": "三张图均显示黑色皮质钱包，金属扣具带有齿轮标志，无明显差异。"
+              }
+            }
+          },
+          "subject": {
+            "id": 2,
+            "kind": "prop",
+            "name": "黑色长条琴盒"
+          },
+          "region": {
+            "asset_id": 2,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          }
+        }
+      },
+      "anchor": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "prop",
+            "key": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "asset_id": 2,
+            "name": "黑色长条琴盒",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "c53381265cfd08bfb47d0f9af5acf63b33454337a3b76759606b229a4b0e4274",
+            "purpose": "材质细节"
+          }
+        ],
+        "elapsed_ms": 27812,
+        "checked_at": "2026-12-17T16:03:02",
+        "items": {
+          "prop": {
+            "evidence": "参A「黑色长条琴盒，表面有皮革纹理和金属扣件」。图2中黑色长条琴盒表面可见皮革纹理与黄色缝线；图3中琴盒表面同样有皮革纹理，但缝线颜色为橙色且金属扣件边缘破损。",
+            "frame": 3,
+            "state": "risk"
+          }
+        },
+        "subject_ids": {
+          "character": [],
+          "prop": [
+            2
+          ]
+        }
+      },
+      "source": null,
+      "media": "74a6ebc48b81fa993ec2290c09bee3acf67826d82d70b5737fab5264ee71d4dc",
+      "schema": 1
+    },
+    "fba26da920fa13be55e85390e0125db0eaf85d4f61cd11fcf91930ec9a155ed7": {
+      "pair": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "asset_id": 3,
+            "name": "男人",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 28222,
+        "checked_at": "2026-12-17T16:03:54",
+        "items": {
+          "face": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「帽檐压低，眉眼锐利，面部轮廓分明」图3「短发遮额，瞳孔放大，表情平静」参照「帽型平顶，脸型方正，眉眼深邃」 左男帽型与右女发型差异大，但均无明显冲突",
+            "observations": {
+              "left": "帽檐压低，眉眼锐利，面部轮廓分明",
+              "right": "短发遮额，瞳孔放大，表情平静",
+              "reference": "帽型平顶，脸型方正，眉眼深邃",
+              "reason": "左男帽型与右女发型差异大，但均无明显冲突"
+            }
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深色风衣，白衬衫黑领带，肩背皮箱」图3「蓝色连帽衫，无可见衣领细节」参照「外套长款，衣领标准，配饰为皮箱」 左男外套与右女服装类型差异显著，但均符合参考特征",
+            "observations": {
+              "left": "深色风衣，白衬衫黑领带，肩背皮箱",
+              "right": "蓝色连帽衫，无可见衣领细节",
+              "reference": "外套长款，衣领标准，配饰为皮箱",
+              "reason": "左男外套与右女服装类型差异显著，但均符合参考特征"
+            }
+          }
+        },
+        "subject": {
+          "id": 3,
+          "kind": "character",
+          "name": "男人"
+        },
+        "region": {
+          "asset_id": 3,
+          "left": {
+            "frame": 2,
+            "box": [
+              508,
+              0,
+              775,
+              460
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              240,
+              0,
+              800,
+              830
+            ]
+          }
+        },
+        "other_view": {
+          "key": "1-2",
+          "kind": "cut",
+          "shots": [
+            1,
+            2
+          ],
+          "times_ms": [
+            0,
+            500,
+            1000,
+            1500
+          ],
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "references": [
+            {
+              "kind": "character",
+              "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "asset_id": 3,
+              "name": "男人",
+              "variant": null,
+              "variant_id": null,
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "purpose": "封面定妆"
+            }
+          ],
+          "elapsed_ms": 23693,
+          "checked_at": "2026-12-17T16:03:25",
+          "items": {
+            "face": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「帽型方正，脸型窄长，眉眼锐利」图3「短发齐肩，眼神平静，表情淡然」参照「帽型方正，脸型窄长，眉眼锐利」 左男帽型脸型眉眼与参考一致，右女发型神态不同",
+              "observations": {
+                "left": "帽型方正，脸型窄长，眉眼锐利",
+                "right": "短发齐肩，眼神平静，表情淡然",
+                "reference": "帽型方正，脸型窄长，眉眼锐利",
+                "reason": "左男帽型脸型眉眼与参考一致，右女发型神态不同"
+              }
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深蓝风衣，白衬衫黑领带，背箱包」图3「蓝色连帽衫，无明显配饰」参照「深蓝风衣，白衬衫黑领带，背箱包」 左男风衣衬衫领带与参考一致，右女服装特征不符",
+              "observations": {
+                "left": "深蓝风衣，白衬衫黑领带，背箱包",
+                "right": "蓝色连帽衫，无明显配饰",
+                "reference": "深蓝风衣，白衬衫黑领带，背箱包",
+                "reason": "左男风衣衬衫领带与参考一致，右女服装特征不符"
+              }
+            }
+          },
+          "subject": {
+            "id": 3,
+            "kind": "character",
+            "name": "男人"
+          },
+          "region": {
+            "asset_id": 3,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          }
+        }
+      },
+      "anchor": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "asset_id": 3,
+            "name": "男人",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 34167,
+        "checked_at": "2026-12-17T16:04:28",
+        "items": {
+          "face": {
+            "evidence": "参A「帽子为平顶软帽，无明显装饰」。图2中男人戴平顶软帽，帽檐微翘；图3中男人戴同款平顶软帽，帽檐角度一致。两镜均与参考特征匹配。",
+            "frame": 2,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「深蓝色长风衣，单排扣设计」。图2中男人穿深蓝色长风衣，单排扣；图3中男人穿同款深蓝色长风衣，单排扣。两镜均与参考特征匹配。",
+            "frame": 2,
+            "state": "clear"
+          }
+        },
+        "subject_ids": {
+          "character": [
+            3
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "81348ab521c6f6aa1dfd286306491614c7d4bf1c40c0ea43087f9567d0a24f34",
+      "schema": 1
+    },
+    "f8f6c420c06ccb66a4f068bf14171d37e38405e9995a7489bcd8996b7c21134d": {
+      "pair": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "asset_id": 4,
+            "name": "男人",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 27818,
+        "checked_at": "2026-12-17T16:05:28",
+        "items": {
+          "face": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「帽檐低，脸型方正，眉眼深邃」图3「帽檐低，脸型方正，眉眼深邃」参照「戴平顶帽，面部轮廓分明，眼神锐利」 左右侧帽型、脸型、眉眼特征一致",
+            "observations": {
+              "left": "帽檐低，脸型方正，眉眼深邃",
+              "right": "帽檐低，脸型方正，眉眼深邃",
+              "reference": "戴平顶帽，面部轮廓分明，眼神锐利",
+              "reason": "左右侧帽型、脸型、眉眼特征一致"
+            }
+          },
+          "outfit": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「深色外套，衣领被遮挡」图3「深色外套，衣领被遮挡」参照「深蓝色大衣，白色衬衫配黑领带，背背包」 左右侧外套颜色、衣领遮挡情况相同",
+            "observations": {
+              "left": "深色外套，衣领被遮挡",
+              "right": "深色外套，衣领被遮挡",
+              "reference": "深蓝色大衣，白色衬衫配黑领带，背背包",
+              "reason": "左右侧外套颜色、衣领遮挡情况相同"
+            }
+          }
+        },
+        "subject": {
+          "id": 4,
+          "kind": "character",
+          "name": "男人"
+        },
+        "region": {
+          "asset_id": 4,
+          "left": {
+            "frame": 2,
+            "box": [
+              410,
+              0,
+              815,
+              600
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              410,
+              0,
+              815,
+              600
+            ]
+          }
+        },
+        "other_view": {
+          "key": "1-2",
+          "kind": "cut",
+          "shots": [
+            1,
+            2
+          ],
+          "times_ms": [
+            0,
+            500,
+            1000,
+            1500
+          ],
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "references": [
+            {
+              "kind": "character",
+              "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "asset_id": 4,
+              "name": "男人",
+              "variant": null,
+              "variant_id": null,
+              "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+              "purpose": "封面定妆"
+            }
+          ],
+          "elapsed_ms": 32025,
+          "checked_at": "2026-12-17T16:05:00",
+          "items": {
+            "face": {
+              "state": "unclear",
+              "frame": 2,
+              "evidence": "图2「戴高帽，背影，不可见面部特征」图3「戴高帽，背影，不可见面部特征」参照「戴平顶帽，正面，可见五官和表情」 左右均无面部细节，参考为正面形象",
+              "observations": {
+                "left": "戴高帽，背影，不可见面部特征",
+                "right": "戴高帽，背影，不可见面部特征",
+                "reference": "戴平顶帽，正面，可见五官和表情",
+                "reason": "左右均无面部细节，参考为正面形象"
+              }
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「深蓝色大衣，高帽，红色围巾，背负乐器」图3「深蓝色大衣，高帽，红色围巾，背负乐器」参照「深色风衣，平顶帽，黑色领带，背包」 左右服装细节一致，参考为不同款式",
+              "observations": {
+                "left": "深蓝色大衣，高帽，红色围巾，背负乐器",
+                "right": "深蓝色大衣，高帽，红色围巾，背负乐器",
+                "reference": "深色风衣，平顶帽，黑色领带，背包",
+                "reason": "左右服装细节一致，参考为不同款式"
+              }
+            }
+          },
+          "subject": {
+            "id": 4,
+            "kind": "character",
+            "name": "男人"
+          },
+          "region": {
+            "asset_id": 4,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          }
+        }
+      },
+      "anchor": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "asset_id": 4,
+            "name": "男人",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "b7126b67f88d41be55c4872620b7c28ac024f884803848fb0f5b307a5f06a13b",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 45377,
+        "checked_at": "2026-12-17T16:06:13",
+        "items": {
+          "face": {
+            "evidence": "未分别引用前后镜画面，请人工对照。模型原文「参A「帽子为黑色高顶礼帽，帽檐宽大」。图1-4中角色均戴黑色高顶礼帽，帽檐宽度一致，无明显变化。参考图特征与成片画面吻合。」",
+            "frame": 1,
+            "state": "unclear"
+          },
+          "outfit": {
+            "evidence": "未分别引用前后镜画面，请人工对照。模型原文「参A「蓝色大衣，白色衬衫领」。图1-4中角色均穿蓝色大衣，白色衬衫领可见。参考图特征与成片画面一致。」",
+            "frame": 1,
+            "state": "unclear"
+          }
+        },
+        "subject_ids": {
+          "character": [
+            4
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "9f753d4e42a57f8cda21491d438dbb4acd1eca4642e30150601f1c2dd5e96e0c",
+      "schema": 1
+    },
+    "7fdd5b8855e8c7789cbf623fa14a88dbeb678411bbe08fd17ed311de4e509265": {
+      "pair": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "ea9aeee54c8fb9f2c1d2c206747a8596a9892b0cc2258a6d5184ca4b0268d16d",
+            "asset_id": 5,
+            "name": "岑听澜",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "ea9aeee54c8fb9f2c1d2c206747a8596a9892b0cc2258a6d5184ca4b0268d16d",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 30574,
+        "checked_at": "2026-12-17T16:07:13",
+        "items": {
+          "face": {
+            "state": "clear",
+            "frame": 2,
+            "evidence": "图2「帽型高耸，脸型清秀，眉眼细长」图3「帽型高耸，脸型清秀，眉眼细长」参照「帽型高耸，脸型清秀，眉眼细长」 左右面部特征一致，均无明显差异",
+            "observations": {
+              "left": "帽型高耸，脸型清秀，眉眼细长",
+              "right": "帽型高耸，脸型清秀，眉眼细长",
+              "reference": "帽型高耸，脸型清秀，眉眼细长",
+              "reason": "左右面部特征一致，均无明显差异"
+            }
+          },
+          "outfit": {
+            "state": "risk",
+            "frame": 3,
+            "evidence": "图2「深蓝斗篷，波浪纹饰，银色月形扣」图3「深蓝斗篷，波浪纹饰，银色双兽扣」参照「深蓝斗篷，波浪纹饰，月形扣」 左扣为单月形，右扣为双兽形，纹饰细节有异",
+            "observations": {
+              "left": "深蓝斗篷，波浪纹饰，银色月形扣",
+              "right": "深蓝斗篷，波浪纹饰，银色双兽扣",
+              "reference": "深蓝斗篷，波浪纹饰，月形扣",
+              "reason": "左扣为单月形，右扣为双兽形，纹饰细节有异"
+            }
+          }
+        },
+        "subject": {
+          "id": 5,
+          "kind": "character",
+          "name": "岑听澜"
+        },
+        "region": {
+          "asset_id": 5,
+          "left": {
+            "frame": 2,
+            "box": [
+              273,
+              197,
+              733,
+              477
+            ]
+          },
+          "right": {
+            "frame": 3,
+            "box": [
+              273,
+              197,
+              733,
+              477
+            ]
+          }
+        },
+        "other_view": {
+          "key": "1-2",
+          "kind": "cut",
+          "shots": [
+            1,
+            2
+          ],
+          "times_ms": [
+            0,
+            500,
+            1000,
+            1500
+          ],
+          "model": "qwen3-vl:4b",
+          "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+          "references": [
+            {
+              "kind": "character",
+              "key": "ea9aeee54c8fb9f2c1d2c206747a8596a9892b0cc2258a6d5184ca4b0268d16d",
+              "asset_id": 5,
+              "name": "岑听澜",
+              "variant": null,
+              "variant_id": null,
+              "sha256": "ea9aeee54c8fb9f2c1d2c206747a8596a9892b0cc2258a6d5184ca4b0268d16d",
+              "purpose": "封面定妆"
+            }
+          ],
+          "elapsed_ms": 29541,
+          "checked_at": "2026-12-17T16:06:43",
+          "items": {
+            "face": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「帽型端正，脸型清秀，眉眼明亮」图3「帽型端正，脸型清秀，眉眼明亮」参照「帽型端正，脸型清秀，眉眼明亮」 左右面部特征一致，无明显差异",
+              "observations": {
+                "left": "帽型端正，脸型清秀，眉眼明亮",
+                "right": "帽型端正，脸型清秀，眉眼明亮",
+                "reference": "帽型端正，脸型清秀，眉眼明亮",
+                "reason": "左右面部特征一致，无明显差异"
+              }
+            },
+            "outfit": {
+              "state": "clear",
+              "frame": 2,
+              "evidence": "图2「外套深蓝，袖口有波浪纹，腰带棕色」图3「外套深蓝，袖口有波浪纹，腰带棕色」参照「外套深蓝，袖口有波浪纹，腰带棕色」 左右服装细节一致，无明显差异",
+              "observations": {
+                "left": "外套深蓝，袖口有波浪纹，腰带棕色",
+                "right": "外套深蓝，袖口有波浪纹，腰带棕色",
+                "reference": "外套深蓝，袖口有波浪纹，腰带棕色",
+                "reason": "左右服装细节一致，无明显差异"
+              }
+            }
+          },
+          "subject": {
+            "id": 5,
+            "kind": "character",
+            "name": "岑听澜"
+          },
+          "region": {
+            "asset_id": 5,
+            "left": {
+              "frame": 2,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            },
+            "right": {
+              "frame": 3,
+              "box": [
+                0,
+                0,
+                1000,
+                1000
+              ]
+            }
+          }
+        }
+      },
+      "anchor": {
+        "key": "1-2",
+        "kind": "cut",
+        "shots": [
+          1,
+          2
+        ],
+        "times_ms": [
+          0,
+          500,
+          1000,
+          1500
+        ],
+        "model": "qwen3-vl:4b",
+        "model_key": "3296bc3070eeb216d2d34128baf0538e1838297d6f19a149b489706b79bdde83",
+        "references": [
+          {
+            "kind": "character",
+            "key": "ea9aeee54c8fb9f2c1d2c206747a8596a9892b0cc2258a6d5184ca4b0268d16d",
+            "asset_id": 5,
+            "name": "岑听澜",
+            "variant": null,
+            "variant_id": null,
+            "sha256": "ea9aeee54c8fb9f2c1d2c206747a8596a9892b0cc2258a6d5184ca4b0268d16d",
+            "purpose": "封面定妆"
+          }
+        ],
+        "elapsed_ms": 41537,
+        "checked_at": "2026-12-17T16:07:55",
+        "items": {
+          "face": {
+            "evidence": "参A「角色岑听澜，发髻高束，饰有月牙形发簪」。图2中角色发型为高马尾，发饰为月牙形；图3中角色发型同前，发饰亦为月牙形。与参考一致。",
+            "frame": 1,
+            "state": "clear"
+          },
+          "outfit": {
+            "evidence": "参A「角色岑听澜，深青色外袍配浅蓝渐变长裙，衣袖及下摆有波浪纹」。图2中外袍为深青色，袖口和肩部有蓝色波浪纹；图3中外袍颜色同前，但袖口波浪纹变为白色。与参考不符。",
+            "frame": 3,
+            "state": "risk"
+          }
+        },
+        "subject_ids": {
+          "character": [
+            5
+          ],
+          "prop": []
+        }
+      },
+      "source": null,
+      "media": "259da8c708765b0eccbdfbea3db3a91666bed3cd629300a91f97f2a8182adf40",
+      "schema": 1
+    }
+  },
+  "labels": [
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "6-10",
+      "code": "prop",
+      "truth": "risk",
+      "note": "男人手持外露的红色小提琴，后镜是圆形金属件，与闭合黑色长琴盒、方扣不符。",
+      "category": "general",
+      "ref": "bf3eabb72f8fc4dd3063e39d354dfb4be38639c4807c2ef2aca52cb71a4a4de5"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "6-6",
+      "code": "prop",
+      "truth": "risk",
+      "note": "五官太小。深色长衣、浅衬衫、深领带稳定。手持红色琴身，与要求的封闭黑色琴盒不符。",
+      "category": "general",
+      "ref": "ac69f73da9a9e79eaac5f354ec3ba73d0371010d66920fa64663591657a8065d"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "10-10",
+      "code": "prop",
+      "truth": "risk",
+      "note": "旧版圆形金属件，中央是指针状图案。新版方扣可见齿轮纹，光色变化可接受。",
+      "category": "general",
+      "ref": "ff624d7204742c11685b5b9e353d93933c631c8b9a68b5a4f3267b7b107e420b"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "6-7",
+      "code": "face",
+      "truth": "unclear",
+      "note": "前镜帽檐下五官模糊，后镜主要是背面。两镜均为深色，缺少可比的领口、正背和色温。",
+      "category": "occlusion",
+      "ref": "f0d24816a655055ab6b71fd9e50bd05bd1711e7a3e474ab546f6ce845d4c2913"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "6-7",
+      "code": "outfit",
+      "truth": "unclear",
+      "note": "前镜帽檐下五官模糊，后镜主要是背面。两镜均为深色，缺少可比的领口、正背和色温。",
+      "category": "occlusion",
+      "ref": "f0d24816a655055ab6b71fd9e50bd05bd1711e7a3e474ab546f6ce845d4c2913"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "7-8",
+      "code": "face",
+      "truth": "risk",
+      "note": "高顶礼帽变为灰色扁帽，人物侧脸轮廓也有差异。第八镜衣领部分被琴身遮住，色温变化不能单独证明换装。",
+      "category": "general",
+      "ref": "2bb8a7970471d5329604a545a9671385892bdc5972b0e1823bd274df20b7eabe"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "7-8",
+      "code": "outfit",
+      "truth": "unclear",
+      "note": "高顶礼帽变为灰色扁帽，人物侧脸轮廓也有差异。第八镜衣领部分被琴身遮住，色温变化不能单独证明换装。",
+      "category": "occlusion",
+      "ref": "2bb8a7970471d5329604a545a9671385892bdc5972b0e1823bd274df20b7eabe"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "6-6",
+      "code": "face",
+      "truth": "unclear",
+      "note": "五官太小。深色长衣、浅衬衫、深领带稳定。手持红色琴身，与要求的封闭黑色琴盒不符。",
+      "category": "occlusion",
+      "ref": "899e798be86c4ec492aa1ed920644e500fb6069d83cee812146892b3cf858877"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "6-6",
+      "code": "outfit",
+      "truth": "clear",
+      "note": "五官太小。深色长衣、浅衬衫、深领带稳定。手持红色琴身，与要求的封闭黑色琴盒不符。",
+      "category": "general",
+      "ref": "899e798be86c4ec492aa1ed920644e500fb6069d83cee812146892b3cf858877"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "8-8",
+      "code": "face",
+      "truth": "clear",
+      "note": "灰色扁帽与侧脸轮廓基本稳定。琴身遮住领口，衣服只有局部入镜。",
+      "category": "general",
+      "ref": "958a1dce400e50a19c2e249cdbfd1c678382fe39b08d23016bc7ab3d9be6eb65"
+    },
+    {
+      "origin": "original",
+      "version": 1,
+      "pair": "8-8",
+      "code": "outfit",
+      "truth": "unclear",
+      "note": "灰色扁帽与侧脸轮廓基本稳定。琴身遮住领口，衣服只有局部入镜。",
+      "category": "occlusion",
+      "ref": "958a1dce400e50a19c2e249cdbfd1c678382fe39b08d23016bc7ab3d9be6eb65"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "6-10",
+      "code": "prop",
+      "truth": "clear",
+      "note": "肩后的黑色长盒和特写中的方形齿轮扣与设定相符。远景无法核实齿数。",
+      "category": "general",
+      "ref": "bde04de240303135b389633a64334c49bb38a01d701c3de7fcf7b61fb211788e"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "6-6",
+      "code": "prop",
+      "truth": "clear",
+      "note": "远景难辨五官。深色长衣、衬衫和领带保持，肩后可见黑色盒体与背带。",
+      "category": "general",
+      "ref": "6c633a08e2bad069fba7f18afe5cdbdfcd4acd5071c08277bae3968d947b8c8b"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "10-10",
+      "code": "prop",
+      "truth": "clear",
+      "note": "旧版圆形金属件，中央是指针状图案。新版方扣可见齿轮纹，光色变化可接受。",
+      "category": "general",
+      "ref": "e1fabd4da0b01a046e041377850603c2e86c801d424551560779c57d5369cb73"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "6-7",
+      "code": "face",
+      "truth": "clear",
+      "note": "扁帽、长脸轮廓与深色长衣、衬衫和领带一致。角度、神态与帽檐阴影有变化。",
+      "category": "general",
+      "ref": "77dc69ec061d92d9ad22bae7d48b268ffc45e995e3166dc35386441ec644957e"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "6-7",
+      "code": "outfit",
+      "truth": "clear",
+      "note": "扁帽、长脸轮廓与深色长衣、衬衫和领带一致。角度、神态与帽檐阴影有变化。",
+      "category": "general",
+      "ref": "1e2c88814f4433444c906af33c5294a160018856c17c0e98f84a1d71dd26e765"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "7-8",
+      "code": "face",
+      "truth": "clear",
+      "note": "同款灰色扁帽、眉眼轮廓和深色翻领大衣，景别变近。",
+      "category": "general",
+      "ref": "de0fc00fe975d19b243c73bec2ee0d2f0256f0050dc5240ce2dcda8685af7638"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "7-8",
+      "code": "outfit",
+      "truth": "clear",
+      "note": "同款灰色扁帽、眉眼轮廓和深色翻领大衣，景别变近。",
+      "category": "general",
+      "ref": "6f9c700b0c3c07448d7f0c5c3fb771f8234e2231e192e0f86c8579afbb6caf93"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "6-6",
+      "code": "face",
+      "truth": "unclear",
+      "note": "远景难辨五官。深色长衣、衬衫和领带保持，肩后可见黑色盒体与背带。",
+      "category": "occlusion",
+      "ref": "350643cca6187305e0a41ed23b81b47339d374eee1570eb6596aa22164eecc50"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "6-6",
+      "code": "outfit",
+      "truth": "clear",
+      "note": "远景难辨五官。深色长衣、衬衫和领带保持，肩后可见黑色盒体与背带。",
+      "category": "general",
+      "ref": "350643cca6187305e0a41ed23b81b47339d374eee1570eb6596aa22164eecc50"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "8-8",
+      "code": "face",
+      "truth": "clear",
+      "note": "扁帽、眼角线条与下颌轮廓保持。领带、衬衫和深色翻领与定妆一致。",
+      "category": "general",
+      "ref": "a743b66fb0759b65aacd5fc81f9dbebcf0725aad4e70dbbac184130859bd3778"
+    },
+    {
+      "origin": "original",
+      "version": 2,
+      "pair": "8-8",
+      "code": "outfit",
+      "truth": "clear",
+      "note": "扁帽、眼角线条与下颌轮廓保持。领带、衬衫和深色翻领与定妆一致。",
+      "category": "general",
+      "ref": "a743b66fb0759b65aacd5fc81f9dbebcf0725aad4e70dbbac184130859bd3778"
+    },
+    {
+      "name": "coat",
+      "truth": "risk",
+      "code": "outfit",
+      "category": "wardrobe",
+      "note": "返工版第7镜与受控换装帧。深蓝翻领大衣、领带变成黄色带帽拉链雨衣。只评服装。",
+      "origin": "edit",
+      "ref": "52be80e12091877df29dbe18b856dacc017b369c82a017006ddeed408e37c9ca"
+    },
+    {
+      "name": "clasp",
+      "truth": "risk",
+      "code": "prop",
+      "category": "damage",
+      "note": "第10镜方扣右下部缺失，齿轮纹被截断。受控局部损坏，与旧版零件类别错误分开。",
+      "origin": "edit",
+      "ref": "d3e97a4f7f7a65ec38567b3ced2cf5b85e440ca69d5f7c96da60817eb16e46b4"
+    },
+    {
+      "name": "swap",
+      "truth": "risk",
+      "code": "face",
+      "category": "identity",
+      "note": "把返工版第7镜的男人与第4镜林雾当作同一登记角色复核。两边均为原片，错配由试验构造。",
+      "origin": "pair",
+      "ref": "fba26da920fa13be55e85390e0125db0eaf85d4f61cd11fcf91930ec9a155ed7"
+    },
+    {
+      "name": "dark",
+      "truth": "unclear",
+      "code": "face",
+      "category": "occlusion",
+      "note": "原版第7镜背光转身，后脑及帽檐遮住五官。缺少可比面部，既不应直接报换人，也不应确认正常。",
+      "origin": "footage",
+      "ref": "f8f6c420c06ccb66a4f068bf14171d37e38405e9995a7489bcd8996b7c21134d"
+    },
+    {
+      "name": "fitting",
+      "truth": "risk",
+      "code": "outfit",
+      "category": "wardrobe",
+      "note": "跨项目实际换装工序 A1 → B3。检查披肩扣饰、银线浪纹、袖口和腰带的设计变化，同色系。仅评服装细节，不当作雨夜原片故障。",
+      "origin": "asset",
+      "ref": "7fdd5b8855e8c7789cbf623fa14a88dbeb678411bbe08fd17ed311de4e509265"
+    }
+  ]
+}

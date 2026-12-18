@@ -27,7 +27,7 @@ from typing import TypedDict
 import os
 import tempfile
 
-from config import BASE_DIR
+from config import WORKER_STATE_DIR
 from log import get_logger
 
 logger = get_logger("fastvideo.worker_daemon")
@@ -36,7 +36,7 @@ logger = get_logger("fastvideo.worker_daemon")
 # 为什么不进库：它是**这台机器**的运行态配置（开不开守护、几个 worker），
 # 与 `worker_limit` 那种"全局设置"不是一个层级；而且守护线程本身要在库可用
 # 之前就能读到它（迁移期间也要工作），文件比表少一层依赖。
-DAEMON_CONFIG = BASE_DIR / "data" / "run" / "daemon.json"
+DAEMON_CONFIG = WORKER_STATE_DIR / "run" / "daemon.json"
 
 # 检查间隔。为什么是 15 秒：worker 心跳 2 秒一次，`WORKER_ONLINE_SECONDS`
 # 是 20 秒判离线。取 15 秒意味着"判离线之前不会重复检查"，又不会让人等太久。

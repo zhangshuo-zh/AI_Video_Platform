@@ -22,6 +22,8 @@ from __future__ import annotations
 import sqlite3
 
 from db import get_conn
+from .compositions import COMPOSITION_MODE_SQL
+from .jobs_parts.common import ARTIFACT_RECEIPT_SQL
 
 
 class ProductionRepository:
@@ -52,16 +54,13 @@ class ProductionRepository:
         with get_conn() as conn:
             return conn.execute(sql, (asset_id, asset_id)).fetchall()
 
-    def recent_character_appearances(self, project_id: int, asset_id: int, limit: int) -> list[sqlite3.Row]:
-        """每个有引用的镜头取最新的签审通过视频。"""
+    def recent_character_appearances(self, project_id: int, asset_id: int) -> list[sqlite3.Row]:
+        """按时间取曾通过的视频，服务层复核当前清单后再按镜头去重和截断。"""
         with get_conn() as conn:
             return conn.execute(
-                """WITH ranked AS (
-                       SELECT s.id AS shot_id, s.seq, s.summary, s.variant_ids, e.id AS episode_id,
+                f"""SELECT s.id AS shot_id, s.seq, s.summary, s.variant_ids, e.id AS episode_id,
                               e.seq AS episode_seq, j.id AS job_id, j.finished_at, j.result_paths_json,
-                              ROW_NUMBER() OVER (
-                                  PARTITION BY s.id ORDER BY j.finished_at DESC, j.id DESC
-                              ) AS rank
+                              j.status, j.capability, {ARTIFACT_RECEIPT_SQL}
                          FROM episode e JOIN shot s ON s.episode_id = e.id
                          JOIN job j ON j.shot_id = s.id AND j.project_id = e.project_id
                         WHERE e.project_id = ? AND j.capability = 'video' AND j.status = 'succeeded'
@@ -72,12 +71,11 @@ class ProductionRepository:
                                   THEN s.variant_ids ELSE '[]' END) x
                                   JOIN asset_variant av ON av.id = CAST(x.value AS INTEGER) WHERE av.asset_id = ?)
                           )
-                          AND (SELECT r.decision FROM review_item r
+                          AND EXISTS (SELECT 1 FROM review_item r
                                WHERE r.project_id = e.project_id AND r.target_kind = 'job' AND r.target_id = j.id
-                               ORDER BY r.signed_at DESC, r.id DESC LIMIT 1) = 'approved'
-                   )
-                   SELECT * FROM ranked WHERE rank = 1 ORDER BY finished_at DESC, job_id DESC LIMIT ?""",
-                (project_id, asset_id, asset_id, limit),
+                                 AND r.decision = 'approved')
+                        ORDER BY j.finished_at DESC, j.id DESC""",
+                (project_id, asset_id, asset_id),
             ).fetchall()
 
     # ---------- 集内文档与解析 ----------
@@ -168,138 +166,19 @@ class ProductionRepository:
 
     # ---------- 镜头作业 ----------
 
-    def referenced_asset_gaps(self, episode_id: int) -> dict:
-        """这一集的镜头引用到的资产里，缺参考图／缺一致性提示词／缺形态的各有多少。
-
-        项目级 `asset_gaps()` 回答"这个项目的资产池健不健康"，
-        这里回答"这一集要用的资产够不够"——两个数不一样，界面上必须分开标，
-        不然会出现"资产缺口 3，可这一集明明一个都没引用"。
-        引用关系在 `shot.asset_ids` 那个 JSON 数组里，用 `json_each` 摊平一次。
-        """
-        with get_conn() as conn:
-            row = conn.execute(
-                """SELECT COUNT(DISTINCT a.id) AS total,
-                          SUM(CASE WHEN a.ref_images IN ('', '[]', 'null') THEN 1 ELSE 0 END)
-                              AS no_ref_image,
-                          SUM(CASE WHEN TRIM(COALESCE(a.consistency_prompt, '')) = ''
-                              THEN 1 ELSE 0 END) AS no_consistency
-                     FROM shot s
-                     JOIN asset a
-                       ON a.id IN (SELECT CAST(j.value AS INTEGER)
-                                     FROM json_each(s.asset_ids) j
-                                    WHERE json_valid(s.asset_ids))
-                    WHERE s.episode_id = ?""", (episode_id,)).fetchone()
-            with get_conn() as conn:
-                missing = conn.execute(
-                    """SELECT COUNT(*) AS n FROM shot s
-                        WHERE s.episode_id = ? AND json_valid(s.asset_ids)
-                          AND EXISTS (SELECT 1 FROM json_each(s.asset_ids) j
-                                WHERE CAST(j.value AS INTEGER) NOT IN (SELECT id FROM asset))""",
-                    (episode_id,)).fetchone()
-        return {"total": int(row["total"] or 0),
-                "no_ref_image": int(row["no_ref_image"] or 0),
-                "no_consistency": int(row["no_consistency"] or 0),
-                "shots_with_missing_asset": int(missing["n"] or 0)}
-
-    def shot_gaps(self, episode_id: int) -> dict:
-        """分镜本身的完整度：几镜、缺提示词几镜、没引用任何资产几镜、没时长几镜。"""
-        with get_conn() as conn:
-            row = conn.execute(
-                """SELECT COUNT(*) AS total,
-                          SUM(CASE WHEN TRIM(COALESCE(prompt, '')) = ''
-                              AND TRIM(COALESCE(summary, '')) = '' THEN 1 ELSE 0 END) AS empty,
-                          SUM(CASE WHEN TRIM(COALESCE(prompt, '')) = '' THEN 1 ELSE 0 END)
-                              AS no_prompt,
-                          SUM(CASE WHEN asset_ids IN ('', '[]', 'null') THEN 1 ELSE 0 END)
-                              AS no_refs
-                     FROM shot WHERE episode_id = ?""", (episode_id,)).fetchone()
-        return {"total": int(row["total"] or 0), "empty": int(row["empty"] or 0),
-                "no_prompt": int(row["no_prompt"] or 0),
-                "no_refs": int(row["no_refs"] or 0)}
-
-    def job_status_by_shot(self, episode_id: int) -> dict[str, dict[str, dict[str, int]]]:
-        """这一集每条镜头每种能力的有效状态：有过成功即保留 succeeded，否则取最新状态。"""
+    def attention_jobs(self, project_id: int, episode_id: int) -> list[int]:
+        """待人工核对的作业，包含历史尝试（可能重复计费，不能盲重试）。"""
         with get_conn() as conn:
             rows = conn.execute(
-                """SELECT capability, eff_status AS status,
-                          COUNT(DISTINCT shot_id) AS shots, SUM(job_cnt) AS n
-                     FROM (
-                         SELECT j.shot_id, j.capability,
-                                COUNT(*) AS job_cnt,
-                                CASE
-                                    WHEN MAX(CASE WHEN j.status = 'succeeded' THEN 1 ELSE 0 END) = 1
-                                    THEN 'succeeded'
-                                    ELSE (
-                                        SELECT j2.status FROM job j2
-                                         WHERE j2.shot_id = j.shot_id AND j2.capability = j.capability
-                                         ORDER BY j2.id DESC LIMIT 1
-                                    )
-                                END AS eff_status
-                           FROM job j
-                           JOIN shot s ON s.id = j.shot_id
-                          WHERE s.episode_id = ?
-                          GROUP BY j.shot_id, j.capability
-                     )
-                    GROUP BY capability, eff_status""", (episode_id,)).fetchall()
-        out: dict[str, dict[str, dict[str, int]]] = {}
-        for r in rows:
-            out.setdefault(r["capability"], {})[r["status"]] = {
-                "shots": int(r["shots"]), "jobs": int(r["n"])}
-        return out
-
-    def shots_without_video(self, episode_id: int) -> list[int]:
-        """一条成功视频作业都没有的镜头 id（按镜号排序）。"""
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT s.id FROM shot s
-                    WHERE s.episode_id = ?
-                      AND NOT EXISTS (SELECT 1 FROM job j
-                            WHERE j.shot_id = s.id AND j.capability = 'video'
-                              AND j.status = 'succeeded')
-                    ORDER BY s.seq""", (episode_id,)).fetchall()
-        return [int(r["id"]) for r in rows]
-
-    def shots_with_stale_video(self, episode_id: int) -> list[int]:
-        """有成功视频、但最新那条成功视频之外还有失败或过期风险的镜头——
-        真正的"源已变"判定不在这里做（那是 `services.shots_view()` 的活），
-        这里只把候选镜头捞出来给上层去比。"""
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT DISTINCT s.id FROM shot s
-                     JOIN job j ON j.shot_id = s.id
-                    WHERE s.episode_id = ? AND j.capability = 'video'
-                      AND j.status = 'failed'
-                    ORDER BY s.id""", (episode_id,)).fetchall()
-        return [int(r["id"]) for r in rows]
-
-    def unsigned_succeeded_videos(self, episode_id: int) -> list[dict]:
-        """成功但还没有「通过」签字的视频作业——审核验收阶段的待办清单。"""
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT j.id AS job_id, j.shot_id AS shot_id, s.seq AS seq
-                     FROM job j
-                     JOIN shot s ON s.id = j.shot_id
-                    WHERE s.episode_id = ? AND j.capability = 'video'
-                      AND j.status = 'succeeded'
-                      AND NOT EXISTS (SELECT 1 FROM review_item r
-                            WHERE r.target_kind = 'job' AND r.target_id = j.id
-                              AND r.decision = 'approved')
-                    ORDER BY s.seq""", (episode_id,)).fetchall()
-        return [{"job_id": int(r["job_id"]), "shot_id": int(r["shot_id"]),
-                 "seq": int(r["seq"])} for r in rows]
-
-    def attention_jobs(self, episode_id: int) -> int:
-        """待人工核对的作业条数（可能重复计费，不能盲重试）。"""
-        with get_conn() as conn:
-            row = conn.execute(
-                """SELECT COUNT(*) AS n FROM job
-                    WHERE episode_id = ?
+                """SELECT id FROM job
+                    WHERE project_id = ? AND episode_id = ?
                       AND (status = 'needs_attention'
                            OR (execution_mode = 'cloud'
                                AND billable_status = 'pending_reconciliation'
-                               AND status IN ('succeeded','failed','cancelled')))""",
-                (episode_id,)).fetchone()
-        return int(row["n"] or 0)
+                               AND status IN ('succeeded','failed','cancelled')))
+                    ORDER BY id""",
+                (project_id, episode_id)).fetchall()
+        return [row["id"] for row in rows]
 
     # ---------- 音频 ----------
 
@@ -314,103 +193,61 @@ class ProductionRepository:
             out.setdefault(r["kind"], {})[r["status"]] = int(r["n"])
         return out
 
-    def shots_without_dialogue(self, episode_id: int) -> int:
-        """有台词正文但没登记配音素材的镜头数——留给"音频制作"阶段说人话用。"""
-        with get_conn() as conn:
-            row = conn.execute(
-                """SELECT COUNT(*) AS n FROM shot s
-                    WHERE s.episode_id = ?
-                      AND TRIM(COALESCE(s.summary, '')) <> ''
-                      AND NOT EXISTS (SELECT 1 FROM audio_clip c
-                            WHERE c.shot_id = s.id AND c.kind IN ('dialogue','narration'))""",
-                (episode_id,)).fetchone()
-        return int(row["n"] or 0)
-
     # ---------- 成片 ----------
 
-    def latest_composition(self, episode_id: int) -> sqlite3.Row | None:
+    def signed_candidates(self, project_id: int, episode_id: int) -> list[sqlite3.Row]:
+        """可能已交付的版本倒序。由交付服务核对签字与实际文件后再读一份时间线。"""
+        with get_conn() as conn:
+            return conn.execute(f"""
+                SELECT c.id AS composition_id, c.version, c.sha256, c.output_path,
+                       j.id, j.status, j.capability, j.result_paths_json, {ARTIFACT_RECEIPT_SQL}
+                  FROM composition c JOIN project p ON p.id=c.project_id
+                  JOIN job j ON j.id=c.job_id AND j.episode_id=c.episode_id AND j.project_id=c.project_id
+                 WHERE c.project_id=? AND c.episode_id=? AND j.status='succeeded'
+                   AND {COMPOSITION_MODE_SQL}=p.delivery_mode
+                   AND EXISTS (SELECT 1 FROM review_item r WHERE r.target_kind='job'
+                               AND r.target_id=j.id AND r.anchor='artifact' AND r.decision='approved')
+                 ORDER BY c.version DESC""", (project_id, episode_id)).fetchall()
+
+    def delivery_candidates(self, project_id: int, episode_id: int | None = None) -> list[sqlite3.Row]:
+        """每集按用途只取最新版本。没有合成记录的集也返回项目目标。"""
+        scope = "AND e.id = ?" if episode_id is not None else ""
+        args = (project_id, episode_id) if episode_id is not None else (project_id,)
         with get_conn() as conn:
             return conn.execute(
-                """SELECT c.*, j.status AS job_status
-                     FROM composition c
-                     LEFT JOIN job j ON j.id = c.job_id
-                    WHERE c.episode_id = ?
-                    ORDER BY c.version DESC LIMIT 1""", (episode_id,)).fetchone()
-
-    def composition_delivery(self, episode_id: int) -> dict:
-        """成片与交付的账：几版、最新一版跑到什么状态、有没有签过字。
-
-        "最新一版有没有签字"必须单独数：`export_review` 节点签的是那条合成作业，
-        而成片行本身没有状态列（状态真相在 job 上，这是 §1 不变量）。
-        """
-        with get_conn() as conn:
-            row = conn.execute(
-                """SELECT COUNT(*) AS versions,
-                          MAX(version) AS latest_version
-                     FROM composition WHERE episode_id = ?""", (episode_id,)).fetchone()
-            latest = self.latest_composition(episode_id)
-            signed = 0
-            if latest is not None and latest["job_id"] is not None:
-                with get_conn() as conn:
-                    signed = int(conn.execute(
-                        """SELECT COUNT(*) AS n FROM review_item
-                            WHERE target_kind = 'job' AND target_id = ?
-                              AND decision = 'approved'""",
-                        (latest["job_id"],)).fetchone()["n"])
-        return {"versions": int(row["versions"] or 0),
-                "latest_version": int(row["latest_version"] or 0),
-                "latest_status": (latest["job_status"] or "") if latest else "",
-                "latest_output": (latest["output_path"] or "") if latest else "",
-                "signed": signed}
+                f"""WITH candidates AS (
+                        SELECT e.id AS episode_id, p.id AS project_id, p.delivery_mode,
+                               c.id AS composition_id, c.version, c.job_id, c.output_path, c.sha256,
+                               {COMPOSITION_MODE_SQL} AS mode,
+                               COUNT(c.id) OVER (PARTITION BY e.id) AS versions
+                          FROM episode e JOIN project p ON p.id = e.project_id
+                          LEFT JOIN composition c ON c.episode_id = e.id AND c.project_id = p.id
+                         WHERE p.id = ? {scope}
+                     ), ranked AS (
+                        SELECT *, ROW_NUMBER() OVER (
+                            PARTITION BY episode_id, mode ORDER BY version DESC) AS rn
+                          FROM candidates
+                     )
+                     SELECT r.*, j.id, j.status, j.capability, j.result_paths_json, {ARTIFACT_RECEIPT_SQL},
+                            q.errors AS quality_errors, q.warnings AS quality_warnings
+                       FROM ranked r LEFT JOIN job j ON j.id = r.job_id
+                        AND j.project_id = r.project_id AND j.episode_id = r.episode_id
+                      LEFT JOIN composition_quality q ON q.composition_id = r.composition_id
+                        AND q.output_sha256 = r.sha256 AND q.confirmed_at IS NULL
+                      WHERE r.rn = 1""", args).fetchall()
 
     def episode_progress(self, project_id: int) -> dict[int, dict]:
-        """项目内全部分集的粗进度，固定三次聚合；口径同单集原查询。
-
-        成功视频按镜头去重，保留任意一次成功；交付仍看最新成片版本的
-        Job 状态与该 Job 的 approved 签字数，不把历史版本的签字算给新版。
-        """
+        """项目概览显示有过成功视频的镜头数，新失败保留历史产出。"""
         with get_conn() as conn:
-            shots = conn.execute(
-                """SELECT e.id AS episode_id, COUNT(s.id) AS shots
-                     FROM episode e LEFT JOIN shot s ON s.episode_id = e.id
-                    WHERE e.project_id = ? GROUP BY e.id""", (project_id,)).fetchall()
-            videos = conn.execute(
-                """SELECT s.episode_id, COUNT(DISTINCT j.shot_id) AS succeeded
-                     FROM job j JOIN shot s ON s.id = j.shot_id
-                     JOIN episode e ON e.id = s.episode_id
-                    WHERE e.project_id = ? AND j.capability = 'video'
-                      AND j.status = 'succeeded' GROUP BY s.episode_id""",
-                (project_id,)).fetchall()
-            compositions = conn.execute(
-                """WITH versions AS (
-                       SELECT c.episode_id, COUNT(*) AS versions, MAX(c.version) AS latest
-                         FROM composition c JOIN episode e ON e.id = c.episode_id
-                        WHERE e.project_id = ? GROUP BY c.episode_id
-                     ), latest AS (
-                       SELECT v.episode_id, v.versions, c.job_id FROM versions v
-                         JOIN composition c ON c.episode_id = v.episode_id
-                                           AND c.version = v.latest
-                     )
-                     SELECT l.episode_id, l.versions, j.status, COUNT(r.id) AS signed
-                       FROM latest l LEFT JOIN job j ON j.id = l.job_id
-                       LEFT JOIN review_item r ON r.target_kind = 'job'
-                                             AND r.target_id = l.job_id
-                                             AND r.decision = 'approved'
-                      GROUP BY l.episode_id, l.versions, j.status""",
-                (project_id,)).fetchall()
-        out = {int(r["episode_id"]): {"shots": int(r["shots"]),
-               "videos_succeeded": 0, "composition_versions": 0, "delivered": False}
-               for r in shots}
-        for row in videos:
-            entry = out.get(int(row["episode_id"]))
-            if entry is not None:
-                entry["videos_succeeded"] = int(row["succeeded"])
-        for row in compositions:
-            entry = out.get(int(row["episode_id"]))
-            if entry is not None:
-                entry.update({"composition_versions": int(row["versions"]),
-                              "delivered": row["status"] == "succeeded" and int(row["signed"]) > 0})
-        return out
+            rows = conn.execute(
+                """SELECT s.episode_id, COUNT(*) AS shots,
+                          SUM(EXISTS(SELECT 1 FROM job j WHERE j.shot_id = s.id
+                              AND j.project_id = e.project_id AND j.episode_id = e.id
+                              AND j.capability = 'video' AND j.status = 'succeeded')) AS succeeded
+                     FROM shot s JOIN episode e ON e.id = s.episode_id
+                    WHERE e.project_id = ? GROUP BY s.episode_id""", (project_id,)).fetchall()
+        return {r["episode_id"]: {"shots": r["shots"], "videos_succeeded": r["succeeded"]}
+                for r in rows}
 
     def composition_count(self, project_id: int) -> int:
         with get_conn() as conn:

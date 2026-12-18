@@ -66,6 +66,22 @@ def listdir_empty(path: Path) -> bool:
         return False
 
 
+def resolve_uploaded_audio(project_id: int, rel: str) -> Path | None:
+    """音频中心上传的文件只允许来自当前项目的 audio 目录，禁止跟随软链接。"""
+    parts = rel.split("/")
+    if (project_id <= 0 or len(parts) != 3 or parts[:2] != ["audio", str(project_id)]
+            or not parts[2] or "\\" in rel or "\x00" in rel):
+        return None
+    try:
+        root = config.FILES_DIR.resolve()
+        target = resolve_within(root, rel)
+        if target is not None and target == root / rel and target.is_file():
+            return target
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return None
+
+
 def describe(path: Path | str) -> str:
     """绝对路径 → 带标签的写法：落在配置目录里的，换成 `data/…` 这种短名。
 

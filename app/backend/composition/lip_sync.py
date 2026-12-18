@@ -4,6 +4,7 @@ from pathlib import Path
 
 import config
 from db import read_snapshot
+from paths import resolve_uploaded_audio
 from repositories import lip_sync_media as media
 
 
@@ -48,8 +49,10 @@ def _resolve_lip_sync_file(conn, project_id: int, raw: object, kind: str) -> Pat
                 or (str(rel) not in manifest and str(root / rel) not in manifest)):
             raise error
     elif len(parts) == 3 and parts[:2] == ("audio", str(project_id)) and kind == "audio":
-        if not media.ready_audio(conn, project_id, str(rel)):
+        audio = resolve_uploaded_audio(project_id, str(rel))
+        if audio is None or not media.ready_audio(conn, project_id, str(rel)):
             raise error
+        return audio
     elif len(parts) == 2 and parts[0].isascii() and parts[0].isdecimal() and kind == "image":
         if not media.project_asset(conn, project_id, parts[0]):
             raise error

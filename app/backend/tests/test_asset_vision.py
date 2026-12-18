@@ -555,3 +555,36 @@ def test_gemini_text_manifest_model_order():
         "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon",
         "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash",
     ]
+
+
+@pytest.mark.parametrize("installed", [[], ["my-embed", "text-only"], ["llava"]])
+def test_auto_vision_does_not_switch_after_online_discovery(as_role, fresh_project, monkeypatch, installed):
+    client = as_role("admin")
+    aid = _create_asset_with_images(client, fresh_project())
+    monkeypatch.setattr(av, "_ollama_down", {})
+    monkeypatch.setattr(av.engine_instances, "instances", lambda: [
+        {"engine_code": "ollama", "enabled": True, "endpoint": "http://127.0.0.1:11434"},
+    ])
+    monkeypatch.setattr(av, "_chatgpt_token", lambda *args: pytest.fail("不应将本地候选改成云端"))
+
+    def request(url, **kwargs):
+        if url.endswith("/api/tags"):
+            return {"models": [{"name": name} for name in installed]}
+        raise transport._VisionError(503, "看图失败", unavailable=True)
+
+    monkeypatch.setattr(av, "_request", request)
+    result = client.post(f"/api/assets/{aid}/reverse-prompt", json={"provider": "auto"})
+    assert result.status_code == 503
+
+
+@pytest.mark.parametrize("provider", ["chatgpt", "gemini", "dashscope"])
+def test_disabled_cloud_model_rejected_before_reverse_prompt(
+        as_role, fresh_project, monkeypatch, register_tier, provider):
+    client = as_role("admin")
+    aid = _create_asset_with_images(client, fresh_project())
+    register_tier("text", "cloud", provider, "vision-off", enabled=False)
+    monkeypatch.setattr(av, "_resolve_secret", lambda name: "test-secret")
+    monkeypatch.setattr(av, "_chatgpt_token", lambda *a: "test-token")
+    monkeypatch.setattr(av, "_request", lambda *a, **kw: pytest.fail("不应向停用模型发送图片"))
+    response = client.post(f"/api/assets/{aid}/reverse-prompt", json={"provider": provider, "model": "vision-off"})
+    assert response.status_code == 422 and "停用" in response.json()["detail"]

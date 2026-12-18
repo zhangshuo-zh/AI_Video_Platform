@@ -9,12 +9,14 @@ from fastapi import (APIRouter, Body, Depends, File, HTTPException, Query, Reque
                      status as http_status)
 
 from services import asset_candidates, content_operations, content_units, asset_media, asset_random, asset_vision, asset_upscale
+from schemas.content import ShotCutIn
 from schemas.assets import (
     AssetBatchDeleteFailedItem,
     AssetBatchDeleteIn,
     AssetBatchDeleteOut,
     AssetGenerationBatchIn,
     AssetGenerationStepOut,
+    AssetStepPreviewOut,
     AssetImageUpscaleIn,
     AssetImageUpscaleOut,
     AssetInboxImportOut,
@@ -40,11 +42,15 @@ from models import (AssetCandidateReviewIn, AssetImageBatchIn, AssetReferenceRep
                     AssetImpactOut, AssetIn, AssetOut, AssetProfileIn, AssetProfileOut,
                     AssetReversePromptIn, AssetReversePromptOut, AssetShotOut, EpisodeIn, EpisodeOut,
                     EpisodeStatusIn, ShotExtractFrameIn, ShotExtractFrameOut, ShotIn, ShotOut, ShotReorderIn,
+                    ShotUpdateIn, ShotPatchIn,
                     VariantIn, VariantOut, VariantUpdateIn)
 from repositories.content import variants as variant_repo
 from asset_studio_pkg import batches as asset_batches
+from asset_studio_pkg.generation_templates import preview_template
 from asset_studio_pkg.images import compose_character_turnaround, generate_prop_scale_card
-from schemas.content import EpisodeReorderIn
+from pilots import enabled as pilot_enabled
+from services import scene_references
+from schemas.content import SceneReferencesIn, EpisodeReorderIn
 from services import JobInvalid, NoRoute, delete_variant as delete_asset_variant, variant_deletion_impact
 
 router = APIRouter(prefix="/api", tags=["content"])
@@ -136,10 +142,13 @@ def _variant_labels(rows: list[dict]) -> dict[int, dict[int, str]]:
 
 
 @router.get("/episodes/{episode_id}/shots", response_model=list[ShotOut])
-def list_shots(episode_id: int,
+def list_shots(episode_id: int, request: Request, include_jobs: bool = False,
                user=Depends(require_permission("doc:read"))) -> list[ShotOut]:
-    ensure_by("episode", episode_id, user, "read", "创作单元")
-    return _content_call(content_units.list_shots, episode_id)
+    project = ensure_by("episode", episode_id, user, "read", "创作单元")
+    job_scope = project["id"] if include_jobs and "job:read" in request.state.permissions else None
+    asset_scope = project["id"] if "asset:read" in request.state.permissions else None
+    return _content_call(content_units.list_shots, episode_id, job_project_id=job_scope,
+                         asset_project_id=asset_scope)
 
 
 @router.get("/episodes/{episode_id}/asset-preparation",
@@ -148,6 +157,25 @@ def episode_asset_preparation(episode_id: int,
                               user=Depends(require_permission("doc:read"))) -> dict:
     project = ensure_by("episode", episode_id, user, "read", "创作单元")
     return content_units.asset_preparation(episode_id, int(project["id"]))
+
+
+@router.get("/episodes/{episode_id}/scene-references", dependencies=[Depends(require_permission("asset:read"))])
+def episode_scene_references(episode_id: int, request: Request, asset_id: int | None = Query(None, gt=0),
+                             user=Depends(require_permission("doc:read"))) -> dict:
+    if not pilot_enabled("scene_refs"):
+        raise HTTPException(404, "场景参考试点未开启")
+    project = ensure_by("episode", episode_id, user, "read", "创作单元")
+    return _content_call(scene_references.scene_reference_catalog, episode_id, int(project["id"]), asset_id,
+                         "job:read" in request.state.permissions)
+
+
+@router.post("/episodes/{episode_id}/scene-references", dependencies=[Depends(require_permission("asset:read"))])
+def apply_scene_references(episode_id: int, payload: SceneReferencesIn,
+                           user=Depends(require_permission("doc:write"))) -> dict:
+    if not pilot_enabled("scene_refs"):
+        raise HTTPException(404, "场景参考试点未开启")
+    project = ensure_by("episode", episode_id, user, "write", "创作单元")
+    return _content_call(scene_references.apply_scene_references, episode_id, int(project["id"]), payload)
 
 
 @router.get("/episodes/{episode_id}/asset-presets")
@@ -183,19 +211,35 @@ def create_shot(episode_id: int, payload: ShotIn,
     return _content_call(content_units.create_shot, episode_id, payload, int(project["id"]))
 
 
+@router.put("/shots/{shot_id}/cut")
+def save_shot_cut(shot_id: int, payload: ShotCutIn, user=Depends(require_permission("doc:write"))) -> dict:
+    from composition.cuts import save
+
+    project = ensure_by("shot", shot_id, user, "write", "镜头")
+    return _content_call(save, int(project["id"]), shot_id, payload)
+
+
 @router.put("/shots/{shot_id}", response_model=ShotOut)
-def update_shot(shot_id: int, payload: ShotIn,
+def update_shot(shot_id: int, payload: ShotUpdateIn,
                 user=Depends(require_permission("doc:write"))) -> ShotOut:
     project = ensure_by("shot", shot_id, user, "write", "镜头")
     return _content_call(content_units.update_shot, shot_id, payload, int(project["id"]))
 
 
 
+@router.patch("/shots/{shot_id}", response_model=ShotOut)
+def patch_shot(shot_id: int, payload: ShotPatchIn,
+               user=Depends(require_permission("doc:write"))) -> ShotOut:
+    project = ensure_by("shot", shot_id, user, "write", "镜头")
+    return _content_call(content_units.update_shot, shot_id, payload, int(project["id"]))
+
+
 @router.put("/episodes/{episode_id}/shots/reorder", response_model=list[ShotOut])
-def reorder_shots(episode_id: int, payload: ShotReorderIn,
+def reorder_shots(episode_id: int, payload: ShotReorderIn, request: Request,
                   user=Depends(require_permission("doc:write"))) -> list[ShotOut]:
-    ensure_by("episode", episode_id, user, "write", "创作单元")
-    return _content_call(content_units.reorder_shots, episode_id, payload)
+    project = ensure_by("episode", episode_id, user, "write", "创作单元")
+    asset_scope = project["id"] if "asset:read" in request.state.permissions else None
+    return _content_call(content_units.reorder_shots, episode_id, payload, asset_project_id=asset_scope)
 
 
 @router.post("/shots/{shot_id}/duplicate", response_model=ShotOut,
@@ -659,6 +703,14 @@ def create_asset_generation(project_id: int, payload: AssetGenIn,
     if payload.target_asset_id is not None:
         ensure_asset(payload.target_asset_id, user, "read")
     return AssetGenOut(**asset_studio.submit_generation(project_id, payload, user["id"]))
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/generation-steps/preview",
+             response_model=AssetStepPreviewOut)
+def preview_asset_batch(project_id: int, asset_id: int, payload: AssetGenerationBatchIn,
+                        user=Depends(require_permission("job:submit"))) -> AssetStepPreviewOut:
+    asset = asset_batches.require_scope(project_id, asset_id, user, write=True)
+    return preview_template(project_id, asset, payload)
 
 
 @router.post("/projects/{project_id}/assets/{asset_id}/generation-steps",

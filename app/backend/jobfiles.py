@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 from datetime import datetime
 from pathlib import Path
 
@@ -57,14 +58,21 @@ def relative(path: Path) -> str:
     return path.resolve().relative_to(JOBS_DIR.resolve()).as_posix()
 
 
+def _clean_relative(rel_path: str) -> str:
+    """盘上查找时统一路径分隔符。清单摘要仍使用登记的原始路径。"""
+    rel = (rel_path or "").strip().replace("\\", "/")
+    if not rel or "\0" in rel or rel.startswith("/") or ".." in Path(rel).parts:
+        raise JobPathError(f"不是合法的 Job 相对路径：{rel}")
+    return rel
+
+
 def _resolve(rel_path: str) -> Path:
-    # 反斜杠在 POSIX 里不是分隔符，但库里若混进 Windows 写法的 "..\\x"，
-    # 先换成 "/" 再按段检查，边界就只有一条规则
-    rel_path = (rel_path or "").strip().replace("\\", "/")
-    if not rel_path or rel_path.startswith("/") or ".." in Path(rel_path).parts:
-        raise JobPathError(f"不是合法的 Job 相对路径：{rel_path}")
+    rel_path = _clean_relative(rel_path)
     root = JOBS_DIR.resolve()
-    target = (root / rel_path).resolve()
+    try:
+        target = (root / rel_path).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise JobPathError("产物路径不可读") from exc
     # 必须写成 root + os.sep：/data/jobs 不能把自己匹配给 /data/jobs-evil
     if not str(target).startswith(str(root) + os.sep):
         raise JobPathError(f"路径越出 Job 目录：{rel_path}")
@@ -113,31 +121,29 @@ def stat_log(rel_path: str | None) -> dict:
             "silent_seconds": max(0, int((datetime.now() - mtime).total_seconds()))}
 
 
-def artifacts(result_paths_json: str) -> list[dict]:
-    """产物清单：路径、是否还在、字节数。绝不返回绝对路径。"""
+def _paths(result_paths_json: str) -> list[str]:
     try:
         paths = json.loads(result_paths_json or "[]")
-    except ValueError:
+    except (TypeError, ValueError):
         return []
-    out = []
-    for rel in paths if isinstance(paths, list) else []:
-        try:
-            target = _resolve(str(rel))
-        except JobPathError:
-            out.append({"path": str(rel), "exists": False, "size": 0})
-            continue
-        # 一次 `stat()` 就够（2026-11-08）：原来写的是 `is_file()` + `stat()`，
-        # 那是**两次**系统调用（`is_file()` 内部就是一次 `stat` 再看类型）。
-        # 首页工作台一次要跑几千条产物，每次省一次 stat 就是省几千次。
-        # 用 try/except 而不是 `exists()` 判断：文件不在时 `stat()` 抛
-        # FileNotFoundError，比"先问存在再取大小"少一次往返。
-        try:
-            st = target.stat()
-        except OSError:
-            out.append({"path": str(rel), "exists": False, "size": 0})
-            continue
-        out.append({"path": str(rel), "exists": True, "size": st.st_size})
-    return out
+    return [str(path) for path in paths] if isinstance(paths, list) else []
+
+
+def _artifact_size(rel: str) -> int | None:
+    try:
+        st = _resolve(rel).stat()
+    except (JobPathError, OSError):
+        return None
+    return st.st_size if stat.S_ISREG(st.st_mode) else None
+
+
+def _artifact_entry(rel: str, size: int | None) -> dict:
+    return {"path": rel, "exists": size is not None, "size": size or 0}
+
+
+def artifacts(result_paths_json: str) -> list[dict]:
+    """产物清单以原始相对路径计算摘要。目录和越界链接均视为缺件。"""
+    return [_artifact_entry(rel, _artifact_size(rel)) for rel in _paths(result_paths_json)]
 
 
 def artifacts_many(manifests: list[str]) -> list[list[dict]]:
@@ -166,67 +172,47 @@ def artifacts_many(manifests: list[str]) -> list[list[dict]]:
     if not manifests:
         return []
 
-    # 先解析每条 manifest 的路径，按目录分组
-    parsed: list[list[str]] = []
+    # 保留原字符串，避免带反斜杠的历史路径在批量查询时产生不同的摘要。
+    parsed = [_paths(raw) for raw in manifests]
     by_dir: dict[str, set[str]] = {}
-    for raw in manifests:
-        try:
-            paths = json.loads(raw or "[]")
-        except ValueError:
-            parsed.append([])
-            continue
-        if not isinstance(paths, list):
-            parsed.append([])
-            continue
-        clean = [str(x).strip().replace("\\", "/") for x in paths]
-        parsed.append(clean)
-        for rel in clean:
-            parts = Path(rel).parts
-            if not rel or rel.startswith("/") or ".." in parts or len(parts) < 2:
+    parts: dict[str, tuple[str, str]] = {}
+    for group in parsed:
+        for rel in group:
+            try:
+                path = Path(_clean_relative(rel))
+            except JobPathError:
                 continue
-            by_dir.setdefault("/".join(parts[:-1]), set()).add(parts[-1])
+            if not path.name:
+                continue
+            directory = str(path.parent)
+            parts[rel] = directory, path.name
+            by_dir.setdefault(directory, set()).add(path.name)
 
-    # 每个目录读一次
-    sizes: dict[str, dict[str, int]] = {}
+    sizes: dict[tuple[str, str], int] = {}
     root = JOBS_DIR.resolve()
-    for reldir, names in by_dir.items():
-        sizes[reldir] = {}
+    for folder, names in by_dir.items():
         try:
-            directory = (root / reldir).resolve()
-        except OSError:
-            continue
-        # 边界复核：目录本身也要落在 JOBS_DIR 里（与 `_resolve` 同一条规则）
-        if not str(directory).startswith(str(root) + os.sep):
-            continue
-        try:
-            with os.scandir(directory) as it:
-                for entry in it:
-                    if entry.name in names:
-                        try:
-                            if entry.is_file():
-                                sizes[reldir][entry.name] = entry.stat().st_size
-                        except OSError:
-                            pass
-        except OSError:
-            # 目录不在／没权限：这一组的产物统一按"不在"处理
-            continue
-
-    out: list[list[dict]] = []
-    for clean in parsed:
-        manifest = []
-        for rel in clean:
-            parts = Path(rel).parts
-            if not rel or rel.startswith("/") or ".." in parts or len(parts) < 2:
-                manifest.append({"path": rel, "exists": False, "size": 0})
+            target = (root / folder).resolve()
+            if not target.is_relative_to(root):
                 continue
-            reldir = "/".join(parts[:-1])
-            size = sizes.get(reldir, {}).get(parts[-1])
-            if size is None:
-                manifest.append({"path": rel, "exists": False, "size": 0})
-            else:
-                manifest.append({"path": rel, "exists": True, "size": size})
-        out.append(manifest)
-    return out
+            with os.scandir(target) as entries:
+                for entry in entries:
+                    if entry.name not in names:
+                        continue
+                    try:
+                        if entry.is_symlink():
+                            # 目录在根下不代表文件链接仍在根下，沿用单条读取的边界检查。
+                            size = _artifact_size(f"{folder}/{entry.name}")
+                            if size is not None:
+                                sizes[folder, entry.name] = size
+                        elif entry.is_file():
+                            sizes[folder, entry.name] = entry.stat().st_size
+                    except OSError:
+                        continue
+        except (OSError, RuntimeError):
+            continue
+    return [[_artifact_entry(rel, sizes.get(parts[rel]) if rel in parts else None)
+             for rel in group] for group in parsed]
 
 
 def artifact_at(result_paths_json: str, index: int) -> Path | None:

@@ -28,6 +28,9 @@ MUTATIONS = {
     "--mutate-manual-create": ("js/views/writing-draft.js", "}, { btn: saveBtn });", "});"),
     "--mutate-quote": ("js/views/writing-model-picker.js", "escapeHtml(m.provider)", "escapeHtml(m.model)"),
     "--mutate-ref-limit": ("js/views/writing-context-picker.js", "pickedSet.size >= 2", "pickedSet.size >= 3"),
+    "--mutate-asset-auto": ("js/views/asset-detail-ai.js", "|| local[0];", "|| textOpts[0];"),
+    "--mutate-asset-retry": ("js/views/asset-batch-draw.js", "textModel.execution_mode !== 'local' || ", ""),
+    "--mutate-asset-translate": ("js/views/asset-detail-ai.js", " && slot.backend === 'local' && slot.provider === 'ollama'", ""),
     "--mutate-shot-retry": ("js/views/writing-shots.js", "bindRetryButtons(root, refresh);", ""),
     "--mutate-shot-dialog": ("js/views/writing-shot-editor.js", "shotModal.hidden = true;", "shotModal.hidden = false;"),
     "--mutate-readonly": ("js/views/writing-editor.js", "权限\">${escapeHtml(st.curLabel)}", "权限\">错误状态"),
@@ -241,6 +244,7 @@ try:
      close(){this.closed++}
    };
    let finish,late=0,sync=0;
+   store.permissions=['job:read'];
    projects.render=async()=>'<section>projects</section>';
    projects.mount=()=>new Promise(resolve=>finish=()=>resolve(()=>late++));
    pipeline.render=async()=>'<section><span id="pl-sse-badge"></span></section>';
@@ -389,7 +393,7 @@ try:
  q('#nd-cancel').click();
  dispose?.();
  setSub('writing',2);
- api.shots=api.assets=api.jobs=async()=>{throw new Error('模拟加载失败')};
+ api.shots=api.assets=async()=>{throw new Error('模拟加载失败')};
  root.innerHTML=await writing.render();writing.mount(root);
  let count=0;
  const onRetry=()=>count++;
@@ -397,9 +401,9 @@ try:
  const retries=root.querySelectorAll('[data-retry]');
  retries.forEach(b=>b.click());
  window.removeEventListener('app:refresh',onRetry);
- checks.shotRetries=retries.length===3 && count===3;
+ // 摘要随镜头一起加载，镜头与资产各提供一次重试。
+ checks.shotRetries=retries.length===2 && count===2;
  api.assets=api.shots=api.episodeAssetPresets=async()=>[];
- api.jobs=async()=>({items:[]});
  root.innerHTML=await writing.render();writing.mount(root);
  q('#shot-new-empty').click();await tick();
  const opened=!q('#shot-modal').hidden;
@@ -409,7 +413,87 @@ try:
 })()""")
     print(json.dumps(writing_checks, ensure_ascii=False))
     assert len(writing_checks) == 9 and all(writing_checks.values()), writing_checks
-    print("42/42 通过")
+    model_checks = c.eval("""(async()=>{
+ const {api}=await import('/js/api.js');
+ const {textModelOptions}=await import('/js/views/asset-detail-models.js');
+ const {bindAssetAiEditor}=await import('/js/views/asset-detail-ai.js');
+ const original={...api}, delay=window.setTimeout;
+ const root=document.createElement('div'),q=s=>root.querySelector(s);
+ const tick=()=>new Promise(r=>setTimeout(r,0));
+ const cloud={capability:'text',backend:'cloud',provider:'chatgpt',model:'cloud',health_state:'ok'};
+ const local={capability:'text',backend:'local',provider:'ollama',model:'local',health_state:'ok'};
+ document.body.append(root);
+ try {
+   root.innerHTML=`<select id="ad-ai-model">${textModelOptions([])}</select>
+     <button id="ad-rand-btn"></button><button id="ad-ai-refine"></button>
+     <input id="ad-prompt" value="青衣"><span id="ad-ai-status"></span>
+     <input id="ad-prompt-en"><button id="ad-ai-translate"></button>`;
+   let calls=0,body;
+   api.assetRandomCharacter=async(pid,data)=>{body=data;throw Error('模拟离线')};
+   api.providerOptions=async()=>[cloud];
+   api.assetRefinePrompt=api.assetGenerationSubmit=async()=>{calls++;throw Error('不应提交云端')};
+   bindAssetAiEditor({root,a:{kind:'character'},currentKind:()=>'character',
+     form:{recordFormSnapshot(){},onBasicFieldsChanged(){}}});
+   const select=q('#ad-ai-model');
+   q('#ad-rand-btn').click();await tick();
+   const localAuto=select.textContent.includes('不会转云端') && body.execution_mode==='auto' && !body.provider_code;
+   q('#ad-ai-refine').click();await tick();
+   const noCloud=!calls && q('#ad-ai-status').textContent.includes('暂无可用的本地');
+   document.querySelector('.modal:not([hidden]) [data-d-cancel]')?.click();await tick();
+   calls=0;select.innerHTML=textModelOptions([cloud,local]);
+   q('#ad-ai-refine').click();await tick();
+   const staleSelection=select.value==='local|ollama|local' && !calls &&
+     q('#ad-ai-status').textContent.includes('已不可用');
+   const checks={localAuto,noCloud,staleSelection};
+   // 缩短批次重试与队列轮询间隔，保留两轮事件处理与用户切换模型的时序。
+   window.setTimeout=(fn,ms,...args)=>delay(fn,ms===1200 ? 0 : ms,...args);
+   const paid={...cloud,provider:'gemini',model:'paid'};
+   const sent=[],submit=[];
+   const confirmButton=attr=>document.querySelector('.modal:not([hidden]) [data-d-'+attr+']');
+   api.providerOptions=async()=>[local,paid];
+   api.assetGenerationSubmit=async(pid,data)=>{submit.push(data);return {job_id:7}};
+   api.assetGeneration=async()=>({status:'succeeded',fields:{consistency_prompt:'青衣旅人'}});
+   api.assetTranslatePrompt=async(pid,data)=>{sent.push(data);return {}};
+   select.innerHTML=textModelOptions([local,paid]);
+   q('#ad-ai-refine').click();await tick();
+   select.value='cloud|gemini|paid';await tick();await tick();
+   checks.localSnapshot=submit[0]?.execution_mode==='local' && sent.length===1 &&
+     sent[0].execution_mode==='local' && sent[0].model_code==='local';
+   sent.length=0;
+   q('#ad-ai-translate').click();await tick();
+   const guarded=!!confirmButton('cancel') && !sent.length;
+   confirmButton('cancel')?.click();await tick();
+   checks.cloudCancel=guarded && !sent.length;
+   sent.length=0;
+   q('#ad-ai-translate').click();await tick();
+   const awaitingConfirmation=!!confirmButton('ok') && !sent.length;
+   confirmButton('ok')?.click();await tick();
+   checks.cloudConfirm=awaitingConfirmation && sent.length===1 && sent[0].execution_mode==='cloud' && sent[0].model_code==='paid';
+   sent.length=0;
+   q('#ad-ai-refine').click();await tick();
+   confirmButton('ok')?.click();await tick();await tick();
+   checks.cloudNoAuto=submit[1]?.execution_mode==='cloud' && !sent.length;
+   const {openBatchDrawDialog}=await import('/js/views/asset-batch-draw.js');
+   const batch=async(model)=>{
+     let attempts=0;
+     api.providerOptions=async()=>[model,{...local,capability:'image',provider:'mock',model:'fixture'}];
+     api.assetRandomCharacter=async()=>{attempts++;throw Object.assign(Error('模拟超时'),{status:504})};
+     await openBatchDrawDialog({projectId:1});
+     const field=id=>document.querySelector('#bd-'+id);
+     field('cnt-char').value='1';field('cnt-scene').value=field('cnt-prop').value='0';
+     field('start').click();
+     if(model.backend==='cloud')field('cloud-yes').click();
+     for(let n=0;n<10&&field('cancel').disabled;n++)await tick();
+     field('cancel').click();
+     return attempts;
+   };
+   checks.batchRetry=(await batch(local))===2 && (await batch(paid))===1;
+   return checks;
+ } finally {window.setTimeout=delay;Object.assign(api,original);root.remove()}
+})()""")
+    print(json.dumps(model_checks, ensure_ascii=False))
+    assert len(model_checks) == 8 and all(model_checks.values()), model_checks
+    print("50/50 通过")
 finally:
     chrome.terminate()
     server.shutdown()

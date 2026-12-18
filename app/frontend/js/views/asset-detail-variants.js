@@ -1,10 +1,11 @@
+import { imageQuoteControl } from './asset-image-quote.js';
 import { buildPropUseStatePrompt } from './asset-view-plan.js';
 import { deleteNamedVariant } from './asset-variant-delete.js';
 import { referenceDialog } from './asset-reference-actions.js';
 import { PROP_USE_STATE_SLOT } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { confirmDanger, escapeHtml, formatMoney, run } from '../util.js';
+import { confirmDanger, escapeHtml, run } from '../util.js';
 import { attachEngineFilter } from '../engine-model-picker.js';
 import { HEALTH_LABEL } from '../validation.js';
 import { openDetail } from '../router.js';
@@ -364,13 +365,13 @@ export function bindAssetVariants({
       });
       const estEl = dialog.querySelector('[data-gv-estimate]');
       const submitBtn = dialog.querySelector('[data-gv-submit]');
+      const gvSize = curKind === 'scene'
+        ? { width: 1280, height: 720 }
+        : (curKind === 'prop' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 });
+      const quote = imageQuoteControl(submitBtn, estEl, modelSel, estimateForImage, () => [{ ...gvSize, image: refPath }]);
       const updateEstimate = () => {
-        const [mode, prov, mod] = (modelSel?.value || '').split('|');
-        const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
         void syncGvComfy();
-        if (mode !== 'cloud') estEl.textContent = '预计提交 1 条本地生图任务 · 无云端计费';
-        else if (est?.unit_price_micros != null) estEl.textContent = `预计提交 1 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros, est.currency)}`;
-        else estEl.textContent = `预计提交 1 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
+        quote.update();
       };
       modelSel?.addEventListener('change', updateEstimate);
       updateEstimate();
@@ -380,7 +381,9 @@ export function bindAssetVariants({
         const finalPrompt = promptEl?.value.trim() || defaultPrompt;
         if (picked.length !== 3 || !finalPrompt) return;
         const [execMode, providerCode, modelCode] = picked;
-        const estimate = estimateForImage(execMode, providerCode, modelCode);
+        const estimates = quote.take();
+        if (!estimates) return;
+        const [estimate] = estimates;
         const isComfy = execMode === 'local' && providerCode === 'comfyui';
         const chosenInstanceId = isComfy && (gvInstSel?.value || tvInstSel?.value)
           ? Number(gvInstSel?.value || tvInstSel?.value)
@@ -393,9 +396,6 @@ export function bindAssetVariants({
           : '';
         const tvStyle = store.current?.art_style || '2d';
         const chosenLora = resolveAutoLora(rawLora, curKind, tvStyle, chosenCheckpoint, generation.checkpointData);
-        const gvSize = curKind === 'scene'
-          ? { width: 1280, height: 720 }
-          : (curKind === 'prop' ? { width: 1024, height: 1024 } : { width: 768, height: 1024 });
         submitBtn.disabled = true;
         submitBtn.textContent = '正在提交…';
         try {
@@ -437,8 +437,7 @@ export function bindAssetVariants({
           }));
         } finally {
           if (submitBtn.isConnected) {
-            submitBtn.disabled = false;
-            submitBtn.textContent = `提交生成并归档到该${curKind === 'scene' ? '视角' : '形态'}`;
+            quote.update();
           }
         }
       });
@@ -590,20 +589,11 @@ export function bindAssetVariants({
       const estEl = dialog.querySelector('[data-vv-estimate]');
       const submitBtn = dialog.querySelector('[data-vv-submit]');
       const selectedViews = () => viewSpecs.filter((sp) => dialog.querySelector(`[data-vv-key="${sp.key}"]`)?.checked);
+      const quote = imageQuoteControl(submitBtn, estEl, modelSel, estimateForImage,
+        () => selectedViews().map(({ width, height }) => ({ width, height, image: refPath })), '请至少勾选 1 个视角。');
       const updateEstimate = () => {
-        const count = selectedViews().length;
-        const [mode, prov, mod] = (modelSel?.value || '').split('|');
-        const est = mode === 'cloud' ? estimateForImage(mode, prov, mod) : null;
         void syncVvComfy();
-        if (!count) {
-          estEl.textContent = '请至少勾选 1 个视角。';
-          submitBtn.disabled = true;
-          return;
-        }
-        submitBtn.disabled = false;
-        if (mode !== 'cloud') estEl.textContent = `预计提交 ${count} 条本地生图任务 · 无云端计费`;
-        else if (est?.unit_price_micros != null) estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 预估费用 ${formatMoney(est.unit_price_micros * count, est.currency)}`;
-        else estEl.textContent = `预计提交 ${count} 条云端任务（${prov} / ${mod}）· 按模型中心口径计费`;
+        quote.update();
       };
       modelSel?.addEventListener('change', updateEstimate);
       dialog.querySelectorAll('[data-vv-key]').forEach((cb) => cb.addEventListener('change', updateEstimate));
@@ -614,7 +604,8 @@ export function bindAssetVariants({
         const items = selectedViews();
         if (picked.length !== 3 || !items.length) return;
         const [execMode, providerCode, modelCode] = picked;
-        const estimate = estimateForImage(execMode, providerCode, modelCode);
+        const estimates = quote.take();
+        if (!estimates) return;
         const isComfy = execMode === 'local' && providerCode === 'comfyui';
         const rawInstId = isComfy ? (vvInstSel?.value || initVvInstVal) : '';
         const chosenInstanceId = rawInstId && rawInstId !== '__unused__' ? Number(rawInstId) : null;
@@ -629,7 +620,7 @@ export function bindAssetVariants({
         submitBtn.disabled = true;
         submitBtn.textContent = '正在提交…';
         try {
-          const steps = items.map((sp) => ({
+          const steps = items.map((sp, index) => ({
               purpose: sp.purpose,
               label: `${v.name}·${sp.label}`,
               image_prompt: sp.prompt,
@@ -645,7 +636,7 @@ export function bindAssetVariants({
                 ...(chosenCheckpoint ? { checkpoint: chosenCheckpoint } : {}),
                 ...(chosenLora ? { lora: chosenLora, lora_strength: 0.55 } : {}),
               },
-              estimate,
+              estimate: estimates[index],
               user_confirmed_cloud: execMode === 'cloud',
           }));
           await enqueueTurnaround(projectId, a.id, v.id, steps);
@@ -662,8 +653,7 @@ export function bindAssetVariants({
           }));
         } finally {
           if (submitBtn.isConnected) {
-            submitBtn.disabled = false;
-            submitBtn.textContent = '提交生成队列';
+            quote.update();
           }
         }
       });

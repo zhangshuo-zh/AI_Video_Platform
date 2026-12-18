@@ -1,0 +1,47 @@
+/* 导入与抽取共用。原生选择框支持长集名，无需再同步一层自绘菜单。 */
+.manuscript-target { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.manuscript-target label { flex: 1 1 12em; min-width: 0; font-weight: 600; font-size: 12px; color: var(--ink-2); }
+.manuscript-target label[hidden], .manuscript-target small:empty, #nd-target[hidden], #ex-existing[hidden] { display: none; }
+.manuscript-target select, .manuscript-target input.ctl {
+  display: block; width: 100%; min-width: 0; margin-top: 5px; padding: 6px 10px; height: 35px;
+  font: inherit; font-weight: 400; color: var(--ink); border: 1px solid var(--line-strong);
+  background: var(--panel); border-radius: var(--r-ctl);
+}
+.manuscript-target small { flex-basis: 100%; }
+#ex-existing { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+#ex-existing:empty { display: none; }
+#ex-resume { white-space: normal; }
+#ex-actions { flex-wrap: wrap; }
+#ex-body .manuscript-target { margin: 8px 0; }
+#nd-modal .modal-box.wide #nd-pane-manual .form-grid { min-height: min-content; }
+#nd-modal .modal-box.wide #nd-pane-manual .nd-body-field { min-height: 240px; }
+#nd-modal .modal-box.wide #nd-body { min-height: 200px; }
+#nd-manual-error { flex: none; }
+@media (max-width: 600px) {
+  .writing-doc-view .page-head .right { flex-wrap: wrap; }
+  #ex-actions .ai-actions-bar { flex-wrap: wrap; }
+  #ex-modal .ex-card { overflow-wrap: anywhere; min-width: 0; }
+  #ex-modal .ex-fields { grid-template-columns: 1fr; }
+  #ex-modal .ex-card .row { flex-wrap: wrap; }
+}
+#ex-batch-assets {
+  margin: 8px 0; padding: 8px 10px; color: var(--ink); background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: var(--r-ctl); font-size: 13px;
+}
+#ex-batch-assets summary { cursor: pointer; font-weight: 600; }
+#ex-batch-assets[open] summary { margin-bottom: 10px; }
+#ex-asset-count { margin-left: 6px; font-size: 12px; color: var(--ink-2); }
+.ex-asset-options {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 6px;
+  max-height: 22vh; overflow-y: auto; padding: 2px; margin-top: 6px;
+}
+.ex-asset-options label {
+  display: flex; gap: 5px; align-items: center; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-ctl); padding: 6px 8px; cursor: pointer; font-size: 13px; overflow-wrap: anywhere;
+}
+.ex-asset-options small { color: var(--ink-2); white-space: nowrap; }
+.ex-asset-options label:has(input:checked) { border-color: var(--accent); }
+#ex-body #ex-counts { white-space: normal; text-wrap: balance; text-overflow: clip; line-height: 1.6; }
+.ex-shot-title { cursor: pointer; line-height: 1.8; }
+#ex-existing .modal-err:empty { display: none; }
+#ex-existing .modal-err { flex-basis: 100%; margin: 0; }

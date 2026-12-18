@@ -1,4 +1,4 @@
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,12 +28,14 @@ class ReviewCheckItemIn(BaseModel):
 class ReviewCheckIn(BaseModel):
     """保存人工清单结论。一次最多 20 项（清单本身只有 4—5 项，多出来就是异常调用）。"""
     items: list[ReviewCheckItemIn] = Field(default_factory=list, max_length=20)
+    base_version: str = Field(default="", max_length=100)
 
 
 
 
 class ReviewBatchItemIn(BaseModel):
     job_id: int
+    base_version: str = Field(default="", max_length=100)
     # 默认签整条作业的产物清单；一件一件签走原来的单条接口
     anchor: str = Field(default="artifact", min_length=1, max_length=40)
 
@@ -119,3 +121,94 @@ class AgentActionQueueOut(BaseModel):
 class AgentStepReviewOut(BaseModel):
     """智能体动作步骤审核视图与签字回执。"""
     model_config = ConfigDict(extra="allow")
+
+
+class ReviewIssueIn(BaseModel):
+    """可见画面内的坐标。时间统一以毫秒表达，静帧从 0 开始。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True, allow_inf_nan=False)
+    base_version: str = Field(pattern="^[a-f0-9]{16}$")
+    artifact_index: int = Field(ge=0, le=2**31-1)
+    start_ms: int = Field(ge=0, le=2**53-1)
+    end_ms: int | None = Field(default=None, gt=0, le=2**53-1)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    note: str = Field(min_length=1, max_length=500)
+    assignee_id: int | None = Field(default=None, gt=0, le=2**53-1)
+    source_issue_id: int | None = Field(default=None, gt=0, le=2**53-1)
+
+
+class ReviewIssueUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: int = Field(gt=0, le=2**53-1)
+    action: Literal["assign", "resolve", "reopen", "dispatch", "cancel_dispatch", "verify"]
+    assignee_id: int | None = Field(default=None, gt=0, le=2**53-1)
+    shot_ids: list[Annotated[int, Field(gt=0, le=2**53-1)]] | None = Field(default=None, min_length=1)
+    verification_job_id: int | None = Field(default=None, gt=0, le=2**53-1)
+    verification_base_version: str | None = Field(default=None, pattern="^[a-f0-9]{16}$")
+
+
+class ReviewIssueOut(ReviewIssueIn):
+    id: int
+    job_id: int
+    revision: int
+    current: bool
+    created_at: str
+    created_by: int | None
+    creator: str | None
+    assignee: str | None
+    resolved_at: str | None
+    resolved_by: int | None
+    resolver: str | None
+    dispatched: bool = False
+    verified_job_id: int | None = None
+
+
+class ReviewIssuesOut(BaseModel):
+    base_version: str
+    items: list[ReviewIssueOut]
+    source: list[ReviewIssueOut]
+    assignees: dict[int, str]
+
+
+class ReviewWorkMedia(BaseModel):
+    job_id: int
+    artifact_index: int
+    base_version: str
+
+
+class ReviewWorkCandidate(ReviewWorkMedia):
+    approved: bool
+    decision: str | None
+
+
+class ReviewWorkTarget(BaseModel):
+    shot_id: int
+    seq: int
+    job_id: int | None
+    artifact_index: int | None
+    capability: Literal["image", "video"]
+    summary: str
+    suggested: bool
+    available: bool
+    candidate: ReviewWorkCandidate | None
+
+
+class ReviewWorkVerification(ReviewWorkMedia):
+    composition_id: int | None
+    composition_version: int | None
+
+
+class ReviewWorkItem(BaseModel):
+    issue: ReviewIssueOut
+    composition_id: int | None
+    composition_version: int | None
+    targets: list[ReviewWorkTarget]
+    dispatched: bool
+    verification: ReviewWorkVerification | None
+    verified_job_id: int | None
+
+
+class ReviewWorkOut(BaseModel):
+    project_id: int
+    episode_id: int
+    items: list[ReviewWorkItem]

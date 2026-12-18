@@ -1,16 +1,22 @@
 """分镜引用、字段整理与视频帧提取的业务逻辑。"""
 import shutil
+import sqlite3
 import subprocess
 import uuid
 from pathlib import Path
 
 import jobfiles
+from artifact_fingerprint import original_matches
 from composition import validators
+from composition.frame_seek import seek_window
+from file_state import file_sha256, unchanged
 from config import FFMPEG_BIN, FILES_DIR
+from db import transaction
 from models import ShotExtractFrameIn, ShotExtractFrameOut
 from repositories.content import assets, shots
 from repositories.content import variants as variant_repo
 from repositories.jobs import jobs as job_repo
+from .artifact_state import load_artifact_states, media_index
 from .jobs import shot_variant_ids
 
 MAX_ALIASES = 10
@@ -156,76 +162,152 @@ def _shot_form_fields(payload) -> dict:
             "last_frame_image": payload.last_frame_image.strip()}
 
 
-def extract_shot_frame(shot_id: int, payload: ShotExtractFrameIn | None, project_id: int) -> ShotExtractFrameOut:
-    """从指定或最新的成功视频作业截取 PNG，可填入镜头的首尾帧槽位。"""
-    shot = shots.get(shot_id)
-    if shot is None:
-        raise ContentOperationError(status_code=404, detail="镜头不存在")
-    opts = payload or ShotExtractFrameIn()
+def _check_shot_revision(current: int, expected: int | None) -> None:
+    if expected is not None and current != expected:
+        raise ContentOperationError(409, "镜头已修改，请刷新后重试")
+
+
+_NEXT_CHANGED = "下一镜已变化，请刷新后重试"
+_VIDEO_CHANGED = "视频产物已变化，请刷新后重试"
+
+
+def _frame_video(shot: sqlite3.Row, opts: ShotExtractFrameIn, project_id: int) -> tuple[sqlite3.Row, Path, str]:
+    """显式选择的产物不可用时，不改用另一作业或同一作业的其他视频。"""
     if opts.job_id is None:
-        video_job = job_repo.latest_succeeded_videos_by_shot(int(shot["episode_id"])).get(shot_id)
-        if video_job is None:
-            raise ContentOperationError(status_code=422, detail="该镜头还没有已完成的视频作业，无法截帧")
-        target = jobfiles.artifact_at(video_job["result_paths_json"], 0)
+        video = job_repo.working_videos(shot["episode_id"]).get(shot["id"])
+        if video is None:
+            raise ContentOperationError(422, "该镜头还没有已完成的视频作业，无法截帧")
     else:
-        video_job = job_repo.get(opts.job_id)
-        if (video_job is None or video_job["project_id"] != project_id or video_job["shot_id"] != shot_id
-                or video_job["capability"] != "video" or video_job["status"] != "succeeded"):
-            raise ContentOperationError(status_code=422, detail="指定作业不是该镜头已完成的视频版本")
-        manifest = video_job["result_paths_json"]
-        target = next((jobfiles.resolve_artifact(artifact["path"]) for artifact in jobfiles.artifacts(manifest)
-                       if artifact["exists"] and Path(artifact["path"]).suffix.lower()
-                       in {".mp4", ".webm", ".mov", ".m4v"}), None)
-    if target is None:
-        raise ContentOperationError(status_code=422, detail="视频产物文件不在磁盘上")
+        video = job_repo.get(opts.job_id)
+    if (video is None or video["project_id"] != project_id or video["shot_id"] != shot["id"]
+            or video["capability"] != "video" or video["status"] != "succeeded"):
+        raise ContentOperationError(422, "指定作业不是该镜头已完成的视频版本")
+
+    state = load_artifact_states([video], project_id=project_id, verify=True)[video["id"]]
+    manifest, version = state.manifest, state.version
+    if opts.expected_artifact_version is not None and opts.expected_artifact_version != version:
+        raise ContentOperationError(409, _VIDEO_CHANGED)
+    if opts.artifact_index is None:
+        # 默认交接沿用工作台的唯一可用选件。明确指定下标仍允许从候选手动截帧。
+        if state.block_reason:
+            raise ContentOperationError(422, state.block_reason)
+        index = state.media_index
+    else:
+        index = media_index(manifest, "video", index=opts.artifact_index)
+    if index is not None:
+        target = jobfiles.resolve_artifact(manifest[index]["path"])
+        if target is not None:
+            try:
+                digest = file_sha256(target)
+            except OSError as exc:
+                raise ContentOperationError(409, _VIDEO_CHANGED) from exc
+            if not original_matches(video, digest, index):
+                raise ContentOperationError(409, _VIDEO_CHANGED)
+            return video, target, version
+    raise ContentOperationError(422, "指定的产物不是可读取的视频文件")
+
+
+def _grab_frame(target: Path, out_path: Path, opts: ShotExtractFrameIn) -> None:
     ffmpeg = shutil.which(FFMPEG_BIN)
     if not ffmpeg:
-        raise ContentOperationError(status_code=422, detail=f"找不到 ffmpeg（{FFMPEG_BIN}）")
+        raise ContentOperationError(422, f"找不到 ffmpeg（{FFMPEG_BIN}）")
     try:
         info = validators.inspect(target)
     except validators.MediaInvalid as exc:
-        raise ContentOperationError(status_code=422, detail=f"视频文件不可读：{exc.message}") from exc
+        raise ContentOperationError(422, f"视频文件不可读：{exc.message}") from exc
     dur_ms = int(info.get("duration_ms") or 0)
     if opts.offset_ms is not None:
-        seek_ms = min(opts.offset_ms, max(0, dur_ms - 80)) if dur_ms else opts.offset_ms
-        seek_s = seek_ms / 1000.0
+        if dur_ms and opts.offset_ms > dur_ms:
+            raise ContentOperationError(422, f"截帧位置超出视频时长（{dur_ms} 毫秒）")
+        point_ms = opts.offset_ms
     elif opts.position == "first":
-        seek_s = 0.0
+        point_ms = 0
     else:
-        seek_s = max(0.0, (dur_ms - 120) / 1000.0)
-
-    out_dir = FILES_DIR / "shots" / str(project_id)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    name = f"{uuid.uuid4().hex}.png"
-    out_path = out_dir / name
-
-    def _run_grab(ss_val: float) -> bool:
+        if not dur_ms:
+            raise ContentOperationError(422, "无法确定视频时长，不能提取尾帧")
+        point_ms = dur_ms
+    seek_ms, frame_filter = seek_window(point_ms)
+    try:
         proc = subprocess.run(
-            [ffmpeg, "-hide_banner", "-y", "-ss", f"{ss_val:.3f}", "-i", str(target),
-             "-frames:v", "1", "-q:v", "2", str(out_path)],
-            capture_output=True, text=True, timeout=30, shell=False,
+            [ffmpeg, "-hide_banner", "-y", "-ss", f"{seek_ms / 1000:.3f}", "-t", "0.250", "-i", str(target),
+             "-vf", frame_filter, "-frames:v", "1", "-q:v", "2", str(out_path)],
+            capture_output=True, timeout=30, shell=False,
         )
-        return proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0
+    except subprocess.TimeoutExpired as exc:
+        raise ContentOperationError(422, "FFmpeg 截帧超时，请检查视频编码") from exc
+    if proc.returncode or not out_path.is_file() or not out_path.stat().st_size:
+        raise ContentOperationError(422, "FFmpeg 截帧失败，请检查视频编码是否完整")
 
-    if not _run_grab(seek_s) and (opts.offset_ms is not None or seek_s == 0 or not _run_grab(0.0)):
-        raise ContentOperationError(status_code=422, detail="FFmpeg 截帧失败，请检查视频编码是否完整")
 
-    frame_path = f"shots/{project_id}/{name}"
-    frame_url = f"/files/{frame_path}"
-    next_shot = shots.next_in_episode(int(shot["episode_id"]), int(shot["seq"]))
-    applied_next = False
-    if opts.apply_to_next_shot and next_shot is not None:
-        shots.set_frame_image(int(next_shot["id"]), first_frame_image=frame_path)
-        applied_next = True
-    applied_self = False
-    if opts.apply_to_self_last_frame:
-        shots.set_frame_image(shot_id, last_frame_image=frame_path)
-        applied_self = True
+def _apply_frame(shot: sqlite3.Row, following: sqlite3.Row | None, video: sqlite3.Row,
+                 opts: ShotExtractFrameIn, frame_path: str) -> None:
+    """只在短写事务中复核作业、镜头版本与相邻关系，两处槽位一起提交。"""
+    with transaction():
+        job = job_repo.get(video["id"])
+        if job is None or any(job[key] != video[key] for key in (
+                "project_id", "shot_id", "capability", "status", "result_paths_json")):
+            raise ContentOperationError(409, _VIDEO_CHANGED)
+        current = shots.get(shot["id"])
+        if current is None:
+            raise ContentOperationError(409, "镜头已删除，请刷新后重试")
+        _check_shot_revision(current["revision"], shot["revision"])
+        if opts.apply_to_next_shot:
+            neighbor = shots.next_in_episode(current["episode_id"], current["seq"])
+            if (neighbor is None) != (following is None):
+                raise ContentOperationError(409, _NEXT_CHANGED)
+            if following is not None and neighbor is not None:
+                if any(neighbor[key] != following[key] for key in ("id", "revision", "first_frame_image")):
+                    raise ContentOperationError(409, _NEXT_CHANGED)
+                if shots.set_frame_image(following["id"], first_frame_image=frame_path) is None:
+                    raise ContentOperationError(409, _NEXT_CHANGED)
+        if opts.apply_to_self_last_frame:
+            if (current["last_frame_image"] != shot["last_frame_image"]
+                    or shots.set_frame_image(shot["id"], last_frame_image=frame_path) is None):
+                raise ContentOperationError(409, "镜头已修改，请刷新后重试")
+
+
+def extract_shot_frame(shot_id: int, payload: ShotExtractFrameIn | None, project_id: int) -> ShotExtractFrameOut:
+    """兼容未携带版本的旧请求，始终以截帧前的作业和镜头快照为准。"""
+    opts = payload or ShotExtractFrameIn()
+    shot = shots.get(shot_id)
+    if shot is None:
+        raise ContentOperationError(404, "镜头不存在")
+    _check_shot_revision(shot["revision"], opts.expected_revision)
+    following = shots.next_in_episode(shot["episode_id"], shot["seq"])
+    next_id = following["id"] if following is not None else None
+    if opts.apply_to_next_shot:
+        if "expected_next_shot_id" in opts.model_fields_set and next_id != opts.expected_next_shot_id:
+            raise ContentOperationError(409, _NEXT_CHANGED)
+        if opts.expected_next_revision is not None and (
+                following is None or following["revision"] != opts.expected_next_revision):
+            raise ContentOperationError(409, _NEXT_CHANGED)
+
+    video, target, version = _frame_video(shot, opts, project_id)
+    frame_path = f"shots/{project_id}/{uuid.uuid4().hex}.png"
+    out_path = FILES_DIR / frame_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    committed = False
+    try:
+        before = target.stat()
+        _grab_frame(target, out_path, opts)
+        after = target.stat()
+        current = load_artifact_states([video], project_id=project_id, verify=True)[video["id"]]
+        if not unchanged(before, after) or current.version != version:
+            raise ContentOperationError(409, _VIDEO_CHANGED)
+        if opts.artifact_index is None and (
+                current.block_reason or not current.usable or jobfiles.resolve_artifact(current.media_path) != target):
+            raise ContentOperationError(409, _VIDEO_CHANGED)
+        _apply_frame(shot, following, video, opts, frame_path)
+        committed = True
+    except FileNotFoundError as exc:
+        raise ContentOperationError(409, _VIDEO_CHANGED) from exc
+    finally:
+        if not committed:
+            out_path.unlink(missing_ok=True)
+
     return ShotExtractFrameOut(
-        shot_id=shot_id,
-        next_shot_id=int(next_shot["id"]) if next_shot is not None else None,
-        frame_path=frame_path,
-        frame_url=frame_url,
-        applied_to_next_shot=applied_next,
-        applied_to_self_last_frame=applied_self,
+        shot_id=shot_id, next_shot_id=next_id,
+        frame_path=frame_path, frame_url=f"/files/{frame_path}",
+        applied_to_next_shot=opts.apply_to_next_shot and following is not None,
+        applied_to_self_last_frame=opts.apply_to_self_last_frame,
     )

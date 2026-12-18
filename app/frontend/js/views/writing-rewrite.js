@@ -1,5 +1,6 @@
+import { gotoEntry } from '../goto.js';
 import { submitTextJob } from '../submission.js';
-import { editor, selection } from './writing-state.js';
+import { editor, clearEditor } from './writing-state.js';
 import { confirmDanger, bindModalDismiss, escapeHtml } from '../util.js';
 import { modelGridHtml, syncModelGrid } from './writing-model-picker.js';
 import { AI_OPS, AI_PRESETS, renderPresetRowHtml, loadCustomPresets, bindPresetRow } from './writing-presets.js';
@@ -9,8 +10,6 @@ import { charCount, isAiTerminal } from './writing-shared.js';
 import { paintAssetPicker, paintReferencePicker } from './writing-context-picker.js';
 import { documentPriceHtml } from './writing-pricing.js';
 import { publicStatus } from '../validation.js';
-import { setSub } from '../navstate.js';
-import { openDetail } from '../router.js';
 
 /**
  * AI 操作（W11）。一次操作只活在一个 `ai` 对象里：
@@ -613,6 +612,7 @@ async function saveAiAsScript(root) {
   if (!ai || ai.busy || !ai.jobId) return;
   ai.busy = true;
   ai.error = '';
+  const target = ai;
   const btn = root.querySelector('#ai-save-script');
   if (btn) { btn.disabled = true; btn.textContent = '正在创建剧本…'; }
   try {
@@ -620,16 +620,16 @@ async function saveAiAsScript(root) {
       mode: 'save_as_script',
       title: (ai.scriptTitle || '').trim(),
     });
-    editor.draft = null; editor.draftFor = null; editor.draftVersion = null;
-    editor.serverCopy = null; editor.dirty = false; editor.lockWarn = '';
+    if (ai !== target || !btn?.isConnected) return;
     const newId = out.created_doc_id || out.id;
     const newTitle = out.created_doc_title || ai.scriptTitle || '新剧本';
-    selection.pickedDocId = newId;
-    editor.notice = `AI 剧本化已另存为新剧本《${newTitle}》，原文档保持不变`;
     closeAi();
-    setSub('writing', 1);
-    openDetail('writing', newId);
+    gotoEntry({ module: 'writing', sub: 1, param: newId, onEnter: () => {
+      clearEditor();
+      editor.notice = `AI 剧本化已另存为新剧本《${newTitle}》，原文档保持不变`;
+    } });
   } catch (err) {
+    if (ai !== target) return;
     ai.busy = false;
     ai.error = err.message;
     paintAiPreview(root);

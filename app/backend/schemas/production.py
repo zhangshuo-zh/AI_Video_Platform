@@ -32,6 +32,8 @@ class ProductionEpisodeBrief(BaseModel):
     videos_succeeded: int = 0
     composition_versions: int = 0
     delivered: bool = False
+    delivery_mode: Literal["standard", "animatic"] = "standard"
+    preview_confirmed: bool = False
 
 
 
@@ -49,7 +51,7 @@ class ProductionOverview(BaseModel):
     project_id: int
     episodes: int = 0
     delivered_episodes: int = 0
-    progress: int | None = None
+    progress: float | None = None
     current: ProductionEpisodeBrief | None = None
     per_episode: list[ProductionEpisodeBrief] = Field(default_factory=list)
     assets: ProductionAssets
@@ -89,6 +91,7 @@ class ProductionCounts(BaseModel):
     assets_referenced: int = 0
     videos_succeeded: int = 0
     videos_failed: int = 0
+    videos_retryable: int = 0
     unsigned: int = 0
     attention: int = 0
     composition_versions: int = 0
@@ -105,6 +108,20 @@ class ProductionShotTask(BaseModel):
     source_job_id: int | None = None
     can_review: bool = False
     replacement_ready: bool = False
+    optional: bool = False
+
+
+class ProductionHandoff(BaseModel):
+    """逐镜任务之外的具体落点。仅供导航，写入及预检仍在目标模块。"""
+    kind: Literal["script", "parse", "storyboard", "video", "running", "attention", "audio", "audio_running",
+                  "compose", "composing", "diagnose", "quality", "sign", "returned", "delivered"]
+    note: str
+    shot_id: int | None = None
+    seq: int | None = None
+    job_id: int | None = None
+    composition_id: int | None = None
+    mode: Literal["standard", "animatic"] | None = None
+    audio_kind: Literal["dialogue", "narration", "music", "sfx"] | None = None
 
 
 class ProductionBoard(BaseModel):
@@ -116,6 +133,7 @@ class ProductionBoard(BaseModel):
     stages: list[ProductionStage] = Field(default_factory=list)
     next_tasks: list[ProductionNextTask] = Field(default_factory=list)
     shot_tasks: list[ProductionShotTask] = Field(default_factory=list)
+    handoffs: list[ProductionHandoff] = Field(default_factory=list)
     counts: ProductionCounts | None = None
 
 
@@ -169,8 +187,38 @@ class ProductionMoney(BaseModel):
 
 
 
+class VideoSample(BaseModel):
+    mode: str
+    provider: str
+    model: str
+    instance_id: int | None
+    operation: str
+    width: int | None
+    height: int | None
+    frames: int | None
+    n: int
+    ms: int | None
+
+
+class ScheduleGroup(VideoSample):
+    minutes: float | None
+
+
+class ForecastGroup(VideoSample):
+    cost_micros: int | None
+    currency: str | None
+    basis: str | None
+
+
+class VideoForecast(BaseModel):
+    groups: list[ForecastGroup]
+    minimum: int
+
+
 class ProductionEstimate(BaseModel):
-    """工期估算。样本不足时整块 `not_computed` 会说为什么给不出。"""
+    """排期只展示整镜执行耗时。可比样本不足时保留分组与数量。"""
+    groups: list[ScheduleGroup] = Field(default_factory=list)
+    minimum: int = 2
     remaining_shots: int = 0
     sample_jobs: int = 0
     avg_ms_per_shot: float | None = None
@@ -228,6 +276,57 @@ class PrecheckOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ShotWorkbenchOut(BaseModel):
-    """单镜头八段一屏工作台响应（保留全部关联生产键）。"""
+class WorkbenchAsset(BaseModel):
+    id: int
+    kind: str
+    name: str
+    images: int
+    consistency_prompt: str
+    updated_at: str
+
+
+class WorkbenchVariant(BaseModel):
+    id: int
+    asset_id: int
+    parent_name: str
+    variant_type: str
+    name: str
+    prompt: str
+    images: int
+
+
+class WorkbenchRefs(BaseModel):
+    assets: list[WorkbenchAsset]
+    variants: list[WorkbenchVariant]
+    missing_assets: list[int]
+    missing_variants: list[int]
+
+
+class WorkbenchReadiness(BaseModel):
     model_config = ConfigDict(extra="allow")
+    job_id: int | None
+    media_ok: bool
+    signed_ok: bool
+    source_ok: bool
+    can_compose: bool
+    blockers: list[dict]
+    can_generate: bool
+    generation_blockers: list[dict]
+
+
+class ShotIndexItem(BaseModel):
+    id: int
+    seq: int
+    summary: str
+
+
+class ShotWorkbenchOut(BaseModel):
+    """明确跨模块使用的引用与判定契约，保留其余生产档案。"""
+    model_config = ConfigDict(extra="allow")
+    shot_id: int
+    project_id: int
+    episode_id: int
+    shot_index: list[ShotIndexItem]
+    setting: dict
+    refs: WorkbenchRefs
+    compose_ready: WorkbenchReadiness

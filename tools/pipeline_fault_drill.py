@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
+import _harness as harness
 import threading
 import uuid
 from pathlib import Path
@@ -24,7 +24,7 @@ BACKEND = Path(__file__).resolve().parent.parent / "app" / "backend"
 sys.path.insert(0, str(BACKEND))
 
 # ↓ 环境必须先于任何项目 import：config 在导入时读死路径
-_TMP = Path(tempfile.mkdtemp(prefix="fv-pdrill-"))
+_TMP = harness.temp_dir("fv-pdrill-")
 os.environ["FASTVIDEO_DB"] = str(_TMP / "drill.db")
 os.environ["FASTVIDEO_FILES"] = str(_TMP / "files")
 os.environ["FASTVIDEO_WORKSPACE"] = str(_TMP / "workspace")
@@ -469,7 +469,7 @@ def main() -> int:
        f"挡住重复的机制是 try_begin 的 rowcount（第二个调用拿到 0 就直接退出），"
        f"这一条只报观测到的结果，不去猜哪一个线程赢了")
 
-    print(f"\n十条演练全部通过（临时库：{os.environ['FASTVIDEO_DB']}，可整目录删除）")
+    print(f"\n十条演练全部通过（临时库：{os.environ['FASTVIDEO_DB']}，正常退出自动回收）")
     print("提醒：以上全部走假适配器，只证明代码路径与故障处理逻辑，"
           "不是真实模型的生产验证证据。")
     return 0

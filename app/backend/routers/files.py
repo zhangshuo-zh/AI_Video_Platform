@@ -8,7 +8,7 @@ from access import ensure, ensure_asset
 from config import FILES_DIR
 from deps import require_user
 from image_previews import thumbnail_response
-from paths import resolve_within
+from paths import resolve_uploaded_audio, resolve_within
 from services.audio import AUDIO_MIME_TYPES
 
 router = APIRouter(prefix="/files", tags=["files"])
@@ -37,7 +37,7 @@ def get_file(rel: str, request: Request, thumb: bool = False, user=Depends(requi
     if media is None:
         raise missing
     try:
-        target = resolve_within(FILES_DIR, rel)
+        target = resolve_uploaded_audio(int(owner_id), rel) if parts[0] == "audio" else resolve_within(FILES_DIR, rel)
         # 真实文件必须仍是刚刚鉴权的那条路径，包括中间项目目录。
         if target is None or target != FILES_DIR.resolve() / rel or not target.is_file():
             raise missing

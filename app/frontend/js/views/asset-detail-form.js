@@ -1,7 +1,6 @@
 import { englishPromptState } from './asset-view-plan.js';
 import { setEditSession } from '../edit-session.js';
 import { confirmDanger, escapeHtml } from '../util.js';
-import { getSub, setParam, setSub } from '../navstate.js';
 
 let basicDraft = null;
 
@@ -94,7 +93,7 @@ function savePromptSnapshot(assetId, prompt, { attrs = null, summary = null, sou
 // 草稿跨同一资产的重绘保留。监听器和保存快照只属于本次挂载。
 export function bindAssetForm({
   root, id, a, projectId, isNew, kindSel, saveBtn, saveTvBtn, imageCard,
-  cache, activeTab, renderTvPreview,
+  cache, activeTab, renderTvPreview, hasPendingImages,
 }) {
   let savedAssetId = id;
   const draftKey = (assetId) => `${projectId}:${assetId}`;
@@ -140,7 +139,7 @@ export function bindAssetForm({
       if (value === savedFields.get(key)) values.delete(key);
     }
     basicDraft = values.size ? { key: draftKey(assetId), values } : null;
-    setDirty(values.size > 0);
+    setDirty(values.size > 0 || Boolean(hasPendingImages?.()));
   };
   const discardBasicDraft = () => {
     basicDraft = null;
@@ -226,7 +225,6 @@ export function bindAssetForm({
     renderPromptHistoryList(history);
   };
   if (saveBtn) {
-    const sub = getSub('assets');
     setEditSession({
       dirty: () => dirty,
       matches: (target) => target.project === projectId
@@ -237,12 +235,6 @@ export function bindAssetForm({
         okText: '放弃变更并离开',
       }),
       discard: discardBasicDraft,
-      cancel: () => {
-        setSub('assets', sub);
-        setParam('assets', id);
-        const hash = `#assets/${sub ?? 0}/a${id}`;
-        if (location.hash !== hash) history.replaceState(history.state, '', hash);
-      },
     });
     syncBasicDirty();
   }

@@ -6,6 +6,7 @@ const state = new Map();
 // 详情参数单独一张表：它和"当前在第几个二级标签"是两件事，
 // 混在一个 Map 里会让 #assets/1（分类）和 #assets/1/a57（详情）看起来像同一种东西
 const params = new Map();
+let audioScope = null;
 
 export function setSub(viewId, index) {
   state.set(viewId, index);
@@ -29,12 +30,34 @@ export function currentSubTab(viewId, tabs) {
 
 /** 详情深链：#assets/1/a57 里那个 57。undefined 表示停在列表。 */
 export function setParam(viewId, value) {
+  if (viewId === 'audio') audioScope = null;
   if (value === undefined || value === null || value === '') params.delete(viewId);
   else params.set(viewId, value);
 }
 
 export function getParam(viewId) {
   return params.get(viewId);
+}
+
+// URL 只保存镜号。页内换项目/集时丢弃上次的镜号，刷新粘贴的深链则交给镜头列表核验。
+export function setAudioShot(shot, project, episode) {
+  setParam('audio', shot);
+  if (shot != null) audioScope = { project, episode };
+}
+
+// 音频页内选镜不重建表单，与整页导航共用同一地址格式。
+export function syncAddress(id) {
+  const sub = getSub(id);
+  const param = getParam(id);
+  let target = '#' + id;
+  if (param !== undefined) target += '/' + (sub ?? 0) + '/a' + param;
+  else if (sub !== undefined) target += '/' + sub;
+  if (location.hash !== target) history.replaceState(null, '', target);
+}
+
+export function audioShotFor(project, episode) {
+  if (audioScope && (audioScope.project !== project || audioScope.episode !== episode)) return undefined;
+  return getParam('audio');
 }
 
 // 跨模块的"一次性草稿"：分镜点「生成」时把项目/集/镜/提示词交给生成中心。
@@ -81,4 +104,50 @@ export function takeAgentPrefill() {
   const value = agentPrefill;
   agentPrefill = null;
   return value;
+}
+
+// 资产创作按项目交接目标，详情页的深链参数独立保留。
+let studioTarget = null;
+export function setStudioTarget(value) { studioTarget = value || null; }
+export function takeStudioTarget(projectId) {
+  const target = studioTarget;
+  studioTarget = null;
+  return target?.projectId === projectId ? target : null;
+}
+
+// 仅在选集写回成功后清除旧镜头，写回失败仍可留在原镜继续操作。
+export function clearEpisodeTargets() {
+  setParam('shot', undefined);
+  setParam('audio', undefined);
+  shotEntry = null;
+}
+
+// 记住各模块的二级页偏好，详情、审核返回位置和一次性交接只在原项目内有效。
+export function clearProjectTargets() {
+  params.clear();
+  audioScope = null;
+  shotEntry = reviewReturn = jobPrefill = agentPrefill = studioTarget = null;
+  jobListStatus = '';
+}
+
+// render 读取的参数需要暂存到页面真正挂载。慢请求被取代时只退回本模块的参数，
+// 不撤销已写回的项目和集，也不把原项目或原集的详情带回来。
+export function stageRoute(id, options, signal, sameContext) {
+  const previous = { sub: getSub(id), param: getParam(id), shotEntry, audioScope };
+  signal.addEventListener('abort', () => {
+    setSub(id, previous.sub);
+    if (!sameContext()) return;
+    setParam(id, previous.param);
+    if (id === 'shot') shotEntry = previous.shotEntry;
+    if (id === 'audio') audioScope = previous.audioScope;
+    if (id === 'assets') studioTarget = null;
+    if (id === 'generate') jobListStatus = '';
+  }, { once: true });
+  if (options.sub != null) setSub(id, options.sub);
+  if ('param' in options) {
+    setParam(id, options.param);
+    if (id === 'shot') setShotEntry(options.shotEntry || null);
+    if (id === 'assets') setStudioTarget(options.studioTarget);
+  }
+  if (options.jobStatus) setJobListStatus(options.jobStatus);
 }

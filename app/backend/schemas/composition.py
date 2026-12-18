@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # ---------- 成片中心（阶段 D / M3 扩展） ----------
@@ -11,7 +11,33 @@ class CompositionAudioGains(BaseModel):
     music: float = Field(default=0, ge=-60, le=12)
 
 
+class CutCopyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_id: int = Field(gt=0, le=2**63 - 1, strict=True)
+    working_shot_ids: list[int] = Field(default_factory=list, max_length=2000)
+    reuse_audio: bool = True
+    reuse_subtitles: bool = True
+    expected_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class ReworkPick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shot_id: int = Field(strict=True, gt=0, le=2**53 - 1)
+    job_id: int = Field(strict=True, gt=0, le=2**53 - 1)
+    artifact_index: int = Field(strict=True, ge=0)
+
+
+class CompositionRework(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issue_id: int = Field(strict=True, gt=0, le=2**53 - 1)
+    revision: int = Field(strict=True, gt=0, le=2**53 - 1)
+    source_id: int = Field(strict=True, gt=0, le=2**53 - 1)
+    picks: list[ReworkPick] = Field(min_length=1)
+
+
 class CompositionIn(BaseModel):
+    rework: CompositionRework | None = None
+    cut_copy: CutCopyIn | None = None
     episode_id: int
     width: int | None = None
     height: int | None = None
@@ -24,6 +50,18 @@ class CompositionIn(BaseModel):
     foley_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
+
+
+class CutCompareIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    other_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    draft: CompositionIn | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "CutCompareIn":
+        if self.draft and self.other_id:
+            raise ValueError("一次只能与一个版本对照")
+        return self
 
 
 class CompositionOut(BaseModel):
@@ -52,6 +90,8 @@ class CompositionOut(BaseModel):
     created_at: str
     updated_at: str
     artifact_url: str = ""
+    render: dict | None = None
+    quality_summary: dict | None = None
     timeline: dict = {}
     audio: list = []
     subtitles: list = []

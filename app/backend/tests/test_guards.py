@@ -48,7 +48,21 @@ ROUTES = [
     ("PATCH", "/api/episodes/{e}/status", {"status": "done"}, 404),
     ("DELETE", "/api/episodes/{e}", None, 404),
     ("GET", "/api/episodes/{e}/shots", None, 404),
+    ("GET", "/api/episodes/{e}/keyframe-guide", None, 404),
+    ("PUT", "/api/episodes/{e}/keyframe-guide",
+     {"version": 0, "targets": [{"shot_id": "{s}", "expected_revision": 1, "seq": 1}]}, 404),
+    ("POST", "/api/episodes/{e}/keyframe-board", "BOARD", 404),
+    ("GET", "/api/episodes/{e}/production-cost", None, 404),
+    ("POST", "/api/episodes/{e}/production-cost/receipts",
+     {"project_id": "{p}", "episode_seq": 1, "shots": [], "report": {}}, 404),
+    ("PATCH", "/api/episodes/{e}/production-cost/receipts/{x}", {"revision": 1, "job_id": None}, 404),
     ("PUT", "/api/episodes/{e}/shots/reorder", {"shot_ids": ["{s}"]}, 404),
+    ("GET", "/api/episodes/{e}/scene-references", None, 404),
+    ("POST", "/api/episodes/{e}/scene-references", {
+        "name": "试点", "model_key": "mlx-video/wan2.2-i2v-a14b",
+        "first": {"asset_id": 1, "path": "1/a.png", "sha256": "a" * 64, "purpose": "", "label": "来源"},
+        "targets": [{"shot_id": 1, "expected_revision": 1}],
+    }, 404),
     ("GET", "/api/episodes/{e}/asset-presets", None, 404),
     ("POST", "/api/episodes/{e}/asset-presets", {"name": "测试", "asset_ids": [1]}, 404),
     ("DELETE", "/api/episodes/{e}/asset-presets?name=测试", None, 404),
@@ -62,6 +76,7 @@ ROUTES = [
     ("PUT", "/api/shots/{s}",
      {"summary": "越权改一镜", "prompt": "", "duration": 5, "asset_ids": []}, 404),
     ("DELETE", "/api/shots/{s}", None, 404),
+    ("PATCH", "/api/shots/{s}", {"expected_revision": 1, "prompt": "越权改一镜"}, 404),
     # ---------- 资产 ----------
     ("GET", "/api/projects/{p}/assets", None, 404),
     ("GET", "/api/projects/{p}/assets/character-qa", None, 404),
@@ -113,6 +128,9 @@ ROUTES = [
     ("POST", "/api/projects/{p}/assets/{a}/generation-steps",
      {"request_key": "guard-test", "steps": [{"purpose": "正脸", "image_prompt": "角色正脸",
        "execution_mode": "local", "provider_code": "draw-things", "model_code": "mock"}]}, 404),
+    ("POST", "/api/projects/{p}/assets/{a}/generation-steps/preview",
+     {"request_key": "guard-test", "steps": [{"purpose": "侧面90°", "image_prompt": "角色侧面",
+       "execution_mode": "local", "provider_code": "comfyui", "model_code": "comfyui-workflow"}]}, 404),
     ("POST", "/api/projects/{p}/assets/{a}/generation-steps/{i}/retry", None, 404),
     ("POST", "/api/assets/{a}/generated-images", {"job_id": "{j}", "artifact_index": 0}, 404),
     # ---------- 文档（W05：元数据在库、正文在工作区、历史在 Git） ----------
@@ -165,6 +183,8 @@ ROUTES = [
                    "unit_price_micros": 8000000, "currency": "CNY",
                    "source": "越权探测"},
       "user_confirmed_cloud": True}, 404),
+    ("POST", "/api/projects/{p}/extract/import",
+     {"doc_id": "{d}", "base_version": "sha256:" + "a"*64, "raw": "[]"}, 404),
     ("GET", "/api/projects/{p}/extract/runs", None, 404),
     ("GET", "/api/extract/runs/{x}", None, 404),
     ("GET", "/api/extract/runs/{x}/items", None, 404),
@@ -173,6 +193,7 @@ ROUTES = [
     ("POST", "/api/extract/items/{t}/reject", {"reason": "x"}, 404),
     ("GET", "/api/extract/runs/{x}/shots.md", None, 404),
     ("POST", "/api/extract/runs/{x}/import-shots", {}, 404),
+    ("POST", "/api/extract/runs/{x}/shot-matches", {}, 404),
     # ---------- 审核中心（W14） ----------
     ("GET", "/api/projects/{p}/reviews", None, 404),
     ("GET", "/api/documents/{d}/review-gate", None, 404),
@@ -201,6 +222,26 @@ ROUTES = [
     ("GET", "/api/projects/{p}/export/shots.md", None, 404),
     # 首页工作台跨项目聚合：editor 有 project:read 就能调，但里面只会出现
     # 他看得见的项目（别人的项目在服务端就筛掉了，所以是 200 而不是 404）
+    ("GET", "/api/workbench/{p}/training", None, 403),
+    ("POST", "/api/workbench/{p}/training", {}, 403),
+    ("POST", "/api/workbench/{p}/training/check", {}, 403),
+    ("POST", "/api/workbench/{p}/training/diagnose", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/import", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/depth", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/repair", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/locate", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/preview", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/import", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/review", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/inspect", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/review", {}, 403),
+    ("POST", "/api/workbench/{p}/training/{j}/compare", None, 403),
+    ("POST", "/api/workbench/{p}/training/{j}/approve/{j}", None, 403),
+    ("GET", "/api/workbench/{p}/storage", None, 403),
+    ("POST", "/api/workbench/{p}/storage", {}, 403),
+    ("GET", "/api/workbench/downloads/parts", None, 403),
+    ("POST", "/api/workbench/downloads/parts/{j}", {}, 403),
     ("GET", "/api/workbench", None, 200),
     # ---------- 项目生产工作台（0037） ----------
     # /api/context 存的是"这个人上次站在哪一集"：登录就能读写自己那一份，
@@ -209,10 +250,19 @@ ROUTES = [
     ("PUT", "/api/context", {"project_id": None, "episode_id": None}, 200),
     # 一集的生产进度里有镜头数与作业数，必须先过项目可见性那道门
     ("GET", "/api/projects/{p}/production", None, 404),
+    ("GET", "/api/projects/{p}/video-forecast", None, 404),
     # ---------- 统一预检（0037） ----------
     # 三个预检都是只读，但读的是别人项目的镜头/集，所以一律 404
     ("GET", "/api/audio/capabilities", None, 200),
     ("GET", "/api/jobs/{j}/diagnosis", None, 404),
+    ("GET", "/api/jobs/{j}/review-issues", None, 404),
+    ("GET", "/api/episodes/{e}/issue-work", None, 404),
+    ("GET", "/api/episodes/{e}/change-impact", None, 404),
+    ("POST", "/api/episodes/{e}/change-impact", {"shot_id": 1, "token": "0"*64,
+                                                 "action": "reuse", "reason": "测试"}, 404),
+    ("POST", "/api/jobs/{j}/review-issues",
+     {"base_version": "a"*16, "artifact_index": 0, "start_ms": 0, "note": "test", "x": 0, "y": 0}, 404),
+    ("PATCH", "/api/jobs/{j}/review-issues/{x}", {"action": "resolve", "revision": 1}, 404),
     ("GET", "/api/jobs/{j}/review-checklist", None, 404),
     ("POST", "/api/jobs/{j}/review-checklist", {"items": []}, 404),
     ("POST", "/api/jobs/review-batch", {"items": [{"job_id": 1}], "decision": "rejected"}, 404),
@@ -224,6 +274,12 @@ ROUTES = [
     # 单镜头工作台读的是这一镜的作业与签字，影响分析读的是跨项目引用清单
     # ——两条都先过可见性，看不见就是 404
     ("GET", "/api/shots/{s}/workbench", None, 404),
+    ("PUT", "/api/shots/{s}/cut", {"expected_revision": 1, "selection": None}, 404),
+    ("POST", "/api/shots/{s}/media", "SHOT_MEDIA", 404),
+    ("GET", "/api/shots/{s}/segment-rework?job_id={j}&artifact_index=0&expected_artifact_version=0000000000000000&expected_revision=1", None, 404),
+    ("GET", "/api/shots/{s}/segment-rework/tasks", None, 404),
+    ("POST", "/api/shots/{s}/segment-rework/anchors", "ANCHORS", 404),
+    ("POST", "/api/shots/{s}/segment-rework/replace", "REPLACE", 404),
     ("POST", "/api/shots/{s}/extract-frame", {}, 404),
     ("GET", "/api/assets/{a}/impact", None, 404),
     # ---------- 账号与角色（editor 一律 403） ----------
@@ -291,13 +347,27 @@ ROUTES = [
     ("POST", "/api/pipeline/runs/{x}/pause", None, 404),
     ("POST", "/api/pipeline/runs/{x}/resume", None, 404),
     ("POST", "/api/pipeline/runs/{x}/cancel", {"reason": "越权探测"}, 404),
+    ("GET", "/api/projects/{p}/quality/samples", None, 404),
+    ("DELETE", "/api/projects/{p}/quality/samples/{x}", None, 404),
+    ("POST", "/api/compositions/{x}/quality/visual/samples",
+     {"token": "a" * 32, "key": "1-2", "asset_id": 1, "code": "face", "category": "general", "truth": "clear"}, 404),
     ("GET", "/api/projects/{p}/compositions", None, 404),
     ("POST", "/api/projects/{p}/compositions",
      {"episode_id": 1}, 404),
     ("GET", "/api/compositions/{x}", None, 404),
+    ("GET", "/api/compositions/{x}/quality", None, 404),
+    ("GET", "/api/compositions/{x}/quality/visual", None, 404),
+    ("GET", "/api/compositions/{x}/quality/visual/references/{pair}", None, 404),
+    ("POST", "/api/compositions/{x}/quality/visual", {"token": "a" * 32, "key": "1-2", "model_key": "b" * 64}, 404),
+    ("POST", "/api/compositions/{x}/quality/visual/feedback",
+     {"token": "a" * 32, "key": "1-2", "asset_id": 1, "code": "face", "verdict": "angle"}, 404),
+    ("POST", "/api/compositions/{x}/quality", {}, 404),
+    ("POST", "/api/compositions/{x}/quality/confirm", {"token": "a" * 32, "reason": "已复核"}, 404),
+    ("POST", "/api/compositions/{x}/compare", {}, 404),
     ("GET", "/api/compositions/{x}/export-bundle.zip", None, 404),
     # 字幕：文件不进库，但同样要登录、要看得见项目
     ("GET", "/api/projects/{p}/composition-subtitles", None, 404),
+    ("GET", "/api/projects/{p}/composition-subtitles/download?path=x", None, 404),
     ("POST", "/api/projects/{p}/composition-subtitles", "FILE", 404),
     ("POST", "/api/projects/{p}/episodes/{e}/composition-subtitles/auto", {}, 404),
     ("DELETE", "/api/projects/{p}/composition-subtitles?path=x", None, 404),
@@ -467,7 +537,7 @@ def ids(seeded, people):
             "d": seeded["document_id"], "c": seeded["commit"],
             "j": seeded["job_id"], "g": seeded["profile_id"], "i": 0,
             "v": 0,               # 不存在的形态 id：先撞"形态不存在"，也是 404
-            "x": 0, "t": 0, "q": 0,
+            "x": 0, "t": 0, "q": 0, "pair": "1-2",
             "m": 0,               # 不存在的模型登记行：外人先撞权限点，仍是 403
             "sk": "character_bio",  # 真实场景键：resolve 只要登录就能读，200
             # /files 的整段相对路径（资产目录下一张不存在的图）：
@@ -490,6 +560,16 @@ def _send(client, method, path, body, ids):
     url = _fill(path, ids)
     if body == "STEMS":
         return client.request(method, url, data={"recipe": "{}"}, files={"stems": ("surf.wav", b"x")})
+    if body == "SHOT_MEDIA":
+        return client.request(method, url, data={"expected_revision": 1}, files={"file": ("shot.png", b"x")})
+    if body == "BOARD":
+        return client.request(method, url, data={"plan": "{}"}, files={"file": ("x.png", b"x")})
+    if body in ("ANCHORS", "REPLACE"):
+        spec = dict(job_id=ids["j"], artifact_index=0, expected_revision=1, expected_artifact_version="0" * 16,
+                    start_frame=0, end_frame=1, source_sha256="0" * 64)
+        if body == "ANCHORS":
+            return client.request(method, url, json=spec)
+        return client.request(method, url, data={**spec, "request_key": "guard"}, files={"file": ("x.mp4", b"x")})
     if body == "PREVIEW":
         return client.request(method, url, files={"audio": ("a.wav", b"x"), "video": ("v.mp4", b"x")})
     if body == "FILE":                      # 上传接口要 multipart，给一张最小合法 PNG

@@ -1,10 +1,23 @@
 import { api } from './api.js';
 import { gotoEntry } from './goto.js';
 import { store } from './store.js';
+import { issueTime } from './issue-work-view.js';
 
 export const SHOT_TASK_GROUPS = {
-  assets: '缺素材', review: '待审核', rework: '返工', failed: '失败与待核对',
+  assets: '缺素材', storyboard: '补分镜', video: '待做视频', review: '待审核', rework: '返工', failed: '作业异常',
 };
+
+/** 工作台、刷新恢复和“继续下一镜”只在可处理的同一组里移动。 */
+export function shotTasks(board) {
+  const links = board.handoffs || [];
+  const tracked = new Set(links.filter(t => ['attention', 'running'].includes(t.kind)).map(t => t.job_id));
+  const tasks = (board.shot_tasks || []).filter(t =>
+    !(tracked.has(t.job_id) && (t.group === 'failed' || (t.group === 'rework' && !t.can_review))));
+  for (const t of links) {
+    if (t.shot_id && ['storyboard', 'video'].includes(t.kind)) tasks.push({ ...t, group: t.kind });
+  }
+  return tasks;
+}
 
 // 本机浏览器内按登录账号、项目与集分隔。存储被禁用时仍可在当前页面往下处理。
 const memory = new Map();
@@ -40,7 +53,8 @@ export function taskCursor(projectId, episodeId) {
 
 export function taskAtCursor(tasks, cursor, { next = false } = {}) {
   if (!cursor) return null;
-  const group = tasks.filter((item) => item.group === cursor.group);
+  const group = tasks.filter(item => item.group === cursor.group &&
+    (cursor.filter === 'optional' ? item.optional : cursor.filter !== 'action' || !item.optional));
   if (next) return group.find((item) => item.seq > cursor.seq) ?? null;
   return group.find((item) => item.shot_id === cursor.shot_id)
     ?? group.find((item) => item.seq >= cursor.seq)
@@ -48,28 +62,31 @@ export function taskAtCursor(tasks, cursor, { next = false } = {}) {
 }
 
 export function shotTaskFocus(task) {
-  if (task.group === 'assets') return 'assets';
+  if (['assets', 'storyboard'].includes(task.group)) return 'assets';
+  if (task.group === 'video') return 'preview';
   if (task.replacement_ready) return 'compare';
   return task.can_review ? 'review' : 'job';
 }
 
-export function openShotTask(task, projectId, episodeId) {
-  if (store.currentId !== projectId) return;
-  const work = { projectId, episodeId, group: task.group, seq: task.seq, shot_id: task.shot_id };
-  write(prefix(projectId, episodeId) + 'cursor', work);
+export function openShotTask(task, projectId, episodeId, filter = 'all') {
+  if (!task || store.currentId !== projectId || (store.currentEpisodeId != null && store.currentEpisodeId !== episodeId)) return;
+  const work = { projectId, episodeId, filter, group: task.group, seq: task.seq, shot_id: task.shot_id };
   gotoEntry({
-    module: 'shot', shot_id: task.shot_id, episode_id: episodeId, job_id: task.job_id,
+    project_id: projectId, onEnter: () => write(prefix(projectId, episodeId) + 'cursor', work),
+    module: 'shot', taskOrigin: `${SHOT_TASK_GROUPS[task.group]} · 第 ${task.seq} 镜`, shot_id: task.shot_id, episode_id: episodeId, job_id: task.job_id,
     focus: shotTaskFocus(task),
     work,
   });
 }
 
-export function reworkDraftKey(projectId, episodeId, shotId, sourceJobId) {
-  return prefix(projectId, episodeId) + `draft:${shotId}:${sourceJobId}`;
+export function reworkDraftKey(projectId, episodeId, shotId, sourceJobId, issue) {
+  const key = prefix(projectId, episodeId) + `draft:${shotId}:${sourceJobId}`;
+  // 一镜可能同时有整条退回和多条画面问题。撤销后重派也不能复用旧的提交键。
+  return issue ? `${key}:issue:${issue.id}:${issue.revision}` : key;
 }
 
-export function readReworkDraft(projectId, episodeId, shotId, sourceJobId) {
-  return read(reworkDraftKey(projectId, episodeId, shotId, sourceJobId));
+export function readReworkDraft(projectId, episodeId, shotId, sourceJobId, issue) {
+  return read(reworkDraftKey(projectId, episodeId, shotId, sourceJobId, issue));
 }
 
 export function writeReworkDraft(key, draft) {
@@ -91,12 +108,18 @@ export function episodeDrafts(projectId, episodeId) {
     .sort((a, b) => b.draft.updatedAt - a.draft.updatedAt);
 }
 
-export async function reworkPrefill(projectId, episodeId, shotId, jobId) {
-  const [source, review] = await Promise.all([api.job(jobId), api.jobReview(jobId)]);
-  if (source.project_id !== projectId || source.shot_id !== shotId
+async function reworkSource(projectId, episodeId, shotId, jobId) {
+  const source = await api.job(jobId);
+  if (source.id !== jobId || source.status !== 'succeeded'
+      || source.project_id !== projectId || source.shot_id !== shotId
       || (source.episode_id != null && source.episode_id !== episodeId)) {
-    throw new Error('这条来源作业不属于当前镜头。');
+    throw new Error('请重新选择当前镜头已成功的来源作业。');
   }
+  return source;
+}
+
+export async function reworkPrefill(projectId, episodeId, shotId, jobId) {
+  const [source, review] = await Promise.all([reworkSource(projectId, episodeId, shotId, jobId), api.jobReview(jobId)]);
   const sign = review.signatures.find((item) => ['returned', 'rejected'].includes(item.decision));
   if (!sign || review.signatures.some((item) => item.decision === 'approved')) {
     throw new Error('该版本当前没有有效的退回意见。');
@@ -105,5 +128,54 @@ export async function reworkPrefill(projectId, episodeId, shotId, jobId) {
     projectId, episodeId, shotId, capability: source.capability, prompt: source.prompt_snapshot,
     params: source.params, template: source,
     rework: { id: jobId, note: sign.note, inputRefs: source.input_refs },
+  };
+}
+
+/** 审核、镜头工作台和生成页都要核对项目、分集及原问题作业。 */
+export async function loadIssueWork(projectId, episodeId, jobId, signal) {
+  const data = await api.issueWork(episodeId, { jobId, signal });
+  if (data.project_id !== projectId || data.episode_id !== episodeId ||
+      (jobId && data.items.some(row => row.issue.job_id !== jobId))) {
+    throw new Error('问题归属已变动，请刷新。');
+  }
+  return data.items;
+}
+
+/** 成片派发的问题属于成片作业，返工来源则是当版使用的镜头作业。 */
+export async function checkIssueTarget(projectId, episodeId, shotId, jobId, issue) {
+  const rows = await loadIssueWork(projectId, episodeId, issue.originJobId);
+  const row = rows.find(r => r.issue.id === issue.id);
+  const target = row?.targets.find(t => t.shot_id === shotId && t.job_id === jobId);
+  if (!target?.available || !row.dispatched || !row.issue.current || row.issue.resolved_at
+      || row.issue.revision !== issue.revision) {
+    throw new Error('画面问题或派发范围已变更，请回到原问题核对后重新打开返工。');
+  }
+  return { row, target };
+}
+
+export async function issueReworkPrefill(projectId, episodeId, shotId, jobId, issueId, revision, originJobId) {
+  const [source, { row, target }] = await Promise.all([
+    reworkSource(projectId, episodeId, shotId, jobId),
+    checkIssueTarget(projectId, episodeId, shotId, jobId, { id: issueId, revision, originJobId }),
+  ]);
+  if (target.capability !== source.capability || !['image', 'video'].includes(source.capability)) {
+    throw new Error('返工来源与目标镜头的画面类型不符。');
+  }
+  const imported = source.provider_code === 'local-import';
+  const { capability, execution_mode, provider_code, model_code } = source;
+  // 只复用模型普通参数。导入文件的宽高、时长等是媒体信息，不能当作模型输入。
+  const params = imported ? {} : Object.fromEntries(Object.entries(source.params).filter(([key, value]) =>
+    !/(image|path|file|url|ref)/i.test(key) && (typeof value === 'boolean' || Number.isFinite(value)
+      || (typeof value === 'string' && !/[\\/]/.test(value)))));
+  const issue = { id: issueId, revision, originJobId: row.issue.job_id };
+  const origin = row.composition_id ? `成片 v${row.composition_version} #${issue.originJobId} · ` : '';
+  return {
+    projectId, episodeId, shotId, capability, params,
+    prompt: (!imported && source.prompt_snapshot) || target.summary || '',
+    template: { capability, execution_mode, provider_code, model_code, params },
+    rework: {
+      id: jobId, issue, note: row.issue.note,
+      title: `画面问题 #${issueId} · ${origin}${issueTime(row)} → 第 ${target.seq} 镜 · 来源作业 #${jobId}`,
+    },
   };
 }

@@ -77,6 +77,12 @@ class EpisodeRepository:
                          (json.dumps(presets, ensure_ascii=False), episode_id))
             touch(conn, "episode", episode_id)
 
+    def set_keyframe_guide(self, episode_id: int, guide: dict) -> None:
+        with get_conn() as conn:
+            conn.execute("UPDATE episode SET keyframe_guide = ? WHERE id = ?",
+                         (json.dumps(guide, ensure_ascii=False), episode_id))
+            touch(conn, "episode", episode_id)
+
     @staticmethod
     def _write_seq_order(conn: sqlite3.Connection, ordered_ids: list[int]) -> None:
         """两阶段负号偏移重排 episode.seq，避免 UNIQUE(project_id, seq) 冲突。"""
@@ -221,6 +227,28 @@ class ShotRepository:
             touch(conn, "shot", shot_id)
             return conn.execute("SELECT * FROM shot WHERE id = ?", (shot_id,)).fetchone()
 
+    def save_cut(self, shot_id: int, revision: int, binding: dict | None, *,
+                 trim_in_ms: int, trim_out_ms: int, transition: str) -> bool:
+        with get_conn() as conn:
+            saved = conn.execute(
+                """UPDATE shot SET adopted_video_json=?, trim_in_ms=?, trim_out_ms=?, transition=?,
+                          revision=revision+1, updated_at=datetime('now','localtime')
+                   WHERE id=? AND revision=?""",
+                (json.dumps(binding, sort_keys=True) if binding else None, trim_in_ms, trim_out_ms,
+                 transition, shot_id, revision)).rowcount
+            if saved:
+                touch(conn, "shot", shot_id)
+            return bool(saved)
+
+    def workbench_index(self, episode_id: int) -> list[sqlite3.Row]:
+        """换镜条与截帧交接从同一排序快照取数，不带整集的提示词和资产绑定。"""
+        with get_conn() as conn:
+            return conn.execute(
+                """SELECT id, seq, substr(summary, 1, 48) AS summary, revision, first_frame_image
+                   FROM shot WHERE episode_id = ? ORDER BY seq""",
+                (episode_id,),
+            ).fetchall()
+
     def next_in_episode(self, episode_id: int, after_seq: int) -> sqlite3.Row | None:
         with get_conn() as conn:
             return conn.execute(
@@ -231,17 +259,16 @@ class ShotRepository:
     def set_frame_image(self, shot_id: int, *, first_frame_image: str | None = None,
                         last_frame_image: str | None = None) -> sqlite3.Row | None:
         with get_conn() as conn:
-            row = conn.execute("SELECT * FROM shot WHERE id = ?", (shot_id,)).fetchone()
-            if row is None:
-                return None
-            ff = row["first_frame_image"] if first_frame_image is None else first_frame_image
-            lf = row["last_frame_image"] if last_frame_image is None else last_frame_image
-            conn.execute(
-                """UPDATE shot SET first_frame_image = ?, last_frame_image = ?,
+            changed = conn.execute(
+                """UPDATE shot SET first_frame_image = COALESCE(?, first_frame_image),
+                          last_frame_image = COALESCE(?, last_frame_image),
+                          revision = revision + 1,
                           updated_at = datetime('now','localtime')
                     WHERE id = ?""",
-                (ff, lf, shot_id),
+                (first_frame_image, last_frame_image, shot_id),
             )
+            if not changed.rowcount:
+                return None
             touch(conn, "shot", shot_id)
             return conn.execute("SELECT * FROM shot WHERE id = ?", (shot_id,)).fetchone()
 
@@ -402,7 +429,7 @@ class AssetRepository:
         marks = ",".join("?" for _ in ids)
         columns = ", ".join(f"a.{c}" for c in self._PLAIN_COLUMNS)
         if with_image_purposes:
-            columns += ", a.image_purposes"
+            columns += ", a.image_purposes, a.image_lineage_json"
         with get_conn() as conn:
             rows = conn.execute(
                 f"SELECT {columns} FROM asset a WHERE a.id IN ({marks})", ids).fetchall()

@@ -3,20 +3,23 @@
 import json
 import unicodedata
 
+from pydantic import ValidationError
+
 import asset_studio
 from db import transaction
 from schemas.content import EpisodeReorderIn, clean_appearance_attrs
 from models import (ASSET_KINDS, asset_version, EpisodeAssetPresetIn, AssetCoverIn, AssetIn, AssetOut, AssetProfileIn, AssetProfileOut,
                     AssetShotOut, EpisodeIn, EpisodeOut, EpisodeStatusIn, profile_version,
-                    ShotIn, ShotOut, ShotReferenceRequirement, ShotReorderIn,
+                    ShotIn, ShotOut, ShotPatchIn, ShotUpdateIn, ShotReferenceRequirement, ShotReorderIn,
                     VariantOut)
 from repositories.content import _images_of, assets, episodes, shots
 from repositories.content import profiles as profile_repo
 from repositories.content import variants as variant_repo
 
-from .content_operations import (ContentOperationError, _clean_aliases, _checked_asset_ids, _checked_variant_ids, _variant_labels, _shot_form_fields)
+from .content_operations import (ContentOperationError, _clean_aliases, _checked_asset_ids, _checked_variant_ids,
+                                 _variant_labels, _shot_form_fields, _check_shot_revision)
 from .cascade import clean_tags, delete_episode_cascade
-from .jobs import shots_view
+from .jobs import shot_variant_ids, shots_view
 
 _ASSET_SCOPES = ("project", "global", "all")
 
@@ -72,12 +75,21 @@ def reorder_episodes(project_id: int, payload: EpisodeReorderIn) -> list[Episode
     return [EpisodeOut.from_row(row) for row in rows]
 
 
-def list_shots(episode_id: int) -> list[ShotOut]:
-    items = shots_view(episode_id)
-    labels = _variant_labels([item["shot"] for item in items])
-    return [ShotOut.from_row(item["shot"], source_stale=item["source_stale"],
-                             variant_labels=labels.get(int(item["shot"]["id"]), {}))
-            for item in items]
+def list_shots(episode_id: int, *, job_project_id: int | None = None,
+               asset_project_id: int | None = None) -> list[ShotOut]:
+    items = shots_view(episode_id, job_project_id=job_project_id, asset_project_id=asset_project_id)
+    result = []
+    for item in items:
+        row, refs = item["shot"], item["continuity_assets"]
+        # 标签直接取同一份可见引用，不回库拼接、也不暴露越界资产名。
+        labels = {v["id"]: f"{a['name']} · {v['name']}" for a in refs or [] for v in a["variants"]}
+        if refs is not None:
+            for vid in shot_variant_ids(row):
+                labels.setdefault(vid, f"#{vid}（形态已删）")
+        result.append(ShotOut.from_row(row, source_stale=item["source_stale"], job_summary=item["job_summary"],
+                                       variant_labels=labels,
+                                       continuity_assets=refs if job_project_id is not None else None))
+    return result
 
 
 def _episode_presets(episode_id: int) -> dict:
@@ -95,6 +107,7 @@ def episode_asset_presets(episode_id: int, project_id: int) -> list[dict]:
     available_variants = variant_repo.usable_ids(project_id, list(variant_ids))
     return [{
         "name": name,
+        **({"scene_refs": True} if "scene_refs" in preset else {}),
         "asset_ids": [i for i in preset["asset_ids"] if i in available_assets],
         "variant_ids": [i for i in preset["variant_ids"] if i in available_variants],
         "missing": (sum(i not in available_assets for i in preset["asset_ids"])
@@ -102,16 +115,20 @@ def episode_asset_presets(episode_id: int, project_id: int) -> list[dict]:
     } for name, preset in presets.items()]
 
 
-def save_episode_asset_preset(episode_id: int, project_id: int, payload: EpisodeAssetPresetIn) -> None:
-    name = payload.name.strip()
+def check_preset_slot(presets: dict, name: str) -> None:
     if not name:
         raise ContentOperationError(422, "请填写搭配名称")
+    if name in presets:
+        raise ContentOperationError(409, "此集已有同名搭配，请另取名称或先删除旧搭配")
+    if len(presets) >= 50:
+        raise ContentOperationError(422, "每集最多保存 50 套资产搭配")
+
+
+def save_episode_asset_preset(episode_id: int, project_id: int, payload: EpisodeAssetPresetIn) -> None:
+    name = payload.name.strip()
     with transaction():
         presets = _episode_presets(episode_id)
-        if name in presets:
-            raise ContentOperationError(409, "此集已有同名搭配，请另取名称或先删除旧搭配")
-        if len(presets) >= 50:
-            raise ContentOperationError(422, "每集最多保存 50 套资产搭配")
+        check_preset_slot(presets, name)
         asset_ids = _checked_asset_ids(project_id, payload.asset_ids)
         variant_ids = _checked_variant_ids(project_id, payload.variant_ids, asset_ids)
         if not asset_ids:
@@ -187,19 +204,21 @@ def _checked_reference_requirements(requirements: list[ShotReferenceRequirement]
     return checked
 
 
-def asset_preparation(episode_id: int, project_id: int) -> dict:
+def asset_preparation(episode_id: int, project_id: int, *, for_progress: bool = False) -> dict:
     shot_rows = [ShotOut.from_row(row) for row in shots.list_by_episode(episode_id)]
     asset_ids = {asset_id for shot in shot_rows for asset_id in shot.asset_ids}
     variant_ids = {variant_id for shot in shot_rows for variant_id in shot.variant_ids}
     asset_rows = assets.get_many(asset_ids, with_image_purposes=True)
     variant_rows = variant_repo.get_many(variant_ids)
     return {
-        "shots": [{"id": shot.id, "seq": shot.seq, "asset_ids": shot.asset_ids, "variant_ids": shot.variant_ids}
+        "shots": [{"id": shot.id, "seq": shot.seq, "asset_ids": shot.asset_ids, "variant_ids": shot.variant_ids,
+                   **({"has_prompt": bool(shot.prompt.strip())} if for_progress else {})}
                   for shot in shot_rows],
         "missing_purposes": _missing_reference_purposes(shot_rows, asset_rows, variant_rows, project_id),
         "assets": [{
             "id": row["id"], "kind": row["kind"], "name": row["name"],
             "is_global": row["project_id"] is None, "image_count": len(_images_of(row)),
+            **({"has_consistency": bool((row["consistency_prompt"] or "").strip())} if for_progress else {}),
         } for row in asset_rows.values() if row["project_id"] in (None, project_id)],
         "variants": [{
             "id": row["id"], "asset_id": row["asset_id"], "name": row["name"],
@@ -227,30 +246,59 @@ def create_shot(episode_id: int, payload: ShotIn, project_id: int) -> ShotOut:
     return ShotOut.from_row(row, variant_labels=_variant_labels([dict(row)]).get(int(row["id"]), {}))
 
 
-def update_shot(shot_id: int, payload: ShotIn, project_id: int) -> ShotOut:
-    """整体改一镜：内容、提示词、时长、引用资产一次提交。
+def _merge_shot_edit(current: ShotOut, payload: ShotIn | ShotPatchIn) -> ShotIn:
+    if isinstance(payload, ShotPatchIn):
+        fields = current.model_dump(include=set(ShotIn.model_fields))
+        fields.update(payload.model_dump(exclude_unset=True, exclude={"expected_revision"}))
+        try:
+            return ShotIn.model_validate(fields)
+        except ValidationError as exc:
+            raise ContentOperationError(422, exc.errors()[0]["msg"]) from exc
+    # 旧表单可能省略首尾帧，也可能回传截帧前的旧值。覆盖占用中的槽位须有版本依据。
+    guarded = isinstance(payload, ShotUpdateIn) and payload.expected_revision is not None
+    preserved = {}
+    for key in ("first_frame_image", "last_frame_image"):
+        saved = getattr(current, key)
+        if key not in payload.model_fields_set:
+            preserved[key] = saved
+        elif saved and not guarded and saved != getattr(payload, key).strip():
+            raise ContentOperationError(409, "镜头首尾帧已占用，请刷新后携带镜头版本再替换或清空")
+    return payload.model_copy(update=preserved)
 
-    和文档编辑同一条纪律——同一个字段不留两个入口；镜号与所属集不在
-    可编辑范围里（挪镜等于删了重建，历史与作业归属都会跟着乱）。
-    **已提交的作业不会跟着变**：Job 的提示词与参数是提交时冻住的快照。
-    """
-    summary = payload.summary.strip()
-    if not summary:
-        raise ContentOperationError(status_code=422, detail="镜头描述不能为空")
+
+def update_shot(shot_id: int, payload: ShotIn | ShotPatchIn, project_id: int) -> ShotOut:
+    """BEGIN IMMEDIATE 内检查版本、合并并保存，整镜和局部编辑共享业务校验。"""
     with transaction():
-        asset_ids = _checked_asset_ids(project_id, payload.asset_ids)
-        variant_ids = _checked_variant_ids(project_id, payload.variant_ids, asset_ids)
+        row = shots.get(shot_id)
+        if row is None:
+            raise ContentOperationError(404, "镜头不存在")
+        current = ShotOut.from_row(row)
+        if isinstance(payload, (ShotUpdateIn, ShotPatchIn)):
+            _check_shot_revision(current.revision, payload.expected_revision)
+        edit = _merge_shot_edit(current, payload)
+        if row["adopted_video_json"]:
+            from composition.cuts import trim_window
+
+            duration = json.loads(row["adopted_video_json"])["raw_duration_ms"]
+            try:
+                trim_window(edit.trim_in_ms, edit.trim_out_ms, duration, strict=True)
+            except ValueError as exc:
+                raise ContentOperationError(422, str(exc)) from exc
+        summary = edit.summary.strip()
+        if not summary:
+            raise ContentOperationError(422, "镜头描述不能为空")
+        asset_ids = _checked_asset_ids(project_id, edit.asset_ids)
+        variant_ids = _checked_variant_ids(project_id, edit.variant_ids, asset_ids)
         omitted = payload.reference_requirements is None
-        supplied = payload.reference_requirements or []
-        if omitted:
-            current = shots.get(shot_id)
-            if current is None:
-                raise ContentOperationError(status_code=404, detail="镜头不存在")
-            supplied = ShotOut.from_row(current).reference_requirements
+        supplied = current.reference_requirements if omitted else edit.reference_requirements or []
         requirements = _checked_reference_requirements(supplied, asset_ids, variant_ids, allow_removed=omitted)
-        row = shots.update(shot_id, summary, payload.prompt.strip(),
-                           payload.duration, asset_ids, variant_ids,
-                           reference_requirements=requirements, **_shot_form_fields(payload))
+        fields = {"summary": summary, "prompt": edit.prompt.strip(), **_shot_form_fields(edit)}
+        if isinstance(payload, ShotPatchIn):
+            # 只规范化用户本次编辑的字段，保留旧稿中未改动的缩进和换行。
+            for key in fields.keys() - payload.model_fields_set:
+                fields[key] = getattr(current, key)
+        row = shots.update(shot_id, duration=edit.duration, asset_ids=asset_ids, variant_ids=variant_ids,
+                           reference_requirements=requirements, **fields)
     if row is None:
         raise ContentOperationError(status_code=404, detail="镜头不存在")
     return ShotOut.from_row(row, variant_labels=_variant_labels([dict(row)]).get(int(row["id"]), {}))
@@ -261,7 +309,7 @@ def delete_shot(shot_id: int) -> None:
         raise ContentOperationError(status_code=404, detail="镜头不存在")
 
 
-def reorder_shots(episode_id: int, payload: ShotReorderIn) -> list[ShotOut]:
+def reorder_shots(episode_id: int, payload: ShotReorderIn, *, asset_project_id: int | None = None) -> list[ShotOut]:
     """整集镜头重排：校验目标序列与当前分集全量镜头一致后，在事务内更新 seq。"""
     if episodes.get(episode_id) is None:
         raise ContentOperationError(status_code=404, detail="创作单元不存在")
@@ -270,13 +318,15 @@ def reorder_shots(episode_id: int, payload: ShotReorderIn) -> list[ShotOut]:
         raise ContentOperationError(status_code=422, detail="镜头顺序列表存在重复编号")
     with transaction():
         current = [int(r["id"]) for r in shots.list_by_episode(episode_id)]
+        if payload.expected_shot_ids is not None and payload.expected_shot_ids != current:
+            raise ContentOperationError(status_code=409, detail="镜头顺序或清单已变化，请核对最新顺序后重试")
         if len(requested) != len(current) or set(requested) != set(current):
             raise ContentOperationError(
                 status_code=422,
                 detail="镜头清单与当前分集不一致，请刷新后重试",
             )
         shots.reorder(episode_id, requested)
-    return list_shots(episode_id)
+    return list_shots(episode_id, asset_project_id=asset_project_id)
 
 
 def duplicate_shot(shot_id: int) -> ShotOut:

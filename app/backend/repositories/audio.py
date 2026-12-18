@@ -5,7 +5,7 @@ import builtins
 import json
 import sqlite3
 
-from db import get_conn
+from db import get_conn, transaction
 from repositories.projects import touch
 
 _SELECT = """
@@ -56,12 +56,18 @@ class AudioRepository:
             return conn.execute(_SELECT + " WHERE a.id = ?",
                                 (cursor.lastrowid,)).fetchone()
 
+    def same_draft(self, previous) -> bool:
+        """在最终写入事务内核对，避免导入、提交或修改台词时覆盖别人的选择。"""
+        current = self.get(previous["id"])
+        keys = ("project_id", "episode_id", "shot_id", "status", "job_id", "path", "kind", "speaker", "text", "notes")
+        return bool(current and current["status"] in ("draft", "failed")
+                    and all(previous[k] == current[k] for k in keys))
+
     def update(self, clip_id: int, *, kind: str, speaker: str, text: str,
-               notes: str) -> sqlite3.Row | None:
-        with get_conn() as conn:
-            row = conn.execute("SELECT project_id FROM audio_clip WHERE id = ?",
-                               (clip_id,)).fetchone()
-            if row is None:
+               notes: str, expected: sqlite3.Row | None = None) -> sqlite3.Row | None:
+        with transaction() as conn:
+            row = expected if expected is not None else self.get(clip_id)
+            if row is None or row["id"] != clip_id or not self.same_draft(row):
                 return None
             conn.execute(
                 """UPDATE audio_clip
@@ -87,19 +93,22 @@ class AudioRepository:
 
     def finish(self, clip_id: int, *, status: str, path: str | None,
                duration_ms: int | None, timestamps: builtins.list | None = None,
-               visemes: builtins.list | None = None) -> None:
+               visemes: builtins.list | None = None, external: bool = False,
+               expected_job_id: int | None = None) -> None:
+        """旧作业回执只能更新仍在等它的行。导入原件后解除失败作业关联。"""
         with get_conn() as conn:
             conn.execute(
                 """UPDATE audio_clip
                       SET status = ?, path = ?, duration_ms = ?,
+                          job_id = CASE WHEN ? THEN NULL ELSE job_id END,
                           timestamps_json = COALESCE(?, timestamps_json),
                           viseme_json = COALESCE(?, viseme_json),
                           updated_at = datetime('now','localtime')
-                    WHERE id = ?""",
-                (status, path, duration_ms,
+                    WHERE id = ? AND (? IS NULL OR (status = 'queued' AND job_id = ?))""",
+                (status, path, duration_ms, external,
                  json.dumps(timestamps, ensure_ascii=False) if timestamps is not None else None,
                  json.dumps(visemes, ensure_ascii=False) if visemes is not None else None,
-                 clip_id))
+                 clip_id, expected_job_id, expected_job_id))
 
     def delete(self, clip_id: int) -> bool:
         with get_conn() as conn:

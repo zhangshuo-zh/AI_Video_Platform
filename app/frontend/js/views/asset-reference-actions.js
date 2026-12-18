@@ -1,6 +1,5 @@
+import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
-import { setJobPrefill } from '../navstate.js';
-import { renderView } from '../router.js';
 import { store } from '../store.js';
 import { escapeHtml, run, safeOpenUrl } from '../util.js';
 
@@ -113,12 +112,11 @@ export function bindReferenceActions(container, asset, variant = null) {
         const params = { image };
         if (shot.last_frame_image) params.last_frame_image = shot.last_frame_image;
         if (shot.negative_prompt) params.negative_prompt = shot.negative_prompt;
-        setJobPrefill({
+        const jobPrefill = {
           projectId, episodeId, shotId: shot.id, capability: 'video', sceneKey: 'shot_video',
           prompt: shot.prompt || shot.summary, params, requireReferenceImage: true,
-        });
-        dialog.close();
-        renderView('generate');
+        };
+        if (gotoEntry({ module: 'generate', jobPrefill })) dialog.close();
       });
     });
   });
