@@ -62,7 +62,11 @@ def check(c, token, downloads: Path):
           return precheck(pid,ep,null,mode);
         return result;
       };
-      api.createComposition=async(pid,params)=>{ window.probe=params; throw Error('仅验请求参数'); };
+      // 模拟明确的入队前拒绝。无状态码的异常会进入丢失回执恢复流程并关闭弹窗。
+      api.createComposition=async(pid,params)=>{
+        window.probe=params;
+        throw Object.assign(new Error('仅验请求参数'), {status:422});
+      };
       window.submitProbe=()=>{
         window.probe=null;
         q('[data-cp-ok]').click();
@@ -93,7 +97,8 @@ def check(c, token, downloads: Path):
         "1\n00:00:02,000 --> 00:00:05,000\n你来了。\n雨停了。\n走吧。\n"), "默认 SRT 只保留台词和旁白"
     wait("q('#cp-pre .chip.amber') && q('#cp-pre').innerText.includes('静帧')", "静帧预演检查完成")
     c.eval("submitProbe()")
-    wait("window.probe && !q('[data-cp-ok]').disabled", "检查无滤镜合成请求")
+    wait("window.probe && !q('[data-cp-ok]').disabled && q('#cp-sub-auto').getClientRects().length"
+         " && q('#cp-modal-err').textContent==='仅验请求参数'", "检查无滤镜合成请求")
     assert c.eval("probe.subtitle_path === null"), "无滤镜时不提交字幕路径"
     c.eval("q('#cp-sub-fill').click();q('#cp-sub-auto').click()")
     wait("q('#cp-sub-library')?.options.length===3 && !q('#cp-srt-wrap').inert", "主动补入空镜描述")
