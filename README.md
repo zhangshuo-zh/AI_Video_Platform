@@ -205,7 +205,7 @@ cd app
 ```bash
 cd app/backend
 source .venv/bin/activate
-python -m pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt
+python -m pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt -r requirements-shot-detail.txt
 python -m pip check
 python -m ruff check .
 python -m mypy
@@ -214,7 +214,7 @@ cd ../..
 python -m ruff check --config app/backend/pyproject.toml tools/*.py
 ```
 
-如果虚拟环境由 uv 创建且没有 pip，请将上述安装和依赖检查两行换成 `uv pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt` 和 `uv pip check`。升级时同步修改版本范围和精确快照。测试按当前平台与启用的 extras 递归核对传递依赖。
+如果虚拟环境由 uv 创建且没有 pip，请将上述安装和依赖检查两行换成 `uv pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt -r requirements-shot-detail.txt` 和 `uv pip check`。升级时同步修改版本范围和精确快照。测试按当前平台与启用的 extras 递归核对传递依赖。
 
 接口测试通过 Starlette `TestClient` 和 `httpx2` 在进程内调用 ASGI 应用。如果收集测试时遇到提示安装 `httpx2` 的 `StarletteDeprecationWarning`，请在运行 pytest 的同一虚拟环境里按上面的命令更新开发依赖。`run.sh` 只安装生产依赖。
 
