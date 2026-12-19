@@ -153,7 +153,7 @@ def test_不补帧时编码帧率仍是目标值(tmp_path, monkeypatch):
     assert spec.meta["interp"] is None
 
 
-def test_要补帧时按源帧率编码并把目标交给worker(tmp_path, monkeypatch):
+def test_升帧交给worker降帧直接编码到目标(tmp_path, monkeypatch):
     monkeypatch.setattr(interpolate, "plan", lambda fps: {"run": True})
     job, outputs = _stub_build_env(monkeypatch, tmp_path, [16.0])
     spec = ffmpeg_runner.build(job, {"width": 640, "height": 360, "fps": 24,
@@ -162,6 +162,13 @@ def test_要补帧时按源帧率编码并把目标交给worker(tmp_path, monkey
     assert spec.meta["interp"] == {"from_fps": 16.0, "to_fps": 24.0, "shots": 1}
     # 期望里写的仍是**最终**帧率：post_check 查的是补完帧那个文件
     assert spec.meta["expected"]["fps"] == 24
+
+    job, outputs = _stub_build_env(monkeypatch, tmp_path, [25.0, 25.0])
+    spec = ffmpeg_runner.build(job, {"width": 640, "height": 360, "fps": 16,
+                                     "composition_id": 7}, outputs)
+    assert spec.argv[spec.argv.index("-r") + 1] == "16.0"
+    assert spec.meta["interp"] is None
+    assert spec.meta["expected"]["fps"] == 16
 
 
 def test_镜头帧率不一致就停下点名(tmp_path, monkeypatch):

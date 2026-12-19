@@ -157,10 +157,13 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
                 "镜头帧率不一致（现测 %s），补帧需要一个统一的源帧率；"
                 "要么把这批镜头统一到同一帧率，要么显式设 "
                 "FASTVIDEO_COMPOSE_INTERPOLATE=0 退回复制帧" % "、".join(map(str, distinct)))
-        if len(distinct) == 1 and abs(distinct[0] - float(fps)) > 0.01:
+        # RIFE 只增加帧。降帧直接用 FFmpeg 的目标帧率编码，保留时长与音轨。
+        if len(distinct) == 1 and float(fps) - distinct[0] > 0.01:
             encode_fps = distinct[0]
             interp_plan = {"from_fps": encode_fps, "to_fps": float(fps),
                            "shots": len(rates)}
+        elif len(distinct) == 1 and distinct[0] - float(fps) > 0.01:
+            decision = {"run": False, "reason": "downsample"}
 
     try:
         validators.verify_inputs(timeline)
