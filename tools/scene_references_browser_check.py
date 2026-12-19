@@ -9,6 +9,7 @@ import production_browser_check as bc
 
 
 RECORDER = """
+localStorage.setItem('fv.theme', 'day');
 window.q = selector => document.querySelector(selector);
 window.qa = selector => [...document.querySelectorAll(selector)];
 window.click = selector => q(selector).click();
@@ -101,10 +102,12 @@ def check(c, token, out):
     assert c.eval("q('#sr-review').disabled && q('#sr-state').innerText.includes('仅文字')"), "文字模型误放行"
     c.eval("fill('#sr-model','mlx-video/wan2.2-i2v-a14b')")
     assert c.eval("q('#sr-state').innerText.includes('未传图') && q('#sr-slots').innerText.includes('暂无')")
-    # 先在桌面宽度完成下拉增强，再缩窄，覆盖原先偶发的像素宽度残留。
+    # 白天使用原生选择器，切换主题时由应用增强下拉框，再缩窄检查像素宽度残留。
+    viewport(390)
+    viewport(1280)
+    c.eval("click('.topbar [data-theme-toggle]')")
     wait("!!q('#sr-model')?.closest('.fv-pick')")
     viewport(390)
-    c.eval("document.documentElement.dataset.theme='night'")
     viewport(1280)
     c.eval("click('#sr-review');click('#sr-back')")
     assert c.eval("writes.length===0 && !q('#sr-edit').hidden"), "确认前写入"
