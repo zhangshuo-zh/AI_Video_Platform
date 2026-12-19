@@ -206,11 +206,12 @@ python -m ruff check --config app/backend/pyproject.toml tools/*.py
 
 如果虚拟环境由 uv 创建且没有 pip，请将上述安装和依赖检查两行换成 `uv pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt` 和 `uv pip check`。升级时同步修改版本范围和精确快照。测试按当前平台与启用的 extras 递归核对传递依赖。
 
-测试用 ASGI 进程内调用，不起端口；数据库、文件、稿件工作区、作业目录全部落在临时目录
-（`tests/conftest.py` 在 import 前设置环境变量），不会污染 `data/`。
+接口测试通过 Starlette `TestClient` 和 `httpx2` 在进程内调用 ASGI 应用。如果收集测试时遇到提示安装 `httpx2` 的 `StarletteDeprecationWarning`，请在运行 pytest 的同一虚拟环境里按上面的命令更新开发依赖。`run.sh` 只安装生产依赖。
+
+回调和浏览器测试需要本机临时端口。测试数据库、文件、稿件工作区和作业目录均使用临时目录，`tests/conftest.py` 在导入应用前设置隔离路径。
 假适配器只在测试里开启（`FASTVIDEO_ALLOW_MOCK=1`）。
 
-以下工具从仓库根目录运行。CI 的执行清单见 `.github/workflows/tests.yml`，临时目录清理仅供本机维护。
+以下工具从仓库根目录运行。[CI 工作流](.github/workflows/tests.yml) 使用 [checkout v6](https://github.com/actions/checkout/blob/v6/action.yml) 和 [setup-python v6](https://github.com/actions/setup-python/blob/v6/action.yml)。这两个步骤由 GitHub 运行器提供 Node.js 24，本机无需为此安装 Node.js。临时目录清理仅供本机维护。
 
 | 改了什么 | 跑什么 |
 |---|---|

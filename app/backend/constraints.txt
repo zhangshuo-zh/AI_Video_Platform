@@ -1,4 +1,4 @@
-# Python 3.12 依赖快照（2026-12-11，macOS 本地回归）。范围由 requirements*.txt 声明。
+# Python 3.12 依赖快照（2026-12-19，macOS 本地回归）。范围由 requirements*.txt 声明。
 # python -m pip install -c constraints.txt -r requirements.txt -r requirements-dev.txt
 # 升级时按目标环境更新直接依赖与传递依赖，运行 pip check 和全量回归。
 # 约束不会要求安装未启用的平台包或额外功能。
@@ -14,7 +14,7 @@ pillow==13.0.0
 
 # 开发直接依赖
 pytest==9.2.0
-httpx==0.28.1
+httpx2==2.18.1
 ruff==0.17.4
 mypy==1.20.2
 packaging==26.3
@@ -23,11 +23,10 @@ packaging==26.3
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.15.1
-certifi==2026.10.23
 cffi==2.1.1
 click==8.5.0
 h11==0.16.0
-httpcore==1.0.9
+httpcore2==2.18.1
 httptools==0.9.0
 idna==3.20
 iniconfig==2.3.1
@@ -42,6 +41,7 @@ Pygments==2.21.0
 python-dotenv==1.2.4
 PyYAML==6.0.3
 starlette==1.10.0
+truststore==0.10.5
 typing-inspection==0.4.4
 typing_extensions==4.16.0
 uvloop==0.23.0

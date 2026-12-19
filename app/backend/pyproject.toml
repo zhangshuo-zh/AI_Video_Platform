@@ -45,9 +45,9 @@ ignore = [
 # 测试的根目录与 import 路径：`tests/` 里的用例直接 `import main` /
 # `import services`，它们都在 `app/backend/` 下，所以 roots 指向自己。
 testpaths = ["tests"]
-# 不显示第三方库的弃用噪音（`httpx` 那条每次跑都刷一屏）。
+# TestClient 在导入时就可能回退到旧客户端。按警告类型拦截，避免受调用方模块影响。
 filterwarnings = [
-    "ignore::DeprecationWarning:starlette.*",
+    "error::starlette.exceptions.StarletteDeprecationWarning",
 ]
 
 # ---------------- mypy：全部业务 Python 源码 ----------------
