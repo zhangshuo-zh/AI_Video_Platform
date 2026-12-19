@@ -1,3 +1,4 @@
+import {disposeMotion, motionEditor, mountMotion, trackMotion} from './training-motion.js';
 import { mountRepair, repairAction, repairEditor, repairReview } from './training-repair.js';
 import { request, send } from '../../api.js';
 import { confirmDanger, escapeHtml as esc } from '../../util.js';
@@ -113,6 +114,7 @@ function candidate(item) {
       ${item.identity?.detail&&item.identity.detail!==anchor?image(thumb(item.identity.detail),'腰部参考'):''}${image(source,'待审候选')}</div>
       <p>点图看原图，逐项核对可见部分。特写可核对局部，遮挡处不要推断左右。</p>
       ${repairEditor(item)}
+      ${motionEditor(item)}
       <div class="wb-targets">${Object.entries(dimensions).map(([key,title])=>`<label>
         <input type="checkbox" data-criterion="${key}">${title}${compare?' · '+(states[compare[key]]||'待核对'):''}</label>`).join('')}</div>
       ${profile?`<p class="wb-warning">单图复核 · ${esc(profileViews[profile]||'方向不确定')}。请对照鼻尖、肩线与鞋尖核对左右，不要仅凭视线判断。</p>`:''}
@@ -142,13 +144,15 @@ export function updateInbox(container,items) {
     const card=next.firstElementChild;
     card.dataset.state=key;
     mountRepair(card,item);
+    mountMotion(card,item);
     if(prior) {
       if(prior.querySelector('[data-reason]') && card.querySelector('[data-reason]'))
         card.querySelector('[data-reason]').value=prior.querySelector('[data-reason]').value;
+      disposeMotion(prior);
       prior.replaceWith(card);
     } else list.append(card);
   }
-  stored.forEach(node=>node.remove());
+  stored.forEach(node=>{disposeMotion(node);node.remove();});
   container.querySelector('[data-history]').innerHTML=history.map(x=>`<p>${esc(x.name)} · ${esc(x.label)} · ${x.status==='approved'?'通过':'退回'}　${esc(x.note)}</p>`).join('')||'暂无记录';
 }
 
@@ -215,6 +219,7 @@ export async function fillAction({op,button,host,endpoint,opts,valid,items,datas
     const item=items.find(x=>x.id===Number(card.dataset.candidate));
     const proof=item.proof;
     const path=url+'/'+item.id;
+    if(op==='fill-track'){await trackMotion({card,path,opts,valid});return;}
     if(op.startsWith('fill-repair-')){
       await repairAction({op,card,item,path,opts,valid,reload,note});
       return;

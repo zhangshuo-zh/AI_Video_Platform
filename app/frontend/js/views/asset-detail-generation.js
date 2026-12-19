@@ -314,11 +314,11 @@ export function bindAssetGenerationDialogs({
       <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-expr-model>${optHtml}</select></label>
       ${renderDialogComfyFields('expr', initExprInstHtml, initExprCkptHtml, initExprLoraVal)}
       <div>
-        <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要生成的表情（已默认全选，可取消勾选以节省费用）</span>
+        <span style="display:block;font-size:var(--ui-size-aux);color:var(--ink-2);margin-bottom:6px">选择要生成的表情（已默认全选，可取消勾选以节省费用）</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${exprChecksHtml}</div>
       </div>
       <div style="display:grid;gap:6px">
-        <span style="font-size:12px;color:var(--ink-2)">表情差分提示词（随上方勾选实时更新，可直接复制给 GPT 等外部生图）</span>
+        <span style="font-size:var(--ui-size-aux);color:var(--ink-2)">表情差分提示词（随上方勾选实时更新，可直接复制给 GPT 等外部生图）</span>
         <textarea class="ctl" rows="5" readonly data-expr-prompt-preview></textarea>
         <div class="row" style="justify-content:flex-start">
           <button class="btn sm" type="button" data-expr-copy>📋 复制提示词</button>
@@ -661,7 +661,7 @@ export function bindAssetGenerationDialogs({
       <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
       ${advanced}
       <div>
-        <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
+        <span style="display:block;font-size:var(--ui-size-aux);color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px 20px">${checksHtml}</div>
       </div>
       <p class="hint" data-cc-estimate></p>

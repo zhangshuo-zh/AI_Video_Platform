@@ -21,11 +21,11 @@ const TONE = {
 export async function openCharacterQaDialog({ projectId, signal }) {
   if (!projectId || signal?.aborted) return;
   const host = document.createElement('div');
-  host.className = 'modal';
+  host.className = 'modal ui-panel';
   host.innerHTML = `
     <div class="modal-box wide">
       <div class="modal-head neutral">🔍 角色形象批量质检</div>
-      <div class="modal-body" style="max-height:74vh;overflow:auto">
+      <div class="modal-body">
         <div id="qa-summary" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
           <span class="t-dim">正在扫描项目角色成图（表情撞脸 / 顶部留白 / 关键视图）…</span>
         </div>
@@ -90,7 +90,7 @@ export async function openCharacterQaDialog({ projectId, signal }) {
           ${thumbs ? `<div style="display:flex;gap:4px;flex-shrink:0">${thumbs}</div>` : ''}
           <div style="flex:1;min-width:0">
             <span class="chip ${TONE[iss.code] || 'gray'}">${escapeHtml(iss.label)}</span>
-            <span style="margin-left:6px;font-size:12.5px">${escapeHtml(iss.detail)}</span>
+            <span style="margin-left:6px;font-size:var(--ui-size-dense)">${escapeHtml(iss.detail)}</span>
           </div>
         </div>`;
       }).join('');

@@ -178,12 +178,6 @@ def seed_db() -> dict:
     }
 
 
-def start_chrome():
-    import proto_cdp_check as P
-
-    return H.launch_chrome(P.PORT)
-
-
 def go(cdp, url: str) -> None:
     """换页必须整页重载：应用没有 hashchange 监听（app.js 只在启动时读一次
     location.hash），只改 hash 的 Page.navigate 根本不会换视图。"""
@@ -225,8 +219,7 @@ def main() -> int:
         H.wait_http(f"{BASE}/api/health")
         import proto_cdp_check as P
 
-        chrome = start_chrome()
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)
         cdp.cmd("Runtime.enable")

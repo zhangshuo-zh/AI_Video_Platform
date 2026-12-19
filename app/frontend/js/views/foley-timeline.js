@@ -227,9 +227,9 @@ export function mountFoleyEditor(host, projectId, onRevision = () => {}, signal)
       slider.style.cssText = 'display:block;width:100%';
       const readout = document.createElement('output');
       const lane = document.createElement('div');
-      lane.style.cssText = 'height:5px;position:relative;background:#49747c36';
+      lane.style.cssText = 'height:5px;position:relative;background:var(--foley-track)';
       const active = document.createElement('span');
-      active.style.cssText = 'height:100%;position:absolute;background:#21aa9b';
+      active.style.cssText = 'height:100%;position:absolute;background:var(--foley-range)';
       lane.append(active);
       function update() {
         const [db, span, attack] = cue.duck ?? [];

@@ -100,6 +100,8 @@ QUEUE_STALL_SECONDS = _env_int("FASTVIDEO_QUEUE_STALL_SECONDS", 120)
 # 日志文件多久没有字节增长就提示可能卡住。本地模型加载权重时可以静默一阵，
 # 默认给 10 分钟；它只是观测阈值，不会自动杀进程（杀进程仍由运行超时负责）。
 LOG_SILENCE_SECONDS = _env_int("FASTVIDEO_LOG_SILENCE_SECONDS", 600)
+# 仅用于解释最近的手动探测，不延长探活缓存，不自动探测或更改调度。0 关闭。
+ENGINE_IMPACT_WINDOW_SECONDS = _env_int("FASTVIDEO_ENGINE_IMPACT_WINDOW_SECONDS", 900)
 
 # ---------- 成片中心（阶段 D） ----------
 # FFmpeg 由 worker 的子进程执行，绝不在请求线程里跑；路径可换（brew／自编译）。

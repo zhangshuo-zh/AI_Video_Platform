@@ -206,10 +206,11 @@ export const api = {
   // 到 100，而这里写死不带，于是打开面板永远只有 30 条——**第 31 条起的通知
   // 在界面上根本到不了**（没有翻页、没有"加载更多"）。角标那一轮不需要正文，
   // 不传 limit 保持原样；面板打开时传满 100。
-  notifications: (unreadOnly, limit) => get('/api/notifications?' + new URLSearchParams(
-    Object.assign({}, unreadOnly ? { unread_only: 'true' } : {},
-                  limit ? { limit: String(limit) } : {})).toString()),
-  markNotificationsRead: (ids) => send('POST', '/api/notifications/read', { ids: ids || [] }),
+  notifications: (unreadOnly, limit, viewerId) => get('/api/notifications?' + new URLSearchParams(
+    Object.assign({}, unreadOnly ? { unread_only: 'true' } : { include_job_summary: 'true' },
+                  limit ? { limit: String(limit) } : {}, viewerId ? { viewer_id: String(viewerId) } : {})).toString()),
+  markNotificationsRead: (ids, viewerId) => send('POST', '/api/notifications/read' +
+    (viewerId ? '?viewer_id=' + encodeURIComponent(viewerId) : ''), { ids: ids || [] }),
 
   // 生成中心：队列、成本账、参数模板。
   // 状态可以逗号分隔（"进行中"＝三个状态一起看），其余筛选空值就不带。

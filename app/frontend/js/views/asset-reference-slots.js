@@ -586,10 +586,10 @@ export async function askFixReferenceImage(imageUrl, slot) {
         <span class="t-dim">无损补边对齐 ${escapeHtml(ratioLabel)}，不裁切人物主体</span>
       </div>
       <div class="ad-crop-ratios">
-        <span class="t-dim" style="font-size:12px">补边底色：</span>
+        <span class="t-dim" style="font-size:var(--ui-size-aux)">补边底色：</span>
         <button type="button" class="btn xs primary" data-bg="${escapeHtml(autoColor)}"><span class="ad-color-dot" style="background:${escapeHtml(autoColor)}"></span>自动采样</button>
-        <button type="button" class="btn xs" data-bg="#ffffff"><span class="ad-color-dot" style="background:#ffffff"></span>纯白</button>
-        <button type="button" class="btn xs" data-bg="#111111"><span class="ad-color-dot" style="background:#111111"></span>纯黑</button>
+        <button type="button" class="btn xs" data-bg="#ffffff"><span class="ad-color-dot" style="background:var(--asset-white)"></span>纯白</button>
+        <button type="button" class="btn xs" data-bg="#111111"><span class="ad-color-dot" style="background:var(--asset-black)"></span>纯黑</button>
       </div>
       <div class="ad-fix-preview-wrap">
         <canvas class="ad-fix-canvas" data-fix-canvas></canvas>

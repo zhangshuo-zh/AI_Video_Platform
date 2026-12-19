@@ -2,11 +2,14 @@
 # 启动平台：静态前端和 /api 由同一个 uvicorn 进程托管。
 #
 #   ./run.sh                本机打开 http://127.0.0.1:8000（默认自动拉起 1 个网页受管 worker）
+#   ./run.sh start          后台启动，若已就绪则复用
+#   ./run.sh status         查询登记与健康状态
+#   ./run.sh restart        停妥后再后台启动
 #   ./run.sh worker         另开一个终端跑生成队列 worker（独立进程）
 #   ./run.sh --reload       自动重载 API，不执行启动时的一次性 Worker 拉起
 #   ./run.sh stop           停掉 API 与 worker（按 PID 文件，不模糊匹配）
 #   FASTVIDEO_AUTO_START_WORKER=0 ./run.sh  仅起 API，不自动拉起受管 worker
-#   FASTVIDEO_HOST=0.0.0.0 ./run.sh   对局域网开放（一期还没做登录，先别开）
+#   FASTVIDEO_HOST=0.0.0.0 ./run.sh   对局域网开放（仅在可信网络使用）
 #   FASTVIDEO_PORT=8080 ./run.sh      换端口
 set -euo pipefail
 
@@ -18,11 +21,13 @@ cd "$(dirname "$0")/backend"
 if [ -r "$HOME/.config/ai-workbench/paths.sh" ]; then
   . "$HOME/.config/ai-workbench/paths.sh"
 fi
-HOST="${FASTVIDEO_HOST:-127.0.0.1}"
-PORT="${FASTVIDEO_PORT:-8000}"
-RUN_DIR="data/run"
-LOG_DIR="data/logs"
-API_PID="$RUN_DIR/api.pid"
+STATE="${FASTVIDEO_WORKER_STATE_DIR:-$PWD/data}"
+if [[ "$STATE" != /* ]]; then
+  echo "FASTVIDEO_WORKER_STATE_DIR 必须为绝对路径" >&2
+  exit 1
+fi
+RUN_DIR="$STATE/run"
+LOG_DIR="$STATE/logs"
 WORKER_PID="$RUN_DIR/worker.pid"
 
 # 本机已有 FastVideo 仓库时给 W09 的 FastMetal adapter 一个默认运行时。
@@ -37,6 +42,15 @@ fi
 if [ -z "${FASTVIDEO_MFLUX_BIN:-}" ] && [ -x "$HOME/.local/bin/mflux-generate" ]; then
   export FASTVIDEO_MFLUX_BIN="$HOME/.local/bin/mflux-generate"
 fi
+
+# 控制面板和命令行通过同一个入口确认归属、串行启停并等待 API 就绪。
+case "${1:-}" in
+  control|status|start|stop|restart)
+    python=".venv/bin/python"
+    [ -x "$python" ] || python=python3
+    exec "$python" platform_service.py "$@"
+    ;;
+esac
 
 # 命令行 Worker 独立登记。0 匹配、3 确认已失效、2 无法核实。
 cli_worker_state() {
@@ -124,10 +138,7 @@ stop_one() {
   echo "  ${name}：已停止或清理残留登记（PID ${pid}）"
 }
 
-if [ "${1:-}" = "stop" ]; then
-  echo "停止平台："
-  # 先等 API（含 reloader）自行退出，确保守护不会和清理并发补起进程。
-  stop_one "$API_PID" "API" 0 || exit 1
+if [ "${1:-}" = "_stop-workers" ]; then
   stopped=0
   stop_one "$WORKER_PID" "命令行 Worker" 1 || stopped=1
   if [ -x .venv/bin/python ]; then
@@ -190,25 +201,7 @@ if [ ! -x .venv/bin/python ] || [ "$(cat "$STAMP" 2>/dev/null || true)" != "$WAN
   printf '%s' "$WANT" > "$STAMP"
 fi
 
-# 端口预检：被占用时明确说清楚，不要等 uvicorn 抛一屏 log 才让人猜。
-check_port() {
-  .venv/bin/python - "$1" "$2" <<'PY'
-import socket
-import sys
-
-host, port = sys.argv[1], int(sys.argv[2])
-sock = socket.socket()
-try:
-    # 与 Uvicorn 使用相同的端口复用选项，允许服务退出后立即重启。
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((host, port))
-except OSError as exc:
-    print(f"端口 {port} 已被占用（{exc}）；换一个 FASTVIDEO_PORT 再试", file=sys.stderr)
-    sys.exit(1)
-finally:
-    sock.close()
-PY
-}
+if [ "${1:-}" = "_prepare" ]; then exit 0; fi
 
 # 日志同时进终端和文件：终端滚屏后还能回头查，随机初始口令也不会丢。
 # `exec > >(tee ...)` 不改变当前进程号，所以 PID 文件写的就是真正的服务进程。
@@ -258,13 +251,4 @@ for arg in "$@"; do
   fi
 done
 
-if [ -f "$API_PID" ] && kill -0 "$(cat "$API_PID" 2>/dev/null || echo 0)" 2>/dev/null; then
-  echo "API 已经在跑（PID $(cat "$API_PID")）；要重启先 ./run.sh stop" >&2
-  exit 1
-fi
-check_port "$HOST" "$PORT"
-
-echo $$ > "$API_PID"
-echo "→ http://${HOST}:${PORT}（日志：$LOG_DIR/api.log）"
-start_with_log "$LOG_DIR/api.log" .venv/bin/python -m uvicorn main:app \
-  --host "$HOST" --port "$PORT" "$@"
+start_with_log "$LOG_DIR/api.log" .venv/bin/python platform_service.py foreground "$@"

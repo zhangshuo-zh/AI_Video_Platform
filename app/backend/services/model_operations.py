@@ -231,8 +231,8 @@ def list_engine_probes(instance_id: int, limit: int) -> dict:
     items = [dict(r) for r in engine_probe_log.recent(instance_id, limit)]
     return {"items": [{**item, "age_seconds": _age_seconds(item["created_at"])}
                       for item in items],
-            "note": "只追加不改：这条历史只回答「什么时候探过、当时如何」，"
-                    "不参与任何判断——现在通不通仍由探测现查"}
+            "note": "历史只追加。近期连续失败可提醒核查绑定的等待作业，"
+                    "当前连通性以实时探测为准。"}
 
 
 def probe_engine(instance_id: int, user) -> dict:

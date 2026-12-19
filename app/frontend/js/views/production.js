@@ -1,3 +1,5 @@
+import { countText } from '../job-money.js';
+import { recoveryPanel } from '../job-recovery.js';
 import { bindQueue, queueHost } from '../production-queue.js';
 import { scheduleTable } from '../video-forecast.js';
 import { changePanel } from '../change-impact.js';
@@ -132,8 +134,9 @@ function statsCard(stats) {
       <td class="c">${c.max_ms ? Math.round(c.max_ms / 1000) + 's' : '—'}</td>
       <td class="c">${peakGb(stats, cap)}</td></tr>`).join('');
   const money = stats.money || {};
-  const cash = Object.entries(money.by_currency || {})
-    .map(([cur, v]) => `${v} ${cur}`).join(' ｜ ');
+  const cash = Object.keys(money.by_currency_micros || {}).length
+    ? Object.entries(money.by_currency_micros).map(([cur, value]) => `${value / 1e6} ${cur}`).join(' ｜ ')
+    : Object.entries(money.by_currency || {}).map(([cur, v]) => `${v} ${cur}`).join(' ｜ ');
   const errs = (stats.top_error_codes || []).map((e) => `<li>${escapeHtml(e.label)}`
     + ` <span class="t-dim mono">${escapeHtml(e.error_code)}</span> × ${e.n}</li>`).join('');
   const signs = Object.entries(stats.signs || {}).map(([kind, by]) => {
@@ -152,14 +155,13 @@ function statsCard(stats) {
     <div class="card-head"><h2>生产统计</h2>
       <span class="sub">口径与成本账、异常目录同一处</span></div>
     <div class="table-wrap"><table>
-      <thead><tr><th>能力</th><th class="c">条数</th><th class="c">成功</th><th class="c">失败</th>
-        <th class="c">需处理</th><th class="c">其他</th><th class="c">全状态均耗时</th><th class="c">最慢</th>
+      <thead><tr><th>能力</th><th class="c">条数</th><th class="c">成功</th><th class="c">累计失败</th>
+        <th class="c">结果待核对</th><th class="c">其他</th><th class="c">全状态均耗时</th><th class="c">最慢</th>
         <th class="c">单条内存峰值</th></tr></thead>
       <tbody>${capRows}</tbody></table></div>
     <div class="card-body" style="border-top:1px solid var(--line)">
-      <p class="note" style="margin:0 0 8px"><b>钱与进度。</b>
-        计费 ${escapeHtml(cash || '没有计得上价的作业（本地作业不计价）')}；
-        云端未定价 ${money.unpriced_cloud || 0} 条。
+      <p class="note" data-project-costs style="margin:0 0 8px"><b>项目计费</b> ${escapeHtml(cash || '暂无可汇总金额（本地作业不计价）')}。
+        ${escapeHtml(countText(money))}。金额优先采用实付，其余使用报价。
         还差 ${est.remaining_shots || 0} 镜没有片。
         <span class="t-dim" data-schedule-basis>${escapeHtml(est.basis || '')}${cold}</span></p>
       ${scheduleTable(est)}
@@ -168,9 +170,10 @@ function statsCard(stats) {
       ${teamTable(stats)}
       <p class="note" style="margin:0 0 8px"><b>签字分布。</b>${signs || '<span class="t-dim">还没有签字记录</span>'}
         <span class="t-dim">｜没签的那部分由上面「还差几镜」回答，这里不合成一个通过率</span></p>
-      <p class="note flush" ><b>卡住的原因排行。</b>
-        ${errs ? `<ul class="hint" style="margin:4px 0 0">${errs}</ul>` : '<span class="t-dim">没有失败或需人工处理的作业</span>'}
-        <span class="t-dim">｜重投 ${retries.resubmitted || 0} 条、被顶掉 ${retries.superseded || 0} 条</span></p>
+      ${errs || retries.resubmitted ? `<details class="recovery-history">
+        <summary>累计异常原因 · 含历史尝试 · 重投 ${retries.resubmitted || 0} 次</summary>
+        ${errs ? `<ul class="hint">${errs}</ul>` : ''}
+      </details>` : ''}
       ${(stats.not_computed || []).length
         ? `<p class="hint" style="margin:8px 0 0">这一屏不算的：${
             stats.not_computed.map(escapeHtml).join('；')}</p>` : ''}
@@ -316,6 +319,7 @@ export default {
             + escapeHtml(retryNotice) + `</p>
         </div>
       </div>
+      ${recoveryPanel(stats, store.can('job:read'))}
       ${changePanel(board.episode_id)}
       ${headCard(ov, board)}
       <div class="card mb-card" >
@@ -340,6 +344,11 @@ export default {
   mount(root, signal) {
     bindProductionTools(root, signal);
     bindQueue(root, signal);
+    root.querySelectorAll('[data-recovery]').forEach(button => {
+      button.addEventListener('click', () => gotoEntry({
+        module: 'generate', project_id: store.currentId, job_recovery: button.dataset.recovery,
+      }));
+    });
     root.querySelector('#pb-reload')?.addEventListener('click', () => window.dispatchEvent(new CustomEvent('app:refresh')));
     root.querySelectorAll('[data-ep]').forEach((btn) => {
       btn.addEventListener('click', () => store.selectEpisode(Number(btn.dataset.ep)));

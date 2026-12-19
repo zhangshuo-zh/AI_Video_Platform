@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import nullcontext
 from datetime import datetime
@@ -9,6 +10,21 @@ from config import RESOURCE_CLASSES
 from db import get_conn, read_snapshot
 
 from .common import EXPIRED_LEASE_SQL, RESOURCE_CLASS_SQL
+
+
+def _progress_signal(raw: str | None, now: datetime) -> dict:
+    """白名单解析旧的或损坏的资源记录，避免把命令、日志或任意字段带给监控。"""
+    try:
+        sample = json.loads(raw or "{}")
+        phase, value, at = sample["phase"], sample["value"], sample["at"]
+        elapsed = (now - datetime.strptime(at, "%Y-%m-%d %H:%M:%S")).total_seconds()
+        upper = 9_999_999_999 if phase == "encode" else 100
+        if (phase in ("download", "encode", "inference", "task") and elapsed >= 0
+                and type(value) in (int, float) and 0 <= value <= upper):
+            return {"phase": phase, "value": value, "at": at, "idle_seconds": int(elapsed)}
+    except (ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return {}
 
 
 class JobsHealthMixin:
@@ -37,7 +53,9 @@ class JobsHealthMixin:
             # 把 `log_path` 也取出来：`silent_seconds` 必须按**日志文件的 mtime**
             # 算，不能按 `updated_at`（见下面 running_rows 里的注释）。
             running = conn.execute(
-                f"""SELECT id, status, project_id, started_at, updated_at,
+                f"""SELECT id, status, project_id, started_at,
+                           CASE WHEN json_valid(resources_json)
+                             THEN json_extract(resources_json,'$.progress_signal') END AS sample,
                            capability, provider_code, model_code, execution_mode, log_path, worker_id,
                            {EXPIRED_LEASE_SQL} AS lease_expired
                      FROM job
@@ -81,15 +99,9 @@ class JobsHealthMixin:
                 "model": r["model_code"], "execution_mode": r["execution_mode"],
                 "started_seconds": started, "worker_id": r["worker_id"],
                 "last_log_at": log["mtime"] if log else None,
-                # **静默秒数按日志文件的 mtime 算，不是 `updated_at`**（2026-11-08）。
-                # `renew()` 每 0.2 秒就把 `updated_at` 刷成 now，所以只要 worker
-                # 活着、`_pump` 还在转，`updated_at` 永远是"刚刚"——拿它判静默，
-                # `log_silent` 告警永远不会触发，而 config 里那句话承诺的正是
-                # "日志多久没有字节增长就提示可能卡住"（模型加载权重卡死不写日志
-                # 是这台机器上真实发生过的形状）。
-                # 日志还没建出来（领取后极早期）时退回 `updated_at`：
-                # 那一刻"多久没动静"确实只能看行更新时间。
-                "silent_seconds": log["silent_seconds"] if log else age(r["updated_at"]),
+                # 续租会改 updated_at。没有可读日志时，按任务开始时间计算观察窗口。
+                "silent_seconds": log["silent_seconds"] if log and log["exists"] else started,
+                "progress_signal": _progress_signal(r["sample"], now),
                 "lease_expired": bool(r["lease_expired"]),
                 "over_runtime": started is not None and started > max_runtime_seconds,
             })

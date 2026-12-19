@@ -55,7 +55,11 @@ def notify_offline(*, online: int, queued_total: int) -> list[int]:
     `online == 0 and queued_total > 0` 才发——有 worker 在跑就不算"队列停了"，
     队列空则没人被影响（不必打扰）。这两条前置判断是"不制造噪音"的关键。
     """
-    if online > 0 or queued_total <= 0:
+    if online > 0:
+        return []
+    # 即便其他项目仍在等，已排空的项目也应立即退出本次事件。仓储直接复查队列。
+    resolve_offline(online=False)
+    if queued_total <= 0:
         return []
     import notifications
 
@@ -64,9 +68,8 @@ def notify_offline(*, online: int, queued_total: int) -> list[int]:
         nid = notifications.emit(
             kind="worker_offline",
             level="bad",
-            title=f"worker 掉线：{count} 条作业在排队等它",
-            body=(f"这个项目还有 {count} 条作业没被领取。"
-                  f"队列不会自己前进，需要有权限的人把 worker 起来。"),
+            title=f"项目 #{project_id} 的 Worker 离线",
+            body=f"首次发现时有 {count} 条作业等待领取。请有权限的成员检查运行监控。",
             audience=f"project:{project_id}",
             # 同项目同一轮掉线只留一条；`resolve_offline` 在恢复时清掉，
             # 这样"再掉一次"还能发出来。
@@ -79,38 +82,11 @@ def notify_offline(*, online: int, queued_total: int) -> list[int]:
     return sent
 
 
-def resolve_offline() -> int:
-    """worker 回来了：把还没结的掉线通知全清掉。返回清了几个项目。
-
-    **这一步必须做**（本模块头第 3 条）：不清的话 `dedupe_key` 会把
-    下一次真掉线挡在门外，那是"该响的时候不响"。
-    """
-    import notifications
-
-    # **先看有没有，再决定删不删**（2026-11-10 自查）。
-    # 原来这段无条件跑一条 `DELETE FROM notification WHERE kind='worker_offline'`，
-    # 而它挂在守护线程的 `_notify_state` 里、每 15 秒执行一次——worker 正常在跑时
-    # 这条 DELETE 永远是 0 行，等于每 15 秒拿一次写锁空转。
-    # `heartbeat` 里那条 prune 也是为同样的事被优化过（见 lease.py 的注释），
-    # 这里犯的是同一个错。先 SELECT 一次（读不挡写），没有就直接返回。
+def resolve_offline(*, online: bool = True) -> int:
+    """上线结束全部对应队列事件，离线期间只结清已排空项目。"""
     try:
-        if not notification_repo.any_of_kind("worker_offline"):
-            return 0
+        return notification_repo.clear_queue_notices(
+            kind="worker_offline", prefix=DEDUPE_PREFIX, online=online)
     except (sqlite3.Error, TypeError, ValueError) as exc:
         _audit_log.debug("resolve_offline_fallback error=%s", type(exc).__name__)
         return 0
-
-    cleared = 0
-    for project_id in list(queued_by_project()):
-        cleared += notifications.resolve(
-            kind="worker_offline",
-            audience=f"project:{project_id}",
-            dedupe_key=f"{DEDUPE_PREFIX}:{project_id}")
-    # 项目后来没活了也别留着旧通知：把库里所有未结的掉线条目一并清掉。
-    # 前面已查到掉线通知，这里清理不再关联排队作业的条目。
-    try:
-        cleared = max(cleared, notification_repo.delete_kind("worker_offline"))
-    except (sqlite3.Error, TypeError, ValueError) as exc:
-        _audit_log.debug("resolve_offline_fallback error=%s", type(exc).__name__)
-        pass
-    return cleared

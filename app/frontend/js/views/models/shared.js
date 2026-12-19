@@ -325,7 +325,7 @@ export function overviewCard(s) {
 /* ================= 四个子页共用的弹窗 HTML ================= */
 /* ================= 弹窗 ================= */
 export const MODALS = `
-  <div class="modal" id="mc-detail" hidden role="dialog" aria-modal="true"
+  <div class="modal ui-panel" id="mc-detail" hidden role="dialog" aria-modal="true"
        aria-labelledby="mc-detail-title">
     <div class="modal-box wide">
       <div class="modal-head neutral" id="mc-detail-title">模型详情</div>
@@ -337,7 +337,7 @@ export const MODALS = `
     </div>
   </div>
 
-  <div class="modal" id="mc-form" hidden role="dialog" aria-modal="true"
+  <div class="modal ui-panel" id="mc-form" hidden role="dialog" aria-modal="true"
        aria-labelledby="mc-form-title">
     <div class="modal-box wide">
       <div class="modal-head neutral" id="mc-form-title">登记模型</div>
@@ -410,7 +410,7 @@ export const MODALS = `
     </div>
   </div>
 
-  <div class="modal" id="mc-resolve" hidden role="dialog" aria-modal="true"
+  <div class="modal ui-panel" id="mc-resolve" hidden role="dialog" aria-modal="true"
        aria-labelledby="mc-resolve-title">
     <div class="modal-box wide">
       <div class="modal-head neutral" id="mc-resolve-title">场景候选</div>
@@ -419,7 +419,7 @@ export const MODALS = `
     </div>
   </div>
 
-  <div class="modal" id="val-modal" hidden role="dialog" aria-modal="true"
+  <div class="modal ui-panel" id="val-modal" hidden role="dialog" aria-modal="true"
        aria-labelledby="val-title">
     <div class="modal-box wide">
       <div class="modal-head neutral" id="val-title">验证记录</div>

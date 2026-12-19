@@ -246,7 +246,7 @@ engine_instances = EngineInstanceRepository()
 class EngineProbeLogRepository:
     """探测留痕（0042）。只追加不改，随实例 CASCADE。
 
-    这一层只做两件事：写一条、读最近几条。**它不参与任何判断**——
+    这一层只记录和读取探测证据。等待队列可据此提示近期连续异常，
     "现在是好的吗"永远由 `engines.probe()` 现查，历史上探通过不代表现在通。
     读它的人要看的是一句话："这台上周还连不连得上"。
     """
@@ -261,18 +261,15 @@ class EngineProbeLogRepository:
         历史没记上是这一屏的次要信息，下次探测会补上。
         （真正的写库错误会由 `get_conn()` 的事务本身暴露在日志里。）
         """
-        # `EngineStatus` 是 frozen dataclass（没有 __getitem__），调用方也可能传 dict
-        # — 两种形状都收，但要用 hasattr 分派：写成 `getattr(...) or status["state"]`
-        # 会在 dataclass 上先取到真值、再对 getattr 为空的 detail 去取下标——
-        # 那不是等价回退，是 TypeError（第一版就这么写的，测试当场红）。
+        # 字典有同名的 values() 方法，先区分映射与 EngineStatus，避免误取方法对象。
         def field(name, default):
-            if hasattr(status, name):
-                return getattr(status, name)
-            return status.get(name, default)
+            return status.get(name, default) if isinstance(status, dict) else getattr(status, name, default)
 
         state = field("state", "unknown")
         detail = field("detail", "") or ""
         values = field("values", {}) or {}
+        if not isinstance(values, dict):
+            values = {}
         with get_conn() as conn:
             conn.execute(
                 """INSERT INTO engine_probe_log

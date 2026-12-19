@@ -9,7 +9,7 @@ import access
 from services import vision_ollama
 import model_parts
 from deps import require_permission
-from services.training_pkg import artifact_lifecycle, dataset_diagnosis, identity_refs, lora_compare, lora_training, pose_control, prop_fit, repair_core, sample_fill, sample_repair, sample_review
+from services.training_pkg import artifact_lifecycle, dataset_diagnosis, identity_refs, lora_compare, lora_training, pose_control, prop_parts, prop_fit, prop_motion_preview, repair_core, sample_fill, sample_repair, sample_review
 
 admin = require_permission('system:config')
 router = APIRouter(prefix='/api/workbench', tags=['training-storage'], dependencies=[Depends(admin)])
@@ -59,6 +59,19 @@ def supplement_depth(project: ID, file: UploadFile, spec: Annotated[str, Form(ma
 def upload(project: ID, file: UploadFile, spec: Annotated[str, Form(max_length=200000)], user=Depends(admin)) -> dict:
     access.ensure(user, project, 'write')
     return checked(sample_fill.accept_upload, project, user['id'], spec, file.file)
+
+
+@router.post('/{project}/training/supplements/{key}/repair/template')
+def repair_template(project: ID, key: ID, body: prop_parts.Change, user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(sample_repair.change_template, project, key, user['id'], body)
+
+
+@router.post('/{project}/training/supplements/{key}/repair/track')
+def track_parts(project: ID, key: ID, file: UploadFile, spec: Annotated[str, Form(max_length=24000)],
+                user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(prop_motion_preview.preview, project, key, user['id'], spec, file)
 
 
 @router.post('/{project}/training/supplements/{key}/repair/locate')

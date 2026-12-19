@@ -38,8 +38,11 @@ function linkItem(t, can) {
       action: '查看提取', entry: { module: 'assets', sub: 2 } };
     case 'storyboard': return { ...base, category: '分镜制作', title: '建立分镜', rank: 27, stage: kind,
       action: '打开分镜表', entry: { module: 'writing', sub: 2 } };
-    case 'attention': return { ...base, category: '结果与费用', title, rank: 0, stage: 'review',
-      action: '核对作业', entry: jobEntry };
+    case 'attention':
+      if (t.attention_kind === 'billing') return { ...base, group: 'billing', category: '费用待对账',
+        title, rank: 55, stage: 'review', action: '查看账单', entry: jobEntry };
+      return { ...base, category: '结果待核对', title, rank: 0, stage: 'review',
+        action: '核对作业', entry: jobEntry };
     case 'running': return { ...base, category: '排队与执行', lane: 'wait', rank: 80,
       title: (t.seq ? `第 ${t.seq} 镜 · ` : '') + title, action: '查看进度',
       stage: job ? 'video' : 'parse', entry: job ? jobEntry : { module: 'assets', sub: 2 } };

@@ -13,7 +13,7 @@ import { referenceActions, bindReferenceActions } from './asset-reference-action
 import { assignReferenceSlots } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { bindModalDismiss, escapeHtml, formatMoney, run, safeOpenUrl } from '../util.js';
+import { bindModalDismiss, openModal, escapeHtml, formatMoney, run, safeOpenUrl } from '../util.js';
 import { jobTone, publicStatus } from '../validation.js';
 import { gotoEntry } from '../goto.js';
 import { getParam } from '../navstate.js';
@@ -170,7 +170,7 @@ function renderRecentGensMarkup(gens, assetId = null, steps = null) {
             : '<span class="chip gray" title="等待前置参考图生成完成后自动入队">等待前置完成</span>'}</div>
         <p class="t-dim">${escapeHtml(metaParts.join(' · '))}</p>
       </div>
-      <span class="t-dim" style="font-size:12px">${spec.template ? '已确认' : '待自动接力'}</span>
+      <span class="t-dim" style="font-size:var(--ui-size-aux)">${spec.template ? '已确认' : '待自动接力'}</span>
     </div>`;
   };
   const pendingSuffix = pendingFollowups.length ? ` · 另有 ${pendingFollowups.length} 条待提交任务` : '';
@@ -543,7 +543,7 @@ export async function renderDetail(id, { signal } = {}) {
                 <textarea id="ad-prompt" class="ctl" rows="5" maxlength="1000"
                           placeholder="可先写几个关键特征词，再点下方「AI 完善提示词」扩写润色"${canEdit ? '' : ' disabled'}
                     >${escapeHtml(a.consistency_prompt)}</textarea>
-                <label class="ad-prompt-en-label" for="ad-prompt-en" style="display:block;font-size:12px;color:var(--ink-2);margin-top:8px;margin-bottom:4px">英文生图提示词</label>
+                <label class="ad-prompt-en-label" for="ad-prompt-en" style="display:block;font-size:var(--ui-size-aux);color:var(--ink-2);margin-top:8px;margin-bottom:4px">英文生图提示词</label>
                 <textarea id="ad-prompt-en" class="ctl" rows="3" maxlength="1000"
                           placeholder="可点「译为英文」或手动填写。本地生图未采用英文稿时使用当前中文"${canEdit ? '' : ' disabled'}
                     >${escapeHtml(a.consistency_prompt_en || '')}</textarea>
@@ -640,7 +640,7 @@ export async function renderDetail(id, { signal } = {}) {
                       <img src="${escapeHtml(imageUrl(p))}" alt="${escapeHtml(slotMeta ? slotMeta.label : '参考图')}" loading="lazy" data-preview="${escapeHtml(imageUrl(p))}" data-ref-path="${escapeHtml(p)}"${slotMeta ? ` data-slot-key="${escapeHtml(slotMeta.key)}"` : ''}>
                       <span class="ad-dim-badge" data-dim-badge hidden></span>
                     </div>
-                    ${isStale ? '<div class="bar warn" style="margin:4px 0 0;padding:3px 8px;font-size:11px" title="该衍生图生成后，主参考图（母图）已变更或被替换，建议重新生成或复核">⚠️ 母图已变更 · 待复核</div>' : ''}
+                    ${isStale ? '<div class="bar warn asset-stale" title="该衍生图生成后，主参考图（母图）已变更或被替换，建议重新生成或复核">⚠️ 母图已变更 · 待复核</div>' : ''}
                     <div class="ad-check-msg" data-check-msg hidden></div>
                     <figcaption>
                       ${isCover ? '<span class="chip blue">封面</span>'
@@ -750,7 +750,7 @@ export async function renderDetail(id, { signal } = {}) {
                       <img src="${escapeHtml(`/files/${ip}`)}" alt="${escapeHtml(v.name)} 的图"
                         loading="lazy" data-preview="${escapeHtml(`/files/${ip}`)}">
                     </div>
-                    ${isStale ? '<div class="bar warn" style="margin:4px 0 0;padding:3px 8px;font-size:11px" title="该衍生图生成后，主参考图（母图）已变更或被替换，建议重新生成或复核">⚠️ 母图已变更 · 待复核</div>' : ''}
+                    ${isStale ? '<div class="bar warn asset-stale" title="该衍生图生成后，主参考图（母图）已变更或被替换，建议重新生成或复核">⚠️ 母图已变更 · 待复核</div>' : ''}
                     ${canEdit ? `<figcaption><button type="button" class="btn xs danger" data-rm-variant-img="${escapeHtml(ip)}" data-variant-id="${v.id}">删除</button></figcaption>` : ''}
                   </figure>`;
                 }).join('')}</div>`
@@ -811,7 +811,7 @@ export async function renderDetail(id, { signal } = {}) {
         </div>
       </div>`}
 
-      <div class="modal" id="ad-del-modal" hidden>
+      <div class="modal ui-dialog" id="ad-del-modal" hidden>
         <div class="modal-box">
           <div class="modal-head">删除资产</div>
           <div class="modal-body">
@@ -829,7 +829,7 @@ export async function renderDetail(id, { signal } = {}) {
           </div>
         </div>
       </div>
-      <div class="drawer" id="ad-job-drawer" hidden tabindex="-1">
+      <div class="drawer ui-panel" id="ad-job-drawer" hidden tabindex="-1">
         <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="ad-job-drawer-title">
           <div class="drawer-head">
             <div><h2 id="ad-job-drawer-title">作业</h2><div id="ad-job-drawer-sub"></div></div>
@@ -1166,18 +1166,18 @@ export function mountDetail(root, id) {
 
   const delModal = root.querySelector('#ad-del-modal');
   const delOk = root.querySelector('#ad-del-ok');
-  const closeDel = () => { delModal.hidden = true; delOk.disabled = false; };
-  root.querySelector('#ad-del')?.addEventListener('click', () => { delModal.hidden = false; });
+  const closeDel = () => { delModal.hidden = true; };
+  root.querySelector('#ad-del')?.addEventListener('click', (e) => {
+    openModal(delModal, root.querySelector('#ad-del-cancel'), e.currentTarget);
+  });
   root.querySelector('#ad-del-cancel')?.addEventListener('click', closeDel);
   delModal?.addEventListener('click', (e) => { if (e.target === delModal) closeDel(); });
   // Escape 走 util 的那一个实现：绑在 delModal 上只有"焦点已经 Tab 进弹窗"
   // 才收得到 keydown，而打开这个确认框时焦点还留在外面那张卡片上。
   if (delModal) bindModalDismiss(delModal, closeDel);
   delOk?.addEventListener('click', async () => {
-    // 按钮交给 run 管进行中态：点下去会显示「删除资产中…」并禁用，
-    // 结束（成功或失败）自动还原。原来这里只在失败分支手动放开，
-    // 成功分支靠 closeDel() 把弹窗整个移除——看起来没问题，但一旦
-    // closeDel 之后还有别的路径回到这个按钮，它就会停在禁用态。
+    // 关闭确认框不能解除引用保护，也不能在请求未结束时重新放开按钮。
+    if (a.ref_shot_count || delOk.disabled) return;
     const ok = await run('删除资产', () => api.deleteAsset(id), { btn: delOk });
     if (!ok) return;
     if (pendingTurnaroundJobs.some((j) => j.assetId === a.id)) {

@@ -1,0 +1,249 @@
+/* 公共字号与节奏。仅在已迁移的组件中使用，媒体预览和宽编辑器保留原布局。 */
+:root {
+  --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ui-size-aux: .75rem;
+  --ui-size-dense: .8125rem;
+  --ui-size-body: .875rem;
+  --ui-size-strong: 1rem;
+  --ui-size-title: 1.5rem;
+  --ui-page: 600 var(--ui-size-title)/2rem var(--ui-font);
+  --ui-dialog: 600 1.125rem/1.625rem var(--ui-font);
+  --ui-section: 600 var(--ui-size-strong)/1.5rem var(--ui-font);
+  --ui-reading: 400 var(--ui-size-strong)/1.75rem var(--ui-font);
+  --ui-body: 400 var(--ui-size-body)/1.375rem var(--ui-font);
+  --ui-control: 400 var(--ui-size-body)/1.25rem var(--ui-font);
+  --ui-dense: 500 var(--ui-size-dense)/1.25rem var(--ui-font);
+  --ui-meta: 400 var(--ui-size-aux)/1.125rem var(--ui-font);
+  --ui-gap: 8px;
+  --ui-pad: 16px;
+  --ui-inset: 24px;
+  --ui-hit: 36px;
+}
+@media (max-width:640px), (pointer:coarse) {
+  :root { --ui-hit: 44px }
+}
+
+/* 遮罩外也会收到滚轮事件。只在公共弹窗打开期间锁定页面，正文仍可独立滚动。 */
+html:has(.modal:is(.ui-dialog,.ui-panel):not([hidden])) { overflow: hidden }
+
+.modal.ui-dialog {
+  --edge: var(--ui-inset);
+  --width: 440px;
+  --side: var(--ui-inset);
+  --vertical: var(--ui-pad);
+  --top: max(var(--edge), env(safe-area-inset-top, 0px));
+  --bottom: max(var(--edge), env(safe-area-inset-bottom, 0px));
+  padding: var(--top) max(var(--edge), env(safe-area-inset-right, 0px))
+           var(--bottom) max(var(--edge), env(safe-area-inset-left, 0px));
+  font: var(--ui-body);
+  letter-spacing: normal;
+}
+.modal.ui-form { --width: 640px }
+.ui-dialog > .modal-box {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--width), 100%);
+  max-width: 100%;
+  max-height: calc(100vh - var(--top) - var(--bottom));
+  max-height: calc(100dvh - var(--top) - var(--bottom));
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.ui-dialog > .modal-box::after { display: none }
+.ui-dialog :is(.modal-head,.modal-actions) {
+  flex: none;
+  padding: var(--vertical) var(--side);
+}
+.ui-dialog .modal-head { font: var(--ui-dialog); letter-spacing: normal }
+.ui-dialog :is(.modal-head.neutral,.modal-actions) { background: var(--sheet); color: var(--ink) }
+.ui-dialog .modal-actions { gap: var(--ui-gap); flex-wrap: wrap }
+.ui-dialog .modal-actions .btn {
+  min-height: var(--ui-hit);
+  height: auto;
+  padding: 6px var(--ui-pad);
+  border-radius: 8px;
+  font: var(--ui-control);
+  font-weight: 500;
+  white-space: normal;
+}
+.ui-dialog .modal-actions :is(.primary,.danger-solid) { font-weight: 600 }
+.ui-dialog .modal-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--side);
+  scroll-padding-block: var(--ui-pad);
+}
+.ui-dialog .modal-body p { font: var(--ui-body) }
+.ui-dialog .modal-body p:last-child { margin-bottom: 0 }
+.ui-dialog .modal-body .modal-warn { color: var(--bad); font-weight: 600 }
+.ui-dialog .modal-body .form-err { font: var(--ui-dense); color: var(--bad) }
+.ui-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.ui-dialog .form-grid { margin: 0; gap: var(--ui-pad); max-width: none }
+.ui-dialog .form-grid > :is(label,.pf-label), .ui-dialog .modal-label {
+  color: var(--ink);
+  font: var(--ui-dense);
+}
+.ui-dialog .modal-body :is(input:not([type="checkbox"],[type="radio"]),textarea,select,.fv-pick-btn) {
+  min-width: 0;
+  min-height: var(--ui-hit);
+  padding-block: 7px;
+  border-radius: 8px;
+  font: var(--ui-control);
+}
+.ui-dialog .modal-body :is(.pf-hint-inline,.modal-meta,.req) {
+  font: var(--ui-meta);
+  color: var(--ink-2);
+}
+.ui-dialog .form-grid input[type="checkbox"] { flex:none; width:16px; height:16px; padding:0 }
+.ui-dialog .pf-ctl { grid-template-columns: minmax(0,1fr); min-width: 0 }
+.ui-dialog .fv-pick { min-width: 0; max-width: 100% }
+.ui-dialog .modal-body .fv-pick-btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  height: auto;
+}
+.ui-dialog .form-grid .pf-check { justify-self: start; align-items: flex-start; margin-top: 0 }
+.ui-dialog .form-grid .pf-check input { margin-top: 2px }
+
+@media (max-width:640px), (max-height:480px) {
+  .modal.ui-dialog { --edge:12px; --side:var(--ui-pad); --vertical:12px }
+}
+@media (max-width:640px) {
+  .ui-dialog .form-grid { grid-template-columns: minmax(0,1fr); gap: var(--ui-gap) }
+  /* 桌面提示指定了第二列，单列下必须显式覆盖，否则布局会生成一列隐式轨道。 */
+  .ui-dialog .form-grid > *, .ui-dialog .form-grid > p.modal-meta.pf-hint {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .ui-dialog .form-grid > :is(label,.pf-label):not(.chk) { justify-self:start; padding:0 }
+  .ui-dialog .form-grid > :is(label,.pf-label):not(:first-child):not(.chk) { margin-top: var(--ui-gap) }
+  .ui-dialog .modal-body :is(input:not([type="checkbox"],[type="radio"]),textarea,select,.fv-pick-btn) {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  .ui-dialog .modal-actions .btn { flex: 1 1 auto }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal.ui-dialog, .ui-dialog > .modal-box { animation: none }
+}
+
+.ui-options .fv-pick-opt {
+  min-height: var(--ui-hit);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: var(--ui-control);
+}
+
+/* 复杂编辑器与抽屉共用边距和文字层级，各自保留宽度与业务布局。 */
+.ui-panel {
+  --panel-side: var(--ui-inset);
+  --panel-block: var(--ui-pad);
+  --panel-room: 24px;
+  --panel-height: calc(100vh - 2 * var(--panel-room));
+  --panel-height: calc(100dvh - 2 * var(--panel-room));
+  font: var(--ui-body);
+  overflow-wrap: anywhere;
+}
+.modal.ui-panel { padding: var(--panel-room) }
+.modal.ui-panel > .modal-box.wide {
+  max-width: 100%;
+  max-height: var(--panel-height);
+  padding: 0;
+  border-radius: 16px;
+}
+.ui-panel > .modal-box::after { display: none }
+.ui-panel :is(.modal-head,.ui-panel-head,.drawer-head) {
+  flex: none;
+  padding: var(--panel-block) var(--panel-side);
+  font: var(--ui-dialog);
+  letter-spacing: normal;
+}
+.ui-panel :is(.modal-head,.ui-panel-head,.drawer-head) > :is(div,strong) { min-width: 0 }
+.ui-panel :is(.ui-panel-head h3,.drawer-head h2,.modal-head strong:first-child) {
+  margin: 0;
+  font: var(--ui-dialog);
+}
+.ui-panel :is(.modal-body,.ui-panel-body,.drawer-body) {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--panel-side);
+  scroll-padding-block: var(--panel-side);
+}
+.ui-panel :is(.modal-actions,.ui-panel-actions) {
+  padding: var(--panel-block) var(--panel-side);
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--ui-gap);
+}
+.ui-panel :is(.modal-actions,.ui-panel-actions,.modal-head,.drawer-head,.ui-panel-head) .btn {
+  min-height: var(--ui-hit);
+  height: auto;
+  font: var(--ui-control);
+  font-weight: 500;
+  white-space: normal;
+}
+.ui-panel :is(.modal-body,.ui-panel-body) :is(.form-err,.modal-err) {
+  color: var(--bad);
+  font: var(--ui-dense);
+  overflow-wrap: anywhere;
+}
+.ui-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.ui-panel .drawer-body { padding-bottom: max(32px, env(safe-area-inset-bottom,0px)) }
+.ui-panel .drawer-head .btn { flex: none }
+.ui-panel :is(.drawer-h,.form-grid > label) { font: var(--ui-dense) }
+
+/* 原生 dialog 保留顶层与默认回焦；让表单正文独立滚动，费用说明和确认都在可见区。 */
+dialog.ui-panel.bd-dialog { max-height: var(--panel-height); overflow: hidden }
+.ui-panel .bd-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--panel-height) - 2px);
+  gap: 0;
+  padding: 0;
+}
+.ui-panel .ui-panel-head,.ui-panel .ui-panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap);
+  background: var(--sheet);
+}
+.ui-panel .ui-panel-head { border-bottom: 1px solid var(--line) }
+.ui-panel .ui-panel-actions { border-top: 1px solid var(--line); justify-content: flex-end }
+.ui-panel .ui-panel-body { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px }
+.ui-panel .ui-panel-body > * { min-width: 0 }
+.ui-panel :is(.bd-box,.bd-field) { grid-template-columns: minmax(0,1fr) }
+.ui-panel .bd-box > :is(select.ctl,.fv-pick) { width: 100%; min-width: 0; max-width: 100%; min-height: var(--ui-hit) }
+.ui-panel .bd-box > small { font: var(--ui-meta) }
+.ui-panel #bd-cloud-confirm { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-gap) }
+.ui-panel #bd-cloud-confirm .btn { min-height: var(--ui-hit); font: var(--ui-dense) }
+.ui-panel :is(.form-grid,.ui-panel-body) :is(input.ctl,textarea.ctl,select.ctl,.fv-pick-btn) {
+  min-height: var(--ui-hit);
+  font: var(--ui-control);
+}
+.ui-panel .bd-box > .emp-pair :is(select.ctl,.fv-pick-btn) { min-height: var(--ui-hit) }
+@media (max-width:640px),(max-height:480px) {
+  .ui-panel { --panel-side: 16px; --panel-block: 12px; --panel-room: 12px }
+  .ui-panel :is(.modal-actions,.ui-panel-actions) { padding-bottom: max(var(--panel-block),env(safe-area-inset-bottom,0px)) }
+}
+@media (max-width:640px) {
+  .ui-panel .form-grid { grid-template-columns: minmax(0,1fr) }
+  .ui-panel .form-grid > * { grid-column: 1 / -1; min-width: 0 }
+  .ui-panel :is(.form-grid,.ui-panel-body) :is(input.ctl,textarea.ctl,select.ctl,.fv-pick-btn) {
+    min-width: 0;
+    font-size: 1rem;
+  }
+  .ui-panel .modal-body .form-grid > label { justify-self: start; padding: 0 }
+  .ui-panel .ui-panel-head .btn { flex: none }
+}
+@media (max-height:480px) {
+  .ui-panel { --panel-block: 6px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .ui-panel,.ui-panel > :is(.modal-box,.drawer-panel) { animation: none }
+}

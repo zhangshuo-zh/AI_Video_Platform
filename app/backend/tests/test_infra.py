@@ -770,12 +770,19 @@ def test_队列行数超过一页时说出真实总数():
     request = api.split("async function request(", 1)[1].split("\nconst send =", 1)[0]
     assert "{ withTotal: true }" in jobs
     assert "res.headers.get('X-Total-Count')" in request
-    assert "q: state.q, limit: state.pageSize, offset" in src
+    scope = (FRONTEND / "js/job-queue-scope.js").read_text()
+    assert "const query = queueQuery(state, showSupersededJobs)" in src and "api.jobs(query, options)" in src
+    assert "q: state.q, limit: state.pageSize" in scope and "offset: Math.max(" in scope
+    assert "orphan_only: orphan || undefined" in scope and "project_id: orphan ? undefined" in scope
+    assert "query.orphan_only ? null : api.jobCosts(" in src
     assert "const page = jobsResult.value" in src and "Number(page.total" in src
     assert "state.total = total || state.jobs.length" in src
-    matched = src.split("const matched =", 1)[1].split("当前匹配", 1)[0]
-    assert "state.total > 0 ? state.total : state.jobs.length" in matched
-    assert "state.error ? '—' : matched" in matched and "costs?.total_jobs" not in matched
+    # 当前页的三类状态只处理该页。匹配总数独立读取响应头。
+    stats = src.split("function statsHtml()", 1)[1].split("当前匹配", 1)[0]
+    assert "data-page-costs" in stats and "countText(pageCounts(state.jobs))" in stats
+    matching = stats.rsplit('<span class="gen-stat"', 1)[-1]
+    assert "state.error ? '—' : state.total" in matching and "total_jobs" not in stats
+    assert "state.jobs" not in matching
 
 
 def test_样式表花括号配平():
@@ -857,10 +864,13 @@ def test_告警标签和后端告警码对齐():
             src_file.read_text(encoding="utf-8")))
     assert backend, "没在后端找到告警码，说明这条测试的取样方式过期了"
     assert set(table) == backend, f"前端 {sorted(table)} ≠ 后端 {sorted(backend)}"
-    # 三个视图都不许再自带一份（2026-11-08 拆分后模型中心那份在 models/monitor.js）
-    for rel in ("views/generate.js", "views/overview.js", "views/models/monitor.js"):
+    # 首页、生成中心与运行监控共用带动作的告警，统一走 validation 的译名。
+    for rel in ("views/generate.js", "views/overview.js", "views/models/monitor.js", "job-alerts.js"):
         src = (FRONTEND / "js" / rel).read_text()
-        assert "alertLabel(" in src, f"{rel} 没走唯一出口"
+        if rel != "job-alerts.js":
+            assert "workerAlerts(" in src and "job-alerts.js" in src, f"{rel} 没走共用告警组件"
+        else:
+            assert "alertLabel(" in src and "validation.js" in src, f"{rel} 没走唯一出口"
         assert "const ALERT_CODE" not in src and "const ALERT_LABEL" not in src, \
             f"{rel} 又抄了一份告警标签"
 
@@ -1545,7 +1555,7 @@ def test_通知未读数必须取服务端字段():
     """
     notif = (FRONTEND / "js" / "notifications.js").read_text(encoding="utf-8")
     code = code_lines(notif)
-    assert re.search(r"function\s+render\s*\(\s*menu\s*,\s*dot\s*,\s*unread\s*\)", code), (
+    assert re.search(r"function\s+render\s*\(\s*menu\s*,\s*dot\s*,\s*unread\s*,\s*counts\s*\)", code), (
         "render 没有把 unread 当参数收进来，仍在函数体里自己数")
     # **不能只禁 const/let**（2026-11-11 变异验证抓到的假绿）：参数已经叫
     # unread，退化写法是裸赋值 `unread = items.filter(...)`，带 const|let 的
@@ -1554,7 +1564,7 @@ def test_通知未读数必须取服务端字段():
     # 那一行是截断提示要用的另一个量，是合法的。
     assert not re.search(r"(?<![\w$])unread\s*=\s*items\.filter", code), (
         "又在用 items.filter 算 unread：列表被 limit 截断时会少报未读数")
-    assert re.search(r"render\(\s*menu\s*,\s*dot\s*,\s*unread\s*\)", code), (
+    assert re.search(r"render\(\s*menu\s*,\s*dot\s*,\s*unread\s*,\s*payload\.job_counts\s*\)", code), (
         "调用处没有把服务端 unread 传给 render")
     assert re.search(r"unread\s*=\s*payload\?\.unread", code), (
         "unread 不是从 payload.unread 取的")
@@ -1574,7 +1584,7 @@ def test_通知面板必须取到后端上限():
     """
     api = (FRONTEND / "js" / "api.js").read_text(encoding="utf-8")
     notif = (FRONTEND / "js" / "notifications.js").read_text(encoding="utf-8")
-    assert re.search(r"notifications:\s*\(\s*unreadOnly\s*,\s*limit\s*\)", api), (
+    assert re.search(r"notifications:\s*\(\s*unreadOnly\s*,\s*limit\s*,\s*viewerId\s*\)", api), (
         "api.notifications 收不下 limit，面板拿不到 30 条以外的通知")
     assert "limit: String(limit)" in api, "limit 没有拼进 query"
     assert re.search(r"const\s+LIMIT\s*=\s*100\b", notif), (

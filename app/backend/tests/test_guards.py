@@ -230,6 +230,8 @@ ROUTES = [
     ("POST", "/api/workbench/{p}/training/supplements/import", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements/depth", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements/{j}/repair", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/template", {}, 403),
+    ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/track", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/locate", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/preview", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements/{j}/repair/import", {}, 403),

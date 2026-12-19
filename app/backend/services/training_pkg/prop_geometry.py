@@ -19,7 +19,7 @@ class Perspective(BaseModel):
     target: Quad
 
 
-def _validate(quad, size):
+def validate_quad(quad, size):
     for i, (x, y) in enumerate(quad):
         a, b = quad[i - 1]
         c, d = quad[(i + 1) % 4]
@@ -49,8 +49,8 @@ def coefficients(outline, source):
 
 
 def project(piece, frame, source_box, target_box, source_size, target_size, *, antialias=False):
-    _validate(frame.source, source_size)
-    _validate(frame.target, target_size)
+    validate_quad(frame.source, source_size)
+    validate_quad(frame.target, target_size)
 
     def relative(points, box):
         return [(x - box[0] + 0.5, y - box[1] + 0.5) for x, y in points]

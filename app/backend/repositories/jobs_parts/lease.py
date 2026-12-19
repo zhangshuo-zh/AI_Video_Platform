@@ -124,13 +124,14 @@ class JobsLeaseMixin:
                       AND NOT {EXPIRED_LEASE_SQL}""",
                 (*_lease_args(seconds), job_id, worker_id)).rowcount == 1
 
-    def set_running(self, job_id: int, worker_id: str) -> bool:
+    def set_running(self, job_id: int, worker_id: str, *, log_path: str | None = None) -> bool:
         with get_conn() as conn:
             return conn.execute(
-                f"""UPDATE job SET status = 'running', updated_at = datetime('now','localtime')
+                f"""UPDATE job SET status = 'running', log_path = COALESCE(?,log_path),
+                          updated_at = datetime('now','localtime')
                     WHERE id = ? AND worker_id = ? AND status = 'starting'
                       AND NOT {EXPIRED_LEASE_SQL}""",
-                (job_id, worker_id),
+                (log_path, job_id, worker_id),
             ).rowcount == 1
 
 

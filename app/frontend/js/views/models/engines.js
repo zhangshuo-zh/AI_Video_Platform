@@ -1192,8 +1192,8 @@ export function engineInstancesCard() {
     const specText = gpuSpecSummary(it);
     return `<tr class="engine-inst" data-inst="${it.id}">
       <td class="t-strong" title="引擎标识：${escapeHtml(it.engine_code)}">
-        <div>${escapeHtml(name)}${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;font-size:10px;vertical-align:middle">非服务型</span>' : ''}</div>
-        ${specText ? `<div class="t-dim" style="font-size:11px;font-weight:400;margin-top:3px">${escapeHtml(specText)}</div>` : ''}
+        <div>${escapeHtml(name)}${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;vertical-align:middle">非服务型</span>' : ''}</div>
+        ${specText ? `<div class="t-dim t-meta" style="margin-top:3px">${escapeHtml(specText)}</div>` : ''}
       </td>
       <td>
         <div class="inst-endpoint-cell">

@@ -182,8 +182,7 @@ def main() -> int:
         urls = {"{shot_main}": f"#shot/0/a{data['shots'][0]['id']}",
                 "{shot_review}": f"#shot/0/a{data['shots'][1]['id']}"}
 
-        chrome = mc.start_chrome(P.PORT)
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Runtime.enable")
         cdp.cmd("Network.enable")

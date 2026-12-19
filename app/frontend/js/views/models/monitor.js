@@ -11,9 +11,10 @@ import { store } from '../../store.js';
 import {
   agoText, announce, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow,
 } from '../../util.js';
+import { workerAlerts, takeMonitorTarget, progressText } from '../../job-alerts.js';
 import { getSub } from '../../navstate.js';
 import { gotoEntry } from '../../goto.js';
-import { HEALTH, JOB_STATUS, VAL_BADGE, VAL_KIND_LABEL, alertLabel } from '../../validation.js';
+import { HEALTH, JOB_STATUS, VAL_BADGE, VAL_KIND_LABEL } from '../../validation.js';
 import { REG_SOURCES, unitLabel } from '../../enums.js';
 import {
   SUBS, cache, healthChip, manifestAxis, adapterOf, manifestProviders,
@@ -143,14 +144,6 @@ function staleLabel(source) {
   return monitorFreshness.failed.includes(source) ? '<span class="chip amber">读取失败</span>' : '';
 }
 
-function alertAction(a) {
-  if (a.job_id) return `<button class="btn xs" data-goto-job="${Number(a.job_id)}">查看作业 #${Number(a.job_id)}</button>`;
-  if (a.code === 'worker_offline') return '<button class="btn xs" data-monitor-target="mc-process-card">查看 Worker 进程</button>';
-  if (a.code?.startsWith('concurrency_')) return '<button class="btn xs" data-monitor-target="mc-concurrency-card">查看并发设置</button>';
-  if (a.code === 'needs_attention') return '<button class="btn xs" data-job-status="needs_attention">查看待核对作业</button>';
-  return '<button class="btn xs" data-goto-gen>前往生成中心</button>';
-}
-
 function liveCards() {
   const w = cache.worker || {};
   const q = w.queue || {};
@@ -229,20 +222,18 @@ function liveCards() {
   const activeJobs = (w.running_jobs || []).map((j) => `<li>
     ${jobJumpHtml(j.id)} <span>${escapeHtml(j.model || RES_LABEL[j.capability] || j.capability || '—')}</span>
     <span>已运行 ${escapeHtml(ageLabel(j.started_seconds))}</span>
+    <span>${escapeHtml(progressText(j.progress_signal))}</span>
     <span>最近日志 ${escapeHtml(j.last_log_at || '未取得')}</span>
     <span class="mono" title="${escapeHtml(j.worker_id || '')}">${escapeHtml(j.worker_id || '未分配 Worker')}</span>
   </li>`).join('');
-  const alerts = alertList.map((a) => `<li class="mc-alert-item">
-      <span class="chip ${a.level === 'bad' ? 'red' : 'amber'}">${escapeHtml(alertLabel(a.code))}</span>
-      <span>${escapeHtml(a.text)}</span>
-      ${alertAction(a)}
-    </li>`).join('');
+  const readJobs = store.can('job:read');
+  const alerts = workerAlerts(alertList, { readJobs, monitor: store.can('system:config'), inMonitor: true });
 
-  const alertCard = alertList.length ? `
+  const alertCard = alerts.length ? `
   <div class="card mb-card mc-alert-card">
     <div class="card-head">
       <div style="display:flex;align-items:center">
-        <h2>告警（${alertList.length}）</h2>
+        <h2>告警（${alerts.length}）</h2>
         <span class="help-tip">
           <span class="help-icon">?</span>
           <span class="tip-pop tip-right">
@@ -256,11 +247,11 @@ function liveCards() {
         </span>
       </div>
       <span class="right">
-        <button type="button" id="mc-alert-generate" class="btn xs" data-goto-gen>前往生成中心</button>
+        ${readJobs ? '<button type="button" id="mc-alert-generate" class="btn xs" data-goto-gen>前往生成中心</button>' : ''}
       </span>
     </div>
     <div class="card-body">
-      <ul class="hint flush">${alerts}</ul>
+      <ul class="hint flush">${alerts.join('')}</ul>
     </div>
   </div>` : '';
 
@@ -285,15 +276,15 @@ function liveCards() {
       </div>
       <span class="right">
         ${monitorFreshness.error ? '' : '<span class="chip plain">5s 自动刷新</span>'}
-        <span class="chip ${alertList.length ? 'red' : 'green'}">${alertList.length ? `${alertList.length} 条告警` : '无异常告警'}</span>
+        <span class="chip ${alerts.length ? 'red' : 'green'}">${alerts.length ? `${alerts.length} 条告警` : '无异常告警'}</span>
         <span class="chip ${w.online ? 'green' : 'gray'}">${w.online ? 'worker 在线' : 'worker 未接入'}</span>
       </span>
     </div>
     <div class="card-body dash-grid mc-dash-grid">
-      <div><span class="grp">排队</span><b>${q.queued ?? '—'}</b><span class="hint">最长等待 ${escapeHtml(ageLabel(w.oldest_queued_seconds))}</span></div>
-      <div><span class="grp">执行中</span><b>${q.running ?? '—'}</b><span class="hint">租约过期 ${w.expired_leases ?? '—'}</span></div>
+      <div><span class="grp">全机排队</span><b>${q.queued ?? '—'}</b><span class="hint">最长等待 ${escapeHtml(ageLabel(w.oldest_queued_seconds))}</span></div>
+      <div><span class="grp">全机执行中</span><b>${q.running ?? '—'}</b><span class="hint">租约过期 ${w.expired_leases ?? '—'}</span></div>
       <div><span class="grp">在线 Worker</span><b>${w.live_count ?? liveNodes.length}</b></div>
-      <div><span class="grp">待核对作业</span><b>${w.needs_attention ?? '—'}</b></div>
+      <div><span class="grp">全机结果待核对</span><b>${w.needs_attention ?? '—'}</b></div>
     </div>
     <div class="card-body mc-resource-strip">
       <div class="mc-resource-chips">${queueChips}</div>
@@ -370,6 +361,10 @@ export function pageMonitor() {
   const kindOptions = Object.entries(VAL_KIND_LABEL).map(([k, label]) =>
     `<option value="${escapeHtml(k)}">${escapeHtml(label)}</option>`).join('');
   return `
+  <div hidden id="mc-queue-origin" class="queue-origin">
+    <span>从生成中心的告警进入，已保留队列条件。</span>
+    <button data-goto-gen type="button" class="btn xs">返回原筛选</button>
+  </div>
   <div class="mc-monitor-status">${freshnessHtml()}</div>
   <div id="mc-live">${liveCards()}</div>
   <div id="mc-ops" class="mc-ops-grid">${opsCards()}</div>
@@ -628,25 +623,28 @@ async function refreshWorkerProcess(root, action, payload) {
   mutationVersion += 1;
   syncOperationButtons(root);
   let pauseDaemon = true;
+  const scope = root.querySelector('#mc-ops');
   const restartCount = Math.max(1, Math.min(8, Number(cache.workerProcess?.count) || 1));
   try {
     if (action === 'restart') {
       const status = await api.workerStatus();
+      if (!scope?.isConnected) return;
       const jobs = status.running_jobs || [];
       const affected = jobs.length
         ? `当前运行作业（可能受影响）：${jobs.map((j) => `#${Number(j.id || j.job_id)}`).join('、')}。`
         : '当前未观测到运行作业，但确认期间仍可能有新作业被领取。';
-      if (!(await confirmDanger({ title: `重启全部受管 Worker（共 ${restartCount} 个）`,
+      if (!(await confirmDanger({ scope, title: `重启全部受管 Worker（共 ${restartCount} 个）`,
         body: `${escapeHtml(affected)}<br>将先停止当前受管进程，再按原数量重新拉起；停止可能中断作业，需要检查后人工重试。`,
         okText: '确认重启' }))) return;
     } else if (action !== 'start' && action !== 'clean') {
       // 确认前读取最新作业，读取失败则取消，避免用旧快照承诺没有影响。
       const status = await api.workerStatus();
+      if (!scope?.isConnected) return;
       const jobs = status.running_jobs || [];
       const affected = jobs.length
         ? `当前运行作业（可能受影响）：${jobs.map((j) => `#${Number(j.id || j.job_id)}`).join('、')}。`
         : '当前未观测到运行作业，但确认期间仍可能有新作业被领取。';
-      if (!(await confirmDanger({ title: action === 'stopOne' ? `停止 Worker ${payload.pid}` : '停止全部受管 Worker',
+      if (!(await confirmDanger({ scope, title: action === 'stopOne' ? `停止 Worker ${payload.pid}` : '停止全部受管 Worker',
         body: `${escapeHtml(affected)}<br>停止可能中断作业，需要检查后人工重试。
           <label class="mc-stop-choice"><input type="radio" name="mc-stop-mode" value="pause" checked> 暂停全局守护后停止</label>
           <label class="mc-stop-choice"><input type="radio" name="mc-stop-mode" value="once"> 仅停止本次，守护可能再次补起</label>`,
@@ -1190,6 +1188,15 @@ async function reloadValidations(root) {
 }
 
 export function mountMonitor(root) {
+  const target = takeMonitorTarget(store.user?.id);
+  if (target && store.can('job:read')) {
+    root.querySelector('#mc-queue-origin').hidden = false;
+    requestAnimationFrame(() => {
+      const heading = document.getElementById(target);
+      heading?.focus();
+      heading?.scrollIntoView({ block: 'center' });
+    });
+  }
   if (!root.__monitorDraftBound) {
     root.__monitorDraftBound = true;
     const remember = (e) => {

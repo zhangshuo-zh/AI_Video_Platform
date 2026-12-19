@@ -78,7 +78,13 @@ def main():
         frontend = A.TMP / 'frontend'
         shutil.copytree(H.FRONTEND, frontend)
         target = frontend / 'js/views/models/training.js'
-        if '--mutation-fit' in sys.argv:
+        if '--mutation-motion' in sys.argv:
+            target = target.with_name('training-motion.js')
+            old, new, _ = MUTATIONS[9]
+        elif '--mutation-layers' in sys.argv:
+            target = target.with_name('training-fit.js')
+            old, new, _ = MUTATIONS[8]
+        elif '--mutation-fit' in sys.argv:
             target = target.with_name('training-fit.js')
             old, new, _ = MUTATIONS[7]
         elif '--mutation-repair' in sys.argv:
@@ -111,8 +117,7 @@ def main():
 
     try:
         H.wait_http(A.BASE + '/api/health')
-        chrome = A.start_chrome()
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         for part in ('Page', 'Network', 'Runtime'):
             cdp.cmd(part + '.enable')
         cdp.cmd('Page.addScriptToEvaluateOnNewDocument', source=A.COLLECT_ERRORS)
@@ -248,6 +253,10 @@ def main():
               canvas.width=canvas.height=320;
               const ctx=canvas.getContext('2d');
               ctx.fillStyle='%s';ctx.fillRect(0,0,320,320);
+              if(ctx.fillStyle==='#ff0000'){
+                ctx.fillStyle='rgb(190,120,93)';ctx.fillRect(219,70,16,140);
+                ctx.fillStyle='rgb(26,88,59)';ctx.fillRect(257,70,20,140);
+              }
               const file=new File([await new Promise(done=>canvas.toBlob(done))],'test.png',{type:'image/png'});
               const dt=new DataTransfer();dt.items.add(file);
               document.querySelector('#wb-upload').files=dt.files;
@@ -304,7 +313,8 @@ def main():
           rp('[data-shield]').click();
           drag('pointerdown',45,45);drag('pointermove',59,70);drag('pointerup',59,70);
           return rp('[data-overlay=manual]').getAttribute('points')==='45,45 59,45 59,70 45,70' &&
-             rp('[data-points]').value.startsWith('30,20') && !rp('[data-preview] img');
+             rp('[data-points]').value.startsWith('30,20') && !rp('[data-preview] img') &&
+             rp('[data-op=fill-repair-import]').disabled && rp('[data-op=fill-repair-queue]').disabled;
         })()"""))
         cdp.eval("rp('[data-op=fill-repair-preview]').click()")
         check('预览核对遮挡的原图像素数', A.wait_css(cdp,'[data-preview] p') and
@@ -328,12 +338,66 @@ def main():
             time.sleep(.05)
         check('纯色图不猜剑格',cdp.eval("""rp('[data-fill-status]').textContent.includes('剑鞘') &&
            !rp('[data-overlay=shape]')"""))
+        cdp.eval("""fitChange('[data-fit-mode]','part');
+          fitChange('[data-part-name]','青玉剑');
+          fitChange('[data-board=guide] [data-points]','30,40 123,40 123,144 30,144');
+          fitChange('[data-contour]','31,41 122,41 121,143 31,143');
+          rp('[data-op=fill-repair-template]').click()""")
+        if not A.wait_css(cdp,'[data-preset] option:nth-child(2)'):
+            raise AssertionError(cdp.eval("rp('[data-fill-status]').textContent"))
+        check('短片跟踪只提供可用部件且未选视频禁止执行', cdp.eval('''rp('.wb-motion [data-mv-template]').selectedOptions[0].textContent.includes('青玉剑')
+              && rp('[data-mv-component]').options.length===1 && rp('[data-op=fill-track]').disabled'''))
+        if '--motion-video' in sys.argv:
+            from prop_motion_browser import check_video
+            check_video(cdp, A.TMP, check)
+        check('已登记部件自动回填并锁定',cdp.eval("""rp('[data-preset]').value!=='' &&
+          rp('[data-fit-mode]').value==='part' && rp('[data-lock]').checked && rp('[data-lock]').disabled &&
+          rp('[data-contour]').value.endsWith('31,143') && rp('[data-overlay=contour]')!==null"""))
+        cdp.eval("""fitChange('[data-board=target] [data-points]','200,95 295,95 295,185 200,185');
+          fitChange('[data-span-start]','12');
+          rp('[data-layers]').open=true;
+          window.markPart=(kind,x,y)=>{
+            const svg=rp('[data-board=target] svg'),r=svg.getBoundingClientRect();
+            rp('[data-pen='+kind+']').click();
+            svg.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,
+              clientX:r.left+r.width*(x+.5)/320,clientY:r.top+r.height*(y+.5)/320}));
+          };""")
+        if not A.wait_css(cdp,'[data-board=target] svg[viewBox]'):
+            raise AssertionError('重载模板后待修图未显示')
+        cdp.eval("""markPart('hands',225,138);markPart('sleeves',267,140);""")
+        check('点选前景保留四角',cdp.eval("""rp('[data-board=target] [data-points]').value.endsWith('200,185') &&
+          !!rp('[data-layer-seed=hands]') && rp('[data-seed]').value==='42' && !!rp('[data-layer-seed=sleeves]') && rp('[data-op=fill-repair-import]').disabled"""))
+        cdp.eval("rp('[data-op=fill-repair-locate]').click()")
+        if not A.wait_css(cdp,'[data-preview] figure:nth-child(3)'):
+            raise AssertionError(cdp.eval("rp('[data-fill-status]').textContent"))
+        check('分层预览分别报告手指与袖口像素',cdp.eval("""rp('[data-preview]').textContent.includes('红色手指 1638 px') &&
+              rp('[data-preview]').textContent.includes('蓝色衣袖 2002 px') &&
+              rp('[data-part-locked]')?.textContent.includes('参考锁定') &&
+              rp('[data-fit-info]').textContent.includes('第 1 版') && !rp('[data-op=fill-repair-import]').disabled"""))
+        check('撤销前景使旧方案失效',cdp.eval("""(()=>{
+          rp('[data-point-back]').click();
+          return !rp('[data-preview] img') && !!rp('[data-layer-seed=hands]') && !rp('[data-layer-seed=sleeves]') &&
+            rp('[data-op=fill-repair-import]').disabled;
+        })()"""))
+        check('切换未登记部件清除旧轮廓和种子',cdp.eval("""(()=>{
+          fitChange('[data-component]','sheath');
+          return !rp('[data-contour]').value && !rp('[data-layer-seed]') &&
+            !rp('[data-board=target] [data-points]').value && !rp('[data-board=guide] [data-points]').value &&
+            rp('[data-part-info]').textContent.includes('尚未登记');
+        })()"""))
+        check('切回模板复用四角',cdp.eval("""(()=>{
+          fitChange('[data-component]','hilt');
+          return rp('[data-contour]').value.endsWith('31,143') && rp('[data-board=guide] input').value.startsWith('30,40');
+        })()"""))
+
         cdp.eval("""fitChange('[data-fit-mode]','');fitChange('[data-reference]','');
           fitChange('[data-board=target] [data-points]','20,30 70,90')""")
 
         cdp.eval("""(async()=>{
           const canvas=document.createElement('canvas');canvas.width=canvas.height=320;
           const ctx=canvas.getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,320,320);
+          ctx.fillStyle='rgb(190,120,93)';ctx.fillRect(219,70,16,140);
+          ctx.fillStyle='rgb(26,88,59)';ctx.fillRect(257,70,20,140);
           ctx.fillStyle='blue';ctx.fillRect(25,38,40,50);
           const dt=new DataTransfer();
           dt.items.add(new File([await new Promise(done=>canvas.toBlob(done))],'changed.png',{type:'image/png'}));
@@ -417,7 +481,9 @@ MUTATIONS = [('n<2 || n>100', 'n<1 || n>100', '单图禁止检查'),
              ("file.value='';", "file.dataset.stale='1';", '换方向后清除旧深度图'),
              ('|| !!missing.length', '|| false', '缺少 Face 权重时拦截该模式'),
              ('!ready||!Array.from(checks).every(c=>c.checked)', '!ready', '未核对细节与身份禁止采用'),
-             ('el.disabled=!!mode.value;', 'el.disabled=false;', '旧透视选区变更后阻止生成与导入')]
+             ('el.disabled=!!mode.value||!!foreground(card);', 'el.disabled=mode.value!=="corners"&&(!!mode.value||!!foreground(card));', '旧透视选区变更后阻止生成与导入'),
+             ('(r.layers.sleeves||0)', '0', '分层预览分别报告手指与袖口像素'),
+             ('run.disabled=!!pending||!size||!marks.size||!!start;', 'run.disabled=false;', '短片跟踪只提供可用部件且未选视频禁止执行')]
 
 if __name__ == '__main__':
     raise SystemExit(main())

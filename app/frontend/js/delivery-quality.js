@@ -5,7 +5,7 @@ import { api } from './api.js';
 import { store } from './store.js';
 import { gotoEntry } from './goto.js';
 import { seekMedia } from './media-playback.js';
-import { bindModalDismiss, escapeHtml as esc, fmtBytes } from './util.js';
+import { bindModalDismiss, escapeHtml as esc, showStatus, fmtBytes } from './util.js';
 
 const states = { pass: ['green', '正常'], warning: ['amber', '提示'], error: ['red', '异常'], skipped: ['gray', '跳过'] };
 const time = ms => `${Math.floor(ms / 60000)}:${(ms % 60000 / 1000).toFixed(3).padStart(6, '0')}`;
@@ -78,7 +78,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
   const mark = store.pilotEnabled('review_issues') && store.can('review:read')
     && store.can('review:sign') && review?.can_sign !== false;
   const modal = document.createElement('div');
-  modal.className = 'modal dq-dialog';
+  modal.className = 'modal dq-dialog ui-panel';
   modal.hidden = true;
   modal.setAttribute('aria-labelledby', 'dq-title');
   modal.innerHTML = `<div class="modal-box wide">
@@ -119,13 +119,13 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
     q('[data-vq-back]').hidden = false;
     q('.modal-actions .dq-tools').hidden = true;
     if (library) {
-      status.textContent = '移除样本只影响样本库，原始质检报告保持不变。';
+      showStatus(status, '移除样本只影响样本库，原始质检报告保持不变。');
       body.innerHTML = '<section class="vs-library"></section>';
       body.scrollTop = 0;
       mountSamples(body.firstChild, comp.project_id, visual.signal);
       return;
     }
-    status.textContent = '点击任一画面可回看成片。返回报告会停止后续组，当前组仍可能完成。';
+    showStatus(status, '点击任一画面可回看成片。返回报告会停止后续组，当前组仍可能完成。');
     body.innerHTML = '<section class="vq-panel"></section>';
     body.scrollTop = 0;
     mountVisual(body.firstChild, comp, { signal: visual.signal, data: current, canRun, mark,
@@ -146,15 +146,15 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
     if (!active() || pending) return;
     const reason = q('[data-dq-reason]')?.value.trim();
     if (action === 'confirm' && !reason) {
-      status.textContent = '请先填写本版提示可接受的理由。';
+      showStatus(status, '请先填写本版提示可接受的理由。', 'warn');
       q('[data-dq-reason]').focus();
       return;
     }
     const request = pending = new AbortController();
     const token = current?.report?.token;
     current = null;
-    status.textContent = action === 'run' ? '正在本机逐帧检查，关闭后后台仍可完成。' :
-      action === 'confirm' ? '正在核对文件和提示…' : '正在读取本版报告…';
+    showStatus(status, action === 'run' ? '正在本机逐帧检查，关闭后后台仍可完成。' :
+      action === 'confirm' ? '正在核对文件和提示…' : '正在读取本版报告…');
     body.innerHTML = '';
     if (run) run.disabled = true;
     try {
@@ -167,13 +167,13 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       body.innerHTML = resultHtml(data, issues, mark, focus);
       body.scrollTop = 0;
       if (run) run.textContent = data.report ? '重新检查' : '开始检查';
-      status.textContent = '复核不替代签字。口型、动作衔接和字幕安全区请看片确认。';
+      showStatus(status, '复核不替代签字。口型、动作衔接和字幕安全区请看片确认。');
       if (data.report?.confirmed_at) status.textContent += ' 重检会替换本次复核。';
       const target = q('[data-dq-target]');
       if (target) target.scrollIntoView({ block: 'nearest' });
     } catch (err) {
       if (pending !== request || !active()) return;
-      status.textContent = '未能取得最新结论，可重读报告或重新检查。';
+      showStatus(status, '未能取得最新结论，可重读报告或重新检查。', 'bad');
       body.innerHTML = `<p role="alert">${esc(err.message)}</p><button class="btn sm" data-dq-reload>重读报告</button>`;
     } finally {
       if (pending === request) {
@@ -187,7 +187,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
     const f = index == null ? { start_ms: ms } : current?.report?.findings[index];
     if (!f || !Number.isFinite(f.start_ms)) return;
     if (issues?.hasDraft()) {
-      status.textContent = '请先保存或取消正在编辑的画面问题。';
+      showStatus(status, '请先保存或取消正在编辑的画面问题。', 'warn');
       return;
     }
     if (draft && !issues) {
@@ -198,7 +198,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
     }
     if (!player?.isConnected || player.readyState < 1 || !comp.artifact_url ||
         player.src !== new URL(comp.artifact_url, location.href).href) {
-      status.textContent = '本版视频尚未就绪，请核对预览版本后重试。';
+      showStatus(status, '本版视频尚未就绪，请核对预览版本后重试。', 'warn');
       return;
     }
     const startMs = Math.min(f.start_ms, Math.max(0, Math.floor(player.duration * 1000) - 100));
@@ -206,7 +206,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       const note = f.pair ? `视觉质检 · 第 ${f.shots.join('、')} 镜 · ${f.title} · ${f.detail} `
         : `交付质检 · ${f.title} · ${f.detail} `;
       if (!issues.openAt({ startMs, endMs: f.end_ms, note })) {
-        status.textContent = '暂时无法标记，请核对权限、版本和画面加载状态。';
+        showStatus(status, '暂时无法标记，请核对权限、版本和画面加载状态。', 'bad');
         return;
       }
     } else {
@@ -222,7 +222,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
     if (issues?.ready) {
       const source = current;
       marking = button;
-      status.textContent = '正在核对画面问题和审核版本…';
+      showStatus(status, '正在核对画面问题和审核版本…');
       await issues.ready;
       if (!active() || closed || marking !== button || current !== source || !modal.contains(button)) return;
       marking = null;

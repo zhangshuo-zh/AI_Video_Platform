@@ -99,7 +99,7 @@ export function bindAssetVariants({
       <label style="display:grid;gap:5px">${qvNameLabel} <input class="ctl" data-qv-name maxlength="40" placeholder="${qvNamePh}"></label>
       ${curKind === 'character' ? `
         <div style="display:grid;gap:6px">
-          <span style="font-size:12px;color:var(--ink-2)">重点变化部位（多选，未选部位生图时将严格锁定不变）</span>
+          <span style="font-size:var(--ui-size-aux);color:var(--ink-2)">重点变化部位（多选，未选部位生图时将严格锁定不变）</span>
           ${renderVariantDimChecks(defaultDims, 'data-qv-dim')}
         </div>` : ''}
       <label style="display:grid;gap:5px">变化描述 <textarea class="ctl" rows="4" data-qv-prompt maxlength="600" placeholder="${qvDescPh}"></textarea></label>
@@ -321,7 +321,7 @@ export function bindAssetVariants({
         <p class="hint">${gvHint}</p>
         ${curKind === 'character' ? `
           <div style="display:grid;gap:6px">
-            <span style="font-size:12px;color:var(--ink-2)">重点变化部位（已同步形态预设，仅临时微调时改勾并自动保存）</span>
+            <span style="font-size:var(--ui-size-aux);color:var(--ink-2)">重点变化部位（已同步形态预设，仅临时微调时改勾并自动保存）</span>
             ${renderVariantDimChecks(savedDims, 'data-gv-dim')}
           </div>` : ''}
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-gv-model>${optHtml}</select></label>
@@ -565,7 +565,7 @@ export function bindAssetVariants({
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-vv-model>${optHtml}</select></label>
         ${renderDialogComfyFields('vv', initInstHtml, initCkptHtml, initLoraVal)}
         <div>
-          <span style="display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
+          <span style="display:block;font-size:var(--ui-size-aux);color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>
           <div style="display:flex;flex-wrap:wrap;gap:8px 14px">${checksHtml}</div>
         </div>
         <p class="hint" data-vv-estimate></p>

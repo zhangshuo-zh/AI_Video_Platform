@@ -12,16 +12,15 @@ import os
 from pathlib import Path
 import socket
 import struct
-import subprocess
 import sys
 import time
 import urllib.parse
 import urllib.request
 
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-# 端口跟着进程号走：写死一个端口时，上一轮被中断留下的 Chrome 会接住这条连接，
-# 于是新脚本连到的是别人的空页面——报出来的全是假失败
-PORT = 9300 + (os.getpid() % 60)
+if __package__:
+    from . import _harness as H
+else:
+    import _harness as H
 
 
 # ---------------- WebSocket（够发文本帧、收文本帧就行） ----------------
@@ -156,16 +155,8 @@ class CDP:
 
 def main():
     page = sys.argv[1]
-    profile = f"/tmp/proto_cdp_profile_{PORT}"
-    subprocess.run(["rm", "-rf", profile], check=False)
-    proc = subprocess.Popen(
-        [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox",
-         f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}",
-         "--window-size=1440,1000", "about:blank"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc, cdp = launch_browser()
     try:
-        target = wait_for_target()
-        cdp = CDP(target)
         cdp.cmd("Page.enable")
         cdp.cmd("Runtime.enable")
         cdp.cmd("Log.enable")
@@ -179,21 +170,46 @@ def main():
             raise RuntimeError(f"页面没连上，当前是：{href}")
         run_checks(cdp)
     finally:
-        proc.terminate()
+        H.stop(proc)
 
 
-def wait_for_target():
-    last = ""
-    for _ in range(60):
-        try:
-            data = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json"))
-            pages = [t for t in data if t.get("type") == "page"]
-            if pages:
-                return pages[0]["webSocketDebuggerUrl"]
-        except Exception as e:                      # Chrome 还没起监听
-            last = str(e)
-        time.sleep(0.25)
-    raise RuntimeError(f"拿不到调试目标：{last}")
+def _owned_page(port, browser):
+    """仅连接本次独立配置目录中 Chrome 自己公布的调试会话。"""
+    base = f"http://127.0.0.1:{port}"
+    with urllib.request.urlopen(base + "/json/version", timeout=2) as response:
+        version = json.load(response)
+    prefix = f"ws://127.0.0.1:{port}"
+    if not browser.startswith("/devtools/browser/") or version["webSocketDebuggerUrl"] != prefix + browser:
+        raise RuntimeError("浏览器调试会话与本次验收不符")
+    with urllib.request.urlopen(base + "/json", timeout=2) as response:
+        tabs = json.load(response)
+    return next((tab["webSocketDebuggerUrl"] for tab in tabs
+                 if tab.get("type") == "page" and tab.get("url") == "about:blank"
+                 and tab.get("webSocketDebuggerUrl", "").startswith(prefix + "/devtools/page/")), None)
+
+
+def launch_browser(timeout=30):
+    """并行检查各用全新目录，端口由 Chrome 直接申请，避免先查空闲再绑定的竞态。"""
+    profile = H.temp_dir("fv-cdp-")
+    proc = H.launch_chrome(0, profile)
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError("本次验收的浏览器已提前退出")
+            try:
+                port, browser = (profile / "DevToolsActivePort").read_text().splitlines()
+                page = _owned_page(int(port), browser)
+            except (OSError, ValueError):
+                # 目录、端口文件、调试端点和初始标签页依次就绪。
+                page = None
+            if page:
+                return proc, CDP(page)
+            time.sleep(.1)
+        raise RuntimeError("本次隔离浏览器未在时限内就绪")
+    except BaseException:
+        H.stop(proc)
+        raise
 
 
 def click(cdp, sel):

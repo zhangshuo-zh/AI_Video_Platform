@@ -438,7 +438,7 @@ def test_探测留痕只由显式动作写(as_role):
     """0042：读路径一次都不写，显式探测才留痕。
 
     这条守的是 0040 那条"健康不落库"不被打穿的边界——0040 不许落的是**当前状态**
-    （那会长出两份答案），0042 落的是**历史事件**（只追加、不参与判断）。
+    （那会长出两份答案），0042 落的是**历史事件**（只追加、只提示队列影响，当前状态仍以实时探测为准）。
     所以判据不是"有没有写库"，而是"读接口会不会写"。
     """
     import engines
@@ -479,7 +479,8 @@ def test_探测留痕只由显式动作写(as_role):
         assert len(hist["items"]) == 2
         assert hist["items"][0]["source"] == "manual", "最新那条要排第一"
         assert hist["items"][0]["age_seconds"] is not None
-        assert "不参与任何判断" in hist["note"]
+        assert "实时探测" in hist["note"] and "等待作业" in hist["note"]
+        assert len(engine_probe_log.recent(iid)) == before + 1, "查历史不应追加探测"
     finally:
         c.delete(f"/api/engines/{iid}?confirm=1")
 

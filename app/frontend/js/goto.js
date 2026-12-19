@@ -65,6 +65,8 @@ export function gotoEntry(entry) {
   } else if (['generate', 'review'].includes(id) && entry.job_id) {
     if (id === 'review') target.sub ??= 1;
     target.param = Number(entry.job_id);
+  } else if (id === 'generate' && entry.job_recovery) {
+    target.jobStatus = { recovery: entry.job_recovery, projectId: project };
   } else if (id === 'generate' && entry.job_status) {
     target.jobStatus = entry.job_status;
   }

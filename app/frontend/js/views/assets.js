@@ -167,7 +167,7 @@ function cardHtml(a) {
   return `
     <div class="asset-card${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
       <div class="asset-cover ${kindClass}">
-        ${batchSelectMode ? `<label class="asset-select-box" style="position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
+        ${batchSelectMode ? `<label class="asset-select-box" style="position:absolute;top:8px;left:8px;z-index:2;background:var(--photo-overlay);padding:3px 6px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
         ${!batchSelectMode && canStudio ? `<button type="button" class="asset-card-del" data-del-asset="${a.id}" data-asset-name="${escapeHtml(a.name)}" data-asset-imgs="${(a.ref_images || []).length}" title="删除资产「${escapeHtml(a.name)}」" aria-label="删除资产「${escapeHtml(a.name)}」">🗑️</button>` : ''}
         ${cover
           ? `<img src="${escapeHtml(cover)}?thumb=true" alt="${escapeHtml(a.name)} 的封面" loading="lazy"
@@ -574,11 +574,11 @@ export default {
         ${needsResult.status === 'rejected' ? '<p class="hint">当前集用途缺项暂无法读取。</p>' : ''}
         <div id="asset-active-host">${activeFiltersHtml()}</div>
         ${canWrite ? `<div class="card-body" id="asset-batch-bar" style="padding:8px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap"${batchSelectMode ? '' : ' hidden'}>
-          <b id="asset-batch-selected-count" style="font-size:13px">已选 ${selectedAssetIds.size} 项</b>
+          <b id="asset-batch-selected-count" style="font-size:var(--ui-size-dense)">已选 ${selectedAssetIds.size} 项</b>
           <button type="button" class="btn xs" id="asset-batch-select-shown">全选当前筛出</button>
           <button type="button" class="btn xs" id="asset-batch-clear-sel">清空选择</button>
           <button type="button" class="btn xs danger" id="asset-batch-delete-btn"${selectedAssetIds.size ? '' : ' disabled'}>${selectedAssetIds.size ? `🗑️ 删除所选 (${selectedAssetIds.size})` : '🗑️ 删除所选'}</button>
-          <span class="t-dim" style="font-size:12px">提示：已被分镜引用的资产会自动跳过保护，不会强制删除。</span>
+          <span class="t-dim" style="font-size:var(--ui-size-aux)">提示：已被分镜引用的资产会自动跳过保护，不会强制删除。</span>
         </div>` : ''}
         <div class="card-body" id="asset-grid-box">
           ${gridHtml(shown, list.length, filtering, canWrite)}

@@ -64,6 +64,14 @@ def insert(c, asset, spec, actor, *, job=None, ref=None, proof=None):
                                       job, ref, proof)).lastrowid
 
 
+def require_pending(c, row):
+    if not c.execute(
+        "SELECT 1 FROM training_supplement WHERE id=? AND asset_id=? AND status='pending' AND spec_json=?",
+        (row['id'], row['asset_id'], row['spec_json']),
+    ).fetchone():
+        raise ValueError('待修图已变化，请刷新')
+
+
 def update_repair(c, row, spec, *, adopted=None):
     """A stale worker or reviewer cannot replace a different proposal or a newer inspection."""
     ref, proof = adopted or (row['ref'], row['proof'])

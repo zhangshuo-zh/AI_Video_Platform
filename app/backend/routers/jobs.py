@@ -37,7 +37,9 @@ from models import (CAPABILITIES, JOB_STATUSES,
                     NotificationInboxOut, NotificationReadIn, NotificationReadOut)
 from repositories.content import episodes
 from repositories.jobs import jobs, retry_reason
-from repositories.projects import projects as project_repo
+from repositories.jobs_parts.recovery import RecoveryFilter
+from repositories.jobs_parts.common import JobStateConflict as RetryConflict
+from repositories.access_scope import user_project_ids
 
 from services.jobs_pkg.views import JobFilters as JobFilters
 from services.jobs_pkg import views
@@ -117,7 +119,8 @@ def _visible_ids(user, project_id: int | None) -> list[int] | None:
         return [project_id]
     if access.is_manager(user):
         return None
-    return [r["id"] for r in project_repo.list_visible(user["id"], False, "all")]
+    # 队列、成本账和通知只需要授权项目 ID，无需重复聚合项目列表的资产、文档和费用。
+    return sorted(user_project_ids(user["id"]))
 
 
 def _statuses(raw: str | None) -> list[str]:
@@ -139,6 +142,8 @@ def list_jobs(response: Response,
               before_id: int | None = None,
               offset: int = Query(0, ge=0),
               hide_superseded: bool = False,
+              orphan_only: bool = False,
+              recovery: RecoveryFilter | None = None,
               user=Depends(require_permission("job:read"))) -> list[JobOut]:
     """队列列表。episode_id／shot_id 是给创作中心分镜表用的窄筛选。
 
@@ -158,6 +163,11 @@ def list_jobs(response: Response,
         raise HTTPException(status_code=422, detail=f"不认识的能力：{capability}")
     if execution_mode and execution_mode not in ("local", "cloud"):
         raise HTTPException(status_code=422, detail=f"不认识的执行方式：{execution_mode}")
+    if orphan_only:
+        if not access.is_manager(user):
+            raise HTTPException(status_code=403, detail="仅管理员可查看无主作业")
+        if any(x is not None for x in (project_id, episode_id, shot_id)):
+            raise HTTPException(status_code=422, detail="无主作业不能与项目、分集或镜头同时筛选")
     scope = project_id
     if episode_id is not None:
         row = access.ensure_by("episode", episode_id, user, "read", "创作单元")
@@ -171,12 +181,12 @@ def list_jobs(response: Response,
         scope = row["id"]
     wanted = _statuses(status)
     ids = _visible_ids(user, scope)
-    kw: JobFilters = dict(capability=capability, statuses=wanted,
+    kw: JobFilters = dict(capability=capability, statuses=wanted, orphan_only=orphan_only,
               execution_mode=execution_mode,
               keyword=(q or "").strip()[:200] or None,
               episode_id=episode_id, shot_id=shot_id)
     rows, total = services.job_page(ids, kw, limit, before_id, offset,
-                                    hide_superseded=hide_superseded)
+                                    hide_superseded=hide_superseded, recovery=recovery)
     response.headers["X-Total-Count"] = str(total)
     # 跨端口取不到这个头，除非显式放行；前端同源部署时不受影响，
     # 但本地 5173 调 8000 的开发形态要靠它才能读到分母。
@@ -293,7 +303,10 @@ def retry_job(job_id: int, confirm_uncertain: bool = False,
     if reason:
         raise HTTPException(status_code=409, detail=reason)
     # 新行复制参数快照，原行的日志/耗时/错误一个字段都不动
-    return JobOut.from_row(jobs.retry(row, user["id"], confirm_uncertain=confirm_uncertain))
+    try:
+        return JobOut.from_row(jobs.retry(row, user["id"], confirm_uncertain=confirm_uncertain))
+    except RetryConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/projects/{project_id}/jobs/retry-unavailable")
@@ -648,21 +661,33 @@ def put_worker_daemon(payload: WorkerDaemonIn,
     return WorkerDaemonOut(**worker_daemon.check())
 
 
+def _check_notification_viewer(user, viewer_id: int | None) -> None:
+    # 同源标签页共享 Cookie。旧页面不能读取或标记另一个登录账号的收件箱。
+    if viewer_id is not None and viewer_id != user["id"]:
+        raise HTTPException(status_code=409, detail="登录账号已切换，请刷新页面。")
+
+
 @router.get("/notifications", response_model=NotificationInboxOut)
-def list_notifications(unread_only: bool = False, limit: int = Query(30, ge=1, le=100),
-                       user=Depends(require_user)) -> NotificationInboxOut:
+def list_notifications(request: Request, unread_only: bool = False, limit: int = Query(30, ge=1, le=100),
+                       include_job_summary: bool = False,
+                       user=Depends(require_user), viewer_id: int | None = None) -> NotificationInboxOut:
     """我的通知。任何登录者都能看自己的收件箱——收件人由服务端按
     "点名的 + 所在项目的 + 管理员类"算，不由前端传。"""
     import notifications
-    return NotificationInboxOut(**notifications.inbox(
+    _check_notification_viewer(user, viewer_id)
+    response = NotificationInboxOut(**notifications.inbox(
         user, limit=limit, unread_only=unread_only))
+    if include_job_summary and not unread_only and "job:read" in request.state.permissions:
+        response.job_counts = jobs.billing_counts(_visible_ids(user, None))
+    return response
 
 
 @router.post("/notifications/read", response_model=NotificationReadOut)
 def mark_notifications_read(payload: NotificationReadIn,
-                            user=Depends(require_user)) -> NotificationReadOut:
+                            user=Depends(require_user), viewer_id: int | None = None) -> NotificationReadOut:
     """标记已读。`ids` 为空表示全部已读。"""
     import notifications
+    _check_notification_viewer(user, viewer_id)
     if payload.ids:
         count = notifications.mark_read(user, payload.ids)
     else:

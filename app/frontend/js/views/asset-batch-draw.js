@@ -406,10 +406,11 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
 
   const artStyle = project?.art_style || '2d';
   const dialog = document.createElement('dialog');
-  dialog.className = 'bd-dialog';
+  dialog.className = 'bd-dialog ui-panel';
+  dialog.setAttribute('aria-labelledby', 'bd-title');
 
   const exprChecksHtml = EXPRESSION_PRESETS.map((e) => `
-    <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer">
+    <label style="display:inline-flex;align-items:center;gap:4px;font-size:var(--ui-size-aux);cursor:pointer">
       <input type="checkbox" data-bd-expr="${escapeHtml(e.key)}"${e.defaultOn ? ' checked' : ''}>
       ${escapeHtml(e.label)}
     </label>
@@ -417,14 +418,13 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
 
   dialog.innerHTML = `
     <form method="dialog" class="bd-form">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-        <div>
-          <h3 style="margin:0;font-size:16px">🎲 批量抽卡工作台</h3>
-          <p class="t-dim" style="margin:3px 0 0;font-size:12px">逐个随机生成设定并建档（自动触发已有角色视觉排重），生图全交后台持久化队列推进。</p>
-        </div>
+      <div class="ui-panel-head">
+        <h3 id="bd-title">批量抽卡工作台</h3>
         <button type="button" class="btn xs" id="bd-close-x">关闭</button>
       </div>
 
+      <div class="ui-panel-body">
+      <p class="t-dim">随机生成设定并建档。系统会检查角色形象是否重复，图片在后台队列生成。</p>
       <div class="bd-top-grid">
         <label class="bd-field">
           <span>角色数量</span>
@@ -450,11 +450,12 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
           <select id="bd-text-model" class="ctl sm"></select>
         </div>
         <div class="bd-box">
-          <div class="bd-title">出图范围</div>
-          <select id="bd-mode" class="ctl sm">
-            <option value="single" selected>仅首图快速试卡（每资产 1 张 · 推荐先定妆）</option>
-            <option value="full">完整设定集（角色 4 图 / 场景 4 图 / 道具 3 图）</option>
+          <label for="bd-mode" class="bd-title">出图范围</label>
+          <select id="bd-mode" class="ctl sm" aria-describedby="bd-mode-hint">
+            <option value="single" selected>仅首图快速试卡</option>
+            <option value="full">完整设定集</option>
           </select>
+          <small class="t-dim" id="bd-mode-hint">试卡时每个资产生成 1 张。完整设定集为角色和场景各 4 张，道具 3 张。</small>
         </div>
       </div>
 
@@ -499,7 +500,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
       </div>
 
       <div class="bd-box">
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:var(--ui-size-aux);font-weight:600;cursor:pointer">
           <input type="checkbox" id="bd-with-exprs">
           为每个抽出的角色顺带生成表情差分（自动接力挂在角色首图后）
         </label>
@@ -508,17 +509,18 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
         </div>
       </div>
 
-      <div class="bar info" id="bd-summary" style="font-size:12px"></div>
-      <div class="bar warn" id="bd-cloud-confirm" style="display:none;font-size:12px;align-items:center;justify-content:space-between;gap:10px">
+      <div class="bar info" id="bd-summary" role="status"></div>
+      <div class="bar warn" id="bd-cloud-confirm" role="group" aria-labelledby="bd-cloud-confirm-text" style="display:none">
         <span id="bd-cloud-confirm-text" style="white-space:pre-line;overflow-wrap:anywhere"></span>
         <span style="display:inline-flex;gap:6px;flex:none">
           <button type="button" class="btn xs" id="bd-cloud-no">取消</button>
           <button type="button" class="btn xs primary" id="bd-cloud-yes">确认开始</button>
         </span>
       </div>
-      <div id="bd-log" style="display:none;max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.6"></div>
+      <div id="bd-log" style="display:none;max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:var(--ui-size-aux);line-height:1.6"></div>
 
-      <div style="display:flex;justify-content:flex-end;gap:8px;align-items:center">
+      </div>
+      <div class="ui-panel-actions">
         <button type="button" class="btn" id="bd-cancel">取消</button>
         <button type="button" class="btn primary" id="bd-start">开始批量抽卡</button>
       </div>
@@ -718,9 +720,11 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
   dialog.addEventListener('close', closeDialog, { once: true });
   cancelBtn.addEventListener('click', closeDialog);
   closeX.addEventListener('click', closeDialog);
+  let pendingKey = null;
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
-    closeDialog();
+    if (pendingKey) cancelQuote();
+    else closeDialog();
   });
 
   startBtn.disabled = true;
@@ -737,7 +741,10 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
     logEl.scrollTop = logEl.scrollHeight;
   };
 
-  let pendingKey = null;
+  function cancelQuote() {
+    invalidateQuote();
+    startBtn.focus({ preventScroll: true });
+  }
   function invalidateQuote() {
     pendingKey = null;
     cloudConfirmEl.style.display = 'none';
@@ -847,7 +854,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
       + (submittedJobs ? '生图已在后台排队，关闭弹窗即可在列表查看进度。' : '');
   };
 
-  cloudNoBtn.addEventListener('click', invalidateQuote);
+  cloudNoBtn.addEventListener('click', cancelQuote);
   cloudYesBtn.addEventListener('click', () => {
     if (!pendingKey || running) return;
     const plan = readPlan();
@@ -874,7 +881,8 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
       pendingKey = plan.key;
       cloudConfirmText.textContent = summarizeCharges(plan.charges) + '\n确认按以上设置开始批量抽卡吗？';
       cloudConfirmEl.style.display = 'flex';
-      cloudYesBtn.focus();
+      cloudNoBtn.focus({ preventScroll: true });
+      cloudConfirmEl.scrollIntoView({ block: 'nearest' });
       return;
     }
     void executeBatch(plan);

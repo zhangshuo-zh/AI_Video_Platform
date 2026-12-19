@@ -5,6 +5,7 @@ import uuid
 from enum import Enum
 
 from job_media import is_splice
+from .common import JobStateConflict
 from db import get_conn, transaction
 
 
@@ -86,7 +87,11 @@ class JobsRetryMixin:
                     ORDER BY id DESC LIMIT 1""",
                 (original["id"],)).fetchone()
             if existing is not None:
+                if existing["project_id"] != original["project_id"] or existing["id"] <= original["id"]:
+                    raise JobStateConflict("重试记录关联异常，请先核实原作业")
                 return existing
+            if original["superseded_by_job_id"] is not None:
+                raise JobStateConflict("后续作业关联异常，请先核实原作业")
             if engine_instance_id is _InstanceDefault.KEEP:
                 orig_inst = original["engine_instance_id"] if "engine_instance_id" in original.keys() else None
                 if orig_inst is not None:
@@ -145,31 +150,24 @@ class JobsRetryMixin:
 
 
     def retry_chain(self, job_id: int) -> list[sqlite3.Row]:
-        """把一条作业所在的重试链整个取出来（含自己），按 id 升序。
-
-        先往上游走到链头（`retry_of_job_id` 只挂在新行上，所以要一路回溯），
-        再从链头往下收。链长是个位数到几十，用两次查询比递归 CTE 更好读，
-        也不会因为 SQLite 版本差异在 `WITH RECURSIVE` 的列推导上出意外。
-        """
+        """一次查询同项目的双向重试链。只沿递增 ID 前进，坏链不得循环或跨项目。"""
         with get_conn() as conn:
-            root_id = job_id
-            seen: set[int] = set()
-            while root_id not in seen:
-                seen.add(root_id)
-                row = conn.execute("SELECT retry_of_job_id FROM job WHERE id = ?",
-                                   (root_id,)).fetchone()
-                if row is None or row["retry_of_job_id"] is None:
-                    break
-                root_id = int(row["retry_of_job_id"])
-            rows = conn.execute(
-                """WITH RECURSIVE chain(id) AS (
-                       SELECT ? UNION ALL
-                       SELECT j.id FROM job j JOIN chain c ON j.retry_of_job_id = c.id
+            return conn.execute(
+                """WITH RECURSIVE ancestors(id) AS (
+                       SELECT id FROM job WHERE id=?
+                       UNION ALL
+                       SELECT p.id FROM ancestors a JOIN job c ON c.id=a.id
+                         JOIN job p ON p.id=c.retry_of_job_id AND p.id<c.id
+                           AND p.project_id IS c.project_id AND p.superseded_by_job_id=c.id
+                   ), chain(id) AS (
+                       SELECT min(id) FROM ancestors
+                       UNION ALL
+                       SELECT c.id FROM chain a JOIN job p ON p.id=a.id
+                         JOIN job c ON c.id=p.superseded_by_job_id AND c.id>p.id
+                           AND c.project_id IS p.project_id AND c.retry_of_job_id=p.id
                    )
                    SELECT * FROM job WHERE id IN (SELECT id FROM chain) ORDER BY id""",
-                (root_id,)).fetchall()
-        return list(rows)
-
+                (job_id,)).fetchall()
 
     def retry_count(self, job_id: int) -> int:
         """这条作业之后已经被重试过几枪（不含自己）。"""

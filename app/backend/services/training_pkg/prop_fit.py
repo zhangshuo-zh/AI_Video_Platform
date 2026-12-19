@@ -12,7 +12,7 @@ from .prop_geometry import Perspective, exclude
 
 
 class Locate(core.Edit):
-    mode: Literal["sword", "corners"] = "sword"
+    mode: Literal["sword", "corners", "part"] = "sword"
     width: float = Field(default=1, ge=0.75, le=1.35, strict=True)
     near: float = Field(default=0.90, ge=0.7, le=1.20, strict=True)
     sleeve: Literal["none", "left", "right"] = "none"

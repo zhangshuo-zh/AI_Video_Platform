@@ -6,7 +6,7 @@ import { regionEditor, regionResults, sameRegion } from './visual-regions.js';
 import { referencePicker, referenceReceipt } from './visual-references.js';
 import { api } from './api.js';
 import { previewStrip } from './visual-strip.js';
-import { escapeHtml as esc } from './util.js';
+import { escapeHtml as esc, showStatus } from './util.js';
 import { store } from './store.js';
 
 const kinds = { shot: '镜内变化', cut: '相邻切点', return: '再次出镜' };
@@ -185,7 +185,7 @@ export async function mountVisual(root, comp, { signal, data, canRun, mark, upda
     sampling?.abort();
     const controller = sampling = new AbortController();
     editor.setup(group);
-    message.textContent = '';
+    showStatus(message, '');
     picker.load(group, report.token, controller.signal);
     previewStrip(q('.vq-strip'), group, comp.artifact_url, controller.signal, (frame, thumbnail) => {
       editor.load(frame, thumbnail);
@@ -208,8 +208,8 @@ export async function mountVisual(root, comp, { signal, data, canRun, mark, upda
         const steps = [];
         for (const phase of adaptive ? ['start','supplement'] : [null]) {
           if (stop || !active()) break;
-          message.textContent = phase ? (phase === 'start' ? '核对全幅与已有证据…' : '全幅已保存，正在补查局部…')
-            : `本机分析中 · ${i+1} / ${queue.length} 组。关闭窗口将停止后续检查。`;
+          showStatus(message, phase ? (phase === 'start' ? '核对全幅与已有证据…' : '全幅已保存，正在补查局部…')
+            : `本机分析中 · ${i+1} / ${queue.length} 组。关闭窗口将停止后续检查。`);
           const request = { token: report.token, key: group.key, model_key, reference_keys,
             ...(region ? { region } : {}), ...(phase ? { adaptive: phase } : {}) };
           const next = await api.checkVisual(comp.id, request, signal);
@@ -226,18 +226,18 @@ export async function mountVisual(root, comp, { signal, data, canRun, mark, upda
           const actions = { full: '全幅', crop: '局部', reuse: '复用已存证据' };
           const spent = steps.reduce((t, step) => t + step.elapsed_ms, 0);
           const calls = steps.filter(s => s.action !== 'reuse').length;
-          message.textContent = `${steps.map(s => actions[s.action]).join(' → ')} · 新增 ${calls} 次推理 · ${(spent/1000).toFixed(1)} 秒`
-            + (stop ? ' · 已停止后续检查' : '');
+          showStatus(message, `${steps.map(s => actions[s.action]).join(' → ')} · 新增 ${calls} 次推理 · ${(spent/1000).toFixed(1)} 秒`
+            + (stop ? ' · 已停止后续检查' : ''));
           break;
         }
         if (report.truncated) {
-          message.textContent = '本组已保存。提示超过上限，已停止续查。可在此查看和重查已有组。';
+          showStatus(message, '本组已保存。提示超过上限，已停止续查。可在此查看和重查已有组。', 'warn');
           break;
         }
-        message.textContent = `${stop ? '已停止后续检查，' : ''}本次已保存 ${i+1} 组。`;
+        showStatus(message, `${stop ? '已停止后续检查，' : ''}本次已保存 ${i+1} 组。`, 'ok');
       }
     } catch (err) {
-      if (active()) message.textContent = `已停止。${err.message} 请返回重读报告，已完成的组会保留。`;
+      if (active()) showStatus(message, `已停止。${err.message} 请返回重读报告，已完成的组会保留。`, 'bad');
     } finally {
       running = false;
       if (active()) {
@@ -266,7 +266,7 @@ export async function mountVisual(root, comp, { signal, data, canRun, mark, upda
       code: button.closest('[data-vf-item]').dataset.vfItem, verdict: button.dataset.vbVerdict,
       calibrate: button.hasAttribute('data-vb-learn') };
     saving = running = true;
-    message.textContent = '正在保存本项反馈…';
+    showStatus(message, '正在保存本项反馈…');
     render();
     try {
       const next = await api.visualFeedback(comp.id, request, signal);
@@ -274,9 +274,9 @@ export async function mountVisual(root, comp, { signal, data, canRun, mark, upda
       verifyFeedback(next, request);
       update(next);
       report = next.report;
-      message.textContent = (request.verdict === 'undo' ? '已撤回反馈' : '已保存反馈') + ' · 未调用模型';
+      showStatus(message, (request.verdict === 'undo' ? '已撤回反馈' : '已保存反馈') + ' · 未调用模型', 'ok');
     } catch (err) {
-      if (active()) message.textContent = err.message + ' 请返回后重新打开报告核对。';
+      if (active()) showStatus(message, err.message + ' 请返回后重新打开报告核对。', 'bad');
     } finally {
       saving = running = false;
       if (active()) {
@@ -297,12 +297,12 @@ export async function mountVisual(root, comp, { signal, data, canRun, mark, upda
     if (b === halt) {
       stop = true;
       halt.disabled = true;
-      message.textContent = '当前组保存后停止。';
+      showStatus(message, '当前组保存后停止。', 'warn');
     } else if (b === run) check([selected], editor.value());
     else if (b === smart && !smart.hidden) {
       const region = editor.value();
       if (!region || viewName(region) === 'full') {
-        message.textContent = '请至少在一侧框选需要补查的区域。仅查全图可用旁边的检查按钮。';
+        showStatus(message, '请至少在一侧框选需要补查的区域。仅查全图可用旁边的检查按钮。', 'warn');
         return;
       }
       check([selected], region, true);

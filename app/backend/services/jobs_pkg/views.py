@@ -1,7 +1,8 @@
 """作业服务 views 域。"""
 from datetime import datetime, timedelta
 from fractions import Fraction
-from typing import TypedDict
+from typing import NotRequired, TypedDict
+from repositories.jobs_parts.recovery import RecoveryFilter, read_recovery
 from sqlite3 import Row
 from db import read_snapshot
 from repositories.engine_instances import engine_instances
@@ -13,6 +14,7 @@ import lease_clock
 import json
 import config
 from fastapi import HTTPException
+from job_billing import job_amount, job_counts
 from .errors import JobMissing
 from .monitor import _seconds_since
 
@@ -53,6 +55,12 @@ def job_detail_view(job) -> dict:
 
     log = jobfiles.stat_log(job["log_path"])
     out = JobDetailOut.from_row(job).model_dump()
+    if job["retry_of_job_id"] or job["superseded_by_job_id"]:
+        out["retry_chain"] = [
+            {"id": row["id"], "attempt": row["attempt"], "status": row["status"],
+             "status_label": JOB_STATUSES.get(row["status"], row["status"])}
+            for row in job_repo.retry_chain(int(job["id"]))
+        ]
     now = datetime.now()
     out.update({
         "lease_until": job["lease_until"],
@@ -90,21 +98,28 @@ def retry_preview(job_id: int) -> dict:
     chain = job_repo.retry_chain(job_id)
     cloud = job["execution_mode"] == "cloud"
     rows = []
-    total = 0
-    pending = 0
+    totals: dict[str, int] = {}
+    counts = job_counts(chain)
+    pending, missing = counts["pending_cloud"], counts["unpriced"]
     for row in chain:
-        cost = row["cost_micros"] or 0
-        total += int(cost)
-        if row["billable_status"] == "pending_reconciliation":
-            pending += 1
+        cost, actual, currency = row["cost_micros"], row["actual_cost_micros"], row["currency"]
+        amount = job_amount(row)
+        if (amount is not None and row["execution_mode"] == "cloud"
+                and row["billable_status"] in ("known", "pending_reconciliation")):
+            totals[currency] = totals.get(currency, 0) + amount
         rows.append({"id": row["id"], "status": row["status"],
                      "status_label": JOB_STATUSES.get(row["status"], row["status"]),
-                     "attempt": int(row["attempt"] or 1), "cost_micros": int(cost),
+                     "attempt": int(row["attempt"] or 1), "cost_micros": cost,
+                     "actual_cost_micros": actual, "currency": currency,
+                     "execution_mode": row["execution_mode"],
                      "billable_status": row["billable_status"],
                      "created_at": row["created_at"]})
+    # 旧客户端只会按原作业币种读一个总额。多币种、缺价均不能提供此值。
+    total = totals.get(job["currency"]) if len(totals) == 1 and not missing else None
     submission_uncertain = False
     if job["provider_code"] == "comfyui":
         import jobfiles
+        by_id = {int(item["id"]): item for item in chain}
         cur_row: Row | None = job
         seen_ids: set[int] = set()
         while cur_row is not None and int(cur_row["id"]) not in seen_ids:
@@ -131,13 +146,12 @@ def retry_preview(job_id: int) -> dict:
                 submission_uncertain = True
                 break
             parent_id = cur_row["retry_of_job_id"] if "retry_of_job_id" in cur_row.keys() else None
-            cur_row = job_repo.get(int(parent_id)) if parent_id is not None else None
+            cur_row = by_id.get(int(parent_id)) if parent_id is not None else None
     may_charge = cloud and job["unit_price_micros"] is not None
     warning = ""
     if may_charge:
-        warning = ("云端重试会新建一条作业并重新走一次供应商调用；"
-                   f"这一串目前已有 {pending} 笔待核对、合计 "
-                   f"{total / 1_000_000:.2f} {job['currency'] or ''}。")
+        warning = ("云端重试会新建一条作业并再次调用供应商。"
+                   f"已有 {pending} 笔费用待对账，请先检查原单，避免重复计费。")
     elif cloud:
         warning = "这条云端作业没有计价快照；重试仍不会自动补价，请先核对。"
     else:
@@ -153,6 +167,7 @@ def retry_preview(job_id: int) -> dict:
         "quantity": job["quantity"], "unit": job["unit"], "currency": job["currency"],
         "cost_micros": job["cost_micros"], "chain": rows,
         "chain_total_micros": total, "chain_pending": pending,
+        "chain_by_currency": totals, "chain_unpriced": missing,
         "may_charge_again": bool(may_charge),
         "submission_uncertain": submission_uncertain,
         "warning": warning,
@@ -177,17 +192,29 @@ class JobFilters(TypedDict):
     keyword: str | None
     episode_id: int | None
     shot_id: int | None
+    orphan_only: NotRequired[bool]
+    recovery_ids: NotRequired[list[int]]
 
 def job_page(project_ids: list[int] | None, filters: JobFilters,
              limit: int, before_id: int | None,
              offset: int = 0,
-             hide_superseded: bool = False) -> tuple[list[Row], int]:
+             hide_superseded: bool = False,
+             recovery: RecoveryFilter | None = None) -> tuple[list[Row], int]:
     """分页列表与筛选总数共享同一个 WAL 读快照。"""
     if project_ids == []:
         return [], 0
     limit = clamp_limit(limit)
     offset = max(0, int(offset or 0))
     with read_snapshot() as conn:
+        if recovery:
+            where, args = job_repo._scope(project_ids)
+            if filters.get("orphan_only"):
+                where = f"({where}) AND project_id IS NULL"
+            chosen = read_recovery(conn, where, args).ids[recovery]
+            if not chosen:
+                return [], 0
+            filters = filters.copy()
+            filters["recovery_ids"] = chosen
         rows = job_repo.list(project_ids, limit=limit, before_id=before_id,
                              offset=offset, hide_superseded=hide_superseded,
                              conn=conn, **filters)

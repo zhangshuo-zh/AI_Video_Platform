@@ -197,10 +197,6 @@ def start_service():
     return H.start_service(PORT)
 
 
-def start_chrome(port):
-    return H.launch_chrome(port)
-
-
 def wait_server():
     H.wait_http(f"{BASE}/api/health")
 
@@ -232,8 +228,7 @@ def main():
         wait_server()
         import proto_cdp_check as P
 
-        chrome = start_chrome(P.PORT)
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)
         cdp.cmd("Network.enable")

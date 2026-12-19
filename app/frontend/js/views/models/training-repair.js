@@ -1,10 +1,10 @@
-import { applyProposal, fitButton, fitPanel, fitVersion, locateRequest, protectionPanel, resolvedEdit, setupFit, showPreview } from './training-fit.js';
+import {bindParts,foreground,layerPanel,lockHint,names,originalPoint,partPanel,templateSpec} from './training-parts.js';
+import { applyProposal, overlay, fitButton, fitPanel, fitVersion, locateRequest, protectionPanel, resolvedEdit, setupFit, showPreview } from './training-fit.js';
 import { request, send } from '../../api.js';
 import { confirmDanger, escapeHtml as esc } from '../../util.js';
-import { thumb } from './training-review.js';
+import { fullReference as full } from './training-review.js';
 
 const targets={crown:'发冠',pendant:'腰饰',sword:'佩剑',other:'其他细节'};
-const full=ref=>thumb(ref).split('?')[0];
 const jobImage=id=>'/api/jobs/'+id+'/artifacts/0';
 const original=item=>item.ref?full(item.ref):jobImage(item.job);
 const button=(id,label,extra='')=>`<button type="button" class="btn" data-op="fill-repair-${id}" ${extra}>${label}</button>`;
@@ -12,7 +12,7 @@ const board=(name,label)=>`<div data-board="${name}">
   <div class="wb-line"><strong>${label}</strong><select data-shape aria-label="${label}选区方式"><option value="rect">拖动框选</option><option value="polygon">逐点描边</option></select>
     <button type="button" class="btn" data-undo>撤销</button></div>
   <div class="wb-draw"><img alt="${label}" draggable="false"><svg aria-hidden="true"><polygon/></svg></div>
-  ${name==='target'?protectionPanel:''}
+  ${name==='target'?protectionPanel+layerPanel:''}
   <label>原图坐标 <input data-points placeholder="左上 x,y 右下 x,y" autocomplete="off"></label>
   </div>`;
 
@@ -21,7 +21,7 @@ export function repairEditor(item) {
   return `<details class="wb-repair"><summary>局部修复${item.repair_count?' · 已采用 '+item.repair_count+' 次':''}</summary>
     <div class="wb-fields"><label>目标<select data-target>${Object.entries(targets).map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select></label>
     <label>道具参考<select data-reference><option value="">不使用参考</option><option value="@current">从待修图取样 · 覆盖旧痕</option>${item.repair_refs.map((ref,i)=>`<option value="${esc(ref)}">#${i+1} ${esc(ref.split('/').pop())}</option>`).join('')}</select></label></div>
-    ${fitPanel()}
+    ${fitPanel()}${partPanel(item)}
     <p data-manual-help>每次只圈一个部件，避开脸、头发与握剑的手。描边至少三点，自动闭合。可手填多组 x,y，用空格分隔。</p>
     <div class="wb-boards">${board('target','待修图')}${board('guide','道具参考')}</div>
     ${fitButton}
@@ -65,18 +65,18 @@ function installBoard(box,reset) {
     reset();
   }
   function coord(e){
-    const rect=image.getBoundingClientRect();
-    const px=(v,n)=>Math.max(0,Math.min(n-1,Math.floor(v*n)));
-    return [px((e.clientX-rect.left)/rect.width,image.naturalWidth),px((e.clientY-rect.top)/rect.height,image.naturalHeight)];
+    return originalPoint(image,e);
   }
   svg.onpointerdown=e=>{
     if(e.button!==0||!image.naturalWidth||!image.complete) return;
+    const point=coord(e);
+    if(!point)return;
     if(mode.value==='polygon'){
       const points=parse(input.value);
-      if(points.length<64&&points.every(validPoint)) show([...points,coord(e)]);
+      if(points.length<64&&points.every(validPoint)) show([...points,point]);
     } else {
       if(svg.hasPointerCapture(e.pointerId)===false && e.isTrusted) svg.setPointerCapture(e.pointerId);
-      start=coord(e);
+      start=point;
       show([start]);
     }
   };
@@ -111,7 +111,7 @@ function readBoard(box){
 function editSpec(card,item){
   const get=k=>card.querySelector('[data-'+k+']');
   const ref=get('reference').value;
-  return {proof:item.proof,target:get('target').value,points:readBoard(get('board=target')),
+  return {proof:item.proof,foreground:foreground(card),target:get('target').value,points:readBoard(get('board=target')),
     guide:ref?{ref,points:readBoard(get('board=guide')),angle:get('angle').valueAsNumber,lock:get('lock').checked}:null,
     prompt:get('prompt').value,denoise:get('denoise').valueAsNumber,seed:get('seed').valueAsNumber};
 }
@@ -119,14 +119,16 @@ function editSpec(card,item){
 export function repairReview(item) {
   const draft=item.repair, stats=draft.stats;
   const active=['queued','starting','running','cancel_requested'].includes(draft.status);
-  const label=targets[draft.edit.target];
+  const label=names[draft.edit.part?.component]||targets[draft.edit.target];
   const discard=button('discard','放弃修复，保留原图');
   if(active) return `<p>正在重绘${label}，可离开本页。</p><button type="button" class="btn" data-op="cancel" data-id="${draft.job}">取消作业 #${draft.job}</button>`;
   if(!draft.proof||!stats) return `<p>${esc(draft.error||'未取得可核验结果，可放弃后重试')}</p>${discard}`;
   const after=draft.ref?full(draft.ref):jobImage(draft.job);
   const pair=(url,name)=>`<figure><figcaption>${name}</figcaption><a href="${url}" target="_blank" rel="noopener"><canvas aria-label="${name}"></canvas></a></figure>`;
   return `<section class="wb-repair"><strong>${label} · 局部对照</strong>
-    <p>${draft.job?'本机重绘 #'+draft.job:'外部导入'} · 选区内变化 ${stats.changed} / ${stats.selected} 像素 · 区外 ${stats.outside}${stats.covered?' · 前景保留 '+stats.covered+' 像素':''}${stats.locked?' · 参考锁定 '+stats.locked+' 像素':''}</p>
+    <p>${draft.job?'本机重绘 #'+draft.job:'外部导入'} · 选区内变化 ${stats.changed} / ${stats.selected} 像素 · 区外 ${stats.outside}${stats.covered?' · 前景保留 '+stats.covered+' 像素':''}${stats.locked&&!draft.edit.part?' · 参考锁定 '+stats.locked+' 像素':''}</p>
+    ${draft.edit.part?lockHint(stats.locked)+`<p>模板 #${draft.edit.part.template} · v${draft.edit.part.version} · ${label} · 参考区间 ${(draft.edit.part.span||[0,100]).join('–')}%</p>`:''}
+    ${stats.layers?`<p>手指保护 ${stats.layers.hands||0} 像素 · 袖口保护 ${stats.layers.sleeves||0} 像素</p>`:''}
     <div class="wb-line"><label>同步查看 <select data-zoom><option value="context">局部及周边</option><option value="bounds">放大选区</option><option value="full">全图</option></select></label>
     ${draft.edit.guide?`<a href="${draft.edit.guide.ref==='@current'?original(item):full(draft.edit.guide.ref)}" target="_blank" rel="noopener">查看道具参考原图</a>`:''}</div>
     <div class="wb-local-pair">${pair(original(item),'修复前')}${pair(after,'修复后')}</div>
@@ -176,6 +178,7 @@ export function mountRepair(card,item){
     guide(select.value==='@current'?original(item):select.value?full(select.value):'');
     editor.querySelector('[data-alignment]').hidden=!select.value;
   };
+  bindParts(card,item,{parse,reset,overlay});
   editor.ontoggle=()=>{
     if(editor.open&&!editor.querySelector('[data-board=target] img').hasAttribute('src')) target(original(item));
   };
@@ -184,6 +187,29 @@ export function mountRepair(card,item){
 export async function repairAction({op,card,item,path,opts,valid,reload,note}){
   const action=op.slice('fill-repair-'.length), url=path+'/repair';
   const current=()=>valid()&&card.isConnected;
+  if(action==='template'||action==='remove'){
+    const body=templateSpec(card,item.proof,parse,action==='remove'?'remove':'save');
+    const exists=item.templates?.find(t=>t.id===body.template);
+    if(exists&&body.component in exists.parts){
+      const verb=action==='remove'?'移除':'更新';
+      if(!await confirmDanger({body:verb+'此部件会使使用旧版的待审修复失效，原图保留。继续吗？'})||!current())return;
+    }
+    const result=await send('POST',url+'/template',body,opts);
+    if(!current())return;
+    await reload();
+    if(!valid())return;
+    const next=document.querySelector('[data-candidate="'+item.id+'"]');
+    if(!next?.querySelector('details.wb-repair'))return;
+    next.querySelector('details.wb-repair').open=true;
+    const set=(selector,value)=>{
+      const el=next.querySelector(selector);el.value=value;el.dispatchEvent(new Event('change'));
+    };
+    set('[data-fit-mode]','part');
+    set('[data-preset]',result.id||'');
+    set('[data-component]',body.component);
+    next.querySelector('[data-fill-status]').textContent=action==='remove'?'部件已移除':'部件已保存，可继续登记或贴合。';
+    return;
+  }
   if(action==='adopt'||action==='discard'){
     const {ticket,proof}=item.repair;
     const checked=Array.from(card.querySelectorAll('[data-local-check]:checked'),c=>c.dataset.localCheck);
@@ -195,6 +221,10 @@ export async function repairAction({op,card,item,path,opts,valid,reload,note}){
     const version=fitVersion(card);
     if(action==='locate'){
       const body=locateRequest(card,raw);
+      if(body.mode==='part'){
+        body.part=templateSpec(card,item.proof,parse,'locate');
+        body.seam=card.querySelector('[data-part-seam]').checked;
+      }
       note('正在估算轮廓与角度…');
       const r=await send('POST',url+'/locate',body,opts);
       if(!current()) return;

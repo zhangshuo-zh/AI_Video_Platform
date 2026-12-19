@@ -288,7 +288,7 @@ def test_生产统计从HTTP层到得了界面(as_role, fresh_project):
     assert video["avg_ms"] == 30_000, "均值只按量得出耗时的条数算"
 
 
-def test_统计的金额与成本账同一条口径(as_role, fresh_project):
+def test_只有本地视频时工作台与成本账都没有计费金额(as_role, fresh_project):
     """`money.by_currency` 必须等于 `jobs.cost_summary` 的和——
     在工作台里再 SUM 一次就是第二本账，两处迟早对不上。"""
     c = as_role("editor")
@@ -297,12 +297,9 @@ def test_统计的金额与成本账同一条口径(as_role, fresh_project):
     shot = _shot(c, eid)
     row = _video_job(pid, eid, shot["id"], 1000, encode_s=0.01)
     cost = job_repo.cost_summary([pid])
-    expected = {}
-    for item in cost["rows"]:
-        key = item["currency"] or "—"
-        expected[key] = round(expected.get(key, 0) + int(item["total"] or 0) / 1e6, 4)
+    assert cost["rows"] == []
     stats = c.get(f"/api/projects/{pid}/production?episode_id={eid}").json()["stats"]
-    assert stats["money"]["by_currency"] == expected
+    assert stats["money"]["by_currency"] == {}
     assert stats["money"]["cost_scope"].startswith("与成本账同一条")
     assert row["status"] == "succeeded"
 

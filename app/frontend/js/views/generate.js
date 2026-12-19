@@ -1,3 +1,6 @@
+import { kv, jobCostsHtml, jobErrorHtml, confirmJobRetry } from '../job-detail.js';
+import { amountText, jobCostCell, pageCounts, countText } from '../job-money.js';
+import { canRetry, canBatchRetry, recoveryHelp, recoveryOptions, recoveryTrail } from '../job-recovery.js';
 import { readJobArtifacts, artifactSection, bindArtifactRetry } from '../job-artifacts.js';
 import { machineTime, logMetaHtml, timeText, statusChip } from './generate-job-display.js';
 import { bindJobScenes } from './generate-scenes.js';
@@ -8,7 +11,7 @@ import { canTrackIssues, openIssueWork } from '../issue-work.js';
 import { episodeDrafts, issueReworkPrefill, readReworkDraft, reworkDraftKey, reworkPrefill,
   writeReworkDraft } from '../episode-work.js';
 import { gotoEntry } from '../goto.js';
-import { closeDetail } from '../router.js';
+import { canVisit, closeDetail } from '../router.js';
 import { newSubmissionKey } from '../submission.js';
 
 /**
@@ -27,14 +30,16 @@ import {
   checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
   loadComfyInstances, loraOptionsMarkup, rememberInstanceId, rememberedInstanceId,
 } from '../comfyui.js';
-import { duration, escapeHtml, run, errorBox, emptyBox, confirmDanger, bindModalDismiss, formatMoney,
+import { duration, escapeHtml, run, errorBox, emptyBox, confirmDanger, bindModalDismiss,
          animateRows, skeleton } from '../util.js';
 import { modelSpec, paramValue } from '../model-submission.js';
 import { renderJobQuote } from '../job-quote.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
-import { HEALTH_LABEL, JOB_ACTIVE, JOB_FINISHED_BAD, alertLabel }
+import { workerAlerts, markMonitorTarget, progressText, RUNNING_STATUS } from '../job-alerts.js';
+import { ORPHAN, rememberQueue, reflectQueue, queueQuery } from '../job-queue-scope.js';
+import { HEALTH_LABEL, JOB_ACTIVE }
   from '../validation.js';
-import { CAPS, MODES, unitLabel } from '../enums.js';
+import { CAPS, MODES } from '../enums.js';
 import { getParam, takeJobListStatus, takeJobPrefill } from '../navstate.js';
 import { diagnosisHtml } from './diagnosis.js';
 
@@ -81,10 +86,11 @@ let searchTimer = null;
  * ON DELETE CASCADE 改成 SET NULL，就是为了"删项目别把花过的钱一起抹掉"
  * （作业是花钱的记录）。所以这里只是**收起来**，一行入口随时展开审计。 */
 let showOrphanJobs = false;
+let scopeOwner = null;
+let alertOrigin = null;
 let showSupersededJobs = false;
-const isSupersededOldJob = (j) => j?.superseded_by_job_id != null && j.status !== 'succeeded';
 
-const money = formatMoney;
+const money = (value, cur) => escapeHtml(amountText(value, cur));
 
 function projectName(id) {
   const p = store.projects.find((x) => x.id === id);
@@ -93,7 +99,7 @@ function projectName(id) {
 }
 
 
-function rowHtml(job) {
+function rowHtml(job, signal) {
   const cap = CAPS[job.capability] || job.capability;
   const link = [job.episode_id ? `集 ${job.episode_id}` : '',
     job.shot_id ? `镜 ${job.shot_id}` : ''].filter(Boolean).join(' · ');
@@ -105,16 +111,15 @@ function rowHtml(job) {
   // 老服务端没有这两个字段时才退回本地集合——本地集合只是兜底，不再是判据。
   const cancelable = typeof job.cancelable === 'boolean'
     ? job.cancelable : JOB_ACTIVE.includes(job.status);
-  const retryable = typeof job.retryable === 'boolean'
-    ? job.retryable : JOB_FINISHED_BAD.includes(job.status);
+  const retryable = canRetry(job);
   const retryHint = job.retry_hint ? ` title="${escapeHtml(job.retry_hint)}"` : '';
   const actionCancel = cancelable && canCancel
-    ? `<button class="btn xs" data-cancel="${job.id}">取消</button>` : '';
+    ? `<button class="btn xs" id="gen-row-cancel-${job.id}" data-cancel="${job.id}">取消</button>` : '';
   const actionRetry = retryable && canAct
-    ? `<button class="btn xs" data-retry="${job.id}"${retryHint}>重试</button>` : '';
+    ? `<button class="btn xs" id="gen-row-retry-${job.id}" data-retry="${job.id}"${retryHint}>重试</button>` : '';
   // 待核对的云端作业先核对再谈重试：那笔钱可能已经花了，默认重试是最坏的建议
-  const actionReconcile = job.status === 'needs_attention' && canAct
-    ? `<button class="btn xs" data-reconcile="${job.id}">核对</button>` : '';
+  const actionReconcile = job.status === 'needs_attention' && job.execution_mode === 'cloud' && canAct
+    ? `<button class="btn xs" id="gen-row-reconcile-${job.id}" data-reconcile="${job.id}">核对</button>` : '';
   // 所属项目已被删除的作业：这类行只增不减，一屏能排七八条一模一样的。
   // 打一个标记交给 CSS 做视觉降级——不是藏起来（它们是孤儿数据，
   // 人正要看"哪些作业没了归属"），而是让它退到背景，别和正常作业抢注意力。
@@ -123,10 +128,10 @@ function rowHtml(job) {
   // 界面上写「已删除项目」的那句话和这里的标记必须同源，否则会出现
   // "写着已删除项目、却没被弱化"或反过来。
   const orphan = projectName(job.project_id) === '已删除项目';
-  const canBatchRetry = retryable && job.status === 'failed' && job.execution_mode === 'local';
+  const selectable = canBatchRetry(job);
   const checked = selectedJobIds.has(job.id);
   const selCell = batchSelectMode
-    ? `<td class="gen-sel-col"><input type="checkbox" data-select-job="${job.id}"${checked ? ' checked' : ''}${canBatchRetry ? '' : ' disabled title="仅可勾选未重投过的本地失败作业"'} aria-label="选择作业 #${job.id}"></td>`
+    ? `<td class="gen-sel-col"><input type="checkbox" data-select-job="${job.id}"${checked ? ' checked' : ''}${selectable ? '' : ' disabled title="仅可勾选未重投过的本地失败作业"'} aria-label="选择作业 #${job.id}"></td>`
     : '';
   return `
     <tr data-job="${job.id}"${orphan ? ' data-orphan="1"' : ''}${batchSelectMode && checked ? ' class="is-selected"' : ''}>
@@ -142,6 +147,9 @@ function rowHtml(job) {
       <td>${escapeHtml(job.execution_mode_label || MODES[job.execution_mode] || job.execution_mode)}
         <span class="t-desc" title="${escapeHtml(job.provider_code + '/' + job.model_code)}">${escapeHtml(job.provider_code)} / ${escapeHtml(job.model_code)}</span></td>
       <td>${statusChip(job.status, job.status_label)}
+        ${job.status === 'needs_attention' ? '<span class="t-desc">结果待核对</span>' : ''}
+        ${['starting', 'running', 'cancel_requested'].includes(job.status)
+          ? `<span class="t-desc">${escapeHtml(progressText(signal))}</span>` : ''}
         ${job.retry_of_job_id ? `<span class="t-desc">重试 #${job.retry_of_job_id}</span>` : ''}
         ${job.retry_count ? `<span class="t-desc">已被重试 ${job.retry_count} 次</span>` : ''}</td>
       <td class="r">${jobCostCell(job)}</td>
@@ -152,36 +160,6 @@ function rowHtml(job) {
         ${actionReconcile}${actionCancel}${actionRetry}
       </td>
     </tr>`;
-}
-
-function jobCostCell(job) {
-  if (job.execution_mode === 'local') {
-    // 与云端那一支同样的两行结构：<b>金额</b> + <span class="t-desc">地点</span>。
-    // 原来这里是「¥0 · 本地」一行带分隔点，云端是「¥0.04」+「待核对」两行——
-    // 同一列两种排版，扫下来像两套东西。现在两边都是「金额在上、说明在下」。
-    return '<b>¥0</b><span class="t-desc">本地</span>';
-  }
-  if (job.cost_micros == null && job.actual_cost_micros == null) {
-    return '<span class="chip amber">待补价</span>';
-  }
-  // 人核对过就以实际金额为准；预计与实际差额单独标出来，不让两笔混成一个数
-  if (job.actual_cost_micros != null) {
-    const actual = money(job.actual_cost_micros, job.currency);
-    const delta = job.delta_micros;
-    const deltaText = delta == null || delta === 0 ? ''
-      : ` · 较预计 ${delta > 0 ? '+' : ''}${money(delta, job.currency)}`;
-    return `<b>${actual}</b><span class="t-desc">已核对${escapeHtml(deltaText)}</span>`;
-  }
-  const amount = money(job.cost_micros, job.currency);
-  if (job.billable_status === 'not_billable') {
-    return `<span class="t-dim">预计 ${amount}</span>
-      <span class="t-desc">不计费</span>`;
-  }
-  // 账单中文标签**以服务端 `billable_status_label` 为准**；下面这行兜底
-  // 只在遇到不带该字段的旧响应时生效，新数据一律读后端那份，不在这里另立说法。
-  const note = job.billable_status_label
-    || (job.billable_status === 'known' ? '已确认' : '待核对');
-  return `<b>${amount}</b><span class="t-desc">${note}</span>`;
 }
 
 function emptyHtml() {
@@ -225,10 +203,8 @@ function pagerData() {
   if (!total && !loaded) return null;
   const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
   const current = Math.min(Math.max(1, state.page), totalPages);
-  const auditOnly = state.projectId === '__orphan__';
-  const visible = auditOnly
-    ? state.jobs.filter((j) => j.project_id == null).length
-    : (showOrphanJobs ? state.jobs.length : state.jobs.filter((j) => j.project_id != null).length);
+  const auditOnly = state.projectId === ORPHAN;
+  const visible = auditOnly || showOrphanJobs ? loaded : state.jobs.filter(j => j.project_id != null).length;
   const hiddenOrphans = auditOnly ? 0 : loaded - visible;
   const infoText = (auditOnly
     ? `第 ${current} / ${totalPages} 页 · 本页 ${visible} 条无主作业 · 共 ${total} 条`
@@ -266,45 +242,29 @@ function pagerHtml() {
 function statsHtml() {
   const q = state.worker?.queue;
   const costs = state.costs;
-  const pending = (costs?.currencies || []).reduce((n, c) => n + c.pending, 0);
-  const unpriced = costs?.unpriced_jobs || 0;
-  // 「当前筛选」只是**这一页拿到的行数**，队列请求带着 limit 100（`generate.js:562`）。
-  // 作业超过 100 条时，那个数字会停在 100 而看起来像"总共就这些"——
-  // 正是在最需要知道"积压了多少"的时候骗人。补上真数就能分开"就这些"和"还有"。
-  //
-  // 但 `total_jobs` **只按项目过滤**（`jobs_parts/cost.py` 的 `cost_summary`
-  // 走的是 `_scope(project_ids)`），它不知道 `q`／`status`／`capability`／`mode`。
-  // 所以一旦有额外筛选，两者口径就不是一回事（"共 N" 会变成项目总数，
-  // 而显示的是搜索结果），那种情况下宁可不显示，也不能给假分母。
-  const matched = state.projectId === '__orphan__'
-    ? state.jobs.filter((j) => j.project_id == null).length
-    : (Number.isFinite(Number(state.total)) && state.total > 0 ? state.total : state.jobs.length);
+  const extra = state.projectId === ORPHAN || !costs ? '' : `
+    <span class="gen-stat"><b>${machineTime(costs.local?.elapsed_ms)}</b> 本地机时</span>`;
+  const current = state.error || !state.jobs.length ? '' :
+    `<span class="note" data-page-costs>当前页 · ${escapeHtml(countText(pageCounts(state.jobs)))}</span>`;
   return `
-    <span class="gen-stat"><b>${q?.queued ?? '—'}</b> 等待</span>
-    <span class="gen-stat"><b>${q?.running ?? '—'}</b> 运行</span>
-    <span class="gen-stat" title="符合当前筛选条件的作业总数"><b>${state.error ? '—' : matched}</b> 当前匹配</span>
-    <span class="gen-stat" title="云端费用待对账笔数（与作业运行状态的「待核对」不同）"><b>${costs ? pending : '—'}</b> 笔待对账</span>
-    <span class="gen-stat"><b>${costs ? machineTime(costs.local?.elapsed_ms) : '—'}</b> 本地机时</span>
-    ${unpriced ? `<span class="chip amber">${unpriced} 笔云端作业没记价</span>` : ''}`;
+    <span class="gen-stat"><b>${q?.queued ?? '—'}</b> 全机等待</span>
+    <span class="gen-stat"><b>${q?.running ?? '—'}</b> 全机运行</span>
+    <span class="gen-stat" title="符合当前筛选条件的作业总数"><b>${state.error ? '—' : state.total}</b> 当前匹配</span>${extra}${current}`;
 }
 
-// 队列告警条。这些是"现在可能卡住了"的事实，不是新状态——
-// 处置仍然是人取消或 worker 自己的 deadline 生效，界面不替它落 failed。
 function alertsHtml() {
-  const alerts = state.worker?.alerts || [];
-  if (!alerts.length) return '';
-  return `<div class="gen-alerts">${alerts.map((a) => `
-    <div class="gen-alert ${a.level === 'bad' ? 'bad' : 'warn'}">
-      <span class="chip ${a.level === 'bad' ? 'red' : 'amber'}">${escapeHtml(alertLabel(a.code))}</span>
-      <span>${escapeHtml(a.text)}</span>
-    </div>`).join('')}</div>`;
+  const alerts = workerAlerts(state.worker?.alerts || [], {
+    readJobs: store.can('job:read'), monitor: canVisit('models'),
+  });
+  return alerts.length ? `<div class="gen-alerts">${alerts.join('')}</div>` : '';
 }
 
 function costHtml() {
+  if (state.projectId === ORPHAN) return '<p class="note">无主作业不汇总项目费用。可打开单条作业查看原始成本记录。</p>';
   const costs = state.costs;
   if (!costs) return skeleton(2, 'card');
   const local = costs.local || { jobs: 0 };
-  if (!costs.currencies.length && !local.jobs) {
+  if (!costs.total_jobs && !costs.currencies.length && !local.jobs && !costs.unpriced_jobs) {
     return `<div class="empty">
       <div class="empty-t">还没有花费</div>
       <p>第一条作业跑完，这里就会按币种和能力自动汇总。项目中心只显示累计数，明细只在这一页。</p>
@@ -314,7 +274,7 @@ function costHtml() {
     <div class="cost-tile">
       <div class="cost-top"><span>${escapeHtml(c.currency)}</span>
         <b>${money(c.total_micros, c.currency)}</b></div>
-      <div class="cost-meta">${c.jobs} 笔 · 其中待对账 ${c.pending} 笔</div>
+      <div class="cost-meta">${c.jobs} 笔 · 其中费用待对账 ${c.pending} 笔</div>
       <div class="cost-caps">
         ${c.by_capability.map((x) => `<span class="cost-cap">
           <span>${escapeHtml(x.capability_label)}</span>
@@ -332,27 +292,26 @@ function costHtml() {
       </div>
       <p class="cost-note">数字来自 worker 的 getrusage；峰值内存是进程生命周期峰值，不是单条作业独占。</p>
     </div>` : '';
-  return `<div class="cost-grid">${tiles}${localTile}</div>
-    <p class="note cost-caliber"><b>口径</b>：Job 记单价 × 量，本表只汇总、不能手改。
-      多币种分桶，不跨币种相加；失败不把成本清零，待核对就是待核对。
-      本地作业记 0 元，但保留机时——它是判断"产能溢出该不该转云端"的依据。</p>`;
+  return `<p class="note cost-caliber" data-ledger-counts>${state.projectId ? '所选项目' : '全部可见作业'} · ${escapeHtml(countText(costs))}</p>
+    ${tiles || localTile ? `<div class="cost-grid">${tiles}${localTile}</div>` : '<p class="note cost-caliber">没有可汇总金额，请查看原单。</p>'}
+    <p class="note cost-caliber">同币种优先计入实付，其余采用已登记的报价。不计费和未定价的作业不计入合计。
+      结果、费用和缺价分别统计，同一笔可以同时出现。本地作业只统计机时。</p>`;
 }
 
 function filtersHtml() {
-  // 「无主（项目已删除）」是前端专用哨兵值：后端不认识它，请求时不传 project_id，
-  // 拿到全量后在前端筛出 project_id 为空的那批。为一个纯展示分组去改接口不划算，
-  // 而且那条语义本来就只有管理员拿得到（access.ensure 对 NULL 只放行管理员）。
-  const orphanOpt = `<option value="__orphan__"` + (state.projectId === '__orphan__' ? ' selected' : '') + '>无主（项目已删除）</option>';
+  const orphanOpt = store.isManager
+    ? `<option value="${ORPHAN}" ${state.projectId === ORPHAN ? 'selected' : ''}>无主（项目已删除）</option>` : '';
   const projectOpts = [`<option value="">全部项目</option>`, orphanOpt]
     .concat(store.projects.map((p) => `<option value="${p.id}" ${String(p.id) === state.projectId ? 'selected' : ''}>${escapeHtml(p.name)}${p.status === 'archived' ? '（已归档）' : ''}</option>`));
   const statusOpts = [
     ['', '全部状态'],
     ['queued', '等待中'],
-    ['starting,running,cancel_requested', '进行中'],
+    [RUNNING_STATUS, '进行中'],
     ['succeeded', '已成功'],
     ['failed', '已失败'],
     ['cancelled', '已取消'],
-    ['needs_attention', '待核对'],
+    ['needs_attention', '结果待核对'],
+    ...recoveryOptions(),
   ].map(([v, l]) => `<option value="${v}" ${v === state.status ? 'selected' : ''}>${l}</option>`);
   const capOpts = [['', '全部能力']].concat(Object.entries(CAPS))
     .map(([v, l]) => `<option value="${v}" ${v === state.capability ? 'selected' : ''}>${l}</option>`);
@@ -371,9 +330,24 @@ function filtersHtml() {
 export default {
   async render() {
     const listStatus = takeJobListStatus();
-    if (listStatus) {
+    // 换账号或收回管理权限时，不能沿用旧列表、费用、告警和返回位置。
+    const owner = String(store.user?.id) + '/' + store.isManager;
+    if (scopeOwner !== owner || listStatus) {
+      scopeOwner = owner;
+      alertOrigin = null;
+      Object.assign(state, { projectId: '', status: '', mode: '', capability: '', q: '', page: 1,
+        costs: null, worker: null });
+      selectedJobIds.clear();
+      showSupersededJobs = false;
+      showOrphanJobs = false;
+      Object.assign(state, { anchorId: null, jobs: [], total: 0, paging: false, error: null });
+    }
+    if (listStatus?.recovery) {
+      Object.assign(state, { status: `recovery-${listStatus.recovery}`, projectId: String(listStatus.projectId),
+        capability: '', mode: '', q: '', page: 1 });
+    } else if (listStatus) {
       const normalized = listStatus === 'queued,starting,running,cancel_requested'
-        ? 'starting,running,cancel_requested' : listStatus;
+        ? RUNNING_STATUS : listStatus;
       Object.assign(state, { status: normalized, projectId: '', capability: '', mode: '', q: '', page: 1 });
     }
     const canSubmit = store.can('job:submit');
@@ -394,16 +368,21 @@ export default {
       <div class="asset-stats gen-stats" id="gen-stats"></div>
 
       <div id="gen-alerts"></div>
+      <div class="queue-origin" id="gen-alert-return" ${alertOrigin ? '' : 'hidden'}>
+        <span>告警定位 · 仅列出有权限查看的作业，全机数量可能更高。</span>
+        <button type="button" class="btn xs" data-return-queue>返回原筛选</button>
+      </div>
       <div id="gen-rework-drafts"></div>
 
       <div class="card">
         <div class="gen-filters">${filtersHtml()}</div>
+        <div class="gen-recovery" hidden><span></span><button class="btn xs" data-back-production>返回项目工作台</button></div>
         ${canSubmit ? `<div class="card-body" id="gen-batch-bar" style="padding:8px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap"${batchSelectMode ? '' : ' hidden'}>
-          <b id="gen-batch-selected-count" style="font-size:13px">已选 ${selectedJobIds.size} 项</b>
+          <b id="gen-batch-selected-count" style="font-size:var(--ui-size-dense)">已选 ${selectedJobIds.size} 项</b>
           <button type="button" class="btn xs" id="gen-batch-select-shown">全选当前页可重试</button>
           <button type="button" class="btn xs" id="gen-batch-clear-sel">清空选择</button>
           <button type="button" class="btn xs primary" id="gen-batch-retry-btn"${selectedJobIds.size ? '' : ' disabled'}>${selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选'}</button>
-          <span class="t-dim" style="font-size:12px">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span>
+          <span class="t-dim" style="font-size:var(--ui-size-aux)">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span>
         </div>` : ''}
         <div id="gen-error"></div>
         <div class="table-wrap">
@@ -427,11 +406,11 @@ export default {
 
       <div class="card mt-card" >
         <div class="card-head"><h2>成本账</h2>
-          <span class="sub">由 Job 汇总，不可手改</span></div>
+          <span class="sub" id="gen-cost-scope"></span></div>
         <div id="gen-cost">${skeleton(2, 'card')}</div>
       </div>
 
-      <div class="drawer" id="gen-drawer" hidden tabindex="-1">
+      <div class="drawer ui-panel" id="gen-drawer" hidden tabindex="-1">
         <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="gen-drawer-title">
           <div class="drawer-head">
             <div><h2 id="gen-drawer-title">作业</h2><div id="gen-drawer-sub"></div></div>
@@ -441,7 +420,7 @@ export default {
         </div>
       </div>
 
-      <div class="modal" id="job-modal" hidden>
+      <div class="modal ui-panel" id="job-modal" hidden>
         <div class="modal-box wide">
           <div class="modal-head neutral">提交作业</div>
           <div class="modal-body">
@@ -502,7 +481,7 @@ export default {
         </div>
       </div>
 
-      <div class="modal" id="profile-modal" hidden>
+      <div class="modal ui-panel" id="profile-modal" hidden>
         <div class="modal-box wide">
           <div class="modal-head neutral">参数模板</div>
           <div class="modal-body">
@@ -544,7 +523,7 @@ export default {
         </div>
       </div>
 
-      <div class="modal" id="reconcile-modal" hidden>
+      <div class="modal ui-dialog ui-form" id="reconcile-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral" id="rc-title">核对云端作业</div>
           <div class="modal-body">
@@ -556,7 +535,7 @@ export default {
                 <option value="succeeded">确认可用</option>
                 <option value="failed">确认不可用</option>
               </select>
-              <label for="rc-amount">实际金额（元）</label>
+              <label for="rc-amount">实际金额</label>
               <input id="rc-amount" class="ctl" type="number" min="0" step="0.000001"
                      placeholder="确认结果时必填；不确定就选继续待核对">
               <label for="rc-note">备注</label>
@@ -586,6 +565,21 @@ export default {
     const stats = root.querySelector('#gen-stats');
     const alerts = root.querySelector('#gen-alerts');
     const cost = root.querySelector('#gen-cost');
+    const costScope = root.querySelector('#gen-cost-scope');
+    const returnBar = root.querySelector('#gen-alert-return');
+    const returnButton = returnBar.querySelector('button');
+    let alertSource = null;
+
+    function focusAlert(key) {
+      const item = [...alerts.querySelectorAll('[data-alert-key]')].find(el => el.dataset.alertKey === key);
+      (item?.querySelector('button') || root.querySelector('#gen-refresh'))?.focus({ preventScroll: true });
+    }
+
+    function showCostScope() {
+      costScope.textContent = state.projectId === ORPHAN ? '单条查阅'
+        : (state.projectId ? '所选项目' : '全部可见作业') + ' · 不随状态、搜索或分页变化';
+    }
+    showCostScope();
     const errorHost = root.querySelector('#gen-error');
     const drawer = root.querySelector('#gen-drawer');
     const drawerBody = root.querySelector('#gen-drawer-body');
@@ -593,6 +587,18 @@ export default {
     const profileModal = root.querySelector('#profile-modal');
     const reconcileModal = root.querySelector('#reconcile-modal');
     let openJobId = null;
+    let drawerJob = null;
+    const recoveryBox = root.querySelector('.gen-recovery');
+    const back = recoveryBox.querySelector('[data-back-production]');
+    back.addEventListener('click', () => gotoEntry({ module: 'production' }));
+    function showRecoveryScope() {
+      const hint = recoveryHelp(state.status);
+      recoveryBox.hidden = !hint;
+      recoveryBox.querySelector('span').textContent = hint;
+      back.hidden = state.projectId !== String(store.currentId);
+      root.querySelector('#gen-show-superseded').closest('label').hidden = !!hint;
+    }
+    showRecoveryScope();
     bindArtifactRetry(drawerBody, () => openJobId);
     let drawerRequest = null;
     // 提交中标志：挡住"从点击到按钮变灰"之间的第二下点击（云端重复计费）。
@@ -678,7 +684,9 @@ export default {
       if (!alive()) return;
       paintWorker();
       setHtmlIfChanged(stats, statsHtml());
+      const active = document.activeElement?.closest?.('#gen-alerts [data-alert-key]');
       setHtmlIfChanged(alerts, alertsHtml());
+      if (active && !active.isConnected) focusAlert(active.dataset.alertKey);
       paintError();
       // 按「有没有所属项目」拆两批：
       //   有项目的 —— 日常要看的那批，默认全显示；
@@ -690,9 +698,9 @@ export default {
       const orphans = state.jobs.filter((j) => j.project_id == null);
       // 选了「无主（项目已删除）」就只看这一批：这时的列表本来就是审计视图，
       // 不再折叠，也不用再给一行「点开看」。
-      const auditOnly = state.projectId === '__orphan__';
+      const auditOnly = state.projectId === ORPHAN;
       if (auditOnly) showOrphanJobs = true;
-      const shown = auditOnly ? orphans : showOrphanJobs ? state.jobs : live;
+      const shown = auditOnly || showOrphanJobs ? state.jobs : live;
       if (orphanBar) {
         const parts = [];
         if (!state.error && orphans.length && !auditOnly) {
@@ -712,15 +720,16 @@ export default {
         setHtmlIfChanged(rows, '');
         // 只有孤儿作业、又收着的时候，别说「队列是空的」——那是在骗人
         setHtmlIfChanged(empty, (orphans.length && !showOrphanJobs)
-          ? emptyBox('这个范围内只有无主作业',
+          ? emptyBox('本页只有无主作业',
               `<p>${orphans.length} 条所属项目已删除的作业收在下面，点开看。</p>`)
-          : auditOnly && state.jobs.length < state.total
-            ? emptyBox('已读取的作业中没有无主记录', '<p>可以继续查看更早的作业。</p>') : emptyHtml());
+          : auditOnly ? emptyBox('没有匹配的无主作业',
+              '<p>可调整状态和搜索条件。</p><button class="btn sm" data-clear-filters>清除筛选</button>') : emptyHtml());
       } else {
         setHtmlIfChanged(empty, '');
         // 走 animateRows：仅当列表 HTML 真实发生变化时才重画与播淡入动画，
         // 避免每 3 秒轮询在内容未变化时无谓闪烁跳动。
-        const nextRowsHtml = shown.map(rowHtml).join('');
+        const signals = new Map((state.worker?.running_jobs || []).map(j => [j.id, j.progress_signal]));
+        const nextRowsHtml = shown.map(job => rowHtml(job, signals.get(job.id))).join('');
         if (lastHtmlMap.get(rows) !== nextRowsHtml) {
           lastHtmlMap.set(rows, nextRowsHtml);
           animateRows(rows, () => { rows.innerHTML = nextRowsHtml; }, 'data-job');
@@ -769,6 +778,7 @@ export default {
      *  轮询**不能**走这一条（它每 3 秒跑一次，走一次就把翻页打回原点）。
      */
     function resetPaging() {
+      selectedJobIds.clear();
       filterRevision++;
       refreshController?.abort();
       pagingError = '';
@@ -777,6 +787,17 @@ export default {
       state.paging = false;
       state.total = 0;
       state.jobs = [];
+      state.costs = null;
+      costError = '';
+      clearTimeout(searchTimer);
+      syncBatchBar(root);
+      // 不能在新条件下短暂显示上一范围的数据，尤其是切换无主作业时。
+      setHtmlIfChanged(rows, '');
+      setHtmlIfChanged(empty, '');
+      setHtmlIfChanged(moreHost, '');
+      setHtmlIfChanged(stats, '');
+      setHtmlIfChanged(cost, '');
+      costScope.textContent = '';
     }
 
     async function refresh({ quiet = false } = {}) {
@@ -787,21 +808,13 @@ export default {
       const controller = new AbortController();
       refreshController = controller;
       const options = { signal: controller.signal };
+      showRecoveryScope();
+      showCostScope();
+      const query = queueQuery(state, showSupersededJobs);
       try {
-        const offset = Math.max(0, (state.page - 1) * state.pageSize);
         const [jobsResult, costsResult, workerResult] = await Promise.allSettled([
-          api.jobs({
-            // __orphan__ 是前端哨兵值，别传给后端（它不认识，会当成项目 id）
-            project_id: state.projectId === '__orphan__' ? '' : state.projectId,
-            status: state.status,
-            capability: state.capability, execution_mode: state.mode,
-            q: state.q, limit: state.pageSize, offset,
-            before_id: (state.page > 1 && state.anchorId) ? state.anchorId : undefined,
-            hide_superseded: (!state.q && !showSupersededJobs) ? 'true' : undefined,
-          }, options),
-          // 成本汇总同样不能吃哨兵值：__orphan__ 传给后端会 404。
-          // 无主作业不进任何项目的账（迁移 0039 的口径），所以这里传 undefined。
-          api.jobCosts(state.projectId === '__orphan__' ? undefined : (state.projectId || undefined), options),
+          api.jobs(query, options),
+          query.orphan_only ? null : api.jobCosts(state.projectId || undefined, options),
           store.readWorker(options),
         ]);
         if (!alive() || revision !== filterRevision) return;
@@ -810,6 +823,9 @@ export default {
         costError = costsResult.status === 'rejected' ? (costsResult.reason?.message || '连接失败') : '';
         if (jobsResult.status === 'rejected') throw jobsResult.reason;
         const page = jobsResult.value;
+        if (query.orphan_only && page.items.some(j => j.project_id != null)) {
+          throw new Error('当前服务尚未支持无主作业筛选，请更新服务后再试。');
+        }
         const total = Number(page.total || 0);
         const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
         if (state.page > totalPages) {
@@ -821,6 +837,9 @@ export default {
           state.anchorId = page.items.length ? (Number(page.items[0].id) + 1) : null;
         }
         state.jobs = page.items;
+        for (const job of page.items) {
+          if (!canBatchRetry(job)) selectedJobIds.delete(job.id);
+        }
         state.total = total || state.jobs.length;
         state.paging = false;
         pagingError = '';
@@ -849,10 +868,6 @@ export default {
     }
 
     /* ---------- 抽屉 ---------- */
-    function kv(label, value) {
-      return `<div class="kv"><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`;
-    }
-
     function drawerLoading(id) {
       if (!alive()) return;
       root.querySelector('#gen-drawer-title').textContent = `作业 #${id}`;
@@ -925,40 +940,6 @@ export default {
 
     function drawerHtml(job, logs, arts, diag) {
       const res = job.resources || {};
-      const price = job.unit_price_micros == null ? '—'
-        : `${money(job.unit_price_micros, job.currency)} / ${unitLabel(job.unit)}`;
-      const cloudCost = job.execution_mode === 'cloud' ? `
-        ${kv('预计记账', job.cost_micros == null ? '待补价' : money(job.cost_micros, job.currency))}
-        ${kv('账单状态', `<span class="chip ${job.billable_status === 'pending_reconciliation'
-          ? 'amber' : job.billable_status === 'known' ? 'green' : 'gray'}">${escapeHtml(job.billable_status_label)}</span>`)}
-        ${job.actual_cost_micros != null ? kv('实际金额（已核对）',
-          `<b>${money(job.actual_cost_micros, job.currency)}</b>`
-          + (job.delta_micros ? ` <span class="t-desc">较预计 ${job.delta_micros > 0 ? '+' : ''}${money(job.delta_micros, job.currency)}</span>` : '')) : ''}
-        ${job.reconciled_at ? kv('核对人 / 时间',
-          `${escapeHtml(job.reconciled_by_name || '—')} · ${escapeHtml(String(job.reconciled_at).slice(0, 16))}`) : ''}
-        ${job.reconcile_note ? kv('核对备注', escapeHtml(job.reconcile_note)) : ''}
-        ${kv('数量', `${job.quantity ?? '—'} ${unitLabel(job.unit)}`)}
-        ${kv('提交时单价', price)}
-        ${kv('币种', escapeHtml(job.currency || '—'))}
-        ${kv('定价来源', escapeHtml(job.pricing_snapshot?.source || '—'))}
-        ${kv('确认时间', escapeHtml(job.pricing_snapshot?.confirmed_at || '—'))}` : `
-        ${kv('计费', '本地作业不计费（记 0 元）')}
-        ${job.rental_cost_micros != null ? kv('参考算力成本',
-          `${money(job.rental_cost_micros, job.rental_currency || 'CNY')}（${escapeHtml(job.rental_gpu_name || '算力节点')} · ${money(job.rental_hourly_price_micros, job.rental_currency || 'CNY')}/h）`) : ''}
-        ${kv('机时', duration(res.wall_ms ?? job.elapsed_ms))}
-        ${kv('worker CPU', res.cpu_ms == null ? '—' : duration(res.cpu_ms))}
-        ${kv('模型子进程 CPU', res.child_cpu_ms == null ? '—' : duration(res.child_cpu_ms))}
-        ${kv('worker 峰值内存', res.max_rss_kb == null ? '—' : `${Math.round(res.max_rss_kb / 1024)} MB`)}
-        ${kv('子进程峰值内存', res.child_max_rss_kb == null ? '—' : `${Math.round(res.child_max_rss_kb / 1024)} MB`)}`;
-
-      const err = job.error_code ? `<div class="drawer-err">
-        <b>${escapeHtml(job.error_label || job.error_code)}</b>
-        <span class="t-dim">${escapeHtml(job.error_code)}</span>
-        ${job.error_message?.length > 160
-          ? `<details><summary>查看完整错误</summary><p>${escapeHtml(job.error_message)}</p></details>`
-          : `<p>${escapeHtml(job.error_message || '没有更多说明')}</p>`}</div>` : '';
-      const attention = job.attention_reason ? `<div class="drawer-err warn">
-        <b>待核对原因</b><p>${escapeHtml(job.attention_reason)}</p></div>` : '';
       const canMarkAttention = job.execution_mode === 'cloud'
         && ['succeeded', 'failed'].includes(job.status);
       // 四个动作按"这条接口到底要哪个权限点"显隐。打开抽屉只要 job:read，
@@ -970,8 +951,7 @@ export default {
       // 与列表同一口径：服务端说能不能，前端只说「你有没有这个权限」。
       const cancelable = typeof job.cancelable === 'boolean'
         ? job.cancelable : JOB_ACTIVE.includes(job.status);
-      const retryable = typeof job.retryable === 'boolean'
-        ? job.retryable : JOB_FINISHED_BAD.includes(job.status);
+      const retryable = canRetry(job);
       const retryTitle = job.retry_hint ? ` title="${escapeHtml(job.retry_hint)}"` : '';
       const actions = [
         job.segment_source && canAct && job.project_id && job.episode_id
@@ -979,13 +959,13 @@ export default {
         canOpenIssue(job)
           ? `<button type="button" class="btn" data-rework-issue="${job.rework_issue_id}">查看原问题 #${job.rework_issue_id}</button>` : '',
         cancelable && canCancel
-          ? `<button class="btn" data-cancel="${job.id}">取消作业</button>` : '',
-        job.status === 'needs_attention' && canAct
-          ? `<button class="btn primary" data-reconcile="${job.id}">核对账单</button>` : '',
+          ? `<button class="btn" id="gen-drawer-cancel-${job.id}" data-cancel="${job.id}">取消作业</button>` : '',
+        job.status === 'needs_attention' && job.execution_mode === 'cloud' && canAct
+          ? `<button class="btn primary" id="gen-drawer-reconcile-${job.id}" data-reconcile="${job.id}">核对账单</button>` : '',
         retryable && canAct
-          ? `<button class="btn" data-retry="${job.id}"${retryTitle}>重试（新建一行）</button>` : '',
+          ? `<button class="btn" id="gen-drawer-retry-${job.id}" data-retry="${job.id}"${retryTitle}>重试（新建一行）</button>` : '',
         canMarkAttention && canAct
-          ? `<button class="btn" data-attention="${job.id}">标记待核对</button>` : '',
+          ? `<button class="btn" id="gen-drawer-attention-${job.id}" data-attention="${job.id}">标记待核对</button>` : '',
       ].filter(Boolean).join('');
       // 动作区空着有两种原因，不能拿同一句话糊过去：一种是"这条已经跑完了"，
       // 另一种是"你能看，但这个档位不让你动"。后者不写出来，人只会对着空白反复点。
@@ -1006,8 +986,8 @@ export default {
             ? `<button type="button" class="btn" data-compare-rework="${job.id}"
                 data-shot="${job.shot_id}" data-episode="${job.episode_id ?? ''}">对比返工前后</button>` : ''}
         </div>
-        ${err}
-        ${attention}
+        ${recoveryTrail(job)}
+        ${jobErrorHtml(job)}
         ${diagnosisHtml(diag)}
         <div class="kv-grid">
           ${kv('状态', statusChip(job.status, job.status_label, true))}
@@ -1022,11 +1002,10 @@ export default {
           ${kv('耗时 / 返回码', `${duration(job.elapsed_ms)} · ${job.return_code ?? '—'}`)}
           ${kv('第几次尝试', `第 ${job.attempt || 1} 次`)}
           ${kv('重试自', job.retry_of_job_id ? `#${job.retry_of_job_id}` : '—')}
-          ${kv('已被重试', job.retry_count ? `${job.retry_count} 次${job.superseded_by_job_id ? `（最新 #${job.superseded_by_job_id}）` : ''}` : '—')}
           ${kv('adapter 版本', escapeHtml(job.adapter_version || '—'))}
         </div>
         <h3 class="drawer-h">成本</h3>
-        <div class="kv-grid">${cloudCost}</div>
+        <div class="kv-grid">${jobCostsHtml(job)}</div>
         ${providerHtml(job, res)}
         <h3 class="drawer-h">提示词</h3>
         <pre class="code-block">${escapeHtml(job.prompt_snapshot || '（无）')}</pre>
@@ -1055,6 +1034,7 @@ export default {
         ]);
         if (drawerRequest !== request || openJobId !== id) return;
         if (!alive()) return;
+        drawerJob = job;
         root.querySelector('#gen-drawer-title').textContent = `作业 #${job.id}`;
         root.querySelector('#gen-drawer-sub').innerHTML =
           `${statusChip(job.status, job.status_label, true)}
@@ -1074,7 +1054,13 @@ export default {
         // 那是比多做一次重画更坏的 bug。用**下标**做键：详情面板每拍结构一致。
         const openDetails = [...drawerBody.querySelectorAll('details')]
           .map((d, i) => (d.open ? i : -1)).filter((i) => i >= 0);
+        // 确认期间也会轮询。稳定 ID 让公用回焦逻辑找到同一作业的同一操作。
+        const activeId = drawerBody.contains(document.activeElement) ? document.activeElement.id : '';
         drawerBody.innerHTML = drawerHtml(job, logs, arts, diag);
+        if (activeId.startsWith('gen-drawer-') && document.activeElement === document.body) {
+          const back = document.getElementById(activeId);
+          if (back && drawerBody.contains(back)) back.focus({ preventScroll: true });
+        }
         if (openDetails.length) {
           const again = drawerBody.querySelectorAll('details');
           for (const i of openDetails) {
@@ -1109,69 +1095,72 @@ export default {
       }
     }
 
-    async function openDrawer(id) {
+    async function openDrawer(id, showLog = false) {
       openJobId = id;
+      drawerJob = null;
+      drawerBody.scrollTop = 0;
       drawer.hidden = false;
       drawer.focus();
       drawerLoading(id);
       await loadDrawer(id);
+      if (showLog && alive() && openJobId === id) {
+        const log = drawerBody.querySelector('.log-block');
+        if (log) drawerBody.scrollTop += log.getBoundingClientRect().top - drawerBody.getBoundingClientRect().top - 60;
+      }
     }
 
     function closeDrawer() {
       drawer.hidden = true;
       openJobId = null;
+      if (alertSource) {
+        focusAlert(alertSource);
+        alertSource = null;
+      }
       if (getParam('generate')) closeDetail('generate');
     }
 
     /* ---------- 取消失败重试 ---------- */
     async function askCancel(id) {
       const ok = await confirmDanger({
-        title: '取消这条作业？',
+        scope: rows, title: '取消这条作业？',
         body: '排队中的现场取消；正在跑的会请求取消，worker 下一次轮询时停下。'
           + '云端作业如果已经发出请求，供应商仍可能计费——成本会留在账上，不会因为取消归零。',
         okText: '取消作业', danger: true,
       });
-      if (!ok) return;
+      if (!ok || !alive() || signal.aborted) return;
       if (await run('取消作业', () => api.cancelJob(id))) {
         await refresh();
         if (openJobId === id) openDrawer(id);
       }
     }
 
-    async function askRetry(id) {
+    const previewing = new Set();
+    async function askRetry(id, origin) {
+      if (previewing.has(id)) return;
+      const inDrawer = drawer.contains(origin);
+      const revision = filterRevision;
+      previewing.add(id);
       // 先取预览：云端重试会多一笔预计计费，不弹这一屏，重试就只是"再点一次"
       let preview;
-      const ready = await run('读取重试预览', async () => { preview = await api.retryPreview(id); });
-      if (!ready || !alive()) return;
-      const chainRows = (preview.chain || []).map((c) =>
-        `<tr><td>#${c.id}</td><td>${escapeHtml(c.status_label)}</td>
-         <td>第 ${c.attempt} 次</td>
-         <td>${c.cost_micros ? money(c.cost_micros, preview.currency) : '—'}</td></tr>`).join('');
-      const body = `
-        <p>${escapeHtml(preview.warning || '')}</p>
-        <p class="t-dim">${escapeHtml(preview.provider_code)} / ${escapeHtml(preview.model_code)}
-          · ${escapeHtml(preview.prompt_preview || '（无提示词）')}</p>
-        ${chainRows ? `<div class="table-wrap"><table class="retry-chain"><thead><tr>
-          <th>作业</th><th>状态</th><th>尝试</th><th>记账</th></tr></thead>
-          <tbody>${chainRows}</tbody></table></div>
-          <p class="t-dim">这一串合计 ${money(preview.chain_total_micros, preview.currency)}，
-          其中 ${preview.chain_pending} 笔待核对。</p>` : ''}
-        <p>重试会<b>新建一行</b>并继承参数快照，原行的日志、耗时、错误一个字段都不动。</p>`;
-      const ok = await confirmDanger({
-        title: preview.may_charge_again
-          ? '重试会再走一次云端调用'
-          : (preview.submission_uncertain ? '已核对 ComfyUI 队列，确认重新提交？' : '重试这条作业？'),
-        body,
-        okText: preview.may_charge_again
-          ? '仍要重试（可能再计费）'
-          : (preview.submission_uncertain ? '已核对，确认重新提交' : '重试'),
-        danger: !!(preview.may_charge_again || preview.submission_uncertain),
-      });
-      if (!ok) return;
-      if (!(await run('重试', () => api.retryJob(id, { confirmUncertain: !!preview.submission_uncertain })))) return;
+      try {
+        const ready = await run('读取重试预览', async () => { preview = await api.retryPreview(id); });
+        if (!ready || !alive() || revision !== filterRevision || signal.aborted) return;
+        if (inDrawer ? openJobId !== id || drawer.hidden : !state.jobs.some(job => job.id === id)) return;
+      } finally {
+        previewing.delete(id);
+      }
+      const ok = await confirmJobRetry(preview, inDrawer ? drawer : rows, origin);
+      if (!ok || !alive() || signal.aborted || revision !== filterRevision) return;
+      const current = inDrawer ? (openJobId === id && !drawer.hidden ? drawerJob : null)
+        : state.jobs.find(job => job.id === id);
+      if (!current || current.id !== id || !canRetry(current) || !store.can('job:submit')) return;
+      let submitted;
+      if (!(await run('重试', async () => {
+        submitted = await api.retryJob(id, { confirmUncertain: !!preview.submission_uncertain });
+      }))) return;
       await refresh();
-      const latest = state.jobs.find((j) => j.retry_of_job_id === id);
-      if (latest) openDrawer(latest.id);
+      // 失败筛选会立刻排除新入队的行，直接打开服务端回执中的作业。
+      if (alive() && submitted?.id) openDrawer(submitted.id);
     }
 
     /* ---------- 云端账单核对 ---------- */
@@ -1183,12 +1172,14 @@ export default {
       root.querySelector('#rc-title').textContent = `核对云端作业 #${job.id}`;
       root.querySelector('#rc-meta').innerHTML =
         `${escapeHtml(job.provider_code)} / ${escapeHtml(job.model_code)}
-         · 预计 ${job.cost_micros == null ? '待补价' : money(job.cost_micros, job.currency)}
+         · 预计 ${money(job.cost_micros, job.currency)}
          · 请求 ID ${escapeHtml(job.provider_request_id || '—')}`;
       root.querySelector('#rc-decision').value = 'pending';
-      // 实际金额默认填预计值方便核对，但人必须自己确认或改；不替人断定
+      root.querySelector('label[for="rc-amount"]').textContent =
+        `实际金额（${job.currency?.trim() || '币种未登记'}）`;
+      // 报价留在上方供对照。只有此前填过的实际金额能预填，避免把预计当成实付。
       root.querySelector('#rc-amount').value =
-        job.cost_micros == null ? '' : String(job.cost_micros / 1_000_000);
+        job.actual_cost_micros == null ? '' : String(job.actual_cost_micros / 1_000_000);
       root.querySelector('#rc-note').value = '';
       root.querySelector('#rc-error').textContent = '';
       root.querySelector('#rc-decision').focus();
@@ -1927,13 +1918,50 @@ export default {
     }
 
     /* ---------- 事件绑定 ---------- */
+    alerts.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const { monitorTarget, gotoJob, jobStatus } = button.dataset;
+      const source = button.closest('[data-alert-key]').dataset.alertKey;
+      if (monitorTarget && canVisit('models')) {
+        gotoEntry({ module: 'models', sub: 3, onEnter: () => markMonitorTarget(monitorTarget, userId) });
+        return;
+      }
+      if (!store.can('job:read')) return;
+      if (gotoJob) {
+        alertSource = source;
+        void openDrawer(Number(gotoJob), button.hasAttribute('data-show-log'));
+      } else if (jobStatus) {
+        alertOrigin ??= { ...rememberQueue(state, showSupersededJobs, showOrphanJobs), source };
+        resetPaging();
+        Object.assign(state, { projectId: '', status: jobStatus, capability: '', mode: '', q: '' });
+        showOrphanJobs = showSupersededJobs = false;
+        reflectQueue(root, state, showSupersededJobs);
+        returnBar.hidden = false;
+        returnButton.focus();
+        refresh();
+      }
+    });
+    returnButton.addEventListener('click', () => {
+      if (!alertOrigin) return;
+      const { filters, showHistory, showOrphans, source } = alertOrigin;
+      alertOrigin = null;
+      resetPaging();
+      Object.assign(state, filters);
+      showOrphanJobs = showOrphans;
+      showSupersededJobs = showHistory;
+      reflectQueue(root, state, showHistory);
+      returnBar.hidden = true;
+      focusAlert(source);
+      refresh();
+    });
     root.querySelector('#gen-refresh')?.addEventListener('click', () => refresh());
     root.querySelector('#gen-project')?.addEventListener('change', (e) => {
       resetPaging();
       state.projectId = e.target.value;
       // 切到「无主」时自动展开那批；从「无主」切回别的就收起。
       // 否则人点了筛选却还看到折叠栏，会以为筛错了。
-      showOrphanJobs = state.projectId === '__orphan__';
+      showOrphanJobs = state.projectId === ORPHAN;
       refresh();
     });
     // 无主作业的展开/收起。按钮内容是重画出来的，委托绑在容器上，
@@ -2009,6 +2037,7 @@ export default {
     });
 
     rows.addEventListener('click', (e) => {
+      if (e.target.closest('[data-select-job]')) return;
       const cancel = e.target.closest('[data-cancel]');
       if (cancel) { e.stopPropagation(); askCancel(Number(cancel.dataset.cancel)); return; }
       const reconcile = e.target.closest('[data-reconcile]');
@@ -2019,7 +2048,7 @@ export default {
         return;
       }
       const retry = e.target.closest('[data-retry]');
-      if (retry) { e.stopPropagation(); askRetry(Number(retry.dataset.retry)); return; }
+      if (retry) { e.stopPropagation(); askRetry(Number(retry.dataset.retry), retry); return; }
       const open = e.target.closest('[data-open]');
       if (open) { openDrawer(Number(open.dataset.open)); return; }
       const tr = e.target.closest('tr[data-job]');
@@ -2032,7 +2061,8 @@ export default {
         resetPaging();
         state.q = state.projectId = state.status = state.mode = state.capability = '';
         showOrphanJobs = false;
-        root.querySelectorAll('.gen-filters select, #gen-q').forEach((el) => { el.value = ''; });
+        showSupersededJobs = false;
+        reflectQueue(root, state, showSupersededJobs);
         root.querySelector('#gen-q').focus();
         refresh();
       }
@@ -2049,6 +2079,8 @@ export default {
       if (e.target === drawer) closeDrawer();
     });
     drawerBody.addEventListener('click', (e) => {
+      const attempt = e.target.closest('[data-attempt]');
+      if (attempt) { openDrawer(Number(attempt.dataset.attempt)); return; }
       const compare = e.target.closest('[data-compare-rework]');
       if (compare) {
         gotoEntry({ module: 'shot', shot_id: Number(compare.dataset.shot),
@@ -2060,14 +2092,13 @@ export default {
       if (cancel) { askCancel(Number(cancel.dataset.cancel)); return; }
       const reconcile = e.target.closest('[data-reconcile]');
       if (reconcile) {
-        const j = state.jobs.find((x) => x.id === Number(reconcile.dataset.reconcile));
-        if (j) openReconcile(j);
+        if (drawerJob?.id === Number(reconcile.dataset.reconcile)) openReconcile(drawerJob);
         return;
       }
       const attention = e.target.closest('[data-attention]');
       if (attention) { askAttention(Number(attention.dataset.attention)); return; }
       const retry = e.target.closest('[data-retry]');
-      if (retry) askRetry(Number(retry.dataset.retry));
+      if (retry) askRetry(Number(retry.dataset.retry), retry);
     });
     drawer.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && jobModal.hidden && profileModal.hidden
@@ -2239,7 +2270,7 @@ export default {
       if (genEs) { genEs.close(); genEs = null; }
     };
     if (typeof EventSource !== 'undefined') {
-      genEs = new EventSource(api.eventsStreamUrl(state.projectId || store.currentId || ''));
+      genEs = new EventSource(api.eventsStreamUrl(state.projectId === ORPHAN ? '' : state.projectId || store.currentId || ''));
       genEs.addEventListener('open', () => {
         if (!alive()) { closeGenEs(); return; }
         if (sseBadge) {

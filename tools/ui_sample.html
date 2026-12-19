@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 视频生产平台 · 外观样本</title>
+  <link rel="stylesheet" href="../app/frontend/css/app.css">
+  <link rel="stylesheet" href="../app/frontend/css/ui-dialog.css">
+  <link rel="stylesheet" href="../app/frontend/css/ui-pages.css">
+</head>
+<body>
+<!-- sample -->
+<section id="ui-sample" class="modal ui-dialog" role="dialog" aria-modal="true" aria-labelledby="sample-title">
+  <div class="modal-box">
+    <h2 class="modal-head neutral" id="sample-title">生成预览 · 雨夜旧码头</h2>
+    <div class="modal-body">
+      <p class="t-dim">外观样本　·　第 1 集　第 7 镜</p>
+      <p>雨停了。撑伞人走过长廊，停在最后一级台阶上。镜头跟随他的视线转向远处靠岸的船。</p>
+      <p><span class="chip amber">结果待核对</span> <span class="chip green">实付已核对</span></p>
+      <p>报价 2.00 USD，实付 0.25 USD。查看原任务后再决定是否重试。</p>
+      <p class="form-err">尚未找到可用片段，请检查原任务的回执。</p>
+      <p data-sample-path>项目/雨夜旧码头/分镜/第七镜/镜头运动与光影/production_delivery_journey_000007_final_review_master_v0104.mp4</p>
+      <p class="t-dim">以上均为演示内容，不会发起生成或修改项目。底部按钮只切换样本外观。</p>
+    </div>
+    <footer class="modal-actions">
+      <button type="button" class="btn" id="sample-day">日间外观</button>
+      <button type="button" class="btn primary" id="sample-night">夜间外观</button>
+    </footer>
+  </div>
+</section>
+<!-- /sample -->
+<script>
+  for (const theme of ['day', 'night']) {
+    document.getElementById('sample-' + theme).onclick = () => {
+      document.documentElement.dataset.theme = theme;
+    };
+  }
+</script>
+</body>
+</html>

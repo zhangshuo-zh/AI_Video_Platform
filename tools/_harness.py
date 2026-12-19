@@ -14,6 +14,8 @@ import atexit
 import json
 import os
 import shutil
+import sqlite3
+from contextlib import closing
 import socket
 import subprocess
 import sys
@@ -179,21 +181,40 @@ def start_service(port: int, python: Path | None = None,
         cwd=str(backend), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
-def prepare_backend_db(dst: Path, backend: Path = BACKEND, *, copy_live: bool = True) -> None:
-    """准备测试库，`copy_live=False` 时始终从迁移和 admin 种子开始。
+def isolated_worker_env(root: Path) -> dict[str, str]:
+    """守护策略、PID 和日志必须随验收库隔离，不能继承现役服务的启停开关。"""
+    return {"FASTVIDEO_WORKER_STATE_DIR": str(root / "worker-state"),
+            "FASTVIDEO_AUTO_START_WORKER": "0"}
 
-    这一步是"浏览器验收能不能进 CI"的关键：原来无条件复制
-    `backend/data/platform.db`，干净 runner 上根本没有这个文件。
-    """
+
+def _copy_database(source: Path, dst: Path) -> None:
+    """有事务日志时由 SQLite 读取一致快照。独立备份不在源目录创建辅助文件。"""
+    source = source.resolve(strict=True)
+
+    def standalone():
+        return not any(Path(str(source) + suffix).exists() for suffix in ("-wal", "-shm", "-journal"))
+
+    before = managed_storage.stamp(source.stat())
+    frozen = standalone()
+    uri = source.as_uri() + "?mode=ro" + ("&immutable=1" if frozen else "")
+    # 独占创建，避免覆盖现有库或沿符号链接写入。
+    with dst.open("xb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+    with closing(sqlite3.connect(uri, uri=True)) as src, closing(sqlite3.connect(dst)) as target:
+        src.backup(target)
+    if frozen and (not standalone() or before != managed_storage.stamp(source.stat())):
+        raise RuntimeError("复制期间数据库发生变化，请重新获取快照")
+
+
+def prepare_backend_db(dst: Path, backend: Path = BACKEND, *, copy_live: bool = True,
+                       snapshot: Path | None = None) -> None:
+    """优先复制显式快照，否则按 copy_live 选择现役库副本或空库。"""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    live = backend / "data" / "platform.db"
-    use_live = copy_live and live.exists()
+    os.environ.update(isolated_worker_env(dst.parent))
+    live = snapshot if snapshot is not None else backend / "data" / "platform.db"
+    use_live = snapshot is not None or (copy_live and live.exists())
     if use_live:
-        shutil.copy(live, dst)
-        for suffix in ("-wal", "-shm"):
-            src = backend / "data" / f"platform.db{suffix}"
-            if src.exists():
-                shutil.copy(src, dst.with_name(dst.name + suffix))
+        _copy_database(live, dst)
     if str(backend) not in sys.path:
         sys.path.insert(0, str(backend))
     from migrate import migrate

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 
 import production_browser_check as bc
+from platform_ui_browser_check import key
 
 MUTATIONS = {
     "views": ("views/asset-image-quote.js", "model_code, values)", "model_code, params[0])", "不同视角逐张计价"),
@@ -100,6 +101,12 @@ def check(frontend=None):
         expect("""q('#bd-cloud-confirm').style.display==='flex'
                && !q('#bd-cloud-confirm-text').textContent.includes('main')
                && q('#bd-cloud-confirm-text').textContent.includes('$0.20')""", "仅首图不计主力价")
+        expect("document.activeElement===q('#bd-cloud-no')", "批量抽卡费用默认取消")
+        key(c, "Enter")
+        expect("!trace.draw && q('#bd-cloud-confirm').style.display==='none' && document.activeElement===q('#bd-start')",
+               "回车取消费用并回焦，零提交")
+        c.eval("q('#bd-start').click()")
+        expect("document.activeElement===q('#bd-cloud-no')", "二次报价仍默认取消")
         c.eval("q('#bd-cnt-prop').value=2;q('#bd-cloud-yes').click()")
         expect("!trace.draw && q('#bd-summary').textContent.includes('重新核对')", "拒绝过期确认")
         c.eval("pick('#bd-mode','full');q('#bd-start').click()")

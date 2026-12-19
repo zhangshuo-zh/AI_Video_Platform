@@ -1,0 +1,103 @@
+/* 当前业务视图共用的字号和组件节奏。遮罩、媒体、画布及登录页保留各自尺寸。 */
+.view {
+  --fs-aux: var(--ui-size-aux);
+  --fs-body: var(--ui-size-body);
+  --fs-strong: var(--ui-size-strong);
+  --fs-title: var(--ui-size-title);
+  --ui-compact: 28px;
+  font: var(--ui-body);
+  letter-spacing: normal;
+}
+.view .page-head { align-items: center; margin-bottom: var(--ui-pad) }
+.view .page-head h1 {
+  font: var(--ui-page);
+  letter-spacing: normal;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.view .page-head > p { font: var(--ui-body); margin: 0 }
+.view .page-head > :is(p,div), .view .card-head > * { min-width: 0; max-width: 100% }
+.view .page-head .right { max-width: 100% }
+.view .page-head > .row { flex-wrap: wrap }
+.view .wb-spotlight-stage { grid-template-columns: minmax(0,1fr) }
+.view .wb-spotlight-stage > * { min-width: 0; overflow-wrap: anywhere }
+.view .rels .rel :is(i,span) { font: var(--ui-meta) }
+.view .card-head {
+  flex-wrap: wrap;
+  gap: var(--ui-gap);
+  padding: 10px var(--ui-pad);
+}
+.view .card-head h2 { font: var(--ui-section); letter-spacing: normal; overflow-wrap: anywhere }
+.view .card-head .right { flex-wrap: wrap; align-items: center }
+.view :is(.card-head .sub,.hint,.note,.mod-stack,p.modal-meta,.t-meta):not(:where(.modal *,dialog *,.drawer *)) {
+  font: var(--ui-meta);
+  overflow-wrap: anywhere;
+}
+.view .mod-stack code { font-size: var(--fs-aux) }
+.view :is(.wb-trim-field,.mc-inline-link) { font: var(--ui-dense) }
+.view .asset-stale { margin: 4px 0 0; padding: 3px var(--ui-gap); font: var(--ui-meta) }
+.view :is(.page-head,.card-head,.toolbar) .btn:not(.xs,.sm) {
+  min-height: var(--ui-hit);
+  font: var(--ui-control);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.view :is(.btn.xs,.btn.sm):not(:where(.modal *,dialog *,.drawer *)) {
+  font: var(--ui-dense);
+  min-height: var(--ui-compact);
+  letter-spacing: normal;
+}
+.view .chip:not(:where(.modal *,dialog *,.drawer *)) {
+  font-size: var(--fs-aux);
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.view button.chip { min-height: var(--ui-compact) }
+.view button.chip:is(.sub-chip,[aria-pressed]) { font: var(--ui-dense) }
+.view :is(.page-head,.card-head,.toolbar,.form-grid) :is(input.ctl,select.ctl,.fv-pick-btn):not(:where(.modal *,dialog *,.drawer *)) {
+  font: var(--ui-control);
+  min-height: var(--ui-hit);
+  max-width: 100%;
+}
+.view .form-grid > label:not(:where(.modal *,dialog *,.drawer *)) { font: var(--ui-dense) }
+.view table:not(:where(.modal *,dialog *,.drawer *)) {
+  font-size: .8125rem;
+  line-height: 1.54;
+}
+.view :is(th,td):not(:where(.modal *,dialog *,.drawer *)) { padding-block: 6px }
+.view th:not(:where(.modal *,dialog *,.drawer *)) {
+  height: 36px;
+  color: var(--ink-2);
+  font: var(--ui-dense);
+  letter-spacing: normal;
+}
+.view td:not(:where(.modal *,dialog *,.drawer *)) { height: 40px }
+.view td.mono { font-size: var(--fs-aux) }
+.view :is(th,td).r { font-variant-numeric: tabular-nums }
+.view :is(.asset-row,.asset-row-main,.asset-row-meta) { min-width: 0 }
+.view .asset-row-meta { max-width: 100%; flex-wrap: wrap }
+.view .asset-row-top .asset-title { max-width: min(220px,100%); overflow-wrap: anywhere }
+.view .asset-row-meta .asset-row-stat { white-space: normal; overflow-wrap: anywhere }
+.view .asset-row-meta .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
+@media (max-width: 860px) {
+  .view { padding-inline: var(--ui-pad) }
+  .view .page-head { align-items: flex-start; gap: var(--ui-gap) }
+  .view .page-head .right { margin-left: 0 }
+  .view .card-head { padding-inline: 12px }
+  .view .asset-row { flex-wrap: wrap }
+  .view .asset-row-meta { padding-left: 0; width: 100%; gap: var(--ui-gap); justify-content: flex-start }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .view { --ui-compact: 36px }
+  .view .page-head h1 { font-size: 1.25rem; line-height: 1.75rem }
+  .view .rels .rel { grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); overflow-wrap: anywhere }
+  .view .rels .rel span { grid-column: 1 / -1; text-align: start }
+  .view :is(.page-head,.card-head,.toolbar,.form-grid) :is(input.ctl,select.ctl,.fv-pick-btn):not(:where(.modal *,dialog *,.drawer *)) {
+    font-size: 1rem;
+  }
+  .view :is(.page-head,.card-head,.toolbar) .btn, .view .asset-row-meta .btn { min-height: var(--ui-hit) }
+  .view :is(.page-head,.card-head,.toolbar) .btn { white-space: normal; overflow-wrap: anywhere }
+  .view .asset-row-meta .asset-row-del { opacity: 1; pointer-events: auto }
+  .view :is(th,td):not(:where(.modal *,dialog *,.drawer *)) { padding-inline: 10px }
+}

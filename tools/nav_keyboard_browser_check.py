@@ -543,8 +543,7 @@ def main() -> int:
         wait_server()
         import proto_cdp_check as P
 
-        chrome = H.launch_chrome(P.PORT)
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         # 无头浏览器默认把页面当成"后台"（document.hidden=true），而浮窗轮询与
         # 全站其它轮询一样，后台一拍都不发——"轮询重画不摘焦点"那条会因此空转。

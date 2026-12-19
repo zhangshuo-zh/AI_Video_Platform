@@ -585,8 +585,8 @@ export async function openComfyGraphModal(job, { onRerunCreated } = {}) {
     <div class="modal-box cg-modal-box" role="dialog" aria-modal="true" aria-label="ComfyUI 工作流节点图">
       <div class="cg-modal-head">
         <div>
-          <h2 style="margin:0;font-size:16px">作业 #${job.id} · ComfyUI 工作流节点图</h2>
-          <p class="t-dim" style="margin:2px 0 0;font-size:12px">点击任意节点可微调参数，支持保存为模板或直接回传 ComfyUI 重跑</p>
+          <h2 style="margin:0;font-size:var(--ui-size-strong)">作业 #${job.id} · ComfyUI 工作流节点图</h2>
+          <p class="t-dim" style="margin:2px 0 0;font-size:var(--ui-size-aux)">点击任意节点可微调参数，支持保存为模板或直接回传 ComfyUI 重跑</p>
         </div>
         <button type="button" class="btn sm" data-cg-close>关闭</button>
       </div>

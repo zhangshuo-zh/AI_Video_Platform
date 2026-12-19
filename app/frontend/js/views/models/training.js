@@ -1,15 +1,18 @@
+import {disposeMotion} from './training-motion.js';
 import { fillAction, fillInput, updateInbox } from './training-fill.js';
 import { createDiagnostics, diagnosticsPanel, repeatField } from './training-diagnosis.js';
 import { auditSetup, auditPayload, evidence, holdout } from './training-review.js';
 import { get, send } from '../../api.js';
+import { jobTone, JOB_ACTIVE } from '../../validation.js';
 import { store } from '../../store.js';
 import { confirmDanger, escapeHtml as esc } from '../../util.js';
 
 const stateNames = {queued:'排队中', starting:'准备中', running:'运行中', succeeded:'完成', failed:'失败',
   cancelled:'已取消', cancel_requested:'取消中', needs_attention:'需确认'};
+const statusChip = status => `<span class="chip ${jobTone(status)}">${esc(stateNames[status] || status)}</span>`;
 const size = bytes => bytes < 1024 ? bytes + ' B' : (bytes / 1048576).toFixed(2) + ' MiB';
 const button = (op, label, extra='') => `<button type="button" class="btn" data-op="${op}" ${extra}>${label}</button>`;
-const active = item => ['queued','starting','running','cancel_requested'].includes(item?.status);
+const active = item => JOB_ACTIVE.includes(item?.status);
 
 function jobButtons(t) {
   const id = `data-id="${t.id}"`;
@@ -23,10 +26,10 @@ function task(t) {
   const compare = c?.status === 'succeeded';
   return `<article class="wb-task">
     <div class="wb-line"><strong>#${t.id} · ${esc(t.name)}</strong>
-      <span>${stateNames[t.status] || esc(t.status)}</span>${jobButtons(t)}</div>
+      ${statusChip(t.status)}${jobButtons(t)}</div>
     ${active(t) ? `<progress max="1" value="${Number(t.progress)||0}"></progress>` : ''}
     ${t.error_message ? `<p>${esc(t.error_message)}</p>` : ''}
-    ${c ? `<div class="wb-line">对照 #${c.id} · ${stateNames[c.status] || esc(c.status)} ${jobButtons(c)}</div>
+    ${c ? `<div class="wb-line">对照 #${c.id} · ${statusChip(c.status)} ${jobButtons(c)}</div>
       ${c.error_message ? `<p>${esc(c.error_message)}</p>` : ''}` : ''}
     ${compare ? evidence(c) : ''}
     ${t.approved ? `<p><strong>${t.tier==='release'?'正式版':'试验版 · 限对照'}</strong> · ${esc(t.approved)}</p>` : ''}
@@ -280,5 +283,5 @@ export function mountWorkbench(root, training) {
     try { await action(b); note(''); } catch(err) {note(err.message);} finally {busy=false;}
   };
   load().then(()=>{if(valid())note('');}).catch(err=>note(err.message));
-  return ()=>{clearTimeout(timer);controller.abort();host.onclick=null;host.oninput=null;};
+  return ()=>{clearTimeout(timer);controller.abort();disposeMotion(host);host.onclick=null;host.oninput=null;};
 }

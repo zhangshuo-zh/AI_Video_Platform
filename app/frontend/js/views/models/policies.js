@@ -107,7 +107,7 @@ export function pagePolicies() {
     <div class="card-head">
       <div style="display:flex;align-items:center;gap:10px">
         <h2>任务调用策略</h2>
-        <span class="chip plain mono" style="font-size:11px;padding:2px 8px">${configText}</span>
+        <span class="chip plain mono">${configText}</span>
         <span class="help-tip">
           <span class="help-icon">?</span>
           <span class="tip-pop tip-right">

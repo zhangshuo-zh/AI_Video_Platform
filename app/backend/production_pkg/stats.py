@@ -4,6 +4,7 @@ from __future__ import annotations
 from log import get_logger as _get_logger
 
 from pathlib import Path
+from job_costs import currency_breakdown
 from repositories.jobs import jobs as job_repo
 from repositories.reviews import reviews
 import diskplan
@@ -120,7 +121,7 @@ def project_stats(project_id: int, overview: dict | None = None) -> dict:
 
     三个读数出口，一个都不新造判据：
       * 作业事实＝`jobs.stats_for_projects`（状态×能力如实数）；
-      * 金额＝`jobs.cost_summary`——它与成本账、项目看板共用同一条 `BILLABLE_WHERE`，
+      * 金额＝`jobs.billing_summary`——它与成本账、项目看板共用同一条 `BILLABLE_WHERE`，
         在这里重抄一遍 WHERE 就是第二本账；
       * 签字结论＝`reviews.decision_counts`。
 
@@ -154,16 +155,19 @@ def project_stats(project_id: int, overview: dict | None = None) -> dict:
         # 得到的不是"平均要跑多久"，而是一条被排队中拉低的假数。
         cap["avg_ms"] = round(cap["total_ms"] / cap["timed"]) if cap["timed"] else 0
 
-    cost = job_repo.cost_summary([int(project_id)])
-    by_currency: dict[str, int] = {}
-    for row in cost["rows"]:
-        key = row["currency"] or "—"
-        by_currency[key] = by_currency.get(key, 0) + int(row["total"] or 0)
+    cost = job_repo.billing_summary([int(project_id)])
+    currencies = currency_breakdown(cost["rows"])
+    amounts = {item.currency or "—": round(item.total_micros / 1_000_000, 4) for item in currencies}
 
     signs: dict[str, dict[str, int]] = {}
     for row in reviews.decision_counts([int(project_id)]):
         bucket = signs.setdefault(row["target_kind"], {})
         bucket[row["decision"]] = bucket.get(row["decision"], 0) + int(row["n"])
+
+    recovery = stats["recovery"]
+    for item in recovery["current_errors"]:
+        code = item["error_code"]
+        item["label"] = error_catalog.lookup(code)["label"] if code else "未记录错误码"
 
     remaining = 0
     if overview is not None:
@@ -175,6 +179,7 @@ def project_stats(project_id: int, overview: dict | None = None) -> dict:
         "jobs_total": sum(by_status.values()),
         "by_status": by_status,
         "by_capability": by_capability,
+        "recovery": recovery,
         "top_error_codes": [
             {"error_code": row["error_code"], "n": int(row["n"]),
              # 原因分布直接借异常目录的中文名：界面不必再抄一份码表（§14 那一条纪律）
@@ -185,8 +190,11 @@ def project_stats(project_id: int, overview: dict | None = None) -> dict:
         "memory": _memory_readout(stats["peaks"]),
         "disk": diskplan.disk_readout(project_id, shots_missing=remaining),
         "team": _team_readout(int(project_id)),
-        "money": {"by_currency": {k: round(v / 1e6, 4) for k, v in by_currency.items()},
+        "money": {"by_currency": amounts,
                   "unpriced_cloud": cost["unpriced"],
+                  "by_currency_micros": {c.currency: c.total_micros for c in currencies},
+                  "result_attention": cost["result_attention"],
+                  "pending_cloud": cost["pending_cloud"],
                   "cost_scope": "与成本账同一条 BILLABLE_WHERE（只算计得上价的）"},
         "signs": signs,
         "estimate": schedule(project_id, remaining),

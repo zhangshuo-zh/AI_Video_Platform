@@ -32,7 +32,8 @@ def _sse_snapshot(project_ids: list[int] | None) -> dict:
     jobs_brief = [
         {
             "id": int(r["id"]),
-            "project_id": int(r["project_id"]),
+            # 删除项目会保留作业并将归属置空。管理员的全局流保留这个空值。
+            "project_id": r["project_id"],
             "capability": str(r["capability"]),
             "status": str(r["status"]),
             "updated_at": str(r["updated_at"]),

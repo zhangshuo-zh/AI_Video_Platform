@@ -10,6 +10,7 @@ import sqlite3
 
 from db import get_conn
 from ranks import RANK_SQL
+from repositories.jobs_parts.common import BILLABLE_AMOUNT, BILLABLE_WHERE
 
 # 改了项目下面的任何东西，项目的"修改时间"就该跟着走。但层级不同、拿到
 # project.id 的路径也不同，所以按定位方式给四句 UPDATE。写在一处是为了让
@@ -42,7 +43,7 @@ class ProjectRepository:
     # 为它给每个项目再跑一趟接口就成了 N+1。
     # episode_done 是"已定稿几集"——进度条的数据源。集级状态这一层不用等生成
     # 队列（二期）就有，episode.status 建表时就在，缺的只是写入口。
-    _SELECT = """
+    _SELECT = f"""
         SELECT p.*,
                COALESCE(o.display_name, '') AS owner_name,
                COALESCE((SELECT json_group_array(t.tag) FROM project_tag t
@@ -64,14 +65,13 @@ class ProjectRepository:
                COALESCE((SELECT json_group_array(json_object(
                             'currency', c.currency, 'total_micros', c.total,
                             'jobs', c.n, 'pending', c.pending))
-                           FROM (SELECT currency, SUM(cost_micros) AS total,
+                           FROM (SELECT currency, SUM({BILLABLE_AMOUNT}) AS total,
                                         COUNT(*) AS n,
                                         SUM(CASE WHEN billable_status = 'pending_reconciliation'
                                                  THEN 1 ELSE 0 END) AS pending
                                    FROM job
                                   WHERE project_id = p.id
-                                    AND cost_micros IS NOT NULL AND currency IS NOT NULL
-                                    AND billable_status IN ('known','pending_reconciliation')
+                                    AND {BILLABLE_WHERE}
                                   GROUP BY currency ORDER BY currency) c), '[]') AS costs
           FROM project p
           LEFT JOIN app_user o ON o.id = p.owner_id

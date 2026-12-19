@@ -12,9 +12,9 @@ import config
 import jobfiles
 import managed_storage as fs
 from db import transaction
-from repositories import training_supplements as repo
+from repositories import training_props, training_supplements as repo
 from services.asset_vision_transport import _VisionError
-from . import dataset_labels, sample_fill as fill, training_images as images
+from . import prop_parts, dataset_labels, sample_fill as fill, training_images as images
 
 ACTIVE = {'queued', 'starting', 'running', 'cancel_requested'}
 DIMENSIONS = ('identity', 'pose', 'costume', 'prop')
@@ -42,6 +42,7 @@ class Decision(BaseModel):
 
 
 def overview(project):
+    catalog = training_props.catalog(project)
     items = []
     for row in repo.rows(project):
         spec = row['spec']
@@ -60,7 +61,8 @@ def overview(project):
                           proof=(draft.get('proof') or row['repair_proof']) if state == 'succeeded' else None,
                           stats=draft.get('stats') or json.loads(row['repair_stats'] or 'null'))
         versions = spec.get('repair_history', [])
-        items.append(dict(repair=repair, repair_count=sum(v['action']=='adopt' for v in versions),
+        available = prop_parts.visible(catalog, row) if row['status'] == 'pending' else []
+        items.append(dict(templates=available, repair=repair, repair_count=sum(v['action']=='adopt' for v in versions),
                           repair_refs=list(spec.get('repair_refs', spec['sources'])) if row['status']=='pending' else [],
                           identity=summary, id=row['id'], asset=row['asset_id'], name=row['name'], slot=row['slot'],
                           label=spec['label'], pose=spec.get('control', {}).get('mode', 'none'),

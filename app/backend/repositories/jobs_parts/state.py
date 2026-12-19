@@ -9,13 +9,35 @@ from db import get_conn, transaction
 from .common import CLEAR_LEASE_SQL, EXPIRED_LEASE_SQL, JobStateConflict, _check_terminal, _require_owned
 
 
+# 复用在途资源快照，完成后按原流程替换为最终测量。只保存白名单阶段和数值。
+_SAMPLE = """json_set(resources_json, '$.progress_signal',
+             json_object('phase', ?, 'value', ?, 'at', datetime('now','localtime')))"""
+
+
 class JobsStateMixin:
+
+    def record_progress(self, job_id: int, worker_id: str, phase: str, value: int) -> bool:
+        if phase not in ("encode", "inference", "download"):
+            return False
+        if not isinstance(value, int) or not 0 <= value <= (9_999_999_999 if phase == "encode" else 100):
+            return False
+        with get_conn() as conn:
+            return conn.execute(f"""
+                UPDATE job SET resources_json={_SAMPLE}
+                 WHERE id=? AND worker_id=? AND status='running' AND NOT {EXPIRED_LEASE_SQL}
+                   AND CASE WHEN json_valid(resources_json) THEN
+                       json_extract(resources_json,'$.progress_signal.phase') IS NOT ?
+                       OR json_extract(resources_json,'$.progress_signal.value') < ? END""",
+                (phase, value, job_id, worker_id, phase, value)).rowcount == 1
 
     def splice_progress(self, job_id: int, worker_id: str, progress: float) -> bool:
         with get_conn() as conn:
             return conn.execute(f"""
-                UPDATE job SET progress=? WHERE id=? AND worker_id=? AND status='running'
-                    AND NOT {EXPIRED_LEASE_SQL}""", (progress, job_id, worker_id)).rowcount == 1
+                UPDATE job SET progress=?, resources_json=CASE
+                    WHEN json_valid(resources_json) AND (progress IS NULL OR progress < ?)
+                    THEN {_SAMPLE} ELSE resources_json END
+                 WHERE id=? AND worker_id=? AND status='running' AND NOT {EXPIRED_LEASE_SQL}""",
+                (progress, progress, "task", round(100 * progress, 2), job_id, worker_id)).rowcount == 1
 
     def finish_splice(self, job_id: int, worker_id: str, metadata: dict) -> None:
         """与 succeed 共用写事务，取消、丢租或后续提交失败时一起回滚。"""

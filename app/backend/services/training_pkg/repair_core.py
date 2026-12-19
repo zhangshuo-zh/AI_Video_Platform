@@ -7,7 +7,7 @@ from typing import Literal
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import local_render, prop_geometry, training_images
+from . import local_render, prop_geometry, prop_layers, prop_parts, training_images
 from .prop_geometry import Points
 
 SIZE = 640
@@ -34,6 +34,8 @@ class Edit(BaseModel):
     points: Points
     guide: Guide | None = None
     perspective: prop_geometry.Perspective | None = None
+    part: prop_parts.Binding | None = None
+    foreground: prop_layers.Foreground | None = None
     preserve: list[Points] = Field(default_factory=list, max_length=6)
     seam: bool = Field(default=False, strict=True)
     prompt: str = Field(default='', max_length=512)
@@ -69,9 +71,16 @@ def context(size, bounds):
     return x, y, x+side, y+side
 
 
-def region(size, edit):
+def region(size, edit, original=None, *, layers=None):
     bounds, mask = selection(size, edit.points)
     covered = prop_geometry.exclude(mask, bounds, size, edit.preserve)
+    if edit.foreground:
+        if original is None or original.size != size:
+            raise ValueError('分层保护需要读取待修原图')
+        extracted = prop_layers.protect(original, bounds, mask, edit.foreground)
+        if layers is not None:
+            layers.update(extracted)
+        covered += sum(prop_layers.counts(extracted).values())
     if edit.perspective and (not edit.guide or edit.guide.angle != 0):
         raise ValueError('透视贴合需要参考图，请将额外旋转设为零')
     if edit.seam and not edit.perspective:
@@ -117,10 +126,16 @@ def _locked(edit, reference, mask, size):
     return piece.convert('RGB'), protected
 
 
-def prepare(original, edit, reference=None):
+def prepare(original, edit, reference=None, *, evidence=None):
     """Only the crop and its mask go to the local engine. Reference pixels are a starting hint."""
-    bounds, mask, _ = region(original.size, edit)
+    layers: dict[str, Image.Image] = {}
+    bounds, mask, covered = region(original.size, edit, original, layers=layers)
     frame = context(original.size, bounds)
+    if evidence is not None:
+        evidence.update(covered=covered)
+        if layers:
+            evidence.update(layers=prop_layers.counts(layers),
+                            foreground=training_images.jpeg(prop_layers.preview(original, bounds, frame, layers)))
     offset = bounds[0]-frame[0], bounds[1]-frame[1]
     crop = original.crop(frame).convert('RGB')
     matte = Image.new('L', crop.size)
@@ -133,7 +148,10 @@ def prepare(original, edit, reference=None):
             prop_geometry.extend_edges(crop, offset, mask, piece)
         crop.paste(piece, offset, ImageChops.multiply(piece.getchannel('A'), mask))
         if edit.guide.lock:
-            matte.paste(0, offset, _core(piece, mask))
+            protected = _core(piece, mask)
+            matte.paste(0, offset, protected)
+            if evidence is not None and edit.part:
+                evidence["locked"] = protected.histogram()[255]
     crop.info.clear()
     return (crop.resize((SIZE, SIZE), Image.Resampling.LANCZOS),
             matte.resize((SIZE, SIZE), Image.Resampling.NEAREST).convert('RGB'))
@@ -156,7 +174,7 @@ def merge(original, edit, patch, reference=None):
     """Discard the entire VAE round-trip outside the selection, including the feather fringe."""
     if patch.size != (SIZE, SIZE):
         raise ValueError('局部重绘返回画布尺寸错误')
-    bounds, mask, _ = region(original.size, edit)
+    bounds, mask, _ = region(original.size, edit, original)
     x, y, right, bottom = context(original.size, bounds)
     area = patch.resize((right-x, bottom-y), Image.Resampling.LANCZOS)
     part = area.crop((bounds[0]-x, bounds[1]-y, bounds[2]-x, bounds[3]-y))
@@ -178,7 +196,8 @@ def compare(original, result, edit, reference=None):
         raise ValueError('修复前后尺寸或颜色模式不一致')
     if training_images.image_digest(original) != edit.proof:
         raise ValueError('待修图已变化，请刷新')
-    bounds, mask, covered = region(original.size, edit)
+    layers: dict[str, Image.Image] = {}
+    bounds, mask, covered = region(original.size, edit, original, layers=layers)
     delta = ImageChops.difference(original, result)
     if not delta.getbbox():
         raise ValueError('选区内没有像素变化')
@@ -195,5 +214,5 @@ def compare(original, result, edit, reference=None):
         locked = protected.histogram()[255]
     red, green, blue = area.split()
     changed = ImageChops.lighter(red, ImageChops.lighter(green, blue))
-    return dict(**({"covered": covered} if covered else {}), bounds=list(bounds), context=list(context(original.size, bounds)), size=list(original.size),
+    return dict(**({"layers": prop_layers.counts(layers)} if layers else {}), **({"covered": covered} if covered else {}), bounds=list(bounds), context=list(context(original.size, bounds)), size=list(original.size),
                 changed=mask.width*mask.height-changed.histogram()[0], selected=mask.histogram()[255], outside=0, locked=locked)

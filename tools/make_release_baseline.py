@@ -38,6 +38,11 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
+if __package__:
+    from ._harness import isolated_worker_env
+else:
+    from _harness import isolated_worker_env
+
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "app" / "backend"
 DOCS = ROOT / "文档"
@@ -180,10 +185,11 @@ print(json.dumps({"paths": paths, "operations": operations,
     # 于是整个门禁被一个"临时文件没清掉"噎死（traceback 盖住真正的检查结果）。
     tmp = tempfile.mkdtemp(prefix="fv-probe-")
     try:
-        # 四样都指到临时目录：`create_app()` 会迁移、建 files/、git init 工作区。
+        # 数据、文件和 Worker 状态都指到临时目录：`create_app()` 会迁移、建 files/、git init 工作区。
         # 只改 FASTVIDEO_DB 时，其余三样仍落在 backend/data/，所谓"只读门禁"
         # 其实在仓库里写了目录——与 docstring 第 17 行自相矛盾。
         env = {**os.environ,
+               **isolated_worker_env(Path(tmp)),
                "FASTVIDEO_DB": str(Path(tmp) / "probe.db"),
                "FASTVIDEO_FILES": str(Path(tmp) / "files"),
                "FASTVIDEO_WORKSPACE": str(Path(tmp) / "workspace"),

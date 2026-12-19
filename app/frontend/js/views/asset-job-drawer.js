@@ -1,8 +1,10 @@
+import { kv, jobCostsHtml, jobErrorHtml, confirmJobRetry } from '../job-detail.js';
+import { canRetry } from '../job-recovery.js';
+import { statusChip } from './generate-job-display.js';
 import { readJobArtifacts, artifactSection, bindArtifactRetry } from '../job-artifacts.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { confirmDanger, duration, errorBox, escapeHtml, formatMoney, run, skeleton } from '../util.js';
-import { jobTone, publicStatus } from '../validation.js';
+import { duration, errorBox, escapeHtml, run, skeleton } from '../util.js';
 import { diagnosisHtml } from './diagnosis.js';
 import { openComfyGraphModal } from '../comfyui-graph.js';
 
@@ -11,7 +13,6 @@ export function bindAssetJobDrawer(root, refresh) {
   const jobDrawerBody = root.querySelector('#ad-job-drawer-body');
   const jobDrawerTitle = root.querySelector('#ad-job-drawer-title');
   const jobDrawerSub = root.querySelector('#ad-job-drawer-sub');
-  const kv = (label, value) => `<div class="kv"><span>${label}</span><b>${value}</b></div>`;
   let openAdJobId = null;
   const closeAdJobDrawer = () => {
     openAdJobId = null;
@@ -37,18 +38,11 @@ export function bindAssetJobDrawer(root, refresh) {
       if (request !== ticket || openAdJobId !== jobId || !jobDrawer.isConnected) return;
       if (jobDrawerSub) {
         jobDrawerSub.innerHTML = `
-          <span class="chip ${jobTone(job.status)}">${escapeHtml(publicStatus(job.status))}</span>
+          ${statusChip(job.status, job.status_label, true)}
           <span class="t-dim">${escapeHtml(job.capability || '')} · ${escapeHtml(job.provider_code || '')}/${escapeHtml(job.model_code || '')}</span>`;
       }
       const params = job.params || {};
-      const errHtml = job.error_code ? `<div class="drawer-err">
-        <b>${escapeHtml(job.error_label || job.error_code)}</b>
-        <span class="t-dim">${escapeHtml(job.error_code)}</span>
-        ${job.error_message ? `<p>${escapeHtml(job.error_message)}</p>` : ''}
-      </div>` : '';
-      const canRetryJob = (typeof job.retryable === 'boolean'
-        ? job.retryable
-        : ['failed', 'cancelled', 'needs_attention'].includes(job.status)) && store.can('job:submit');
+      const canRetryJob = canRetry(job) && store.can('job:submit');
       const actions = [];
       if (canRetryJob) {
         const retryTip = job.retry_hint ? ` title="${escapeHtml(job.retry_hint)}"` : '';
@@ -62,46 +56,32 @@ export function bindAssetJobDrawer(root, refresh) {
         <div class="drawer-actions">${actions.join('')}</div>
         ${diag ? diagnosisHtml(diag) : ''}
         <div class="kv-grid">
-          ${kv('状态', `<span class="chip ${jobTone(job.status)}">${escapeHtml(publicStatus(job.status))}</span>`)}
+          ${kv('状态', statusChip(job.status, job.status_label, true))}
           ${kv('执行', `${job.execution_mode === 'cloud' ? '云端' : '本地'} · ${escapeHtml(job.provider_code || '')} / ${escapeHtml(job.model_code || '')}`)}
           ${params.checkpoint ? kv('权重', escapeHtml(String(params.checkpoint))) : ''}
           ${params.lora ? kv('风格', escapeHtml(String(params.lora))) : ''}
-          ${kv('入队', escapeHtml(String(job.created_at || '—').slice(0, 16).replace('T', ' ')))}
+          ${kv('入队', escapeHtml(String(job.queued_at || job.created_at || '—').slice(0, 16).replace('T', ' ')))}
           ${kv('开始', escapeHtml(job.started_at ? String(job.started_at).slice(0, 16).replace('T', ' ') : '—'))}
           ${kv('结束', escapeHtml(job.finished_at ? String(job.finished_at).slice(0, 16).replace('T', ' ') : '—'))}
           ${kv('耗时', job.elapsed_ms == null ? '—' : duration(job.elapsed_ms))}
-          ${kv('成本', job.execution_mode === 'cloud'
-            ? (job.cost_micros == null ? '待补价' : formatMoney(job.cost_micros, job.currency))
-            : '本地作业不计费（记 0 元）')}
+          ${jobCostsHtml(job, { compact: true })}
         </div>
-        ${errHtml}
+        ${jobErrorHtml(job)}
         ${artifactSection(job.id, artsRes)}
         ${job.prompt_snapshot ? `<h3 class="drawer-h">提示词快照</h3><pre class="code-block">${escapeHtml(job.prompt_snapshot)}</pre>` : ''}`;
       jobDrawerBody.querySelector('[data-ad-retry-job]')?.addEventListener('click', async (ev) => {
         const retryBtn = ev.currentTarget;
         let preview;
         const ready = await run('读取重试预览', async () => { preview = await api.retryPreview(job.id); }, { btn: retryBtn });
-        if (!ready || !jobDrawer.isConnected) return;
-        closeAdJobDrawer();
-        const ok = await confirmDanger({
-          title: preview?.may_charge_again
-            ? '重试会再走一次云端调用'
-            : (preview?.submission_uncertain ? `已核对 ComfyUI 队列，确认重新提交作业 #${job.id}？` : `重试作业 #${job.id}？`),
-          body: `
-            ${preview?.warning ? `<p>${escapeHtml(preview.warning)}</p>` : ''}
-            <p class="t-dim">${escapeHtml(preview?.provider_code || job.provider_code || '')} / ${escapeHtml(preview?.model_code || job.model_code || '')}${preview?.prompt_preview ? ` · ${escapeHtml(preview.prompt_preview)}` : ''}</p>
-            <p>重试会<b>新建一条作业</b>并继承原参数快照，原行的日志、耗时与错误记录保持不变。</p>`,
-          okText: preview?.may_charge_again
-            ? '仍要重试（可能再计费）'
-            : (preview?.submission_uncertain ? '已核对，确认重新提交' : '确认重试'),
-          danger: !!(preview?.may_charge_again || preview?.submission_uncertain),
-        });
-        if (!ok || !jobDrawer.isConnected) return;
+        if (!ready || ticket !== request || openAdJobId !== job.id || !jobDrawer.isConnected) return;
+        const ok = await confirmJobRetry(preview, jobDrawer, retryBtn);
+        if (!ok || ticket !== request || openAdJobId !== job.id || !jobDrawer.isConnected
+          || !store.can('job:submit')) return;
         let created;
         await run('重试', async () => {
           created = await api.retryJob(job.id, { confirmUncertain: !!preview?.submission_uncertain });
         }, { btn: retryBtn });
-        if (!created) return;
+        if (!created || ticket !== request || openAdJobId !== job.id || !jobDrawer.isConnected) return;
         closeAdJobDrawer();
         window.dispatchEvent(new CustomEvent('app:toast', {
           detail: { text: `已提交重试作业${created.id ? ` #${created.id}` : ''}`, kind: 'ok' },

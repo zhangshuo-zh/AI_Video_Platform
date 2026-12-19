@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import sqlite3
 from typing import TYPE_CHECKING
 
 from job_media import SPLICE_MODEL
 from db import read_snapshot
 
-from .common import BILLABLE_WHERE
+from .common import BILLABLE_AMOUNT, BILLABLE_WHERE
+from .recovery import read_recovery
 
 
 def _resource_number(path: str) -> str:
@@ -14,6 +16,31 @@ def _resource_number(path: str) -> str:
     return (f"CASE WHEN json_valid(resources_json) THEN CASE "
             f"WHEN typeof({value}) IN ('integer','real') AND {value} BETWEEN 0 AND 1e15 "
             f"THEN {value} END END")
+
+
+def _billing_summary(conn: sqlite3.Connection, where: str, args: list[int]) -> dict:
+    """金额与未定价数须来自同一份账目快照，项目范围由仓储的 _scope 生成。"""
+    rows = conn.execute(
+        f"""SELECT currency, capability, billable_status,
+                   SUM({BILLABLE_AMOUNT}) AS total, COUNT(*) AS n
+              FROM job
+             WHERE {where}
+               AND {BILLABLE_WHERE}
+             GROUP BY currency, capability, billable_status
+             ORDER BY currency, capability""", args).fetchall()
+    return {"rows": [dict(r) for r in rows], **_billing_counts(conn, where, args)}
+
+
+def _billing_counts(conn: sqlite3.Connection, where: str, args: list[int]) -> dict[str, int]:
+    """三种读数允许重叠。缺价也可能在待对账中，不能只加有金额的币种桶。"""
+    counts = conn.execute(
+        f"""SELECT COUNT(*) FILTER (WHERE status='needs_attention') AS result_attention,
+                   COUNT(*) FILTER (WHERE execution_mode='cloud'
+                                     AND billable_status='pending_reconciliation') AS pending_cloud,
+                   COUNT(*) FILTER (WHERE execution_mode='cloud' AND
+                       ({BILLABLE_AMOUNT} IS NULL OR NULLIF(TRIM(currency),'') IS NULL)) AS unpriced
+              FROM job WHERE {where}""", args).fetchone()
+    return dict(counts)
 
 
 class JobsCostMixin:
@@ -63,22 +90,22 @@ class JobsCostMixin:
                  ORDER BY n DESC,mode,provider,model,instance_id,width,height,frames""", args)
             return [dict(row) for row in rows]
 
+    def billing_counts(self, project_ids: list[int] | None) -> dict[str, int]:
+        where, args = self._scope(project_ids)
+        with read_snapshot() as conn:
+            return _billing_counts(conn, where, args)
+
+    def billing_summary(self, project_ids: list[int] | None) -> dict:
+        """工作台只取金额，不重复扫描本地作业的资源 JSON 和提示词编码耗时。"""
+        where, args = self._scope(project_ids)
+        with read_snapshot() as conn:
+            return _billing_summary(conn, where, args)
+
     def cost_summary(self, project_ids: list[int] | None) -> dict:
         """按币种 × 能力汇总。金额口径见 `BILLABLE_WHERE`，项目看板共用那一条。"""
         where, args = self._scope(project_ids)
         with read_snapshot() as conn:
-            rows = conn.execute(
-                f"""SELECT currency, capability, billable_status,
-                           SUM(cost_micros) AS total, COUNT(*) AS n
-                      FROM job
-                     WHERE {where}
-                       AND {BILLABLE_WHERE}
-                     GROUP BY currency, capability, billable_status
-                     ORDER BY currency, capability""", args).fetchall()
-            unpriced = conn.execute(
-                f"""SELECT COUNT(*) AS n FROM job
-                     WHERE {where} AND execution_mode = 'cloud'
-                       AND (cost_micros IS NULL OR currency IS NULL)""", args).fetchone()["n"]
+            charges = _billing_summary(conn, where, args)
             total = conn.execute(
                 f"SELECT COUNT(*) AS n FROM job WHERE {where}", args).fetchone()["n"]
             # `locals` 原来是把**全部本地作业**的 `elapsed_ms` + `resources_json`
@@ -108,8 +135,7 @@ class JobsCostMixin:
             "cpu_ms": int(agg["cpu_ms"] or 0),
             "max_rss_kb": int(agg["max_rss_kb"] or 0),
         }
-        return {"rows": [dict(r) for r in rows], "unpriced": int(unpriced or 0),
-                "total_jobs": int(total or 0),
+        return {**charges, "total_jobs": int(total or 0),
                 # `locals` 保留旧形状（列表），但只装聚合结果——旧调用方按
                 # `len(summary["locals"])` 数条数的写法会变，所以两个都给了：
                 # `local_agg` 是推荐用法，`locals` 兼容旧读法。
@@ -126,9 +152,9 @@ class JobsCostMixin:
         为什么另开一个方法而不是让界面去拼 `cost_summary`：`cost_summary` 的口径是
         **成本**（`BILLABLE_WHERE` 只收计得上价的那几条），拿它当"跑了多少条、
   成功几条"会悄悄漏掉本地作业——本地不计费。这里按状态×能力如实数，
-        金额仍然只从 `cost_summary` 那一条口径出（一个出处）。
+        金额仍走与成本账共用的 billing_summary 查询。
 
-        只读、单条聚合，不 JOIN 产物表：这条接口挂在工作台上，每次打开都跑。
+        只读、同一快照内聚合，不 JOIN 产物表：这条接口挂在工作台上，每次打开都跑。
         """
         where, args = self._scope(project_ids)
         with read_snapshot() as conn:
@@ -140,6 +166,7 @@ class JobsCostMixin:
                            MAX(elapsed_ms) AS max_ms
                       FROM job WHERE {where}
                      GROUP BY status, capability""", args).fetchall()
+            recovery = read_recovery(conn, where, args).summary()
             codes = conn.execute(
                 f"""SELECT error_code, COUNT(*) AS n FROM job
                      WHERE {where} AND status IN ('failed', 'needs_attention')
@@ -167,6 +194,7 @@ class JobsCostMixin:
                      GROUP BY capability""", args).fetchall()
         return {"by_group": [dict(r) for r in by_group],
                 "peaks": [dict(r) for r in peaks],
+                "recovery": recovery,
                 "by_error_code": [dict(r) for r in codes],
                 "retried": int(retried["n"] or 0),
                 "superseded": int(retried["m"] or 0)}

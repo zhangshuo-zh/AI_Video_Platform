@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """把 文档/ 下的 Markdown 导出成单文件 HTML。
 
 为什么要这个脚本：三份说明书要拿给别人看，不能要求对方同时拿到
@@ -15,6 +14,11 @@ import html
 import mimetypes
 import re
 from pathlib import Path
+
+if __package__:
+    from .doc_structure_check import slug
+else:
+    from doc_structure_check import slug
 
 DOCS_DIR = Path(__file__).resolve().parents[1] / "文档"
 OUT_DIR = DOCS_DIR / "导出"
@@ -56,8 +60,9 @@ def inline(text: str, md_path: Path) -> str:
     def link(m: re.Match) -> str:
         label = m.group(1)
         href = m.group(2).strip()
-        if href.endswith(".md"):
-            href = href[:-3] + ".html"
+        path, sep, fragment = href.partition("#")
+        if path.endswith(".md") and ":" not in path and not path.startswith("//"):
+            href = path[:-3] + ".html" + sep + fragment
         return f'<a href="{html.escape(href, quote=True)}">{label}</a>'
 
     out = IMAGE_RE.sub(img, out)
@@ -69,11 +74,7 @@ def inline(text: str, md_path: Path) -> str:
 
 
 def split_row(line: str) -> list[str]:
-    body = line.strip()
-    if body.startswith("|"):
-        body = body[1:]
-    if body.endswith("|"):
-        body = body[:-1]
+    body = line.strip().removeprefix("|").removesuffix("|")
     return [cell.strip() for cell in body.split("|")]
 
 
@@ -95,6 +96,7 @@ def render_table(lines: list[str], md_path: Path) -> str:
 def render_markdown(md_path: Path) -> str:
     lines = md_path.read_text(encoding="utf-8").splitlines()
     out: list[str] = []
+    ids: set[str] = set()
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -124,7 +126,15 @@ def render_markdown(md_path: Path) -> str:
         heading = re.match(r"^(#{1,6})\s+(.*)$", stripped)
         if heading:
             level = len(heading.group(1))
-            out.append(f"<h{level}>{inline(heading.group(2), md_path)}</h{level}>")
+            text = heading.group(2)
+            base = slug(text) or "section"
+            anchor = base
+            index = 0
+            while anchor in ids:
+                index += 1
+                anchor = f"{base}-{index}"
+            ids.add(anchor)
+            out.append(f'<h{level} id="{anchor}">{inline(text, md_path)}</h{level}>')
             i += 1
             continue
 
@@ -280,7 +290,7 @@ def main() -> None:
     OUT_DIR.mkdir(exist_ok=True)
     for md_path in sorted(DOCS_DIR.glob("*.md")):
         body = render_markdown(md_path)
-        title_match = re.search(r"<h1>(.*?)</h1>", body)
+        title_match = re.search(r"<h1\b[^>]*>(.*?)</h1>", body)
         title = re.sub(r"<.*?>", "", title_match.group(1)) if title_match else md_path.stem
         html_path = OUT_DIR / f"{md_path.stem}.html"
         html_path.write_text(page(title, body, md_path.name), encoding="utf-8")

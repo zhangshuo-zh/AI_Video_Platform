@@ -101,7 +101,7 @@ export const JOB_STATUS = {
   failed: ['red', '失败'],
   cancel_requested: ['amber', '取消中'],
   cancelled: ['gray', '已取消'],
-  needs_attention: ['amber', '待核对'],
+  needs_attention: ['amber', '结果待核对'],
 };
 
 /** 还在飞的作业：能取消、该继续轮询、按钮要按住。＝ queued + 后端的 JOB_RUNNING。 */
@@ -140,7 +140,9 @@ export const ALERT_LABEL = {
   lease_expired: '租约过期',
   run_timeout: '运行超时',
   log_silent: '日志静默',
-  needs_attention: '待核对',
+  progress_stalled: '进度待检查',
+  engine_queue_impact: '引擎探测异常',
+  needs_attention: '结果待核对',
   // 0047：并发上限与本机内存的关系。bad＝估算会撑破，warn＝余量偏薄。
   concurrency_over_memory: '并发超内存',
   concurrency_tight_memory: '并发余量薄',

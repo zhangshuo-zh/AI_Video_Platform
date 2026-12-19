@@ -106,7 +106,7 @@ from .extraction import (
 )
 
 from .jobs import (
-    JobEstimateIn, JobSubmitIn, JobOut, JobDetailOut, JobComfyWorkflowOut, JobLogOut, JobArtifactOut,
+    JobEstimateIn, JobSubmitIn, JobOut, JobDetailOut, RetryStep, JobComfyWorkflowOut, JobLogOut, JobArtifactOut,
     WorkerStatusOut, WorkerLimitIn, WorkerLimitOut,
     WorkerProcessOut, WorkerStartIn, WorkerStopIn,
     WorkerDaemonIn, WorkerDaemonOut,
@@ -155,7 +155,7 @@ from .segment_rework import (MAX_FRAMES, MAX_ID, SegmentRange, SegmentPlan, Segm
 from .production import (
     ProductionEntry, ProductionEpisodeBrief, ProductionAssets, ProductionOverview,
     ProductionStage, ProductionNextTask, ProductionCounts, ProductionBoard, ProductionShotTask, ProductionHandoff,
-    ProductionMemory, ProductionDisk, ProductionTeam, ProductionMoney,
+    ProductionMemory, ProductionDisk, ProductionTeam, ProductionMoney, ProductionRecovery,
     VideoSample, ScheduleGroup, ForecastGroup, VideoForecast,
     ProductionEstimate, ProductionStats, ProjectProductionOut,
     ContextOut, PrecheckOut, ShotIndexItem, ShotWorkbenchOut,
@@ -338,6 +338,7 @@ __all__ = [
     "JobArtifactOut",
     "JobAttentionIn",
     "JobDetailOut",
+    "RetryStep",
     "JobDiagnosisBody",
     "JobDiagnosisOut",
     "JobEstimateIn",
@@ -378,6 +379,7 @@ __all__ = [
     "ProductionEstimate",
     "ProductionMemory",
     "ProductionMoney",
+    "ProductionRecovery",
     "ProductionNextTask",
     "ProductionOverview",
     "ProductionStage",

@@ -23,7 +23,7 @@ export function openIssueWork(host, { episodeId, jobId, issueId, signal, onChang
   const scope = { project_id: projectId, episode_id: episodeId };
   const writable = store.can('review:sign'), submit = store.can('job:submit');
   const modal = document.createElement('div');
-  modal.className = 'modal iw-dialog';
+  modal.className = 'modal iw-dialog ui-panel';
   modal.hidden = true;
   const episode = store.episodes.find(e => e.id === episodeId);
   modal.innerHTML = `<div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="iw-title">

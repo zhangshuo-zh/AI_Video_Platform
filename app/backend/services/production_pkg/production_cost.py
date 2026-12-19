@@ -7,6 +7,7 @@ import re
 
 from fastapi import HTTPException
 
+from job_billing import job_counts
 from repositories import production_cost as repo
 from .production_receipts import upload_params
 from .forecast import reconcile
@@ -259,4 +260,4 @@ def calculate(pid: int, eid: int, composition_id: int | None, hourly_rate: Decim
     return dict(data, project_id=pid, episode_id=eid, duration_ms=duration, duration_source=source,
                 adoption_known=used is not None, imports=list(imports.values()), duplicates=duplicates,
                 unpriced_imports=unpriced_imports,
-                summary=_summary(rows, duration), rows=rows)
+                summary={**_summary(rows, duration), "job_counts": job_counts(jobs)}, rows=rows)

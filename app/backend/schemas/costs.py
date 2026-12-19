@@ -44,6 +44,8 @@ class CostSummaryOut(BaseModel):
     # 它必须显眼——有作业没进账比金额小更值得查
     currencies: list[CostCurrencyOut] = []
     unpriced_jobs: int = 0
+    result_attention: int = 0
+    pending_cloud: int = 0
     local: LocalCostOut = LocalCostOut()
     total_jobs: int = 0
 

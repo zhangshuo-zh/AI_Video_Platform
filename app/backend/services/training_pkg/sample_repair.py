@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import nullcontext
-from types import SimpleNamespace
 from typing import ContextManager, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,9 +12,9 @@ import config
 import jobfiles
 import managed_storage as fs
 from db import transaction
-from repositories import training_supplements as repo
+from repositories import training_props, training_supplements as repo
 from repositories.jobs import jobs
-from . import identity_refs, local_render, lora_training as train, prop_fit, repair_core as core
+from . import identity_refs, prop_sources, local_render, lora_training as train, prop_parts, prop_fit, prop_geometry, repair_core as core
 from . import sample_fill as fill, sample_review as review, training_images as images
 
 
@@ -29,36 +28,42 @@ class Decision(BaseModel):
     note: str = Field(default='', max_length=300)
 
 
+def _part_source(project, row, part):
+    return prop_parts.resolve(training_props.catalog(project, row['asset_id']), row, part)
+
+
+def _version(c, row, edit):
+    if edit.part:
+        training_props.active(c, row['asset_id'], edit.part.template, edit.part.version)
+
+
 def _inputs(project, row, edit, *, locating=False):
     _, original = review.verified(project, row, edit.proof)
+    if edit.part:
+        source = _part_source(project, row, edit.part)
+        placed = prop_parts.placement(source, edit.points, edit.part.component, edit.part.span)
+        if (edit.guide != core.Guide.model_validate(placed['guide']) or
+                edit.perspective != placed['perspective'] or edit.target != placed['target']):
+            raise ValueError('修复与已登记的部件模板不一致，请重新定位')
     if not locating:
-        core.region(original.size, edit)
+        core.selection(original.size, edit.points)
     parents: set[str] = set()
     if not edit.guide:
         return original, None, parents
-    spec = row['spec']
     ref = edit.guide.ref
     if ref == core.CURRENT:
         core.selection(original.size, edit.guide.points, local=False)
         return original, original, parents
-    expected = spec.get('repair_refs', spec['sources']).get(ref)
-    if not expected:
-        raise ValueError('只能选本批未裁切且非留出的训练原图')
-    selected = []
-    sample = train.Sample(asset=row['asset_id'], ref=ref, caption='accessory')
-    proofs = train.frames(project, SimpleNamespace(samples=[sample]), origins=parents,
-                          observe=lambda i, image, source, proof: selected.append(image))
-    if proofs != [expected]:
-        raise ValueError('道具参考已变化，请重新诊断')
+    guide = prop_sources.read(project, row, ref, parents)
     if not locating:
-        core.selection(selected[0].size, edit.guide.points, local=False)
-    return original, selected[0], parents
+        core.selection(guide.size, edit.guide.points, local=False)
+    return original, guide, parents
 
 
 def _preview(original, guide, edit):
-    crop, matte = core.prepare(original, edit, guide)
-    _, _, covered = core.region(original.size, edit)
-    return dict(preview=images.jpeg(crop), mask=images.jpeg(matte), covered=covered)
+    evidence: dict = {}
+    crop, matte = core.prepare(original, edit, guide, evidence=evidence)
+    return dict(preview=images.jpeg(crop), mask=images.jpeg(matte), **evidence)
 
 
 def preview(project, key, edit):
@@ -66,8 +71,51 @@ def preview(project, key, edit):
     return _preview(original, guide, edit)
 
 
+def change_template(project, key, actor, body):
+    row = review.pending(project, key)
+    if bool(body.template) != bool(body.version) or (not body.template and not body.name):
+        raise ValueError('请填写模板名称，修改时请携带模板版本')
+    value = None
+    if body.action == 'save':
+        src = body.source
+        if not src or src.ref == core.CURRENT or (src.outline and len(src.outline) < 3):
+            raise ValueError('请选择独立原图，轮廓至少需三点')
+        edit = core.Edit(proof=body.proof, target='sword', points=src.corners,
+                         guide=core.Guide(ref=src.ref, points=src.outline or src.corners))
+        _, guide, _ = _inputs(project, row, edit, locating=True)
+        prop_geometry.validate_quad(src.corners, guide.size)
+        bounds, _ = core.selection(guide.size, src.corners, local=False)
+        if src.outline:
+            core.selection(guide.size, src.outline, local=False)
+            if any(not(bounds[0]-1<=x<=bounds[2] and bounds[1]-1<=y<=bounds[3]) for x,y in src.outline):
+                raise ValueError('参考轮廓须位于四角外框内')
+        value = dict(source=src.model_dump(mode='json'), proof=images.image_digest(guide))
+    elif not body.template or body.source:
+        raise ValueError('请指定待移除的旧部件')
+    else:
+        review.verified(project, row, body.proof)
+    with transaction() as c:
+        fill.authorize(project, actor)
+        repo.require_pending(c, row)
+        return training_props.change(c, row['asset_id'], actor, body, value)
+
+
 def locate(project, key, body):
-    original, guide, _ = _inputs(project, review.pending(project, key), body, locating=True)
+    row = review.pending(project, key)
+    if body.mode == 'part':
+        if not body.part or body.perspective or body.preserve:
+            raise ValueError('请选择已登记部件，清除旧定位后重试')
+        part = body.part
+        source = _part_source(project, row, part)
+        placed = prop_parts.placement(source, body.points, part.component, part.span)
+        edit = core.Edit(proof=body.proof, points=body.points, part=part, foreground=body.foreground,
+                         prompt=body.prompt, denoise=body.denoise, seed=body.seed, seam=body.seam, **placed)
+        original, guide, _ = _inputs(project, row, edit)
+        return dict(edit=edit.model_dump(mode='json'), measure={}, notes=[prop_parts.LABELS[part.component]+'已贴合，请核对遮挡和接缝。'],
+                    **_preview(original, guide, edit))
+    if body.part:
+        raise ValueError('请使用部件模板贴合')
+    original, guide, _ = _inputs(project, row, body, locating=True)
     edit, measure, notes = prop_fit.propose(original, guide, body)
     return dict(edit=edit.model_dump(mode='json'), measure=measure, notes=notes, **_preview(original, guide, edit))
 
@@ -89,6 +137,7 @@ def enqueue(project, key, actor, edit):
     params = dict(key=key, asset=row['asset_id'], repair=draft)
     with transaction() as c:
         fill.authorize(project, actor, submit=True)
+        _version(c, row, edit)
         jid = jobs.create(dict(project_id=project, execution_mode='local', capability='image', kind='image',
                                provider_code=fill.PROVIDER, model_code=row['spec']['base'], params=params,
                                created_by=actor, source_version=draft['ticket'],
@@ -145,6 +194,7 @@ def import_result(project, key, actor, payload, stream):
     proof, stats = _evidence(row, original, result, edit, guide)
     with fill.store_png(row['asset_id'], result) as ref, transaction() as c:
         fill.authorize(project, actor)
+        _version(c, row, edit)
         draft = dict(ticket=uuid.uuid4().hex, ref=ref, edit=edit.model_dump(mode='json'), proof=proof, stats=stats)
         repo.update_repair(c, row, dict(row['spec'], repair=draft))
     return dict(ticket=draft['ticket'])
@@ -187,6 +237,8 @@ def decide(project, key, actor, body):
             spec[field] = sorted(set(spec[field]) | parents | {body.proof})
     with storage as ref, transaction() as c:
         fill.authorize(project, actor)
+        if adopt:
+            _version(c, row, edit)
         spec['repair_history'] = [*spec.get('repair_history', []), dict(change, ref=ref)]
         repo.update_repair(c, row, spec, adopted=(ref, body.after) if adopt else None)
     return dict(action=body.action, status='pending')

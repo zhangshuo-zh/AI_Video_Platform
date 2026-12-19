@@ -1,3 +1,4 @@
+import { countText } from './job-money.js';
 /* 顶栏通知铃铛（0049）：
  *
  * 需求原话是「worker 停止、掉线影响任务运行，被影响的项目所属的用户和协作者
@@ -13,6 +14,8 @@
  * 2. **点开不自动全标记已读**。人点开看一眼发现与自己无关，就该保留未读
  *    （否则下次真出事先被自己划掉了）。要清得显式点「全部已读」。
  */
+import { store } from './store.js';
+import { canVisit } from './router.js';
 import { api } from './api.js';
 import { escapeHtml } from './util.js';
 import { gotoEntry } from './goto.js';
@@ -24,6 +27,13 @@ const POLL_MS = 20000;      // 20 秒一轮，与 worker 心跳同量级；不�
 const LIMIT = 100;
 let timer = null;
 let items = [];
+let session = null;
+let latest = 0;
+
+// 同一标签页重登录也必须让上次请求失效。其他标签只收刷新信号，不共享正文或已读数。
+function active(context) {
+  return !!context && session === context && context.uid === store.user?.id;
+}
 // 挂在 document 上的三个监听。它们不随任何节点回收，必须记住引用成对解绑：
 // visibilitychange 只在 document 上派发（不冒泡到元素），点外面与 Esc 也
 // 只能挂 document。会话过期后不再 mount，靠 stopNotifications 一起收。
@@ -46,6 +56,7 @@ let keyNavHandler = null;
 function navigate(item) {
   const page = item.link_page || 'overview';
   const { sub, job_id, project_id, episode_id, shot_id, asset_id } = item.link_params || {};
+  if (!canVisit(page)) return;
   const index = MODULES.find(m => m.id === page)?.subs.indexOf(sub);
   gotoEntry({ module: page, sub: index >= 0 ? index : undefined, job_id, project_id,
     episode_id, shot_id, asset_id, switchProject: project_id != null });
@@ -59,12 +70,14 @@ function navigate(item) {
  *  页脚就显示"30 条未读"，「全部已读」的启用判据也跟着少算。注释写对了、
  *  代码没跟上，正是这条纪律要防的情形。
  */
-function render(menu, dot, unread) {
+function render(menu, dot, unread, counts) {
+  const summary = counts && (counts.result_attention || counts.pending_cloud || counts.unpriced)
+    ? `<div class="bell-trunc" data-notice-costs>可见作业 · ${escapeHtml(countText(counts))}</div>` : '';
   if (dot) dot.hidden = unread === 0;
   paintUnreadTone(unread);
 
   if (!items.length) {
-    menu.innerHTML = '<div class="bell-empty" role="menuitem" tabindex="-1" aria-disabled="true">没有通知</div>';
+    menu.innerHTML = summary + '<div class="bell-empty" role="menuitem" tabindex="-1" aria-disabled="true">没有通知</div>';
     return;
   }
   // 截断提示的判据是「未读有没有全在列表里」，不是 unread > items.length：
@@ -78,8 +91,7 @@ function render(menu, dot, unread) {
     <button role="menuitem" class="bell-item ${item.read ? '' : 'unread'}" data-id="${item.id}">
       <div class="bt">
         <span class="chip ${item.level === 'bad' ? 'red'
-                          : (item.level === 'warn' ? 'amber' : 'plain')}"
-              style="font-size:10px;padding:1px 6px">${escapeHtml(item.kind_label || item.kind)}</span>
+                          : (item.level === 'warn' ? 'amber' : 'plain')}">${escapeHtml(item.kind_label || item.kind)}</span>
         <b>${escapeHtml(item.title)}</b>
       </div>
       ${item.body ? `<div class="bd">${escapeHtml(item.body)}</div>` : ''}
@@ -87,7 +99,7 @@ function render(menu, dot, unread) {
         ${item.read ? '' : ' · 未读'}</div>
     </button>`).join('');
 
-  menu.innerHTML = `${rows}
+  menu.innerHTML = `${summary}${rows}
     ${truncated ? `<div class="bell-trunc">未读共 ${unread} 条，这里只列出最近 ${items.length} 条。
       「全部已读」仍会清掉全部未读（含没列出来的）。</div>` : ''}
     <div class="bell-foot">
@@ -96,35 +108,56 @@ function render(menu, dot, unread) {
     </div>`;
 }
 
+function unavailable(context, dot, menu, err) {
+  const changed = err?.status === 409;
+  const when = context.lastSuccess ? '上次同步于 ' + context.lastSuccess : '尚未成功同步';
+  const message = changed ? '登录账号已切换，请刷新页面。' : '通知同步失败。' + when;
+  items = [];
+  dot.hidden = true;
+  paintUnreadTone(0);
+  context.btn.title = message;
+  context.btn.classList.add('is-stale');
+  context.btn.setAttribute('aria-label', message);
+  menu.innerHTML = `<div class="bell-empty"><div role="status">${escapeHtml(message)}</div>
+    <button class="btn xs bell-retry" role="menuitem">重新同步</button></div>`;
+}
+
 async function refresh(dot, menu) {
+  const context = session;
+  if (!active(context)) return false;
+  const ticket = ++latest;
   try {
-    // 菜单关着时**只要未读数**，不必把整页通知正文拉回来（2026-11-10 审计）。
-    //
-    // 角标用的是 `payload.unread`——服务端独立那条 COUNT 查询给的
-    // （`notifications.py:190-196`），跟 `items` 的长度无关。也就是说
-    // 菜单关着的每一轮轮询，`items` 那 30 条正文是**纯废流量**：拉回来
-    // 赋值给 `items`，然后没人看，下一次又被覆盖。
-    // `unread_only=true` 时 `items` 只剩未读（通常 0—几条），`unread`
-    // 仍是全量未读数，角标口径不变。
-    //
-    // 只在这个方向省：菜单**开着**时必须拉全量（人要看已读的那些），
-    // 不能因为"反正角标只要计数"就把打开的列表缩成未读——那样已读通知
-    // 会从眼前消失。
-    // 面板打开时取满上限（后端 le=100）；关着时只要未读数，不传 limit。
-    const payload = await api.notifications(!menu, menu ? LIMIT : undefined);
-    items = payload?.items || [];
-    // 两条分支共用同一个口径：服务端独立那条 COUNT，与 items 长度无关。
-    const unread = payload?.unread ?? 0;
-    if (menu) render(menu, dot, unread);
-    else {
-      if (dot) dot.hidden = unread === 0;
+    // 收起时只拉未读。打开时以接口返回的总数为准，最多展示最近 100 条。
+    const payload = await api.notifications(!menu, menu ? LIMIT : undefined, context.uid);
+    if (!active(context) || ticket !== latest) return false;
+    const unread = payload?.unread;
+    if (!Number.isSafeInteger(unread) || unread < 0 || !Array.isArray(payload?.items)) throw Error('通知响应不完整');
+    context.lastSuccess = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    context.btn.title = '通知';
+    context.btn.classList.remove('is-stale');
+    context.btn.setAttribute('aria-label', `通知，${unread} 条未读`);
+    if (menu) {
+      const focus = menu.contains(document.activeElement) ? document.activeElement : null;
+      const scroll = menu.scrollTop;
+      items = payload.items;
+      render(menu, dot, unread, payload.job_counts);
+      if (focus && !menu.hidden) {
+        const old = menuItems().find(el => focus.dataset.id ? el.dataset.id === focus.dataset.id :
+          focus.id && el.id === focus.id);
+        (old || menuItems()[0])?.focus({ preventScroll: true });
+      }
+      menu.scrollTop = scroll;
+    } else {
+      dot.hidden = unread === 0;
       paintUnreadTone(unread);
     }
-  } catch {
-    // 拉不到就不显示角标：宁可静默，也不要用一个假的未读数骗人去点。
-    if (dot) dot.hidden = true;
-    paintUnreadTone(0);
+  } catch (err) {
+    if (!active(context) || ticket !== latest) return false;
+    const focused = menu?.contains(document.activeElement);
+    unavailable(context, dot, context.menu, err);
+    if (focused) menuItems()[0]?.focus();
   }
+  return true;
 }
 
 /** 有未读时给铃铛换个色（`.has-unread`）。只改颜色不改尺寸——
@@ -169,6 +202,14 @@ export function mountNotifications() {
   // 菜单能点开、焦点也进去了，但方向键和 Esc 全无反应。收尾要放在开头。
   stopNotifications();
 
+  if (!store.user?.id) return;
+  const context = session = { uid: store.user.id, btn, menu, dot, lastSuccess: '', channel: null, saving: false };
+  try {
+    context.channel = new BroadcastChannel('fastvideo-inbox');
+    context.channel.onmessage = ({ data }) => {
+      if (data === 'invalidate' && active(context) && !document.hidden) refresh(dot, menu.hidden ? null : menu);
+    };
+  } catch { /* 不支持广播时沿用轮询与前台刷新。 */ }
   refresh(dot, null);
 
   // 节点级委托只挂一次。会话过期后重新登录会再调一次 mountNotifications，
@@ -178,45 +219,46 @@ export function mountNotifications() {
     btn.__bellBound = true;
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      const willOpen = menu.hidden;
-      menu.hidden = !willOpen;
-      btn.setAttribute('aria-expanded', String(willOpen));
-      if (willOpen) {
-        await refresh(dot, menu);
-      // 打开后把焦点送进菜单第一项（2026-11-11 审计 F-05）。声明了
-      // role=menu 却不移焦点，读屏软件仍停在触发按钮上，方向键也就
-      // 无处可去——菜单的 ARIA 语义要配得上真实行为才作数。
-      menuItems()[0]?.focus();
-      }
+      const current = session;
+      if (!active(current)) return;
+      if (!menu.hidden) { closeMenu(); return; }
+      items = [];
+      menu.innerHTML = '<div class="bell-empty" role="status">正在同步通知…</div>';
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      if (await refresh(dot, menu) && !menu.hidden && active(current)) menuItems()[0]?.focus();
     });
 
-    // 点条目：跳过去 + 标记已读（**只有被点的那一条**，见文件头第 2 条）
     menu.addEventListener('click', async (e) => {
-      const readAll = e.target.closest('#bell-read-all');
-      if (readAll) {
-        try {
-          await api.markNotificationsRead([]);     // 空 ids＝全部已读
-          closeMenu();
-          // **要把 menu 一起传**：原来传 `null` 等于"只更新角标、不重绘列表"，
-          // 于是菜单 DOM 里还留着"3 条未读"和 3 个 .unread 条目。
-          // 菜单此刻已关、用户看不见，但只要在 refresh 的 await 落地前重新打开，
-          // 就会看到那个过期状态（实测能稳定复现）。重绘一次就没有这个窗口了。
-          await refresh(dot, menu);
-        } catch { /* 失败就保持原样，下次刷新重试 */ }
+      const current = session;
+      if (!active(current) || current.saving || menu.hidden) return;
+      if (e.target.closest('.bell-retry')) {
+        await refresh(dot, menu);
         return;
       }
+      const readAll = e.target.closest('#bell-read-all');
       const row = e.target.closest('.bell-item');
-      if (!row) return;
-      const id = Number(row.dataset.id);
-      const item = items.find((x) => x.id === id);
-      closeMenu();
+      const item = row && items.find(x => x.id === Number(row.dataset.id));
+      if (!readAll && !item) return;
+      current.saving = true;
       try {
-        if (item && !item.read) await api.markNotificationsRead([id]);
-      } catch { /* 跳转优先于标记 */ }
-      if (item) navigate(item);
-      // 同上：传 menu，让列表里那一条立刻变成已读态。
-      // 这里不 await——跳转已经发生，不该让新页面的首屏等这次刷新。
-      refresh(dot, menu);
+        if (readAll || !item.read) {
+          await api.markNotificationsRead(readAll ? [] : [item.id], current.uid);
+          if (!active(current)) return;
+          current.channel?.postMessage('invalidate');
+        }
+        closeMenu();
+        btn.focus();
+        if (item) navigate(item);
+        refresh(dot, null);
+      } catch (err) {
+        if (!active(current)) return;
+        ++latest;
+        unavailable(current, dot, menu, err);
+        if (!menu.hidden) menuItems()[0]?.focus();
+      } finally {
+        current.saving = false;
+      }
     });
   }
 
@@ -297,6 +339,18 @@ export function mountNotifications() {
  *  每一次点外面、每一次按 Esc 都还在跑旧闭包；而重新登录会再 mount 一次，
  *  于是同一件事叠两份回调。 */
 export function stopNotifications() {
+  if (session) {
+    session.channel?.close();
+    session.menu.replaceChildren();
+    session.btn.title = '通知';
+    session.btn.setAttribute('aria-label', '通知');
+    session.btn.classList.remove('has-unread', 'is-stale');
+    session.dot.hidden = true;
+  }
+  closeMenu();
+  session = null;
+  ++latest;
+  items = [];
   if (keyNavHandler) { document.removeEventListener('keydown', keyNavHandler); keyNavHandler = null; }
   if (timer) { clearInterval(timer); timer = null; }
   if (visHandler) { document.removeEventListener('visibilitychange', visHandler); visHandler = null; }

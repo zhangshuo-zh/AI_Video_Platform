@@ -1,19 +1,17 @@
+import { amountText } from '../job-money.js';
 import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
 import { canVisit } from '../router.js';
 import { MODULES } from '../modules.js';
 import { store } from '../store.js';
-import { escapeHtml, formatMoney } from '../util.js';
-import { alertLabel } from '../validation.js';
+import { escapeHtml } from '../util.js';
+import { workerAlerts } from '../job-alerts.js';
 
 function alertsBlock(w) {
-  const alerts = w?.alerts || [];
-  if (!alerts.length) return '';
-  return `<div class="gen-alerts">${alerts.map((a) => `
-    <div class="gen-alert ${a.level === 'bad' ? 'bad' : 'warn'}">
-      <span class="chip ${a.level === 'bad' ? 'red' : 'amber'}">${escapeHtml(alertLabel(a.code))}</span>
-      <span>${escapeHtml(a.text)}</span>
-    </div>`).join('')}</div>`;
+  const alerts = workerAlerts(w?.alerts || [], {
+    readJobs: store.can('job:read'), monitor: canVisit('models'),
+  });
+  return alerts.length ? `<div class="gen-alerts">${alerts.join('')}</div>` : '';
 }
 
 /**
@@ -29,8 +27,8 @@ function todoStrip(data) {
       sub: `文档 ${c.review_documents || 0} ／ 产物 ${c.review_artifacts || 0}` },
     { n: c.jobs_failed || 0, label: '失败作业', go: 'generate', tone: 'bad',
       status: 'failed', sub: '查看失败原因' },
-    { n: c.needs_attention || 0, label: '待核对账单', go: 'generate', tone: 'warn',
-      status: 'needs_attention', sub: '核对云端任务与费用' },
+    { n: c.needs_attention || 0, label: '结果待核对', go: 'generate', tone: 'warn',
+      status: 'needs_attention', sub: '查原单结果，避免重复提交' },
     { n: c.signed_ready || 0, label: '已签字待合成', go: 'composition', tone: 'warn',
       sub: '查看最新签字镜头' },
     { n: c.runs_active || 0, label: '运行中产线', go: 'pipeline',
@@ -67,7 +65,7 @@ function throughputRows(t) {
   }
   const put = (label, value) => `<div class="row" style="justify-content:space-between">
       <span class="note">${label}</span>
-      <span class="num" style="font-size:12px">${value}</span>
+      <span class="num" style="font-size:var(--ui-size-aux)">${value}</span>
     </div>`;
   // 组标题不能省：两行孤零零的数字，人不知道它们量的是同一件事。
   return `<div class="row" style="justify-content:space-between">
@@ -199,11 +197,11 @@ export default {
             ${alertsBlock(w)}
             <div class="row" style="justify-content:space-between">
               <span class="note">在产项目</span>
-              <span class="num" style="font-size:12px">${store.activeProjects.length}</span>
+              <span class="num" style="font-size:var(--ui-size-aux)">${store.activeProjects.length}</span>
             </div>
             ${archivedN ? `<div class="row" style="justify-content:space-between">
               <span class="note">已归档项目</span>
-              <span class="num" style="font-size:12px">${archivedN}</span>
+              <span class="num" style="font-size:var(--ui-size-aux)">${archivedN}</span>
             </div>` : ''}
             <div class="row" style="justify-content:space-between">
               <span class="note">生成 worker</span>
@@ -228,6 +226,13 @@ export default {
   },
 
   mount(root) {
+    root.querySelector('.gen-alerts')?.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const { monitorTarget, gotoJob, jobStatus } = button.dataset;
+      if (monitorTarget) gotoEntry({ module: 'models', sub: 3 });
+      else if (store.can('job:read')) gotoEntry({ module: 'generate', job_id: gotoJob, job_status: jobStatus });
+    });
     root.querySelectorAll('[data-go]').forEach((el) => {
       el.addEventListener('click', () => {
         gotoEntry({ module: el.dataset.go, job_status: el.dataset.jobStatus });
@@ -253,7 +258,7 @@ function dashCard(d, err) {
     ? list.filter((x) => x.count).map((x) => `<span class="chip ${cls}">${escapeHtml(x.label)} ${x.count}</span>`).join(' ')
     : '<span class="t-dim">—</span>';
   const costs = d.costs.length
-    ? d.costs.map((c) => `<span class="chip green">${formatMoney(c.micros, c.currency)} · ${c.jobs} 条</span>`).join(' ')
+    ? d.costs.map((c) => `<span class="chip green">${escapeHtml(amountText(c.micros, c.currency))} · ${c.jobs} 条</span>`).join(' ')
     : '<span class="t-dim">还没有计入成本的作业</span>';
   return `<div class="card mt-card" >
     <div class="card-head"><h2>项目看板</h2>

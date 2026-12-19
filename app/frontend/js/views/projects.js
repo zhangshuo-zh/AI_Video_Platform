@@ -1,8 +1,9 @@
+import { projectCostText } from '../job-money.js';
 import { gotoEntry } from '../goto.js';
 import { normTags, tagCell, tagChips } from './project-tags.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { stamp, bindModalDismiss, bindOverlayDismiss, confirmDanger, escapeHtml, formatMoney, run, flipSort,
+import { stamp, openModal, composingKey, bindModalDismiss, bindOverlayDismiss, confirmDanger, escapeHtml, run, flipSort,
          softFilter } from '../util.js';
 
 /**
@@ -110,9 +111,7 @@ function rowsFor(projects) {
     // 成本账的明细在生成中心，这里只摆按币种的只读累计。不在这里做加总，
     // 也不给编辑入口——两处各算一遍，迟早对不上（设计稿 §3.2）。
     const costHtml = (p.costs || []).length
-      ? `<span class="t-desc cost-inline">成本 ${p.costs.map((c) =>
-        `${formatMoney(c.total_micros, c.currency)}${c.pending ? `（${c.pending} 笔待核对）` : ''}`
-      ).join(' · ')}</span>`
+      ? `<span class="t-desc cost-inline">成本 ${escapeHtml(projectCostText(p.costs))}</span>`
       : '';
     // 进度由权威数据现算：episode_done / episode_count 都来自 episode.status，
     // 这里只画，不存。没有集的项目显示"还没有集"，不摆一条 0% 的空条。
@@ -243,7 +242,7 @@ export default {
       <div class="proj-stats" ${loadError && !projects.length ? 'hidden' : ''}>
         <div class="stat"><span class="stat-n">${activeCount}</span><span class="stat-l">在产项目</span></div>
         <div class="stat"><span class="stat-n">${archivedCount}</span><span class="stat-l">已归档</span></div>
-        <div class="stat ${pendingProjects ? 'warn' : ''}"><span class="stat-n">${pendingProjects}</span><span class="stat-l">有待核对账单的项目</span></div>
+        <div class="stat ${pendingProjects ? 'warn' : ''}"><span class="stat-n">${pendingProjects}</span><span class="stat-l">有已计价费用待对账的项目</span></div>
       </div>
 
       <div class="card" ${loadError && !projects.length ? 'hidden' : ''}>
@@ -287,15 +286,16 @@ export default {
            .table-wrap 有 overflow-x:auto，绝对定位的子元素会被裁在表格里 -->
       <div class="row-menu" id="row-menu" role="menu" hidden></div>
 
-      <div class="modal" id="new-modal" hidden>
+      <div class="modal ui-dialog ui-form" id="new-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">新建项目</div>
           <div class="modal-body">
+            <p class="form-err" id="np-err" role="alert" hidden></p>
             <div class="form-grid">
               <label for="np-name" class="top">项目名 <span class="req">必填</span></label>
               <div class="pf-ctl">
-                <input id="np-name" placeholder="例如 梦华录" autocomplete="off" maxlength="60">
-                <span class="pf-hint-inline">1—60 字，前后空格会自动去掉</span>
+                <input id="np-name" aria-required="true" aria-describedby="np-err np-name-hint" placeholder="例如 梦华录" autocomplete="off" maxlength="60">
+                <span class="pf-hint-inline" id="np-name-hint">1—60 字，前后空格会自动去掉</span>
               </div>
 
               <label for="np-delivery" class="top">交付目标</label>
@@ -358,22 +358,21 @@ export default {
               <p class="modal-meta pf-hint">只能邀请与你同级或更低的账号；建完也能在「成员」里加减。</p>
               <p class="modal-meta pf-hint">创建后会设为当前项目，可以直接去创作中心。</p>
             </div>
-            <p class="form-err" id="np-err" role="alert" hidden></p>
           </div>
           <div class="modal-actions">
             <button class="btn" id="np-cancel">取消</button>
-            <button class="btn primary" id="np-create">新建</button>
+            <button class="btn primary" id="np-create">新建项目</button>
           </div>
         </div>
       </div>
 
-      <div class="modal" id="del-modal" hidden>
+      <div class="modal ui-dialog ui-confirm" id="del-modal" hidden>
         <div class="modal-box">
           <div class="modal-head">删除项目</div>
           <div class="modal-body">
             <p class="modal-warn">此操作不可撤销，删掉的内容恢复不了。</p>
             <p id="del-summary">正在清点……</p>
-            <label class="modal-label">输入项目名以确认</label>
+            <label class="modal-label" for="del-confirm">输入项目名以确认</label>
             <input id="del-confirm" class="ctl" autocomplete="off" placeholder="">
           </div>
           <div class="modal-actions">
@@ -383,7 +382,7 @@ export default {
         </div>
       </div>
       ${pickable ? `
-      <div class="modal" id="tag-modal" hidden>
+      <div class="modal ui-dialog ui-confirm" id="tag-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">批量加标签</div>
           <div class="modal-body">
@@ -399,13 +398,13 @@ export default {
           </div>
         </div>
       </div>
-      <div class="modal" id="batch-del-modal" hidden>
+      <div class="modal ui-dialog ui-confirm" id="batch-del-modal" hidden>
         <div class="modal-box">
           <div class="modal-head">批量删除项目</div>
           <div class="modal-body">
             <p class="modal-warn">此操作不可撤销，删掉的内容恢复不了。</p>
             <p id="bd-list">正在清点……</p>
-            <label class="modal-label">输入「${BATCH_DELETE_WORD}」以确认</label>
+            <label class="modal-label" for="bd-confirm">输入「${BATCH_DELETE_WORD}」以确认</label>
             <input id="bd-confirm" class="ctl" autocomplete="off" placeholder="${BATCH_DELETE_WORD}">
             <p class="modal-meta">单个删除要输项目名；一次删十几个没法逐个输，
               所以换成一句固定的确认词。不是你名下的项目会被跳过并列出原因。</p>
@@ -416,7 +415,7 @@ export default {
           </div>
         </div>
       </div>` : ''}
-      <div class="modal" id="edit-modal" hidden>
+      <div class="modal ui-dialog ui-form" id="edit-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">修改项目</div>
           <div class="modal-body">
@@ -874,7 +873,7 @@ export default {
         const id = Number(rowMenu.dataset.project);
         const act = item.dataset.act;
         const name = store.projects.find((p) => p.id === id)?.name || '';
-        closeRowMenu();
+        closeRowMenu(true);
         if (act === 'edit') openEdit(id);
         else if (act === 'members') openMembers(id, name);
         else if (act === 'delete') openDelete(id, name);
@@ -967,21 +966,29 @@ export default {
     const npCreate = root.querySelector('#np-create');
     const newBtn = root.querySelector('#btn-new-project');
 
-    const closeNew = () => { newModal.hidden = true; npCreate.disabled = false; };
+    let newSession = 0;
+    const closeNew = () => { newSession++; newModal.hidden = true; };
 
     if (newBtn) {
       newBtn.addEventListener('click', async () => {
+        if (npCreate.disabled || !newModal.hidden) return;
+        const session = ++newSession;
         npName.value = ''; npTags.value = ''; npDesc.value = '';
+        npName.removeAttribute('aria-invalid');
+        root.querySelector('#np-style-notes').value = '';
+        root.querySelector('#np-art-style').value = '2d';
+        root.querySelector('#np-genre-style').value = 'anime_fantasy';
+        root.querySelector('#np-commercial-mode').checked = false;
         root.querySelector('#np-delivery').value = 'standard';
         npCreate.disabled = false;
         const err = root.querySelector('#np-err');
         if (err) { err.hidden = true; err.textContent = ''; }
         npMembers.innerHTML = '<span class="t-dim">读取中…</span>';
-        newModal.hidden = false;
-        npName.focus();
+        openModal(newModal, npName, newBtn);
         try {
           // 候选由后端按层级过滤：只有 project:write 的人也能拿到这份名单
           const list = await api.memberCandidates();
+          if (session !== newSession || !npMembers.isConnected) return;
           npMembers.innerHTML = list.length
             ? list.map((c) => `<label class="chk">
                  <input type="checkbox" data-np-member="${c.user_id}">
@@ -989,6 +996,7 @@ export default {
                </label>`).join('')
             : '<span class="t-dim">没有可邀请的人</span>';
         } catch (err) {
+          if (session !== newSession || !npMembers.isConnected) return;
           npMembers.innerHTML = `<span class="t-bad">${escapeHtml(err.message)}</span>`;
         }
       });
@@ -999,11 +1007,14 @@ export default {
       const showErr = (text) => {
         npErr.textContent = text || '';
         npErr.hidden = !text;
+        if (text) newModal.querySelector('.modal-body').scrollTop = 0;
       };
 
       npCreate.addEventListener('click', async () => {
+        if (npCreate.disabled || newModal.hidden) return;
         showErr('');
         const name = npName.value.trim();
+        npName.setAttribute('aria-invalid', String(!name));
         if (!name) { showErr('项目名不能为空'); npName.focus(); return; }
         // 标签先按与服务端同一条口径归一：超出的截掉并在成功提示里说明，
         // 不做静默——界面显示的和库里存的不一样，事后没人解释得清
@@ -1021,8 +1032,9 @@ export default {
             commercial_mode: root.querySelector('#np-commercial-mode')?.checked ? 1 : 0,
             tags, member_ids: memberIds,
           });
-          if (!npCreate.isConnected) return;
+          if (!npCreate.isConnected || newModal.hidden) return;
           const selected = await store.select(created.id, { created });
+          if (!npCreate.isConnected || newModal.hidden) return;
           closeNew();
           keepOrder = false;
           setNote(`已创建《${created.name}》` + (selected ? '，并设为当前项目' : '，请在项目列表中选择')
@@ -1036,12 +1048,12 @@ export default {
       });
 
       root.querySelector('#np-cancel').addEventListener('click', closeNew);
-      bindOverlayDismiss(newModal, closeNew);
+      newModal.addEventListener('click', (e) => { if (e.target === newModal) closeNew(); });
       // Escape 统一走 util 里那一个实现：绑在弹窗元素上时，打开弹窗后没把焦点
       // 送进去就永远收不到 keydown（另外四个弹窗最早都是这么漏的）
       bindModalDismiss(newModal, closeNew);
       [npName, npTags].forEach((el) => {
-        el.addEventListener('keydown', (e) => { if (e.key === 'Enter') npCreate.click(); });
+        el.addEventListener('keydown', (e) => { if (!composingKey(e) && !e.repeat && e.key === 'Enter') npCreate.click(); });
       });
     }
 
@@ -1080,15 +1092,12 @@ export default {
       edTags.value = p.tags.join(', ');
       // 只读那一行：计数与两个时间都不可改，摆在这里是为了"所有内容一次看全"
       const costText = (p.costs || []).length
-        ? '　成本 ' + p.costs.map((c) =>
-          `${formatMoney(c.total_micros, c.currency)}${c.pending ? `（${c.pending} 笔待核对）` : ''}`
-        ).join(' · ')
+        ? '　成本 ' + projectCostText(p.costs)
         : '';
       edMeta.textContent = `${p.episode_count} 集 · ${p.shot_count} 镜 · `
         + `${p.asset_count} 资产　创建 ${stamp(p.created_at)}　修改 ${stamp(p.updated_at)}`
         + costText;
-      editModal.hidden = false;
-      edName.focus();
+      openModal(editModal, edName);
       edName.select();
     }
 
@@ -1130,7 +1139,7 @@ export default {
     bindOverlayDismiss(editModal, closeEdit);
     bindModalDismiss(editModal, closeEdit);
     [edName, edTags].forEach((el) => {
-      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') edSave.click(); });
+      el.addEventListener('keydown', (e) => { if (!composingKey(e) && !e.repeat && e.key === 'Enter') edSave.click(); });
     });
 
     /* ---------- 协作人 ----------
@@ -1269,20 +1278,20 @@ export default {
       modal.hidden = true;
       pending = null;
       confirmEl.value = '';
-          };
+    };
 
     async function openDelete(id, name) {
       pending = { id, name };
 
       summaryEl.textContent = '正在清点……';
-      modal.hidden = false;
       confirmEl.value = '';
       confirmEl.placeholder = name;
       okBtn.disabled = true;
-      confirmEl.focus();
+      openModal(modal, confirmEl);
 
       try {
         const s = await api.projectSummary(id);
+        if (modal.hidden || pending?.id !== id) return;
         // 同名项目删的是哪一条要能看出来：不重名的行不掺噪音
         const dup = store.projects.filter((p) => p.name === name).length > 1;
         const mine = store.projects.find((p) => p.id === id);
@@ -1292,6 +1301,7 @@ export default {
           + `<b>${s.episodes}</b> 集、<b>${s.shots}</b> 条镜头、<b>${s.assets}</b> 个资产、`
           + `<b>${s.documents}</b> 份文档和 <b>${s.image_files}</b> 张已上传的定妆图。`;
       } catch (err) {
+        if (modal.hidden || pending?.id !== id) return;
         summaryEl.textContent = '清点失败：' + err.message;
       }
     }
@@ -1333,7 +1343,7 @@ export default {
     });
     confirmEl.addEventListener('keydown', (e) => {
       // 只管 Enter：Escape 归下面那一句 bindModalDismiss，同一个弹窗不留两套关法
-      if (e.key === 'Enter' && !okBtn.disabled) okBtn.click();
+      if (!composingKey(e) && !e.repeat && e.key === 'Enter' && !okBtn.disabled) okBtn.click();
     });
     root.querySelector('#del-cancel').addEventListener('click', closeModal);
     bindOverlayDismiss(modal, closeModal);
@@ -1369,8 +1379,7 @@ export default {
       if (!tagModal) return;
       root.querySelector('#tag-count').textContent = `已选 ${picked.size} 个项目`;
       tagInput.value = '';
-      tagModal.hidden = false;
-      tagInput.focus();
+      openModal(tagModal, tagInput);
     }
 
     tagOk?.addEventListener('click', async () => {
@@ -1387,7 +1396,7 @@ export default {
     tagInput?.addEventListener('keydown', (e) => {
       // 只管 Enter；Escape 由上面那句 bindModalDismiss 负责（原来只绑在这个
       // 输入框上：焦点一旦落在"加标签／取消"钮上就撤不回来）
-      if (e.key === 'Enter') tagOk.click();
+      if (!composingKey(e) && !e.repeat && e.key === 'Enter') tagOk.click();
     });
 
     const bdModal = root.querySelector('#batch-del-modal');
@@ -1395,7 +1404,7 @@ export default {
     const bdConfirm = root.querySelector('#bd-confirm');
     const bdOk = root.querySelector('#bd-ok');
 
-    async function openBatchDelModal() {
+    function openBatchDelModal() {
       if (!bdModal) return;
       const ids = [...picked];
       const names = ids
@@ -1415,6 +1424,7 @@ export default {
           + `<b>${total('image_count')}</b> 张已上传的定妆图。`;
       }
       bdList.innerHTML = text;
+      openModal(bdModal, bdConfirm, bar.querySelector('[data-batch="delete"]'));
     }
 
     bdConfirm?.addEventListener('input', () => {
@@ -1422,12 +1432,17 @@ export default {
     });
     bdConfirm?.addEventListener('keydown', (e) => {
       // 只管 Enter；Escape 由下面那句 bindModalDismiss 负责
-      if (e.key === 'Enter' && !bdOk.disabled) bdOk.click();
+      if (!composingKey(e) && !e.repeat && e.key === 'Enter' && !bdOk.disabled) bdOk.click();
     });
     bdOk?.addEventListener('click', async () => {
       bdOk.disabled = true;
-      // 删成功会整页重渲染，弹窗自然没了；失败才把它留在原地让人改确认词
-      await doBatch('delete', { confirm: bdConfirm.value.trim() });
+      bdConfirm.disabled = true;
+      try {
+        if (await doBatch('delete', { confirm: bdConfirm.value.trim() })) bdModal.hidden = true;
+      } finally {
+        bdConfirm.disabled = false;
+        bdOk.disabled = bdConfirm.value.trim() !== BATCH_DELETE_WORD;
+      }
     });
     root.querySelector('#bd-cancel')?.addEventListener('click', () => { bdModal.hidden = true; });
     bindOverlayDismiss(bdModal, () => { bdModal.hidden = true; });

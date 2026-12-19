@@ -62,6 +62,9 @@ def test_历史云端核对独立于最新作业且不跨集(episode):
     new = jobs.create({**params, "episode_id": eid, "shot_id": sid})
     current = board(*episode)
     assert current["counts"]["attention"] == 2
+    assert [t["attention_kind"] for t in current["handoffs"][:2]] == ["billing", "result"]
+    note = next(s["note"] for s in current["stages"] if s["key"] == "review")
+    assert "1 条结果待核对" in note and "1 笔费用待对账" in note
     assert [(i["kind"], i["job_id"]) for i in current["handoffs"]] == [
         ("attention", old), ("attention", unknown), ("running", new["id"])]
     assert current["counts"]["videos_retryable"] == 0

@@ -204,3 +204,16 @@ def test_invalid_interval_fails_closed(scene, update):
     payload["report"]["takes"]["01b"].update(update)
     assert c.post(url + "/receipts", json=payload).status_code == 422
     assert not c.get(url).json()["rows"]
+
+
+def test_episode_counts_separate_from_deduplicated_amounts(scene):
+    c, _, _, _, url = scene
+    shared = dict(execution_mode="cloud", billable_status="pending_reconciliation", currency="USD")
+    _job(scene, **shared, cost_micros=210, provider_request_id="same")
+    _job(scene, **shared, cost_micros=210, provider_request_id="same")
+    _job(scene, **shared, cost_micros=None, status="needs_attention")
+    _job(scene, execution_mode="cloud", currency="CNY", billable_status="known",
+         actual_cost_micros=0, cost_micros=123000)
+    data = c.get(url).json()["summary"]
+    assert data["job_counts"] == {"result_attention": 1, "pending_cloud": 3, "unpriced": 1}
+    assert {c["currency"]: c["micros"]["total"] for c in data["currencies"]} == {"USD": 210, "CNY": 0}

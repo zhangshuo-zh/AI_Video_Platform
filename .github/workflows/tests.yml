@@ -104,7 +104,9 @@ jobs:
       # 测试数取自上一步同一次运行的日志，不重复跑第二遍。
       - name: 发布基线门禁
         working-directory: .
-        run: python tools/make_release_baseline.py --check --pytest-log /tmp/pytest.log
+        run: |
+          python tools/test_isolated_checks.py
+          python tools/make_release_baseline.py --check --pytest-log /tmp/pytest.log
 
       # 第三道门：前端 JS 能不能加载。无构建链的项目改完 JS 没有任何本地
       # 解析器兜底，模板字符串被拆断只会在浏览器控制台留一句不带文件名的
@@ -180,6 +182,15 @@ jobs:
       - name: 工作台签字、预演交付、作业清单与跨集导航（空库）
         working-directory: .
         run: |
+          python tools/production_money_browser_check.py
+          python tools/job_billing_browser_check.py
+          python tools/job_recovery_browser_check.py
+          python tools/platform_ui_browser_check.py
+          python tools/platform_ui_browser_check.py --mutation grid
+          python tools/notifications_browser_check.py
+          python tools/ui_panels_browser_check.py
+          python tools/view_density_browser_check.py --extra-widths
+          python tools/ui_sample_browser_check.py
           python tools/production_consistency_browser_check.py
           python tools/shot_context_browser_check.py
           python tools/navigation_context_browser_check.py

@@ -142,7 +142,7 @@ def check(cdp: CDP, directory: Path | None) -> dict:
       root.innerHTML=await rendering;overview.mount(root);
       checks.moduleNav=!!q('button.mod[data-go="writing"]') && !!q('.mod-icon use[href="#ic-writing"]');
       checks.cards=root.querySelectorAll('.wb-card').length===5 && q('.wb-card b').textContent==='5';
-      Array.from(root.querySelectorAll('.wb-card')).find(el=>el.textContent.includes('待核对账单')).click();
+      Array.from(root.querySelectorAll('.wb-card')).find(el=>el.textContent.includes('结果待核对')).click();
       const {renderView}=await import('/js/router.js');
       store.loadWorker=async()=>store.worker;
       await wait(()=>q('#gen-status'));

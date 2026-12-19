@@ -77,8 +77,7 @@ def main() -> int:
         mc.wait_server()
         import proto_cdp_check as P
 
-        chrome = mc.start_chrome(P.PORT)
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Runtime.enable")
         cdp.cmd("Network.enable")

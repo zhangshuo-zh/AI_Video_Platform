@@ -58,7 +58,7 @@ UNITS: dict[str, str] = {
 
 BILLABLE_LABELS: dict[str, str] = {
     "known": "已确认",
-    "pending_reconciliation": "待核对",
+    "pending_reconciliation": "费用待对账",
     "not_billable": "不计费",
 }
 
@@ -131,7 +131,7 @@ JOB_STATUSES: dict[str, str] = {
     "failed": "失败",
     "cancel_requested": "取消中",
     "cancelled": "已取消",
-    "needs_attention": "待核对",
+    "needs_attention": "结果待核对",
 }
 
 

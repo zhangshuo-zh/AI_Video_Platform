@@ -42,6 +42,7 @@ from config import (RESOURCE_CLASSES, WORKER_LEASE_SECONDS,
                     WORKER_MAX_GLOBAL, WORKER_MAX_PER_RESOURCE,
                     WORKER_MAX_RUNTIME_SECONDS, WORKER_POLL, effective_worker_limits)
 from lease_heartbeat import heartbeat
+from worker_pkg.progress import ProgressObserver
 from log import get_logger
 from migrate import migrate
 from job_media import is_splice
@@ -151,7 +152,11 @@ def _pump(proc: subprocess.Popen[bytes], log, job, wid: str, deadline: float | N
     next_check = 0.0
     last_beat = 0.0
     db = _db_guard(log)
-    output = OutputLog(log, private_output_values(job) + private_values)
+    # LoRA 已有整体步数采集。私有输出（如 ffprobe JSON）不作为进度源。
+    observe = None
+    if log_output and dict(job).get("provider_code") != "sd-scripts":
+        observe = ProgressObserver(job["id"], wid)
+    output = OutputLog(log, private_output_values(job) + private_values, observe=observe)
     try:
         while True:
             if STOP:
@@ -477,7 +482,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
         db(jobs.heartbeat, wid, os.getpid(), job["id"], adapters.MANIFEST_VERSION,
            limits=limits, resources=_node_resources(), label="起始心跳")
         try:
-            started_job = jobs.set_running(job["id"], wid)
+            started_job = jobs.set_running(job["id"], wid, log_path=jobfiles.relative(log_path))
             if jobs.status_of(job["id"]) == "cancel_requested":
                 raise Cancelled("领取后立刻收到取消请求")
             if not started_job:

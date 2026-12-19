@@ -171,8 +171,7 @@ def main(frontend=None):
     try:
         H.wait_http(f"{BASE}/api/health")
         import proto_cdp_check as P
-        chrome = H.launch_chrome(P.PORT)
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Network.enable")
         cdp.cmd("Network.setCookie", name="fv_session", value=token,

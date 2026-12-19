@@ -19,13 +19,17 @@ def _listing_where(project_ids: list[int] | None, status: str | None,
                    execution_mode: str | None, keyword: str | None,
                    episode_id: int | None, shot_id: int | None,
                    refs_prefix: str | None,
-                   hide_superseded: bool = False) -> tuple[str, list[int | str]]:
+                   hide_superseded: bool = False,
+                   recovery_ids: list[int] | None = None,
+                   orphan_only: bool = False) -> tuple[str, list[int | str]]:
     conds: list[str] = []
     args: list[int | str] = []
     if project_ids is not None:
         marks = ",".join("?" for _ in project_ids)
         conds.append(f"project_id IN ({marks})")
         args += list(project_ids)
+    if orphan_only:
+        conds.append("project_id IS NULL")
     wanted = list(statuses or ([] if not status else [status]))
     if wanted:
         marks = ",".join("?" for _ in wanted)
@@ -53,8 +57,12 @@ def _listing_where(project_ids: list[int] | None, status: str | None,
         # keyword 与 refs_prefix 守同一条纪律：通配符一律转义后再进 LIKE。
         conds.append("""(CAST(id AS TEXT) = ? OR prompt_snapshot LIKE ? ESCAPE '\\')""")
         args += [keyword, f"%{_like_escape(keyword)}%"]
-    if hide_superseded:
-        conds.append("NOT (superseded_by_job_id IS NOT NULL AND status != 'succeeded')")
+    if recovery_ids is not None:
+        # 大项目超过 SQLite 的参数上限时，仍能先筛选再分页。
+        conds.append("id IN (SELECT value FROM json_each(?))")
+        args.append(json.dumps(recovery_ids))
+    elif hide_superseded:
+        conds.append("NOT (superseded_by_job_id IS NOT NULL AND status NOT IN ('succeeded', 'needs_attention'))")
     return " AND ".join(conds) or "1", args
 
 
@@ -203,6 +211,8 @@ class JobsCrudMixin:
              before_id: int | None = None,
              offset: int = 0,
              hide_superseded: bool = False, *,
+             recovery_ids: builtins.list[int] | None = None,
+             orphan_only: bool = False,
              conn: sqlite3.Connection | None = None) -> list[sqlite3.Row]:
         """project_ids=None 表示管理员看全部；空列表表示一个都看不见。
 
@@ -228,7 +238,7 @@ class JobsCrudMixin:
             return []
         where, args = _listing_where(project_ids, status, capability, statuses,
                                      execution_mode, keyword, episode_id, shot_id, refs_prefix,
-                                     hide_superseded)
+                                     hide_superseded, recovery_ids, orphan_only)
         if before_id is not None:
             where += " AND id < ?"
             args.append(before_id)
@@ -257,13 +267,15 @@ class JobsCrudMixin:
                      shot_id: int | None = None,
                      refs_prefix: str | None = None,
                      hide_superseded: bool = False, *,
+                     recovery_ids: builtins.list[int] | None = None,
+                     orphan_only: bool = False,
                      conn: sqlite3.Connection | None = None) -> int:
         """与列表同口径的总数，覆盖当前筛选的全部页。"""
         if project_ids is not None and not project_ids:
             return 0
         where, args = _listing_where(project_ids, status, capability, statuses,
                                      execution_mode, keyword, episode_id, shot_id, refs_prefix,
-                                     hide_superseded)
+                                     hide_superseded, recovery_ids, orphan_only)
         with get_conn() if conn is None else nullcontext(conn) as conn:
             return int(conn.execute(
                 f"SELECT COUNT(*) FROM job WHERE {where}", args).fetchone()[0])

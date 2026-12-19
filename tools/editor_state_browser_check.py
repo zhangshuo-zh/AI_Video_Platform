@@ -180,10 +180,13 @@ try:
    } finally {window.setTimeout=originalTimer;window.clearTimeout=originalClear}
    root.innerHTML='<button id="gen-batch-toggle"></button><button id="gen-batch-select-shown"></button>'
      +'<button id="gen-batch-retry-btn"></button><div id="rows"><input type="checkbox" data-select-job="9">'
-     +'<input type="checkbox" data-select-job="10" disabled></div>';
+     +'<input type="checkbox" data-select-job="10"><input type="checkbox" data-select-job="11"></div>';
    let refreshed=0, sent;
    api.retryFailedJobs=async(pid,body)=>{sent=[pid,...body.job_ids];return {retried_count:1}};
-   batch.bindJobBatch({root,rows:find('#rows'),state:{jobs:[{id:9,project_id:4}]},
+   batch.bindJobBatch({root,rows:find('#rows'),state:{jobs:[
+       {id:9,project_id:4,status:'failed',execution_mode:'local',retryable:true},
+       {id:10,project_id:4,status:'failed',execution_mode:'cloud'},
+       {id:11,project_id:4,status:'needs_attention',execution_mode:'local'}]},
      paint:()=>batch.syncBatchBar(root),refresh:async()=>refreshed++});
    find('#gen-batch-toggle').click();find('#gen-batch-select-shown').click();
    find('#gen-batch-retry-btn').click();document.querySelector('[data-d-ok]').click();await tick();

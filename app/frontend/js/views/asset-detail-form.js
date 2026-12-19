@@ -157,7 +157,7 @@ export function bindAssetForm({
       const snippet = item.prompt.length > 72 ? `${item.prompt.slice(0, 72)}…` : item.prompt;
       const srcTag = item.source ? ` · ${item.source}` : '';
       return `<button type="button" class="ad-prompt-history-item" data-restore-history="${index}">
-        <span class="t-dim" style="font-size:11px">${escapeHtml(time)}${escapeHtml(srcTag)}${index === 0 ? ' · 最新' : ''}</span>
+        <span class="t-dim t-meta">${escapeHtml(time)}${escapeHtml(srcTag)}${index === 0 ? ' · 最新' : ''}</span>
         <span>${escapeHtml(snippet || '（空提示词）')}</span>
       </button>`;
     }).reverse().join('');

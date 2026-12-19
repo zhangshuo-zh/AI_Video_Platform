@@ -57,7 +57,7 @@ export function newDocModal(projectId) {
 export function editDocMetaModal() {
   if (!store.can('doc:write')) return '';
   return `
-      <div class="modal" id="dm-modal" hidden>
+      <div class="modal ui-dialog" id="dm-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">修改文档标题</div>
           <div class="modal-body">
@@ -78,7 +78,7 @@ export function editDocMetaModal() {
 export function renameEpisodeModal() {
   if (!store.can('doc:write')) return '';
   return `
-      <div class="modal" id="ep-rename-modal" hidden>
+      <div class="modal ui-dialog" id="ep-rename-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">修改创作单元标题</div>
           <div class="modal-body">
@@ -99,7 +99,7 @@ export function renameEpisodeModal() {
 export function newEpisodeModal() {
   if (!store.can('doc:write')) return '';
   return `
-      <div class="modal" id="ep-new-modal" hidden>
+      <div class="modal ui-dialog" id="ep-new-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">新建一集</div>
           <div class="modal-body">
@@ -121,7 +121,7 @@ export function newEpisodeModal() {
 export function aiModalHtml() {
   if (!store.can('doc:write')) return '';
   return `
-    <div class="modal" id="ai-modal" hidden>
+    <div class="modal ui-panel" id="ai-modal" hidden>
       <div class="modal-box wide">
         <div class="modal-head neutral" id="ai-head">AI 改写</div>
         <div class="modal-body" id="ai-body"></div>
@@ -133,7 +133,7 @@ export function aiModalHtml() {
 export function extractModalHtml() {
   if (!store.can('doc:write')) return '';
   return `
-    <div class="modal" id="ex-modal" hidden>
+    <div class="modal ui-panel" id="ex-modal" hidden>
       <div class="modal-box wide">
         <div class="modal-head neutral">抽取候选</div>
         <div class="modal-body">

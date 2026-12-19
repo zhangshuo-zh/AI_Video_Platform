@@ -213,3 +213,147 @@ def test_项目中心只带只读累计(as_role, clean_queue, fresh_project):
     assert row["costs"][0]["currency"] == "CNY"
     assert row["costs"][0]["total_micros"] == 4_000_000
     assert row["costs"][0]["pending"] == 1
+
+
+def _check_currency_views(client, project_id, expected, unpriced=0):
+    """核对工作台、成本账、项目列表和看板四个真正的 HTTP 入口。"""
+    path = f"/api/projects/{project_id}"
+    response = client.get(path + "/production")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    money = data["stats"]["money"]
+    assert money["by_currency"] == {k: round(v / 1_000_000, 4) for k, v in expected.items()}
+    assert all(type(x) in (float, int) for x in money["by_currency"].values())
+    assert money["unpriced_cloud"] == unpriced
+    assert "stages" in data["board"] and "next_tasks" in data["board"]
+    ledger = client.get("/api/jobs/costs", params={"project_id": project_id}).json()
+    assert ledger["unpriced_jobs"] == unpriced
+    assert {x["currency"]: x["total_micros"] for x in ledger["currencies"]} == expected
+    project = next(p for p in client.get("/api/projects").json() if p["id"] == project_id)
+    assert {x["currency"]: x["total_micros"] for x in project["costs"]} == expected
+    dashboard = client.get(path + "/dashboard").json()
+    assert {x["currency"]: x["micros"] for x in dashboard["costs"]} == expected
+    return ledger
+
+
+def test_工作台多币种跨能力已核价与待核对只汇总本项目(as_role, clean_queue, fresh_project):
+    pid = fresh_project()
+    _make_job(pid, currency="CNY", cost_micros=300_000, billable_status="known")
+    _make_job(pid, currency="CNY", cost_micros=3_702_000, capability="image")
+    _make_job(pid, currency="USD", cost_micros=67_000, billable_status="known")
+    _make_job(pid, currency="USD", cost_micros=6_309_000)
+    _make_job(fresh_project(), currency="USD", cost_micros=987_654)
+    _make_job(pid, currency=None, cost_micros=None)
+    jobs.request_cancel(_make_job(pid)["id"])
+    ledger = _check_currency_views(as_role("editor"), pid, {"CNY": 4_002_000, "USD": 6_376_000}, unpriced=1)
+    assert [(c["currency"], c["known"], c["pending"]) for c in ledger["currencies"]] == [
+        ("CNY", 1, 1), ("USD", 1, 1)]
+    assert {r["capability"]: r["total_micros"] for r in ledger["currencies"][0]["by_capability"]} == {
+        "video": 300_000, "image": 3_702_000}
+
+
+def test_工作台同一币种先累计再取四位小数(as_role, clean_queue, fresh_project):
+    pid = fresh_project()
+    _make_job(pid, currency="USD", cost_micros=33_749, billable_status="known")
+    _make_job(pid, currency="USD", cost_micros=33_749)
+    _check_currency_views(as_role("editor"), pid, {"USD": 67_498})
+
+
+def test_工作台区分零元未定价与无作业(as_role, clean_queue, fresh_project):
+    pid = fresh_project()
+    client = as_role("editor")
+    _check_currency_views(client, pid, {})
+    _make_job(pid, currency="CNY", cost_micros=None)
+    _check_currency_views(client, pid, {}, unpriced=1)
+    _make_job(pid, currency="CNY", cost_micros=0, billable_status="known")
+    _check_currency_views(client, pid, {"CNY": 0}, unpriced=1)
+
+
+def test_工作台币种对应数值的接口契约():
+    from models import ProjectProductionOut
+
+    schema = ProjectProductionOut.model_json_schema()["$defs"]["ProductionMoney"]
+    assert schema["properties"]["by_currency"]["additionalProperties"]["type"] == "number"
+
+
+def test_工作台轻量读保留项目范围与计费明细但跳过资源解析(clean_queue, fresh_project, monkeypatch):
+    from repositories.jobs_parts import cost
+
+    pid = fresh_project()
+    _make_job(pid, currency="CNY", cost_micros=1_250_000)
+    _make_job(pid, currency=None, cost_micros=None)
+    _make_job(fresh_project(), currency="USD")
+    full = jobs.cost_summary([pid])
+
+    def unexpected(_key):
+        raise AssertionError("金额读取不需要解析本地资源")
+
+    monkeypatch.setattr(cost, "_resource_number", unexpected)
+    assert jobs.billing_summary([pid]) == {"rows": full["rows"], "unpriced": 1,
+                                            "pending_cloud": 2, "result_attention": 0}
+    assert jobs.billing_summary([]) == {"rows": [], "unpriced": 0,
+                                        "pending_cloud": 0, "result_attention": 0}
+
+
+
+
+def test_实际金额替代预估且保留零额与微额(as_role, clean_queue, fresh_project):
+    pid = fresh_project("editor")
+    for currency, actual in (("CNY", 0), ("USD", 1), ("EUR", 4300123)):
+        job = _make_job(pid, currency=currency)
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET status='succeeded',billable_status='known',"
+                         "actual_cost_micros=? WHERE id=?", (actual, job["id"]))
+    client = as_role("editor")
+    expected = {"CNY": 0, "USD": 1, "EUR": 4300123}
+    _check_currency_views(client, pid, expected)
+    assert client.get(f"/api/projects/{pid}/production").json()["stats"]["money"][
+        "by_currency_micros"] == expected
+    assert jobs.get(job["id"])["cost_micros"] == 4000000
+
+
+def test_抽屉重试预览不混币不把缺价改零(clean_queue, fresh_project):
+    import services
+
+    pid = fresh_project()
+    a, b, c = (_make_job(pid, currency=cur, cost_micros=amount)
+               for cur, amount in [("CNY", 333), ("USD", 7), ("USD", None)])
+    with get_conn() as conn:
+        for parent, child in ((a, b), (b, c)):
+            conn.execute("UPDATE job SET superseded_by_job_id=? WHERE id=?", (child["id"], parent["id"]))
+            conn.execute("UPDATE job SET retry_of_job_id=? WHERE id=?", (parent["id"], child["id"]))
+        conn.execute("UPDATE job SET billable_status='known',actual_cost_micros=0 WHERE id=?", (a["id"],))
+    data = services.retry_preview(c["id"])
+    assert data["chain"][-1]["cost_micros"] is None
+    assert data["chain"][0]["actual_cost_micros"] == 0
+    assert data["chain_by_currency"] == {"CNY": 0, "USD": 7}
+    assert data["chain_total_micros"] is None
+    assert data["chain_unpriced"] == 1
+    assert data["chain_pending"] == 2
+
+
+def test_通知仅打开时读取本人可见三项分别计数(as_role, clean_queue, fresh_project):
+    pid = fresh_project("editor")
+    other = fresh_project("admin")
+    client, admin = as_role("editor"), as_role("admin")
+    url = "/api/notifications?include_job_summary=true"
+    def current(actor):
+        return actor.get(url).json()["job_counts"]
+    initial = current(client)
+    whole = current(admin)
+    _make_job(other, currency=None)
+    _make_job(pid)
+    missing = _make_job(pid, cost_micros=None)
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET status='needs_attention' WHERE id=?", (missing["id"],))
+    counts = {"result_attention": 1, "pending_cloud": 2, "unpriced": 1}
+    assert client.get("/api/notifications").json().get("job_counts") is None
+    assert current(client) == {k: initial[k] + v for k, v in counts.items()}
+    assert client.get(url + "&unread_only=true").json().get("job_counts") is None
+    assert jobs.billing_counts([pid]) == counts
+    assert jobs.billing_counts([]) == dict.fromkeys(counts, 0)
+    ledger = client.get(f"/api/jobs/costs?project_id={pid}").json()
+    assert (ledger["result_attention"], ledger["pending_cloud"], ledger["unpriced_jobs"]) == (1, 2, 1)
+    assert ledger["currencies"][0]["pending"] == 1
+    added = {"result_attention": 1, "pending_cloud": 3, "unpriced": 2}
+    assert current(admin) == {k: whole[k] + v for k, v in added.items()}

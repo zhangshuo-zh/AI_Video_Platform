@@ -1234,3 +1234,77 @@ def test_stop_unmanaged_清理本仓独立进程但不误杀受管或无关进�
     assert stopped == [2222]
     assert killed == [(2222, sup.signal.SIGTERM)]
     assert marked == [2222]
+
+
+class TestNoticeBoundaries:
+    def test_partial_drain_and_independent_incidents(self, env, uniq):
+        import notifications
+        import worker_notice
+        from db import get_conn
+
+        a, b = uniq, uniq + 1
+        for pid in (a, b):
+            _insert_project(pid, owner_id=pid)
+            _insert_queued_job(pid)
+        worker_notice.notify_offline(online=0, queued_total=2)
+        other = notifications.emit(kind="worker_offline", audience=f"project:{a}", title="另一资源",
+                                   dedupe_key=f"separate:{a}")
+
+        def ids(pid):
+            return [x["id"] for x in notifications.inbox(_fake_user(id=pid))["items"]]
+
+        assert len(ids(a)) == 2 and len(ids(b)) == 1
+        old = ids(b)
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET status='cancelled' WHERE project_id=?", (a,))
+        assert not worker_notice.notify_offline(online=0, queued_total=1)
+        assert ids(a) == [other] and ids(b) == old
+        assert worker_notice.resolve_offline() >= 1
+        assert ids(a) == [other] and not ids(b)
+        worker_notice.notify_offline(online=0, queued_total=1)
+        assert len(ids(b)) == 1 and ids(b) != old
+        with get_conn() as conn:
+            conn.execute("UPDATE job SET status='cancelled' WHERE project_id=?", (b,))
+        worker_notice.notify_offline(online=0, queued_total=0)
+        assert ids(a) == [other] and not ids(b)
+
+    def test_dedupe_simultaneous_emit_and_long_key(self, env, uniq):
+        import notifications
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        _insert_project(uniq, owner_id=uniq)
+        ready = Barrier(6)
+
+        def emit(_):
+            ready.wait(timeout=10)
+            return notifications.emit(kind="job_failed", audience=f"project:{uniq}",
+                                      title="同一资源", dedupe_key="x" * 121)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            assert sum(v is not None for v in pool.map(emit, range(6))) == 1
+        assert notifications.emit(kind="job_failed", audience=f"project:{uniq}",
+                                  title="另一资源", dedupe_key="x" * 120 + "y")
+        assert notifications.resolve(kind="job_failed", audience=f"project:{uniq}", dedupe_key="x" * 121) == 1
+        assert notifications.inbox(_fake_user(id=uniq))["unread"] == 1
+
+    def test_viewer_change_blocks_old_tab(self, env, uniq):
+        import notifications
+        from routers.jobs import list_notifications, mark_notifications_read
+        from fastapi import Request
+
+        request = Request({"type": "http", "state": {"permissions": set()}})
+        from fastapi import HTTPException
+        from schemas import NotificationReadIn
+
+        _insert_project(uniq, owner_id=uniq)
+        user = _fake_user(id=uniq)
+        notifications.emit(kind="job_failed", audience=f"project:{uniq}", title="仅当前账号")
+        for operation in (lambda: list_notifications(request, limit=20, user=user, viewer_id=uniq + 1),
+                          lambda: mark_notifications_read(NotificationReadIn(), user=user, viewer_id=uniq + 1)):
+            with pytest.raises(HTTPException) as exc:
+                operation()
+            assert exc.value.status_code == 409
+        result = list_notifications(request, limit=20, user=user, viewer_id=uniq, include_job_summary=True)
+        assert result.unread == 1 and result.job_counts is None
+        assert mark_notifications_read(NotificationReadIn(), user=user, viewer_id=uniq).marked == 1

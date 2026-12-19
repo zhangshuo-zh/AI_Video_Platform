@@ -131,7 +131,7 @@ let dangerResolve = null;
  * Escape 与点遮罩都等于取消：危险操作不该留"手滑确认"的路径。
  */
 export function confirmDanger({ title = '确认操作', body = '', okText = '确定',
-                                danger = true } = {}) {
+                                danger = true, charge = false, returnFocus, scope } = {}) {
   // **弹窗已经开着**：这一次直接取消，绝不覆盖 dangerResolve。
   //
   // 原来下面是无条件 `dangerResolve = resolve`，而弹窗只在第一次调用时才
@@ -143,22 +143,28 @@ export function confirmDanger({ title = '确认操作', body = '', okText = '确
   // 这里选「这一次直接返回 false」而不是排队：危险操作被吞掉是安全的方向；
   // 而且排队会让两个框的内容与顺序对不上，人看到的是「点了没反应、然后又
   // 跳出来一个框」，比干脆没响应更难受。
-  if (dangerHost && !dangerHost.hidden) return Promise.resolve(false);
+  if ((dangerHost && !dangerHost.hidden) || (scope && !scope.isConnected)) return Promise.resolve(false);
   return new Promise((resolve) => {
     if (!dangerHost) {
       dangerHost = document.createElement('div');
-      dangerHost.className = 'modal';
+      dangerHost.className = 'modal ui-dialog ui-confirm';
+      dangerHost.hidden = true;
       dangerHost.innerHTML = `
         <div class="modal-box">
           <div class="modal-head" data-d-title></div>
-          <div class="modal-body"><p data-d-body></p></div>
+          <div class="modal-body"><div data-d-body></div></div>
           <div class="modal-actions">
             <button class="btn" data-d-cancel>取消</button>
             <button class="btn" data-d-ok></button>
           </div>
         </div>`;
       document.body.appendChild(dangerHost);
-      const done = (v) => { const r = dangerResolve; hideDanger(); if (r) r(v); };
+      const done = (v) => {
+        const r = dangerResolve;
+        const accepted = v && messageActive(dangerHost);
+        hideDanger();
+        if (r) r(accepted);
+      };
       dangerHost.addEventListener('click', (e) => {
         if (e.target === dangerHost || e.target.closest('[data-d-cancel]')) {
           e.stopPropagation();
@@ -168,19 +174,11 @@ export function confirmDanger({ title = '确认操作', body = '', okText = '确
           done(true);
         }
       });
-      dangerHost.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          done(false);
-        }
-      });
-      // 也登记进全局 Escape 表：确认钮虽然抢了焦点，但人可能 Tab 到取消钮，
-      // 那时 keydown 仍在这个弹窗里——两条路都指向同一个 done(false)
       bindModalDismiss(dangerHost, () => done(false));
     }
-    const openDialog = [...document.querySelectorAll('dialog[open]')].pop();
-    const mountTarget = openDialog || document.body;
-    if (dangerHost.parentNode !== mountTarget) mountTarget.appendChild(dangerHost);
+    mountMessage(dangerHost, scope);
+    dangerHost.dataset.intent = charge ? 'charge' : danger ? 'danger' : 'ordinary';
+    dangerHost.querySelector('[data-d-title]').classList.toggle('neutral', !danger && !charge);
     dangerResolve = resolve;
     dangerHost.querySelector('[data-d-title]').textContent = title;
     dangerHost.querySelector('[data-d-body]').innerHTML = body;   // 调用方负责转义
@@ -188,17 +186,40 @@ export function confirmDanger({ title = '确认操作', body = '', okText = '确
     okBtn.textContent = okText;
     okBtn.classList.toggle('danger-solid', danger);
     okBtn.classList.toggle('primary', !danger);
-    dangerHost.hidden = false;
-    okBtn.focus();
+    // danger 只控制样式。普通配色也可能重投付费请求，所有二选一均从取消开始。
+    openModal(dangerHost, dangerHost.querySelector('[data-d-cancel]'), returnFocus);
   });
+}
+
+// 原生 dialog 在浏览器顶层，正文里的遮罩无法覆盖它。确保复用时仍在上一层之上。
+const messages = new Map();
+
+function messageActive(host) {
+  const state = messages.get(host);
+  return !!state && (!state.scope || (state.scope.isConnected && !state.scope.hidden))
+    && (!state.dialog || (state.dialog.open && state.dialog.isConnected));
+}
+
+function releaseMessage(host) {
+  messages.get(host)?.controller.abort();
+  messages.delete(host);
+  if (host.parentNode !== document.body) document.body.appendChild(host);
+}
+
+function mountMessage(host, scope = document.activeElement?.closest('.view')) {
+  const parent = document.activeElement?.closest('dialog[open]')
+    || [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  if (parent.lastElementChild !== host) parent.appendChild(host);
+  const dialog = parent === document.body ? null : parent;
+  const controller = new AbortController();
+  messages.set(host, { dialog, scope, controller });
+  dialog?.addEventListener('close', () => closers.get(host)?.(), { once: true, signal: controller.signal });
 }
 
 function hideDanger() {
   if (!dangerHost) return;
   dangerHost.hidden = true;
-  if (dangerHost.parentNode !== document.body) {
-    document.body.appendChild(dangerHost);
-  }
+  releaseMessage(dangerHost);
   dangerResolve = null;
 }
 
@@ -213,7 +234,8 @@ export function alertInfo({ title = '提示', body = '', okText = '我知道了'
   return new Promise((resolve) => {
     if (!alertHost) {
       alertHost = document.createElement('div');
-      alertHost.className = 'modal';
+      alertHost.className = 'modal ui-dialog ui-confirm';
+      alertHost.hidden = true;
       alertHost.innerHTML = `
         <div class="modal-box">
           <div class="modal-head neutral" data-a-title></div>
@@ -226,14 +248,12 @@ export function alertInfo({ title = '提示', body = '', okText = '我知道了'
       const done = () => {
         const r = alertResolve;
         alertHost.hidden = true;
+        releaseMessage(alertHost);
         alertResolve = null;
         if (r) r();
       };
       alertHost.addEventListener('click', (e) => {
         if (e.target === alertHost || e.target.closest('[data-a-ok]')) done();
-      });
-      alertHost.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') done();
       });
       bindModalDismiss(alertHost, done);
     }
@@ -242,8 +262,8 @@ export function alertInfo({ title = '提示', body = '', okText = '我知道了'
     alertHost.querySelector('[data-a-body]').innerHTML = body;
     const okBtn = alertHost.querySelector('[data-a-ok]');
     okBtn.textContent = okText;
-    alertHost.hidden = false;
-    okBtn.focus();
+    mountMessage(alertHost);
+    openModal(alertHost, okBtn);
   });
 }
 
@@ -327,6 +347,10 @@ export function setInert(el, owner, locked) {
  * 观察器是唯一真相，缓存迟早和 DOM 走散。
  */
 function syncModalInert() {
+  // 页面被替换或原生 dialog 已离开文档时，结束悬空的确认，不在新页继续旧动作。
+  for (const host of messages.keys()) {
+    if (!messageActive(host)) closers.get(host)?.();
+  }
   const open = [...document.querySelectorAll('.modal')].filter((m) => !m.hidden);
   hasOpenModal = open.length > 0;
   const app = document.querySelector('.app');
@@ -403,9 +427,10 @@ function trapTab(modal, back) {
   const last = list[list.length - 1];
   const active = document.activeElement;
   // 焦点还在弹窗外（刚打开、或人在外面点过一下）：先收进来
-  if (!modal.contains(active)) { (back ? last : first).focus(); return; }
-  if (back && active === first) last.focus();
-  else if (!back && active === last) first.focus();
+  if (!modal.contains(active) || active === (back ? first : last)) {
+    (back ? last : first).focus();
+    return true;
+  }
   // 中间的元素：什么都不做，浏览器自己会走到下一个
 }
 
@@ -474,31 +499,53 @@ function clearClosingTimer(modal) {
   if (t) { clearTimeout(t); closingTimers.delete(modal); }
 }
 
+export const composingKey = (e) => e.isComposing || e.keyCode === 229;
+
+function focusModal(modal, initial) {
+  const target = initial || focusables(modal)[0] || modal;
+  if (target === modal && !modal.hasAttribute('tabindex')) modal.tabIndex = -1;
+  target.focus({ preventScroll: true });
+}
+
+/** 先记来源，再解锁并移动焦点。兼容旧调用点直接切换 hidden。 */
+export function openModal(modal, initial, source = document.activeElement) {
+  cancelModalClose(modal);
+  if (!modal.contains(source)) lastFocus.set(modal, source);
+  modal.hidden = false;
+  syncModalInert();
+  const body = modal.querySelector('.modal-body');
+  if (body) body.scrollTop = 0;
+  focusModal(modal, initial);
+}
+
+function restoreModalFocus(modal) {
+  const source = lastFocus.get(modal);
+  lastFocus.delete(modal);
+  // 全局观察器会在同一轮解除背景 inert。后开的弹窗和已离开的视图不能被抢焦。
+  queueMicrotask(() => {
+    if (!modal.hidden || !source) return;
+    const back = source.isConnected ? source : source.id && document.getElementById(source.id);
+    if (!back || back.closest('[hidden],[inert]')) return;
+    const front = [...document.querySelectorAll('.modal:not([hidden])')].pop();
+    if (front && !front.contains(back)) return;
+    if (document.activeElement !== document.body && !modal.contains(document.activeElement)
+        && document.activeElement !== back) return;
+    back.focus({ preventScroll: true });
+  });
+}
+
 export function bindModalDismiss(modal, close) {
   closers.set(modal, close);
-  // 打开时记下"焦点原来在哪"，关的时候还回去；并主动把焦点移进弹窗。
-  // 用 hidden 属性判可见性：所有弹窗都是 `hidden` 切换，没有其它显隐机制。
   if (!modal.dataset.focusBound) {
     modal.dataset.focusBound = '1';
-    // 观察器里自己也会改 hidden（撤回 -> 补播退场 -> 150ms 后提交），
-    // 那些被动变化不该再走一遍拦截，否则会自触发成死循环。
-    // 用一个"正在自改"的标记把这段时间圈出去，比靠 dataset 置位可靠：
-    // dataset 那版实测坏过——第二次回调看到 closedByAnim 已置 1，
-    // 就跳过拦截走正常分支，结果弹窗反而留在了打开状态。
     const observer = new MutationObserver(() => {
       if (modal.hidden) {
         settling.delete(modal);
-        const back = lastFocus.get(modal);
-        lastFocus.delete(modal);
-        if (back && back.isConnected) back.focus();
+        restoreModalFocus(modal);
       } else if (!lastFocus.has(modal)) {
-        lastFocus.set(modal, document.activeElement);
-        const target = focusables(modal)[0] || modal;
-        // 容器本身要可聚焦才接得住焦点：补 tabindex，不然 focus() 是空操作
-        if (target === modal && !modal.hasAttribute('tabindex')) {
-          modal.setAttribute('tabindex', '-1');
-        }
-        target.focus();
+        const source = document.activeElement;
+        lastFocus.set(modal, source);
+        if (!modal.contains(source)) focusModal(modal);
       }
     });
     observer.observe(modal, { attributes: true, attributeFilter: ['hidden'] });
@@ -532,16 +579,23 @@ export function bindModalDismiss(modal, close) {
   });
   syncModalInert();
   document.addEventListener('keydown', (e) => {
+    if (!['Escape', 'Tab', 'Enter'].includes(e.key)) return;
     const open = [...document.querySelectorAll('.modal:not([hidden])')];
     if (!open.length) return;
     const top = open[open.length - 1];
+    if (composingKey(e)) {
+      if (e.key === 'Enter' && e.target.closest?.('.ui-dialog button')) e.preventDefault();
+      return;
+    }
+    if (e.key === 'Enter') return;
+    if (e.target.closest?.('dialog[open]') && !top.contains(e.target)) return;
     if (e.key === 'Escape' && e.target.closest?.('.fv-pick-btn[aria-expanded="true"]')) return;
     if (e.key === 'Escape') {
       const fn = closers.get(top);
-      if (fn) { e.preventDefault(); fn(); }
+      if (fn) { e.preventDefault(); e.stopPropagation(); fn(); }
       return;
     }
-    if (e.key === 'Tab') trapTab(top, e.shiftKey);
+    if (e.key === 'Tab' && trapTab(top, e.shiftKey)) e.preventDefault();
   }, true);
 }
 
@@ -942,4 +996,11 @@ export function mergeShotSpecsToPrompt(promptVal, { shot_size = '', camera_move 
   ].filter(Boolean);
   if (!parts.length) return cur;
   return [cur, ...parts].filter(Boolean).join('；');
+}
+
+/** 覆盖反馈时一并还原上一次的颜色，读屏语义及显式状态文字由调用方保留。 */
+export function showStatus(node, text, tone = '') {
+  node.textContent = text;
+  if (['ok', 'warn', 'bad'].includes(tone)) node.dataset.feedback = tone;
+  else delete node.dataset.feedback;
 }

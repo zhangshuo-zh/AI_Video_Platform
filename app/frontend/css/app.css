@@ -21,6 +21,12 @@
 
   /* ---------- 底与浮层 ---------- */
   --bg:#f4f6fa;
+  /* 固定色卡、缩略图上的复选框衬底与音轨色不随页面主题改变。 */
+  --asset-white:#fff;
+  --asset-black:#111;
+  --photo-overlay:rgba(0,0,0,.55);
+  --foley-track:#49747c36;
+  --foley-range:#21aa9b;
   --page-art:
     radial-gradient(130% 90% at 5% -2%, rgba(220,230,255,.7) 0%, rgba(220,230,255,0) 50%),
     radial-gradient(110% 80% at 95% 5%, rgba(255,233,245,.6) 0%, rgba(255,233,245,0) 48%),
@@ -57,7 +63,7 @@
   /* ---------- 文字三级（严格满足 AA 级对比度） ---------- */
   --ink:#11141a;
   --ink-2:#4b5363;
-  --ink-3:#646d7e;
+  --ink-3:#596579;
 
   /* ---------- 交互底 ---------- */
   --hover:rgba(22,34,66,.05);
@@ -180,7 +186,7 @@
 
   --ink:#f5ede2;
   --ink-2:#b8aa95;
-  --ink-3:#8c806d;
+  --ink-3:#a79b88;
 
   --hover:rgba(255,255,255,.06);
   --hover-soft:rgba(255,255,255,.04);
@@ -926,7 +932,12 @@ main{min-width:0;display:flex;flex-direction:column}
 .bell-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* 有未读时让铃铛比主题切换稍微显眼一点：它不是"设一次就不动"的开关，
    而是"有事要你看"。只动颜色不动尺寸，免得那一栏左右跳。 */
-.bell-btn .has-unread{color:var(--accent)}
+.bell-btn.has-unread{color:var(--accent)}
+.bell-btn.is-stale::after{content:"?";position:absolute;right:0;top:0;font-size:.75rem;font-weight:700}
+.bell-item .bt .chip{font-size:.75rem;padding:1px 6px}
+.bell-item .bt b,.bell-item .bd{overflow-wrap:anywhere}
+.bell-empty .bell-retry{margin-top:8px}
+.bell-empty [role=status]{color:var(--ink-2);font-size:.8125rem;line-height:1.55}
 /* 未读角标：绝对定位贴右上，比数字小一号；有未读才显示。
    不用数字气泡（红底白字那种）——这一栏已经有太多小圆点了，
    一个实心点足够说明"有东西"；具体几条在面板里说。 */
@@ -2565,6 +2576,17 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:12px 0}
 .gen-page-jump input.ctl.xs{width:52px;padding:0 6px;text-align:center}
 .gen-filter-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);cursor:pointer;white-space:nowrap;user-select:none}
 .gen-filter-check input{margin:0}
+.job-recovery{padding:12px 16px;display:grid;gap:8px}
+.recovery-line,.gen-recovery{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;font-size:13px}
+.recovery-line [data-recovery="attention"],.recovery-line [data-recovery="failed"]{color:var(--warn);background:var(--warn-soft);border-color:var(--warn-line)}
+.recovery-history,.job-attempts details,.recovery-cause{font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.recovery-history summary,.job-attempts summary{cursor:pointer;line-height:1.7}
+.recovery-history .recovery-line,.job-attempts .recovery-line{margin:8px 0}
+.gen-recovery,.job-attempts{padding:10px 16px;color:var(--ink-2);background:var(--accent-soft)}
+.gen-recovery span{flex:1 1 240px}
+.gen-recovery[hidden],.gen-filter-check[hidden]{display:none}
+.job-attempts{border-radius:8px;margin:10px 0}
+
 /* 取更早那一下的等待态：与骨架屏同一个灰，但用文字而不是骨架条——
    已经有内容在屏幕上，整块变骨架会像「列表被清空了」。前导那个小点会呼吸，
    位置和尺寸都按最终按钮定，取回来时不会跳一下。 */
@@ -3307,10 +3329,16 @@ p.modal-meta.ex-form-intro{display:flex;align-items:baseline;justify-content:spa
 /* 告警条：bad 用红、warn 用琥珀。它是"现在可能卡住了"的事实，不是新状态，
    所以摆在列表上方常驻可见，而不是弹一个会被人关掉就再也看不到的窗。 */
 .gen-alerts{display:grid;gap:8px;margin:0 0 12px}
-.gen-alert{display:flex;align-items:flex-start;gap:8px;padding:8px 12px;
+.gen-alert{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;
   border:1px solid var(--line);border-radius:11px;font-size:12.5px;line-height:1.6;
   background:var(--hover-soft);color:var(--ink)}
-.gen-alert .chip{flex:none;margin-top:1px}
+.gen-alert .chip{flex:none}
+.gen-alert>span:nth-child(2){flex:1 1 280px;min-width:0;overflow-wrap:anywhere;font:var(--ui-dense)}
+.gen-alert .btn,.queue-origin .btn,.mc-alert-item .btn{min-height:var(--ui-hit);font:var(--ui-dense)}
+.queue-origin{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 16px;
+  margin-bottom:12px;background:var(--accent-soft);color:var(--ink);font:var(--ui-dense)}
+.queue-origin[hidden]{display:none}
+.queue-origin span{flex:1 1 240px}
 .gen-alert.bad{background:var(--bad-soft);border-color:var(--bad-line)}
 .gen-alert.warn{background:var(--warn-soft);border-color:var(--warn-line)}
 

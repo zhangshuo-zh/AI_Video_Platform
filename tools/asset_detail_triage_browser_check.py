@@ -270,12 +270,6 @@ def seed_db() -> dict:
     }
 
 
-def start_chrome():
-    import proto_cdp_check as P
-
-    return H.launch_chrome(P.PORT)
-
-
 def go(cdp, url: str) -> None:
     """换页必须整页重载：应用没有 hashchange 监听（app.js 只在启动时读一次
     location.hash），只改 hash 的 Page.navigate 根本不会换视图。"""
@@ -1020,8 +1014,7 @@ def main() -> int:
         H.wait_http(f"{BASE}/api/health")
         import proto_cdp_check as P
 
-        chrome = start_chrome()
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)
         cdp.cmd("Runtime.enable")
@@ -1086,6 +1079,13 @@ def main() -> int:
         check("被引用时删除弹窗摆出引用数并禁用确认钮",
               "正被 1 条镜头引用" in modal and "删不掉" in modal and del_disabled is True,
               f"disabled={del_disabled}")
+
+        P.eval_js(cdp, "document.querySelector('#ad-del-cancel').click()")
+        time.sleep(0.3)
+        P.eval_js(cdp, "document.querySelector('#ad-del').click()")
+        time.sleep(0.3)
+        check("被引用的资产关闭再开仍不可删除，首焦点在取消",
+              P.eval_js(cdp, "document.querySelector('#ad-del-ok').disabled && document.activeElement.id==='ad-del-cancel'"))
 
         # ── 详情页 · 空白档案 ───────────────────────────────────────────
         go(cdp, f"{BASE}/#assets/0/a{seed['empty']}")

@@ -33,11 +33,11 @@ import re
 
 from log import sanitize_msg
 from paths import describe
+from process_identity import process_identity as _process_identity
 
 
 import os
 import signal
-import hashlib
 import secrets
 import tempfile
 import subprocess
@@ -57,14 +57,11 @@ _audit_log = _get_logger(__name__)
 # 文件名是 <pid>.pid，内容包含 PID、启动标识及进程启动时间摘要。运维时
 # `ls data/run/workers/` 就能数出有几个在跑，不用解析内容。
 #
-# 为兼容 `./run.sh stop`（它认的是 data/run/worker.pid），那边仍由
-# `run.sh` 自己维护；这里只管网页起的。**两边不互相看不见**靠的不是共用
-# 同一个文件，而是"都在同一台机器的进程表里"——`stop` 之外的操作都按
-# 实际进程判活，不靠文件。
+# 命令行 Worker 使用单独的 worker.pid。平台停止时依次处理两套登记。
 RUN_DIR = WORKER_STATE_DIR / "run"
 PID_DIR = RUN_DIR / "workers"
 LOG_DIR = WORKER_STATE_DIR / "logs"
-# 保留旧名字指向第一个 PID 文件的位置，仅为兼容可能存在的引用与测试。
+# 命令行 Worker 专用，不能由网页扩缩容接管。
 WORKER_PID = RUN_DIR / "worker.pid"
 WORKER_LOG = LOG_DIR / "worker.log"
 
@@ -199,24 +196,6 @@ def read_pid() -> int | None:
         if item["alive"]:
             return item["pid"]
     return None
-
-
-def _process_identity(pid: int) -> tuple[str, str] | None:
-    """同一次 ps 读取启动时间与命令，命令只在内存核验，不进日志或登记文件。"""
-    env = os.environ.copy()
-    env.pop("LC_ALL", None)
-    env["LC_TIME"] = "C"
-    env["LC_CTYPE"] = "UTF-8" if os.uname().sysname == "Darwin" else "C.UTF-8"
-    try:
-        probe = subprocess.run(
-            ["ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="],
-            capture_output=True, text=True, timeout=2, env=env)
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return None
-    fields = probe.stdout.strip().split(None, 5)
-    if probe.returncode or len(fields) != 6:
-        return None
-    return hashlib.sha256(" ".join(fields[:5]).encode()).hexdigest(), fields[5]
 
 
 def _worker_command(command: str) -> bool:

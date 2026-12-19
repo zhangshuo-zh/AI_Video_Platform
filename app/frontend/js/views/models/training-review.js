@@ -3,7 +3,8 @@ import { escapeHtml as esc } from '../../util.js';
 const views = ['正面', '侧身', '表情'];
 const dimensions = {face:'面部',hair:'头发',ornament:'头饰',costume:'服装',pose:'姿态',expression:'表情',prop:'道具'};
 const labels = {match:'相符', mismatch:'不符', uncertain:'待核对'};
-export const thumb = ref => '/files/'+ref.split('/').map(encodeURIComponent).join('/')+'?thumb=true';
+export const fullReference = ref => '/files/'+ref.split('/').map(encodeURIComponent).join('/');
+export const thumb = ref => fullReference(ref)+'?thumb=true';
 
 export function holdout(index, trainingOnly=false) {
   return `<select aria-label="第 ${index+1} 张留出用途" data-wb-view ${trainingOnly?'disabled':''}>

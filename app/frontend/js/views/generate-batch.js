@@ -1,9 +1,15 @@
 import { api } from '../api.js';
-import { store } from '../store.js';
+import { canBatchRetry } from '../job-recovery.js';
 import { confirmDanger, run } from '../util.js';
 
 export let batchSelectMode = false;
-export const selectedJobIds = new Set();
+// 选择时记住作业的项目。翻页后不能拿当前工作台项目代替原项目。
+export const selectedJobIds = new Map();
+
+function remember(state, id) {
+  const job = state.jobs.find(item => item.id === id);
+  if (job && canBatchRetry(job)) selectedJobIds.set(id, job.project_id);
+}
 
 export function syncBatchBar(root) {
   const toggleBtn = root.querySelector('#gen-batch-toggle');
@@ -33,7 +39,7 @@ export function bindJobBatch({ root, rows, state, paint, refresh }) {
   root.querySelector('#gen-batch-select-shown')?.addEventListener('click', () => {
     rows.querySelectorAll('input[data-select-job]:not(:disabled)').forEach((chk) => {
       chk.checked = true;
-      selectedJobIds.add(Number(chk.dataset.selectJob));
+      remember(state, Number(chk.dataset.selectJob));
       chk.closest('tr')?.classList.add('is-selected');
     });
     syncBatchBar(root);
@@ -47,7 +53,7 @@ export function bindJobBatch({ root, rows, state, paint, refresh }) {
     syncBatchBar(root);
   });
   root.querySelector('#gen-batch-retry-btn')?.addEventListener('click', async (e) => {
-    const ids = [...selectedJobIds];
+    const ids = [...selectedJobIds.entries()];
     if (!ids.length) return;
     const btn = e.currentTarget;
     const go = await confirmDanger({
@@ -58,21 +64,17 @@ export function bindJobBatch({ root, rows, state, paint, refresh }) {
     });
     if (!go) return;
     const byProject = new Map();
-    ids.forEach((jid) => {
-      const job = state.jobs.find((j) => Number(j.id) === jid);
-      const pid = Number(job?.project_id || store.currentId || 0);
-      if (!pid) return;
+    for (const [jid, pid] of ids) {
       if (!byProject.has(pid)) byProject.set(pid, []);
       byProject.get(pid).push(jid);
-    });
-    if (!byProject.size && store.currentId) byProject.set(Number(store.currentId), ids);
+    }
     let totalRetried = 0;
     let totalSkipped = 0;
     const ok = await run('批量重试所选', async () => {
       for (const [pid, pidIds] of byProject.entries()) {
         const res = await api.retryFailedJobs(pid, { job_ids: pidIds });
         totalRetried += Number(res?.retried_count || 0);
-        totalSkipped += Number(res?.skipped_count || 0);
+        totalSkipped += pidIds.length - Number(res?.retried_count || 0);
       }
     }, { btn });
     if (!ok) return;
@@ -88,7 +90,7 @@ export function bindJobBatch({ root, rows, state, paint, refresh }) {
     const chk = e.target.closest('input[data-select-job]');
     if (!chk) return;
     const jid = Number(chk.dataset.selectJob);
-    if (chk.checked) selectedJobIds.add(jid);
+    if (chk.checked) remember(state, jid);
     else selectedJobIds.delete(jid);
     chk.closest('tr')?.classList.toggle('is-selected', chk.checked);
     syncBatchBar(root);

@@ -247,7 +247,7 @@ def test_retry_preview_云端提示可能再计费(fresh_project, clean_queue):
     preview = services.retry_preview(job["id"])
     assert preview["may_charge_again"] is True
     assert preview["execution_mode"] == "cloud"
-    assert "待核对" in preview["warning"]
+    assert "费用待对账" in preview["warning"]
     assert preview["chain_total_micros"] == 16_000
     assert any(r["id"] == job["id"] for r in preview["chain"])
 

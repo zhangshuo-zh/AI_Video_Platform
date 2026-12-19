@@ -66,8 +66,8 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 warn_unused_configs = true
 
-# 仅补帧独立子进程使用这些可选模型环境依赖，Web/Worker 基础环境不安装它们。
+# 仅补帧和短片跟踪的独立子进程使用这些可选模型环境依赖，Web/Worker 基础环境不安装它们。
 # 业务模块拼写错误或内部缺失导入仍须报错，不使用全局 ignore_missing_imports。
 [[tool.mypy.overrides]]
-module = ["imageio", "imageio.v3", "numpy", "fastvideo.mlx_runtime.rife_interp"]
+module = ["imageio", "imageio.v3", "numpy", "cv2", "av", "fastvideo.mlx_runtime.rife_interp"]
 ignore_missing_imports = true

@@ -1,12 +1,19 @@
 """通知的持久化、可见范围筛选与已读记录。"""
+import hashlib
 import json
 import sqlite3
 
-from db import get_conn
+from db import get_conn, read_snapshot
+
+
+def _event_key(key: str) -> str:
+    """长事件键要保留区分度，发出和结清使用同一种存储形式。"""
+    return key if len(key) <= 120 else "sha256:" + hashlib.sha256(key.encode()).hexdigest()
 
 
 def insert(*, kind: str, level: str, title: str, body: str, page: str,
            params: dict, audience: str, dedupe_key: str) -> int | None:
+    dedupe_key = _event_key(dedupe_key)
     with get_conn() as conn:
         # 去重：同一 (kind, audience, dedupe_key) 已有**未结**条目就不再发。
         # "未结"的定义＝还没人把它标记成已解决；这里用 dedupe_key 本身做判据——
@@ -19,15 +26,19 @@ def insert(*, kind: str, level: str, title: str, body: str, page: str,
                 (kind, audience, dedupe_key)).fetchone()
             if row is not None:
                 return None
+        # 前面的读避免每个守护周期都抢写锁。真正写入时用一条语句重查，挡住并发发送。
         cur = conn.execute(
             """INSERT INTO notification
                    (kind, level, title, body, link_page, link_params,
                     audience, dedupe_key)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?
+                WHERE ? = '' OR NOT EXISTS (
+                    SELECT 1 FROM notification WHERE kind = ? AND audience = ? AND dedupe_key = ?
+                )""",
             (kind, level, title[:200], body[:2000], page,
              json.dumps(params, ensure_ascii=False, sort_keys=True),
-             audience, dedupe_key[:120]))
-        return int(cur.lastrowid)
+             audience, dedupe_key, dedupe_key, kind, audience, dedupe_key))
+        return int(cur.lastrowid) if cur.rowcount else None
 
 
 def delete(*, kind: str, audience: str, dedupe_key: str) -> int:
@@ -35,7 +46,7 @@ def delete(*, kind: str, audience: str, dedupe_key: str) -> int:
         cur = conn.execute(
             """DELETE FROM notification
                 WHERE kind = ? AND audience = ? AND dedupe_key = ?""",
-            (kind, audience, dedupe_key))
+            (kind, audience, _event_key(dedupe_key)))
         return cur.rowcount
 
 
@@ -52,7 +63,7 @@ def prune(keep_days: int) -> int:
 def list_visible(uid: int, project_ids: list[int], admin: bool, limit: int,
                  unread_only: bool) -> tuple[list[sqlite3.Row], int]:
     where, params = _visible_clause(uid, project_ids, admin)
-    with get_conn() as conn:
+    with read_snapshot() as conn:
         rows = conn.execute(
             f"""SELECT n.*, (r.user_id IS NOT NULL) AS is_read
                   FROM notification n
@@ -61,14 +72,14 @@ def list_visible(uid: int, project_ids: list[int], admin: bool, limit: int,
                  WHERE {where}
                  {"AND r.user_id IS NULL" if unread_only else ""}
               ORDER BY n.id DESC LIMIT ?""",
-            [uid] + params + [limit]).fetchall()
+            [uid, *params, limit]).fetchall()
         unread = conn.execute(
             f"""SELECT COUNT(*) AS n
                   FROM notification n
              LEFT JOIN notification_read r
                     ON r.notification_id = n.id AND r.user_id = ?
                  WHERE {where} AND r.user_id IS NULL""",
-            [uid] + params).fetchone()["n"]
+            [uid, *params]).fetchone()["n"]
     return rows, int(unread)
 
 
@@ -110,11 +121,18 @@ def _visible_clause(uid: int, project_ids: list[int], admin: bool) -> tuple[str,
     return "(" + " OR ".join(clauses) + ")", params
 
 
-def any_of_kind(kind: str) -> bool:
+def clear_queue_notices(*, kind: str, prefix: str, online: bool) -> int:
+    """只清本轮守护生成的项目通知。项目队列当前仍有任务时，离线事件继续保留。"""
+    predicate = """kind = ? AND audience LIKE 'project:%'
+            AND dedupe_key = ? || substr(audience, 9)
+            AND audience = 'project:' || CAST(substr(audience, 9) AS INTEGER)"""
+    if not online:
+        predicate += """ AND NOT EXISTS (
+            SELECT 1 FROM job
+             WHERE status='queued' AND project_id=CAST(substr(notification.audience, 9) AS INTEGER)
+        )"""
+    args = (kind, prefix + ":")
     with get_conn() as conn:
-        return conn.execute("SELECT 1 FROM notification WHERE kind = ? LIMIT 1", (kind,)).fetchone() is not None
-
-
-def delete_kind(kind: str) -> int:
-    with get_conn() as conn:
-        return conn.execute("DELETE FROM notification WHERE kind = ?", (kind,)).rowcount
+        if conn.execute("SELECT 1 FROM notification WHERE " + predicate + " LIMIT 1", args).fetchone() is None:
+            return 0
+        return conn.execute("DELETE FROM notification WHERE " + predicate, args).rowcount

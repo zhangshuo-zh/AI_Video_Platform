@@ -157,9 +157,7 @@ def main() -> int:
 
     try:
         H.wait_http(f"{BASE}/api/health")
-        chrome = H.launch_chrome(P.PORT)
-        ws = P.wait_for_target()
-        cdp = P.CDP(ws)
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Network.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)

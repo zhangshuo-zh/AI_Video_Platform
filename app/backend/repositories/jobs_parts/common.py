@@ -92,7 +92,10 @@ COPY_FIELDS = (
 # NULL 币种会被单独聚成一行，看上去像"有一笔没标币种的开销"，而成本账里根本没有它。
 # 规则本身：本地作业是 not_billable，不进金额；`known` 是已核价，
 # `pending_reconciliation` 是云端已出价但还没对账，两者都算。
-BILLABLE_WHERE = ("cost_micros IS NOT NULL AND currency IS NOT NULL "
+# 对账永不改写报价。实际零元仍是有效记录，不能用 or 回退报价。
+BILLABLE_AMOUNT = "COALESCE(actual_cost_micros, cost_micros)"
+BILLABLE_WHERE = (f"{BILLABLE_AMOUNT} IS NOT NULL AND currency IS NOT NULL "
+                  "AND TRIM(currency) <> '' AND execution_mode = 'cloud' "
                   "AND billable_status IN ('known','pending_reconciliation')")
 
 

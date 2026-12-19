@@ -166,11 +166,11 @@ class ProductionRepository:
 
     # ---------- 镜头作业 ----------
 
-    def attention_jobs(self, project_id: int, episode_id: int) -> list[int]:
+    def attention_jobs(self, project_id: int, episode_id: int) -> dict[int, str]:
         """待人工核对的作业，包含历史尝试（可能重复计费，不能盲重试）。"""
         with get_conn() as conn:
             rows = conn.execute(
-                """SELECT id FROM job
+                """SELECT id, status FROM job
                     WHERE project_id = ? AND episode_id = ?
                       AND (status = 'needs_attention'
                            OR (execution_mode = 'cloud'
@@ -178,7 +178,8 @@ class ProductionRepository:
                                AND status IN ('succeeded','failed','cancelled')))
                     ORDER BY id""",
                 (project_id, episode_id)).fetchall()
-        return [row["id"] for row in rows]
+        return {row["id"]: "result" if row["status"] == "needs_attention" else "billing"
+                for row in rows}
 
     # ---------- 音频 ----------
 

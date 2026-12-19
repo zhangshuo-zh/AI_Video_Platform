@@ -59,7 +59,7 @@ PORT = H.free_port()
 BASE = f"http://127.0.0.1:{PORT}"
 
 
-def prepare_env(*, copy_live: bool = True):
+def prepare_env(*, copy_live: bool = True, snapshot: Path | None = None):
     """必须在 import 后端模块之前设好：config.py 在导入时就把环境变量读成常量。"""
     # TMP 每次随机新建，不需要先 rmtree；上一轮的库不会撞进来。
     TMP.mkdir(parents=True, exist_ok=True)
@@ -69,7 +69,7 @@ def prepare_env(*, copy_live: bool = True):
     os.environ["FASTVIDEO_FILES"] = str(TMP / "files")
     os.environ["FASTVIDEO_JOBS"] = str(TMP / "jobs")
     os.environ["FASTVIDEO_WORKSPACE"] = str(TMP / "workspace")
-    H.prepare_backend_db(TMP / "platform.db", copy_live=copy_live)
+    H.prepare_backend_db(TMP / "platform.db", copy_live=copy_live, snapshot=snapshot)
 
 
 def _admin_id() -> int:
@@ -304,8 +304,7 @@ def main():
         time.sleep(1.2)
         import proto_cdp_check as P
 
-        chrome = start_chrome(P.PORT)
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)
         cdp.cmd("Network.enable")
@@ -1453,12 +1452,6 @@ window.__errs = [];
 addEventListener('error', (e) => window.__errs.push(String(e.message)));
 addEventListener('unhandledrejection', (e) => window.__errs.push('promise: ' + String(e.reason)));
 """
-
-
-def start_chrome(port):
-    """无头 Chrome：profile 每次全新，免得 ES module 被上一轮的缓存钉住
-    （改完前端却看到旧界面，就是这个坑踩出来的）。"""
-    return H.launch_chrome(port)
 
 
 def wait_server():

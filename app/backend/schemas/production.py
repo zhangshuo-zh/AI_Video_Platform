@@ -116,6 +116,7 @@ class ProductionHandoff(BaseModel):
     kind: Literal["script", "parse", "storyboard", "video", "running", "attention", "audio", "audio_running",
                   "compose", "composing", "diagnose", "quality", "sign", "returned", "delivered"]
     note: str
+    attention_kind: Literal["billing", "result"] | None = None
     shot_id: int | None = None
     seq: int | None = None
     job_id: int | None = None
@@ -180,8 +181,11 @@ class ProductionTeam(BaseModel):
 
 
 class ProductionMoney(BaseModel):
-    by_currency: dict[str, dict] = Field(default_factory=dict)   # 动态键：币种
+    by_currency: dict[str, float] = Field(default_factory=dict, description="币种对应主单位金额，分币种独立累计后保留至多四位小数")
     unpriced_cloud: int = 0
+    by_currency_micros: dict[str, int] = Field(default_factory=dict)
+    result_attention: int = 0
+    pending_cloud: int = 0
     cost_scope: str = ""
 
 
@@ -232,6 +236,11 @@ class ProductionEstimate(BaseModel):
 
 
 
+class ProductionRecovery(BaseModel):
+    counts: dict[str, int]
+    current_errors: list[dict] = Field(default_factory=list)
+
+
 class ProductionStats(BaseModel):
     jobs_total: int = 0
     by_status: dict[str, int] = Field(default_factory=dict)      # 动态键：状态名
@@ -239,6 +248,7 @@ class ProductionStats(BaseModel):
     # other/total_ms/timed/max_ms/avg_ms）。初版按名字猜成 `dict[str, int]`，
     # 被 Pydantic 当场拒掉——这就是"必须测绘"的第二个例子。
     by_capability: dict[str, dict] = Field(default_factory=dict)
+    recovery: ProductionRecovery | None = None
     top_error_codes: list[dict] = Field(default_factory=list)
     retries: dict = Field(default_factory=dict)
     memory: ProductionMemory | None = None

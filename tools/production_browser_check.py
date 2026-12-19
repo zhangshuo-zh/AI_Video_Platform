@@ -108,19 +108,17 @@ def mutated_frontend(path: str, original: str, change: str):
 
 
 @contextmanager
-def isolated_browser(recorder="", *, frontend: Path | None = None):
-    """一次性空库、服务端与浏览器，需要执行队列时在上下文中按需导入 Worker。"""
+def isolated_browser(recorder="", *, frontend: Path | None = None, snapshot: Path | None = None):
+    """默认空库，按需复制指定快照。隔离守护和队列，需执行任务时显式导入 Worker。"""
     os.environ.update(FASTVIDEO_TEST_SKIP_ENV="1", FASTVIDEO_ALLOW_MOCK="1",
                       FASTVIDEO_ADMIN_PASSWORD=secrets.token_urlsafe(24))
-    mc.prepare_env(copy_live=False)
+    mc.prepare_env(copy_live=False, snapshot=snapshot)
     token = mc.mint_admin_session()
     service = mc.H.start_service(mc.PORT, frontend=frontend)
     chrome = None
     try:
         mc.wait_server()
-        port = mc.H.free_port()
-        chrome = mc.start_chrome(port)
-        c = P.CDP(mc.H.wait_cdp(port))
+        chrome, c = P.launch_browser()
         for name in ("Page", "Runtime", "Network"):
             c.cmd(name + ".enable")
         c.cmd("Network.setCookie", name="fv_session", value=token, url=mc.BASE, path="/", httpOnly=True)
@@ -495,8 +493,7 @@ def main():
         # 建数据必须在服务起来之后：走的是真接口，不是直插 sqlite——
         # 那样验的才是"这条路真能走通"，而不是"我造的数据能被读出来"
         data = seed(token)
-        chrome = mc.start_chrome(P.PORT)
-        cdp = P.CDP(P.wait_for_target())
+        chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=mc.COLLECT_ERRORS)
         cdp.cmd("Runtime.enable")
@@ -811,7 +808,7 @@ def main():
                   s.marginTop].join('|');
         })()""")
         check("卡片里的说明行拿到的是摘要行样式（不是默认的白正文）",
-              str(meta_style).startswith("11.5px|灰|"), str(meta_style))
+              str(meta_style).startswith("12px|灰|"), str(meta_style))
         P.click(cdp, f'[data-open-job="{good_id}"]')
         time.sleep(1.6)
         detail = P.text_of(cdp, "#job-review-detail") or ""

@@ -138,6 +138,8 @@ class JobOut(BaseModel):
         keys = row.keys()
         cost = row["cost_micros"]
         hint = retry_reason(row)
+        if not hint and "superseded_by_job_id" in keys and row["superseded_by_job_id"] is not None:
+            hint = "已有后续作业，请查看重试记录"
         actual = row["actual_cost_micros"] if "actual_cost_micros" in keys else None
         return cls(
             id=row["id"], project_id=row["project_id"],
@@ -188,7 +190,15 @@ class JobOut(BaseModel):
 
 
 
+class RetryStep(BaseModel):
+    id: int
+    status: str
+    status_label: str
+    attempt: int
+
+
 class JobDetailOut(JobOut):
+    retry_chain: list[RetryStep] = Field(default_factory=list)
     segment_source: SegmentSource | None = None
     rework_issue_id: int | None = None
     rework_issue_revision: int | None = None
@@ -398,6 +408,7 @@ class NotificationOut(BaseModel):
 
 
 class NotificationInboxOut(BaseModel):
+    job_counts: dict[str, int] | None = None
     items: list[NotificationOut] = []
     unread: int = 0
 
@@ -493,7 +504,9 @@ class JobRetryPreviewOut(BaseModel):
     currency: str | None
     cost_micros: int | None
     chain: list[dict] = []
-    chain_total_micros: int = 0
+    chain_total_micros: int | None = None
+    chain_by_currency: dict[str, int] = Field(default_factory=dict)
+    chain_unpriced: int = 0
     chain_pending: int = 0
     may_charge_again: bool = False
     submission_uncertain: bool = False

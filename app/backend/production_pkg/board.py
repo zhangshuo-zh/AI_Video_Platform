@@ -23,8 +23,8 @@ def episode_board(project_id: int, episode_id: int, *, include_shot_tasks: bool 
     doc_total = sum(docs.values())
     runs = production.extraction_runs(episode_id)
     progress = episode_progress(project_id, episode_id)
-    attention_ids = production.attention_jobs(project_id, episode_id)
-    attention = len(attention_ids)
+    checks = production.attention_jobs(project_id, episode_id)
+    attention = len(checks)
     audio = production.audio_status(episode_id)
     comp = delivery if delivery is not None else episode_deliveries(project_id, episode_id).get(episode_id)
     if comp is None:
@@ -87,8 +87,11 @@ def episode_board(project_id: int, episode_id: int, *, include_shot_tasks: bool 
     review_total = succeeded
     review_pending = sum(bool(t.get("can_review")) for t in progress.tasks)
     review_note = f"{review_pending} 镜待审或待返工" if review_total else "还没有可审的产物"
-    if attention:
-        review_note += f"，{attention} 条作业待核对"
+    results = sum(value == "result" for value in checks.values())
+    if results:
+        review_note += f"，{results} 条结果待核对"
+    if attention > results:
+        review_note += f"，{attention - results} 笔费用待对账"
     stages.append(_stage(
         "review",
         status=NEEDS if review_pending or attention else DONE if review_total else PENDING,
@@ -102,7 +105,7 @@ def episode_board(project_id: int, episode_id: int, *, include_shot_tasks: bool 
             "episode_title": episode["title"] or "",
             "shots": total_shots, "stages": stages,
             "next_tasks": next_tasks(stages),
-            "handoffs": (production_handoffs(progress, stages, comp, attention_ids, audio)
+            "handoffs": (production_handoffs(progress, stages, comp, checks, audio)
                          if include_shot_tasks else []),
             "shot_tasks": progress.tasks if include_shot_tasks else [],
             "counts": {"documents": doc_total, "extraction_pending": runs["pending"],

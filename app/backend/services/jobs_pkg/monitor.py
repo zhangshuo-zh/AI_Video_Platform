@@ -237,13 +237,25 @@ def worker_status(user=None, *, overview: bool = False, can_read_jobs: bool = Tr
                            "text": f"作业 #{running['id']} 已跑 "
                                    f"{running['started_seconds']} 秒，超过上限 "
                                    f"{WORKER_MAX_RUNTIME_SECONDS} 秒。"})
-        if running["silent_seconds"] is not None and running["silent_seconds"] > LOG_SILENCE_SECONDS:
+        signal = running.get("progress_signal") or {}
+        idle = signal.get("idle_seconds")
+        quiet = running["silent_seconds"]
+        stale = idle is not None and idle > LOG_SILENCE_SECONDS
+        running["progress_signal"] = {**signal, "state": "unknown" if idle is None else "stale" if stale else "recent"}
+        if stale:
+            alerts.append({"level": "warn", "code": "progress_stalled", "job_id": running["id"],
+                           "text": f"作业 #{running['id']} 已有 {idle} 秒未观测到进度变化，请检查当前阶段。"})
+        elif idle is None and quiet is not None and quiet > LOG_SILENCE_SECONDS:
             alerts.append({"level": "warn", "code": "log_silent", "job_id": running["id"],
-                           "text": f"作业 #{running['id']} 已经 "
-                                   f"{running['silent_seconds']} 秒没有新日志。"})
+                           "text": f"作业 #{running['id']} 已经 {quiet} 秒没有新日志，进度未知。"})
+    if health["queued"] and can_read_jobs:
+        for group in observations.engine_queue_impacts(allowed, config.ENGINE_IMPACT_WINDOW_SECONDS):
+            alerts.append({"level": "warn", "code": "engine_queue_impact", **group,
+                           "text": f"实例 #{group['engine_instance_id']} 最近两次探测未通过。"
+                                   f"项目 #{group['project_id']} 有 {group['affected_count']} 条等待作业绑定此实例。"})
     if health["needs_attention"] > 0:
         alerts.append({"level": "warn", "code": "needs_attention",
-                       "text": f"{health['needs_attention']} 条云端作业待人工核对；"
+                       "text": f"{health['needs_attention']} 条云端作业结果待核对。"
                                f"核对前不要重试，可能重复计费。"})
 
     # 并发设置与它的风险评估（0047）。读不到就报空，不影响其余状态——

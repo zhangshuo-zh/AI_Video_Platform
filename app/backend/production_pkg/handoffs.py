@@ -6,11 +6,13 @@ from .state import DOING, FAILED, NEEDS
 
 
 def production_handoffs(progress: EpisodeProgress, stages: list[dict], delivery: dict,
-                        attention: list[int], audio: dict) -> list[dict]:
+                        attention: dict[int, str], audio: dict) -> list[dict]:
     stage = {s["key"]: s for s in stages}
     mode = delivery["delivery_mode"]
-    items = [{"kind": "attention", "job_id": jid, "note": "先核对结果与费用，避免重复提交"}
-             for jid in attention]
+    items = [{"kind": "attention", "job_id": jid, "attention_kind": reason,
+              "note": ("核对供应商账单，保留本次作业结果" if reason == "billing"
+                       else "先核对结果与费用，避免重复提交")}
+             for jid, reason in attention.items()]
     parse = stage["parse"]
     if parse["status"] in (FAILED, NEEDS, DOING):
         items.append({"kind": "running" if parse["status"] == DOING else "parse", "note": parse["note"]})

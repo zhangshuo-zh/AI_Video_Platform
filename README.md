@@ -77,7 +77,8 @@ W00—W18、评审阶段 0＋1、自动化漫剧产线阶段 A—E、综合优�
 
 ```
 app/
-  run.sh                 启 API / worker / 停止；首次运行自动建 .venv
+  run.sh                 前后台启动、状态、重启和停止，首次运行自动建 .venv
+  macos/                 原生双击启动器、构建脚本与窗口测试
   backend/               FastAPI 应用、仓储、迁移、独立 worker
     migrations/          SQLite 迁移，启动时自动补到最新
     tests/               pytest 全量测试（不跑模型、无需密钥）
@@ -99,28 +100,32 @@ tools/                  验收与生成脚本，包括各业务页面的浏览�
 要求：Python 3.12、Git（文档正文的版本历史依赖它）。macOS 与 Linux 均可；
 模型运行时（FastMetal／mlx-video／mflux）不是跑平台的前提。
 
-```bash
-cd app
-./run.sh            # 首次运行会创建 .venv 并装依赖
-```
+### macOS 双击启动器
 
-浏览器打开 <http://127.0.0.1:8000>。生成队列要另开一个终端：
+已在 AI 工作台安装的 Mac，双击 **00 启动 AI 视频生产平台.app**。面板会启动服务或连接当前项目的实例，确认健康后再打开浏览器。可以关闭自动打开、复制访问地址、查看日志。关闭面板会保留后台服务。需要停机时在面板上点「停止」并确认。
 
-```bash
-cd app
-./run.sh worker     # 独立进程；Ctrl+C 停
-```
-
-日常开发嫌开两个窗口麻烦，可以一次起两个：
+从源码安装需 macOS 13 或更新版本、Apple Command Line Tools、可用的 Python 环境。下面的命令在仓库根目录执行，生成的应用保留本机工程路径，移动工程后应从新位置重新构建。
 
 ```bash
-cd app
-./run.sh dev        # API + worker 一起起；dev 之后的参数只给 worker
+python3 app/macos/build.py  # 默认安装到 ~/Applications，初始仅本机可访问
+# 可信局域网的工作台安装示例
+python3 app/macos/build.py --dest "$HOME/AI工作台/00 启动 AI 视频生产平台.app" --lan
 ```
 
-`dev` 只是把两个进程在同一个终端里拉起来（worker 仍是独立进程，PID 分开记，
-`./run.sh stop` 照样一起停）。它**不接受 `--reload`**：uvicorn 重载会起壳进程再
-fork 工作进程，worker 挂在下面会变成没人认领的孤儿；要自动重载请分开跑。
+同一工程已保存的开关优先。勾选「允许局域网访问」会在下次启动或重启时监听所有 IPv4 接口。请只在可信网络使用，不要把端口映射到公网。默认端口 8000，可在构建时增加 `--port 8080`。
+
+### 终端启动
+
+```bash
+cd app
+./run.sh            # 前台，首次运行会创建 .venv 并装依赖
+./run.sh start      # 后台启动或复用
+./run.sh status     # 确认登记和健康状态
+./run.sh restart    # 先停妥 API 与 Worker，再后台启动
+./run.sh stop       # 停止本项目的 API 与 Worker
+```
+
+任选所需命令。浏览器打开 <http://127.0.0.1:8000>。普通启动自动拉起 1 个网页受管 Worker。开发重载用 `./run.sh --reload`，跳过这一次自动拉起。仅需 API 时设置 `FASTVIDEO_AUTO_START_WORKER=0`，已启用的守护策略仍生效。
 
 默认全局并发 1、每类 1（仍是「一次只跑一条」）。要并行可再开一个终端，并显式声明上限：
 
@@ -142,15 +147,12 @@ fork 工作进程，worker 挂在下面会变成没人认领的孤儿；要自�
 
 停止两者：`./run.sh stop`。
 
-**也可以从网页启停 worker**（模型中心 · 运行监控 · worker 进程）：省掉开终端敲命令。
-但要说清楚：**那是手动启停，不是守护进程**——API 重启不会带走它（它自成一个会话），
-worker 自己崩了也**不会**自动拉起，发现队列不动就回那一页再点一次。启停与命令行
-共用同一个 `data/run/worker.pid`，所以 `./run.sh stop` 照样管得到网页起的进程。
+在「模型中心 → 运行监控」管理网页受管 Worker。每个进程登记在 `data/run/workers/`，单独启动的命令行 Worker 登记在 `data/run/worker.pid`。若要在重启后继续开放内网，命令行用 `FASTVIDEO_HOST=0.0.0.0 ./run.sh restart`。不要把停止和启动用单个 `&` 并行执行。
 
 首次启动时库里没有用户，会建超级用户 `superadmin`：
 
 - 设了 `FASTVIDEO_ADMIN_PASSWORD`：初始口令就是它；
-- 没设：随机生成 16 位，**只在启动那一次打印到 stderr**。
+- 没设：随机生成 16 位，只在启动时打印一次。后台启动可在受保护的本机 `data/logs/api.log` 核对，面板预览会隐藏凭据行。
 
 两种情况第一次登录都会强制改密。口令值不要写进仓库、文档或提交记录。
 

@@ -7,7 +7,7 @@ import { api } from '../api.js';
 function shotModalHtml() {
   if (!store.can('doc:write')) return '';
   return `
-    <div class="modal" id="shot-modal" hidden>
+    <div class="modal ui-panel" id="shot-modal" hidden>
       <div class="modal-box wide">
         <div class="modal-head neutral" id="shot-modal-title">编辑镜头</div>
         <div class="modal-body">

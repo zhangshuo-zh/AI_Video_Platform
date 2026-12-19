@@ -9,7 +9,7 @@
  * 选值仍写回原生 `<select>` 并派发 `change`，所以各视图既有的
  * `onchange`／`fillPicks` 一行都不用改。白天继续用原生控件。
  */
-import { escapeHtml } from './util.js';
+import { composingKey, escapeHtml } from './util.js';
 
 const MARK = 'fvPick';
 let active = null;
@@ -109,14 +109,15 @@ export function enhanceSelect(sel) {
   //   高度——原生靠浏览器默认行高约 31px，自绘按钮 `padding:8px 10px` 约 38px，
   //         卡片头从 56 涨到 63，下面整块跟着下移 7px。
   // 量出来写进 inline-style，替换前后就一致了。
+  const flexible = !!sel.closest('.ui-dialog');
   const cs = getComputedStyle(sel);
-  if (cs.width && cs.width !== 'auto') {
+  if (!flexible && cs.width && cs.width !== 'auto') {
     wrap.style.width = cs.width;
     wrap.style.flex = sel.style.flex || 'none';
   }
   // macOS 原生 <select> 默认高度约 21px，直接照抄会把自绘按钮压扁裁字，故设 32px 下限。
   const rawH = cs.height && cs.height !== 'auto' ? parseFloat(cs.height) : NaN;
-  const selHeight = Number.isFinite(rawH) && rawH > 0 ? `${Math.max(rawH, 32)}px` : '';
+  const selHeight = !flexible && Number.isFinite(rawH) && rawH > 0 ? `${Math.max(rawH, 32)}px` : '';
   if (selHeight) wrap.style.height = selHeight;
   if (cs.minWidth && cs.minWidth !== '0px') wrap.style.minWidth = cs.minWidth;
   if (cs.maxWidth && cs.maxWidth !== 'none') wrap.style.maxWidth = cs.maxWidth;
@@ -134,7 +135,7 @@ export function enhanceSelect(sel) {
   wrap.appendChild(btn);
 
   const list = document.createElement('div');
-  list.className = 'fv-pick-list';
+  list.className = flexible ? 'fv-pick-list ui-options' : 'fv-pick-list';
   list.id = `fv-pick-list-${++nextListId}`;
   btn.setAttribute('aria-controls', list.id);
   list.setAttribute('role', 'listbox');
@@ -171,7 +172,7 @@ export function enhanceSelect(sel) {
     if (opt?.textContent) btn.title = opt.textContent;
     else btn.removeAttribute('title');
     btn.disabled = sel.disabled;
-    const label = sel.getAttribute('aria-label');
+    const label = sel.getAttribute('aria-label') || sel.labels?.[0]?.textContent.trim();
     if (label) btn.setAttribute('aria-label', label);
     else btn.removeAttribute('aria-label');
     btn.classList.toggle('is-blank', !sel.value);
@@ -227,6 +228,7 @@ export function enhanceSelect(sel) {
     btn.focus();
   });
   btn.addEventListener('keydown', (e) => {
+    if (composingKey(e)) return;
     if (active?.sel !== sel) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -305,13 +307,15 @@ export function enhanceSelect(sel) {
 }
 
 export function applyPicks(root = document) {
-  if (document.documentElement.dataset.theme !== 'night') return;
-  root.querySelectorAll('select.ctl:not([data-fv-pick])').forEach(enhanceSelect);
+  // 新表单在日间也要能换行显示长选项，其他页面仍保留日间的原生选择器。
+  const scope = document.documentElement.dataset.theme === 'night' ? '' : '.ui-dialog ';
+  root.querySelectorAll(scope + 'select.ctl:not([data-fv-pick])').forEach(enhanceSelect);
 }
 
 export function restorePicks(root = document) {
   closeActive();
   root.querySelectorAll('[data-fv-pick]').forEach((sel) => {
+      if (sel.closest('.ui-dialog')) return;
       observers.get(sel)?.disconnect();
       observers.delete(sel);
       const wrap = sel.closest('.fv-pick');

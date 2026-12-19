@@ -1,11 +1,12 @@
+import { countText } from './job-money.js';
 /** 成本只展示后端按原币汇总的金额，禁止在浏览器把逐行舍入值重加。 */
 import { escapeHtml as esc } from './util.js';
 
 import { money, seconds, difference } from './production-units.js';
 
 const states = { used: '已采用', unused: '成功未采用', unknown: '待核采用', failed: '失败',
-  cancelled: '已取消', active: '未结束', needs_attention: '待核对' };
-const basis = { actual: '实付核对', known: '平台已知', pending: '报价待核', manual: '时价试算',
+  cancelled: '已取消', active: '未结束', needs_attention: '结果待核对' };
+const basis = { actual: '实付核对', known: '平台已知', pending: '费用待对账', manual: '时价试算',
   receipt: '回执估算', engine: '实例现价估算', excluded: '不计入', missing: '缺计量或价格', duplicate: '同一任务已计入' };
 const labels = { import: '素材导入', splice: '局部拼接', compose: '成片合成', segment: '片段生成' };
 const filterLabels = { all: '全部', retake: '补拍 / 返工', failed: '失败', used: '已采用',
@@ -45,6 +46,7 @@ export function overview(data) {
   ${s.currencies.map(currencyBlock).join('') || '<p class="pcost-empty">暂无可计价记录。可填时价试算，或导入逐条云端回执。</p>'}
   <div class="pcost-times pcost-metrics">${metric('execution_us','执行')}${metric('wait_us','排队 / 等待')}
     ${metric('transfer_us','回执获取')}</div>
+  ${s.job_counts ? `<p data-episode-costs>本集平台作业 · ${esc(countText(s.job_counts))}。计数包含各次尝试，金额按供应商任务去重。</p>` : ''}
   <p>生成 ${s.count} 次　补拍 / 返工 ${s.retakes}　${counts}</p>
   ${s.missing ? `<p class="pcost-warn">${s.missing} 条缺计量或价格，金额仅含可计价部分。</p>` : ''}
   ${data.unpriced_imports ? `<p class="pcost-warn">本版有 ${data.unpriced_imports} 条导入视频未关联回执，原制作费用无法核实。</p>` : ''}
