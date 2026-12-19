@@ -1,0 +1,122 @@
+/* 桌面资产库与项目中心共用主题、模式切换和进度条。 */
+.ac-page .asset-filters { gap:9px 18px }
+.ac-page .asset-filters .chip { font-size:13px; min-height:30px; padding-inline:10px; cursor:pointer }
+.ac-page .asset-filters [aria-pressed=true],.prep-page .ac-forms [aria-pressed=true] {
+  color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
+.ac-page .asset-filters :is(.ctl,.fv-pick,.fv-pick-btn) { min-width:100px; max-width:175px; height:32px; font-size:13px }
+.ac-page .asset-head-tools #asset-search { width:clamp(228px,19vw,330px); min-height:34px; font-size:13px }
+.ac-page .asset-active-filters { padding-block:4px; overflow-wrap:anywhere }
+.ac-page .asset-grid { grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr)); gap:16px; padding:0 }
+.ac-page .asset-card,.ac-page .asset-row { min-width:0; cursor:pointer; position:relative; background:var(--panel); border-color:var(--line); box-shadow:none }
+.ac-page .asset-card { border-radius:11px }
+.ac-page .ac-item:is(.is-selected,:has([aria-expanded=true])) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); background:var(--accent-soft) }
+.ac-page .ac-item:hover { border-color:var(--accent); transform:none }
+.ac-page .asset-select-box { position:absolute; top:9px; left:9px; z-index:1; display:flex; padding:6px; border:1px solid var(--line); border-radius:7px; background:var(--panel); cursor:pointer }
+.ac-page .asset-select-box input { width:17px; height:17px; margin:0 }
+.ac-art { --tone:var(--accent); display:grid; position:relative; width:100%; aspect-ratio:1.88; gap:3px;
+  grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(2,minmax(0,1fr)); overflow:hidden; background:var(--panel) }
+.ac-art.is-prop { --tone:#b58751 }
+.ac-art.is-scene { --tone:#668bbb }
+.ac-art[data-tiles="3"] { grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) }
+.ac-art[data-tiles="2"] { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.ac-art > :first-child,.ac-art[data-tiles="2"] > :nth-child(2) { grid-row:1 / -1 }
+.ac-art > :is(button,span,.ac-empty) { display:grid; place-items:center; overflow:hidden; min-width:0; min-height:0; border:0; padding:0;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--tone) 11%,var(--panel)),var(--bg));
+  color:var(--ink-2); font-size:13px }
+.ac-art > button { cursor:zoom-in; position:relative }
+.ac-page .ac-art > button:focus-visible { outline-offset:-3px }
+.ac-art img { width:100%; height:100%; object-fit:contain; min-height:0; min-width:0; display:block }
+.ac-art.is-scene img { object-fit:cover }
+.ac-art button:hover img { filter:brightness(1.06) }
+.ac-art > small { position:absolute; bottom:8px; right:8px; color:white; background:rgb(9 25 29 / 75%); padding:2px 8px; max-width:90%;
+  white-space:nowrap; text-overflow:ellipsis; overflow:hidden; border-radius:6px; pointer-events:none }
+.ac-art .ac-empty { align-content:center; gap:8px }
+.ac-art svg { width:38px; color:var(--tone); opacity:.74 }
+.ac-body { display:grid; gap:7px; padding:13px 14px 9px; min-width:0 }
+.ac-name,.ac-state,.ac-issues,.ac-page .ac-item .asset-foot,.ac-forms,.ac-checklist section > div {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px 8px; min-width:0 }
+.ac-name { flex-wrap:nowrap }
+.ac-name .asset-title { flex:1; font-size:16px; min-width:0; line-height:1.5 }
+.ac-name small { color:var(--ink-2); flex:none }
+.ac-body p,.ac-name .asset-title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin:0 }
+.ac-body p,.ac-state,.ac-issues { color:var(--ink-2); font-size:13px; line-height:1.5 }
+.ac-state { justify-content:space-between; margin:3px 0 }
+.ac-state .pc-bar { height:4px }
+.ac-issues,.ac-warning { color:var(--warn) }
+.ac-issues small { color:var(--ink-2) }
+.ac-issues .ac-ok { color:var(--accent) }
+button.ac-task,button.ac-more { font:inherit; font-size:13px; line-height:1.5; color:var(--warn); border:0; border-radius:5px; text-align:left;
+  padding:3px 6px; cursor:pointer; background:color-mix(in srgb,var(--warn) 8%,var(--panel)); max-width:100%; overflow-wrap:anywhere }
+button.ac-more { color:var(--accent); background:transparent }
+.ac-issues button.ac-task { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+button:is(.ac-task,.ac-more):hover { text-decoration:underline }
+.ac-issues { min-height:26px }
+.ac-page .ac-item .asset-foot { padding:9px 13px 12px; border:0; background:none }
+.ac-item .asset-foot .t-dim { margin-right:auto; color:var(--ink-2) }
+.ac-page .asset-row { padding:12px 0 }
+.asset-row .ac-art { width:128px; aspect-ratio:1.35; border-radius:8px }
+.asset-row .ac-empty span { display:none }
+.asset-row .ac-body { flex:1 1 236px; padding:0; gap:3px }
+.asset-row .ac-state { max-width:300px }
+.ac-page .asset-row .asset-foot { margin:0; padding:0 }
+.ac-page .asset-row.is-selected { border-radius:8px }
+#asset-batch-bar[hidden] { display:none!important }
+.ac-page #asset-batch-delete-btn { margin-left:auto }
+.ac-checklist { max-height:52dvh; overflow:auto; font-size:14px }
+.ac-checklist section { padding:10px 0; border-top:1px solid var(--line); overflow-wrap:anywhere }
+.ac-checklist section span { margin-left:10px; font-size:13px; color:var(--ink-2) }
+.ac-checklist section > div { margin-top:6px }
+.ac-forms { margin:12px 0 }
+.ac-forms .btn { max-width:100%; overflow-wrap:anywhere; white-space:normal; height:auto; text-align:left }
+.ac-forms .btn span { flex:none; font-size:12px }
+.ac-manage strong { margin-right:auto }
+.ac-description { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin:6px 0 10px }
+.prep-page .prep-slots button { min-width:0; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+.prep-page .prep-slots .ac-optional { color:var(--ink-2) }
+.prep-page .prep-slots.ac-extra { grid-template-columns:repeat(auto-fill,minmax(min(92px,100%),1fr)) }
+.prep-page .prep-slots [data-image] { cursor:zoom-in }
+@media(max-width:700px) {
+  .ac-page .asset-head-tools #asset-search { width:100%; flex-basis:100% }
+  .asset-row .ac-art { width:88px }
+  .asset-row .ac-body { flex-basis:160px }
+  .ac-page .asset-grid { padding:0 }
+}
+
+/* 图库挂在 body，原生 dialog 负责焦点边界和 Esc。 */
+dialog.image-gallery { width:min(1160px,96vw); max-width:96vw; padding:14px; color:var(--ink); font-size:14px }
+.image-gallery [hidden] { display:none!important }
+.image-gallery header,.ig-caption { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.image-gallery h2,.ig-caption span { margin:0 auto 0 0; overflow-wrap:anywhere }
+.image-gallery h2 { font-size:17px }
+.ig-stage { display:flex; align-items:center; gap:8px; margin:12px 0; background:var(--bg); border-radius:9px; padding:6px }
+.ig-stage .btn { flex:none; min-width:32px; padding:6px; font-size:24px }
+.ig-stage [data-picture] { display:flex; flex:1; min-width:0; gap:8px; height:clamp(180px,62dvh,880px) }
+.ig-stage figure { display:flex; flex-direction:column; flex:1; min-width:0; align-items:center; justify-content:center; margin:0 }
+.ig-stage img { width:100%; object-fit:contain; min-height:0; flex:1 }
+.ig-stage figcaption { color:var(--ink-2); overflow-wrap:anywhere; text-align:center; max-height:25%; overflow:auto }
+.ig-strip { display:flex; overflow:auto; gap:6px; padding:10px 2px 3px }
+.ig-strip button { background:var(--bg); cursor:pointer; width:68px; height:62px; flex:none; padding:2px; border-radius:7px; border:2px solid transparent }
+.ig-strip img { width:100%; height:100%; object-fit:contain }
+.ig-strip button[aria-current],.ig-strip button:hover { border-color:var(--accent); background:var(--accent-soft) }
+.ac-page [data-quick-complete] { color:var(--warn) }
+.ac-page .asset-filters .fv-pick { flex-shrink:1 }
+.ac-page .asset-filters :is(#asset-status,.fv-pick:has(#asset-status)) { min-width:128px }
+.ac-page .asset-filters :is(.ctl,.fv-pick-btn) { padding-block:0; min-height:32px }
+@media(min-width:1180px){
+  .ac-page .prep-catalog:has(.asset-card:only-child):has([data-asset-pane]:not([hidden])) {
+    grid-template-columns:minmax(330px,35%) minmax(0,1fr) }
+  .ac-page .prep-catalog:has(.asset-card:only-child) .asset-grid { grid-template-columns:minmax(0,1fr) }
+  .ac-page .prep-catalog:has(.asset-card:only-child) .prep-slots:not(.ac-extra) { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  .ac-page .prep-catalog:has(.asset-card:only-child) .ac-extra { grid-template-columns:repeat(auto-fill,minmax(min(132px,100%),1fr)) }
+}
+
+/* 对话框位于视图之外，沿用资产库的按钮尺寸和实色主按钮。 */
+.asset-reference-dialog:has(.ac-checklist) .stack {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
+.asset-reference-dialog:has(.ac-checklist) :is(h2,p.hint,.ac-checklist) { grid-column:1 / -1 }
+.asset-reference-dialog:has(.ac-checklist) h2 { font-size:17px; line-height:1.5 }
+.asset-reference-dialog .ac-checklist { padding-inline:5px }
+.asset-reference-dialog .ac-checklist + p { justify-self:end }
+.asset-reference-dialog .ac-checklist + p .btn.primary {
+  background:var(--accent); border-color:var(--accent); color:var(--accent-fg); box-shadow:none }
+.asset-reference-dialog:is(.image-gallery,:has(.ac-checklist)) .btn { min-height:32px; text-decoration:none; border-radius:7px }

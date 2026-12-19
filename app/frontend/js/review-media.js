@@ -24,6 +24,13 @@ export function videoArtifactIndex(job) {
   return job?.capability === 'video' ? reviewMediaIndex(job) : -1;
 }
 
+// 审核、工作台和只读交接均校验同一份清单，不接受自动回退到其他件。
+export function matchesVideoChoice(target, choice) {
+  return !!choice?.version && choice.jobId === target?.job_id
+    && choice.version === (target.base_version || target.artifact_version)
+    && choice.index >= 0 && videoArtifactIndex(target) === choice.index;
+}
+
 export function mediaLabel(job) {
   const index = reviewMediaIndex(job);
   return index >= 0 && job.artifacts.length > 1 ? ` · 第 ${index + 1} 件` : '';

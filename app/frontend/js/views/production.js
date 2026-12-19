@@ -1,4 +1,7 @@
-import { countText } from '../job-money.js';
+import { preparation } from '../workspace/preparation.js';
+import { bindProjectDesk, productionTab, projectDesk } from '../workspace/production.js';
+import { getParam } from '../navstate.js';
+import { countText, productionAmounts } from '../job-money.js';
 import { recoveryPanel } from '../job-recovery.js';
 import { bindQueue, queueHost } from '../production-queue.js';
 import { scheduleTable } from '../video-forecast.js';
@@ -15,17 +18,8 @@ import { DECISION_LABEL, DECISION_TONE } from '../validation.js';
 /**
  * 项目生产工作台（0037，任务书 §4）。
  *
- * 这一页存在的唯一理由：让人**不用先懂模块之间的关系**就知道下一步做什么。
- * 阶段统计读 `GET /api/projects/{p}/production`，变更清单另行加载，九阶段的数字全部
- * 来自服务端现算（`production.py`），界面一个数都不自己加——
- * 一旦这里出现"前端也算一遍"，就会出现工作台与看板两个进度。
- *
- * 三条界面纪律：
- * 1. **阶段不是锁**。九阶段按推荐顺序排，但每一行都能直接点进去，
- *    上游没做完不灰下游——资产与剧本本来就允许并行（任务书 §4.2）。
- * 2. **点一行＝去真正做那件事的页面**，这一页不内嵌任何写操作。
- *    提交、签字、合成各归各的模块，这里只负责把人送到地方。
- * 3. 阶段与待办共享目标。提交和签字保留在各自模块。
+ * 新版默认全项目统计。标签只在工作台内切换，分集待办和模块入口才切换上下文。
+ * 阶段可并行。单集任务和经典布局沿用同一组按钮、队列与重试保护。
  */
 
 const TONE = {
@@ -134,9 +128,7 @@ function statsCard(stats) {
       <td class="c">${c.max_ms ? Math.round(c.max_ms / 1000) + 's' : '—'}</td>
       <td class="c">${peakGb(stats, cap)}</td></tr>`).join('');
   const money = stats.money || {};
-  const cash = Object.keys(money.by_currency_micros || {}).length
-    ? Object.entries(money.by_currency_micros).map(([cur, value]) => `${value / 1e6} ${cur}`).join(' ｜ ')
-    : Object.entries(money.by_currency || {}).map(([cur, v]) => `${v} ${cur}`).join(' ｜ ');
+  const cash = productionAmounts(money).join(' ｜ ');
   const errs = (stats.top_error_codes || []).map((e) => `<li>${escapeHtml(e.label)}`
     + ` <span class="t-dim mono">${escapeHtml(e.error_code)}</span> × ${e.n}</li>`).join('');
   const signs = Object.entries(stats.signs || {}).map(([kind, by]) => {
@@ -267,17 +259,22 @@ function teamTable(stats) {
 }
 
 export default {
+  normalizeParam: tab => preparation() ? productionTab(tab) : undefined,
+
   async render({ signal } = {}) {
     const project = store.current;
     if (!project) {
       return `<section class="view on"><div class="page-head"><h1>项目工作台</h1>
         <p>先选一个项目</p></div>
         <div class="card"><div class="empty"><div class="empty-t">还没有项目</div>
-        <p>到项目中心建一部作品，再回这里看进度。</p></div></div></section>`;
+        <p>到项目中心建一部作品，再回这里看进度。</p>
+        ${preparation() ? '<button class="btn sm primary" data-new-project>打开项目中心</button>' : ''}</div></div></section>`;
     }
+    const enhanced = preparation();
+    const projectScope = enhanced && getParam('production') !== 'tasks';
     let data;
     try {
-      data = await api.production(project.id, store.currentEpisodeId, true, { signal });
+      data = await api.production(project.id, store.currentEpisodeId, !projectScope, { signal, projectStages: projectScope });
     } catch (err) {
       return `<section class="view on"><div class="page-head"><h1>项目工作台</h1>
         <p>${escapeHtml(project.name)}</p></div>
@@ -286,26 +283,20 @@ export default {
     }
     const ov = data.overview;
     const stats = data.stats || null;
+    const recovery = recoveryPanel(stats, store.can('job:read'));
+    if (projectScope) {
+      if (!Array.isArray(data.project_stages)) {
+        return '<section class="view on"><p>当前服务未提供全项目统计。</p><button class="btn" id="pb-reload">重新加载</button></section>';
+      }
+      return projectDesk(project, data, { chip: stageChip, recovery, statistics: statsCard(stats) });
+    }
     const viewKey = `${project.id}:${store.currentEpisodeId ?? ''}`;
     if (retryKey && retryKey !== viewKey) { retryNotice = ''; retryKey = ''; }
     const board = data.board || { stages: [], next_tasks: [] };
-    return `
-    <section class="view on">
-      <div class="page-head">
-        <h1>项目工作台</h1>
-        <p>${escapeHtml(project.name)} · 生产进度</p>
-        <div class="right">
-          <select class="ctl" id="pb-episode" aria-label="当前集">
-            ${(ov.per_episode || []).map((e) => `<option value="${e.episode_id}"
-              ${store.currentEpisodeId === e.episode_id ? 'selected' : ''}>第 ${e.seq} 集${e.title ? ' · ' + escapeHtml(e.title) : ''}</option>`).join('')
-              || '<option value="">（还没有集）</option>'}
-          </select>
-          <button class="btn" id="pb-refine">精细制作</button>
+    const actions = `<button class="btn" id="pb-refine">精细制作</button>
           <button class="btn" id="pb-pipeline">产线生产</button>
-          ${store.can('job:submit') ? '<button class="btn bridge" id="pb-agent-audit" title="带着当前集上下文前往智能体中心发起巡检">智能体巡检 <span class="bridge-arrow" aria-hidden="true">→</span></button>' : ''}
-        </div>
-      </div>
-      <div class="card mb-card pt-queue">
+          ${store.can('job:submit') ? '<button class="btn bridge" id="pb-agent-audit" title="带着当前集上下文前往智能体中心发起巡检">智能体巡检 <span class="bridge-arrow" aria-hidden="true">→</span></button>' : ''}`;
+    const queue = `<div class="card mb-card pt-queue">
         <div class="card-head"><h2>制作待办</h2>
           <span class="sub">本集下一步</span>
           <div class="row">
@@ -318,8 +309,36 @@ export default {
           <p class="bar ${retryTone}" id="pb-retry-out"${retryNotice ? '' : ' hidden'}>`
             + escapeHtml(retryNotice) + `</p>
         </div>
+      </div>`;
+
+    if (enhanced) {
+      const selected = board.episode_id && board.episode_id === store.currentEpisodeId;
+      return `<section class="view on">
+        <div class="page-head">
+          <a class="btn" href="#production">← 项目总览</a>
+          <h1>制作待办</h1>
+          <p>${escapeHtml(project.name)}${selected ? ' · 第 ' + board.episode_seq + ' 集 · ' + escapeHtml(board.episode_title) : ''}</p>
+          ${selected ? '<div class="right">' + actions + '</div>' : ''}
+        </div>
+        ${selected ? queue + changePanel(board.episode_id) : '<div class="card empty">请从项目总览选择要处理的分集。</div>'}
+      </section>`;
+    }
+    return `
+    <section class="view on">
+      <div class="page-head">
+        <h1>项目工作台</h1>
+        <p>${escapeHtml(project.name)} · 生产进度</p>
+        <div class="right">
+          <select class="ctl" id="pb-episode" aria-label="当前集">
+            ${(ov.per_episode || []).map((e) => `<option value="${e.episode_id}"
+              ${store.currentEpisodeId === e.episode_id ? 'selected' : ''}>第 ${e.seq} 集${e.title ? ' · ' + escapeHtml(e.title) : ''}</option>`).join('')
+              || '<option value="">（还没有集）</option>'}
+          </select>
+          ${actions}
+        </div>
       </div>
-      ${recoveryPanel(stats, store.can('job:read'))}
+      ${queue}
+      ${recovery}
       ${changePanel(board.episode_id)}
       ${headCard(ov, board)}
       <div class="card mb-card" >
@@ -342,6 +361,8 @@ export default {
   },
 
   mount(root, signal) {
+    root.querySelector('[data-new-project]')?.addEventListener('click', () => gotoEntry({ module: 'projects' }));
+    bindProjectDesk(root);
     bindProductionTools(root, signal);
     bindQueue(root, signal);
     root.querySelectorAll('[data-recovery]').forEach(button => {
@@ -371,7 +392,7 @@ export default {
     root.querySelector('#pb-retry-failed')?.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const eid = Number(btn.dataset.episode);
-      const active = () => btn.isConnected && eid === store.currentEpisodeId && eid === Number(pick.value);
+      const active = () => btn.isConnected && eid === store.currentEpisodeId && (!pick || eid === Number(pick.value));
       if (!active()) return;
       const go_ahead = await confirmDanger({
         title: '重投卡住的镜头', danger: false, okText: '重投',

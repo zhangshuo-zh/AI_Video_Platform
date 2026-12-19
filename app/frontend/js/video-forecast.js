@@ -4,8 +4,8 @@ import { escapeHtml as esc } from './util.js';
 import { money, seconds } from './production-units.js';
 
 export const generationFrames = count => Math.ceil((count - 1) / 4) * 4 + 1;
-const key = g => JSON.stringify([g.mode, g.provider, g.model, g.instance_id || null]);
-const route = g => `${g.mode === 'cloud' ? '云端' : '本地'} · ${g.provider} / ${g.model}${g.instance_id ? ' #' + g.instance_id : ''}`;
+const key = g => JSON.stringify([g.mode, g.provider, g.model, g.instance_id || null, g.profile || null]);
+const route = g => `${g.mode === 'cloud' ? '云端' : '本地'} · ${g.provider} / ${g.profile || g.model}${g.instance_id ? ' #' + g.instance_id : ''}`;
 const basis = { manual: '时价试算', engine: '实例现价', quoted: '历史报价', actual: '历史实付' };
 const fee = g => g?.cost_micros == null ? g?.ms ? '未定价' : '—' :
   `${esc(g.currency)} ${money(g.cost_micros)} · ${basis[g.basis]}`;

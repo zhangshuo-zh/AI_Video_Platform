@@ -1,3 +1,5 @@
+import { mountPreparation, resetPreparation, preparation } from './workspace/preparation.js';
+import { desktopRoute, commitDesktop, resetDesktop } from './workspace/session.js';
 import { mountTaskTrail } from './task-trail.js';
 import { api } from './api.js';
 import { guardEdit } from './edit-session.js';
@@ -64,7 +66,7 @@ function captureFocus(root) {
     }
   }
   if (!sel) return null;
-  const snap = { sel, start: null, end: null };
+  const snap = { sel, key:el.dataset.focusKey, start: null, end: null };
   try {
     snap.start = el.selectionStart;
     snap.end = el.selectionEnd;
@@ -75,7 +77,7 @@ function captureFocus(root) {
 function restoreFocus(root, snap) {
   if (!snap) return;
   const el = root.querySelector(snap.sel);
-  if (!el) return;
+  if (!el || el.dataset.focusKey !== snap.key) return;
   // preventScroll 让 focus 不再把页面拽回去；滚动位置由下面单独恢复。
   try { el.focus({ preventScroll: true }); } catch { el.focus(); }
   if (snap.start != null && typeof el.setSelectionRange === 'function') {
@@ -87,6 +89,20 @@ function restoreFocus(root, snap) {
 export function canVisit(item) {
   const entry = typeof item === 'string' ? MODULES.find(m => m.id === item) : item;
   return !!entry && (!entry.perms || entry.perms.some(code => store.can(code)));
+}
+
+export function closeDesktopSession() {
+  resetDesktop();
+  resetPreparation();
+  const page = document.querySelector('#view-root [data-workspace]');
+  if (!page && !navigating?.desktop) return;
+  ++renderSeq;
+  pendingRender?.abort();
+  pendingRender = navigating = null;
+  if (page) {
+    disposeCurrent();
+    page.remove();
+  }
 }
 
 export function currentViewId() {
@@ -105,6 +121,8 @@ export function closeDetail(viewId) {
 // 旧页面的保存、轮询会延迟派发刷新。跨页期间它没有权力重新导航到来源页。
 export function refreshView({ selection = false } = {}) {
   if (!selection && (store.switchingProject || (navigating && navigating.project === store.currentId))) return;
+  // 用户主动换集时，移除上一集的文稿深链，防止刷新又切回原集。
+  if (selection && currentId === 'writing') return renderView('writing', { param: undefined });
   return renderView(currentId || 'overview');
 }
 
@@ -151,7 +169,8 @@ async function renderTarget(id, options, seq, project, signal) {
   const viewId = hasView(id) ? id : 'overview';
   let view;
   try {
-    view = await loadView(viewId);
+    // 已验证的试点路径不必先下载完整工作台、审核页和其余编辑器。
+    if (!options.desktop || !desktopRoute(store, viewId, sub, detail, options)) view = await loadView(viewId);
   } catch (err) {
     // 模块取不下来（网络断了、文件名写错）与 render() 抛错是两件事，但表现
     // 都是「点了没反应」。走同一个兜底卡片，别让人对着上一屏发呆。
@@ -220,6 +239,8 @@ async function renderTarget(id, options, seq, project, signal) {
   if (seq !== renderSeq || project !== store.currentId || !canVisit(viewId)) return;
   options.onEnter?.();
   const selectedEpisode = store.currentEpisodeId;
+  // 模块可收窄自己的深链参数。校验和回退都走同一个导航事务。
+  if (view?.normalizeParam && 'param' in options) options.param = view.normalizeParam(options.param);
   stageRoute(viewId, options, signal,
     () => project === store.currentId && selectedEpisode === store.currentEpisodeId);
 
@@ -233,6 +254,7 @@ async function renderTarget(id, options, seq, project, signal) {
   // 深链可能带着已经不存在的二级页下标（撤掉成本账之后的 #projects/2 就是这种），
   // 在渲染之前钳回第一项，视图和侧栏高亮看到的才是同一个值。
   const subCount = (MODULES.find((m) => m.id === id)?.subs || []).length;
+  if (id === 'knowledge' && preparation() && getSub(id) == null) setSub(id, 2);
   if (!subCount) {
     // 模块根本没有二级页（项目中心 v0.46 起合并成一页）：
     // 清掉残留下标，地址栏下面才会归一成 #projects 而不是一直挂着 #projects/1
@@ -241,6 +263,8 @@ async function renderTarget(id, options, seq, project, signal) {
     setSub(id, 0);
   }
 
+  const desktop = desktopRoute(store, id, getSub(id), getParam(id), options);
+  if (desktop && navigating) navigating.desktop = true;
   const root = document.getElementById('view-root');
 
   // 同视图刷新（保存、轮询、app:refresh、切项目）保留焦点与滚动；换视图才归零。
@@ -289,7 +313,14 @@ async function renderTarget(id, options, seq, project, signal) {
     const clearDetail = () => {
       if (!signal.aborted && project === store.currentId) setParam(id, undefined);
     };
-    html = await view.render({ signal, initialShot, clearDetail });
+    if (desktop) {
+      const { desktopView } = await import('./workspace/desktop.js');
+      if (signal.aborted) { dropMoveWatch(); return; }
+      view = desktopView(desktop, renderView, options.desktopSnapshot);
+    }
+    if (!view) view = await loadView(viewId);
+    if (signal.aborted) { dropMoveWatch(); return; }
+    html = await view.render({ signal, initialShot, clearDetail, sourceDocument: options.sourceDocument });
   } catch (err) {
     dropMoveWatch();
     if (seq !== renderSeq) return;
@@ -321,10 +352,15 @@ async function renderTarget(id, options, seq, project, signal) {
     if (id === 'agents') setAgentPrefill(options.agentPrefill);
     if (id === 'review' || id === 'composition') setReviewReturn(options.reviewReturn);
   }
+  // 只在目标页读取成功且导航已确定提交时交接媒体。挂载与卸载之间不做异步等待。
+  view.prepareSwap?.(root);
   disposeCurrent();
   root.innerHTML = html;
+  mountPreparation(root, id, options, origin => origin
+    ? renderView(origin.id, { sub: origin.sub, param: undefined, backToEvidence: true, onEnter: origin.onReturn })
+    : renderView(id));
   mountView(view, root);
-  mountTaskTrail(root, id, options, (project, episode) => renderView('production', { project, episode }));
+  mountTaskTrail(root, id, options, (project, episode, param) => renderView('production', { project, episode, param }));
   // 夜间主题的把 `<select>` 换成自绘下拉，必须**在这一次渲染里就做完**。
   // 原来只靠 `app.js` 的 MutationObserver 补，带 80ms 去抖——于是每次重绘
   // （包括切项目）都先摆出原生 select、80ms 后才换成自绘的那个，两者宽度不同
@@ -378,6 +414,8 @@ async function renderTarget(id, options, seq, project, signal) {
       el.classList.toggle('on', i === (getSub(id) ?? view.subIndex ?? 0));
     });
   }
-  syncAddress(id);
+  if (options.exitDesktop) resetDesktop();
+  syncAddress(id, commitDesktop(desktop), !!options.desktop || !!options.productionTab
+    || (id === 'production' && options.param === 'tasks' && !options.fromHash));
   return true;
 }

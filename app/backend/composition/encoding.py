@@ -84,7 +84,7 @@ def audio_args(timeline: dict, *, video_inputs_count: int, bgm_ducking: bool,
                 dialogue_windows.append((s_ms / 1000.0, (s_ms + max(200, d_ms)) / 1000.0))
 
     # New mixes preserve each track's level. Old snapshots retain the historical amix law.
-    has_extra_tracks = any(clip.get("clip_id") is not None for clip in audio)
+    has_extra_tracks = any(c.get("clip_id") is not None or c.get("kind") == "original" for c in audio)
     bgm_ducked = False
     # 画面与混音互不依赖，分别建图。即使源视频中途变更像素格式，音轨也不应重新初始化。
     if audio_inputs:
@@ -94,7 +94,17 @@ def audio_args(timeline: dict, *, video_inputs_count: int, bgm_ducking: bool,
             start = max(0, int(clip.get("start_ms") or 0))
             labels.append(f"[a{index}]")
             format_chain = "aresample=48000,aformat=channel_layouts=stereo," if independent_levels else ""
-            chain = f"[{video_inputs_count + index}:a]{format_chain}adelay={start}|{start}"
+            if clip.get("kind") == "original":
+                # 同镜的首条音轨，先对齐容器起点，再按画面裁剪、叠化，最后移到成片时间线。
+                offset = clip["trim_in_ms"] / 1000
+                length = clip["duration_ms"] / 1000
+                format_chain = ("aresample=48000:first_pts=0,aformat=channel_layouts=stereo,"
+                                f"atrim=start={offset:.3f}:duration={length:.3f},asetpts=PTS-STARTPTS,")
+                if fade := clip["fade_in_ms"]:
+                    format_chain += f"afade=t=in:d={fade / 1000:.3f},"
+                if fade := clip["fade_out_ms"]:
+                    format_chain += f"afade=t=out:st={length - fade / 1000:.3f}:d={fade / 1000:.3f},"
+            chain = f"[{video_inputs_count + index}:a:0]{format_chain}adelay={start}|{start}"
             gain = float(clip.get("gain_db", 0))
             if gain:
                 chain += f",volume={gain:.3f}dB"

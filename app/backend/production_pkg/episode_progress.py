@@ -117,24 +117,33 @@ class EpisodeProgress:
 
 
 def episode_progress(project_id: int, episode_id: int) -> EpisodeProgress:
-    from services.artifact_state import load_artifact_states
-    from services.content_units import asset_preparation
+    return episode_progresses(project_id, [episode_id])[episode_id]
 
-    prep = asset_preparation(episode_id, project_id, for_progress=True)
+
+def episode_progresses(project_id: int, ids: list[int]) -> dict[int, EpisodeProgress]:
+    from services.artifact_state import load_artifact_states
+    from services.content_units import prepare_assets_by_episode
+
+    prepared = prepare_assets_by_episode(ids, project_id, for_progress=True)
+    latest = {sid: job for sid, job in jobs.latest_jobs_by_shot(ids).items()
+              if job["project_id"] == project_id}
+    states = load_artifact_states((j for j in latest.values() if j["status"] == "succeeded"),
+                                  project_id=project_id)
+    return {eid: _progress(eid, prep, latest, states) for eid, prep in prepared.items()}
+
+
+def _progress(episode_id: int, prep: dict, latest: dict[int, sqlite3.Row],
+              states: dict[int, ArtifactState]) -> EpisodeProgress:
     assets = {a["id"]: a for a in prep["assets"]}
     variants = {v["id"]: v for v in prep["variants"]}
     missing_purposes: dict[int, set[int]] = defaultdict(set)
     for item in prep["missing_purposes"]:
         missing_purposes[item["seq"]].add(item["asset_id"])
-    latest = {sid: job for sid, job in jobs.latest_jobs_by_shot(episode_id).items()
-              if job["project_id"] == project_id}
-    states = load_artifact_states((j for j in latest.values() if j["status"] == "succeeded"),
-                                  project_id=project_id)
     result = EpisodeProgress(len(prep["shots"]))
     for shot in prep["shots"]:
         base = {"shot_id": shot["id"], "seq": shot["seq"]}
         needs_assets = result.add_shot(base, shot, assets, variants, missing_purposes[shot["seq"]])
-        if (job := latest.get(shot["id"])) is not None:
+        if (job := latest.get(shot["id"])) is not None and job["episode_id"] == episode_id:
             # 已签视频无需等素材库补齐才能做合成预检。失效、退回时恢复普通缺口。
             if needs_assets and job["id"] in states and states[job["id"]].approved:
                 result.tasks[-1]["optional"] = True

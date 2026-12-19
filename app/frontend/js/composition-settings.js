@@ -3,12 +3,13 @@ export function useOutputSettings(modal, source) {
   const q = s => modal.querySelector(s);
   const episode = q('#cp-ep'), mode = q('#cp-mode'), size = q('#cp-res'), fps = q('#cp-fps');
   const ducking = q('#cp-ducking'), foley = q('#cp-foley');
+  const original = q('#cp-source-audio');
   const gains = [...modal.querySelectorAll('[data-cp-gain]')];
   const params = source.params;
   if (!params || ![...episode.options].some(o => Number(o.value) === source.episode_id)) {
     throw new Error('原版所属分集已不可用，请刷新后核对。');
   }
-  const saved = [episode, mode, size, fps, ducking, foley, ...gains].map(el => [el, el.value, el.checked]);
+  const saved = [episode, mode, size, fps, ducking, original, foley, ...gains].map(el => [el, el.value, el.checked]);
   const extra = [];
   episode.value = source.episode_id;
   mode.value = params.mode === 'animatic' ? 'animatic' : 'standard';
@@ -25,6 +26,7 @@ export function useOutputSettings(modal, source) {
     extra.push(option);
   }
   fps.value = params.fps || 24;
+  original.value = params.source_audio || 'off';
   ducking.checked = params.bgm_ducking !== false;
   for (const el of gains) el.value = params.audio_gains_db?.[el.dataset.cpGain] ?? 0;
   foley.checked = false;

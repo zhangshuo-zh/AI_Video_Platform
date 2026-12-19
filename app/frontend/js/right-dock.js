@@ -370,11 +370,15 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
   document.addEventListener('pointerdown', () => { keyboardMode = false; }, true);
   const focusInside = () => keyboardMode && dock.contains(document.activeElement);
 
+  let workspaceTrigger = null;
   const closeDock = () => {
     dockRevision += 1;
     // 焦点还在面板里就先记下来：收起后整块是 inert，焦点会被甩到 body 上，
     // 键盘用户等于被扔回页首。收完还到入口那条边上，按一次又能打开。
-    const keep = dock.contains(document.activeElement) ? edge : null;
+    const keep = dock.contains(document.activeElement)
+      ? (workspaceTrigger?.isConnected ? workspaceTrigger : edge) : null;
+    workspaceTrigger?.setAttribute('aria-expanded', 'false');
+    workspaceTrigger = null;
     clearTimeout(closeTimer); closeTimer = 0;
     clearTimeout(idleTimer); idleTimer = 0;
     stopPoll();
@@ -518,9 +522,27 @@ export function setupRightQueueDock({ isReady, onNavigate }) {
 
   document.addEventListener('pointerdown', (e) => {
     if (!isEnabled() || !dock.classList.contains('open') || clearing || confirmClear) return;
-    if (dock.contains(e.target) || edge.contains(e.target)) return;
+    if (dock.contains(e.target) || edge.contains(e.target) || workspaceTrigger?.contains(e.target)) return;
     closeDock();
   }, { passive: true });
+
+  // 试点复用同一个队列和计时器，不创建第二个轮询源。
+  document.addEventListener('workspace:leave', e => {
+    if (e.target === workspaceTrigger) closeDock();
+  });
+  document.addEventListener('click', e => {
+    const trigger = e.target.closest?.('[data-workspace] [data-queue]');
+    if (!trigger || !isEnabled()) return;
+    if (workspaceTrigger === trigger && dock.classList.contains('open')) {
+      if (!clearing && !confirmClear) closeDock();
+      return;
+    }
+    workspaceTrigger = trigger;
+    openDock();
+    if (activeTab !== 'jobs') tabsEl?.querySelector('[data-rd-tab="jobs"]')?.click();
+    trigger.setAttribute('aria-expanded', 'true');
+    (tabsEl?.querySelector('[data-rd-tab].on') || dock).focus({ preventScroll: true });
+  });
 
   edge.addEventListener('pointerenter', () => openDock());
   edge.addEventListener('mouseenter', () => openDock());

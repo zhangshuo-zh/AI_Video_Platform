@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from comfy_contract import SLOTS
 import jobfiles
 import runtime
 
@@ -147,7 +148,7 @@ def _comfyui_resume(job, endpoint: str, outputs: Path | None = None) -> dict:
             old_id = original["engine_instance_id"]
             old_inst = engine_instances.instance(old_id) if old_id is not None else None
             # 原实例已删除或已停用（例如重建了新的远程隧道节点），旧队列已失效，允许在新实例重新提交。
-            if old_inst is None or not old_inst["enabled"]:
+            if original["capability"] != "video" and (old_inst is None or not old_inst["enabled"]):
                 return {}
             raise RunnerUnavailable("无法确认原 ComfyUI 作业归属，请先核对引擎队列")
         receipt = _comfyui_retry_record(parent_id, "receipt", max_bytes=65536)
@@ -162,6 +163,8 @@ def _comfyui_resume(job, endpoint: str, outputs: Path | None = None) -> dict:
                 raise RunnerUnavailable("原 ComfyUI 任务的引擎端点无法匹配，请先核对原引擎")
             checkpoints = receipt.get("checkpoints")
             return {"resume_prompt_id": prompt_id,
+                    **({"prior_meter": request.get("meter_snapshot"), "prior_gpu":
+                        (receipt.get("comfy_metrics") or {}).get("gpu")} if original["capability"] == "video" else {}),
                     "resume_checkpoints": checkpoints if isinstance(checkpoints, list) else []}
         if (receipt.get("submission_uncertain", error in
                        ("comfyui_submit_unconfirmed", "comfyui_no_prompt_id", "comfyui_submit_failed"))
@@ -177,19 +180,30 @@ def _comfyui_resume(job, endpoint: str, outputs: Path | None = None) -> dict:
 def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
     """ComfyUI：把参数注入 API Workflow JSON，经由 engine_http_run 跑 /prompt→/history→/view。"""
     _, endpoint, secret_env = _probe_job_engine(job, "comfyui", "ComfyUI")
-    out = outputs / f"{job['id']}-comfyui.png"
+    video = model_code == "comfyui-video"
+    out = outputs / f"{job['id']}-comfyui.{'mp4' if video else 'png'}"
     receipt = outputs / f"{job['id']}-comfyui-receipt.json"
     request_path = outputs / f"{job['id']}-comfyui-request.json"
 
     resume = _comfyui_resume(job, endpoint, outputs=outputs)
+    additional = {key: str(_resolve_input_image(params[key], dict(job), label=key))
+                  for key in SLOTS if key != "image" and (params.get(key) or "").strip()}
     init_target: Path | None = None
     init_image = str(params.get("image") or "").strip()
     if init_image:
-        init_target = _resolve_input_image(init_image, job, label="参考底图")
+        init_target = _resolve_input_image(init_image, dict(job), label="参考底图")
+    if video or additional:
+        import imagetypes
+
+        for path in [init_target, *map(Path, additional.values())]:
+            if path is not None:
+                with path.open("rb") as stream:
+                    if path.stat().st_size > imagetypes.MAX_IMAGE_BYTES or not imagetypes.sniff(stream.read(32)):
+                        raise RunnerUnavailable("参考图须为不超过 20 MiB 的 PNG、JPEG 或 WebP 文件")
     raw_wf = str(params.get("workflow_json") or "").strip()
     prompt_text = str(job["prompt_snapshot"] or "")
     eff_params = dict(params)
-    if not raw_wf:
+    if not raw_wf and not video:
         eff_params["_art_style"] = _project_art_style(job)
         asset_kind = _project_asset_kind(job)
         if asset_kind:
@@ -199,7 +213,7 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
             eff_params["negative_prompt"] = neg
     workflow = _comfyui_workflow_payload(
         prompt_text,
-        eff_params,
+        eff_params, video=video,
         init_filename="__UPLOADED_IMAGE__" if init_target is not None else None,
     )
     request: dict = {
@@ -210,10 +224,18 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
         "client_id": f"fastvideo-{job['id']}",
         "output": str(out),
         "receipt": str(receipt),
-        "poll_interval": 0.8,
-        "poll_timeout": 600,
+        "reference_images": additional,
+        "media": "video" if video else "image",
+        "output_node": (params.get("output_node") or "").strip(),
+        "poll_interval": 3 if video else 0.8,
+        "poll_timeout": params.get("poll_timeout", 5400) if video else 600,
         **resume,
     }
+    if video:
+        from shot_generation import meter_snapshot
+
+        request["measure_gpu"] = True
+        request["meter_snapshot"] = resume.get("prior_meter") or meter_snapshot(dict(job), workflow)
     if secret_env:
         request["secret_env"] = secret_env
     request_path.write_text(json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -223,7 +245,7 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
         argv=argv,
         cwd=outputs,
         expected=[out],
-        media="image",
+        media="video" if video else "image",
         meta={
             "adapter": "comfyui",
             "model": model_code,
@@ -231,6 +253,7 @@ def _comfyui(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
             "request_path": str(request_path),
             "result_path": str(receipt),
             "node_count": len(workflow),
+            **({"generation": request["meter_snapshot"]} if video else {}),
         },
         pass_env=_secret_envs(request),
     )
@@ -265,7 +288,7 @@ def _draw_things(job, params: dict, outputs: Path, model_code: str) -> RunSpec:
         request["secret_env"] = secret_env
     init_image = str(params.get("init_image") or "").strip()
     if init_image:
-        init_target = _resolve_input_image(init_image, job, label="参考底图")
+        init_target = _resolve_input_image(init_image, dict(job), label="参考底图")
         request["path"] = "/sdapi/v1/img2img"
         request["init_image"] = str(init_target)
         strength = params.get("strength")

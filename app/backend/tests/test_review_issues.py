@@ -58,8 +58,16 @@ def test_issue_validation_switch_and_stale(clip, people, monkeypatch):
     target = f"{url}/{item['id']}"
     monkeypatch.setenv("FASTVIDEO_PILOT_REVIEW_ISSUES", "0")
     assert c.get(url).status_code == c.post(url, json=data).status_code == 403
-    assert c.get("/api/auth/me").json()["pilots"] == dict(
-        scene_refs=True, review_issues=False, generation_steps=True, foley_v2=True)
+    monkeypatch.delenv("FASTVIDEO_PILOT_DESKTOP_WORKSPACE", raising=False)
+    monkeypatch.delenv("FASTVIDEO_PILOT_DESKTOP_PREPARATION", raising=False)
+    expected = dict(scene_refs=True, review_issues=False, generation_steps=True, foley_v2=True,
+                    desktop_workspace=False, desktop_preparation=False)
+    assert c.get("/api/auth/me").json()["pilots"] == expected
+    for value, active in (("1", True), ("off", False)):
+        monkeypatch.setenv("FASTVIDEO_PILOT_DESKTOP_WORKSPACE", value)
+        assert c.get("/api/auth/me").json()["pilots"] == dict(expected, desktop_workspace=active)
+    monkeypatch.setenv("FASTVIDEO_PILOT_DESKTOP_PREPARATION", "1")
+    assert c.get("/api/auth/me").json()["pilots"] == dict(expected, desktop_preparation=True)
     assert c.patch(target, json=dict(action="resolve", revision=1)).status_code == 403
     assert c.get(url.replace("review-issues", "review")).json()["signatures"]
     monkeypatch.delenv("FASTVIDEO_PILOT_REVIEW_ISSUES")

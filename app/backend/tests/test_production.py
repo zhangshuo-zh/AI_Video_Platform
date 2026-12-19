@@ -629,6 +629,10 @@ def test_预演独立签字且仅在项目明确选择时交付(as_role, fresh_p
         assert ep["delivered"] is delivered
         assert ep["preview_confirmed"] is preview
         assert bool(body["board"]["stages"][-1]["done"]) is delivered
+        card = c.get("/api/project-cards", params={"ids": pid}).json()[0]
+        assert card["project_id"] == pid and bool(card["delivered"]) is delivered
+        if delivered:
+            assert card["focus"] == "deliver" and card["episodes"] == 1
         return ep["delivery_mode"]
 
     add(1, "animatic", legacy=True)
@@ -749,3 +753,59 @@ def test_形态用途缺口与本集阶段指向同一镜(as_role, fresh_project
         conn.execute("""UPDATE asset_variant SET image_purposes='{"v.png":"side"}' WHERE id=?""", (vid,))
     board = production.episode_board(pid, eid, include_shot_tasks=True)
     assert board["stages"][2]["pending"] == 0 and not board["shot_tasks"]
+
+def test_全项目阶段去重且切集不改变项目统计(as_role, fresh_project, clean_queue):
+    from repositories.content import assets
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    url = f"/api/projects/{pid}/production"
+    assert c.get(url + "?include_project_stages=true").json()["project_stages"] == []
+    first, second = _episode(c, pid, "开场"), _episode(c, pid, "收尾")
+    aid = assets.create(pid, "character", "共享", "", "", [])["id"]
+    _shot(c, first, asset_ids=[aid])
+    _shot(c, second, asset_ids=[aid])
+    _shot(c, second, prompt="")
+    other = _episode(c, fresh_project("editor"), "另一个项目")
+    _shot(c, other)
+    before = c.get("/api/context").json()
+    assert c.get(url).json().get("project_stages") is None
+    def read(eid):
+        res = c.get(url, params={"episode_id": eid, "include_shot_tasks": True, "include_project_stages": True})
+        assert res.status_code == 200, res.text
+        return res.json()
+    one, two = read(first), read(second)
+    assert c.get("/api/context").json() == before
+    assert one["project_stages"] == two["project_stages"]
+    stages = {s["key"]: s for s in one["project_stages"]}
+    assert len(stages) == 9
+    assert stages["assets"]["total"] == stages["assets"]["pending"] == 1
+    assert stages["assets"]["attention_episodes"] == 2
+    assert stages["storyboard"]["completed_episodes"] == 1
+    assert (stages["storyboard"]["done"], stages["storyboard"]["total"]) == (2, 3)
+    assert stages["deliver"]["total"] == 2 and stages["video"]["total"] == 3
+    for key, stage in stages.items():
+        assert [x["episode_id"] for x in stage["per_episode"]] == [first, second]
+        for row, response in zip(stage["per_episode"], (one, two)):
+            assert response["board"]["episode_id"] == row["episode_id"]
+            single = next(s for s in response["board"]["stages"] if s["key"] == key)
+            assert all(row[k] == single[k] for k in ("status", "done", "total", "note", "pending", "failed", "blocked"))
+    cross = read(other)
+    assert not cross["board"]["stages"] and cross["project_stages"] == one["project_stages"]
+
+
+def test_全项目九阶段查询批量读取(as_role, fresh_project, clean_queue, monkeypatch):
+    from repositories.content import assets
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    url = f"/api/projects/{pid}/production?include_project_stages=true"
+    asset = assets.create(pid, "character", "共用角色", "", "", [])["id"]
+    _shot(c, _episode(c, pid), asset_ids=[asset])
+    c.get(url).raise_for_status()
+    def fetch():
+        return c.get(url).json()["project_stages"]
+    _, small = _measure_selects(monkeypatch, fetch)
+    for i in range(2, 13):
+        _shot(c, _episode(c, pid, f"第 {i} 集"), asset_ids=[asset])
+    stages, large = _measure_selects(monkeypatch, fetch)
+    assert len(stages[0]["per_episode"]) == 12
+    assert large <= small + 1, (small, large)

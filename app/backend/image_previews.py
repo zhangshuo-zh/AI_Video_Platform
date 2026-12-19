@@ -10,11 +10,21 @@ from PIL import Image, ImageOps
 
 _PREVIEW_SIZE = (320, 320)
 _MAX_SOURCE_PIXELS = 40_000_000
+_FORMATS = ["PNG", "JPEG", "WEBP"]
+
+
+def preview_candidate(path: Path) -> bool:
+    """只检查图头与尺寸，解码和缩放仍由缩略图请求完成。"""
+    try:
+        with Image.open(path, formats=_FORMATS) as image:
+            return image.width * image.height <= _MAX_SOURCE_PIXELS
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return False
 
 
 @lru_cache(maxsize=128)
 def _webp(path: Path, version: tuple[int, ...]) -> bytes:
-    with Image.open(path, formats=["PNG", "JPEG", "WEBP"]) as image:
+    with Image.open(path, formats=_FORMATS) as image:
         if image.width * image.height > _MAX_SOURCE_PIXELS:
             raise HTTPException(422, "原图尺寸超出缩略图处理范围")
         image.draft("RGB", _PREVIEW_SIZE)

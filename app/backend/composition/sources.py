@@ -177,5 +177,6 @@ def freeze_shot(shot, job, *, selection, animatic, require_approved, stale, stat
         "transition": shot["transition"] or "cut",
         "video": {"job_id": jid, **binding, "path": rel, "media_kind": "image" if still else "video",
                   "source_root": "files" if jid is None else "jobs", "bytes": info["bytes"],
+                  "has_audio": bool(not still and info.get("has_audio")),
                   "width": info["width"], "height": info["height"], "review": verdict, "review_note": why},
     }

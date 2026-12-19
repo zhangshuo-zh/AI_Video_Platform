@@ -47,6 +47,17 @@ class JobsCostMixin:
     if TYPE_CHECKING:
         def _scope(self, project_ids: list[int] | None) -> tuple[str, list[int]]: ...
 
+    def video_measurements(self, project_id: int):
+        """最近 256 条同项目成功视频。逐条读取，避免同时加载数百份大节点图。"""
+        with read_snapshot() as conn:
+            yield from conn.execute("""
+                SELECT id,engine_instance_id,provider_request_id,params_json,resources_json,
+                       segment_source_json IS NOT NULL AS segment
+                  FROM job WHERE project_id=? AND capability='video' AND status='succeeded'
+                   AND execution_mode='local' AND provider_code='comfyui' AND model_code='comfyui-video'
+                   AND resources_json IS NOT NULL AND json_valid(resources_json)
+                 ORDER BY id DESC LIMIT 256""", (project_id,))
+
     def video_samples(self, project_id: int, *, route: tuple | None = None) -> list[dict]:
         """只投影计量字段。相同供应商任务多次取回仅计一次，先去重再按规格分组。"""
         clause = ""
@@ -58,7 +69,11 @@ class JobsCostMixin:
             rows = conn.execute(f"""
                 WITH attempts AS (
                   SELECT j.id,j.execution_mode AS mode,j.provider_code AS provider,j.model_code AS model,
-                         j.engine_instance_id AS instance_id,j.elapsed_ms,
+                         j.engine_instance_id AS instance_id,
+                         CASE WHEN j.provider_code='comfyui' AND json_valid(j.resources_json)
+                              THEN json_extract(j.resources_json,'$.generation.workflow') END AS workflow,
+                         NULLIF({_resource_number("provider.comfy_metrics.execution_ms")},0) AS execution_ms,
+                         j.elapsed_ms AS wall_ms,
                          CASE WHEN j.provider_code='ffmpeg' THEN 'splice'
                               WHEN j.segment_source_json IS NOT NULL THEN 'segment' ELSE 'whole' END AS operation,
                          CASE WHEN json_valid(j.params_json) THEN j.params_json ELSE '{{}}' END AS p,
@@ -73,11 +88,17 @@ class JobsCostMixin:
                      AND (j.provider_code!='ffmpeg' OR j.model_code='{SPLICE_MODEL}')
                      AND (j.shot_id IS NOT NULL OR j.segment_source_json IS NOT NULL) {clause}
                 ), samples AS (
-                    SELECT *, json_extract(p,'$.width') AS width,json_extract(p,'$.height') AS height,
+                    SELECT *, CASE WHEN workflow IS NOT NULL THEN execution_ms ELSE wall_ms END AS elapsed_ms,
+                           CASE WHEN workflow IS NOT NULL THEN workflow || ' · '
+                                || coalesce(json_extract(p,'$.fps'),16) || ' fps'
+                                || CASE WHEN workflow LIKE 'Wan %' THEN
+                                   ' · ' || coalesce(json_extract(p,'$.steps'),20) || ' 步' ELSE '' END
+                           END AS profile,
+                           json_extract(p,'$.width') AS width,json_extract(p,'$.height') AS height,
                            json_extract(p,CASE WHEN operation='splice' THEN '$.frame_count' ELSE '$.frames' END) AS frames
                       FROM attempts WHERE rn=1
                 )
-                SELECT mode,provider,model,instance_id,operation,width,height,frames,rate,engine_currency,
+                SELECT mode,provider,model,instance_id,operation,width,height,frames,rate,engine_currency,profile,
                        count(*) AS n,round(avg(elapsed_ms)) AS avg_ms,
                        sum(encode_s>1) AS cold,sum(encode_s<=1) AS warm,
                        avg(CASE WHEN encode_s>1 THEN encode_s END) AS cold_s,
@@ -86,7 +107,7 @@ class JobsCostMixin:
                        CASE WHEN count(actual_cost_micros)=count(*) THEN round(avg(actual_cost_micros)) END AS actual,
                        CASE WHEN count(cost_micros)=count(*) AND min(billable_status IN ('known','pending_reconciliation'))
                             THEN round(avg(cost_micros)) END AS quoted
-                  FROM samples GROUP BY mode,provider,model,instance_id,operation,width,height,frames
+                  FROM samples WHERE elapsed_ms>0 GROUP BY mode,provider,model,instance_id,operation,width,height,frames,profile
                  ORDER BY n DESC,mode,provider,model,instance_id,width,height,frames""", args)
             return [dict(row) for row in rows]
 

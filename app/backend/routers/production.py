@@ -21,10 +21,12 @@ import access
 import precheck
 import production
 from deps import require_permission, require_user
-from models import ContextIn, ContextOut, PrecheckOut, ProjectProductionOut, ShotWorkbenchOut, VideoForecast
+from models import (ContextIn, ContextOut, PrecheckOut, ProjectProductionOut, ShotWorkbenchOut,
+                    VideoBudgetIn, VideoForecast)
 from repositories.content import episodes
 from repositories.context import context
 from production_pkg.delivery import episode_deliveries
+from production_pkg.board import production_boards
 from production_pkg.changes import ChangeAction, act, episode_changes
 
 router = APIRouter(prefix="/api", tags=["production"])
@@ -43,6 +45,15 @@ def video_forecast(project_id: int, hourly_rate: Decimal | None = Query(None, ge
 
     access.ensure(user, project_id, "read")
     return options(project_id, hourly_rate)
+
+
+@router.post("/projects/{project_id}/video-forecast")
+def video_budget(project_id: int, payload: VideoBudgetIn, user=Depends(require_permission("job:read"))) -> dict:
+    """只读预估，权限、项目范围与排期查询相同。不向引擎发送请求。"""
+    from services.production_pkg.video_budget import evaluate
+
+    access.ensure(user, project_id, "read")
+    return evaluate(project_id, payload)
 
 
 @router.get("/episodes/{episode_id}/change-impact")
@@ -101,10 +112,10 @@ def put_context(payload: ContextIn, user=Depends(require_user)) -> dict:
 
 @router.get("/projects/{project_id}/production", response_model=ProjectProductionOut)
 def project_production(request: Request, project_id: int, episode_id: int | None = None,
-                       include_shot_tasks: bool = False,
+                       include_shot_tasks: bool = False, include_project_stages: bool = False,
                        user=Depends(require_permission("project:read"))
                        ) -> ProjectProductionOut:
-    """项目生产总览。`episode_id` 不传时按上下文那一集算，没有上下文就取第一集。"""
+    """项目生产总览。可选全项目九阶段。分集待办按指定集、当前集、第一集依次回退。"""
     access.ensure(user, project_id, "read")
     eps = episodes.list_by_project(project_id)
     target = episode_id
@@ -118,9 +129,8 @@ def project_production(request: Request, project_id: int, episode_id: int | None
     deliveries = episode_deliveries(project_id)
     overview = production.project_overview(project_id, current_episode_id=target,
                                            episode_rows=eps, deliveries=deliveries)
-    board = (production.episode_board(project_id, int(target), include_shot_tasks=include_shot_tasks,
-                                       delivery=deliveries.get(target))
-             if target is not None else {"stages": [], "next_tasks": []})
+    board, project_stages = production_boards(project_id, eps, deliveries, target, include_shot_tasks,
+                                               project_scope=include_project_stages)
     if board.get("handoffs"):
         permissions = request.state.permissions
         board["handoffs"] = [item for item in board["handoffs"]
@@ -133,6 +143,7 @@ def project_production(request: Request, project_id: int, episode_id: int | None
     # 是补默认值：前端本来就写着 `board.shots || 0`、`board.stages || []`。
     return ProjectProductionOut.model_validate({
         "overview": overview, "board": board,
+        "project_stages": project_stages if include_project_stages else None,
         "stats": production.project_stats(project_id, overview),
         "stages": production.STAGES, "statuses": production.PUBLIC_STATUSES})
 

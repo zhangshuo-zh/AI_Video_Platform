@@ -65,11 +65,13 @@ def test_shot_summary_not_truncated(as_role, fresh_project, monkeypatch, count):
     rows = {s["id"]: s["job_summary"] for s in result.json()}
     assert rows[first]["total"] == 1
     assert rows[first]["latest"] == {"id": image, "status": "succeeded", "capability": "image"}
+    assert rows[first]["preview"].pop("artifact_version")
     assert rows[first]["preview"] == {"job_id": image, "capability": "image", "index": 2}
     assert rows[second]["total"] == count - 1
     assert rows[second]["latest"] == {"id": last, "status": "failed", "capability": "image"}
     assert rows[second]["by_capability"]["video"]["id"] == video
     assert rows[second]["by_capability"]["image"]["total"] == count - 2
+    assert rows[second]["preview"].pop("artifact_version")
     assert rows[second]["preview"] == {"job_id": video, "capability": "video", "index": 2}
     assert rows[third] == {"total": 0, "latest": None, "by_capability": {}, "preview": None}
     assert batches == [2]
@@ -87,6 +89,7 @@ def test_preview_falls_back_to_image_and_preserves_latest_status(as_role, fresh_
     path.unlink()
     summary = client.get(url).json()[0]["job_summary"]
     assert summary["latest"]["id"] == latest
+    assert summary["preview"].pop("artifact_version")
     assert summary["preview"] == {"job_id": image, "capability": "image", "index": 2}
 
 

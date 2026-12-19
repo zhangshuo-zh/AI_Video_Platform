@@ -35,6 +35,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
 
+from comfy_contract import SLOTS
 import imagetypes
 import safenet
 from log import receipt_text
@@ -323,10 +324,20 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
                 continue
             inputs = node.get("inputs")
             if isinstance(inputs, dict) and node.get("class_type") == "LoadImage":
-                if inputs.get("image") in (None, "", "__UPLOADED_IMAGE__"):
+                if inputs.get("image") in ("__UPLOADED_IMAGE__", "{{image}}"):
                     inputs["image"] = uploaded_name
-                elif "{{image}}" in str(inputs.get("image")):
-                    inputs["image"] = uploaded_name
+
+    for slot, source in (request.get("reference_images") or {}).items():
+        nodes = [n["inputs"] for n in workflow.values() if n.get("class_type") == "LoadImage"
+                 and n.get("inputs", {}).get("image") == SLOTS[slot]]
+        if not nodes:
+            return _finish(receipt_path, ok=False, code="comfyui_slot_missing", message=f"未绑定参考图 {slot}")
+        try:
+            name = _comfyui_upload_image(endpoint, Path(source), headers, timeout)
+        except (OSError, HTTPException, ValueError) as exc:
+            return _finish(receipt_path, ok=False, code="comfyui_upload_failed", message=f"上传 {slot} 失败：{exc}")
+        for inputs in nodes:
+            inputs["image"] = name
 
     prompt_url = endpoint + "/prompt"
     try:
@@ -378,23 +389,45 @@ def _submit_comfyui(request: dict, workflow: dict, endpoint: str,
 
 
 def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Path) -> int:
+    from comfy_meter import Meter
+
+    meter = Meter() if request.get("measure_gpu") and request.get("media") == "video" else None
+    if meter and isinstance(request.get("prior_gpu"), dict):
+        meter.gpu = request["prior_gpu"]
+    try:
+        return _execute_comfyui(request, endpoint, out_path, receipt_path, meter)
+    finally:
+        if meter:
+            meter.stop.set()
+
+
+def _execute_comfyui(request, endpoint, out_path, receipt_path, meter) -> int:
+    from comfy_meter import execution_ms
+
+    def finish(path, **kwargs):
+        if meter:
+            kwargs["comfy_metrics"] = meter.snapshot()
+        return _finish(path, **kwargs)
+
     started = time.monotonic()
+    video = request.get("media") == "video"
     secret_env = (request.get("secret_env") or "").strip()
     timeout = int(request.get("timeout") or 120)
     poll_timeout = float(request.get("poll_timeout") or 600)
     poll_interval = max(0.02, float(request.get("poll_interval") or 0.8))
     if not endpoint:
-        return _finish(receipt_path, ok=False, code="endpoint_missing",
+        return finish(receipt_path, ok=False, code="endpoint_missing",
                        message="没有可用的 ComfyUI 端点（实例没登记或已停用）")
     try:
         headers = _comfyui_headers(secret_env)
     except ValueError as exc:
-        return _finish(receipt_path, ok=False, code="secret_env_missing", message=str(exc))
+        return finish(receipt_path, ok=False, code="secret_env_missing", message=str(exc))
 
+    absent_once = False
     check_resume_queue = "resume_prompt_id" in request
     prompt_id = request.get("resume_prompt_id")
     if check_resume_queue and not _valid_prompt_id(prompt_id):
-        return _finish(receipt_path, ok=False, code="comfyui_invalid_resume",
+        return finish(receipt_path, ok=False, code="comfyui_invalid_resume",
                        message="原 ComfyUI 任务 ID 无效，请核对引擎队列")
     used_checkpoints = request.get("resume_checkpoints") or []
     image_meta: dict | None = None
@@ -403,7 +436,7 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
         if prompt_id is None:
             workflow = request.get("workflow")
             if not isinstance(workflow, dict) or not workflow:
-                return _finish(receipt_path, ok=False, code="workflow_missing",
+                return finish(receipt_path, ok=False, code="workflow_missing",
                                message="ComfyUI workflow 定义为空")
             submitted = _submit_comfyui(request, workflow, endpoint, receipt_path, headers, timeout)
             if isinstance(submitted, int):
@@ -416,8 +449,10 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
         try:
             safenet.check_url(history_url)
         except safenet.UnsafeTarget as exc:
-            return _finish(receipt_path, ok=False, code="unsafe_target", message=str(exc), endpoint=endpoint)
+            return finish(receipt_path, ok=False, code="unsafe_target", message=str(exc), endpoint=endpoint)
 
+        if meter:
+            meter.start(endpoint, headers, prompt_id)
         deadline = time.monotonic() + poll_timeout
         while time.monotonic() <= deadline:
             try:
@@ -435,27 +470,53 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
                     raise ValueError("ComfyUI /history 的 status 格式无效")
                 consecutive_errors = 0
             except (ValueError, RecursionError) as exc:
-                return _finish(receipt_path, ok=False, code="comfyui_history_failed",
+                return finish(receipt_path, ok=False, code="comfyui_history_failed",
                                message=f"查询 ComfyUI /history 失败：{exc}", prompt_id=prompt_id)
             except (OSError, HTTPException) as exc:
                 consecutive_errors += 1
-                if consecutive_errors >= 5 or time.monotonic() + poll_interval > deadline:
-                    return _finish(receipt_path, ok=False, code="comfyui_history_failed",
+                delay = min(15, poll_interval * consecutive_errors) if video else poll_interval
+                if consecutive_errors >= (12 if video else 5) or time.monotonic() + delay > deadline:
+                    return finish(receipt_path, ok=False, code="comfyui_history_failed",
                                    message=f"查询 ComfyUI /history 失败：{exc}", prompt_id=prompt_id)
-                time.sleep(poll_interval)
+                time.sleep(delay)
                 continue
+            if meter:
+                meter.duration = execution_ms(status) or meter.duration
+                if status.get("completed"):
+                    meter.stop.set()
             if status.get("status_str") == "error":
-                return _finish(receipt_path, ok=False, code="comfyui_exec_error",
+                return finish(receipt_path, ok=False, code="comfyui_exec_error",
                                message="ComfyUI 工作流执行失败", prompt_id=prompt_id)
-            if check_resume_queue or status.get("completed") is not False:
-                image_meta = _comfyui_first_image(entry)
+            if (check_resume_queue and not video) or status.get("completed") is not False:
+                if video:
+                    from comfy_media import select_video
+
+                    try:
+                        image_meta = select_video(entry, request.get("output_node", ""))
+                    except (ValueError, TypeError, AttributeError) as exc:
+                        return finish(receipt_path, ok=False, code="comfyui_video_output",
+                                       message=str(exc), prompt_id=prompt_id)
+                    if not image_meta and status.get("completed"):
+                        return finish(receipt_path, ok=False, code="comfyui_video_output",
+                                       message="已完成但没有找到指定的 MP4 成品，请检查 SaveVideo", prompt_id=prompt_id)
+                else:
+                    image_meta = _comfyui_first_image(entry)
                 if image_meta is not None:
                     break
-            if check_resume_queue:
+            if check_resume_queue and not (video and entry):
                 check_resume_queue = False
                 if _comfyui_prompt_in_queue(endpoint, prompt_id, headers, timeout) is False:
+                    if video:
+                        # 任务可能刚出队，下一次查询复核历史，绝不自动重发视频。
+                        check_resume_queue = True
+                        if absent_once:
+                            return finish(receipt_path, ok=False, code="comfyui_resume_lost",
+                                           message="原视频任务已不在队列或历史中，核实后请新建作业", prompt_id=prompt_id)
+                        absent_once = True
+                        time.sleep(poll_interval)
+                        continue
                     if not isinstance(request.get("workflow"), dict) or not request["workflow"]:
-                        return _finish(receipt_path, ok=False, code="comfyui_resume_lost",
+                        return finish(receipt_path, ok=False, code="comfyui_resume_lost",
                                        message="原 ComfyUI 任务已不在队列或历史中，请重新发起生成")
                     prompt_id = None
                     break
@@ -464,17 +525,18 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
             break
 
     if image_meta is None:
-        return _finish(receipt_path, ok=False, code="comfyui_timeout",
-                       message="等待 ComfyUI 出图超时，可重试继续查询原任务", prompt_id=prompt_id,
+        return finish(receipt_path, ok=False, code="comfyui_timeout",
+                       message="等待 ComfyUI 超时，可重试继续查询原任务", prompt_id=prompt_id,
                        checkpoints=used_checkpoints)
 
+    transfer_start = time.monotonic()
     view_qs = urlencode({
         "filename": str(image_meta.get("filename") or ""),
         "subfolder": str(image_meta.get("subfolder") or ""),
         "type": str(image_meta.get("type") or "output"),
     })
     view_url = f"{endpoint}/view?{view_qs}"
-    limit = imagetypes.MAX_IMAGE_BYTES
+    limit = 128 * 1024**2 if video else imagetypes.MAX_IMAGE_BYTES
     try:
         safenet.check_url(view_url)
         blob = _safe_read_with_retry(
@@ -485,23 +547,37 @@ def _run_comfyui(request: dict, endpoint: str, out_path: Path, receipt_path: Pat
             max_bytes=limit,
         )
     except ResponseTooLarge as exc:
-        return _finish(receipt_path, ok=False, code="comfyui_image_too_large",
+        return finish(receipt_path, ok=False, code="comfyui_video_too_large" if video else "comfyui_image_too_large",
                        message=str(exc), prompt_id=prompt_id)
     except (HTTPError, URLError, OSError, HTTPException, ValueError) as exc:
-        return _finish(receipt_path, ok=False, code="comfyui_view_failed",
-                       message=f"回收 ComfyUI 图像失败：{exc}", prompt_id=prompt_id)
+        return finish(receipt_path, ok=False, code="comfyui_view_failed",
+                       message=f"回收 ComfyUI 产物失败：{exc}", prompt_id=prompt_id)
+
+    if video:
+        if meter:
+            meter.transfer = round((time.monotonic() - transfer_start) * 1000)
+        from comfy_media import receive_video
+
+        try:
+            info = receive_video(out_path, blob)
+        except (ValueError, OSError) as exc:
+            return finish(receipt_path, ok=False, code="comfyui_invalid_video",
+                           message=str(exc), prompt_id=prompt_id)
+        return finish(receipt_path, ok=True, code="", message="", engine="comfyui", prompt_id=prompt_id,
+                       latency_ms=int((time.monotonic() - started) * 1000), bytes=len(blob),
+                       checkpoints=used_checkpoints, filename=image_meta["filename"], response_meta=info)
 
     if len(blob) < 64:
-        return _finish(receipt_path, ok=False, code="empty_image",
+        return finish(receipt_path, ok=False, code="empty_image",
                        message=f"ComfyUI 回收图像只有 {len(blob)} 字节", prompt_id=prompt_id)
     if imagetypes.sniff(bytes(blob[:32])) is None:
-        return _finish(receipt_path, ok=False, code="comfyui_view_failed",
+        return finish(receipt_path, ok=False, code="comfyui_view_failed",
                        message="ComfyUI /view 返回的内容不是有效图片", prompt_id=prompt_id)
     tmp = out_path.with_suffix(out_path.suffix + ".part")
     tmp.write_bytes(blob)
     tmp.replace(out_path)
     latency_ms = int((time.monotonic() - started) * 1000)
-    return _finish(
+    return finish(
         receipt_path,
         ok=True,
         code="",

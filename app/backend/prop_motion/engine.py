@@ -74,9 +74,9 @@ def _paint(frame, i, refs, tracks, strength):
         row = track["rows"][i]
         if row["corners"] is None:
             continue
-        quad = np.float32(row["corners"])
+        quad = np.asarray(row["corners"], dtype=np.float32)
         if row["state"] in ("review", "conflict"):
-            cv.polylines(review, [np.int32(quad)], True, (255, 184, 53), 2)
+            cv.polylines(review, [np.asarray(quad, dtype=np.int32)], True, (255, 184, 53), 2)
             continue
         region, patch, shape, hand, sleeve = masks.layer(frame, refs[key], quad)
         hands[region] |= hand
@@ -97,7 +97,7 @@ def _paint(frame, i, refs, tracks, strength):
         row["painted"] = masks.composite(result[region], review[region], patch, allowed, strength)
         painted[region] |= allowed
     for area, color in [(hands, [250, 88, 76]), (cloth, [62, 148, 253])]:
-        review[area] = np.uint8(0.33 * review[area] + 0.67 * np.float32(color))
+        review[area] = np.asarray(0.33 * review[area] + 0.67 * np.asarray(color, dtype=np.float32), dtype=np.uint8)
     changed = np.any(result != frame, axis=2)
     bad = int((changed & (~painted | front)).sum())
     if bad:

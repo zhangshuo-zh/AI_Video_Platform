@@ -296,7 +296,7 @@ export function bindAssetReferences({ root, id, a, isNew, refresh, canRefresh, o
     const ok = await run('上传用途参考图', async () => {
       const updated = await api.uploadVariantImage(variantId, file);
       const path = updated.ref_images.at(-1);
-      await api.setAssetImagePurpose(id, { path, variant_id: variantId, purpose });
+      if (purpose) await api.setAssetImagePurpose(id, { path, variant_id: variantId, purpose });
     }, { btn: trigger });
     if (ok) refresh();
   });

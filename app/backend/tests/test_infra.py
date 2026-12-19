@@ -1004,8 +1004,10 @@ def test_侧栏底部不再挂快速跳转提示():
     html = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text()
     js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "app.js").read_text()
     # 只查可见行：HTML 注释里说明「这行为什么撤」是必要的，不该被判成提示还在。
-    visible = "\n".join(line for line in html.split("\n")
-                          if "<!--" not in line and "-->")
+    # 顶栏可以有独立的命令面板按钮。只验证主侧栏。
+    sidebar = re.search(r'<aside\b[^>]*\bid="sidebar"[^>]*>(.*?)</aside>', html, re.S)
+    assert sidebar is not None, "找不到主侧栏"
+    visible = re.sub(r"<!--.*?-->", "", sidebar.group(1), flags=re.S)
     assert "快速跳转" not in visible, "侧栏底部又挂上快速跳转提示了"
     assert "'k'" in js and "pal.hidden ? open() : close()" in js, (
         "⌘K 快捷键没了：撤的该是提示，不是功能")

@@ -229,7 +229,13 @@ def verify_inputs(timeline: dict, *, probe: bool = True) -> list[dict]:
     if not project_id or not episode_id or not shot_rows:
         raise MediaInvalid("时间线缺少项目、分集或镜头，请重新发起合成")
     try:
+        from composition.timing import original_clips
+
         check_snapshot(timeline)
+        originals = [{k: v for k, v in c.items() if k != "gain_db"}
+                     for c in timeline.get("audio", []) if c.get("kind") == "original"]
+        if originals != original_clips(timeline):
+            raise ValueError("原声片源或剪点与冻结画面不一致")
     except ValueError as exc:
         raise MediaInvalid(f"{exc}，请重新发起合成") from exc
     ids = {row["video"]["job_id"] for row in shot_rows if (row.get("video") or {}).get("job_id") is not None}

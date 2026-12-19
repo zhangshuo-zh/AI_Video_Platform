@@ -143,7 +143,12 @@ export const api = {
     { old_password: oldPassword, new_password: newPassword }, AUTH_ENDPOINT),
   // status：'active' 在产 / 'archived' 已归档 / 'all' 全部（默认）。
   // 项目中心要在那三者之间切，所以一次捞全再由页面筛；顶栏下拉只认在产。
-  projects: (status = 'all') => get(`/api/projects?status=${encodeURIComponent(status)}`),
+  projects: (status = 'all', covers = false) =>
+    get(`/api/projects?status=${encodeURIComponent(status)}${covers ? '&include_covers=true' : ''}`),
+  projectCards: (ids, options) => get('/api/project-cards?' + new URLSearchParams(ids.map(id => ['ids', id])), options),
+  projectCovers: (id, options) => get(`/api/projects/${id}/covers`, options),
+  setProjectCover: (id, path, revision) =>
+    send('PUT', `/api/projects/${id}/cover`, { path, expected_revision: revision }),
   openProject: (id) => send('POST', `/api/projects/${id}/open`),
   setProjectStatus: (id, status) => send('PATCH', `/api/projects/${id}/status`, { status }),
   // 批量：归档 archive / 恢复 restore / 加标签 tag
@@ -330,6 +335,7 @@ export const api = {
       ? `/api/engines/comfyui/checkpoints?instance_id=${encodeURIComponent(instanceId)}`
       : '/api/engines/comfyui/checkpoints',
   ),
+  comfyuiLtxWorkflow: () => get('/workflows/ltx-av.json'),
   comfyuiPreflight: (body) => send('POST', '/api/engines/comfyui/preflight', body),
   createEngine: (body) => send('POST', '/api/engines', body),
   patchEngine: (id, body) => send('PATCH', `/api/engines/${id}`, body),
@@ -400,7 +406,7 @@ export const api = {
   signAgentStep: (id, body) => send('POST', `/api/agent-steps/${id}/review-sign`, body),
 
   // 创作单元 / 分镜 / 资产
-  episodes: (pid) => get(`/api/projects/${pid}/episodes`),
+  episodes: (pid, opts) => get(`/api/projects/${pid}/episodes`, opts),
   createEpisode: (pid, title) => send('POST', `/api/projects/${pid}/episodes`, { title }),
   updateEpisode: (id, title) => send('PUT', `/api/episodes/${id}`, { title }),
   reorderEpisodes: (pid, episodeIds) => send('PUT', `/api/projects/${pid}/episodes/reorder`, { episode_ids: episodeIds }),
@@ -435,7 +441,7 @@ export const api = {
   // "非法路径不可读写"这件事才有落脚的地方。
   documents: (pid, kind, opts) => get(`/api/projects/${pid}/documents${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`, opts),
   createDocument: (pid, body) => send('POST', `/api/projects/${pid}/documents`, body),
-  document: (id) => get(`/api/documents/${id}`),
+  document: (id, opts) => get(`/api/documents/${id}`, opts),
   // 改标题与挂靠的分集。**不含路径**：改名不挪文件，历史是按路径记的
   updateDocument: (id, body) => send('PUT', `/api/documents/${id}`, body),
   // 改元数据（含故事简介 summary 与文末引子 outro）：只动库，不碰正文文件
@@ -642,7 +648,8 @@ export const api = {
   // 资产：scope 决定看自有／全局池／两者都要。默认 all——镜头要引用全局资产时
   // 得先搜得到它，否则"跨项目复用"这句话在界面上无处可点
   assets: (pid, kind, scope, opts) => get(`/api/projects/${pid}/assets?` + new URLSearchParams(
-      { ...(kind ? { kind } : {}), ...(scope && scope !== 'all' ? { scope } : {}) }), opts),
+      { ...(kind ? { kind } : {}), ...(scope && scope !== 'all' ? { scope } : {}),
+        ...(opts?.includeForms ? { include_forms: true } : {}) }), opts),
   characterQa: (pid, opts) => get(`/api/projects/${pid}/assets/character-qa`, opts),
   createAsset: (pid, body) => send('POST', `/api/projects/${pid}/assets`, body),
   assetImportInbox: (pid) => send('POST', `/api/projects/${pid}/assets/import-inbox`),
@@ -720,8 +727,9 @@ export const api = {
   // 上下文在服务端，不在 localStorage：顶栏、工作台、预检、成片四入口必须认同一个集
   context: () => get('/api/context'),
   setContext: (projectId, episodeId) => send('PUT', '/api/context', { project_id: projectId ?? null, episode_id: episodeId ?? null }),
-  production: (pid, episodeId, includeShotTasks = false, { signal } = {}) => get(`/api/projects/${pid}/production?`
+  production: (pid, episodeId, includeShotTasks = false, { signal, projectStages = false } = {}) => get(`/api/projects/${pid}/production?`
     + new URLSearchParams({ ...(episodeId ? { episode_id: episodeId } : {}),
+      ...(projectStages ? { include_project_stages: true } : {}),
       ...(includeShotTasks ? { include_shot_tasks: true } : {}) }), { signal }),
   shotWorkbench: (sid, jobId, { signal } = {}) => get(`/api/shots/${sid}/workbench${jobId ? `?job_id=${encodeURIComponent(jobId)}` : ''}`, { signal }),
   importShotMedia: async (sid, revision, file, key, { target, signal } = {}) => {
@@ -749,6 +757,10 @@ export const api = {
   compositionPrecheck: (pid, episodeId, subtitlePath, mode = 'standard') => get(`/api/projects/${pid}/composition-precheck?` + new URLSearchParams({
       episode_id: episodeId, mode, ...(subtitlePath ? { subtitle_path: subtitlePath } : {}),
     })),
+  story: (pid, opts) => get(`/api/projects/${pid}/knowledge/story`, opts),
+  createStory: (pid, body) => send('POST', `/api/projects/${pid}/knowledge/story`, body),
+  updateStory: (pid, id, body) => send('PUT', `/api/projects/${pid}/knowledge/story/${id}`, body),
+  deleteStory: (pid, id, revision) => send('DELETE', `/api/projects/${pid}/knowledge/story/${id}?expected_revision=${revision}`),
   knowledgeAffixes: (pid, opts) => get(`/api/projects/${pid}/knowledge/affixes`, opts),
   knowledgeNotebooklmBundleUrl: (pid) => `/api/projects/${pid}/knowledge/notebooklm-bundle`,
   createKnowledgeAffix: (pid, body) => send('POST', `/api/projects/${pid}/knowledge/affixes`, body),
@@ -757,8 +769,8 @@ export const api = {
   knowledgeConsistency: (pid, status = '', opts) => get(`/api/projects/${pid}/knowledge/consistency`
     + (status ? `?status=${encodeURIComponent(status)}` : ''), opts),
   scanKnowledgeConsistency: (pid) => send('POST', `/api/projects/${pid}/knowledge/consistency/scan`, {}),
-  resolveKnowledgeIssue: (pid, id, action) => send(
-    'POST', `/api/projects/${pid}/knowledge/consistency/${id}/resolve`, { action },
+  resolveKnowledgeIssue: (pid, id, action, expected_token) => send(
+    'POST', `/api/projects/${pid}/knowledge/consistency/${id}/resolve`, { action, expected_token },
   ),
   submitAudioLipSync: (clipId, body = {}) => send('POST', `/api/audio-clips/${clipId}/lip-sync`, body),
   eventsStreamUrl: (pid, once = false) => '/api/events/stream?' + new URLSearchParams({

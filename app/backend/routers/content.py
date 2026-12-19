@@ -312,9 +312,10 @@ def _shots_visible(rows, user) -> list[dict]:
 
 @router.get("/projects/{project_id}/assets", response_model=list[AssetOut])
 def list_assets(project_id: int, kind: str | None = None, scope: str = "all",
+                include_forms: bool = False,
                 user=Depends(require_permission("asset:read"))) -> list[AssetOut]:
     ensure(user, project_id, "read")
-    return _content_call(content_units.list_assets, project_id, kind, scope)
+    return _content_call(content_units.list_assets, project_id, kind, scope, include_forms)
 
 
 @router.post("/projects/{project_id}/assets", response_model=AssetOut,

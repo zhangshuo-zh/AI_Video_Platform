@@ -1,9 +1,10 @@
 /** 同一份操作清单驱动推荐、分组、下一镜和阶段入口。局部数据不可用时仍保留其他入口。 */
+import { preparation, localPosition } from './workspace/preparation.js';
 import { bindChanges } from './change-impact.js';
-import { episodeDrafts, loadIssueWork, openShotTask, taskAtCursor, taskCursor } from './episode-work.js';
+import { episodeDrafts, loadIssueWork, taskAtCursor, taskCursor } from './episode-work.js';
 import { gotoEntry } from './goto.js';
 import { canTrackIssues, openIssueWork } from './issue-work.js';
-import { productionPlan, stageTarget } from './production-plan.js';
+import { productionPlan, stageTarget, recommendedStep, openPlanStep } from './production-plan.js';
 import { store } from './store.js';
 import { escapeHtml as esc } from './util.js';
 
@@ -24,9 +25,8 @@ const matches = (item, filter) => filter === 'all' || (filter === 'mine' ? item.
 function view(rows, { cursor, filter, open, failures, loading, episode, showMine }) {
   const pending = rows.filter(r => r.lane !== 'done');
   const selected = pending.filter(item => matches(item, filter));
-  const first = selected.find(r => r.lane !== 'optional');
   const delivered = rows.find(item => item.lane === 'done');
-  const lead = first || (filter === 'all' && delivered) || selected[0];
+  const lead = recommendedStep(selected, filter === 'all' && delivered);
   const groups = new Map();
   const index = new Map(rows.map((row, i) => [row, i]));
   const button = (row, text = row.action, attrs = '', primary = false) =>
@@ -66,6 +66,7 @@ function view(rows, { cursor, filter, open, failures, loading, episode, showMine
 
 export function bindQueue(root, signal) {
   const host = root.querySelector('#pb-shot-tasks');
+  if (root.querySelector('[data-project-desk]')) return;
   const projectId = store.currentId;
   const board = host && JSON.parse(host.dataset.board);
   const episodeId = board?.episode_id;
@@ -74,12 +75,15 @@ export function bindQueue(root, signal) {
     store.currentEpisodeId === selected && !store.switchingProject && !store.pendingEpisodeWrite;
   const scope = { project_id: projectId, episode_id: episodeId };
   const cursor = taskCursor(projectId, episodeId);
-  const open = new Set(cursor ? [cursor.group] : []);
+  const saved = preparation() ? localPosition('queue') : {};
+  const open = new Set(saved.open || (cursor ? [cursor.group] : []));
+  const restore = saved.target;
+  delete saved.target;
   const data = { issues: [], changes: [], drafts: store.can('job:submit') ? episodeDrafts(projectId, episodeId).length : 0,
     can: code => store.can(code), userId: store.user?.id };
   const failures = new Set();
   const loading = new Set();
-  let filter = 'all', rows = [], issueRequest = 0;
+  let filter = (saved.filter === 'mine' && !canTrackIssues(episodeId)) ? 'all' : saved.filter || 'all', rows = [], issueRequest = 0;
   function paint() {
     if (!host?.isConnected || signal.aborted) return;
     const focused = host.contains(document.activeElement) ? document.activeElement : null;
@@ -96,6 +100,15 @@ export function bindQueue(root, signal) {
     const stage = rows[host.querySelector('[data-plan-start]')?.dataset.plan]?.stage;
     for (const btn of root.querySelectorAll('[data-plan-stage]')) {
       btn.closest('tr').cells[0].classList.toggle('pb-priority-stage', btn.dataset.planStage === stage);
+    }
+    if (restore && !loading.size && !restore.done) {
+      restore.done = true;
+      const idx = rows.findIndex(r => r.group === restore.group && (r.task ? r.task.shot_id === restore.shot : r.title === restore.title));
+      const btn = host.querySelector(`[data-task-group] [data-plan="${idx}"]`) || host.querySelector(`[data-plan-filter="${filter}"]`);
+      if (btn && (!focused || focused === host)) {
+        btn.focus({ preventScroll: true });
+        btn.scrollIntoView({ block: 'nearest' });
+      }
     }
     if (focused) {
       const idx = previous && rows.findIndex(r => r.group === previous.group && r.title === previous.title);
@@ -126,7 +139,9 @@ export function bindQueue(root, signal) {
   }
   function go(row) {
     if (!row || !active()) return;
-    if (row.task) return openShotTask(row.task, projectId, episodeId, filter);
+    saved.filter = filter;
+    saved.open = [...host.querySelectorAll('details[open][data-task-group]')].map(el => el.dataset.taskGroup);
+    saved.target = { group: row.group, shot: row.task?.shot_id, title: row.title };
     if (row.issueId) return issues(row.issueId);
     if (row.change) {
       const target = root.querySelector(`[data-change-shot="${row.change.shot_id || ''}"][data-change-seq="${row.change.seq}"]`);
@@ -134,10 +149,7 @@ export function bindQueue(root, signal) {
       target?.scrollIntoView({ block: 'center' });
       return;
     }
-    const entry = { ...row.entry, ...scope, taskOrigin: row.category + ' · ' + row.title };
-    if (row.quality) entry.reviewReturn = { origin: 'quality', projectId, episodeId, compositionId: entry.param };
-    if (row.precheck) entry.reviewReturn = { origin: 'production-check', projectId, episodeId, mode: row.precheck };
-    gotoEntry(entry);
+    openPlanStep(row, projectId, episodeId, filter);
   }
 
   root.querySelector('#pb-issue-work')?.addEventListener('click', () => issues());
@@ -154,6 +166,7 @@ export function bindQueue(root, signal) {
     if (btn.hasAttribute('data-plan-refresh')) window.dispatchEvent(new CustomEvent('app:refresh'));
     else if (btn.dataset.planFilter) {
       filter = btn.dataset.planFilter;
+      saved.filter = filter;
       paint();
       host.querySelector(`[data-plan-filter="${filter}"]`).focus({ preventScroll: true });
     } else go(rows[Number(btn.dataset.plan)]);

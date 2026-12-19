@@ -80,12 +80,17 @@ class ProductionRepository:
 
     # ---------- 集内文档与解析 ----------
 
+    def documents_by_episode(self, ids: list[int]) -> dict[int, dict[str, int]]:
+        result: dict[int, dict[str, int]] = {eid: {} for eid in ids}
+        if ids:
+            with get_conn() as conn:
+                for r in conn.execute(f"""SELECT episode_id, kind, COUNT(*) AS n FROM document
+                       WHERE episode_id IN ({','.join('?' for _ in ids)}) GROUP BY episode_id, kind""", ids):
+                    result[r["episode_id"]][r["kind"]] = r["n"]
+        return result
+
     def documents_by_kind(self, episode_id: int) -> dict[str, int]:
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT kind, COUNT(*) AS n FROM document
-                    WHERE episode_id = ? GROUP BY kind""", (episode_id,)).fetchall()
-        return {r["kind"]: int(r["n"]) for r in rows}
+        return self.documents_by_episode([episode_id])[episode_id]
 
     def pending_extraction_items(self, episode_id: int) -> dict:
         """这一集的文档里，还没被人处置过的候选有多少。
@@ -110,32 +115,36 @@ class ProductionRepository:
                 "scenes": int(row["scenes"] or 0),
                 "props": int(row["props"] or 0)}
 
-    def extraction_runs(self, episode_id: int) -> dict:
-        """跑过几次抽取、一共出过多少候选、其中多少已经处置完，以及最新解析任务状态。"""
+    def extractions_by_episode(self, ids: list[int]) -> dict[int, dict]:
+        """候选总数与最新解析任务各按集分组，避免一条任务因多条候选被重复统计。"""
+        out: dict[int, dict] = {eid: dict(runs=0, items=0, pending=0, active=0,
+                                       latest_run_status="", latest_job_status="") for eid in ids}
+        if not ids:
+            return out
+        marks = ",".join("?" for _ in ids)
         with get_conn() as conn:
-            row = conn.execute(
-                """SELECT COUNT(DISTINCT r.id) AS runs,
-                          COUNT(i.id) AS items,
-                          SUM(CASE WHEN i.status = 'pending' THEN 1 ELSE 0 END) AS pending
-                     FROM extraction_run r
-                     JOIN document d ON d.id = r.doc_id
-                     LEFT JOIN extraction_item i ON i.run_id = r.id
-                    WHERE d.episode_id = ?""", (episode_id,)).fetchone()
-            latest = conn.execute(
-                """SELECT r.status AS run_status, j.status AS job_status,
-                          SUM(CASE WHEN j.status IN ('queued', 'starting', 'running', 'cancel_requested') THEN 1 ELSE 0 END)
-                              OVER () AS active_jobs
-                     FROM extraction_run r
-                     JOIN document d ON d.id = r.doc_id
-                     JOIN job j ON j.id = r.job_id
-                    WHERE d.episode_id = ?
-                    ORDER BY r.id DESC
-                    LIMIT 1""", (episode_id,)).fetchone()
-        return {"runs": int(row["runs"] or 0), "items": int(row["items"] or 0),
-                "pending": int(row["pending"] or 0),
-                "active": int(latest["active_jobs"] or 0) if latest is not None else 0,
-                "latest_run_status": str(latest["run_status"]) if latest is not None else "",
-                "latest_job_status": str(latest["job_status"]) if latest is not None else ""}
+            for row in conn.execute(
+                f"""SELECT d.episode_id, COUNT(DISTINCT r.id) AS runs, COUNT(i.id) AS items,
+                           SUM(CASE WHEN i.status='pending' THEN 1 ELSE 0 END) AS pending
+                      FROM extraction_run r JOIN document d ON d.id=r.doc_id
+                      LEFT JOIN extraction_item i ON i.run_id=r.id
+                     WHERE d.episode_id IN ({marks}) GROUP BY d.episode_id""", ids):
+                out[row["episode_id"]].update(runs=row["runs"], items=row["items"], pending=row["pending"])
+            for row in conn.execute(
+                f"""SELECT * FROM (
+                       SELECT d.episode_id, r.status AS run_status, j.status AS job_status,
+                              ROW_NUMBER() OVER (PARTITION BY d.episode_id ORDER BY r.id DESC) AS pos,
+                              SUM(CASE WHEN j.status IN ('queued','starting','running','cancel_requested')
+                                   THEN 1 ELSE 0 END) OVER (PARTITION BY d.episode_id) AS active_jobs
+                         FROM extraction_run r JOIN document d ON d.id=r.doc_id
+                         JOIN job j ON j.id=r.job_id WHERE d.episode_id IN ({marks})
+                    ) WHERE pos=1""", ids):
+                out[row["episode_id"]].update(active=row["active_jobs"], latest_run_status=row["run_status"],
+                                               latest_job_status=row["job_status"])
+        return out
+
+    def extraction_runs(self, episode_id: int) -> dict:
+        return self.extractions_by_episode([episode_id])[episode_id]
 
     # ---------- 项目级资产 ----------
 
@@ -166,33 +175,38 @@ class ProductionRepository:
 
     # ---------- 镜头作业 ----------
 
-    def attention_jobs(self, project_id: int, episode_id: int) -> dict[int, str]:
-        """待人工核对的作业，包含历史尝试（可能重复计费，不能盲重试）。"""
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT id, status FROM job
-                    WHERE project_id = ? AND episode_id = ?
-                      AND (status = 'needs_attention'
-                           OR (execution_mode = 'cloud'
-                               AND billable_status = 'pending_reconciliation'
-                               AND status IN ('succeeded','failed','cancelled')))
-                    ORDER BY id""",
-                (project_id, episode_id)).fetchall()
-        return {row["id"]: "result" if row["status"] == "needs_attention" else "billing"
-                for row in rows}
+    def attention_by_episode(self, project_id: int, ids: list[int]) -> dict[int, dict[int, str]]:
+        """历史尝试可能仍在等待账单，按所属集分别列出。"""
+        out: dict[int, dict[int, str]] = {eid: {} for eid in ids}
+        if ids:
+            with get_conn() as conn:
+                rows = conn.execute(
+                    f"""SELECT id, episode_id, status FROM job
+                        WHERE project_id=? AND episode_id IN ({','.join('?' for _ in ids)})
+                          AND (status='needs_attention'
+                               OR (execution_mode='cloud' AND billable_status='pending_reconciliation'
+                                   AND status IN ('succeeded','failed','cancelled')))
+                        ORDER BY id""", (project_id, *ids))
+                for row in rows:
+                    out[row["episode_id"]][row["id"]] = "result" if row["status"] == "needs_attention" else "billing"
+        return out
 
-    # ---------- 音频 ----------
+    def attention_jobs(self, project_id: int, episode_id: int) -> dict[int, str]:
+        return self.attention_by_episode(project_id, [episode_id])[episode_id]
+
+    def audio_by_episode(self, ids: list[int]) -> dict[int, dict]:
+        out: dict[int, dict] = {eid: {} for eid in ids}
+        if ids:
+            with get_conn() as conn:
+                for row in conn.execute(
+                    f"""SELECT episode_id, kind, status, COUNT(*) AS n FROM audio_clip
+                        WHERE episode_id IN ({','.join('?' for _ in ids)})
+                        GROUP BY episode_id, kind, status""", ids):
+                    out[row["episode_id"]].setdefault(row["kind"], {})[row["status"]] = row["n"]
+        return out
 
     def audio_status(self, episode_id: int) -> dict[str, dict[str, int]]:
-        with get_conn() as conn:
-            rows = conn.execute(
-                """SELECT kind, status, COUNT(*) AS n FROM audio_clip
-                    WHERE episode_id = ? GROUP BY kind, status""",
-                (episode_id,)).fetchall()
-        out: dict[str, dict[str, int]] = {}
-        for r in rows:
-            out.setdefault(r["kind"], {})[r["status"]] = int(r["n"])
-        return out
+        return self.audio_by_episode([episode_id])[episode_id]
 
     # ---------- 成片 ----------
 

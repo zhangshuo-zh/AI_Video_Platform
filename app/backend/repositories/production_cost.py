@@ -28,6 +28,10 @@ def snapshot(pid: int, eid: int, composition_id: int | None) -> dict:
             SELECT j.id,j.shot_id,j.capability,j.provider_code,j.model_code,j.status,j.execution_mode,
                 j.queued_at,j.started_at,j.finished_at,j.elapsed_ms,j.billable_status,j.currency,j.actual_cost_micros,
                 j.cost_micros,j.forecast_json,j.retry_of_job_id,j.rework_of_job_id,j.provider_request_id,
+                CASE WHEN j.provider_code='comfyui' AND json_valid(j.resources_json)
+                     THEN json_object('generation',json_extract(j.resources_json,'$.generation'),
+                                      'provider',json_object('comfy_metrics',
+                                          json_extract(j.resources_json,'$.provider.comfy_metrics'))) END AS resources_json,
                 i.hourly_price_micros AS engine_rate,i.currency AS engine_currency,
                 CASE WHEN j.shot_id IS NULL AND json_valid(j.segment_source_json)
                      THEN json_extract(j.segment_source_json,'$.shot_id') END AS segment_shot,

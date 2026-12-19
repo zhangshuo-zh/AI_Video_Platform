@@ -54,16 +54,20 @@ def _build_fcpxml(ep_tag: str, shots: list[dict], audio: list[dict],
         res_id = f"r_a{idx + 1}"
         cid = int(a.get("clip_id") or idx + 1)
         rel_name = xml_escape(a.get("_export_rel") or f"audio/{ep_tag}_Audio{cid:03d}.wav")
-        a_dur_ms = max(200, int(a.get("duration_ms") or 2000))
+        a_dur_ms = max(1, int(a.get("duration_ms") or 2000))
+        trim_ms = int(a.get("trim_in_ms") or 0)
+        raw_ms = a.get("_source_ms") or a_dur_ms
         a_start_ms = max(0, int(a.get("start_ms") or 0))
         title = xml_escape(f"{ep_tag}_Audio{cid:03d}_{a.get('kind') or 'audio'}")
         resources.append(
             f'<asset id="{res_id}" name="{title}" src="./{rel_name}" '
-            f'start="0s" duration="{_fcpxml_time(a_dur_ms, fps)}" hasAudio="1"/>'
+            f'start="0s" duration="{_fcpxml_time(raw_ms, fps)}" hasAudio="1"/>'
         )
         audio_clips_xml.append(
             f'<asset-clip name="{title}" ref="{res_id}" lane="{-(idx + 1)}" '
-            f'offset="{_fcpxml_time(a_start_ms, fps)}" duration="{_fcpxml_time(a_dur_ms, fps)}"/>'
+            f'offset="{_fcpxml_time(a_start_ms, fps)}" start="{_fcpxml_time(trim_ms, fps)}" '
+            f'duration="{_fcpxml_time(a_dur_ms, fps)}">'
+            f'<adjust-volume amount="{float(a.get("gain_db", 0)):.2f}dB"/></asset-clip>'
         )
 
     return "\n".join([
@@ -116,14 +120,14 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
             "material_id": mat_id,
             "source_timerange": {"start": trim_in_us, "duration": dur_us},
             "target_timerange": {"start": span.start_ms * 1000, "duration": dur_us},
-            "track_index": 0,
+            "track_index": 0, "volume": 0.0,
             "transition": str(s.get("transition") or "cut"),
         })
 
     for idx, a in enumerate(audio):
         cid = int(a.get("clip_id") or idx + 1)
         rel_name = a.get("_export_rel") or f"audio/{ep_tag}_Audio{cid:03d}.wav"
-        a_dur_us = max(200, int(a.get("duration_ms") or 2000)) * 1000
+        a_dur_us = max(1, int(a.get("duration_ms") or 2000)) * 1000
         a_start_us = max(0, int(a.get("start_ms") or 0)) * 1000
         mat_id = str(uuid.uuid4())
         materials_audios.append({
@@ -131,12 +135,13 @@ def _build_jianying_draft(ep_tag: str, shots: list[dict], audio: list[dict],
             "path": f"./{rel_name}",
             "name": f"{ep_tag}_Audio{cid:03d}_{a.get('kind') or 'audio'}",
             "type": "extract_music" if a.get("kind") == "music" else "sound",
-            "duration": a_dur_us,
+            "duration": a.get("_source_ms", 0) * 1000 or a_dur_us,
         })
         audio_segments.append({
             "id": str(uuid.uuid4()),
             "material_id": mat_id,
-            "source_timerange": {"start": 0, "duration": a_dur_us},
+            "volume": 10 ** (float(a.get("gain_db", 0)) / 20),
+            "source_timerange": {"start": int(a.get("trim_in_ms") or 0) * 1000, "duration": a_dur_us},
             "target_timerange": {"start": a_start_us, "duration": a_dur_us},
         })
 
@@ -231,6 +236,14 @@ def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
     audio_sources: list[tuple[dict, Path, str]] = []
     for idx, clip in enumerate(audio):
         cid = int(clip.get("clip_id") or idx + 1)
+        if clip.get("kind") == "original":
+            # 工程的原声轨复用对应视频文件，避免重复打包和重复播放。
+            source_shot = next((s for s in shots if s["shot_id"] == clip.get("shot_id")), None)
+            if not source_shot:
+                raise composition_service.CompositionInvalid("原声没有对应镜头")
+            clip["_export_rel"] = source_shot["_export_rel"]
+            clip["_source_ms"] = source_shot["raw_duration_ms"]
+            continue
         src = resolve_timeline_audio(project_id, clip)
         suffix = src.suffix if src is not None and src.suffix else ".wav"
         kind = str(clip.get("kind") or "audio")
@@ -288,13 +301,18 @@ def build_export_bundle_zip(composition_id: int, destination: Path) -> str:
         if foley and approved_media:
             for arcname, (source, digest) in extra_sources.items():
                 write_media(zf, source, arcname, digest)
-            zf.writestr("foley/composition-mix.json", json.dumps({
+        if foley or timeline.get("source_audio"):
+            mix_path = "foley/composition-mix.json" if foley else "composition-mix.json"
+            zf.writestr(mix_path, json.dumps({
+                "source_audio": timeline.get("source_audio", "off"),
                 "bgm_ducking": params.get("bgm_ducking", True),
                 "audio_gains_db": params.get("audio_gains_db", {}),
                 "tracks": [{key: clip.get(key) for key in
-                            ("_export_rel", "kind", "speaker", "start_ms", "duration_ms", "gain_db")}
+                            ("_export_rel", "kind", "speaker", "start_ms", "duration_ms", "gain_db",
+                             "trim_in_ms", "fade_in_ms", "fade_out_ms")}
                            for clip in audio],
             }, ensure_ascii=False, indent=2))
+        if foley and approved_media:
             zf.writestr("foley/workflow.json", json.dumps(foley["recipe"], ensure_ascii=False, indent=2))
         srt_rel = f"subtitles/{ep_tag}.srt"
         sub_list = timeline.get("subtitles") or []

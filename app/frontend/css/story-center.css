@@ -1,0 +1,68 @@
+/* 设定页把目录、当前条目和参考图放在同一视线内。 */
+.prep-page[data-prep="knowledge"] .page-head { flex-wrap:wrap; gap:10px 18px }
+.prep-page[data-prep="knowledge"] .wr-tabs { flex-wrap:wrap; max-width:100% }
+.prep-page[data-prep="knowledge"] .wr-tabs button { padding-inline:clamp(9px,1vw,20px) }
+.st-desk { display:grid; gap:16px; align-items:start; grid-template-columns:minmax(255px,23%) minmax(0,1fr) minmax(300px,29%); font-size:14px; line-height:1.65; color:var(--ink); --desk-height:calc(100dvh - 174px) }
+.st-desk:not(:has(.st-images)) { grid-template-columns:minmax(250px,26%) minmax(0,1fr) }
+.st-index,.st-detail,.st-images { background:var(--panel); border:1px solid var(--line); border-radius:13px; min-width:0; overflow-wrap:anywhere }
+.st-index,.st-images { display:flex; flex-direction:column; max-height:max(420px,var(--desk-height)); padding:16px; gap:12px }
+.st-index .prep-line { gap:5px }
+.st-index > .ctl { width:100% }
+.st-index [aria-pressed="true"] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
+.st-head { display:flex; gap:8px; justify-content:space-between; align-items:center; flex-wrap:wrap }
+.st-head span,.st-detail footer,.st-tile small { font-size:13px; color:var(--ink-2); font-weight:500 }
+.st-desk h2,.st-desk h3,[data-prep="knowledge"] .prep-proof h3 { margin:0; font-size:16px; line-height:1.5; font-weight:650 }
+.st-head h2 span { margin-inline-start:4px }
+[data-st-list] { position:relative; overflow:auto; padding:3px; margin:-3px; overscroll-behavior:contain }
+.st-tile { width:100%; display:grid; gap:3px; font:inherit; font-size:14px; text-align:left; background:transparent; color:var(--ink);
+  border:1px solid transparent; padding:11px; border-radius:9px; margin-bottom:5px; cursor:pointer; overflow-wrap:anywhere }
+.st-tile:hover,.st-pair button:hover { background:var(--bg); border-color:var(--accent-line) }
+.st-tile span { font-size:13px; color:var(--ink-2); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical }
+.st-tile strong { font-weight:640; font-size:15px }
+.st-tile .st-warn,.st-alert,.st-flags summary { color:var(--warn) }
+.st-detail { padding:clamp(16px,1.65vw,32px); scroll-margin-top:76px }
+.st-detail > h2 { font-size:clamp(21px,1.4vw,28px); margin-block:12px }
+.st-detail .btn,.st-flags .btn { max-width:100%; white-space:normal; height:auto; text-align:left; overflow-wrap:anywhere }
+.st-detail h3,[data-prep="knowledge"] .prep-proof h3 { font-size:14px; padding-top:16px; margin:20px 0 10px; border-top:1px solid var(--line) }
+.st-detail footer { margin-top:22px }
+.st-body { font-size:16px; white-space:pre-wrap; line-height:1.95; max-width:68ch }
+.st-detail blockquote,.st-alert { padding:10px 14px; margin:12px 0 0; background:var(--bg); border-inline-start:3px solid var(--accent); border-radius:4px }
+.st-alert { border-color:currentColor }
+.st-alert p { margin:2px 0 }
+.st-problems { display:flex; flex-wrap:wrap; align-items:start; gap:8px }
+.st-pair { display:grid; grid-template-columns:1fr 36px 1fr; align-items:center; gap:12px; text-align:center; margin:20px 0; color:var(--accent); font-size:16px }
+.st-pair button { border-radius:10px; background:var(--bg); border:1px solid var(--line); color:var(--ink); font:inherit; padding:0; overflow:hidden; cursor:pointer }
+.st-pair :is(img,span) { display:grid; place-items:center; width:100%; aspect-ratio:4 / 3; object-fit:cover; object-position:center 25%; max-height:26vh; color:var(--ink-2); font-size:13px }
+.st-pair b { display:block; font-size:15px; padding:9px }
+.st-images .lib-grid { grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr)) }
+.st-images .lib-grid button:only-child img { aspect-ratio:16/9; max-height:28vh; object-fit:contain }
+.st-images .ref-library,.prep-proof [data-st-gallery] { padding:2px; scroll-margin-top:78px }
+.st-flags { margin-block:0 14px; border:1px solid var(--line); border-radius:9px; padding:12px 16px; background:var(--bg); max-height:240px; overflow:auto; font-size:14px }
+.st-flags summary { cursor:pointer; font-weight:630 }
+.st-flags > div { margin-top:10px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; overflow-wrap:anywhere }
+.st-editor .modal-box { width:min(780px,96vw) }
+.st-fields { display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.st-fields > label { font-weight:560; display:grid; gap:6px; min-width:0 }
+.st-fields .ctl { width:100%; max-width:100%; min-width:0; font-weight:400; min-height:36px }
+.st-fields textarea.ctl { height:auto; resize:vertical; line-height:1.6 }
+.st-fields [data-search] { width:min(100%,230px); margin-left:auto }
+.st-full { grid-column:1/-1 }
+.st-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr)); max-height:130px; overflow:auto; margin-top:6px; gap:4px }
+.st-choices label,.st-review { cursor:pointer; font-size:14px; line-height:1.6; overflow-wrap:anywhere; padding-block:4px }
+.st-review { display:block; margin-bottom:12px }
+.st-editor .modal-actions [role=alert]:empty { display:none }
+.st-editor .modal-actions [role=alert] { margin:0 auto 0 0; overflow-wrap:anywhere }
+@media(min-width:1101px) {
+  .st-images,.st-index { position:sticky; top:68px }
+}
+@media(max-width:1100px) {
+  .st-desk { grid-template-columns:minmax(245px,32%) minmax(0,1fr) }
+  .st-images { grid-column:1/-1; max-height:60dvh; scroll-margin-top:75px }
+}
+@media(max-width:760px) {
+  .st-desk,.st-desk:not(:has(.st-images)),.st-fields { grid-template-columns:minmax(0,1fr) }
+  .st-index { max-height:430px }
+  .st-desk .btn,.st-editor .ctl { min-height:38px }
+  .st-editor .modal-actions { flex-wrap:wrap }
+  .prep-page[data-prep="knowledge"] .wr-tabs button { flex:auto; min-height:38px }
+}

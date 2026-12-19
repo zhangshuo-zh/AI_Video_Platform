@@ -118,6 +118,7 @@ def main():
           document.querySelector('[data-new-comp]').click();
           document.querySelector('#cp-fps').value='16';
           document.querySelector('#cp-foley').checked=true;
+          document.querySelector('#cp-source-audio').value='off';
           document.querySelector('[data-cp-gain="narration"]').value='-5';
           document.querySelector('[data-cp-gain="music"]').value='-8';
         })()""")
@@ -128,9 +129,10 @@ def main():
         read_comp = f"fetch('/api/compositions/{comp_id}').then(r=>r.json())"
         snapshot = cdp.eval(read_comp)["timeline"]["foley"]
         assert snapshot["revision"] == revision
+        assert cdp.eval(read_comp)["params"]["source_audio"] == "off", "原片已有混音，重做拟音时须关闭原声"
         assert len(cdp.eval(read_comp)["audio"]) == 6
         assert cdp.eval(read_comp)["params"]["audio_gains_db"] == {
-            "dialogue": 0, "narration": -5, "music": -8
+            "original": 0, "dialogue": 0, "narration": -5, "music": -8
         }
         cdp.eval("""(() => {
           const points=document.querySelectorAll('[data-foley-tracks] input');

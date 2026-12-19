@@ -310,6 +310,12 @@ def test_实际金额替代预估且保留零额与微额(as_role, clean_queue, 
     assert client.get(f"/api/projects/{pid}/production").json()["stats"]["money"][
         "by_currency_micros"] == expected
     assert jobs.get(job["id"])["cost_micros"] == 4000000
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET billable_status='pending_reconciliation' WHERE id=?", (job["id"],))
+    split = client.get(f"/api/projects/{pid}/production").json()["stats"]["money"]
+    assert split["by_currency_micros"] == expected
+    assert split["known_micros"] == {"CNY": 0, "USD": 1}
+    assert split["pending_micros"] == {"EUR": 4300123}
 
 
 def test_抽屉重试预览不混币不把缺价改零(clean_queue, fresh_project):

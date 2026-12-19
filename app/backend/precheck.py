@@ -234,7 +234,8 @@ def _model_items(capability: str, execution_mode: str | None,
     items.append(_item("model.health", level, f"{adapter.label}：{detail}",
                        LOCATE["models"] if level != PASS else None))
 
-    errors = adapters.validate_params(adapter, route["model"], params or {})
+    # GET 只核对路线，不携带节点图。实际参数在送单和 Worker 起跑时逐项校验。
+    errors = adapters.validate_params(adapter, route["model"], params or {}, template=params is None)
     for err in errors:
         items.append(_item("model.params", BLOCK, f"参数不成立：{err}", LOCATE["generate"]))
     if not errors:

@@ -1,3 +1,5 @@
+import { preparation } from '../workspace/preparation.js';
+import { referenceLibrary } from '../ui/reference-library.js';
 import { saveShotForm } from '../shot-edit.js';
 import { store } from '../store.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
@@ -60,6 +62,10 @@ function shotModalHtml() {
                 <button type="button" class="btn xs" id="sm-save-preset">保存当前搭配</button>
                 <p class="hint" id="sm-preset-note" role="status">套用会替换弹窗中勾选的资产与形态，保存镜头后生效。</p>
               </details>
+              ${preparation() && store.can('asset:read') ? `<details class="wr-shot-library">
+                <summary>参考图库 <span class="hint">只读 · 不改变本镜引用</span></summary>
+                <div data-shot-library hidden></div>
+              </details>` : ''}
               <input id="sm-asset-q" class="ctl" placeholder="搜名字、标签或别名">
               <div id="sm-assets" class="asset-pick"></div>
               <div id="sm-variants" class="variant-pick"></div>
@@ -83,9 +89,19 @@ function shotModalHtml() {
     </div>`;
 }
 
-function bindShotEditor(root, refresh, shotCache) {
+function bindShotEditor(root, refresh, shotCache, signal) {
     /* ---------- 镜头：新建与编辑共用一张弹窗 ---------- */
     const shotModal = root.querySelector('#shot-modal');
+    const shelf = shotModal?.querySelector('[data-shot-library]');
+    const library = referenceLibrary(shelf, { signal, context:'本镜已选' });
+    function inspectSelection() {
+      if (!shotEdit || !shelf || !shelf.parentElement.open) return;
+      library.update(shotCache.assetError ? null : shotCache.assets, shotEdit.selected, shotEdit.sel, true);
+    }
+    shelf?.parentElement.addEventListener('toggle', () => {
+      shelf.hidden = !shelf.parentElement.open;
+      inspectSelection();
+    });
     let shotEdit = null;      // { id: number|null, selected: Set, query: string }
 
     function removeShotAsset(id) {
@@ -198,6 +214,7 @@ function bindShotEditor(root, refresh, shotCache) {
       const box = root.querySelector('#sm-variants');
       if (!box || !shotEdit) return;
       const edit = shotEdit;
+      inspectSelection();
       const request = (edit.variantRequest || 0) + 1;
       edit.variantRequest = request;
       const selectedAssets = [...edit.selected]
@@ -280,8 +297,9 @@ function bindShotEditor(root, refresh, shotCache) {
       if (shotModal) shotModal.hidden = true;
     };
 
-    const openShot = (shot) => {
+    const openShot = (shot, excerpt = '') => {
       if (!shotModal) return;
+      if (shelf) shelf.parentElement.open = false;
       shotEdit = {
         id: shot ? shot.id : null,
         selected: new Set(shot ? shot.asset_ids : []),
@@ -303,7 +321,7 @@ function bindShotEditor(root, refresh, shotCache) {
       root.querySelector('#sm-reference-fields').replaceChildren();
       root.querySelector('#shot-modal-title').textContent = shot
         ? `编辑第 ${shot.seq} 镜` : '新建镜头';
-      root.querySelector('#sm-summary').value = shot ? shot.summary : '';
+      root.querySelector('#sm-summary').value = shot ? shot.summary : excerpt;
       root.querySelector('#sm-prompt').value = shot ? shot.prompt : '';
       root.querySelector('#sm-duration').value = shot ? shot.duration : 5;
       const sizeEl = root.querySelector('#sm-size');
@@ -463,6 +481,7 @@ function bindShotEditor(root, refresh, shotCache) {
       root.querySelector('#sm-save')?.addEventListener('click', saveShot);
       shotModal.addEventListener('click', (e) => { if (e.target === shotModal) closeShot(); });
       bindModalDismiss(shotModal, closeShot);
+      return excerpt => openShot(null, excerpt);
     }
 }
 

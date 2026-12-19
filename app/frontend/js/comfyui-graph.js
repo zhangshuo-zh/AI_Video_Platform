@@ -621,7 +621,7 @@ export async function openComfyGraphModal(job, { onRerunCreated } = {}) {
         await api.createGenerationProfile({
           project_id: job.project_id || store.currentId || null,
           name,
-          capability: 'image',
+          capability: job.capability || 'image',
           provider_code: 'comfyui',
           model_code: job.model_code || 'comfyui-workflow',
           execution_mode: 'local',
@@ -634,10 +634,12 @@ export async function openComfyGraphModal(job, { onRerunCreated } = {}) {
         delete baseParams.workflow_json;
         const created = await api.submitJob({
           project_id: job.project_id || store.currentId,
-          capability: 'image',
+          capability: job.capability || 'image',
           execution_mode: 'local',
           provider_code: 'comfyui',
           model_code: job.model_code || 'comfyui-workflow',
+          ...(job.shot_id ? { shot_id: job.shot_id } : {}),
+          ...(job.episode_id ? { episode_id: job.episode_id } : {}),
           prompt: job.prompt_snapshot || '(ComfyUI custom workflow)',
           params: { ...baseParams, workflow_json: JSON.stringify(editedWorkflow) },
           ...(job.engine_instance_id ? { engine_instance_id: job.engine_instance_id } : {}),

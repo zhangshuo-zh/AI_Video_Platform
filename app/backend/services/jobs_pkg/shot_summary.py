@@ -32,5 +32,8 @@ def shot_job_summaries(rows: list[sqlite3.Row], states: dict) -> dict[int, ShotJ
             state = states[media_id]
             index = state.media_index
             if index is not None and not state.block_reason:
-                summary.preview = ShotJobPreview(job_id=media_id, capability=kind, index=index)
+                # 使用同一次媒体清单读取的版本，供播放器并行加载后复核。
+                summary.preview = ShotJobPreview(
+                    job_id=media_id, capability=kind, index=index, artifact_version=state.version
+                )
     return summaries

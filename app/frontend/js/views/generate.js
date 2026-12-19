@@ -24,6 +24,7 @@ import { newSubmissionKey } from '../submission.js';
  */
 import { store } from '../store.js';
 import { api } from '../api.js';
+import { bindVideoBudget } from '../video-budget.js';
 import { loadForecast, jobHint } from '../video-forecast.js';
 import { openComfyGraphModal } from '../comfyui-graph.js';
 import {
@@ -466,7 +467,7 @@ export default {
                 <textarea id="jm-prompt" rows="4" maxlength="8000"
                           placeholder="这次要生成什么；参数在上一栏，不要写成命令行"></textarea>
               </div>
-              <div id="jm-forecast" style="grid-column:1/-1" class="hint" hidden></div>
+              <div id="jm-forecast" role="status" style="grid-column:1/-1" class="hint" hidden></div>
               <span class="pf-label top" id="jm-cost-label" hidden>预计成本</span>
               <div id="jm-cost" class="gen-cost" hidden></div>
             </div>
@@ -616,16 +617,24 @@ export default {
     let linked = null;
     let forecastRequest, forecastGroups;
     const forecastNote = root.querySelector('#jm-forecast');
+    const videoBudget = bindVideoBudget(root, forecastNote);
     function showForecast() {
-      const video = root.querySelector('#jm-capability').value === 'video';
-      const option = video && forecastGroups && selectedOption();
-      forecastNote.hidden = !option;
-      if (!option) return;
+      const video = !jobModal.hidden && root.querySelector('#jm-capability').value === 'video';
+      const option = video && selectedOption();
+      const pid = Number(root.querySelector('#jm-project').value);
+      if (pid && option?.provider === 'comfyui' && option.model === 'comfyui-video' && !isCloud()) {
+        videoBudget.update(pid, readParams(), linked?.segment);
+        return;
+      }
+      videoBudget.reset();
+      forecastNote.hidden = !option || !forecastGroups;
+      if (forecastNote.hidden) return;
       const instance = option.provider === 'comfyui' ? Number(root.querySelector('#jm-comfy-instance')?.value) : null;
       forecastNote.innerHTML = jobHint(forecastGroups, { mode: isCloud() ? 'cloud' : 'local',
         provider: option.provider, model: option.model, instance_id: instance }, readParams(), linked?.segment);
     }
     function clearForecast() {
+      videoBudget.reset();
       forecastRequest?.abort();
       forecastGroups = null;
       forecastNote.hidden = true;
@@ -633,6 +642,7 @@ export default {
     signal.addEventListener('abort', clearForecast, { once: true });
     async function refreshForecast(pid) {
       clearForecast();
+      showForecast();
       if (!pid || !linked || signal.aborted) return;
       forecastRequest = new AbortController();
       const own = forecastRequest.signal;
@@ -1351,6 +1361,18 @@ export default {
             <input type="checkbox" data-param="${escapeHtml(p.name)}" data-type="bool"
                    ${value ? 'checked' : ''}></label>`;
         }
+        if (p.name === 'workflow_json' && option?.provider === 'comfyui') {
+          return `<div class="param u-full">
+            <label for="jm-workflow">ComfyUI 工作流 · API JSON</label>
+            <textarea class="ctl" id="jm-workflow" rows="4" data-param="workflow_json" data-type="str">${escapeHtml(value || '')}</textarea>
+            <i>${escapeHtml(p.note || '')}</i>
+            ${option.model === 'comfyui-video' ? `<div>
+              <button type="button" class="btn xs" data-ltx>加载 LTX-2.5 有声模板</button>
+              <button type="button" class="btn xs" data-wan>恢复内置 Wan</button>
+              <p class="hint" data-workflow-hint>模板会替换当前节点图和规格，保留提示词、种子和参考图。</p>
+            </div>` : ''}
+          </div>`;
+        }
         if (p.choices?.length) {
           // 枚举参数不给自由文本框：清单里写死的那几个值就是供应商接受的集合
           return `<label class="param"><span>${escapeHtml(p.name)}</span>
@@ -1383,7 +1405,8 @@ export default {
       const frames = root.querySelector('#jm-capability').value === 'video' ? [
         ['首帧', 'image', requireReferenceImage || Boolean(pendingPrefillParams?.image)],
         ['尾帧', 'last_frame_image', requireLastFrame || Boolean(pendingPrefillParams?.last_frame_image)],
-      ] : [];
+      ] : [['参考图', 'image', false]];
+      frames.push(['参考图 2', 'image2', false], ['参考图 3', 'image3', false]);
       host.hidden = !frames.some(([, key, expected]) => expected || params[key]);
       const markup = frames.filter(([, key, expected]) => expected || params[key])
         .map(([label, key]) => {
@@ -1429,30 +1452,61 @@ export default {
       if (option?.provider === 'comfyui') {
         void upgradeComfyCheckpointField();
       }
+      showForecast();
       renderReferencePreview();
     }
 
     async function upgradeComfyCheckpointField() {
       const paramsHost = root.querySelector('#jm-params');
       const input = paramsHost?.querySelector('[data-param="checkpoint"]');
-      if (!paramsHost || !input) return;
+      const wf = paramsHost?.querySelector('#jm-workflow');
+      const anchor = wf || input;
+      if (!anchor) return;
+      const hint = paramsHost.querySelector('[data-workflow-hint]');
+      let presetRequest = 0;
+      const preset = async (ltx) => {
+        const pending = ++presetRequest;
+        const initial = wf.value;
+        try {
+          const json = ltx ? JSON.stringify(await api.comfyuiLtxWorkflow()) : '';
+          if (!wf.isConnected || wf.value !== initial || pending !== presetRequest) return;
+          const specs = ltx ? [1536, 896, 89, 24] : [1280, 704, 49, 16];
+          ['width','height','frames','fps'].forEach((k, i) => {
+            paramsHost.querySelector(`[data-param="${k}"]`).value = specs[i];
+          });
+          paramsHost.querySelector('[data-param="output_node"]').value = ltx ? '42' : '';
+          wf.value = json;
+          hint.textContent = ltx ? '单首帧，固定双阶段 1536×896。帧数用 8n+1。采样和尺寸由节点图控制。'
+            : '内置 Wan 支持首帧和可选尾帧。';
+          wf.dispatchEvent(new Event('input', { bubbles: true }));
+          wf.dispatchEvent(new Event('change', { bubbles: true }));
+        } catch {
+          if (pending !== presetRequest) return;
+          hint.textContent = '模板未能加载，请检查工作流文件后重试。';
+        }
+      };
+      paramsHost.querySelector('[data-ltx]')?.addEventListener('click', () => preset(true));
+      paramsHost.querySelector('[data-wan]')?.addEventListener('click', () => preset(false));
       const instances = await loadComfyInstances();
-      if (!input.isConnected) return;
+      if (!anchor.isConnected) return;
       let instSel = paramsHost.querySelector('#jm-comfy-instance');
-      if (instances.length > 1 && !instSel) {
+      if (instances.length > 1 && !instSel && (!wf || root.querySelector('#jm-mode').value !== 'default')) {
         const wrap = document.createElement('label');
         wrap.className = 'param';
         wrap.innerHTML = `<span>节点实例</span><select class="ctl" id="jm-comfy-instance">${instanceOptionsMarkup(instances, rememberedInstanceId())}</select>`;
         paramsHost.querySelector('.param-grid')?.prepend(wrap);
         instSel = wrap.querySelector('#jm-comfy-instance');
+        showForecast();
       }
       const currentInstance = () => Number(instSel?.value) || instances[0]?.id || null;
       const select = document.createElement('select');
       select.className = 'ctl';
       select.dataset.param = 'checkpoint';
       select.dataset.type = 'str';
-      select.innerHTML = checkpointOptionsMarkup(null, input.value);
-      input.replaceWith(select);
+      if (input) {
+        select.innerHTML = checkpointOptionsMarkup(null, input.value);
+        input.replaceWith(select);
+      }
 
       const loraInput = paramsHost?.querySelector('[data-param="lora"]');
       let loraSelect = null;
@@ -1467,6 +1521,7 @@ export default {
 
       let checkpointRequest = 0;
       const syncCheckpoints = async () => {
+        if (!input) return;
         const request = ++checkpointRequest;
         const data = await loadComfyCheckpoints({ instanceId: currentInstance() });
         if (!select.isConnected || request !== checkpointRequest) return;
@@ -1771,8 +1826,12 @@ export default {
     }
 
     async function openJobModal(prefill) {
+      // 列表先于引擎选项绘制。首屏立即点击也要等当前视图的路线就绪。
+      await providerReady;
+      if (!alive() || !jobModal.hidden) return;
       jobModal.hidden = false;
-      root.querySelector('#jm-error').textContent = '';
+      root.querySelector('#jm-error').textContent = state.optionsError
+        ? '加载模型路线失败，请刷新页面后重试。' : '';
       rework = prefill?.rework ? { ...prefill.rework } : null;
       const draftStatus = root.querySelector('#jm-draft-status');
       draftStatus.hidden = !rework;
@@ -1900,6 +1959,7 @@ export default {
 
     const { submitJob, busy: isSubmitting } = createJobSubmit({
       root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts, refresh, openDrawer,
+      budgetReady: videoBudget.ready,
       context: () => ({ linked, rework, draftState, requireReferenceImage, requireLastFrame }),
       clearDraft: () => { draftState = null; },
     });
@@ -2207,7 +2267,7 @@ export default {
     const prefill = takeJobPrefill();
     const linkedJobId = Number(getParam('generate'));
     if (linkedJobId > 0) openDrawer(linkedJobId);
-    (async () => {
+    const providerReady = (async () => {
       await refresh({ quiet: true });
       if (!alive()) return;
       try {
@@ -2216,18 +2276,22 @@ export default {
           // 场景骨架读不到不该让整页读失败：它只是提交框里多一格提示。
           api.modelScenes().catch(() => ({ items: [] })),
         ]);
+        if (!alive()) return;
+        state.optionsError = '';
         state.options = options;
         state.current = current;
         state.scenes = scenes.items || [];
       } catch (err) {
+        if (!alive()) return;
+        state.options = [];
+        state.current = [];
+        state.scenes = [];
         state.optionsError = err.message;
       }
-      if (!alive()) return;
       paint();
-      // 从分镜点「生成」过来：打开提交框并预填。只消费一次，
-      // 刷新页面不会再弹；参数仍走服务端白名单与默认轨。
-      if (prefill) await openJobModal(prefill);
     })();
+    // 分镜预填先于手动点击登记，同一轮只消费一次。
+    if (prefill) void openJobModal(prefill);
 
     pollTimer = setInterval(() => {
       if (!alive()) { clearInterval(pollTimer); pollTimer = null; return; }

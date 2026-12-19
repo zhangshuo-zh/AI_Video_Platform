@@ -319,6 +319,8 @@ def _run_spec(job, spec: runners.RunSpec, log, wid: str,
     回执文件；本地作业没有这个东西，第三项就是 None。
     """
     started = time.monotonic()
+    if spec.meta.get("generation"):
+        extra["generation"] = spec.meta["generation"]
     deadline = started + WORKER_MAX_RUNTIME_SECONDS
     peaks: list[int] = []
 
@@ -453,12 +455,33 @@ def _splice(job, wid, outputs, log, log_path, cpu_start):
             raise JobFailure("bad_params", "片段解码或拼接失败，请检查视频格式、完整性与可用空间")
         return data.decode("utf-8")
 
+    from artifact_fingerprint import version_for
+    import shot_continuity
+    import shot_quality
+    reports: dict = {}
+
+    def inspect_staged(staged, intent):
+        # 先完成无损拼接校验，在事务外做模型推理。最终新版本随成功回执原子发布。
+        with _composition_heartbeat(job, wid):
+            _write(log, "正在复查单镜和跨镜头一致性")
+            reports["single"] = shot_continuity.attempt(shot_quality.inspect, staged)
+            ctx = shot_continuity.attempt(shot_continuity.continuity_context.build, job, encode=True)
+            if ctx:
+                reports["cross"] = shot_continuity.attempt(shot_continuity.inspect, job, staged, ctx, intent=intent)
+
     def commit(path, elapsed, sha):
+        version = version_for(jobfiles.artifacts(json.dumps([path])), [sha])
+        evidence: dict = {"artifact_sha256": [sha]}
+        if reports.get("single"):
+            evidence["shot_quality"] = dict(version=version, reports=[dict(reports["single"], index=0, sha256=sha)])
+        if reports.get("cross"):
+            evidence["continuity"] = {"0": dict(reports["cross"], index=0, version=version, sha256=sha)}
         jobs.succeed(job["id"], wid, jobfiles.relative(log_path), [path], elapsed,
-                     resources=_resources(cpu_start, elapsed, child_start, extra={"artifact_sha256": [sha]}))
+                     resources=_resources(cpu_start, elapsed, child_start, extra=evidence))
 
     try:
-        segment_tasks.run_splice(job, wid, outputs, command, lambda: _check_composition_lease(job, wid), commit)
+        segment_tasks.run_splice(job, wid, outputs, command, lambda: _check_composition_lease(job, wid), commit,
+                                 inspect_staged=inspect_staged)
     except HTTPException as exc:
         raise JobFailure("bad_params", str(exc.detail)) from exc
     except OSError as exc:
@@ -511,8 +534,31 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                     child_cpu_start = _cpu_totals()[1]
                     paths, elapsed, request_id = _run_spec(job, spec, log, wid, extra)
                 if paths and job["capability"] in ("video", "image", "audio"):
-                    proof = fingerprint(jobfiles.artifacts(json.dumps(paths)), verify=True)
+                    manifest = jobfiles.artifacts(json.dumps(paths))
+                    proof = fingerprint(manifest, verify=True)
                     extra["artifact_sha256"] = list(proof.digests)
+                    if job["capability"] == "video" and spec is not None and not composing:
+                        with _composition_heartbeat(job, wid):
+                            _write(log, "视频已回收，正在本机进行单镜质检")
+                            try:
+                                import shot_quality
+                                workflow = (extra.get("generation") or {}).get("workflow", "")
+                                qc = shot_quality.collect(manifest, proof, "音画" in workflow)
+                                if qc:
+                                    extra["shot_quality"] = qc
+                                    _write(log, f"单镜质检已记录 {len(qc['reports'])} 件，等待人工审核")
+                                if job["shot_id"]:
+                                    import shot_continuity
+                                    cross = shot_continuity.attempt(shot_continuity.collect, job, manifest, proof, qc)
+                                    if cross:
+                                        extra["continuity"] = cross
+                                        _write(log, f"跨镜头检查已记录 {len(cross)} 件")
+                            except (ImportError, OSError, RuntimeError, subprocess.SubprocessError, sqlite3.Error,
+                                    ValueError, TypeError, LookupError, ArithmeticError, AttributeError) as exc:
+                                _write(log, f"单镜质检不可用（{type(exc).__name__}），保留视频交人工审核")
+                            # 已回收生成结果，停机信号不能把它改判为可重试失败。
+                            if jobs.status_of(job["id"]) == "cancel_requested":
+                                raise Cancelled("视频质检期间收到取消请求")
                 if composing:
                     _check_composition_lease(job, wid)
             _write_terminal(jobs.succeed, job["id"], wid, jobfiles.relative(log_path), paths,

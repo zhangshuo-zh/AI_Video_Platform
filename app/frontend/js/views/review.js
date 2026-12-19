@@ -1,4 +1,5 @@
-import { artifactPreview, mediaLabel, mediaNotice, mediaPicker, reviewChecklist, reviewSelection } from '../review-media.js';
+import { seekMedia } from '../media-playback.js';
+import { artifactPreview, matchesVideoChoice, mediaLabel, mediaNotice, mediaPicker, reviewChecklist, reviewSelection } from '../review-media.js';
 import { bindCompositionActions, compositionActions, compositionOf, isCompositionReview,
   signatureBadge, wholeSignature } from '../composition-review.js';
 import { compositionPurpose } from '../timeline-media.js';
@@ -420,6 +421,9 @@ export default {
       rev = await api.jobReview(jobId, { signal });
       if (rev.project_id !== store.currentId) throw new Error('作业与当前项目不符，请从本项目选择。');
       target = reviewSelection(rev, returnContext?.artifactChoice || selectedFile);
+      const file = returnContext?.artifactChoice;
+      if (returnContext?.fromDesktop && (returnContext.episode !== rev.episode_id || returnContext.shot !== rev.shot_id
+          || !matchesVideoChoice(target, file))) throw new Error('原审核文件已变化，请回到分镜重新核对。');
       [cl, comp] = await Promise.all([
         target.anchor ? reviewChecklist(target, signal).catch(() => null) : null,
         compositionOf(rev, signal).catch(() => null),
@@ -536,7 +540,11 @@ export default {
     if (comp) bindCompositionActions(detail, comp, { signal, review: rev, issues,
       player: detail.querySelector('[data-issue-screen] video'),
       resume: returnContext?.projectId === store.currentId ? returnContext : null });
-    if (split && !returnContext) detail.scrollIntoView({ block: 'start' });
+    if (returnContext?.fromDesktop) {
+      const player = detail.querySelector('video');
+      seekMedia(player, returnContext.artifactChoice.time, signal);
+      (player || detail).scrollIntoView({ block: 'center' });
+    } else if (split && !returnContext) detail.scrollIntoView({ block: 'start' });
 
     // 勾清单只更新这一小块。短时间内点多项时按点击顺序写入，最后一次回执再恢复签字。
     const checks = detail.querySelector('[data-review-checks]');

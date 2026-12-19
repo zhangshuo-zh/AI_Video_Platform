@@ -79,7 +79,7 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
         return _mflux(job, params, outputs)
     if capability == "image" and provider in ("draw_things", "drawthings"):
         return _draw_things(job, params, outputs, model)
-    if capability == "image" and provider in ("comfyui", "comfy", "comfy-desktop"):
+    if capability in ("image", "video") and provider in ("comfyui", "comfy", "comfy-desktop"):
         return _comfyui(job, params, outputs, model)
     if capability == "text" and provider in ("ollama",):
         return _ollama(job, params, outputs, model)
@@ -102,7 +102,7 @@ def has_branch(capability: str, provider: str) -> bool:
     if capability == "text":
         return provider == "ollama"
     if capability == "video":
-        return provider in ("fastmetal", "mlx-video")
+        return provider in ("fastmetal", "mlx-video", "comfyui")
     if capability == "image":
         return provider in ("mflux", "draw_things", "comfyui")
     if capability == "tts":

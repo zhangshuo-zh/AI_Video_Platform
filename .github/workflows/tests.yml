@@ -189,7 +189,17 @@ jobs:
           python tools/platform_ui_browser_check.py --mutation grid
           python tools/notifications_browser_check.py
           python tools/ui_panels_browser_check.py
-          python tools/view_density_browser_check.py --extra-widths
+          python tools/view_density_browser_check.py --desktop --extra-widths --subpages
+          python tools/desktop_workspace_browser_check.py
+          python tools/desktop_preparation_browser_check.py
+          python tools/desktop_preparation_browser_check.py --mutation selection
+          python tools/desktop_preparation_browser_check.py --mutation stage
+          python tools/desktop_preparation_browser_check.py --mutation map
+          python tools/desktop_preparation_browser_check.py --mutation project
+          python tools/desktop_preparation_browser_check.py --mutation asset
+          python tools/desktop_preparation_browser_check.py --mutation writing
+          python tools/desktop_preparation_browser_check.py --mutation story
+          python tools/desktop_first_frame_browser_check.py --count 2
           python tools/ui_sample_browser_check.py
           python tools/production_consistency_browser_check.py
           python tools/shot_context_browser_check.py

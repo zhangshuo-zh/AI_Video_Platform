@@ -32,12 +32,33 @@ def read_recovery(conn: sqlite3.Connection, where: str, args: list[int]) -> Reco
     逐条失败留在历史，结果按链末计一次。待核对是原单的独立责任，不能被新单抹掉。
     只读取关联列，按自增 ID 正向传播，避免逐条递归和超长链的平方开销。
     """
-    rows = conn.execute(
+    return _classify({row["id"]: row for row in _attempts(conn, where, args)})
+
+
+def _attempts(conn: sqlite3.Connection, where: str, args: list[int]):
+    return conn.execute(
         f"""SELECT id, project_id, status, error_code, retry_of_job_id, superseded_by_job_id
               FROM job WHERE {where} AND (status IN ('failed', 'needs_attention')
                 OR retry_of_job_id IS NOT NULL OR superseded_by_job_id IS NOT NULL)
              ORDER BY id""", args)
-    records = {row["id"]: row for row in rows}
+
+
+
+def project_recovery(project_ids: list[int]) -> dict[int, dict[str, int]]:
+    """项目中心只需按项目计组，和生成中心筛选复用同一个判断。"""
+    from db import get_conn
+
+    if not project_ids:
+        return {}
+    buckets: dict[int, dict[int, sqlite3.Row]] = {pid: {} for pid in project_ids}
+    marks = ",".join("?" for _ in project_ids)
+    with get_conn() as conn:
+        for row in _attempts(conn, f"project_id IN ({marks})", project_ids):
+            buckets[row["project_id"]][row["id"]] = row
+    return {pid: _classify(rows).summary()["counts"] for pid, rows in buckets.items()}
+
+
+def _classify(records: dict[int, sqlite3.Row]) -> Recovery:
     # 兼容残缺的旧库。回指单向存在或一条旧单有多个后继时，不能替用户认定处理完成。
     broken = {row["retry_of_job_id"] for row in records.values()
               if row["retry_of_job_id"] in records

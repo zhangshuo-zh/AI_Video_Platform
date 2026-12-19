@@ -101,6 +101,8 @@ def check(c, token, out):
     assert c.eval("q('#sr-review').disabled && q('#sr-state').innerText.includes('仅文字')"), "文字模型误放行"
     c.eval("fill('#sr-model','mlx-video/wan2.2-i2v-a14b')")
     assert c.eval("q('#sr-state').innerText.includes('未传图') && q('#sr-slots').innerText.includes('暂无')")
+    # 先在桌面宽度完成下拉增强，再缩窄，覆盖原先偶发的像素宽度残留。
+    wait("!!q('#sr-model')?.closest('.fv-pick')")
     viewport(390)
     c.eval("document.documentElement.dataset.theme='night'")
     viewport(1280)

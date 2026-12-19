@@ -122,6 +122,8 @@ _COMFYUI = Adapter(
                 Param("image", "image", None,
                       note="参考底图（填入时自动切换为 LoadImage 图生图节点图）",
                       required=False),
+                Param("image2", "image", None, required=False, note="Qwen 2.1 或自定义 {{image2}}"),
+                Param("image3", "image", None, required=False, note="Qwen 2.1 或自定义 {{image3}}"),
                 Param("denoise", "float", 0.75, 0.05, 1.0,
                       note="图生图重绘强度（KSampler.denoise）",
                       required=False),

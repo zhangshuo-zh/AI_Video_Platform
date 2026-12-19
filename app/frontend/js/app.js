@@ -2,12 +2,13 @@
  * 应用入口：侧栏、命令面板、项目选择器、启动流程。
  * 页面内容全部由 router + views 负责，这里只管壳。
  */
+import { preparation } from './workspace/preparation.js';
 import { mountHelpTips } from './help-tips.js';
 import { MODULES, subIcon } from './modules.js';
 import { store } from './store.js';
 import { api } from './api.js';
 import { gotoEntry } from './goto.js';
-import { canVisit as allowed, renderView as goView, refreshView } from './router.js';
+import { canVisit as allowed, renderView as goView, refreshView, closeDesktopSession } from './router.js';
 import { escapeHtml, announce, setInert } from './util.js';
 import { applyPicks, restorePicks } from './pick.js';
 import { mountNotifications, stopNotifications } from './notifications.js';
@@ -132,12 +133,16 @@ function buildNav() {
 
 function goHashView(event) {
   if (event && event.newURL !== location.href) return;
-  const fallback = store.can('project:read') ? 'production' : 'overview';
+  const fallback = !preparation() && store.can('project:read') ? 'production' : 'overview';
   const [rawView, rawSub, deep] = (location.hash.replace('#', '') || fallback).split('/');
   const entry = MODULES.find((m) => m.id === rawView);
   const view = (entry && !allowed(entry)) ? 'overview' : rawView;
   const rawDeep = view === 'shot' && !deep && /^a[1-9]\d*$/.test(rawSub) ? rawSub : deep;
   const options = { param: undefined, fromHash: true, previousURL: event?.oldURL, requestedURL: event?.newURL };
+  if (view === 'production') {
+    options.param = !deep && rawSub || undefined;
+    return goView(view, options);
+  }
   if (view === rawView && rawSub !== undefined && rawSub !== '') options.sub = Number(rawSub);
   // a57 这种写法：只有数字部分认，别的都当没给（粘错地址不该渲染出一个空详情壳）
   if (view === rawView && ((/^a[1-9]\d*$/.test(rawDeep || '') && Number.isSafeInteger(Number(rawDeep.slice(1)))) || (view === 'assets' && rawDeep === 'anew'))) {
@@ -695,7 +700,12 @@ function setupPalette() {
     items[index]?.scrollIntoView({ block: 'nearest' });
   };
   const open = () => { pal.hidden = false; input.value = ''; render(); input.focus(); };
-  const close = () => { pal.hidden = true; };
+  const desktopSearch = document.getElementById('ws-palette');
+  desktopSearch?.addEventListener('click', open);
+  const close = () => {
+    pal.hidden = true;
+    if (desktopSearch?.offsetWidth) desktopSearch.focus({ preventScroll: true });
+  };
 
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -1168,8 +1178,7 @@ function setupTheme() {
   if (window.matchMedia) {
     const mql = window.matchMedia('(prefers-color-scheme: dark)');
     const handleSystemChange = (e) => {
-      let curMode = 'auto';
-      try { curMode = localStorage.getItem(THEME_KEY) || 'auto'; } catch { /* ignore */ }
+      const curMode = root.dataset.themeMode || 'auto';
       if (curMode === 'auto') {
         const nextTheme = e.matches ? 'night' : 'day';
         applyTheme(nextTheme, 'auto');
@@ -1310,6 +1319,7 @@ async function boot() {
     // 这条路只是把闸门盖上，页面还活着。不在这儿收掉通知轮询，它就会
     // 每 20 秒再吃一个 401、再派一次 app:unauthorized，一直转到人重新登录
     // 或关掉标签页（2026-11-11 审计 F-07 实测：过期后 22 秒仍有 1 次请求）。
+    closeDesktopSession();
     appStarted = false;      // worker 心跳那两条回调也据此停下
     stopNotifications();
     showGate('login', '登录会话已过期（默认 12 小时）。重新登录后回到原来这一页。');

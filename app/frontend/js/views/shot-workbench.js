@@ -1,10 +1,15 @@
+import { basis, gpuUsage } from '../production-cost-view.js';
+import { money, seconds } from '../production-units.js';
 import { bindPlayback, bindRangeMark, restorePosition, seekMedia, versionPosition } from '../media-playback.js';
 import { bindComparison, comparisonHtml, cutToolbar } from '../shot-comparison.js';
 import { boundedTrim } from '../cut-player.js';
 import { bindShotMedia, importedMediaLabel, shotMediaDialog } from '../shot-media.js';
 import { lazyModule } from '../lazy-module.js';
 import { artifactPreview, fileChoice, mediaLabel, mediaNotice, mediaPicker, reviewChecklist, reviewSelection,
-  videoArtifactIndex } from '../review-media.js';
+  matchesVideoChoice, videoArtifactIndex } from '../review-media.js';
+import { bindMotion, planHtml } from '../motion-workbench.js';
+import { bindContinuity, continuityHtml } from '../shot-continuity.js';
+import { shotQuality } from '../shot-quality.js';
 import { issuePanelHtml, bindReviewIssues } from '../review-issues.js';
 import { bindShotIssueWork } from '../issue-work.js';
 import { saveShotForm } from '../shot-edit.js';
@@ -53,6 +58,20 @@ function jobChip(job) {
   return chip(jobTone(job.status), jobLabel(job.status, job.status), job.error_message || '');
 }
 
+function shotMeter(j) {
+  const m = j.meter;
+  if (!m) return escapeHtml([j.elapsed_ms != null ? fmtMsSec(j.elapsed_ms) : '—',
+    j.cost_micros != null ? money(j.cost_micros) + (j.currency || '') : ''].filter(Boolean).join(' · '));
+  const cost = m.cost_micros == null ? '' : ` · ${escapeHtml(m.currency)} ${money(m.cost_micros)}`;
+  return `<div data-video-meter>${m.workflow ? '引擎' : '执行'} ${seconds(m.execution_us)}
+    ${m.workflow ? `<div>${gpuUsage(m.gpu)}</div>` : ''}
+    <div>${basis[m.basis]}${cost}</div>
+    <details><summary>计量明细</summary>整单 ${j.elapsed_ms == null ? '—' : fmtMsSec(j.elapsed_ms)}
+    · 平台等待 ${seconds(m.wait_us)} · 回传 ${seconds(m.transfer_us)}
+    ${m.hourly_micros ? ` · ${money(m.hourly_micros)} ${escapeHtml(m.currency || m.frozen_currency || '')}/时` : ''}
+    ${m.gpu ? `<div>${escapeHtml(m.gpu.device)} · 含设备上其他进程</div>` : ''}</details></div>`;
+}
+
 function jobRows(jobs, formalId) {
   if (!jobs.length) return '<p class="hint">这一镜还没有生成记录。</p>';
   return `<div class="table-wrap"><table>
@@ -61,15 +80,14 @@ function jobRows(jobs, formalId) {
       <td class="mono">#${j.job_id}${j.job_id === formalId ? ' ' + chip('green', '正式') : ''}</td>
       <td>${jobChip(j)}</td>
       <td><span class="hint">${escapeHtml(publicStatus(j.status))}</span></td>
-      <td class="hint">${escapeHtml(importedMediaLabel(j) || `${j.provider}／${j.model}`)}
+      <td class="hint">${escapeHtml(j.meter?.workflow || importedMediaLabel(j) || `${j.provider}／${j.model}`)}
         <div class="hint">${escapeHtml(j.execution_mode)}</div></td>
       <td>${artifactPreview(j)}${mediaLabel(j)}</td>
       <td>${j.block_reason && j.sign?.decision === 'approved' ? chip('amber', '需复核', j.block_reason)
         : j.sign ? chip(j.sign.decision === 'approved' ? 'green' : 'red',
         j.sign.decision === 'approved' ? '通过' : '未通过',
         `${j.sign.signed_by} · ${j.sign.signed_at}`) : '<span class="hint">当版未签</span>'}</td>
-      <td class="hint">${j.elapsed_ms ? Math.round(j.elapsed_ms / 1000) + 's' : '—'}
-        ${j.cost_micros ? ' · ' + (j.cost_micros / 1e6).toFixed(2) + (j.currency || '') : ''}</td>
+      <td class="hint">${shotMeter(j)}</td>
     </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -375,7 +393,7 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
       <option value="" disabled ${target ? '' : 'selected'}>选择一个版本</option>
       ${candidates.map((j) => `<option value="${j.job_id}" ${target?.job_id === j.job_id ? 'selected' : ''}
         ${j.capability === 'video' && videoArtifactIndex(j) >= 0 ? 'data-playable' : ''}>
-        #${j.job_id} · ${j.capability === 'image' ? '关键帧' : '视频'} · ${escapeHtml(importedMediaLabel(j) || j.model)}</option>`).join('')}
+        #${j.job_id} · ${j.capability === 'image' ? '关键帧' : '视频'} · ${escapeHtml(j.meter?.workflow || importedMediaLabel(j) || j.model)}</option>`).join('')}
     </select></label>` : '<p class="hint">还没有可审核的产物。</p>'}
     ${mediaPicker(target)}
     ${target?.anchor ? chip(sign?.decision === 'approved' && !target.block_reason ? 'green' : 'amber',
@@ -388,6 +406,8 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
     ${target?.anchor ? `<div id="sw-review-target" class="sd-columns" data-review-job="${target.job_id}">
       <div class="sd-screen">
       <div class="sw-review-preview" data-issue-screen>${artifactPreview(target, true)}</div>
+      ${playable ? continuityHtml(target, store.can('job:submit') && store.can('job:read')) : ''}
+      ${playable ? shotQuality(target) : ''}
       ${issuePanelHtml(target)}
       ${playable ? frameCaptureControls(d, 'review', target, stageVideoIndex(d) >= 0 ? '-review' : '') : ''}
       ${sign?.note ? `<p class="sw-review-note">审核意见 · ${reviewNoteHtml(sign.note, sign)}</p>` : ''}
@@ -527,6 +547,11 @@ export default {
       .find((job) => job.job_id === wanted && job.status === 'succeeded');
     const choice = fileChoice(entry?.segmentReturn) || entry?.artifactChoice || entry?.reviewReturn?.artifactChoice;
     const reviewTarget = reviewSelection(wantedJob, choice, d.review.signs);
+    if (entry?.fromDesktop && choice && !matchesVideoChoice(reviewTarget, choice)) {
+      return `<section class="view on"><div class="card"><div class="empty" role="alert">
+        <p>原工作台文件已变化，请回到分镜重新核对。</p>
+        <button class="btn" id="sw-back">回到分镜列表</button></div></div></section>`;
+    }
     const comparisons = d.videos.jobs.map(j => j === wantedJob ? reviewTarget : j)
       .filter(j => videoArtifactIndex(j) >= 0);
     const reviewing = ['review', 'compare'].includes(entry?.focus);
@@ -574,6 +599,7 @@ export default {
         <strong>${SHOT_TASK_GROUPS[work.group]} · 第 ${work.seq} 镜</strong>
         <button type="button" class="btn primary" id="sw-next-task">继续下一镜</button>
         <span role="status" id="sw-task-status"></span></div>` : ''}
+      ${!entry?.reviewReturn && !reviewing ? planHtml(d.video_plan) : ''}
       ${currentJob ? section('当前作业', `<p>#${currentJob.job_id} · ${jobChip(currentJob)}</p>
         <button type="button" class="btn" data-task-job="${currentJob.job_id}">查看作业与诊断</button>`) : ''}
       ${store.can('job:submit') && store.can('job:read')
@@ -751,6 +777,11 @@ export default {
       });
     });
     segment?.addEventListener('click', () => openSegment());
+    bindContinuity(reviewHost, currentShotData, reviewTarget, signal, (mark, repair) => {
+      markedRange = mark;
+      if (repair) openSegment();
+      else playReviewMark(reviewVideo, mark.start, mark.end);
+    }, () => selectReviewVersion(jobId, null, { jobId, version: reviewTarget.artifact_version, index: reviewTarget.media_index }));
     if (segment && entry?.segmentReturn && entry.jobId === jobId) {
       setShotEntry({ ...getShotEntry(), segmentReturn: null, artifactChoice: fileChoice(entry.segmentReturn) });
       void openSegment(entry.segmentReturn);
@@ -885,7 +916,7 @@ export default {
       go({ module: 'assets', sub: 0, asset_id: Number(b.dataset.asset) });
     }));
     root.querySelector('#sw-back')?.addEventListener('click', () => {
-      if (root.querySelector('#sw-next-task')) { go({ module: 'production' }); return; }
+      if (root.querySelector('#sw-next-task')) { go({ module: 'production', param: 'tasks' }); return; }
       const returnContext = getShotEntry()?.reviewReturn;
       if (returnContext?.origin === 'issue') go({ module: 'review', sub: 1, episode_id: returnContext.episodeId,
         job_id: returnContext.jobId, reviewReturn: returnContext });
@@ -894,6 +925,32 @@ export default {
       else if (returnContext) go({ module: 'review', sub: 1, job_id: returnContext.compositionJobId,
         reviewReturn: returnContext });
       else go({ module: 'writing', sub: 2 });
+    });
+    const readMotion = bindMotion(root, currentShotData, signal);
+    root.querySelector('#sw-apply-plan')?.addEventListener('click', async event => {
+      const shotId = currentShotData.shot_id, plan = readMotion();
+      if (!plan?.ready) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const check = await api.precheckShot(shotId, plan.route);
+        if (!current()) return;
+        if (check.status === '阻塞') {
+          shotToast(check.items.filter(i => i.level === '阻塞').map(i => i.text).join(' · '));
+          return;
+        }
+        const { params, prompt } = plan;
+        if (plan.workflow === 'ltx-av') params.workflow_json = JSON.stringify(await api.comfyuiLtxWorkflow());
+        if (!current()) return;
+        go({ module: 'generate', jobPrefill: { projectId, episodeId, shotId: Number(shotId),
+          capability: 'video', sceneKey: 'shot_video', requireReferenceImage: true,
+          requireLastFrame: Boolean(params.last_frame_image), prompt, params,
+          template: { ...plan.route, params } } });
+      } catch (err) {
+        if (current()) shotToast('无法预填推荐方案，' + err.message, 'err');
+      } finally {
+        if (current()) button.disabled = false;
+      }
     });
     root.querySelector('#sw-generate')?.addEventListener('click', async () => {
       const shotId = currentShotData.shot_id;

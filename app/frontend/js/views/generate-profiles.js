@@ -34,9 +34,10 @@ export function bindJobProfiles({
     const cap = root.querySelector('#pf-capability').value;
     const idx = root.querySelector('#pf-route').value;
     const chosen = idx !== '' ? optionsFor(cap, null)[Number(idx)] : null;
-    const show = cap === 'image' && chosen?.provider === 'comfyui';
+    const show = ['image', 'video'].includes(cap) && chosen?.provider === 'comfyui';
     tools.hidden = !show;
-    if (!show) return;
+    ckptSel.hidden = cap === 'video';
+    if (!show || ckptSel.hidden) return;
     let parsed = {};
     try {
       const raw = JSON.parse(root.querySelector('#pf-params').value || '{}');
@@ -245,7 +246,7 @@ export function bindJobProfiles({
       try {
         const pf = await api.comfyuiPreflight({
           workflow_json: wfStr,
-          checkpoint: root.querySelector('#pf-comfy-ckpt')?.value?.trim() || '',
+          checkpoint: root.querySelector('#pf-comfy-ckpt:not([hidden])')?.value?.trim() || '',
         });
         if (pf.ok) {
           const ph = (pf.placeholders || []).length ? `，识别占位符：${pf.placeholders.join(', ')}` : '';

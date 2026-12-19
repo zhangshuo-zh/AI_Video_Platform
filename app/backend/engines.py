@@ -442,6 +442,8 @@ def _probe_now(engine_code: str, address: str,
     described = _describe(engine_code, info["payload"])
     values = {**base, "model": described["model"],
               "models": described["models"], "keys": len(info["payload"])}
+    if engine_code == "comfyui" and "vram_total" in described:
+        values["vram_total"] = described["vram_total"]
     return EngineStatus("ok", described["detail"], values)
 
 
@@ -461,7 +463,7 @@ def _describe(engine_code: str, payload: dict) -> dict:
         system = payload.get("system")
         system = system if isinstance(system, dict) else {}
         version = str(system.get("comfyui_version") or "")
-        devices = system.get("devices")
+        devices = payload.get("devices") or system.get("devices")
         devices = devices if isinstance(devices, list) else []
         vram_total = vram_free = None
         if devices and isinstance(devices[0], dict):
@@ -482,7 +484,12 @@ def _describe(engine_code: str, payload: dict) -> dict:
             bits.append(f"显存 {vram_total / 1024 ** 3:.1f} GB{used}")
         if not version and not devices:
             bits.append("自述里读不到版本与设备（老版本？）")
-        return {"model": "", "models": [], "detail": "，".join(bits)}
+        result: dict = {"model": "", "models": [], "detail": "，".join(bits)}
+        # 旧版 system.memory 可能是系统内存，不能拿它给视频显存预估兜底。
+        if (devices and isinstance(devices[0], dict) and devices[0].get("type") in ("cuda", "rocm", "xpu")
+                and type(vram_total) is int and 0 < vram_total < 2**60):
+            result["vram_total"] = vram_total
+        return result
     if engine_code == "ollama":
         rows = payload.get("models")
         names = [str(m.get("name")) for m in rows

@@ -1,3 +1,5 @@
+import { openImageGallery } from '../ui/image-gallery.js';
+import { assetReadiness } from './asset-readiness.js';
 import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
@@ -15,6 +17,12 @@ export function referenceActions(path, purpose, canEdit, canUse, fixedSlot = fal
   const useHtml = canUse ? `<button class="btn xs" data-reference-use="${encoded}">用作镜头首帧</button>` : '';
   if (!purposeHtml && !useHtml) return '';
   return `<div class="asset-ref-actions">${purposeHtml}${useHtml}</div>`;
+}
+
+export function openAssetGallery(asset, variants, formId, path, signal) {
+  const { images } = assetReadiness({ ...asset, library_forms:variants });
+  const selected = images.find(i => i.id === formId && '/files/' + i.path === path);
+  if (selected) return openImageGallery(asset.name, images, selected, signal);
 }
 
 export function openReferenceImage(path, alt) {

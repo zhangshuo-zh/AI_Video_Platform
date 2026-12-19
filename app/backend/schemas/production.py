@@ -59,17 +59,33 @@ class ProductionOverview(BaseModel):
 
 
 
-class ProductionStage(BaseModel):
-    key: str
-    label: str = ""
-    entry: ProductionEntry | None = None
-    status: str = ""
+class StageNumbers(BaseModel):
     done: int = 0
     total: int = 0
     pending: int = 0
     failed: int = 0
     blocked: int = 0
+
+
+class ProductionStage(StageNumbers):
+    key: str
+    label: str = ""
+    entry: ProductionEntry | None = None
+    status: str = ""
     note: str = ""
+
+
+class EpisodeStageNumbers(StageNumbers):
+    episode_id: int
+    status: str
+    note: str
+
+
+class ProjectStage(StageNumbers):
+    key: str
+    completed_episodes: int
+    attention_episodes: int
+    per_episode: list[EpisodeStageNumbers]
 
 
 
@@ -184,6 +200,8 @@ class ProductionMoney(BaseModel):
     by_currency: dict[str, float] = Field(default_factory=dict, description="币种对应主单位金额，分币种独立累计后保留至多四位小数")
     unpriced_cloud: int = 0
     by_currency_micros: dict[str, int] = Field(default_factory=dict)
+    known_micros: dict[str, int] = Field(default_factory=dict)
+    pending_micros: dict[str, int] = Field(default_factory=dict)
     result_attention: int = 0
     pending_cloud: int = 0
     cost_scope: str = ""
@@ -192,6 +210,7 @@ class ProductionMoney(BaseModel):
 
 
 class VideoSample(BaseModel):
+    profile: str | None = None
     mode: str
     provider: str
     model: str
@@ -212,6 +231,20 @@ class ForecastGroup(VideoSample):
     cost_micros: int | None
     currency: str | None
     basis: str | None
+
+
+class VideoBudgetIn(BaseModel):
+    """只接收影响规格的参数，不接收客户端报价、耗时与显存读数。"""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    instance_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    segment: bool = False
+    last_frame: bool = False
+    width: int = Field(default=1280, ge=256, le=4096)
+    height: int = Field(default=704, ge=256, le=4096)
+    frames: int = Field(default=49, ge=1, le=513)
+    fps: int = Field(default=16, ge=1, le=60)
+    steps: int = Field(default=20, ge=2, le=150)
+    workflow_json: str = Field(default="", max_length=262144)
 
 
 class VideoForecast(BaseModel):
@@ -268,6 +301,7 @@ class ProductionStats(BaseModel):
 class ProjectProductionOut(BaseModel):
     overview: ProductionOverview
     board: ProductionBoard
+    project_stages: list[ProjectStage] | None = None
     stats: ProductionStats
     # 这两项是**常量清单**（产线阶段表与对外状态词），随响应一起下发是为了
     # 让界面不用再抄一份；它们不由用户数据驱动。

@@ -2,6 +2,7 @@
 import { api, get, request, send } from './api.js';
 import { gotoEntry } from './goto.js';
 import { mediaKind, previewMedia } from './media-preview.js';
+import { clipForm } from './motion-workbench.js';
 import { requestKey } from './request-key.js';
 import { shotContext, videoPrompt } from './shot-context.js';
 import { store } from './store.js';
@@ -9,7 +10,7 @@ import { bindModalDismiss } from './util.js';
 import { bindComparison, generationFrames } from './video-forecast.js';
 import { releaseMedia } from './video-frames.js';
 
-function segmentForm() {
+function segmentForm(plan) {
   return `<div class="sr-layout">
     <section>
       <div class="sr-row"><strong>原片</strong><span class="hint" id="sr-info"></span></div>
@@ -24,6 +25,7 @@ function segmentForm() {
         <label>结束帧 <input class="ctl" id="sr-out" type="number" min="1"><button class="btn sm" id="sr-set-out" type="button">以当前帧结束</button></label>
       </div>
       <div class="sr-row"><strong id="sr-range" role="status"></strong><button class="btn sm" id="sr-anchors">提取首尾帧</button></div>
+      ${clipForm(plan)}
       <div id="sr-images" hidden>
         <div class="sr-pair"><a download><img alt="选段首帧">下载首帧</a><a download><img alt="选段尾帧">下载尾帧</a></div>
         <button class="btn" id="sr-generate">用首尾帧生成片段 →</button>
@@ -95,7 +97,7 @@ export async function openSegmentRework(root, { shot, job, index, time, playback
     }
   } catch (e) { if (active()) message(e.message, true); return; }
   message();
-  body.innerHTML = segmentForm();
+  body.innerHTML = segmentForm(shot.video_plan);
   const { fps, frame_count: total, width, height, replacement_jobs: jobs } = info;
   const source = q('#sr-source'), first = q('#sr-in'), last = q('#sr-out');
   const candidate = q('#sr-candidate'), file = q('#sr-file'), trim = q('#sr-trim');
@@ -185,8 +187,11 @@ export async function openSegmentRework(root, { shot, job, index, time, playback
   }
   q('#sr-info').textContent = `${width} × ${height} · ${Number(fps.toFixed(3))} fps · ${total} 帧`;
   first.max = last.max = total;
-  first.value = resume ? resume.start_frame + 1 : frameAt(playback?.start ?? time);
-  last.value = resume?.end_frame ?? (playback?.end > playback?.start
+  const exact = Number.isInteger(playback?.startFrame) && Number.isInteger(playback.endFrame)
+    && Math.abs(playback.fps - fps) < .0001 && playback.startFrame >= 0 && playback.endFrame <= total
+    && playback.startFrame < playback.endFrame;
+  first.value = resume ? resume.start_frame + 1 : exact ? playback.startFrame + 1 : frameAt(playback?.start ?? time);
+  last.value = resume?.end_frame ?? (exact ? playback.endFrame : playback?.end > playback?.start
     ? Math.max(+first.value, Math.min(total, Math.ceil(playback.end * fps))) : total);
   source.onloadedmetadata = () => seek(+first.value);
   source.ontimeupdate = source.onseeked = position;
@@ -204,6 +209,21 @@ export async function openSegmentRework(root, { shot, job, index, time, playback
     stop = markOut() / fps;
     source.play().catch(e => message(e.message, true));
   };
+  q('#sr-save-motion')?.addEventListener('click', async () => {
+    if (!valid() || count() < 2) return message('请至少选择两帧有效画面。', true);
+    const label = q('#sr-label').value.trim();
+    if (!label) return message('请为动作片段命名。', true);
+    lock(true);
+    try {
+      await send('POST', url + '/motions', { ...range(), label, code: q('#sr-cue').value,
+        purpose: q('#sr-purpose').value }, opts);
+      if (active()) message('已收藏到项目动作库，可在待生成镜头中查看。');
+    } catch (e) {
+      if (active()) message(e.message, true);
+    } finally {
+      if (active()) lock(false);
+    }
+  });
   q('#sr-anchors').onclick = async () => {
     const seq = ++token;
     const btn = q('#sr-anchors');

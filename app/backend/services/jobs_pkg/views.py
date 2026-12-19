@@ -41,7 +41,7 @@ def job_comfyui_workflow(job) -> dict:
 
     from runners_pkg.image import _comfyui_workflow_payload
     workflow = _comfyui_workflow_payload(job["prompt_snapshot"] or "",
-                                         json_loads_dict(job["params_json"]))
+                                         json_loads_dict(job["params_json"]), video=job["model_code"] == "comfyui-video")
     return {"job_id": job["id"], "has_live_file": False,
             "endpoint": "", "workflow": workflow}
 
@@ -72,7 +72,17 @@ def job_detail_view(job) -> dict:
         "running_seconds": _seconds_since(job["started_at"])
         if job["status"] in ("starting", "running", "cancel_requested") else None,
     })
-    if out["engine_instance_id"] and job["started_at"] and job["finished_at"]:
+    from shot_generation import measurements
+    from services.production_pkg.metering import execution_amount, rounded
+
+    meter = measurements(job["resources_json"])
+    if meter["frozen"]:
+        rate, ms = meter["hourly_micros"], meter["execution_ms"]
+        if rate and ms:
+            out.update(rental_cost_micros=rounded(execution_amount(rate, ms * 1000)),
+                       rental_currency=meter["currency"], rental_gpu_name=meter["gpu_name"],
+                       rental_hourly_price_micros=rate)
+    elif out["engine_instance_id"] and job["started_at"] and job["finished_at"]:
         instance = engine_instances.instance(out["engine_instance_id"])
         if instance is not None and (instance["hourly_price_micros"] or 0) > 0:
             try:
@@ -156,6 +166,9 @@ def retry_preview(job_id: int) -> dict:
         warning = "这条云端作业没有计价快照；重试仍不会自动补价，请先核对。"
     else:
         warning = "本地重试不计费，但会再占一次本机队列。"
+    if job["model_code"] == "comfyui-video":
+        warning = ("有任务编号时优先在原实例取回视频，队列和历史均无记录时停止。"
+                   "引擎已明确执行失败或尚未接单时才重新提交。云主机仍按使用时长计费。")
     if submission_uncertain:
         uncertain_tip = "上次 ComfyUI 提交未确认（引擎可能已接单但断连），请先核对 ComfyUI 队列确认无重复任务；确认重试将重新提交一次执行。"
         warning = f"{uncertain_tip} {warning}".strip()

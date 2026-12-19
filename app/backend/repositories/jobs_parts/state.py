@@ -16,6 +16,16 @@ _SAMPLE = """json_set(resources_json, '$.progress_signal',
 
 class JobsStateMixin:
 
+    def save_continuity(self, job, index: int, report: dict) -> bool:
+        """只更新同一件媒体的质检记录，拒绝并发旧结果覆盖。"""
+        with get_conn() as conn:
+            return conn.execute("""
+                UPDATE job SET resources_json=json_set(resources_json, ?, json(?))
+                WHERE id=? AND project_id=? AND shot_id=? AND status='succeeded'
+                  AND result_paths_json=? AND resources_json=?""",
+                (f'$.continuity."{index}"', json.dumps(report, ensure_ascii=False), job["id"], job["project_id"],
+                 job["shot_id"], job["result_paths_json"], job["resources_json"])).rowcount == 1
+
     def record_progress(self, job_id: int, worker_id: str, phase: str, value: int) -> bool:
         if phase not in ("encode", "inference", "download"):
             return False

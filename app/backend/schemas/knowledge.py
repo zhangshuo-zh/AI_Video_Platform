@@ -78,7 +78,18 @@ class StyleAffixOut(BaseModel):
     updated_at: str
 
 
+class ConsistencyEvidence(BaseModel):
+    version: str = ""
+    episode_id: int | None = None
+    kind: str = ""
+    line: int | None = None
+    asset_ids: list[int] = Field(default_factory=list)
+    token: str = ""
+
+
 class ConsistencyIssueOut(BaseModel):
+    evidence: ConsistencyEvidence = Field(default_factory=ConsistencyEvidence)
+    historical: bool = False
     id: int
     project_id: int
     issue_key: str
@@ -110,3 +121,4 @@ class ConsistencyScanOut(BaseModel):
 
 class ConsistencyResolveIn(BaseModel):
     action: Literal["adopt", "ignore", "reopen"]
+    expected_token: str | None = Field(default=None, max_length=80)

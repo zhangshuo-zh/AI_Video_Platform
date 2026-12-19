@@ -8,14 +8,14 @@ import numpy as np
 
 def canonical(gray, quad):
     """Texture along the object, independent of its rotation and screen scale."""
-    dest = np.float32([[0, 0], [31, 0], [31, 63], [0, 63]])
-    warp = cv.getPerspectiveTransform(np.float32(quad), dest)
+    dest = np.asarray([[0, 0], [31, 0], [31, 63], [0, 63]], dtype=np.float32)
+    warp = cv.getPerspectiveTransform(np.asarray(quad, dtype=np.float32), dest)
     return cv.warpPerspective(gray, warp, (32, 64), flags=cv.INTER_LINEAR)
 
 
 def _features(gray, quad):
     mask = np.zeros_like(gray)
-    cv.fillConvexPoly(mask, np.int32(np.rint(quad)), 255)
+    cv.fillConvexPoly(mask, np.asarray(np.rint(quad), dtype=np.int32), 255)
     mask = cv.dilate(mask, np.ones((5, 5), np.uint8))
     pts = cv.goodFeaturesToTrack(gray, 72, 0.012, 3, mask=mask, blockSize=5)
     return pts
@@ -26,13 +26,13 @@ def _advance(before, after, quad):
     pts = _features(before, quad)
     if pts is None or len(pts) < 5:
         return None
-    opts = dict(
+    opts: dict = dict(
         winSize=(19, 19),
         maxLevel=3,
         criteria=(cv.TERM_CRITERIA_EPS | cv.TERM_CRITERIA_COUNT, 24, 0.02),
     )
-    dest, ok, err = cv.calcOpticalFlowPyrLK(before, after, pts, None, **opts)
-    back, reverse, _ = cv.calcOpticalFlowPyrLK(after, before, dest, None, **opts)
+    dest, ok, err = cv.calcOpticalFlowPyrLK(before, after, pts, np.empty_like(pts), **opts)
+    back, reverse, _ = cv.calcOpticalFlowPyrLK(after, before, dest, np.empty_like(dest), **opts)
     fb = np.linalg.norm(back - pts, axis=2)
     good = ((ok > 0) & (reverse > 0) & (fb <= 1.8) & (err <= 33)).ravel()
     if good.sum() < 4:
@@ -68,14 +68,14 @@ def _align(gray, seed, q):
     # forcing the orientation of the first frame on a rotating sword.
     w, h = 32, 64
     pad = 7
-    dest = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]]) + pad
+    dest = np.asarray([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32) + pad
     m = cv.getPerspectiveTransform(q, dest)
     tile = cv.warpPerspective(gray, m, (w + 2 * pad, h + 2 * pad))
     score = cv.matchTemplate(tile, seed, cv.TM_CCOEFF_NORMED)
     _, peak, _, (x, y) = cv.minMaxLoc(score)
     if peak > 0.57 and seed.std() > 7 and abs(x - pad) < pad and abs(y - pad) < pad:
         translated = cv.perspectiveTransform(
-            (dest + np.float32([x - pad, y - pad]))[None], np.linalg.inv(m)
+            (dest + np.asarray([x - pad, y - pad], dtype=np.float32))[None], np.linalg.inv(m)
         )[0]
         delta = (translated - q).mean(axis=0)
         q = q + delta * min(0.62, 3 / max(0.01, float(np.linalg.norm(delta))))
@@ -86,14 +86,14 @@ def _within(q, shape):
     h, w = shape
     if not np.isfinite(q).all():
         return False
-    frame = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
+    frame = np.asarray([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
     overlap, _ = cv.intersectConvexConvex(q, frame)
     return overlap >= 0.48 * cv.contourArea(q)
 
 
 def _pass(frames, start, stop, step, quad):
     prev = cv.cvtColor(frames[start], cv.COLOR_RGB2GRAY)
-    q = np.float32(quad)
+    q = np.asarray(quad, dtype=np.float32)
     ref = canonical(prev, q)
     start_area = cv.contourArea(q)
     prev_tiny = cv.resize(prev, (48, 32), interpolation=cv.INTER_AREA)
@@ -148,7 +148,7 @@ def smooth(poses, anchors, amount):
 
 
 def follow(frames, marks, strength):
-    anchors = {m["frame"]: np.float32(m["corners"]) for m in marks}
+    anchors = {m["frame"]: np.asarray(m["corners"], dtype=np.float32) for m in marks}
     n = len(frames)
     observations: list = [[] for _ in range(n)]
     ordered = sorted(anchors)
@@ -208,9 +208,9 @@ def couple_guard(frames, tracks):
         if h["state"] not in ("ok", "anchor") or h["score"] < 0.62:
             anchor = None
             continue
-        q = np.float32(h["corners"])
+        q = np.asarray(h["corners"], dtype=np.float32)
         if g["state"] in ("ok", "anchor"):
-            edge = np.float32(g["corners"])
+            edge = np.asarray(g["corners"], dtype=np.float32)
             if (
                 np.linalg.norm(q[2:].mean(axis=0) - edge.mean(axis=0))
                 < np.linalg.norm(q[0] - q[1]) * 1.25
@@ -232,14 +232,14 @@ def couple_guard(frames, tracks):
         prev = guard[i - 1]
         if prev["state"] not in ("ok", "anchor", "linked"):
             continue
-        old = canonical(cv.cvtColor(frames[i - 1], cv.COLOR_RGB2GRAY), np.float32(prev["corners"]))
+        old = canonical(cv.cvtColor(frames[i - 1], cv.COLOR_RGB2GRAY), np.asarray(prev["corners"], dtype=np.float32))
         support = _neighbor_support(old, tile)
         # A small shift in the initial two clicks can put the last patch on a
         # glint. Require corroboration from a second, already accepted observation.
         if 0.30 <= support < 0.39 and i >= 2 and prev["state"] == "linked":
             older = guard[i - 2]
             prior = canonical(
-                cv.cvtColor(frames[i - 2], cv.COLOR_RGB2GRAY), np.float32(older["corners"])
+                cv.cvtColor(frames[i - 2], cv.COLOR_RGB2GRAY), np.asarray(older["corners"], dtype=np.float32)
             )
             second = _similarity(prior, tile)
             if second >= 0.4 and cv.absdiff(prior, tile).mean() < 39:

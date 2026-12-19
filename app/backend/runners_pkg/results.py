@@ -86,6 +86,8 @@ def provider_receipt(spec: RunSpec, *, private_values: tuple[str, ...] = ()) -> 
     if isinstance(keep.get("error"), dict):
         error = keep["error"]
         keep["error"] = {"code": error.get("code"), **diagnostics(error)}
+    if spec.runner == "comfyui" and isinstance(raw.get("comfy_metrics"), dict):
+        keep["comfy_metrics"] = raw["comfy_metrics"]
     if spec.runner == "comfyui" and isinstance(raw.get("prompt_id"), str) and raw["prompt_id"]:
         keep["prompt_id"] = keep["request_id"] = raw["prompt_id"]
     return keep

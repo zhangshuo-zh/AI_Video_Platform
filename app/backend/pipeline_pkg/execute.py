@@ -52,6 +52,10 @@ def _missing_image_params(capability: str, params: dict) -> list[str]:
     model = next((m for m in got["adapter"].models if m.code == got["model"]), None)
     if model is None:
         return []
+    if (model.code == "comfyui-video" and not (params.get("image") or "").strip()
+            and (not (params.get("workflow_json") or "").strip() or "{{image}}" in params["workflow_json"]
+                 or "__UPLOADED_IMAGE__" in params["workflow_json"])):
+        return ["image"]
     # 空字符串也算没给：模板里可能写着 `"image": ""` 占位，
     # 那不是路径，交给白名单去拒只会得到一句看不懂的话。
     return [p.name for p in model.params

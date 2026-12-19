@@ -4,9 +4,9 @@ from __future__ import annotations
 from repositories.content import episodes
 from repositories.production import production
 
-from .state import DOING, DONE, FAILED, NEEDS, PENDING, _stage
+from .state import DOING, DONE, FAILED, NEEDS, PENDING, STAGES, _stage
 from .audio import _audio_wired, audio_stage
-from .episode_progress import episode_progress
+from .episode_progress import EpisodeProgress, episode_progresses
 from .handoffs import production_handoffs
 from .delivery import delivery_stages, episode_deliveries
 
@@ -19,18 +19,68 @@ def episode_board(project_id: int, episode_id: int, *, include_shot_tasks: bool 
         return {"episode_id": episode_id, "stages": [], "next_tasks": [],
                 "error": "这一集不属于该项目"}
 
-    docs = production.documents_by_kind(episode_id)
-    doc_total = sum(docs.values())
-    runs = production.extraction_runs(episode_id)
-    progress = episode_progress(project_id, episode_id)
-    checks = production.attention_jobs(project_id, episode_id)
-    attention = len(checks)
-    audio = production.audio_status(episode_id)
-    comp = delivery if delivery is not None else episode_deliveries(project_id, episode_id).get(episode_id)
-    if comp is None:
-        return {"episode_id": episode_id, "stages": [], "next_tasks": [], "error": "这集已删除"}
-    audio_wired = _audio_wired()
+    deliveries = ({episode_id: delivery} if delivery is not None
+                  else episode_deliveries(project_id, episode_id))
+    return production_boards(project_id, [episode], deliveries, episode_id, include_shot_tasks)[0]
 
+
+def production_boards(project_id: int, episode_rows: list, deliveries: dict[int, dict],
+                      current_id: int | None, include_shot_tasks: bool,
+                      *, project_scope: bool = False, audio_wired: dict | None = None) -> tuple[dict, list[dict]]:
+    """项目和单集共用阶段判定。只交接目标集的逐镜任务，其他集仅保留统计。"""
+    rows = {int(e["id"]): e for e in episode_rows
+            if e["project_id"] == project_id and e["id"] in deliveries
+            and (project_scope or e["id"] == current_id)}
+    current: dict = {"stages": [], "next_tasks": []}
+    if current_id is not None and current_id not in rows:
+        current.update(episode_id=current_id, error="这一集不属于该项目或已删除")
+    if not rows:
+        return current, []
+    ids = list(rows)
+    docs = production.documents_by_episode(ids)
+    runs = production.extractions_by_episode(ids)
+    progress = episode_progresses(project_id, ids)
+    checks = production.attention_by_episode(project_id, ids)
+    audio = production.audio_by_episode(ids)
+    wired = _audio_wired() if audio_wired is None else audio_wired
+    groups: dict[str, list[dict]] = {s["key"]: [] for s in STAGES}
+    for eid, episode in rows.items():
+        board = _build_board(episode, docs[eid], runs[eid], progress[eid], checks[eid],
+                             audio[eid], deliveries[eid], wired, include_shot_tasks and eid == current_id)
+        if eid == current_id:
+            current = board
+        if project_scope:
+            for stage in board["stages"]:
+                row = {k: stage[k] for k in ("status", "done", "total", "pending", "failed", "blocked", "note")}
+                groups[stage["key"]].append({"episode_id": eid, **row})
+    if not project_scope:
+        return current, []
+    referenced: set[int] = set()
+    missing: set[int] = set()
+    for item in progress.values():
+        referenced.update(item.assets)
+        missing.update(item.incomplete_assets)
+    return current, [_rollup(key, items, referenced, missing) for key, items in groups.items()]
+
+
+def _rollup(key: str, items: list[dict], referenced: set[int], missing: set[int]) -> dict:
+    """项目资产按 ID 取并集。任一分集缺所需形态或用途，该资产仍待补。"""
+    totals = {field: sum(item[field] for item in items)
+              for field in ("done", "total", "pending", "blocked", "failed")}
+    if key == "assets":
+        totals.update(done=len(referenced - missing), total=len(referenced), pending=len(missing))
+    complete = sum(row["status"] == DONE for row in items)
+    attention = sum(row["status"] in (FAILED, NEEDS) or bool(row["blocked"] or row["failed"])
+                    for row in items)
+    return dict(key=key, **totals, completed_episodes=complete, attention_episodes=attention,
+                per_episode=items)
+
+
+def _build_board(episode, docs: dict, runs: dict, progress: EpisodeProgress, checks: dict, audio: dict,
+                 comp: dict, audio_wired: dict, include_shot_tasks: bool) -> dict:
+    episode_id = int(episode["id"])
+    doc_total = sum(docs.values())
+    attention = len(checks)
     total_shots = progress.total
 
     # 1) 剧本创作：有文档就算起步，有剧本正文才算能往下走
@@ -143,8 +193,7 @@ def project_overview(project_id: int, *, current_episode_id: int | None = None,
                      episode_rows: list | None = None, deliveries: dict[int, dict] | None = None) -> dict:
     """项目层概览：几集、几镜、进度分布、当前制作集。
 
-    每集的九阶段不在这里逐集算（一季 20 集就是 20 次聚合读）；
-    项目层只给"每集走到哪一步"的一个粗粒度结论，点开某一集才算细的。
+    有片按历史产出统计。另按需调用 production_boards 批量计算各集当前阶段。
     """
     rows = episode_rows if episode_rows is not None else episodes.list_by_project(project_id)
     progress = production.episode_progress(project_id)

@@ -4,7 +4,7 @@
 #wb-panel p,#wb-panel figcaption { font-size:13px; opacity:.82 }
 .wb-line { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:10px 0 }
 .wb-line > span:first-child { flex:1; min-width:140px }
-.wb-grid { display:grid; grid-template-columns:minmax(0,1.42fr) minmax(300px,1fr); gap:16px; align-items:start }
+#wb-panel .wb-grid { display:grid; grid-template-columns:minmax(0,1.42fr) minmax(300px,1fr); gap:16px; align-items:start }
 .wb-fields,.wb-images,.wb-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,1fr)); gap:12px; margin:16px 0 }
 .wb-fields label { display:grid; gap:6px; font-size:13px }
 .wb-images,.wb-list { max-height:54vh; overflow:auto; padding:4px }
@@ -18,7 +18,7 @@
 #wb-log { white-space:pre-wrap; max-height:240px; overflow:auto; font-size:12px }
 .wb-task,.wb-list .wb-line { border-top:1px solid #8898ae44; padding:10px 0 }
 .wb-task progress { width:100% }
-@media(max-width:1050px) { .wb-grid {grid-template-columns:minmax(0,1fr)} }
+@media(max-width:1050px) { #wb-panel .wb-grid {grid-template-columns:minmax(0,1fr)} }
 .wb-sample select,.wb-audit select { max-width:100%; min-width:0; padding:6px; border-radius:7px; border:1px solid #8898ae66; color:inherit; background:transparent }
 .wb-sample:has([data-img]:disabled) { border-color:#b88832; background:#d3904210 }
 .wb-audit { padding-block:12px }

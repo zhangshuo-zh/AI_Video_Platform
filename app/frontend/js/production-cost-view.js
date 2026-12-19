@@ -6,7 +6,7 @@ import { money, seconds, difference } from './production-units.js';
 
 const states = { used: '已采用', unused: '成功未采用', unknown: '待核采用', failed: '失败',
   cancelled: '已取消', active: '未结束', needs_attention: '结果待核对' };
-const basis = { actual: '实付核对', known: '平台已知', pending: '费用待对账', manual: '时价试算',
+export const basis = { snapshot: '执行时价分摊', actual: '实付核对', known: '平台已知', pending: '费用待对账', manual: '时价试算',
   receipt: '回执估算', engine: '实例现价估算', excluded: '不计入', missing: '缺计量或价格', duplicate: '同一任务已计入' };
 const labels = { import: '素材导入', splice: '局部拼接', compose: '成片合成', segment: '片段生成' };
 const filterLabels = { all: '全部', retake: '补拍 / 返工', failed: '失败', used: '已采用',
@@ -51,13 +51,20 @@ export function overview(data) {
   ${s.missing ? `<p class="pcost-warn">${s.missing} 条缺计量或价格，金额仅含可计价部分。</p>` : ''}
   ${data.unpriced_imports ? `<p class="pcost-warn">本版有 ${data.unpriced_imports} 条导入视频未关联回执，原制作费用无法核实。</p>` : ''}
   ${data.duplicates ? `<p class="pcost-warn">${data.duplicates} 条重复记录已按任务去重。</p>` : ''}
+  ${data.shot_totals?.length ? `<details class="pcost-note"><summary>逐镜视频用量 · ${data.shot_totals.length} 镜</summary>
+    <div class="table-wrap"><table><thead><tr><th>镜号</th><th>执行累计</th><th>设备采样峰值</th><th>按币种合计</th></tr></thead>
+    <tbody>${data.shot_totals.map(r => `<tr><td>${r.seq}</td><td>${seconds(r.execution_us)}（${r.timed}/${r.count}）</td>
+      <td>${r.peak_bytes == null ? '—' : (r.peak_bytes / 2 ** 30).toFixed(2) + ' GiB'}</td>
+      <td>${Object.entries(r.costs).map(([currency, amount]) => esc(currency) + ' ' + money(amount)).join(' · ') || '—'}
+      ${r.missing ? `（${r.missing} 条未计价）` : ''}</td></tr>`).join('')}</tbody></table></div>
+      <p>含视频补拍、片段和外部回执。已去重，金额含按时价分摊部分，计量依据见明细。</p></details>` : ''}
   <details class="pcost-note"><summary>按本集累计金额摊销 · 查看口径</summary>
     <p>切换版本只更新采用关系与成片时长。计入本集所有版本的已知支出和估算，分币种列示。
     补拍 / 返工含重试、问题返工、局部片段与同镜后续回执，和采用、失败分类有重叠。</p>
-    <p>执行为作业耗时或回执执行秒数。等待为入队至开工，外部取提交至执行成功扣除执行时间。
-    回执获取为执行成功至轮询收到回执。分数为有记录条数，仅对执行耗时试算，未计闲置、等待、轮询和下载。
+    <p>新 ComfyUI 视频按引擎事件计时，按起跑时价分摊，缺少事件时不计价。其他记录使用作业耗时或外部回执执行秒数。等待为入队至开工，外部取提交至执行成功扣除执行时间。
+    回执获取对 ComfyUI 视频为下载用时，对外部回执为执行成功至收到回执。分数为有记录条数，仅对执行耗时试算，未计闲置、等待、轮询和下载。
     导入、拼接和成片合成单列，不增加生成次数。</p>
-    <p>填写时价可临时替代人民币回执、人民币实例现价与未标价本地生成任务的时价。
+    <p>填写时价可临时替代人民币回执、人民币执行时价及实例现价与未标价本地生成任务的时价。
     清空重算还原，不修改账单。未被快照引用的成功作业不代表对制作没有贡献。</p>
   </details>`;
 }
@@ -76,15 +83,23 @@ function linkControl(row, candidates, writable) {
   </div>`;
 }
 
+export function gpuUsage(gpu) {
+  if (!gpu) return '显存未采到';
+  const gib = bytes => (bytes / 2 ** 30).toFixed(2);
+  return `设备采样峰值 ${gib(gpu.peak_bytes)} / ${gib(gpu.total_bytes)} GiB · ${gpu.samples} 次`;
+}
+
 function detail(row, data, writable) {
   const external = row.source === 'external';
   const label = external ? `云端 · ${esc(row.take)}` :
-    `#${row.job_id} · ${labels[row.source] || esc(row.model || row.provider)}`;
+    `#${row.job_id} · ${labels[row.source] || esc(row.workflow || row.model || row.provider)}`;
   return `<article class="pcost-item" data-pcost-state="${row.outcome}">
     <div><b>${row.seq ? `镜 ${row.seq}` : '本集'}　${label}</b>
       <small>${states[row.outcome]}${row.retake ? ' · 补拍 / 返工' : ''}</small></div>
     <div>${seconds(row.execution_us)}${difference(row.forecast, true)}
-      <small>等 ${seconds(row.wait_us)} · 回执 ${seconds(row.transfer_us)}</small></div>
+      <small>${external ? '等待' : '平台等待'} ${seconds(row.wait_us)} · 回传 ${seconds(row.transfer_us)}</small>
+      ${row.workflow ? `<small>整单 ${seconds(row.elapsed_ms == null ? null : row.elapsed_ms * 1000)}</small>
+      <small>${gpuUsage(row.gpu)}</small>` : ''}</div>
     <div><b>${esc(row.currency || '')} ${money(row.cost_micros)}</b>${difference(row.forecast, false)}
       <small>${basis[row.basis]}${row.hourly_micros != null ? ` · ${money(row.hourly_micros)}/时` : ''}</small></div>
     ${external ? linkControl(row, data.imports, writable) : ''}

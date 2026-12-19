@@ -83,6 +83,7 @@ def job_kind(capability: str, execution_mode: str) -> str:
 
 
 COMFYUI_ROUTE = ("image", "local", "comfyui", "comfyui-workflow")
+COMFYUI_ROUTES = (COMFYUI_ROUTE, ("video", "local", "comfyui", "comfyui-video"))
 
 
 def resolve_job_route(capability: str, mode: str | None, provider: str = "",
@@ -115,7 +116,7 @@ def resolve_job_route(capability: str, mode: str | None, provider: str = "",
 
     mode, provider, model = route["backend"], route["provider"], route["model"]
     adapter = route["adapter"]
-    is_comfyui = (capability, mode, adapter.code, model) == COMFYUI_ROUTE
+    is_comfyui = (capability, mode, adapter.code, model) in COMFYUI_ROUTES
     alternatives = (adapter.code, *adapter.aliases) if mode == "cloud" else (adapter.code,)
     known = None
     if (capability, mode, adapter.code) == OLLAMA_ROUTE:
@@ -351,7 +352,7 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
         "created_by": created_by,
         **cost,
     }
-    if capability == "video" and (payload.shot_id or segment_json) and provider not in ("ffmpeg", "mock"):
+    if capability == "video" and (payload.shot_id or segment_json or provider == "comfyui") and provider not in ("ffmpeg", "mock"):
         from ..production_pkg.forecast import freeze
 
         row["forecast_json"] = freeze(row)

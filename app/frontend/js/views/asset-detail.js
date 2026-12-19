@@ -1,3 +1,5 @@
+import { preparation } from '../workspace/preparation.js';
+import { affectedShots } from '../workspace/asset-inspector.js';
 import { bindAssetModels, CONCEPT_BY_KIND, PROP_GENERATION_MODES, renderCharacterTools, textModelOptions } from './asset-detail-models.js';
 import { bindAssetAiEditor } from './asset-detail-ai.js';
 import { bindAssetGenerationDialogs, completeCoverMeta } from './asset-detail-generation.js';
@@ -9,7 +11,8 @@ import { generationRequestKey } from './generation-steps.js';
 import { watchAssetGenerations } from './asset-generation-watch.js';
 import { openCharacterAppearances } from './asset-appearances.js';
 import { openReferenceUsage } from './asset-reference-usage.js';
-import { referenceActions, bindReferenceActions } from './asset-reference-actions.js';
+import { canChangeAsset as canEditAsset } from './asset-readiness.js';
+import { openAssetGallery, referenceActions, bindReferenceActions } from './asset-reference-actions.js';
 import { assignReferenceSlots } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
@@ -232,10 +235,6 @@ function renderReferenceMiniStrip(slots) {
   </div>`;
 }
 
-function canEditAsset(asset) {
-  return store.can('asset:write') && (asset?.project_id !== null || store.isManager);
-}
-
 async function loadModels(asset, signal) {
   if (!store.currentId || !canEditAsset(asset) || !store.can('job:submit')) return { textOptions: [], imageOptions: [] };
   const rows = await api.providerOptions({ includeUnregistered: true, signal });
@@ -348,6 +347,7 @@ export async function renderDetail(id, { signal } = {}) {
     ...models,
   } : existing;
   data.gap = entry.gap;
+  data.formId = entry.formId;
   const snapToken = String(++renderSnapSeq);
   renderSnapshots.set(snapToken, data);
   if (renderSnapshots.size > 8) {
@@ -381,8 +381,8 @@ export async function renderDetail(id, { signal } = {}) {
   const canEdit = canEditAsset(a);
   const gap = data.gap;
   const gapUpload = (target) => `<div class="ad-slot-bar" data-ad-gap-destination>
-    <b>待补 · ${escapeHtml(target.purpose)}</b>
-    ${canEdit ? `<label class="btn xs primary">上传此用途参考图
+    <b>${target.purpose ? '待补 · ' + escapeHtml(target.purpose) : '此形态还没有图'}</b>
+    ${canEdit ? `<label class="btn xs primary">${target.purpose ? '上传此用途参考图' : '为此形态上传首图'}
       <input type="file" accept="image/png,image/jpeg,image/webp" data-ad-gap-upload
         data-purpose="${escapeHtml(target.purpose)}" data-variant="${target.variantId ?? ''}" hidden>
     </label>` : ''}
@@ -612,6 +612,7 @@ export async function renderDetail(id, { signal } = {}) {
                 </label>` : ''}
               </div></div>
             <div class="card-body">
+              ${!isNew && preparation() ? affectedShots(localRefs, data.refsError, data.impact) : ''}
               ${!isNew ? '<div class="bar info ad-tv-watch" data-ad-durable-watch="base" role="status" hidden></div>' : ''}
               ${(() => {
                 const activeJobs = !isNew
@@ -722,11 +723,13 @@ export async function renderDetail(id, { signal } = {}) {
               <button class="btn sm" data-goto-studio>去资产创作</button>
             </div></div>
           <div class="card-body">
+            ${(gap?.variantId || Number(data.formId)) && !variants.some(v => v.id === (gap?.variantId || data.formId))
+              ? '<p role="alert">目标形态已不可用，请返回资产库刷新后重新选择。</p>' : ''}
             <div class="bar info ad-tv-watch" data-ad-durable-watch="variant" role="status" hidden></div>
             ${pendingTurnaroundJobs.some((j) => j.assetId === a.id && j.variantId && !j.imported)
               ? '<div class="bar info ad-tv-watch" data-ad-variant-watch role="status"></div>' : ''}
             ${variants.length ? variants.map((v) => `
-              <div class="as-variant">
+              <div class="as-variant" data-ad-form="${v.id}">
                 <div class="as-variant-head"><b>${escapeHtml(v.name)}</b>
                   <span class="chip plain">${escapeHtml(v.variant_type_label)}</span>
                   <span class="t-dim">${v.image_count} 图${v.source_job_id ? ` · 来源作业 #${v.source_job_id}` : ''}</span>
@@ -754,7 +757,8 @@ export async function renderDetail(id, { signal } = {}) {
                     ${canEdit ? `<figcaption><button type="button" class="btn xs danger" data-rm-variant-img="${escapeHtml(ip)}" data-variant-id="${v.id}">删除</button></figcaption>` : ''}
                   </figure>`;
                 }).join('')}</div>`
-                  : '<p class="t-dim">这个形态还没有图。</p>'}
+                  : preparation() && canEdit && !gap && data.formId === v.id
+                    ? gapUpload({ variantId:v.id, purpose:'' }) : '<p class="t-dim">这个形态还没有图。</p>'}
               </div>`).join('')
               : `<p class="t-dim">${a.kind === 'scene' ? '还没有场景视角。不同机位或时段各存各的图，下游分镜才不会把视角混在一起。' : a.kind === 'prop' ? '还没有道具形态。展开、损毁、发光等形态各存各的图，下游才不会用混。' : '还没有形态。服饰、视角、形态各存各的图，下游才不会被互相矛盾的服装带跑。'}</p>`}
           </div>
@@ -841,7 +845,7 @@ export async function renderDetail(id, { signal } = {}) {
     </section>`;
 }
 
-export function mountDetail(root, id) {
+export function mountDetail(root, id, signal) {
   const snapToken = root.querySelector('[data-ad-snap]')?.dataset.adSnap;
   if (snapToken && renderSnapshots.has(snapToken)) {
     const snap = renderSnapshots.get(snapToken);
@@ -899,17 +903,22 @@ export function mountDetail(root, id) {
     btn.addEventListener('click', () => applySection(btn.dataset.switchTab));
   });
   applySection(activeSection);
-  if (cache.gap) {
+  if (cache.gap || cache.formId) {
     const target = cache.gap;
-    const destination = root.querySelector('[data-ad-gap-destination]')
-      || root.querySelector(`[data-ad-gap-slot="${CSS.escape(target.purpose)}"]`);
+    const destination = target
+      ? root.querySelector('[data-ad-gap-destination]')
+        || (!target.variantId && root.querySelector(`[data-ad-gap-slot="${CSS.escape(target.purpose)}"]`))
+      : cache.formId === 'new' ? root.querySelector('[data-quick-variant]')
+        : root.querySelector(`[data-ad-form="${Number(cache.formId)}"]`);
     if (destination) {
       destination.classList.add('asset-gap-focus');
-      destination.tabIndex = -1;
+      const create = cache.formId === 'new';
+      if (!create) destination.tabIndex = -1;
       requestAnimationFrame(() => {
         if (destination.isConnected) {
           destination.scrollIntoView({ block: 'center' });
           destination.focus({ preventScroll: true });
+          if (create && !unmounted) destination.click();
         }
       });
     }
@@ -937,6 +946,10 @@ export function mountDetail(root, id) {
     // noopener,noreferrer：新窗口不能通过 window.opener 反向操作本页，
     // 也不把本站地址放进 Referer 带给第三方。
     img.addEventListener('click', () => {
+      if (preparation()) {
+        const form = Number(img.closest('[data-ad-form]')?.dataset.adForm || 0);
+        if (openAssetGallery(a, cache.variants, form, img.dataset.preview, signal)) return;
+      }
       const url = safeOpenUrl(img.dataset.preview);
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
     });

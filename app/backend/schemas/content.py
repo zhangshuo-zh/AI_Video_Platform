@@ -300,6 +300,7 @@ class ShotJobPreview(BaseModel):
     job_id: int
     capability: Literal["video", "image"]
     index: int
+    artifact_version: str
 
 
 class ShotJobSummary(BaseModel):
@@ -423,7 +424,23 @@ class AssetIn(BaseModel):
 
 
 
+class AssetFormSummary(BaseModel):
+    """资产浏览器只需要名称和图册。避免在列表传生成参数、提示词和作业信息。"""
+    id: int
+    name: str
+    variant_type: str
+    ref_images: list[str]
+    image_purposes: dict[str, str]
+
+    @classmethod
+    def from_row(cls, row) -> "AssetFormSummary":
+        images = [p for p in json.loads(row["ref_images"] or "[]") if isinstance(p, str)]
+        return cls(id=row["id"], name=row["name"], variant_type=row["variant_type"],
+                   ref_images=images, image_purposes=_image_purposes_of(row, images))
+
+
 class AssetOut(BaseModel):
+    library_forms: list[AssetFormSummary] | None = Field(default=None, exclude_if=lambda v: v is None)
     prop_dimensions: PropDimensions = Field(default_factory=PropDimensions)
     stale_derived_paths: list[str] = Field(default_factory=list)
     id: int

@@ -8,6 +8,7 @@ import re
 from fastapi import HTTPException
 
 from job_billing import job_counts
+from shot_generation import measurements
 from repositories import production_cost as repo
 from .production_receipts import upload_params
 from .forecast import reconcile
@@ -139,12 +140,24 @@ def _platform(job, used, shot_by_id, rate):
     elapsed = (_positive(segment.get("processing_ms")) or _positive(job["elapsed_ms"])
                or _positive(job["wall_ms"]))
     execution = elapsed * 1000 if elapsed else _positive(_between(job["started_at"], job["finished_at"]))
+    meter = measurements(job.get("resources_json")) if provider == "comfyui" else {}
+    frozen = meter.get("frozen")
+    if frozen:
+        # 新视频缺少引擎事件时宁可留空；整单时间可能包含长时间排队和断线。
+        measured = _positive(meter["execution_ms"])
+        execution = measured * 1000 if measured else None
     status = job["status"]
     row = dict(source=kind, job_id=job["id"], capability=job["capability"], provider=provider,
                model=job["model_code"], shot_id=sid if shot else None, seq=shot["seq"] if shot else None,
                retake=bool(job["rework_of_job_id"] or job["retry_of_job_id"] or job["segment_shot"]),
                outcome=_outcome(status, job["id"], used), execution_us=execution, transfer_us=None,
                wait_us=_between(job["queued_at"], job["started_at"]))
+    if frozen:
+        transfer = meter["transfer_ms"]
+        row.update(workflow=meter["workflow"], gpu=meter["gpu"], elapsed_ms=elapsed,
+                   transfer_us=transfer * 1000 if transfer is not None else None,
+                   engine_measured=bool(execution), frozen_hourly_micros=meter["hourly_micros"],
+                   frozen_currency=meter["currency"])
     actual = job["actual_cost_micros"]
     if actual is not None:
         return _charge(row, "actual", job["currency"], actual)
@@ -157,9 +170,11 @@ def _platform(job, used, shot_by_id, rate):
         return _charge(row, basis, job["currency"], job["cost_micros"])
     if job["execution_mode"] != "local":
         return _charge(row, "missing")
-    if rate is not None and (not job["engine_rate"] or job["engine_currency"] == "CNY"):
+    hourly = meter["hourly_micros"] if frozen else job["engine_rate"]
+    currency = meter["currency"] if frozen else job["engine_currency"]
+    if rate is not None and (not hourly or currency == "CNY"):
         return _charge(row, "manual", "CNY", rate=rate)
-    return _charge(row, "engine", job["engine_currency"], rate=_positive(job["engine_rate"]))
+    return _charge(row, "snapshot" if frozen else "engine", currency, rate=_positive(hourly))
 
 
 def _external(receipt, used, shot_by_id, imports, rate):
@@ -181,7 +196,7 @@ def _external(receipt, used, shot_by_id, imports, rate):
 
 def _platform_rows(jobs, used, shots, rate):
     """供应商同一请求因回执重取而出现多行时，只计入最可信的一笔。"""
-    ranks = {"actual": 5, "known": 4, "pending": 3, "manual": 2, "engine": 2, "missing": 1, "excluded": 0}
+    ranks = {"actual": 5, "known": 4, "pending": 3, "manual": 2, "snapshot": 2, "engine": 2, "missing": 1, "excluded": 0}
     requests: dict[tuple, dict] = {}
     rows = []
     for job in jobs:
@@ -195,13 +210,36 @@ def _platform_rows(jobs, used, shots, rate):
         if other is None:
             requests[key] = row
             continue
-        if (ranks[row["basis"]], row["outcome"] == "used") > (ranks[other["basis"]], other["outcome"] == "used"):
+        def priority(item):
+            return (ranks[item["basis"]], bool(item.get("engine_measured")), item["outcome"] == "used")
+
+        if priority(row) > priority(other):
             requests[key], duplicate = row, other
         else:
             duplicate = row
         duplicate.update(amount=None, basis="duplicate", currency=None)
         duplicate.pop("forecast", None)
     return rows
+
+
+def shot_meters(jobs):
+    """工作台复用分集账本的计时、金额与去重规则，仅返回当前窗口的作业。"""
+    from repositories.engine_instances import engine_instances
+
+    if not jobs:
+        return {}
+    instances = {i["id"]: i for i in engine_instances.instances()} if any(j["engine_instance_id"] for j in jobs) else {}
+    prepared = []
+    for job in jobs:
+        instance = instances.get(job["engine_instance_id"])
+        prepared.append(dict(job, segment_shot=None, segment={}, wall_ms=None,
+                             engine_rate=instance["hourly_price_micros"] if instance else None,
+                             engine_currency=instance["currency"] if instance else None))
+    rows = _platform_rows(prepared, None, {}, None)
+    _summary(rows, None)
+    fields = ("workflow", "execution_us", "wait_us", "transfer_us", "gpu", "basis", "hourly_micros",
+              "currency", "cost_micros", "engine_measured", "frozen_hourly_micros", "frozen_currency")
+    return {row["job_id"]: {key: row[key] for key in fields if key in row} for row in rows}
 
 
 def _summary(rows, duration):
@@ -235,6 +273,31 @@ def _summary(rows, duration):
                 retakes=sum(r["retake"] for r in generation))
 
 
+def _shot_totals(rows, shots):
+    """按镜汇总视频与视频片段，金额在合计之后舍入，设备峰值取最大值。"""
+    groups: dict[int, list] = {}
+    for row in rows:
+        if (row["shot_id"] and row["basis"] not in ("duplicate", "excluded")
+                and (row["source"] == "external" or row.get("capability") == "video")):
+            groups.setdefault(row["shot_id"], []).append(row)
+    totals = []
+    for sid, shot in shots.items():
+        group = groups.get(sid)
+        if not group:
+            continue
+        costs: Counter = Counter()
+        for row in group:
+            if row["amount"] is not None:
+                costs[row["currency"]] += row["amount"]
+        times = [r["execution_us"] for r in group if r["execution_us"] is not None]
+        totals.append(dict(shot_id=sid, seq=shot["seq"], count=len(group),
+                           execution_us=sum(times) if times else None, timed=len(times),
+                           peak_bytes=max((r["gpu"]["peak_bytes"] for r in group if r.get("gpu")), default=None),
+                           costs={k: _round(v) for k, v in costs.items()},
+                           missing=sum(r["amount"] is None for r in group)))
+    return totals
+
+
 def calculate(pid: int, eid: int, composition_id: int | None, hourly_rate: Decimal | None) -> dict:
     data = repo.snapshot(pid, eid, composition_id)
     if not data or (composition_id is not None and not data["chosen"]):
@@ -259,5 +322,5 @@ def calculate(pid: int, eid: int, composition_id: int | None, hourly_rate: Decim
     duplicates += sum(r["basis"] == "duplicate" for r in rows)
     return dict(data, project_id=pid, episode_id=eid, duration_ms=duration, duration_source=source,
                 adoption_known=used is not None, imports=list(imports.values()), duplicates=duplicates,
-                unpriced_imports=unpriced_imports,
+                unpriced_imports=unpriced_imports, shot_totals=_shot_totals(rows, shot_by_id),
                 summary={**_summary(rows, duration), "job_counts": job_counts(jobs)}, rows=rows)

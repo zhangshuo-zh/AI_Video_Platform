@@ -1,0 +1,86 @@
+/* 创作步骤、正文与只读对照区。沿用准备模块的语义色、字号和按钮。 */
+.prep-page[data-prep="writing"]:has(.wr-path) .page-head .sub-chip { display:none }
+.prep-page[data-prep="writing"] .page-head { margin-bottom:10px }
+.wr-path,.wr-tools,.wr-doc-choice,.wr-hit { display:flex; align-items:center; gap:8px; min-width:0 }
+.wr-path { flex-wrap:wrap; gap:10px 16px; margin-bottom:14px }
+.wr-path > strong { font-size:13px; color:var(--ink-2); text-overflow:ellipsis; overflow:hidden; white-space:nowrap; max-width:25vw }
+.wr-path > :is(select,.fv-pick) { width:clamp(172px,20vw,320px); max-width:100% }
+.wr-path .btn,.wr-path .ctl,.wr-path .fv-pick-btn { min-height:34px }
+.wr-tools { margin-left:auto }
+.wr-search { padding:4px 8px 10px }
+.wr-search input { width:100% }
+.prep-page .wr-current .doc-group-title { color:var(--accent); font-weight:650 }
+.prep-page .tree .doc-group-wrap { padding:4px 0; border-top:1px solid var(--line) }
+.prep-page .tree .doc-group { color:var(--ink-2); letter-spacing:normal }
+.prep-page .tree .doc-tree-row { border-radius:7px }
+.prep-page .tree .doc-tree-row.on,.prep-page #shots-split .tree .t.on { color:var(--accent); background:var(--accent-soft) }
+.prep-page .doc-shared-presets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px }
+.prep-page .doc-shared-preset-btn { height:29px; font-size:12px; padding:0 4px; justify-content:center }
+.wr-hit > .doc-matched-item { flex:1; min-width:0 }
+.wr-hit .btn { flex:none }
+.prep-page .tree .doc-matched-kind,.prep-page .tree .grp,.prep-page .doc-status-legend { font-size:12px }
+.prep-page[data-prep=writing] :is(.work-main-wrap,.work-main-wrap > .card,.prep-manuscript,.tree,.ref-drawer) { min-width:0 }
+.prep-page[data-prep=writing] #doc-editor-title { overflow-wrap:anywhere }
+.prep-page[data-prep=writing] #doc-editor-title + .sub { display:none }
+.prep-page[data-prep=writing] .work-main-wrap > .card > .card-head { padding:10px 15px }
+.prep-page[data-prep=writing] .work-main-wrap .card-head .right { gap:6px }
+.prep-page[data-prep=writing] .prep-reading { padding-block:7px }
+.prep-page .prep-manuscript textarea.ctl.doc-area {
+  padding:clamp(16px,2vw,34px) max(22px,calc((100% - 46em)/2)); line-height:1.95;
+  font-size:16px; color:var(--ink); background:var(--panel); border:0; border-radius:0; box-shadow:none;
+  resize:vertical; min-height:clamp(310px,44vh,740px)
+}
+.prep-page .prep-manuscript textarea.ctl.doc-area:focus { box-shadow:inset 0 0 0 2px var(--accent-line) }
+.prep-page .doc-brief-bar { padding-block:7px }
+.wr-comparison { display:flex; flex-direction:column; min-height:0 }
+.wr-doc-choice { flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line) }
+.wr-doc-choice > :is(select,.fv-pick) { flex:1 1 180px; min-width:0; max-width:100% }
+.wr-doc-choice .btn { margin-left:auto }
+.prep-page .ref-drawer { max-height:calc(100dvh - 200px); align-self:start; top:62px; width:100% }
+.prep-page .ref-drawer-body { font-size:15px; line-height:1.9; color:var(--ink); overflow:auto }
+.wr-doc-choice .fv-pick-btn,.wr-path .fv-pick-btn { min-width:0; max-width:100%; overflow:hidden }
+.wr-shot-library { border-block:1px solid var(--line); margin:8px 0; padding:8px 0 }
+.wr-shot-library summary { cursor:pointer; color:var(--accent); font-weight:600 }
+.wr-shot-library .ref-library { max-height:44vh; padding-inline:0 }
+@media(min-width:981px) {
+  .prep-page[data-prep=writing] .tree { max-height:calc(100dvh - 190px); overflow:auto }
+  .prep-page[data-prep=writing] .work-main-wrap.has-ref { grid-template-columns:minmax(0,1fr) clamp(292px,24vw,460px) }
+  .prep-page #doc-work-wrap.has-ref:has(.wr-comparison:not([hidden])) { grid-template-columns:minmax(0,1.35fr) minmax(280px,1fr) }
+  .prep-page #doc-work-wrap.has-ref .prep-manuscript { grid-template-columns:minmax(0,1fr) }
+  .prep-page #doc-work-wrap.has-ref .prep-proof { max-height:30vh; overflow:auto }
+  .prep-page #shots-split:has(.has-ref) { grid-template-columns:minmax(0,1fr) }
+  .prep-page #shots-split:has(.has-ref) > .tree { display:none }
+}
+@media(max-width:1220px) {
+  .prep-page #doc-split:has(.has-ref) { grid-template-columns:minmax(0,1fr) }
+  .prep-page #doc-split:has(.has-ref) > :is(.tree,.doc-tree-edge-rail) { display:none }
+}
+@media(max-width:980px) {
+  .prep-page[data-prep=writing] .work-main-wrap.has-ref { grid-template-columns:minmax(0,1fr) }
+  .prep-page .ref-drawer { grid-row:1; position:static; max-height:48dvh }
+  .prep-page #doc-split:not(.prep-writing):not(.is-tree-collapsed) > .tree { max-height:250px }
+}
+@media(max-width:720px) {
+  .wr-path { gap:8px }
+  .wr-path > strong { max-width:100% }
+  .wr-path .wr-tabs { width:100% }
+  .wr-path .wr-tabs button { flex:1; padding-inline:3px; min-height:38px }
+  .wr-path .btn { min-height:38px }
+  .prep-page .prep-manuscript textarea.ctl.doc-area { padding:14px }
+}
+.wr-comparison .ref-drawer-body { display:block; width:100%; resize:none; min-width:0; min-height:110px; background:transparent; border:none }
+.wr-send { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:7px; padding:10px 14px; border-top:1px solid var(--line) }
+.prep-page [data-ref-asset] { cursor:pointer; font-weight:550; border-color:var(--line); max-width:100% }
+.prep-page [data-ref-asset]:hover { color:var(--accent); border-color:var(--accent) }
+.prep-page .sb-avatar-pill[data-ref-asset] { padding:3px 9px; gap:6px }
+.prep-page .sb-avatar-pill[data-ref-asset] img { width:24px; height:24px; object-fit:cover; border-radius:50% }
+.wr-episode-tools { display:inline-flex; align-items:center; gap:8px }
+.wr-episode-tools .fv-pick { width:auto }
+.wr-episode-tools .fv-pick-btn { min-width:75px }
+.wr-doc-choice .fv-pick-btn { text-align:left; padding-right:28px; text-overflow:ellipsis; display:block }
+@media(min-width:981px) and (max-width:1460px) {
+  .prep-page #shot-work-wrap .wr-doc-choice { align-items:stretch }
+  .prep-page #shot-work-wrap .wr-doc-choice > :is(select,.fv-pick) { flex-basis:100% }
+  .prep-page .shot-list-panel > .card-head { gap:8px }
+  .prep-page .shot-list-panel > .card-head .right { gap:5px }
+}

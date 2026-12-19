@@ -225,6 +225,7 @@ export function bindSceneReferences(root, cache, selected, refresh) {
     const { signal } = session;
     dialog = referenceDialog('场景参考', '<div id="sr-content">正在读取本集搭配…</div>');
     dialog.classList.add('scene-refs');
+    dialog.dataset.fluidPicks = '';
     dialog.addEventListener('close', () => session.abort(), { once: true });
     const area = dialog.querySelector('#sr-content');
     try {

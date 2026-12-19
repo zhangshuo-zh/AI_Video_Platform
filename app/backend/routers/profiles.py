@@ -100,7 +100,7 @@ def _check_route(capability: str, provider: str, model: str, params: dict,
         where = f"在 {execution_mode} 下" if execution_mode else ""
         raise HTTPException(status_code=422,
                             detail=f"provider「{provider}」{where}没有登记适配器，模板不能绑它")
-    errors = adapters.validate_params(adapter, model, params)
+    errors = adapters.validate_params(adapter, model, params, template=True)
     if errors:
         raise HTTPException(status_code=422, detail="；".join(errors))
 

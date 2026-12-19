@@ -110,6 +110,7 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
         for key in ("width", "height", "fps", "audio_gains_db", "bgm_ducking"):
             if key not in params:
                 params[key] = original.get(key)
+        params.setdefault("source_audio", original.get("source_audio", "off"))
         if "foley_revision" not in params:
             params["foley_revision"] = (json.loads(row["timeline_json"]).get("foley") or {}).get("revision")
     mode = str(params.get("mode") or "standard")
@@ -121,6 +122,14 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
         raise CompositionInvalid(exc.message, exc.reasons) from exc
     # 参数在时间线之后定：没填分辨率时要按素材那一档出，而素材尺寸只有建好时间线才知道。
     # 原来先算参数再建时间线，默认就永远是配置里的 1280×720——把 640×352 的预览档放大一倍。
+    from composition.timing import original_clips
+
+    source_audio = params.get("source_audio", "auto")
+    if source_audio not in ("off", "auto", "mix"):
+        raise CompositionInvalid("无效的视频原声模式")
+    timeline["source_audio"] = source_audio
+    originals = original_clips(timeline)
+    timeline.setdefault("audio", []).extend(originals)
     foley_revision = (params or {}).get("foley_revision")
     if foley_revision:
         from fastapi import HTTPException
@@ -138,10 +147,11 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
             raise CompositionInvalid("问题返工请按当前工作版合成")
         timeline["rework"] = params["rework"]
     frozen = _params(params, timeline)
+    frozen["source_audio"] = source_audio
     if cut_copy:
         frozen["cut_copy"] = cut_copy
     audio_gains = params.get("audio_gains_db")
-    if audio_gains is not None or foley_revision:
+    if audio_gains is not None or foley_revision or originals:
         from schemas.composition import CompositionAudioGains
 
         gains = CompositionAudioGains.model_validate(audio_gains or {}).model_dump()

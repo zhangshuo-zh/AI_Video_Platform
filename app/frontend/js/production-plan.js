@@ -1,8 +1,17 @@
 /** 将服务端落点、逐镜清单、变更与画面问题编排成一次只做一件事的操作。
  * 不推断签字、费用或工作版有效性，不把阶段数字再算成一组待办。
  */
-import { SHOT_TASK_GROUPS, shotTasks } from './episode-work.js';
+import { gotoEntry } from './goto.js';
+import { SHOT_TASK_GROUPS, shotTasks, openShotTask } from './episode-work.js';
 import { activeIssue, issueLabels, issueState, originLabel } from './issue-work-view.js';
+
+/** 项目阶段入口和制作待办使用同一份读取权限。文本提取还需要读原文。 */
+export function canOpenProductionEntry(entry, can) {
+  const permission = { composition: 'job:read', generate: 'job:read', writing: 'doc:read',
+    assets: 'asset:read', audio: 'audio:read', review: 'review:read' }[entry.module];
+  return (!permission || can(permission))
+    && (entry.module !== 'assets' || entry.sub !== 2 || can('doc:read'));
+}
 
 const shotActions = {
   failed: [10, '查看作业', 'video'], rework: [17, '查看返工', 'review'],
@@ -85,11 +94,14 @@ export function productionPlan(board, { issues, changes, drafts, can, userId }) 
     if (t.shot_id && ['video', 'storyboard'].includes(t.kind)) continue;
     const item = linkItem(t, can);
     if (!item) continue;
-    const permission = { composition: 'job:read', generate: 'job:read', writing: 'doc:read',
-      assets: 'asset:read', audio: 'audio:read' }[item.entry.module];
-    if (!permission || can(permission)) rows.push(item);
+    if (canOpenProductionEntry(item.entry, can)) rows.push(item);
   }
-  for (const t of shotTasks(board)) rows.push(shotItem(t, can));
+  for (const t of shotTasks(board)) {
+    // 逐镜建议也会出现在首页。缺引用时不能让仅有项目读取权限的账号看到资产操作。
+    if (t.group === 'assets' && !can('asset:read')) continue;
+    if (t.job_id && !can('job:read')) continue;
+    rows.push(shotItem(t, can));
+  }
   for (const row of issues.filter(activeIssue)) rows.push(issueItem(row, userId));
   const reviews = new Set(rows.filter(r => r.task?.can_review).map(r => r.task.job_id));
   for (const change of changes) {
@@ -102,6 +114,21 @@ export function productionPlan(board, { issues, changes, drafts, can, userId }) 
   if (drafts && can('job:submit')) rows.push({ group: 'drafts', category: '本机草稿', rank: 50,
     title: `返工草稿（${drafts}）`, action: '找回草稿', note: '核对来源和参数后再提交', entry: { module: 'generate' } });
   return rows.sort((a, b) => a.rank - b.rank);
+}
+
+/** 待办与首页共用推荐顺序。交付后，可选补图不挤掉交付版。 */
+export function recommendedStep(selected, delivered) {
+  return selected.find(row => row.lane !== 'optional') || delivered || selected[0];
+}
+
+export function openPlanStep(row, projectId, episodeId, filter = 'all') {
+  if (row.task) return openShotTask(row.task, projectId, episodeId, filter);
+  if (!row.entry) return;
+  const entry = { ...row.entry, project_id: projectId, episode_id: episodeId,
+    taskOrigin: row.category + ' · ' + row.title, productionTab: 'tasks' };
+  if (row.quality) entry.reviewReturn = { origin: 'quality', projectId, episodeId, compositionId: entry.param };
+  if (row.precheck) entry.reviewReturn = { origin: 'production-check', projectId, episodeId, mode: row.precheck };
+  gotoEntry(entry);
 }
 
 /** 阶段表优先与主操作指向同一份清单。创作阶段仍保留整张分镜表。 */

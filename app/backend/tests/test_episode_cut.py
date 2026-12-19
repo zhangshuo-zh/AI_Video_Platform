@@ -82,7 +82,10 @@ def test_adopted_file_survives_trials_and_render_uses_real_trim(shot, as_role, t
     assert view["review"]["pending"][0]["job_id"] == trial["id"]
     row, = c.get(f"/api/episodes/{eid}/shots?include_jobs=true").json()
     assert row["job_summary"]["latest"]["id"] == trial["id"]
-    assert row["job_summary"]["preview"] == {"job_id": job["id"], "index": 1, "capability": "video"}
+    assert row["job_summary"]["preview"] == {
+        "job_id": job["id"], "index": 1, "capability": "video",
+        "artifact_version": load_artifact_states([job])[job["id"]].version,
+    }
     assert "00:00:00,700" in subtitles.build_srt_text(pid, eid)
     assert not precheck.composition_precheck(pid, eid)["blocking"]
     _approve(trial, pid, uid)

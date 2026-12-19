@@ -26,7 +26,7 @@ import sqlite3
 
 
 from .types import Param as Param, Price as Price, ModelSpec as ModelSpec, Adapter as Adapter
-from .video import _FASTMETAL as _FASTMETAL, _MLX_VIDEO as _MLX_VIDEO, _WAN as _WAN, _VIDEO_CLOUD as _VIDEO_CLOUD
+from .video import _COMFY_VIDEO, _FASTMETAL as _FASTMETAL, _MLX_VIDEO as _MLX_VIDEO, _WAN as _WAN, _VIDEO_CLOUD as _VIDEO_CLOUD
 from .image import (_AUTODL_IMAGE as _AUTODL_IMAGE, _MFLUX as _MFLUX, _DRAW_THINGS as _DRAW_THINGS,
                     _COMFYUI as _COMFYUI, _GEMINI_IMAGE as _GEMINI_IMAGE,
                     _OPENAI_IMAGE as _OPENAI_IMAGE, _VOLC_IMAGE as _VOLC_IMAGE)
@@ -43,7 +43,7 @@ import runtime
 _audit_log = _get_logger(__name__)
 
 ADAPTERS: tuple[Adapter, ...] = (
-    _FASTMETAL, _MLX_VIDEO, _MFLUX, _DRAW_THINGS, _COMFYUI, _GEMINI_IMAGE, _OPENAI_IMAGE, _VOLC_IMAGE, _AUTODL_IMAGE,
+    _FASTMETAL, _MLX_VIDEO, _COMFY_VIDEO, _MFLUX, _DRAW_THINGS, _COMFYUI, _GEMINI_IMAGE, _OPENAI_IMAGE, _VOLC_IMAGE, _AUTODL_IMAGE,
     _OLLAMA, _VOXCPM, _ACE_STEP, *_TEXT_CLOUD, *_VIDEO_CLOUD, *_CLOUD_OTHER,
 )
 
@@ -53,7 +53,7 @@ ADAPTERS: tuple[Adapter, ...] = (
 # 2026-11-13.1＝ComfyUI **只接探测**：新增一条 models=() 的壳，让引擎页看得见它
 #   通不通；没有 workflow 契约，所以不进 runners.build()、不进提交框。
 # 2026-11-16.1＝ComfyUI 接通工作流执行契约（comfyui-workflow）。
-MANIFEST_VERSION = "2026-11-16.1"
+MANIFEST_VERSION = "2026-12-19.1"
 
 # 假适配器只给测试与演示用（config.ALLOW_MOCK 控制），不进清单。
 # 它不执行任何命令，只按参数睡一会儿、写一个文本结果——这样队列语义可以
@@ -268,7 +268,7 @@ def _check_one(param: Param, value) -> list[str]:
     return out
 
 
-def validate_params(adapter: Adapter | None, model_code: str, params) -> list[str]:
+def validate_params(adapter: Adapter | None, model_code: str, params, *, template: bool = False) -> list[str]:
     """按清单白名单校验参数；返回人话错误列表，空列表＝通过。
 
     未核验的云端 provider（models 为空）**不许带参数**：没有白名单就等于
@@ -299,6 +299,10 @@ def validate_params(adapter: Adapter | None, model_code: str, params) -> list[st
     for param in model.params:
         if param.type == "image" and param.required and param.name not in params:
             errors.append(f"缺少必填参数：{param.name}")
+    if not template and not errors and adapter.code == "comfyui":
+        from comfy_contract import validate
+
+        errors.extend(validate(params, video=adapter.capability == "video"))
     return errors
 
 

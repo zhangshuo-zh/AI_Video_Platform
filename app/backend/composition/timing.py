@@ -56,6 +56,29 @@ def layout(rows: list[dict]) -> tuple[dict[int, int], int]:
             spans[-1].end_ms if spans else 0)
 
 
+def original_clips(timeline: dict) -> list[dict]:
+    """由已采用的视频重建原声，复剪时不沿用旧片源和旧剪点。无此字段的旧快照保持静音。"""
+    mode = timeline.get("source_audio", "off")
+    if mode == "off" or not any(s["video"].get("has_audio") for s in timeline["shots"]):
+        return []
+    spoken = {c.get("shot_id") for c in timeline["audio"] if c["kind"] == "dialogue"}
+    rows = timeline["shots"]
+    spans = placements(rows)
+    result = []
+    for i, (shot, span) in enumerate(zip(rows, spans, strict=True)):
+        video = shot["video"]
+        if not video.get("has_audio") or (mode == "auto" and shot["shot_id"] in spoken):
+            continue
+        result.append({
+            "kind": "original", "clip_id": None, "shot_id": shot["shot_id"],
+            "speaker": f"第 {shot['seq']} 镜原声", "source_root": video.get("source_root", "jobs"),
+            "path": video["path"], "sha256": video["sha256"], "bytes": video["bytes"],
+            "trim_in_ms": shot["trim_in_ms"], "start_ms": span.start_ms, "duration_ms": span.duration_ms,
+            "fade_in_ms": span.overlap_ms, "fade_out_ms": spans[i + 1].overlap_ms if i + 1 < len(spans) else 0,
+        })
+    return result
+
+
 def check_snapshot(timeline: dict) -> None:
     """从冻结的片长和剪点复算，不读已修改的工作版。拒绝不一致的入点和总时长。"""
     rows = timeline.get("shots")

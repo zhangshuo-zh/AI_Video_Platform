@@ -66,7 +66,7 @@ def _load(job):
     return selected, body, intent, clip
 
 
-def run_splice(job, wid, outputs, command, check, commit):
+def run_splice(job, wid, outputs, command, check, commit, *, inspect_staged=None):
     started = time.monotonic()
 
     def progress(value):
@@ -91,6 +91,11 @@ def run_splice(job, wid, outputs, command, check, commit):
                   "filename": staged.name, "sha256": sha, "bytes": staged.stat().st_size,
                   "segment": {**intent, **proof, "processing_ms": elapsed}}
         target = outputs / staged.name
+        if inspect_staged:
+            inspect_staged(staged, intent)
+            check()
+            if digest(staged) != sha:
+                raise HTTPException(409, "待送审视频在质检时发生变化")
         with transaction():
             check()
             selected.recheck(body, job["created_by"])

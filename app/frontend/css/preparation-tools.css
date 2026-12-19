@@ -1,0 +1,26 @@
+/* 创作与设定中心共用步骤导航和只读资产图库 */
+.wr-tabs { display:flex; align-items:center; min-width:0 }
+.wr-tabs { padding:3px; background:var(--panel); border:1px solid var(--line); gap:3px; border-radius:10px }
+.wr-tabs button { min-height:32px; background:none; border:none; border-radius:7px; font:inherit; font-size:13px;
+  font-weight:560; color:var(--ink-2); cursor:pointer; padding:5px clamp(10px,1.25vw,26px) }
+.wr-tabs button:hover,.wr-tabs button[aria-current],.ref-library .btn[aria-pressed=true] {
+  background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent-line)
+}
+.wr-tabs button[aria-current] { font-weight:680 }
+.ref-library { display:flex; flex-direction:column; padding:12px; min-height:0; overflow:auto; gap:10px }
+.ref-library input { width:100%; margin-bottom:10px }
+.ref-library .hint { margin:3px 0 8px }
+.ref-library .prep-line { gap:5px }
+.ref-library .btn { white-space:normal; max-width:100%; overflow-wrap:anywhere; font-size:12px }
+.ref-library strong,.lib-note { overflow-wrap:anywhere }
+.lib-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(110px,100%),1fr)); gap:10px; margin-top:10px }
+.lib-grid button { cursor:pointer; border-radius:9px; overflow:hidden; padding:0 0 7px; min-width:0; font:inherit;
+  display:flex; align-items:stretch; flex-direction:column; gap:5px; background:var(--bg); border:1px solid var(--line); color:var(--ink) }
+.lib-grid button:hover { border-color:var(--accent) }
+.lib-grid :is(img,span) { display:grid; place-items:center; width:100%; aspect-ratio:4 / 3; object-fit:cover; color:var(--ink-2);
+  background:var(--panel); border-bottom:1px solid var(--line) }
+.lib-images { grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr)) }
+.lib-images img { aspect-ratio:4/3; object-fit:contain }
+.lib-images:has(:only-child) img { max-height:32vh }
+.lib-grid :is(strong,small) { font-size:13px; overflow-wrap:anywhere; padding-inline:5px }
+.lib-grid small,.lib-note { color:var(--ink-2); line-height:1.6 }

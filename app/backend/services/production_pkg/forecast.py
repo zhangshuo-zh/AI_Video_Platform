@@ -19,6 +19,8 @@ def estimate(row, hourly_micros=None, *, timing_only=False):
     group = {k: row[k] for k in ("mode", "provider", "model", "instance_id", "operation", "n")}
     group.update({k: row[k] if known else None for k in ("width", "height", "frames")})
     group["ms"] = ms
+    if row.get("profile"):
+        group["profile"] = row["profile"]
     if timing_only:
         return group
     cost, currency, basis = None, None, None
@@ -71,6 +73,10 @@ def options(pid, hourly_rate=None):
 
 def freeze(row: dict) -> str | None:
     params = row["params"]
+    if row.get("provider_code") == "comfyui" and row.get("model_code") == "comfyui-video":
+        from .video_budget import frozen_budget
+
+        return frozen_budget(row)
     predicted = {}
     if _known({k: params.get(k) for k in ("width", "height", "frames")}):
         route = tuple(row[k] for k in ("execution_mode", "provider_code", "model_code", "engine_instance_id"))

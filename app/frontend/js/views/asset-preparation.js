@@ -2,24 +2,29 @@ import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { escapeHtml } from '../util.js';
-import { setAssetDetailSection } from './asset-entry.js';
+import { canChangeAsset, groupRequirements } from './asset-readiness.js';
+import { setAssetDetailSection, setAssetGapTarget } from './asset-entry.js';
 import { referenceDialog } from './asset-reference-actions.js';
 
 function collectNeeds(shots, assets, variants, missingPurposes) {
   const needs = new Map();
-  function add(assetId, variant, issue, seq, issueKey = issue) {
+  function add(assetId, variant, issue, seq, issueKey = issue, purpose = '') {
     const key = `${assetId}/${variant?.id ?? ''}/${issueKey}`;
-    if (!needs.has(key)) needs.set(key, { assetId, variant, issue, seqs: new Set() });
+    if (!needs.has(key)) needs.set(key, { assetId, variant, issue, purpose, seqs: new Set() });
     needs.get(key).seqs.add(seq);
   }
 
   const seqs = new Set(shots.map((shot) => shot.seq));
   const covered = new Set();
-  for (const item of missingPurposes) {
-    if (!seqs.has(item.seq)) continue;
+  const groups = groupRequirements({variants: [...variants.values()], missing_purposes: missingPurposes});
+  for (const rows of groups.values()) for (const item of rows.values()) {
     const variant = variants.get(item.variant_id);
-    covered.add(`${item.seq}/${item.asset_id}/${variant?.id ?? ''}`);
-    add(item.asset_id, variant, `缺「${item.purpose}」参考图`, item.seq, `purpose/${item.purpose_key}`);
+    if (item.variant_id && variant?.asset_id !== item.asset_id) continue;
+    for (const seq of item.seqs) {
+      if (!seqs.has(seq)) continue;
+      covered.add(`${seq}/${item.asset_id}/${variant?.id ?? ''}`);
+      add(item.asset_id, variant, `缺「${item.purpose}」参考图`, seq, `purpose/${item.purpose_key}`, item.purpose);
+    }
   }
   for (const shot of shots) {
     const selectedVariants = shot.variant_ids.map((id) => variants.get(id)).filter(Boolean);
@@ -84,13 +89,13 @@ export async function openAssetPreparation({ signal } = {}) {
         + (needs.length ? `<ul class="asset-preparation-list">${needs.map((item) => {
           const asset = assets.get(item.assetId);
           const title = [asset?.name, item.variant?.name].filter(Boolean).join(' · ');
-          const canPrepare = asset && store.can('asset:write') && (!asset.is_global || store.isManager);
+          const canPrepare = asset && canChangeAsset(asset);
           return `<li><strong>${escapeHtml(title || (item.assetId ? '#' + item.assetId : '形态引用'))}</strong>
             <span>${escapeHtml(item.issue)}</span>
             <span>${scoped.filter((shot) => item.seqs.has(shot.seq)).map((shot) =>
               `<button type="button" class="btn xs ghost" data-prepare-shot="${shot.id}">第 ${shot.seq} 镜</button>`).join(' ')}</span>
             ${asset ? `<button type="button" class="btn xs" data-prepare-asset="${asset.id}"
-              data-prepare-variant="${item.variant?.id ?? ''}" data-prepare-edit="${Boolean(canPrepare)}">${canPrepare ? '去补素材' : '查看资产'}</button>` : ''}</li>`;
+              data-prepare-purpose="${escapeHtml(item.purpose)}" data-prepare-variant="${item.variant?.id ?? ''}" data-prepare-edit="${Boolean(canPrepare)}">${canPrepare ? '去补素材' : '查看资产'}</button>` : ''}</li>`;
         }).join('')}</ul>` : `<p>${!scoped.length ? '没有匹配的分镜。'
           : scoped.some((shot) => shot.asset_ids.length) ? '已引用的资产和形态没有待补的参考图。'
             : '这些分镜还没有引用资产。'}</p>`);
@@ -109,7 +114,12 @@ export async function openAssetPreparation({ signal } = {}) {
       if (!button) return;
       const id = Number(button.dataset.prepareAsset);
       const entry = { module: 'assets', project_id: projectId };
-      if (button.dataset.prepareEdit === 'true' && button.dataset.prepareVariant) {
+      if (button.dataset.preparePurpose) {
+        entry.sub = 0;
+        entry.asset_id = id;
+        entry.onEnter = () => setAssetGapTarget(id, button.dataset.preparePurpose,
+          Number(button.dataset.prepareVariant) || null);
+      } else if (button.dataset.prepareEdit === 'true' && button.dataset.prepareVariant) {
         entry.studioTarget = { assetId: id, variantId: Number(button.dataset.prepareVariant) };
       } else {
         entry.sub = 0;

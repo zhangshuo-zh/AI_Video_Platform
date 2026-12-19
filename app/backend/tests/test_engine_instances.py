@@ -511,6 +511,7 @@ def test_comfyui已接探测与工作流执行():
     assert "comfyui" in engines.SERVICE_ENGINES
     assert engines._INFO_PATHS["comfyui"] == "/system_stats"
     assert runners.has_branch("image", "comfyui")
+    assert runners.has_branch("video", "comfyui")
 
 
 def test_comfyui的自述被翻译成人话():
@@ -910,12 +911,14 @@ def test_comfyui_preflight_reports_checkpoint_lookup_failure(comfyui_instance, m
 def test_启用ComfyUI自动出现在可用生图模型中(as_role, comfyui_instance, register_tier):
     c = as_role("editor")
 
-    def options(expanded=True):
+    def options(expanded=True, cap="image"):
         response = c.get("/api/providers/available", params={"include_unregistered": expanded})
         assert response.status_code == 200, response.text
-        return [o for o in response.json() if o["provider"] == "comfyui"]
+        return [o for o in response.json() if o["provider"] == "comfyui" and o["capability"] == cap]
 
     assert options(expanded=False) == options()
+    video, = options(expanded=False, cap="video")
+    assert (video["backend"], video["model"]) == ("local", "comfyui-video")
     option, = options()
     assert (option["capability"], option["backend"], option["model"]) == (
         "image", "local", "comfyui-workflow",
@@ -925,12 +928,12 @@ def test_启用ComfyUI自动出现在可用生图模型中(as_role, comfyui_inst
     assert [model["code"] for model in option["models"]] == ["comfyui-workflow"]
 
     engine_instances.update(comfyui_instance["id"], {"enabled": False})
-    assert options() == []
+    assert not options() and not options(cap="video")
     engine_instances.update(comfyui_instance["id"], {"enabled": True})
     reg_id = register_tier("image", "local", "comfyui", "comfyui-workflow")
     assert len(options()) == 1
     model_center.update(reg_id, {"enabled": False})
-    assert options() == []
+    assert not options() and options(cap="video")
 
 
 @pytest.mark.parametrize("asset_image", [False, True], ids=["job", "asset-image"])

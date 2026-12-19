@@ -6,6 +6,12 @@ export function amountText(micros, currency) {
   return (micros < 0 ? '−' : '') + formatMoney(micros, currency, { exact: true });
 }
 
+export function productionAmounts(money = {}) {
+  const amounts = Object.entries(money.by_currency_micros || {});
+  return amounts.length ? amounts.map(([currency, micros]) => `${micros / 1e6} ${currency}`)
+    : Object.entries(money.by_currency || {}).map(([currency, amount]) => `${amount} ${currency}`);
+}
+
 export function projectCostText(costs) {
   return (costs || []).map(c => amountText(c.total_micros, c.currency)
     + (c.pending ? `（费用待对账 ${c.pending} 笔）` : '')).join(' · ');

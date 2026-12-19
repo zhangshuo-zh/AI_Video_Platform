@@ -4,7 +4,7 @@
 这一批改动的全部价值在于"人打开这一屏，看得见进度、点得动下一步"。
 接口返回正确但页面渲染不出、按钮绑不上、窄屏溢出，pytest 一个都看不见。
 
-复用 `model_center_browser_check` 的壳（库副本 + 独立端口 + 临时工作区）：
+复用 `model_center_browser_check` 的壳（空库 + 独立端口 + 临时工作区）：
 **不动开发库**，也不往真正的稿子目录写东西——conftest 里那条教训说过一次。
 
 用法：python3 tools/production_browser_check.py
@@ -469,7 +469,9 @@ MUTATIONS = {
 
 
 def main():
-    mc.prepare_env()
+    # 显式隔离模型配置。复制现役库可能带入已可用的视频轨，与下方无轨预检冲突。
+    os.environ.update(FASTVIDEO_TEST_SKIP_ENV="1", FASTVIDEO_ADMIN_PASSWORD=secrets.token_urlsafe(24))
+    mc.prepare_env(copy_live=False)
     token = mc.mint_admin_session()
     # 假适配器轨（只在 ALLOW_MOCK=1 时存在）：本轮要现场验一条真失败的作业在界面上
     # 怎么说自己——`mock_failed` 是刻意没进异常目录的码，正好用来验
@@ -717,14 +719,16 @@ def main():
         check("保存后回到工作台并刷新了景别",
               P.body_has(cdp, "特写"), P.eval_js(cdp, "location.hash"))
 
-        # 提交生成前先预检：默认轨没配 → 阻塞 → 不跳转，只出轻提示
+        # 同时验证前置条件和页面行为，已有的琥珀色标签不能充当阻塞证据。
+        verdict = api(f"/api/precheck/shot/{shot_id}", token)
+        check("隔离库未配视频轨，预检确有阻塞", verdict["status"] == "阻塞" and verdict["blocking"] > 0, verdict["status"])
         before_hash = P.eval_js(cdp, "location.hash")
         P.click(cdp, "#sw-generate")
         time.sleep(1.6)
         check("预检阻塞时不把人送去生成中心",
-              P.eval_js(cdp, "location.hash") == before_hash, str(before_hash))
+              P.eval_js(cdp, "location.hash") == before_hash, (before_hash, P.eval_js(cdp, "location.hash")))
         check("预检阻塞时给了可读的轻提示",
-              P.eval_js(cdp, "!!document.querySelector('.chip.amber')"))
+              P.body_has(cdp, "预检阻塞"))
 
         # ---------- 成片中心：合成前检查 ----------
         mc.go(cdp, f"{BASE}/#composition")

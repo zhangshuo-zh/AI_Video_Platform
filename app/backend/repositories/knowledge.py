@@ -173,7 +173,7 @@ class KnowledgeRepository:
         reopened_count = 0
         with get_conn() as conn:
             existing_rows = conn.execute(
-                "SELECT id, issue_key, status FROM consistency_issue WHERE project_id = ?",
+                "SELECT id, issue_key, status, evidence_json FROM consistency_issue WHERE project_id = ?",
                 (project_id,),
             ).fetchall()
             existing = {str(r["issue_key"]): r for r in existing_rows}
@@ -195,12 +195,24 @@ class KnowledgeRepository:
             for item in items:
                 key = str(item["issue_key"])
                 row = existing.get(key)
+                evidence = item["evidence_json"]
+                if row is not None and row["evidence_json"] != evidence:
+                    # 即使标题相同，旧标签页也不能用原 ID 处置新证据。保留已处理记录。
+                    if row["status"] == "open":
+                        conn.execute("DELETE FROM consistency_issue WHERE id=?", (row["id"],))
+                    else:
+                        conn.execute(
+                            "UPDATE consistency_issue SET issue_key=? WHERE id=?",
+                            (f"history:{row['id']}:{key}", row["id"]),
+                        )
+                        reopened_count += 1
+                    row = None
                 if row is None:
                     conn.execute(
                         """INSERT INTO consistency_issue
                            (project_id, issue_key, category, severity, title,
-                            description, source_type, source_id, suggestion, status)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')""",
+                            description, source_type, source_id, suggestion, status, evidence_json)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)""",
                         (
                             project_id,
                             key,
@@ -211,9 +223,11 @@ class KnowledgeRepository:
                             str(item.get("source_type", "")),
                             item.get("source_id"),
                             str(item.get("suggestion", "")),
+                            evidence,
                         ),
                     )
-                    new_count += 1
+                    if key not in existing:
+                        new_count += 1
                 elif row["status"] == "open":
                     conn.execute(
                         """UPDATE consistency_issue

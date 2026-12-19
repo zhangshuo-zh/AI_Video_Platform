@@ -30,7 +30,8 @@ def extract_frame(path: Path, ms: int, deadline: float, box=None) -> str:
         frame_filter += (f",crop=w=floor(iw*{x1}/1000)-{x}:h=floor(ih*{y1}/1000)-{y}"
                          f":x={x}:y={y}:exact=1")
     cmd = [FFMPEG_BIN, "-v", "error", "-nostdin", "-threads", "2", "-filter_threads", "1",
-           "-ss", f"{seek/1000:.3f}", "-t", "0.250", "-protocol_whitelist", "file", "-f", "mov", "-i", str(path),
+           "-ss", f"{seek/1000:.3f}", "-t", "0.250", "-protocol_whitelist", "file", "-f",
+           "matroska" if path.suffix.lower() in (".mkv", ".webm") else "mov", "-i", str(path),
            "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-map_metadata", "-1", "-vf",
            frame_filter + ",scale=w='min(640,iw)':h='min(640,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
            "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1"]

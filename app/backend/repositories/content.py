@@ -148,6 +148,15 @@ class ShotRepository:
                 f"SELECT * FROM shot WHERE id IN ({marks})", ids).fetchall()
         return {int(r["id"]): r for r in rows}
 
+    def list_by_episodes(self, ids: list[int]) -> list[sqlite3.Row]:
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        with get_conn() as conn:
+            return conn.execute(
+                f"SELECT * FROM shot WHERE episode_id IN ({marks}) ORDER BY episode_id, seq", ids
+            ).fetchall()
+
     def list_by_episode(self, episode_id: int) -> list[sqlite3.Row]:
         with get_conn() as conn:
             return conn.execute(
@@ -832,6 +841,16 @@ class VariantRepository:
     """
 
     TYPES = ("outfit", "scene_view", "prop_form", "other")
+
+    def library_forms(self, asset_ids: list[int]) -> list[sqlite3.Row]:
+        """只读已授权的父资产。单次绑定，避免大量资产触发 SQL 参数上限。"""
+        if not asset_ids:
+            return []
+        with get_conn() as conn:
+            return conn.execute(
+                """SELECT asset_id, id, name, variant_type, ref_images, image_purposes
+                   FROM asset_variant WHERE asset_id IN (SELECT value FROM json_each(?))
+                   ORDER BY asset_id, sort_order, id""", (json.dumps(asset_ids),)).fetchall()
 
     def list_by_asset(self, asset_id: int) -> list[sqlite3.Row]:
         with get_conn() as conn:

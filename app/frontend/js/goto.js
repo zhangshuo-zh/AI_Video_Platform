@@ -9,6 +9,7 @@
  * 定位表的取值口径见后端 `precheck.py` 的 `_item()` 与 `_shot_locate()`：
  * `module`／`sub` 说去哪儿，`shot_id`／`asset_id`／`job_id` 说去了要打开哪一个。
  */
+import { getParam } from './navstate.js';
 import { store } from './store.js';
 import { canVisit, renderView } from './router.js';
 import { hasView } from './views/index.js';
@@ -46,7 +47,10 @@ export function gotoEntry(entry) {
   }
   if ((prefill || agent) && !store.can('job:submit')) return reject('没有提交生成作业的权限。');
   const target = { project, episode, param: entry.param };
-  if (entry.taskOrigin) target.taskOrigin = entry.taskOrigin;
+  if (entry.taskOrigin) {
+    target.taskOrigin = entry.taskOrigin;
+    target.productionTab = entry.productionTab ?? getParam('production');
+  }
   if (typeof entry.onEnter === 'function') target.onEnter = entry.onEnter;
   if (entry.sub != null) target.sub = Number(entry.sub);
   if (id === 'audio') target.param = shot;

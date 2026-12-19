@@ -17,6 +17,33 @@ class SegmentTarget(BaseModel):
     expected_revision: int = Field(ge=1, le=MAX_ID)
 
 
+class TrackingBox(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+    kind: Literal["prop", "outfit"]
+    at_ms: int = Field(ge=0, lt=120_000)
+    x: float = Field(ge=0, lt=1)
+    y: float = Field(ge=0, lt=1)
+    width: float = Field(gt=0, le=1)
+    height: float = Field(gt=0, le=1)
+
+    @model_validator(mode="after")
+    def inside(self) -> Self:
+        if self.x+self.width > 1.0000001 or self.y+self.height > 1.0000001:
+            raise ValueError("选框超出画面")
+        return self
+
+
+class ContinuityTarget(SegmentTarget):
+    regions: list[TrackingBox] | None = Field(default=None, max_length=2)
+    dialogue: bool | None = Field(default=None, strict=True)
+
+    @model_validator(mode="after")
+    def distinct(self) -> Self:
+        if self.regions and len({r.kind for r in self.regions}) != len(self.regions):
+            raise ValueError("衣料和道具各选一个区域")
+        return self
+
+
 class SegmentRange(SegmentTarget):
     model_config = ConfigDict(strict=True)
     source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -58,4 +85,18 @@ class SegmentReplacement(SegmentPlan):
         ids = self.replacement_job_id, self.replacement_artifact_index, self.replacement_artifact_version
         if (self.file is None and None in ids) or (self.file is not None and any(v is not None for v in ids)):
             raise ValueError("请上传替换视频，或选择一条有明确产物版本的片段作业，两者须选其一")
+        return self
+
+
+class MotionClipIn(SegmentRange):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    code: str = Field(min_length=1, max_length=20)
+    label: str = Field(min_length=1, max_length=80)
+    purpose: Literal["timing", "review", "avoid"] = "review"
+
+    @model_validator(mode="after")
+    def valid_motion(self) -> Self:
+        from motion_library import BY_CODE
+        if self.code not in BY_CODE or self.end_frame-self.start_frame < 2:
+            raise ValueError("请选择有效动作类别及至少两帧")
         return self

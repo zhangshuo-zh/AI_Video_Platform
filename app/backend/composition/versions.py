@@ -55,7 +55,7 @@ class CutCopy:
         # 拟音使用原修订重新校验。按镜录制的对白、旁白随新切点平移，配乐从头开始。
         clips = []
         for clip in self.timeline["audio"]:
-            if clip["kind"] == "sfx":
+            if clip["kind"] in ("sfx", "original"):
                 continue
             target = validators.resolve_timeline_audio(self.timeline["project_id"], clip)
             if not target or validators.media_digest(target) != clip.get("sha256"):
@@ -138,14 +138,16 @@ def difference(before: dict, after: dict, params: dict, new_params: dict) -> dic
             cuts.add((left["seq"], right["seq"]))
 
     def sounds(t):
-        return [[clip.get(k) for k in ("clip_id", "kind", "sha256", "start_ms", "duration_ms")]
+        return [[clip.get(k) for k in ("clip_id", "kind", "sha256", "start_ms", "duration_ms",
+                                      "trim_in_ms", "fade_in_ms", "fade_out_ms")]
                 for clip in t.get("audio", [])]
 
     def titles(t):
         return [s.get("text", s.get("path")) for s in t.get("subtitles", [])], t.get("draft_srt", "")
 
     def mix(t, p):
-        return (t.get("foley") or {}).get("revision"), p.get("audio_gains_db"), p.get("bgm_ducking", True)
+        return ((t.get("foley") or {}).get("revision"), p.get("audio_gains_db"),
+                p.get("bgm_ducking", True), p.get("source_audio", "off"))
 
     return {"shots": changed, "cuts": sorted(cuts),
             "duration_delta_ms": after["total_duration_ms"] - before["total_duration_ms"],

@@ -57,10 +57,13 @@ def fingerprint(manifest: list[dict], *, verify: bool = False) -> Fingerprint:
             pass
         digests.append(digest)
         stamps.append(stamp)
+    return Fingerprint(version_for(manifest, digests), tuple(digests), tuple(stamps))
+
+
+def version_for(manifest: list[dict], digests: list[str | None]) -> str:
     payload = [{**item, "sha256": digest} for item, digest in zip(manifest, digests, strict=True)]
     blob = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-    version = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
-    return Fingerprint(version, tuple(digests), tuple(stamps))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
 def original_matches(job, digest: str, index: int) -> bool:

@@ -54,7 +54,7 @@ const RES = [
   { label: '720p（1280×720）', width: 1280, height: 720 },
   { label: '1080p（1920×1080）', width: 1920, height: 1080 },
 ];
-const KIND = { dialogue: '台词', narration: '旁白', music: '音乐', sfx: '音效' };
+const KIND = { original: '视频原声', dialogue: '台词', narration: '旁白', music: '音乐', sfx: '音效' };
 
 const active = new Set(['queued', 'starting', 'running', 'cancel_requested']);
 
@@ -113,7 +113,7 @@ function multitrackHtml(d) {
   }).join('');
 
   const allAudio = d.audio || [];
-  const voiceClips = allAudio.filter((a) => a.kind !== 'music');
+  const voiceClips = allAudio.filter((a) => ['dialogue','narration'].includes(a.kind));
   const bgmClips = allAudio.filter((a) => a.kind === 'music');
   const segment = (label, start, duration, kind) => {
     const place = `left:${pct(start)};width:${pct(Math.min(duration, totalMs - start))}`;
@@ -126,6 +126,8 @@ function multitrackHtml(d) {
   const timed = (clips, kind) => clips.filter((clip) => Number(clip.duration_ms) > 0)
     .map((clip) => segment(clip.speaker || KIND[clip.kind] || '音频',
       Number(clip.start_ms) || 0, Number(clip.duration_ms), kind)).join('');
+  const originals = timed(allAudio.filter(a => a.kind === 'original'), 'voice');
+  const effects = timed(allAudio.filter(a => a.kind === 'sfx'), 'bgm');
   const voiceSegs = timed(voiceClips, 'voice');
   const bgmSegs = timed(bgmClips, 'bgm');
   const subs = d.subtitles || [];
@@ -136,10 +138,12 @@ function multitrackHtml(d) {
 
   return `<div class="cp-multitrack">
     <div class="cp-track-head">
-      <b>四轨可视化时间线</b>
+      <b>多轨可视化时间线</b>
       <span>模式：${compositionPurpose(d)} · 总长 ${fmtDuration(totalMs)} · 点击镜号进入工作台，点击音频或字幕定位播放器</span>
     </div>
     <div class="cp-track-row"><span class="cp-track-label">🎬 视频镜号</span><div class="cp-track-lane">${videoSegs}</div></div>
+    ${originals ? `<div class="cp-track-row"><span class="cp-track-label">视频原声</span><div class="cp-track-lane">${originals}</div></div>` : ''}
+    ${effects ? `<div class="cp-track-row"><span class="cp-track-label">拟音</span><div class="cp-track-lane">${effects}</div></div>` : ''}
     <div class="cp-track-row"><span class="cp-track-label">🎙️ 对白配音</span><div class="cp-track-lane">${voiceSegs || '<span class="hint u-ml-8">暂无对白轨</span>'}</div></div>
     <div class="cp-track-row"><span class="cp-track-label">💬 字幕轨</span><div class="cp-track-lane">${subSegs || `<span class="hint u-ml-8">${subs.length ? '这一版没有可定位的字幕时间点' : '未挂载字幕'}</span>`}</div></div>
     <div class="cp-track-row"><span class="cp-track-label">🎵 BGM 音乐</span><div class="cp-track-lane">${bgmSegs || '<span class="hint u-ml-8">未挂载 BGM</span>'}</div></div>
@@ -247,11 +251,18 @@ function createModal(episodes) {
           </select>
           <label class="cp-check-opt"><input type="checkbox" id="cp-ducking" checked> 配乐在对白和旁白区间自动压低</label>
         </div>
+        <label class="modal-label" for="cp-source-audio">视频原声</label>
+        <select class="ctl" id="cp-source-audio">
+          <option value="auto">自动保留，已有独立对白的镜头静音</option>
+          <option value="mix">全部保留，与独立音轨混合</option>
+          <option value="off">关闭原声，只使用独立音轨</option>
+        </select>
+        <p class="hint">原声跟随镜头裁剪和叠化。若视频已含配乐或拟音，请留意重复混音。</p>
         <label class="cp-check-opt"><input type="checkbox" id="cp-foley" disabled>
           叠加已保存的混合拟音 <span data-cp-foley-label></span></label>
         <fieldset class="cp-mode-row">
           <legend>成片音量（dB）</legend>
-          ${[['dialogue','对白'],['narration','旁白'],['music','配乐']].map(([kind,label]) =>
+          ${[['original','原声'],['dialogue','对白'],['narration','旁白'],['music','配乐']].map(([kind,label]) =>
             `<label>${label} <input class="ctl u-w-auto" type="number" min="-60" max="12" step="0.5"
               value="0" data-cp-gain="${kind}" aria-label="${label}音量"></label>`).join('')}
         </fieldset>
@@ -483,13 +494,14 @@ export default {
           .map(input => [input.dataset.cpGain, Number(input.value)])),
         fps: Number(modal.querySelector('#cp-fps').value) || 24,
         mode: modal.querySelector('#cp-mode').value,
+        source_audio: modal.querySelector('#cp-source-audio').value,
         bgm_ducking: modal.querySelector('#cp-ducking').checked,
         foley_revision: modal.querySelector('#cp-foley').checked ? foleyRevision : null,
         subtitle_path: subtitles.path(),
       }));
     };
     modal.addEventListener('change', e => {
-      if (copy.active() && e.target.matches('#cp-res,#cp-fps,[data-cp-gain],#cp-ducking'))
+      if (copy.active() && e.target.matches('#cp-res,#cp-fps,#cp-source-audio,[data-cp-gain],#cp-ducking'))
         paintPre(Number(modal.querySelector('#cp-ep').value));
     });
     const paintPre = async (episodeId) => {

@@ -157,6 +157,11 @@ def project_stats(project_id: int, overview: dict | None = None) -> dict:
 
     cost = job_repo.billing_summary([int(project_id)])
     currencies = currency_breakdown(cost["rows"])
+    # 仍使用同一快照和原币微单位。未定价不进入金额分组，单列笔数。
+    def amounts_for(status):
+        rows = (row for row in cost["rows"] if row["billable_status"] == status)
+        return {c.currency: c.total_micros for c in currency_breakdown(rows)}
+
     amounts = {item.currency or "—": round(item.total_micros / 1_000_000, 4) for item in currencies}
 
     signs: dict[str, dict[str, int]] = {}
@@ -193,6 +198,8 @@ def project_stats(project_id: int, overview: dict | None = None) -> dict:
         "money": {"by_currency": amounts,
                   "unpriced_cloud": cost["unpriced"],
                   "by_currency_micros": {c.currency: c.total_micros for c in currencies},
+                  "known_micros": amounts_for("known"),
+                  "pending_micros": amounts_for("pending_reconciliation"),
                   "result_attention": cost["result_attention"],
                   "pending_cloud": cost["pending_cloud"],
                   "cost_scope": "与成本账同一条 BILLABLE_WHERE（只算计得上价的）"},

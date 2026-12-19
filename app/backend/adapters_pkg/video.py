@@ -168,3 +168,31 @@ _VIDEO_CLOUD = (
         for code, label in (("kling", "可灵"), ("seedance", "Seedance"))
     ),
 )
+
+
+_COMFY_VIDEO = Adapter(
+    code="comfyui", label="ComfyUI（视频工作流）", capability="video", backend="local",
+    aliases=("comfy", "comfy-desktop"),
+    source="本机 ComfyUI SaveVideo / CreateVideo 与《潮汐异动》Wan 2.2 首尾帧工作流",
+    params_source="API Workflow JSON，提交 /prompt，查询 /history，按输出节点取回 MP4",
+    note="留空工作流使用 Wan 2.2 双专家首帧或首尾帧。自定义工作流按占位符注入，保留原声。",
+    models=(ModelSpec(code="comfyui-video", label="ComfyUI 视频 · Wan 2.2 / 自定义",
+        params=(
+            Param("workflow_json", "str", "", required=False,
+                  note="留空用 Wan 2.2 精细版（需要首帧）。自定义请粘贴 API JSON，使用 SaveVideo 输出 MP4。"),
+            Param("output_node", "str", "", required=False, note="多路视频需指定输出节点编号"),
+            Param("image", "image", None, required=False, note="首帧 {{image}}"),
+            Param("last_frame_image", "image", None, required=False, note="尾帧 {{last_frame_image}}"),
+            Param("image2", "image", None, required=False, note="自定义参考图 {{image2}}"),
+            Param("image3", "image", None, required=False, note="自定义参考图 {{image3}}"),
+            Param("width", "int", 1280, 256, 4096, 8),
+            Param("height", "int", 704, 256, 4096, 8),
+            Param("frames", "int", 49, 1, 513, note="内置 Wan 为 4n+1 帧"),
+            Param("fps", "int", 16, 1, 60),
+            Param("steps", "int", 20, 2, 150),
+            Param("cfg", "float", 3.5, 0, 30),
+            Param("seed", "int", None, 0, 2147483647),
+            Param("negative_prompt", "str", "", required=False),
+            Param("poll_timeout", "int", 5400, 30, 86400, note="等待上限（秒），同时受 Worker 总时限约束"),
+        )),),
+)

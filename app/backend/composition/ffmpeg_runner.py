@@ -172,7 +172,7 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
     # concat 解复用器假定各输入参数一致。中途变分辨率会重建滤镜图，
     # 让混音从头开始，甚至出现 MP4 标称时长正确、实际解码音频重复。
     sizes = {(s["video"].get("width"), s["video"].get("height")) for s in shots}
-    per_shot = is_animatic or len(sizes) > 1
+    per_shot = is_animatic or len(sizes) > 1 or any(s["video"].get("has_audio") for s in timeline["shots"])
     for shot in shots:
         vinfo = shot.get("video") or {}
         rel = vinfo.get("path") or ""

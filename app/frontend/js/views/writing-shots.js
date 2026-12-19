@@ -1,16 +1,25 @@
+import { preparation, preparationScope, localPosition } from '../workspace/preparation.js';
+import { bindShotSearch, shotSearch, batchPreview } from '../workspace/shot-selection.js';
+import { indexShots, thumbnail } from '../workspace/board.js';
+import { canUseDesktop, desktopStart } from '../workspace/session.js';
+import { renderView } from '../router.js';
 import { gotoEntry } from '../goto.js';
 import { bindShotActions, shotActions, shotNumber } from './writing-shot-actions.js';
 import { bindContinuity, continuityButton } from '../continuity.js';
 import { bindBatchMedia } from './writing-batch-media.js';
 import { openKeyframeBoard } from '../keyframe-board.js';
 import { bindSceneReferences } from './writing-scene-refs.js';
+import { frameUrl } from '../ui/media-url.js';
+import { mediaThumb } from '../ui/collection.js';
+import { clipSeconds } from '../cut-player.js';
 import { patchShot } from '../shot-edit.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import { bindRetryButtons, errorBox, escapeHtml, errorLine, bindSubChips, run, confirmDanger, mergeShotSpecsToPrompt } from '../util.js';
 import { getParam } from '../navstate.js';
 import { bindShotJobHistory, shotJobDialog, shotJobStatus, shotJobThumbnail } from './writing-shot-jobs.js';
-import { refDrawer, refDrawerHtml, mountRefDrawer } from './writing-references.js';
+import { writingPath, bindRowKeys } from '../workspace/writing-path.js';
+import { refDrawerHtml, mountRefDrawer } from './writing-references.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { shotModalHtml, bindShotEditor } from './writing-shot-editor.js';
 import { renameEpisodeModal } from './writing-modals.js';
@@ -18,6 +27,7 @@ import { bindRenameEpisodeModal } from './writing-shared.js';
 
 let selectedShotIds = new Set();
 let batchReport = null;
+let selectionOwner;
 
 // 分镜与资产在同一轮渲染中取得，作业摘要随镜头返回。
 // 放在模块级是给 mount（）用——render 与 mount 是两次调用，靠 DOM 传对象
@@ -63,8 +73,8 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
     let assetErr = null;
     {
       const [epPair, assetPair] = await Promise.all([
-        api.episodes(project.id).then((v) => [v, null], (e) => [[], e]),
-        api.assets(project.id).then((v) => [v, null], (e) => [[], e]),
+        api.episodes(project.id, { signal }).then((v) => [v, null], (e) => [[], e]),
+        (store.can('asset:read') ? api.assets(project.id, undefined, 'all', { signal, includeForms: preparation() }) : Promise.resolve([])).then((v) => [v, null], (e) => [[], e]),
       ]);
       [episodes, epErr] = epPair;
       [assets, assetErr] = assetPair;
@@ -98,6 +108,7 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
       pendingShots = { episodeId: null, shots: [], assets: [] };
       return `<section class="view on">
         <div class="page-head"><h1>创作中心</h1><p>分镜表</p></div>
+        ${writingPath(tab)}
         <div class="card">
           <div class="empty">
             <div class="empty-t">还没有集</div>
@@ -125,7 +136,7 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
     if (signal?.aborted) return '';
     const jobErr = canReadJobs && shots.some((shot) => !shot.job_summary)
       ? new Error('作业摘要暂时不可用，请重试。') : null;
-    pendingShots = { episodeId: current.id, episode: current, project, shots, assets };
+    pendingShots = { episodeId: current.id, episode: current, project, shots, assets, assetError: !!assetErr };
 
     const epList = episodes.map((e) => {
       const [label, tone] = EP_STATUS[e.status] || [escapeHtml(e.status), 'gray'];
@@ -141,9 +152,20 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
       </div>`;
     }).join('');
 
-    const assetChip = (id) => {
-      const asset = assets.find((a) => a.id === id);
+    const byAsset = new Map(assets.map(a => [a.id, a]));
+    const formFor = (asset, shot) => asset?.library_forms?.find(f => shot.variant_ids?.includes(f.id));
+    const imageFor = (asset, shot) => (formFor(asset, shot) || asset)?.ref_images?.[0];
+    const assetChip = (id, shot, avatar = false) => {
+      const asset = byAsset.get(id);
       const name = asset ? asset.name : `#${id}`;
+      if (pilot && asset && store.can('asset:read')) {
+        const form = formFor(asset, shot);
+        const title = '查看参考图 · ' + name + (form ? ' · ' + form.name : '');
+        const img = avatar ? mediaThumb(frameUrl(imageFor(asset, shot), true), '') : '';
+        return `<button type="button" class="${avatar ? 'sb-avatar-pill':'chip plain shot-asset'}"
+          data-ref-asset="${id}" data-ref-form="${form?.id || 0}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">
+          ${img}<span>${escapeHtml(name)}</span></button>`;
+      }
       const kind = asset ? asset.kind_label : '资产';
       const scope = asset && asset.project_id === null ? ' · 全局' : '';
       return `<span class="chip plain shot-asset" data-goto-asset="${id}"
@@ -151,6 +173,15 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
                 ${escapeHtml(name)}</span>`;
     };
 
+    const nextOwner = preparationScope();
+    if (selectionOwner !== nextOwner || !canWrite) {
+      selectedShotIds.clear();
+      batchReport = null;
+      selectionOwner = nextOwner;
+    }
+    const pilot = preparation();
+    const screen = s => pilot && canUseDesktop(store) && canReadJobs
+      ? `<button type="button" class="btn sm prep-watch" data-screen-shot="${s.id}">看样片</button>` : '';
     const validIds = new Set(shots.map((s) => s.id));
     selectedShotIds = new Set([...selectedShotIds].filter((id) => validIds.has(id)));
     const totalSec = shots.reduce((acc, s) => acc + Number(s.duration || 0), 0);
@@ -166,25 +197,25 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
             ${escapeHtml(s.prompt)}</div>` : ''}
         </td>
         <td class="shot-bindings">${s.asset_ids.length
-          ? s.asset_ids.map(assetChip).join(' ')
+          ? s.asset_ids.map(id => assetChip(id, s)).join(' ')
             + (s.variant_ids && s.variant_ids.length
               ? `<div class="t-dim">${escapeHtml(s.variant_ids
                 .map((vid) => (s.variant_labels || {})[vid] || `#${vid}`).join(' · '))}</div>`
               : '')
           : '<span class="t-dim">—</span>'}</td>
-        <td class="num">${s.duration}s</td>
+        <td class="num">${clipSeconds(s.duration * 1000)}</td>
         <td class="shot-jobs">${shotJobStatus(s, canReadJobs)}</td>
-        <td class="shot-commands">${shotActions(s, canWrite, canSubmit)}</td>
+        <td class="shot-commands">${screen(s)}${shotActions(s, canWrite, canSubmit)}</td>
       </tr>`).join('') : '';
 
     const shotCards = shotViewMode === 'grid' ? shots.map((s) => {
-      const boundAssets = (s.asset_ids || []).map((id) => assets.find((a) => a.id === id)).filter(Boolean);
-      const fallbackRef = boundAssets.find((a) => a.ref_images && a.ref_images.length)?.ref_images[0] || '';
-      const thumbHtml = shotJobThumbnail(s, fallbackRef);
+      const fallbackRef = (s.asset_ids || []).map(id => imageFor(byAsset.get(id),s)).find(Boolean) || '';
+      const thumbHtml = pilot ? thumbnail({ ...s, first_frame_image: s.first_frame_image || s.last_frame_image || fallbackRef })
+        : shotJobThumbnail(s, fallbackRef);
       const avatars = (s.asset_ids || []).map((id) => {
-        const a = assets.find((x) => x.id === id);
-        const img = a && a.ref_images && a.ref_images.length
-          ? `<img class="sb-avatar" src="/files/${encodeURI(a.ref_images[0])}" alt="">` : '';
+        const a = byAsset.get(id);
+        if (pilot) return assetChip(id, s, true);
+        const img = mediaThumb(frameUrl(a?.ref_images?.[0],true), '');
         return `<span class="sb-avatar-pill" data-goto-asset="${id}">${img}<span>${escapeHtml(a ? a.name : `#${id}`)}</span></span>`;
       }).join('');
       const transText = s.transition === 'crossfade' ? '叠化' : (s.transition === 'fade_black' ? '黑场' : '');
@@ -193,9 +224,11 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
         <div class="sb-card-thumb">
           ${thumbHtml}
           <span class="sb-card-seq">${shotNumber(s, sortable)}</span>
-          <span class="sb-card-dur">${s.duration}s${hasTrim ? ' · ✂' : ''}</span>
+          <span class="sb-card-dur">${clipSeconds(s.duration * 1000)}${hasTrim ? ' · ✂' : ''}</span>
         </div>
         <div class="sb-card-body">
+          ${pilot && canWrite ? `<label class="prep-shot-check"><input type="checkbox" data-pick-shot="${s.id}"
+            ${selectedShotIds.has(s.id) ? 'checked' : ''} aria-label="选择第 ${s.seq} 镜"> 选择</label>` : ''}
           <div class="sb-card-title" title="${escapeHtml(s.summary)}">${escapeHtml(s.summary)}</div>
           <div class="sb-card-badges">
             ${shotJobStatus(s, canReadJobs)}
@@ -203,11 +236,21 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
             ${s.camera_move ? `<span class="chip plain">${escapeHtml(s.camera_move)}</span>` : ''}
             ${transText ? `<span class="chip blue">${transText}</span>` : ''}
           </div>
-          ${avatars ? `<div class="sb-avatar-stack">${avatars}</div>` : '<span class="t-dim">未绑定角色／场景资产</span>'}
+          ${avatars ? `<div class="sb-avatar-stack">${avatars}</div>` : '<span class="t-dim">尚未绑定资产</span>'}
         </div>
-        <div class="sb-card-actions">${shotActions(s, canWrite, canSubmit)}</div>
+        <div class="sb-card-actions">${screen(s)}${shotActions(s, canWrite, canSubmit)}</div>
       </article>`;
     }).join('') : '';
+
+    const episodeTools = `<div class="wr-episode-tools">
+      ${canWrite ? `<button class="btn sm" id="ep-rename" data-ep-title="${escapeHtml(current.title)}">改集名</button>` : ''}
+      ${canWrite ? `<span class="sub">本集状态</span>
+      <select id="ep-status" aria-label="本集状态" class="ctl sm u-w-auto"
+              title="改成「定稿」后，项目中心那一页的进度会跟着走">
+        ${Object.entries(EP_STATUS).map(([key, [text]]) => `
+          <option value="${key}"${key === current.status ? ' selected' : ''}>${text}</option>`).join('')}
+      </select>` : `<span class="chip plain">${escapeHtml(EP_STATUS[current.status]?.[0] || current.status)}</span>`}
+    </div>`;
 
     return `
     <section class="view on">
@@ -217,6 +260,7 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
         <div class="right"><span class="chip plain">${shots.length} 镜 · 共 ${formatTotalDuration(totalSec)}</span>${subRow}</div>
       </div>
 
+      ${writingPath(tab, { episodeTools })}
       <div id="shots-split" class="as-split">
         <div class="card tree">
           <div class="grp">创作单元</div>
@@ -224,11 +268,12 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
           ${createEp}
         </div>
 
-        <div class="work-main-wrap${refDrawer.open ? ' has-ref' : ''}" id="shot-work-wrap">
+        <div class="work-main-wrap" id="shot-work-wrap">
         <div class="card shot-list-panel">
           <div class="card-head">
             <h2>分镜</h2>
             <div class="right">
+              ${shots.length && canUseDesktop(store) ? '<button type="button" class="btn sm" data-desktop-start>桌面工作区 · 试用</button>' : ''}
               <div class="sb-view-toggle" role="group" aria-label="分镜视图切换">
                 <button type="button" class="btn xs${shotViewMode === 'table' ? ' on' : ''}" data-shot-view="table">紧凑表格</button>
                 <button type="button" class="btn xs${shotViewMode === 'grid' ? ' on' : ''}" data-shot-view="grid">故事板画廊</button>
@@ -238,24 +283,19 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
                 ? '<button type="button" class="btn sm" id="shot-keyframe-board" aria-haspopup="dialog">统一关键帧</button>' : ''}
               ${canSubmit && shots.length
                 ? '<button type="button" class="btn sm" id="shot-batch-media" aria-haspopup="dialog">批量匹配视频</button>' : ''}
-              <button type="button" class="btn sm${refDrawer.open ? ' primary' : ''}" id="shot-ref-toggle" title="右侧同屏对照本集剧本或小说原稿">对照剧本</button>
+              ${pilot ? '' : `<button type="button" class="btn sm" id="shot-ref-toggle" title="右侧同屏对照本集剧本或小说原稿">对照剧本</button>`}
               ${canWrite && store.can('asset:read') && store.pilotEnabled('scene_refs') && shots.length
                 ? '<button type="button" class="btn sm" id="shot-scene-refs">场景参考</button>' : ''}
               ${canWrite ? '<button class="btn sm primary" id="shot-new">新建镜头</button>' : ''}
-              ${canWrite ? `<button class="btn sm" id="ep-rename" data-ep-title="${escapeHtml(current.title)}">改集名</button>` : ''}
-              ${canWrite ? `<span class="sub">本集状态</span>
-              <select id="ep-status" class="ctl sm u-w-auto"
-                      title="改成「定稿」后，项目中心那一页的进度会跟着走">
-                ${Object.entries(EP_STATUS).map(([key, [text]]) => `
-                  <option value="${key}"${key === current.status ? ' selected' : ''}>${text}</option>`).join('')}
-              </select>` : `<span class="chip plain">${escapeHtml(EP_STATUS[current.status]?.[0] || current.status)}</span>`}
+              ${pilot ? '' : episodeTools}
             </div>
           </div>
           <div class="shot-order-hint hint">
             ${sortable ? '<span>拖动镜号调序，也可点镜号或按 Alt + ↑ / ↓</span>' : ''}
             <span id="shot-order-status" role="status"></span>
           </div>
-          ${canWrite && shots.length && shotViewMode === 'table' ? `
+          ${pilot && shots.length ? shotSearch(shotViewMode === 'grid', canWrite) : ''}
+          ${canWrite && shots.length && (pilot || shotViewMode === 'table') ? `
           <div class="shot-batch-bar" id="shot-batch-bar" ${selectedShotIds.size ? '' : 'hidden'}>
             <span class="chip blue" id="shot-batch-count">已选 ${selectedShotIds.size} 镜</span>
             <button type="button" class="btn xs" id="shot-batch-clear">取消</button>
@@ -302,17 +342,34 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
     </section>`;
 }
 
-function mountShots(root) {
+function mountShots(root, signal) {
   // 旧页面尚未卸载时，编辑与排序仍绑定屏幕上这一集，不能串到在途的新集。
   const shotCache = pendingShots;
   const projectId = store.currentId;
   const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
   bindRetryButtons(root, refresh);
+  root.querySelectorAll('[data-screen-shot]').forEach(b => b.onclick = () => {
+    if (!canUseDesktop(store) || selectionOwner !== preparationScope() || shotCache.episodeId !== store.currentEpisodeId) return;
+    const id = Number(b.dataset.screenShot);
+    const desktop = desktopStart(store);
+    desktop.board.query = localPosition('editShots').query || '';
+    indexShots(desktop.board, shotCache.shots);
+    desktop.id = 'shot';
+    desktop.shot = id;
+    localPosition('editShots').focus = id;
+    void renderView('shot', { project: projectId, episode: shotCache.episodeId, param: id, desktop });
+  });
+  root.querySelector('[data-desktop-start]')?.addEventListener('click', () => {
+    if (canUseDesktop(store) && projectId === store.currentId && shotCache.episodeId === store.currentEpisodeId) {
+      void renderView('writing', { sub: 2, param: undefined, desktop: desktopStart(store) });
+    }
+  });
 
     // 页内切换器与侧栏二级标签写同一个下标，两处永远同步
     bindSubChips(root, sub => gotoEntry({ module: 'writing', sub }));
 
     root.querySelectorAll('[data-pick]').forEach((el) => {
+      if (preparation()) bindRowKeys(el);
       el.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
         const id = Number(el.dataset.pick);
@@ -390,10 +447,12 @@ function mountShots(root) {
     // 会停在旧数字上——它是 /api/projects 聚合出来的，不是本地能推出来的
     const epStatus = root.querySelector('#ep-status');
 
-    mountRefDrawer(root, {
+    const newShot = bindShotEditor(root, refresh, shotCache, signal);
+    const references = mountRefDrawer(root, {
+      newShot,
       wrapSelector: '#shot-work-wrap',
       toggleSelector: '#shot-ref-toggle',
-      preferredKind: 'script',
+      preferredKind: 'script', signal, shotCache,
       episodeId: shotCache.episodeId,
     });
 
@@ -416,15 +475,34 @@ function mountShots(root) {
     const syncBatchBar = () => {
       if (batchCount) batchCount.textContent = `已选 ${selectedShotIds.size} 镜`;
       if (batchBar) batchBar.hidden = selectedShotIds.size === 0;
+      const visible = rowPicks.filter(box => !box.closest('[data-sid]').hidden);
+      for (const box of rowPicks) {
+        box.checked = selectedShotIds.has(Number(box.dataset.pickShot));
+        box.closest('[data-sid]').classList.toggle('prep-picked', box.checked);
+      }
       if (pickAll) {
-        pickAll.checked = rowPicks.length > 0 && rowPicks.every((c) => c.checked);
+        pickAll.disabled = !visible.length;
+        pickAll.checked = visible.length > 0 && visible.every((c) => c.checked);
         pickAll.indeterminate = selectedShotIds.size > 0 && !pickAll.checked;
       }
     };
     syncBatchBar();
+    bindShotSearch(root, shotCache.shots, selectedShotIds, syncBatchBar);
+    if (preparation() && localPosition('editShots').focus) {
+      const state = localPosition('editShots');
+      const btn = root.querySelector('[data-screen-shot="' + state.focus + '"]');
+      delete state.focus;
+      requestAnimationFrame(() => {
+        if (btn?.isConnected && !btn.closest('[data-sid]').hidden) {
+          btn.focus({ preventScroll: true });
+          btn.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    }
     pickAll?.addEventListener('change', (e) => {
       const on = e.target.checked;
       rowPicks.forEach((chk) => {
+        if (chk.closest('[data-sid]').hidden) return;
         chk.checked = on;
         const sid = Number(chk.dataset.pickShot);
         if (on) selectedShotIds.add(sid);
@@ -448,18 +526,21 @@ function mountShots(root) {
     });
     const runBatchUpdate = async (label, btn, buildPatch) => {
       const targets = shotCache.shots.filter((s) => selectedShotIds.has(s.id));
-      if (!targets.length) return;
-      const controls = [...rowPicks, pickAll, ...batchBar.querySelectorAll('button, input, select')].filter(Boolean);
+      if (!targets.length || !batchBar.isConnected || selectionOwner !== preparationScope()) return;
+      const plan = targets.map(shot => ({ shot, fields: buildPatch(shot) }));
+      if (preparation() && (!(await batchPreview(label, plan)) || !batchBar.isConnected
+          || selectionOwner !== preparationScope() || targets.some(shot => !selectedShotIds.has(shot.id)))) return;
+      const controls = [...rowPicks, pickAll, ...batchBar.querySelectorAll('button, input, select'),
+        ...root.querySelectorAll('#prep-query,[data-query-clear],[data-shot-view]')].filter(Boolean);
       controls.forEach((el) => { el.disabled = true; });
       btn.setAttribute('aria-busy', 'true');
       const failures = [];
       const retry = new Set();
       let changed = 0;
       let skipped = 0;
-      for (const shot of targets) {
+      for (const { shot, fields } of plan) {
         if (!batchBar.isConnected || store.currentEpisodeId !== shotCache.episodeId) return;
         try {
-          const fields = buildPatch(shot);
           if (fields && await patchShot(shot, fields)) changed += 1;
           else skipped += 1;
         } catch (err) {
@@ -475,6 +556,11 @@ function mountShots(root) {
       if (!batchBar.isConnected || store.currentEpisodeId !== shotCache.episodeId) return;
       const summary = `${label} · 已更新 ${changed} 镜，跳过 ${skipped} 镜，失败 ${retry.size} 镜`;
       selectedShotIds = retry;
+      if (preparation() && !retry.size) {
+        const state = localPosition('editShots');
+        delete state.style;
+        delete state.asset;
+      }
       if (retry.size) {
         batchReport = { episodeId: shotCache.episodeId, summary, failures,
           style: root.querySelector('#shot-batch-style').value,
@@ -489,7 +575,7 @@ function mountShots(root) {
       const styleEl = root.querySelector('#shot-batch-style');
       const style = styleEl?.value.trim() || '';
       if (!style) { styleEl?.focus(); return; }
-      void runBatchUpdate('批量设风格', e.currentTarget, () => ({ style }));
+      void runBatchUpdate('批量设风格', e.currentTarget, s => s.style === style ? null : { style });
     });
     root.querySelector('#shot-batch-add-asset')?.addEventListener('click', (e) => {
       const assetEl = root.querySelector('#shot-batch-asset');
@@ -513,7 +599,6 @@ function mountShots(root) {
       });
       if (ok) refresh();
     });
-    bindShotEditor(root, refresh, shotCache);
     root.querySelectorAll('[data-shot-view]').forEach((btn) => {
       btn.addEventListener('click', () => {
         shotViewMode = btn.dataset.shotView === 'grid' ? 'grid' : 'table';
@@ -549,7 +634,10 @@ function mountShots(root) {
       });
     });
 
-    /* ---------- 资产引用：只读 chip，点它去资产详情 ---------- */
+    // 桌面先在原地核图，经典视图保留原有详情入口。
+    root.querySelectorAll('[data-ref-asset]').forEach(btn => {
+      btn.onclick = () => references?.preview(Number(btn.dataset.refAsset), Number(btn.dataset.refForm));
+    });
     root.querySelectorAll('[data-goto-asset]').forEach((chip) => {
       chip.addEventListener('click', () => {
         gotoEntry({ module: 'assets', sub: 0, asset_id: Number(chip.dataset.gotoAsset) });

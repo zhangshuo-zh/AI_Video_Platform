@@ -1,7 +1,8 @@
+import { preparation } from '../workspace/preparation.js';
+import { readingTools, mountReading } from '../workspace/reading.js';
 import { DOC_STATUS_ORDER, DOC_STATUS, charCount } from './writing-shared.js';
 import { escapeHtml, run, pulseSaved, confirmDanger } from '../util.js';
 import { store } from '../store.js';
-import { refDrawer } from './writing-references.js';
 import { editor, selection } from './writing-state.js';
 import { bindMatchedAssets } from './writing-matched-assets.js';
 import { api } from '../api.js';
@@ -75,7 +76,7 @@ function editorHtml(doc, tab) {
       <h2 id="doc-editor-title" data-doc-ep="${doc.episode_id ?? ''}">${escapeHtml(doc.title)}</h2>
       <span class="sub">${escapeHtml(doc.rel_path)}</span>
       <div class="right">
-        ${tab === 1 ? `<button type="button" class="btn sm${refDrawer.open ? ' primary' : ''}" id="doc-ref-toggle" title="右侧同屏只读对照同集或全项目小说原文">对照原稿</button>` : ''}
+        ${tab === 1 && !preparation() ? `<button type="button" class="btn sm" id="doc-ref-toggle" title="右侧同屏只读对照同集或全项目小说原文">对照原稿</button>` : ''}
         ${canWrite ? `
           <button type="button" id="doc-status" class="doc-status-roller tone-${st.tone}"
                   data-status="${escapeHtml(st.curKey)}"
@@ -117,9 +118,11 @@ function editorHtml(doc, tab) {
 
     ${briefHtml}
 
-    <textarea id="doc-text" class="ctl doc-area" spellcheck="false"
+    ${preparation() ? readingTools + '<div class="prep-manuscript">' : ''}
+    <textarea id="doc-text" data-focus-key="${doc.id}" class="ctl doc-area" spellcheck="false"
               ${canWrite ? '' : 'readonly'} placeholder="在这里写正文……">${escapeHtml(editor.draft ?? '')}</textarea>
 
+    ${preparation() ? '<aside class="prep-proof" id="prep-copy" hidden></aside></div>' : ''}
     <div class="card-body u-card-foot u-foot-bar">
       <span class="sub" id="doc-count">${charCount(editor.draft)} 字</span>
       <span class="sub" id="doc-commit">${doc.git_commit ? '当前提交 ' + doc.git_commit.slice(0, 8) : '还没有提交记录'}</span>
@@ -135,15 +138,16 @@ function editorHtml(doc, tab) {
   </div>`;
 }
 
-function mountEditor(root, tab, refresh, resetEditor) {
+function mountEditor(root, tab, refresh, resetEditor, signal, references) {
   /* ---------- 编辑器 ---------- */
   const ta = root.querySelector('#doc-text');
   if (!ta) return;
   const docId = selection.pickedDocId;
+  const stopReading = mountReading(root, ta, docId, editor);
   const countEl = root.querySelector('#doc-count');
   const saveBtn = root.querySelector('#doc-save');
   const brief = bindBrief(root, ta, docId);
-  const { scheduleMatched, dispose } = bindMatchedAssets(root, ta);
+  const { scheduleMatched, dispose } = bindMatchedAssets(root, ta, signal, references);
   const setDirty = (v) => {
     editor.dirty = v;
     const chip = root.querySelector('#doc-dirty');
@@ -165,13 +169,14 @@ function mountEditor(root, tab, refresh, resetEditor) {
       editor.locking = true;
       api.lockDocument(docId)
         .then((r) => {
+          if (signal?.aborted || editor.draftFor !== docId) return;
           if (r.state === 'held') {
             editor.lockWarn = `${r.holder_name} 正在编辑这一份（锁到 ${r.expires_at} 自己松开）。`
                      + '现在保存会被后端拦住，不会被覆盖。';
             paintBars(root);
           }
         })
-        .catch(() => { editor.locking = false; });   // 拿锁失败不挡住打字：保存那一关还有后端把关
+        .catch(() => { if (!signal?.aborted && editor.draftFor === docId) editor.locking = false; });   // 拿锁失败不挡住打字：保存那一关还有后端把关
     }
   });
 
@@ -232,6 +237,7 @@ function mountEditor(root, tab, refresh, resetEditor) {
       editor.draftVersion = out.version;
       editor.serverCopy = null;
       setDirty(ta.value !== submitted);
+      ta.dispatchEvent(new Event('writing-saved'));
       // 底部那行"当前提交 / 改动"要当场换掉：不换的话刚存完还写着旧的提交号与旧时间，
       // 人对着它没法判断这次到底存没存上（提示条只活到下一次操作）
       const commitEl = root.querySelector('#doc-commit');
@@ -278,12 +284,16 @@ function mountEditor(root, tab, refresh, resetEditor) {
   const editorProject = store.currentId;
   setEditSession({
     dirty: () => editor.dirty || saving || Boolean(brief?.dirty()),
-    matches: (target) => target.view === 'writing' && target.project === editorProject && target.sub === tab && (target.document == null || target.document === docId),
+    matches: (target) => target.view === 'writing' && target.project === editorProject && target.sub === tab
+      && (target.episode == null || target.episode === store.currentEpisodeId) && (target.document == null || target.document === docId),
     save: async () => {
       if (brief?.dirty() && !(await brief.save())) return;
       if (editor.dirty) await save();
     },
     discard: resetEditor,
+    cancel: () => {
+      if (ta.isConnected) ta.focus({ preventScroll: true });
+    },
   });
   saveBtn?.addEventListener('click', save);
   ta.addEventListener('keydown', (e) => {
@@ -324,7 +334,7 @@ function mountEditor(root, tab, refresh, resetEditor) {
   bindVersions(root, docId);
   bindRewrite(root, ta, docId);
   const disposeExtraction = bindExtraction(root, docId, save);
-  return () => { disposeExtraction?.(); brief?.dispose(); dispose(); };
+  return () => { stopReading?.(); disposeExtraction?.(); brief?.dispose(); dispose(); };
 }
 
 function bindBrief(root, ta, docId) {

@@ -87,6 +87,7 @@ from .audio import (
     audio_lip_sync, audio_sync, audio_submit, audio_upload, cleanup_uploaded_audio
 )
 
+from .project_covers import project_cover_options, resolve_project_covers, set_project_cover
 from .cascade import (
     clean_tags, delete_project_cascade, delete_episode_cascade
 )
@@ -128,6 +129,7 @@ from .jobs import (
     set_concurrency, concurrency_now, job_cost_summary, job_page, JobFilters
 )
 
+from .story import StoryIndex, StoryError, save_story, remove_story, story_notebook
 from .knowledge import (
     affix_view, issue_view, scan_consistency, resolve_consistency_issue,
     build_notebooklm_bundle
@@ -179,7 +181,7 @@ from .content_units import (
     reorder_shots,
     list_episodes, create_episode, set_episode_status, delete_episode,
     check_preset_slot, episode_asset_presets, save_episode_asset_preset, delete_episode_asset_preset,
-    list_shots, asset_preparation, create_shot, update_shot, delete_shot,
+    list_shots, asset_preparation, prepare_assets_by_episode, create_shot, update_shot, delete_shot,
     list_assets, create_asset, get_asset, update_asset,
     set_asset_cover, asset_shots, get_character_profile, put_character_profile,
     list_variants, asset_row, asset_reference_rows,
@@ -213,6 +215,7 @@ from .production_pkg import (keyframe_board, production_cost, production_receipt
                              segment_media, segment_rework, segment_source, segment_submission)
 
 __all__ = [
+    "StoryIndex", "StoryError", "save_story", "remove_story", "story_notebook",
     "keyframe_board", "production_cost", "production_receipts",
     "segment_media", "segment_rework", "segment_source", "segment_submission",
     "duplicate_shot",
@@ -257,7 +260,7 @@ __all__ = [
     'set_episode_status',
     'delete_episode',
     'list_shots',
-    'asset_preparation',
+    'asset_preparation', 'prepare_assets_by_episode',
     'asset_frame_path', 'reference_uses',
     'scene_reference_catalog', 'apply_scene_references', 'check_preset_slot',
     'episode_asset_presets',
@@ -384,6 +387,9 @@ __all__ = [
     "clean_tags",
     "create_document",
     "delete_episode_cascade",
+    "project_cover_options",
+    "resolve_project_covers",
+    "set_project_cover",
     "delete_project_cascade",
     "doc_ai_job_view",
     "doc_ai_options",

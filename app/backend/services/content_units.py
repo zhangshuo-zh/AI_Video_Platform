@@ -8,7 +8,7 @@ from pydantic import ValidationError
 import asset_studio
 from db import transaction
 from schemas.content import EpisodeReorderIn, clean_appearance_attrs
-from models import (ASSET_KINDS, asset_version, EpisodeAssetPresetIn, AssetCoverIn, AssetIn, AssetOut, AssetProfileIn, AssetProfileOut,
+from models import (ASSET_KINDS, asset_version, EpisodeAssetPresetIn, AssetCoverIn, AssetIn, AssetFormSummary, AssetOut, AssetProfileIn, AssetProfileOut,
                     AssetShotOut, EpisodeIn, EpisodeOut, EpisodeStatusIn, profile_version,
                     ShotIn, ShotOut, ShotPatchIn, ShotUpdateIn, ShotReferenceRequirement, ShotReorderIn,
                     VariantOut)
@@ -205,11 +205,29 @@ def _checked_reference_requirements(requirements: list[ShotReferenceRequirement]
 
 
 def asset_preparation(episode_id: int, project_id: int, *, for_progress: bool = False) -> dict:
-    shot_rows = [ShotOut.from_row(row) for row in shots.list_by_episode(episode_id)]
-    asset_ids = {asset_id for shot in shot_rows for asset_id in shot.asset_ids}
-    variant_ids = {variant_id for shot in shot_rows for variant_id in shot.variant_ids}
-    asset_rows = assets.get_many(asset_ids, with_image_purposes=True)
-    variant_rows = variant_repo.get_many(variant_ids)
+    return prepare_assets_by_episode([episode_id], project_id, for_progress=for_progress)[episode_id]
+
+
+def prepare_assets_by_episode(ids: list[int], project_id: int, *, for_progress: bool) -> dict[int, dict]:
+    """共享资产与形态只读一遍。用途按集分开比对，不混用两集的同序号分镜。"""
+    grouped: dict[int, list[ShotOut]] = {eid: [] for eid in ids}
+    for row in shots.list_by_episodes(ids):
+        shot = ShotOut.from_row(row)
+        grouped[shot.episode_id].append(shot)
+    asset_ids = {eid: {aid for shot in group for aid in shot.asset_ids} for eid, group in grouped.items()}
+    variant_ids = {eid: {vid for shot in group for vid in shot.variant_ids} for eid, group in grouped.items()}
+    asset_rows = assets.get_many({a for group in asset_ids.values() for a in group}, with_image_purposes=True)
+    variant_rows = variant_repo.get_many({v for group in variant_ids.values() for v in group})
+    return {
+        eid: _prepare_assets(grouped[eid], project_id,
+                             {k: asset_rows[k] for k in sorted(asset_ids[eid]) if k in asset_rows},
+                             {k: variant_rows[k] for k in sorted(variant_ids[eid]) if k in variant_rows},
+                             for_progress=for_progress) for eid in ids
+    }
+
+
+def _prepare_assets(shot_rows: list[ShotOut], project_id: int, asset_rows: dict, variant_rows: dict,
+                    *, for_progress: bool) -> dict:
     return {
         "shots": [{"id": shot.id, "seq": shot.seq, "asset_ids": shot.asset_ids, "variant_ids": shot.variant_ids,
                    **({"has_prompt": bool(shot.prompt.strip())} if for_progress else {})}
@@ -338,12 +356,20 @@ def duplicate_shot(shot_id: int) -> ShotOut:
     return ShotOut.from_row(row, variant_labels=_variant_labels([dict(row)]).get(int(row["id"]), {}))
 
 
-def list_assets(project_id: int, kind: str | None, scope: str) -> list[AssetOut]:
+def list_assets(project_id: int, kind: str | None, scope: str,
+                include_forms: bool = False) -> list[AssetOut]:
     """当前项目看得见的资产：自有 ＋ 全局池。scope 只要其中一半时传 project／global。"""
     if scope not in _ASSET_SCOPES:
         raise ContentOperationError(status_code=422,
                             detail=f"scope 只认 {'／'.join(_ASSET_SCOPES)}")
-    return [AssetOut.from_row(row) for row in assets.list_visible(project_id, kind, scope)]
+    items = [AssetOut.from_row(row) for row in assets.list_visible(project_id, kind, scope)]
+    if include_forms:
+        grouped: dict[int, list[AssetFormSummary]] = {a.id: [] for a in items}
+        for row in variant_repo.library_forms(list(grouped)):
+            grouped[row["asset_id"]].append(AssetFormSummary.from_row(row))
+        for asset in items:
+            asset.library_forms = grouped[asset.id]
+    return items
 
 
 def create_asset(project_id: int, payload: AssetIn) -> AssetOut:

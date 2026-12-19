@@ -680,9 +680,14 @@ def test_生产模型覆盖响应里的每一个键(fresh_project):
     pid = fresh_project("editor")
     eid = episodes.create(pid, "第 1 集")["id"]
     shots.create(eid, "开场", "", 5.0, [])
+    from production_pkg.board import production_boards
+    from production_pkg.delivery import episode_deliveries
+
     overview = production.project_overview(pid, current_episode_id=eid)
+    board, stages = production_boards(pid, episodes.list_by_project(pid), episode_deliveries(pid),
+                                      int(eid), False, project_scope=True)
     raw = {"overview": overview,
-           "board": production.episode_board(pid, int(eid)),
+           "board": board, "project_stages": stages,
            "stats": production.project_stats(pid, overview),
            "stages": production.STAGES,
            "statuses": production.PUBLIC_STATUSES}

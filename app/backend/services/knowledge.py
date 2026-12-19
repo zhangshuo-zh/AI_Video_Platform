@@ -2,19 +2,24 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 import re
 from collections.abc import Iterator
 from io import StringIO
 from typing import Any
 
+from db import transaction
+from models import asset_version
 from repositories.audio import clips
 from repositories.content import assets, episodes, profiles, shots, variants
 from repositories.documents import documents as docs
 from repositories.knowledge import knowledge
 from repositories.projects import projects
-from workspace import PathError, path_of
+from workspace import PathError, path_of, workspace_write
 
-from .documents import read_content
+from .documents import read_content, version_token
+from .story import story_notebook
+from .errors import Conflict
 from .jobs import shot_asset_ids
 
 _DIALOGUE_LINE_RE = re.compile(r"^\s*([^\s：:#*\[\]<>0-9/\\]{2,12})：\s*\S+")
@@ -53,6 +58,8 @@ def issue_view(row: Any) -> dict[str, Any]:
         "id": int(row["id"]),
         "project_id": int(row["project_id"]),
         "issue_key": str(row["issue_key"]),
+        "historical": row["issue_key"].startswith("history:"),
+        "evidence": json.loads(row["evidence_json"]),
         "category": str(row["category"]),
         "severity": str(row["severity"]),
         "title": str(row["title"]),
@@ -93,6 +100,7 @@ def _collect_alias_conflicts(project_assets: list[Any], findings: list[dict[str,
             "description": f"多个资产共用了相同的名称或别名：{names_label}，自动匹配时可能绑定错对象。",
             "source_type": "asset",
             "source_id": int(group[0]["id"]),
+            "asset_ids": [int(a["id"]) for a in group],
             "suggestion": "进入资产详情清理重复别名，确保每个角色/场景标识唯一。",
         })
 
@@ -117,6 +125,7 @@ def _collect_asset_ref_issues(
                 "description": "该资产已被分镜引用，但尚未上传参考图或填写一致性提示词，多镜生成容易画风漂移。",
                 "source_type": "asset",
                 "source_id": aid,
+                "asset_ids": [aid],
                 "suggestion": f"前往资产「{asset['name']}」详情页上传定妆/参考图或补充一致性提示词。",
             })
 
@@ -167,6 +176,7 @@ def _collect_shot_issues(
             category = "dialogue_speaker" if asset["kind"] == "character" else "prop_mismatch"
             findings.append({
                 "issue_key": f"shot_missing_asset:{sid}:{aid}",
+                "asset_ids": [aid],
                 "category": category,
                 "severity": "warning",
                 "title": f"S{ep_seq:02d}E{s_seq:02d} 提及「{matched}」但未绑定资产",
@@ -202,6 +212,7 @@ def _collect_audio_issues(
         if char is None:
             findings.append({
                 "issue_key": f"clip_unknown_speaker:{clip['id']}",
+                "clip": [clip["id"], speaker],
                 "category": "dialogue_speaker",
                 "severity": "info",
                 "title": f"对白说话人「{speaker}」未在角色库建档",
@@ -218,6 +229,8 @@ def _collect_audio_issues(
             s_seq = int(shot["seq"])
             findings.append({
                 "issue_key": f"shot_missing_asset:{sid}:{int(char['id'])}",
+                "asset_ids": [int(char["id"])],
+                "clip": [clip["id"], speaker],
                 "category": "dialogue_speaker",
                 "severity": "warning",
                 "title": f"S{ep_seq:02d}E{s_seq:02d} 对白角色「{speaker}」未绑定到分镜",
@@ -247,13 +260,14 @@ def _collect_doc_issues(
     seen_speakers: set[tuple[int, str]] = set()
     for doc in project_docs:
         try:
-            content = str(read_content(doc)["content"] or "")
+            snapshot = read_content(doc)
+            content = str(snapshot["content"] or "")
         except (OSError, PathError):
             continue
         scanned_docs += 1
         if str(doc["kind"]) not in ("script", "outline"):
             continue
-        for line in content.splitlines()[:400]:
+        for number, line in enumerate(content.splitlines()[:400], 1):
             m = _DIALOGUE_LINE_RE.match(line)
             if not m:
                 continue
@@ -274,10 +288,65 @@ def _collect_doc_issues(
                 "title": f"文档《{doc['title']}》中出现未建档角色「{speaker}」",
                 "description": f"文稿对白格式提到了角色「{speaker}」，但项目角色库中尚无同名角色或别名。",
                 "source_type": "document",
+                "version": snapshot["version"],
+                "line": number,
+                "kind": str(doc["kind"]),
                 "source_id": int(doc["id"]),
                 "suggestion": f"可先运行剧本抽取或在资产中心建立「{speaker}」角色设定。",
             })
     return scanned_docs
+
+
+def _evidence(item: dict, shot_map: dict, asset_map: dict) -> str:
+    """同一发现的定位和版本。原文与角色资料留在来源，避免在问题表复制。"""
+    shot = shot_map.get(item["source_id"]) if item["source_type"] == "shot" else None
+    related = sorted(item.get("asset_ids", []))
+    versions = [asset_version(asset_map[aid]) for aid in related]
+    record = {
+        "episode_id": shot["episode_id"] if shot else None,
+        "version": str(shot["revision"]) if shot else item.get("version", ""),
+        "asset_ids": related,
+        "line": item.get("line"),
+        "kind": item.get("kind", ""),
+    }
+    record["token"] = version_token(json.dumps(
+        [item["issue_key"], item["source_id"], record, versions, item.get("clip")], sort_keys=True
+    ))
+    return json.dumps(record, sort_keys=True)
+
+
+def _still_applies(project_id: int, issue: Any) -> bool:
+    """只复核相关来源。手改正文、删除别名、说话人变化也会使结论失效。"""
+    key, source = issue["issue_key"], issue["source_id"]
+    visible = assets.list_visible(project_id)
+    findings: list[dict[str, Any]] = []
+    shot_map: dict[int, Any] = {}
+    if issue["source_type"] == "document":
+        doc = docs.get(source)
+        if doc is None or doc["project_id"] != project_id:
+            return False
+        _collect_doc_issues([doc], visible, findings)
+    elif key.startswith("alias_conflict:"):
+        _collect_alias_conflicts(visible, findings)
+    elif key.startswith("asset_no_ref:"):
+        linked = any(source in shot_asset_ids(s) for s in knowledge.list_shots_by_project(project_id))
+        if linked:
+            _collect_asset_ref_issues(visible, {source}, findings)
+    else:
+        if source:
+            shot = shots.get(source)
+            if shot is None:
+                return False
+            episode = episodes.get(shot["episode_id"])
+            if episode is None or episode["project_id"] != project_id:
+                return False
+            shot_map[source] = {**dict(shot), "episode_seq": episode["seq"]}
+            _collect_shot_issues([shot_map[source]], visible, findings)
+        if not any(row["issue_key"] == key for row in findings):
+            _collect_audio_issues([c for c in clips.list(project_id) if c["shot_id"] == source],
+                                  visible, shot_map, findings)
+    match = next((row for row in findings if row["issue_key"] == key), None)
+    return bool(match and _evidence(match, shot_map, {a["id"]: a for a in visible}) == issue["evidence_json"])
 
 
 def scan_consistency(project_id: int) -> dict[str, Any]:
@@ -298,13 +367,16 @@ def scan_consistency(project_id: int) -> dict[str, Any]:
     # 去重 issue_key（例如分镜正文与音频台词同时发现同一缺失绑定）
     deduped: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
+    asset_map = {a["id"]: a for a in project_assets}
     for item in findings:
         key = str(item["issue_key"])
         if key not in seen_keys:
             seen_keys.add(key)
+            item["evidence_json"] = _evidence(item, shot_map, asset_map)
             deduped.append(item)
 
-    new_count, reopened_count = knowledge.upsert_scanned_issues(project_id, deduped)
+    with transaction():
+        new_count, reopened_count = knowledge.upsert_scanned_issues(project_id, deduped)
     all_issues = [issue_view(r) for r in knowledge.list_issues(project_id)]
     open_count = sum(1 for it in all_issues if it["status"] == "open")
     return {
@@ -368,7 +440,21 @@ def resolve_consistency_issue(
     *,
     action: str,
     user_id: int | None,
+    expected_token: str | None = None,
 ) -> dict[str, Any]:
+    # 与保存正文相同的锁顺序。校验与自动绑定使用同一个写事务。
+    lock = workspace_write() if issue_row["source_type"] == "document" else nullcontext()
+    with lock, transaction():
+        row = knowledge.get_issue(issue_row["id"])
+        if (row is None or row["project_id"] != project_id or row["issue_key"].startswith("history:")
+                or (row["status"] == "open") == (action == "reopen")
+                or (expected_token is not None and json.loads(row["evidence_json"]).get("token") != expected_token)
+                or (action != "reopen" and not _still_applies(project_id, row))):
+            raise Conflict("来源或审阅状态已变化，请刷新并重新扫描后核对。")
+        return _resolve_current(project_id, row, action, user_id)
+
+
+def _resolve_current(project_id: int, issue_row: Any, action: str, user_id: int | None) -> dict[str, Any]:
     if action == "adopt":
         _apply_auto_fix_on_adopt(project_id, issue_row)
         target_status = "adopted"
@@ -398,6 +484,8 @@ def _notebooklm_lines(project_id: int) -> Iterator[str]:
     )
     if proj_desc:
         yield from ("## 项目简介", "", proj_desc, "")
+
+    yield from story_notebook(project_id)
 
     # 1. 全局画风词缀
     affix_rows = knowledge.list_affixes(project_id)

@@ -32,7 +32,7 @@ export function shotMediaDialog(setting) {
         <p class="hint">关键帧 PNG、JPEG、WebP，最大 20 MiB。镜头视频 MP4（H.264），最大 128 MiB，0.1 至 120 秒。</p>
         <div id="sw-media-preview"></div>
         <p id="sw-media-info" role="status" class="hint"></p>
-        <p class="hint" id="sw-media-audio" hidden>成片按粗剪区间取画面，原片声音请在音频中心单独添加。</p>
+        <p class="hint" id="sw-media-audio" hidden>成片可保留原声并跟随剪点。自动模式会将已有独立对白的镜头原声静音。</p>
         <p class="modal-err" id="sw-media-error" role="alert"></p>
         <p class="hint">新增一个待审版本，保留旧版和签字。导入不会调用模型或产生费用。</p>
       </div>

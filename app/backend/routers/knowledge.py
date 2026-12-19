@@ -16,8 +16,46 @@ from models import (
     StyleAffixUpdateIn,
 )
 from repositories.knowledge import knowledge
+from schemas.story import StoryEntry, StoryUpdate
+from services import story
 
 router = APIRouter(prefix="/api", tags=["knowledge"])
+
+
+@router.get("/projects/{project_id}/knowledge/story")
+def story_catalog(project_id: int, user=Depends(require_permission("doc:read"))):
+    access.ensure(user, project_id, "read")
+    return story.StoryIndex(project_id).data()
+
+
+def _save_story(project_id: int, payload: StoryEntry, entry_id: int | None = None):
+    try:
+        return story.save_story(project_id, payload, entry_id)
+    except story.StoryError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/knowledge/story", status_code=201)
+def create_story(project_id: int, payload: StoryEntry, user=Depends(require_permission("doc:write"))):
+    access.ensure(user, project_id, "write")
+    return _save_story(project_id, payload)
+
+
+@router.put("/projects/{project_id}/knowledge/story/{entry_id}")
+def change_story(project_id: int, entry_id: int, payload: StoryUpdate,
+                 user=Depends(require_permission("doc:write"))):
+    access.ensure(user, project_id, "write")
+    return _save_story(project_id, payload, entry_id)
+
+
+@router.delete("/projects/{project_id}/knowledge/story/{entry_id}", status_code=204)
+def delete_story(project_id: int, entry_id: int, expected_revision: int = Query(..., gt=0),
+                 user=Depends(require_permission("doc:write"))):
+    access.ensure(user, project_id, "write")
+    try:
+        story.remove_story(project_id, entry_id, expected_revision)
+    except story.StoryError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
 
 
 def _affix_or_404(project_id: int, affix_id: int):
@@ -151,12 +189,13 @@ def resolve_consistency_issue(
 ) -> ConsistencyIssueOut:
     access.ensure(user, project_id, "write")
     issue = _issue_or_404(project_id, issue_id)
-    result = services.resolve_consistency_issue(
-        project_id,
-        issue,
-        action=payload.action,
-        user_id=user["id"],
-    )
+    try:
+        result = services.resolve_consistency_issue(
+            project_id, issue, action=payload.action, user_id=user["id"],
+            expected_token=payload.expected_token,
+        )
+    except services.Conflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     return ConsistencyIssueOut(**result)
 
 

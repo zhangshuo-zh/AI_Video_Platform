@@ -21,6 +21,9 @@ from db import get_conn
 ROUTES = [
     # ---------- 项目 ----------
     ("GET", "/api/projects", None, 200),
+    ("GET", "/api/project-cards?ids={p}", None, 200),  # 不可见项目从结果中剔除
+    ("GET", "/api/projects/{p}/covers", None, 404),
+    ("PUT", "/api/projects/{p}/cover", {"path": "", "expected_revision": 0}, 404),
     ("POST", "/api/projects", {"name": "越权测试项目"}, 201),
     ("PUT", "/api/projects/{p}", {"name": "改名", "description": "", "tags": []}, 404),
     # editor 没有 project:delete ⇒ 先撞权限点那一层（403），轮不到"看不见"（404）。
@@ -253,6 +256,7 @@ ROUTES = [
     # 一集的生产进度里有镜头数与作业数，必须先过项目可见性那道门
     ("GET", "/api/projects/{p}/production", None, 404),
     ("GET", "/api/projects/{p}/video-forecast", None, 404),
+    ("POST", "/api/projects/{p}/video-forecast", {}, 404),
     # ---------- 统一预检（0037） ----------
     # 三个预检都是只读，但读的是别人项目的镜头/集，所以一律 404
     ("GET", "/api/audio/capabilities", None, 200),
@@ -280,6 +284,11 @@ ROUTES = [
     ("POST", "/api/shots/{s}/media", "SHOT_MEDIA", 404),
     ("GET", "/api/shots/{s}/segment-rework?job_id={j}&artifact_index=0&expected_artifact_version=0000000000000000&expected_revision=1", None, 404),
     ("GET", "/api/shots/{s}/segment-rework/tasks", None, 404),
+    ("POST", "/api/shots/{s}/segment-rework/continuity", "CONTINUITY", 404),
+    ("GET", "/api/shots/{s}/segment-rework/motions", None, 404),
+    ("GET", "/api/shots/{s}/segment-rework/motions/{j}/source", None, 404),
+    ("POST", "/api/shots/{s}/segment-rework/motions", "MOTION", 404),
+    ("DELETE", "/api/shots/{s}/segment-rework/motions/{j}", None, 404),
     ("POST", "/api/shots/{s}/segment-rework/anchors", "ANCHORS", 404),
     ("POST", "/api/shots/{s}/segment-rework/replace", "REPLACE", 404),
     ("POST", "/api/shots/{s}/extract-frame", {}, 404),
@@ -499,6 +508,11 @@ ROUTES = [
     ("POST", "/api/agent-steps/{x}/review-sign",
      {"anchor": "execute", "decision": "approved", "note": "越权签"}, 404),
     # ---------- M4：设定中心（词缀库与矛盾审阅） ----------
+    ("GET", "/api/projects/{p}/knowledge/story", None, 404),
+    ("POST", "/api/projects/{p}/knowledge/story", {"kind": "world", "title": "越权"}, 404),
+    ("PUT", "/api/projects/{p}/knowledge/story/{x}",
+     {"kind": "world", "title": "越权", "expected_revision": 1}, 404),
+    ("DELETE", "/api/projects/{p}/knowledge/story/{x}?expected_revision=1", None, 404),
     ("GET", "/api/projects/{p}/knowledge/affixes", None, 404),
     ("POST", "/api/projects/{p}/knowledge/affixes",
      {"name": "越权词缀", "category": "general", "positive": "cel shading"}, 404),
@@ -566,9 +580,15 @@ def _send(client, method, path, body, ids):
         return client.request(method, url, data={"expected_revision": 1}, files={"file": ("shot.png", b"x")})
     if body == "BOARD":
         return client.request(method, url, data={"plan": "{}"}, files={"file": ("x.png", b"x")})
-    if body in ("ANCHORS", "REPLACE"):
+    if body == "CONTINUITY":
+        return client.request(method, url, json=dict(job_id=ids["j"], artifact_index=0,
+                                                    expected_revision=1, expected_artifact_version="0"*16))
+    if body in ("ANCHORS", "REPLACE", "MOTION"):
         spec = dict(job_id=ids["j"], artifact_index=0, expected_revision=1, expected_artifact_version="0" * 16,
                     start_frame=0, end_frame=1, source_sha256="0" * 64)
+        if body == "MOTION":
+            spec.update(code="stop", label="停步", end_frame=2)
+            return client.request(method, url, json=spec)
         if body == "ANCHORS":
             return client.request(method, url, json=spec)
         return client.request(method, url, data={**spec, "request_key": "guard"}, files={"file": ("x.mp4", b"x")})

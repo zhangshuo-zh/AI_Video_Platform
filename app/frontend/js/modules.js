@@ -29,11 +29,11 @@ export const MODULES = [
     // 提交仍在生成中心、签字仍在审核中心，所以它排在项目中心之前但不是任何表的家。
     // 项目工作台与项目中心原来共用 ic-projects（同一个文件夹图形），
     // 侧栏里两个相邻入口长得一模一样，只能靠读字分辨。
-    // 工作台是「一集的进度与下一步」，用带勾选行的看板图形；
+    // 工作台是「项目进度与分集待办」，用带勾选行的看板图形；
     // 文件夹留给项目中心——那才是管 Project 实体本身的一页。
     id: 'production', label: '项目工作台', icon: 'ic-board', subs: [],
     group: 'desk', group_label: G.desk, perms: ['project:read'],
-    desc: '从制作待办直达镜头、问题、作业和成片，查看本集九阶段进度。',
+    desc: '查看全项目九阶段进度、各集待办和费用。',
     ents: '只读聚合：Episode · Shot · Job · Review · Composition',
   },
   {
@@ -123,9 +123,9 @@ export const MODULES = [
   {
     // 业务资料，不是运行时配置——两者曾叫 setting / settings，差一个字母
     id: 'knowledge', label: '设定中心', icon: 'ic-knowledge',
-    subs: ['画风词缀', '矛盾审阅'],
+    subs: ['画风词缀', '矛盾审阅', '世界设定', '角色关系', '剧情时序'],
     group: 'prepare', group_label: G.prepare,
-    desc: '维护项目画风词缀，检查剧本、分镜和资产之间的矛盾。',
+    desc: '整理世界观和角色关系，对照剧情时间线、参考图与设定矛盾。',
     ents: 'Knowledge',
   },
   {

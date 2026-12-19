@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from services.cloud_models import is_retired_cloud_model
 from services.errors import JobInvalid
 from services.ollama_models import OllamaCatalog, enabled_endpoints, model_key
-from services.jobs_pkg.admission import COMFYUI_ROUTE, resolve_job_route
+from services.jobs_pkg.admission import COMFYUI_ROUTES, resolve_job_route
 
 from schemas.enums import ValidationKind, ValidationState
 
@@ -125,10 +125,6 @@ def available_providers(
     ollama = OllamaCatalog(registrations)
     known = registration_repo.registration_index(registrations)
     disabled_keys = {key for key, row in known.items() if not row["enabled"]}
-    try:
-        comfy_route = resolve_job_route(*COMFYUI_ROUTE)
-    except JobInvalid:
-        comfy_route = None
 
     out: list[ProviderOptionOut] = []
     slot_registration_ids: set[int] = set()
@@ -138,7 +134,7 @@ def available_providers(
         key = _slot_model_key(row)
         if ollama.matches_route(*key[:3]) and ollama.rejection(key[3]):
             continue
-        if key in disabled_keys or key == COMFYUI_ROUTE or is_retired_cloud_model(*key[1:]):
+        if key in disabled_keys or key in COMFYUI_ROUTES or is_retired_cloud_model(*key[1:]):
             continue
         adapter = adapters.find(row["capability"], row["backend"], row["provider"])
         if adapter is not None:
@@ -181,7 +177,7 @@ def available_providers(
     extra: list[dict] = []
     for reg in registrations:
         key = (reg["capability"], reg["backend"], reg["provider"], reg["model_code"])
-        if (not reg["enabled"] or key == COMFYUI_ROUTE or key in slot_keys or reg["id"] in slot_registration_ids
+        if (not reg["enabled"] or key in COMFYUI_ROUTES or key in slot_keys or reg["id"] in slot_registration_ids
                 or is_retired_cloud_model(*key[1:])):
             continue
         adapter = adapters.find(reg["capability"], reg["backend"], reg["provider"])
@@ -281,20 +277,24 @@ def available_providers(
                     health_detail="本机 Ollama 实时在线模型",
                     models=[],
                 ))
-    if comfy_route is not None:
+    for route_key in COMFYUI_ROUTES:
+        try:
+            comfy_route = resolve_job_route(*route_key)
+        except JobInvalid:
+            continue
         instance = comfy_route["instance"]
         label = instance["display_name"] or instance["endpoint"]
-        capability, backend, provider, model = COMFYUI_ROUTE
+        capability, backend, provider, model = route_key
         option_row = comfy_route["row"]
-        if COMFYUI_ROUTE not in matrix:
-            matrix.update(validation_repo.latest_matrix({COMFYUI_ROUTE}, by_model=True))
+        if route_key not in matrix:
+            matrix.update(validation_repo.latest_matrix({route_key}, by_model=True))
         badge, at = validations.badge(validations.summary_for(
-            option_row, matrix.get(COMFYUI_ROUTE, {})))
+            option_row, matrix.get(route_key, {})))
         out.append(ProviderOptionOut(
             capability=capability, capability_label=CAPABILITIES[capability],
             backend=backend, backend_label=BACKENDS[backend], provider=provider, model=model,
             adapter_label=f"ComfyUI（{label}）", health_state="ok",
-            health_detail=f"已启用 ComfyUI 节点（{label}），可直接生成参考图",
+            health_detail=f"已启用 ComfyUI 节点（{label}），提交前请核对工作流与权重",
             validation_state=badge, validation_at=at,
             models=[m.as_dict() for m in comfy_route["adapter"].models],
         ))

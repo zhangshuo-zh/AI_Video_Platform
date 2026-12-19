@@ -77,6 +77,11 @@ def _qwen_image_21_workflow(
         wf["6"] = {"class_type": "LoadImage", "inputs": {"image": image_val}}
         encode_inputs["vae"] = ["3", 0]
         encode_inputs["images.image_1"] = ["6", 0]
+        for i in (2, 3):
+            if (params.get(f"image{i}") or "").strip():
+                key = str(60 + i)
+                wf[key] = {"class_type": "LoadImage", "inputs": {"image": f"__UPLOADED_IMAGE{i}__"}}
+                encode_inputs[f"images.image_{i}"] = [key, 0]
         if explicit_canvas:
             wf["7"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
             latent_ref = ["7", 0]

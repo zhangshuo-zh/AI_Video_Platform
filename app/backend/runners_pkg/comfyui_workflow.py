@@ -5,6 +5,8 @@ import json
 import random
 import re
 
+from comfy_contract import SLOTS, TOKENS
+
 from .protocol import RunnerUnavailable
 from .comfyui_models import (
     _DEFAULT_COMFYUI_NEGATIVE,
@@ -21,6 +23,7 @@ def _comfyui_workflow_payload(
     params: dict,
     *,
     init_filename: str | None = None,
+    video: bool = False,
 ) -> dict:
     """组装或参数化注入 ComfyUI API Workflow JSON 节点图。"""
     raw_wf = str(params.get("workflow_json") or "").strip()
@@ -34,6 +37,14 @@ def _comfyui_workflow_payload(
     checkpoint = str(params.get("checkpoint") or "").strip()
     image_val = init_filename or "__UPLOADED_IMAGE__"
 
+    if video:
+        from .wan_video import wan_workflow
+
+        width, height = params.get("width", 1280), params.get("height", 704)
+        steps, cfg = params.get("steps", 20), params.get("cfg", 3.5)
+        negative = (params.get("negative_prompt") or "").strip()
+        if not raw_wf:
+            return wan_workflow(prompt_text, params, seed)
     if raw_wf:
         try:
             wf = json.loads(raw_wf)
@@ -52,7 +63,9 @@ def _comfyui_workflow_payload(
             "{{seed}}": seed,
             "{{denoise}}": denoise,
             "{{checkpoint}}": checkpoint,
-            "{{image}}": image_val,
+            "{{frames}}": params.get("frames", 49),
+            "{{fps}}": params.get("fps", 16),
+            **{token: image_val if key == "image" else SLOTS[key] for token, key in TOKENS.items()},
         }
         str_map: dict[str, str] = {k: str(v) for k, v in exact_map.items()}
 
@@ -72,6 +85,7 @@ def _comfyui_workflow_payload(
             return val
 
         injected = _subst(wf)
+        loaders = [n for n in injected.values() if isinstance(n, dict) and n.get("class_type") == "LoadImage"]
         for node in injected.values():
             if not isinstance(node, dict):
                 continue
@@ -81,7 +95,8 @@ def _comfyui_workflow_payload(
                 continue
             if checkpoint and ctype == "CheckpointLoaderSimple" and "ckpt_name" in inputs:
                 inputs["ckpt_name"] = checkpoint
-            if init_filename and ctype == "LoadImage":
+            if (init_filename and ctype == "LoadImage" and len(loaders) == 1
+                    and inputs.get("image") not in tuple(SLOTS.values())):
                 inputs["image"] = init_filename
         return injected
 

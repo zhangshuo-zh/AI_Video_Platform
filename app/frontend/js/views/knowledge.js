@@ -1,8 +1,13 @@
 /**
- * 设定中心（M4）：
+ * 设定中心。世界观、人物关系和时间线共用 story-center 与创作来源。
  * 1) 项目级全局画风词缀库（正/负向提示词模板，供生成中心作业弹窗一键勾选注入）
  * 2) 剧本/分镜/资产设定矛盾检查与审阅面板（支持全库扫描与逐条采纳/忽略/重开）
  */
+import { issueContext, mountStory, reviewQueue, storyLayout } from '../workspace/story-center.js';
+import { storyData } from '../workspace/story-data.js';
+import { sectionTabs } from '../ui/section-tabs.js';
+import { preparation, localPosition } from '../workspace/preparation.js';
+import { bindEvidence, evidencePane } from '../workspace/evidence.js';
 import { api } from '../api.js';
 import { MODULES } from '../modules.js';
 import { currentSubTab } from '../navstate.js';
@@ -47,7 +52,7 @@ let owner = null;
 
 function affixCard(a, canWrite) {
   const catText = AFFIX_CATS[a.category] || a.category;
-  return `<div class="kn-affix-card" data-affix-card="${a.id}">
+  return `<div class="kn-affix-card" data-affix-card="${a.id}" data-category="${escapeHtml(a.category)}">
     <div class="kn-card-top">
       <div class="kn-card-title">
         <span>${escapeHtml(a.name)}</span>
@@ -72,8 +77,9 @@ function issueCard(item, canDocWrite) {
   const sevText = SEV_LABEL[item.severity] || item.severity;
   const catText = ISSUE_CATS[item.category] || item.category;
   const [stLabel, stTone] = STATUS_LABEL[item.status] || [item.status, 'gray'];
+  const typeLabel = { document: '文稿', shot: '镜头', asset: '资产' }[item.source_type];
   const srcText = item.source_type
-    ? `${item.source_type}${item.source_id ? ` #${item.source_id}` : ''}`
+    ? `${preparation() && typeLabel || item.source_type}${item.source_id ? ` #${item.source_id}` : ''}`
     : '';
   return `<div class="kn-issue-card" data-issue-id="${item.id}">
     <div class="kn-card-top">
@@ -88,7 +94,9 @@ function issueCard(item, canDocWrite) {
     <p class="t-desc">${escapeHtml(item.description)}</p>
     ${item.suggestion ? `<p class="hint">建议：${escapeHtml(item.suggestion)}</p>` : ''}
     ${item.resolved_at ? `<p class="hint">审阅记录：${escapeHtml(item.resolved_by_name || '系统成员')} · ${escapeHtml(item.resolved_at)}</p>` : ''}
-    ${canDocWrite ? `<div class="actions">
+    ${preparation() ? `<button type="button" class="btn sm" data-proof-for="${item.id}">核对来源</button>` : ''}
+    ${item.historical ? '<span class="hint">旧版记录，仅供回看</span>' : ''}
+    ${canDocWrite && !item.historical ? `<div class="actions">
       ${item.status === 'open'
         ? `<button class="btn sm primary" type="button" data-issue-resolve="${item.id}:adopt">采纳</button>
            <button class="btn sm" type="button" data-issue-resolve="${item.id}:ignore">忽略</button>`
@@ -111,24 +119,36 @@ export default {
       editingAffix = null;
       return `<section class="view on"><div class="card"><div class="empty">
         <div class="empty-t">先选一个项目</div>
-        <p>全局画风词缀库与设定矛盾审阅按项目独立保存；去项目中心选一个再回来。</p>
+        <p>世界观、角色关系、剧情事件、设定矛盾和画风词缀按项目独立保存。</p>
         <p><button class="btn primary" id="kn-topick" type="button">去项目中心选</button></p>
       </div></div></section>`;
     }
 
     const canAssetWrite = store.can('asset:write');
     const canDocWrite = store.can('doc:write');
+    this._story = null;
+    this._tab = tab;
+    let story = null;
     let affixes = [];
     let issues = [];
     let err = null;
     try {
       if (tab === 0) affixes = await api.knowledgeAffixes(project.id, { signal });
-      else issues = await api.knowledgeConsistency(project.id, statusFilter === 'all' ? '' : statusFilter, { signal });
+      else {
+        const status = tab !== 1 ? 'open' : statusFilter === 'all' ? '' : statusFilter;
+        const links = tab > 1 || (preparation() && store.can('doc:read'));
+        [issues, story] = await Promise.all([
+          api.knowledgeConsistency(project.id, status, { signal }),
+          links ? storyData(project.id,signal) : null,
+        ]);
+      }
     } catch (e) {
       err = e;
     }
     if (signal?.aborted || store.currentId !== project.id) return '';
+    this._story = story;
     this._affixes = affixes;
+    this._issues = issues;
 
     const editing = editingAffix
       ? affixes.find((a) => a.id === editingAffix) || null
@@ -139,15 +159,16 @@ export default {
     return `<section class="view on">
       <div class="page-head">
         <h1>设定中心</h1>
-        <div class="row u-gap-6">${subChipRow(TABS, tab)}</div>
+        ${preparation() ? sectionTabs('设定分类',TABS,tab,[2,3,4,1,0])
+          : `<div class="row u-gap-6">${subChipRow(TABS, tab)}</div>`}
         <div class="right">
-          ${err ? '' : tab === 0 ? `<span class="chip blue">词缀 ${affixes.length}</span>`
-            : `<span class="chip ${openCount ? 'yellow' : 'green'}">当前视图 ${issues.length} 条</span>`}
-          <a class="btn sm" href="${api.knowledgeNotebooklmBundleUrl(project.id)}" download title="导出项目全部角色、档案、画风词缀、分集分镜与剧本文档为单个 Markdown，直接拖入 NotebookLM Pro 做防吃书检索">📚 导出 NotebookLM 设定包</a>
-          ${store.can('job:submit') ? '<button class="btn bridge sm" id="kn-agent-audit" title="前往智能体中心发起全项目设定与资产矛盾扫描">智能体扫描矛盾 <span class="bridge-arrow" aria-hidden="true">→</span></button>' : ''}
+          ${err || tab > 1 ? '' : tab === 0 ? `<span class="chip blue">词缀 ${affixes.length}</span>`
+            : `<span class="chip ${openCount ? 'yellow' : 'green'}">扫描记录 ${issues.length} 条</span>`}
+          <a class="btn sm" href="${api.knowledgeNotebooklmBundleUrl(project.id)}" download title="导出项目全部角色、档案、画风词缀、分集分镜与剧本文档为单个 Markdown，直接拖入 NotebookLM Pro 做防吃书检索">导出设定包</a>
+          ${tab === 1 && store.can('job:submit') ? '<button class="btn bridge sm" id="kn-agent-audit" title="前往智能体中心发起全项目设定与资产矛盾扫描">智能体扫描矛盾 <span class="bridge-arrow" aria-hidden="true">→</span></button>' : ''}
         </div>
       </div>
-      ${err ? `<div class="card">${errorBox(TABS[tab], err)}</div>` : tab === 0 ? `<section class="kn-panel">
+      ${err ? `<div class="card">${errorBox(TABS[tab], err)}</div>` : tab > 1 ? storyLayout(story,tab) : tab === 0 ? `<section class="kn-panel">
           <div class="kn-panel-head">
             <h2>全局画风词缀库</h2>
             <span class="hint">勾选“默认注入”将在新建生成作业时自动高亮推荐</span>
@@ -180,6 +201,10 @@ export default {
               </div>
             </div>
           </form>` : '<p class="hint">只读视图：需 <code>asset:write</code> 权限才能增改词缀模板。</p>'}
+          ${preparation() ? `<div class="prep-line" data-categories><button class="btn sm" data-cat="">全部</button>
+            ${Object.entries(AFFIX_CATS).map(([key,label]) => `<button class="btn sm" data-cat="${key}">${label}</button>`).join('')}
+            <label><input type="checkbox" data-affix-defaults> 仅看默认引用</label></div>
+            <div class="prep-copy" data-affix-preview aria-live="polite"></div>` : ''}
           <div class="kn-affix-list">
             ${affixes.length
               ? affixes.map((a) => affixCard(a, canAssetWrite)).join('')
@@ -192,6 +217,7 @@ export default {
               ? '<button class="btn sm primary" type="button" id="kn-scan-btn">扫描设定矛盾</button>'
               : ''}
           </div>
+          ${reviewQueue(story)}
           <div class="kn-filter-row">
             ${[
               ['open', '待处理'],
@@ -203,15 +229,17 @@ export default {
                       type="button" data-kn-filter="${key}">${label}</button>
             `).join('')}
           </div>
+          ${preparation() && issues.length ? '<div class="prep-pair">' : ''}
           <div class="kn-issue-list">
             ${issues.length
               ? issues.map((item) => issueCard(item, canDocWrite)).join('')
               : emptyBox(
-                statusFilter === 'open' ? '当前没有待处理矛盾' : '该筛选下暂无记录',
+                statusFilter === 'open' ? '当前没有待处理的扫描记录' : '该筛选下暂无记录',
                 canDocWrite ? '点击上方「扫描设定矛盾」，检查剧本说话人、分镜资产绑定与参考图缺口。'
                   : '具备文档编辑权限的成员可发起扫描。',
               )}
           </div>
+          ${preparation() && issues.length ? evidencePane + '</div>' : ''}
         </section>`}
     </section>`;
   },
@@ -224,6 +252,23 @@ export default {
     const pid = store.current.id;
     const alive = () => !signal?.aborted && pid === store.currentId;
     const affixes = this._affixes;
+    const issues = this._issues || [];
+    bindEvidence(root, signal, issues, null, issueContext(root,this._tab === 1 && this._story,signal));
+    if (root.querySelector('[data-categories]')) {
+      const state = localPosition('affixes');
+      const defaults = root.querySelector('[data-affix-defaults]');
+      const paint = () => {
+        const selected = affixes.filter(a => (!state.category || a.category === state.category) && (!defaults.checked || a.is_default));
+        const ids = new Set(selected.map(a => a.id));
+        for (const card of root.querySelectorAll('[data-affix-card]')) card.hidden = !ids.has(Number(card.dataset.affixCard));
+        for (const b of root.querySelectorAll('[data-cat]')) b.setAttribute('aria-pressed', String(b.dataset.cat === (state.category || '')));
+        root.querySelector('[data-affix-preview]').textContent = '默认引用预览 · ' +
+          (selected.filter(a => a.is_default).map(a => [a.positive, a.negative && '负向 ' + a.negative].filter(Boolean).join(' / ')).join('，') || '当前分类无默认词缀');
+      };
+      defaults.onchange = paint;
+      root.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { state.category = b.dataset.cat; paint(); });
+      paint();
+    }
     bindSubChips(root, sub => gotoEntry({ module: 'knowledge', sub, project_id: pid }));
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     const toast = (text, kind = 'ok') => window.dispatchEvent(
@@ -231,6 +276,11 @@ export default {
     );
 
     bindRetryButtons(root, refresh);
+    mountStory(root,signal,this._story,this._tab,issues,id => {
+      statusFilter = 'open';
+      Object.assign(localPosition('issues'), {id,focus:true});
+      gotoEntry({module:'knowledge',sub:1,project_id:pid});
+    },refresh);
 
     const form = root.querySelector('#kn-affix-form');
     if (form) {
@@ -348,9 +398,9 @@ export default {
         const [rawId, action] = String(btn.dataset.issueResolve || '').split(':');
         const id = Number(rawId);
         if (!id || !action) return;
-        const ok = await run('更新审阅状态', () => api.resolveKnowledgeIssue(pid, id, action), { btn });
+        const ok = await run('更新审阅状态', () => api.resolveKnowledgeIssue(pid, id, action, issues.find(it => it.id === id)?.evidence?.token), { btn });
         if (ok && alive()) {
-          toast(action === 'adopt' ? '已采纳并执行联动处理' : action === 'ignore' ? '已忽略该提示' : '已重新打开');
+          toast(action === 'adopt' ? '已采纳' : action === 'ignore' ? '已忽略该提示' : '已重新打开');
           refresh();
         }
       });

@@ -1,0 +1,81 @@
+/* 卡片、列表和模块地图共用图像容器。缩略图出错时仍能看到项目首字。 */
+.prep-mark { position:relative; overflow:hidden; isolation:isolate }
+.prep-mark img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
+  object-position:50% 18%; background:var(--panel) }
+.pc-page .proj-stats { display:flex; align-items:center; gap:8px 18px; margin-bottom:12px }
+.pc-page .stat { flex-direction:row; align-items:center; gap:7px; padding:0; background:none; border:0; box-shadow:none }
+.pc-page .stat-n { font-size:18px }
+.pc-page .stat-l,.pc-page .hint { color:var(--ink-2); font-size:13px }
+.pc-page #pc-filter[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft) }
+.pc-page .proj-filter-bar { display:flex; flex-wrap:wrap-reverse; align-items:center; justify-content:space-between; gap:6px 14px }
+.pc-page #proj-filters { order:-1 }
+.pc-page .proj-main .prep-mark { float:none; display:grid; margin:0; width:100% }
+.pc-page .pc-art { float:left; display:grid; gap:4px; width:65px; margin-right:12px }
+.pc-page .pc-art .btn { padding:3px 5px; background:var(--panel); color:var(--ink); border-color:var(--line) }
+.pc-page .pc-owner { color:var(--ink-2) }
+.pc-page .proj-content { min-width:232px; white-space:normal; font-variant-numeric:tabular-nums }
+.pc-page .proj-content .cost-inline { display:block; color:var(--ink-2); font-size:12px; overflow-wrap:anywhere;
+  max-width:none; white-space:normal; line-height:1.6; text-wrap:pretty }
+.pc-page .pc-summary { display:grid; gap:6px; margin:0 0 10px; font-size:13px; min-width:0; color:var(--ink-2) }
+.pc-page .pc-summary button:not(.btn) { cursor:pointer; appearance:none; font:inherit; text-align:left }
+.pc-summary :is(.pc-stage,.pc-delivery) { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between;
+  border:0; gap:5px; border-radius:6px; background:transparent; color:var(--ink); padding:4px 0 }
+.pc-summary .pc-stage { color:var(--accent) }
+.pc-stage b { font-size:15px }
+.pc-summary .pc-delivery { color:var(--ink-2) }
+.pc-delivery b { color:var(--ink) }
+.pc-summary :is(button.pc-stage,button.pc-delivery):hover { background:var(--accent-soft); color:var(--accent) }
+.pc-bar { display:block; flex-basis:100%; height:5px; border-radius:6px; background:var(--line); overflow:hidden }
+.pc-bar i { background:var(--accent); display:block; height:100%; border-radius:inherit }
+.pc-alerts { display:flex; flex-wrap:wrap; gap:5px }
+.pc-alert { border:1px solid color-mix(in srgb,var(--bad) 27%,transparent); border-radius:6px; color:var(--bad);
+  background:color-mix(in srgb,var(--bad) 6%,var(--panel)); padding:4px 7px }
+button.pc-alert:hover { border-color:currentColor }
+.pc-page .prep-projects-grid tbody { grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr)); padding-top:3px }
+.pc-page .prep-projects-grid #proj-rows > tr { gap:7px; padding:14px; background:var(--panel) }
+.pc-page .prep-projects-grid #proj-rows > tr.sel { box-shadow:inset 0 0 0 1px var(--accent) }
+.pc-page .prep-projects-grid #proj-rows > tr > td.proj-main { min-height:0; padding:0 }
+.pc-page .prep-projects-grid .pc-art { float:none; width:auto; margin:-13px -13px 11px; position:relative; border-radius:9px 9px 0 0 }
+.pc-page .prep-projects-grid .pc-art .prep-mark { height:auto; aspect-ratio:2.35/1; max-height:198px;
+  border-radius:inherit; font-size:44px; letter-spacing:.03em }
+.pc-page .prep-projects-grid .prep-mark::before { content:""; position:absolute; inset:0;
+  background:repeating-radial-gradient(ellipse 82% 200% at 92% 150%,#ffffff18 0 1px,transparent 2px 15px),
+    radial-gradient(ellipse at 12% 105%,#ffffff29,transparent 68%) }
+.pc-page .prep-projects-grid .pc-portrait::before {
+  background:var(--pc-art) center 24% / cover no-repeat; inset:-24px; filter:blur(15px) brightness(.79) }
+.pc-page .prep-projects-grid .pc-portrait > span { visibility:hidden }
+.pc-page .prep-projects-grid .pc-portrait img { object-fit:contain; background:none }
+.pc-page .prep-projects-grid .pc-art .btn { position:absolute; left:10px; bottom:9px; padding-inline:9px }
+.pc-page .prep-projects-grid #proj-rows > tr > td:has(.row-pick) { top:10px; right:auto; left:10px; width:30px; height:30px;
+  align-items:center; justify-content:center; border-radius:7px; background:var(--panel); box-shadow:0 1px 5px #0002 }
+.pc-page .prep-projects-grid .proj-actions .btn { background:var(--panel); box-shadow:0 1px 5px #0002; color:var(--ink); border-color:var(--line) }
+.pc-page .prep-projects-grid .proj-main .t-strong { font-size:17px; line-height:1.4; color:var(--ink) }
+.pc-page .prep-projects-grid tr td.tagcell[data-empty=true] { display:none }
+.pc-page .prep-projects-grid .proj-activity .t-dim { display:none }
+.pc-page .prep-projects-grid .proj-activity { font-size:12px }
+/* 同排项目的制作起点保持对齐，长描述与标签不推挤相邻卡片。 */
+@supports (grid-template-rows:subgrid) {
+  .pc-page .prep-projects-grid tbody { row-gap:9px }
+  .pc-page .prep-projects-grid #proj-rows > tr { display:grid; grid-row:span 4; grid-template-rows:subgrid }
+  .pc-page .prep-projects-grid tr td.proj-content { grid-row:3; align-self:start }
+  .pc-page .prep-projects-grid tr td.proj-activity { grid-row:4; align-self:end }
+  .pc-page .prep-projects-grid .proj-desc { max-width:100% }
+}
+.pc-page #pc-cover .modal-box { width:min(770px,94vw) }
+.pc-page #pc-title { overflow-wrap:anywhere }
+.pc-page #pc-cover .modal-body { max-height:65vh; overflow:auto }
+.pc-page .pc-options { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(144px,100%),1fr)); gap:9px; padding:4px }
+.pc-options button { display:grid; align-content:start; gap:8px; padding:6px; border:1px solid var(--line); border-radius:9px;
+  cursor:pointer; background:var(--panel); font:inherit; color:var(--ink); overflow-wrap:anywhere }
+.pc-options button:hover,.pc-options button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+.pc-options button[aria-pressed=true] { box-shadow:inset 0 0 0 1px var(--accent); background:var(--accent-soft) }
+.pc-options img,.pc-auto { width:100%; height:106px; object-fit:contain; background:var(--bg); border-radius:5px }
+.pc-auto { display:grid; place-items:center; color:var(--accent); font-size:18px; font-weight:600 }
+@media (max-width:680px) {
+  .pc-page .proj-stats { gap:6px 10px }
+  .pc-page .stat-n { font-size:15px }
+  .pc-page .stat-l { font-size:12px }
+  .pc-page .prep-projects-grid tbody { padding-inline:9px }
+  .pc-page .card-head .right { width:100% }
+  .pc-page #proj-search { flex:1 1 156px; min-width:0 }
+}

@@ -1,3 +1,5 @@
+import { preparation } from '../workspace/preparation.js';
+import { moduleMap, bindModuleMap } from '../workspace/module-map.js';
 import { amountText } from '../job-money.js';
 import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
@@ -25,8 +27,8 @@ function todoStrip(data) {
   const items = [
     { n: review, label: '待你签字', go: 'review',
       sub: `文档 ${c.review_documents || 0} ／ 产物 ${c.review_artifacts || 0}` },
-    { n: c.jobs_failed || 0, label: '失败作业', go: 'generate', tone: 'bad',
-      status: 'failed', sub: '查看失败原因' },
+    { n: c.jobs_failed || 0, label: '累计失败作业', go: 'generate', tone: 'bad',
+      status: 'failed', sub: '含已重试的历史记录' },
     { n: c.needs_attention || 0, label: '结果待核对', go: 'generate', tone: 'warn',
       status: 'needs_attention', sub: '查原单结果，避免重复提交' },
     { n: c.signed_ready || 0, label: '已签字待合成', go: 'composition', tone: 'warn',
@@ -43,7 +45,7 @@ function todoStrip(data) {
       <span class="chip amber">worker 未接入</span>
       <span>队列已暂停处理，请在生成中心查看 Worker 状态。</span>
     </div></div>` : '';
-  const cards = has ? `<div class="wb-grid">${items.map((it) => `
+  const cards = has ? `<div class="wb-grid" aria-label="在产项目汇总" role="group">${items.map((it) => `
     <button type="button" class="wb-card ${it.n ? it.tone || '' : 'clear'}" data-go="${it.go}"
             ${it.status ? `data-job-status="${it.status}"` : ''}>
       <span>${it.label}</span><b>${it.n}</b><em>${it.sub}</em>
@@ -84,22 +86,23 @@ function throughputRows(t) {
  */
 export default {
   async render({ signal } = {}) {
-    // 首页每次都现拉一次 worker 状态：这一页本来就是"本机现在怎么样"，
-    // 用 20 秒前的缓存会让刚启动 worker 的人以为没起来。
+    const enhanced = preparation();
+    const project = store.current;
     const options = { signal };
     let dash = null;
     let dashErr = null;
     // 待办与看板各拉各的：一个接口失败不该把首页整页弄没。
-    // 待办失败就整条不显示——比摆一排 0 更诚实。
-    let todo = null;
-    const [dashResult, todoResult] = await Promise.allSettled([
-      store.current ? api.dashboard(store.current.id, options) : Promise.resolve(null),
-      api.workbench(options),
-      store.loadWorker(options),
+    const [dashResult, todoResult, projectResult] = await Promise.allSettled([
+      !enhanced && project ? api.dashboard(project.id, options) : null,
+      !enhanced || canVisit('production') ? api.workbench(options) : null,
+      enhanced && project && canVisit('production')
+        ? api.production(project.id, store.currentEpisodeId, true, { signal, projectStages: true }) : null,
+      store.loadWorker({ signal, maxAge: enhanced ? 1500 : 0 }),
     ]);
     if (dashResult.status === 'fulfilled') dash = dashResult.value;
     else dashErr = dashResult.reason;
-    if (todoResult.status === 'fulfilled') todo = todoResult.value;
+    const todo = todoResult.value;
+    const progress = projectResult.value;
     const w = store.worker;
     const q = w?.queue || { queued: 0, running: 0 };
     // 模块卡按侧栏顺序分组。活动点只表示有待办，具体数量由顶部卡片展示。
@@ -108,23 +111,23 @@ export default {
     const ACTIVITY = {
       production: () => (c.runs_active || 0),
       pipeline: () => (c.runs_active || 0),
-      generate: () => (c.jobs_failed || 0) + (c.needs_attention || 0),
+      generate: () => (enhanced ? progress?.stats?.recovery?.counts?.failed || 0 : c.jobs_failed || 0) + (c.needs_attention || 0),
       review: () => (c.review_documents || 0) + (c.review_artifacts || 0),
       composition: () => (c.signed_ready || 0),
     };
     const modCard = (m) => {
       const probe = ACTIVITY[m.id];
       const n = probe ? probe() : null;
-      const active = n > 0
+      const active = n > 0 && (!enhanced || (m.id === 'review' ? store.can('review:read') : store.can('job:read')))
         ? '<span class="mod-dot live" aria-label="有待办"></span>' : '';
-      return `<button type="button" class="mod" data-go="${m.id}" title="${escapeHtml(m.ents)}">
+      return `<button type="button" class="mod" data-go="${m.id}" title="${escapeHtml(enhanced ? m.desc : m.ents)}">
         <span class="mod-icon" aria-hidden="true"><svg><use href="#${m.icon}"/></svg></span>
         <span class="mod-title">${escapeHtml(m.label)}${active}</span>
-        <span class="mod-desc">${escapeHtml(m.desc)}</span>
+        <span class="mod-desc">${escapeHtml(enhanced ? m.desc.split('。')[0] : m.desc)}</span>
       </button>`;
     };
     // 按 group 分组，组的先后按 MODULES 里第一次出现的顺序（与侧栏一致）
-    const visible = MODULES.filter((m) => m.id !== 'overview' && !m.utility && !m.hidden && canVisit(m));
+    const visible = MODULES.filter(m => m.id !== 'overview' && (enhanced || !m.utility) && !m.hidden && canVisit(m));
     const groups = [];
     visible.forEach((m) => {
       const g = groups.find((x) => x.key === m.group);
@@ -143,16 +146,17 @@ export default {
     <section class="view on">
       <div class="page-head">
         <h1>模块地图</h1>
-        <p>查看在产项目的待办，进入对应的制作环节</p>
+        ${enhanced ? '' : '<p>查看在产项目的待办，进入对应的制作环节</p>'}
         <div class="right">
-          ${store.current && canVisit('production') ? `<button type="button" class="btn sm primary" data-go="production">
+          ${!enhanced && store.current && canVisit('production') ? `<button type="button" class="btn sm primary" data-go="production">
             ${store.currentEpisode ? '第 ' + store.currentEpisode.seq + ' 集 · ' : ''}制作待办</button>` : ''}
           <span class="chip plain">在产项目 ${store.activeProjects.length}</span>
-          <span class="chip ${w?.online ? 'green' : 'gray'}">Worker ${w?.online ? '在线' : '未接入'}</span>
+          <span class="chip ${w?.online && !store.workerError ? 'green' : 'gray'}">Worker ${store.workerError ? '状态未知' : w?.online ? '在线' : '未接入'}</span>
+          ${enhanced ? '<button type="button" class="btn sm" data-map-refresh>刷新</button>' : ''}
         </div>
       </div>
 
-      ${todoStrip(todo)}
+      ${enhanced ? alertsBlock(w) + moduleMap(todo, progress) : todoStrip(todo)}
 
       <div class="mod-board">
         ${cards}
@@ -162,7 +166,8 @@ export default {
       <p class="mod-stack">技术栈：FastAPI + SQLite WAL + 静态前端（ES Module，无构建链）；
         适配器一律 CLI 子进程，<code>/api</code> 只返回 JSON。</p>
 
-      ${dashCard(dash, dashErr)}
+      ${enhanced ? `<details class="map-more prep-summary card"><summary>项目统计与导出 · 运行状态与历史记录</summary>
+        <div data-map-report></div>` : dashCard(dash, dashErr)}
 
       <div class="grid g-2 mt-card" >
         <div class="card">
@@ -194,7 +199,7 @@ export default {
         <div class="card">
           <div class="card-head"><h2>本机状态</h2></div>
           <div class="card-body stack" style="gap:10px">
-            ${alertsBlock(w)}
+            ${enhanced ? '' : alertsBlock(w)}
             <div class="row" style="justify-content:space-between">
               <span class="note">在产项目</span>
               <span class="num" style="font-size:var(--ui-size-aux)">${store.activeProjects.length}</span>
@@ -216,16 +221,44 @@ export default {
               <span class="note">受限模型（H3 音画同生）</span>
               <span class="chip plain">未启用</span>
             </div>
+            ${enhanced && store.can('job:read') && c.jobs_failed ? `<div class="row">
+              <span class="note">在产项目累计失败 ${c.jobs_failed} 次，含重试前的记录</span>
+              <button class="btn sm" data-go="generate" data-job-status="failed">查看失败记录</button></div>` : ''}
             ${throughputRows(todo?.throughput)}
             <hr class="sep">
             <p class="note">同时最多 1 个本地作业，其余排队。云端 API 可并发提交、串行落库。</p>
           </div>
         </div>
       </div>
+      ${enhanced ? '</details>' : ''}
     </section>`;
   },
 
-  mount(root) {
+  mount(root, signal) {
+    const details = root.querySelector('.map-more');
+    if (details) {
+      bindModuleMap(root, signal);
+      // 导出看板可能需要读取大量清单，仅在首次展开时加载。失败后可折叠重试。
+      const pid = store.currentId;
+      const report = details.querySelector('[data-map-report]');
+      let requested = false;
+      details.addEventListener('toggle', async () => {
+        if (!details.open || requested || !pid || !canVisit('production')) return;
+        requested = true;
+        report.textContent = '正在读取项目统计…';
+        try {
+          const data = await api.dashboard(pid, { signal });
+          if (!signal.aborted && store.currentId === pid) report.innerHTML = dashCard(data);
+        } catch (err) {
+          requested = false;
+          if (!signal.aborted && store.currentId === pid) report.innerHTML = dashCard(null, err);
+        }
+      });
+    }
+    root.querySelectorAll('[data-recent]').forEach(button => button.onclick = () => {
+      const pid = Number(button.dataset.recent);
+      if (store.activeProjects.some(p => p.id === pid)) gotoEntry({ module: 'production', project_id: pid, switchProject: true });
+    });
     root.querySelector('.gen-alerts')?.addEventListener('click', e => {
       const button = e.target.closest('button');
       if (!button) return;

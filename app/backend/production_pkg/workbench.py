@@ -5,6 +5,7 @@ import json
 from typing import TYPE_CHECKING
 
 from repositories.content import episodes, shots
+from shot_generation import for_workbench
 from .audio import _audio_wired
 
 if TYPE_CHECKING:
@@ -23,11 +24,19 @@ def _job_rows(job_rows, states: dict[int, ArtifactState]) -> list[dict]:
     分属 `job`／`review_item`／`result_paths_json` 三处，让浏览器各调一次再拼
     就是三次往返加一份前端口径——而前端那份口径迟早和后端对不上。
     """
+    from services.production_pkg.production_cost import shot_meters
+    import shot_quality
+    import shot_continuity
+    cache: dict = {}
+    meters = shot_meters(job_rows) if job_rows and job_rows[0]["capability"] == "video" else {}
     out = []
     for job in job_rows:
         state = states[int(job["id"])]
         out.append({
             "job_id": int(job["id"]), "status": job["status"],
+            "meter": meters.get(job["id"]),
+            "quality": shot_quality.current(job, state),
+            "continuity": shot_continuity.visible(job, state, cache) if job["capability"] == "video" else [],
             "capability": job["capability"], "provider": job["provider_code"],
             "model": job["model_code"], "execution_mode": job["execution_mode"],
             "created_at": job["created_at"], "finished_at": job["finished_at"],
@@ -214,6 +223,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
         "refs": {"assets": refs, "variants": ref_variants,
                  "missing_assets": [a for a in asset_ids if a not in loaded_assets],
                  "missing_variants": [v for v in variant_ids if v not in loaded_variants]},
+        "video_plan": for_workbench(shot, clips, refs),
         "keyframes": {"jobs": image_items,
                       "formal_job_id": (int(formal_image["id"]) if formal_image else None)},
         "videos": {"jobs": video_items, "adopted": adopted, "adoption_invalid": lost,

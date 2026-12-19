@@ -119,7 +119,36 @@ class ProjectCostOut(BaseModel):
 
 
 
+class ProjectCoverOption(BaseModel):
+    path: str
+    label: str
+
+
+class ProjectCover(ProjectCoverOption):
+    pinned: bool
+    missing: bool
+    revision: int
+
+
+class ProjectCoverIn(BaseModel):
+    path: str = Field(max_length=1024)
+    expected_revision: int = Field(ge=0, le=2**63 - 1)
+
+
+class ProjectCard(BaseModel):
+    project_id: int
+    episodes: int
+    delivered: int
+    focus: str | None
+    label: str
+    done: int
+    total: int
+    recovery: dict[str, int] | None = None
+    issues: dict[str, int]
+
+
 class ProjectOut(BaseModel):
+    cover: ProjectCover | None = None
     id: int
     name: str
     status: str

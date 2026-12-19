@@ -2,6 +2,8 @@
  * 二级导航选中项 ＋ 详情页深链参数。放在独立模块里，是因为它要同时被
  * 侧栏（点击）和视图（读当前项）用到，放在任一侧都会变成循环依赖。
  */
+import { resetDesktop } from './workspace/session.js';
+
 const state = new Map();
 // 详情参数单独一张表：它和"当前在第几个二级标签"是两件事，
 // 混在一个 Map 里会让 #assets/1（分类）和 #assets/1/a57（详情）看起来像同一种东西
@@ -46,13 +48,15 @@ export function setAudioShot(shot, project, episode) {
 }
 
 // 音频页内选镜不重建表单，与整页导航共用同一地址格式。
-export function syncAddress(id) {
+export function syncAddress(id, desktop = null, push = false) {
   const sub = getSub(id);
   const param = getParam(id);
   let target = '#' + id;
-  if (param !== undefined) target += '/' + (sub ?? 0) + '/a' + param;
+  if (id === 'production') target += param ? '/' + param : '';
+  else if (param !== undefined) target += '/' + (sub ?? 0) + '/a' + param;
   else if (sub !== undefined) target += '/' + sub;
-  if (location.hash !== target) history.replaceState(null, '', target);
+  if (push && location.hash !== target) history.pushState(desktop, '', target);
+  else if (desktop || history.state?.desktop || location.hash !== target) history.replaceState(desktop, '', target);
 }
 
 export function audioShotFor(project, episode) {
@@ -117,6 +121,7 @@ export function takeStudioTarget(projectId) {
 
 // 仅在选集写回成功后清除旧镜头，写回失败仍可留在原镜继续操作。
 export function clearEpisodeTargets() {
+  resetDesktop();
   setParam('shot', undefined);
   setParam('audio', undefined);
   shotEntry = null;
@@ -124,6 +129,7 @@ export function clearEpisodeTargets() {
 
 // 记住各模块的二级页偏好，详情、审核返回位置和一次性交接只在原项目内有效。
 export function clearProjectTargets() {
+  resetDesktop();
   params.clear();
   audioScope = null;
   shotEntry = reviewReturn = jobPrefill = agentPrefill = studioTarget = null;

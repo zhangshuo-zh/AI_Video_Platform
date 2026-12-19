@@ -90,6 +90,7 @@ function readWorker({ signal, maxAge = 0 } = {}) {
 
 export const store = {
   projects: [],
+  contextGeneration: 0,
   currentId: null,
   // 0037：当前集。真相在 `user_context` 那一行，这里只是它的缓存——
   // 各页再各自记一个"我选中的集"，就会出现顶栏第 3 集、工作台第 1 集。
@@ -124,6 +125,7 @@ export const store = {
   },
 
   clearSession() {
+    this.contextGeneration++;
     this.clearWorkerStatus();
     this.user = null;
     this.permissions = [];
@@ -172,7 +174,7 @@ export const store = {
   /** 拉一次列表和类型字典；首次加载/新建项目后调用 */
   async load() {
     const request = ++projectsSeq;
-    const projects = await api.projects();
+    const projects = await api.projects('all', this.pilotEnabled('desktop_preparation'));
     if (request !== projectsSeq) return this;
     this.projects = projects;
     // 当前项目被删、还没选过、或**刚被归档**时重新挑一个：
@@ -194,7 +196,10 @@ export const store = {
     ++selectSeq;
     pendingEpisodeWrite = null;
     switchingProject = false;
-    if (id !== this.currentId) clearProjectTargets();
+    if (id !== this.currentId) {
+      this.contextGeneration++;
+      clearProjectTargets();
+    }
     this.currentId = id;
     this.episodes = [];
     this.currentEpisodeId = null;
@@ -282,6 +287,7 @@ export const store = {
       .then(() => {
         saved.id = id;
         if (seq !== contextSeq) return false;
+        this.contextGeneration++;
         clearEpisodeTargets();
         this.currentEpisodeId = id;
         return true;

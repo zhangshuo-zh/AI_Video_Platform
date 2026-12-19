@@ -1,3 +1,8 @@
+import { preparation, preparationScope, localPosition } from '../workspace/preparation.js';
+import { projectMark, archiveImpact } from '../workspace/project-strip.js';
+import { projectArt, coverDialog } from '../workspace/project-cover.js';
+import { issueFilter, bindProjectCards } from '../workspace/project-center.js';
+import { modeSwitch, bindModes, retainVisible, scopeHint } from '../ui/collection.js';
 import { projectCostText } from '../job-money.js';
 import { gotoEntry } from '../goto.js';
 import { normTags, tagCell, tagChips } from './project-tags.js';
@@ -29,6 +34,7 @@ let activeStatus = STATUSES.includes(pref('status', 'active')) ? pref('status', 
 let keyword = pref('q', '');
 // 勾选的项目 id。批量操作完要留着，所以放模块级；每次 render 按现存项目剪掉一次
 const picked = new Set();
+let selectionScope;
 // 排序方式。默认"最近打开"就是服务端给的顺序；另两种在本地重排行，不动筛选状态
 const SORTS = ['opened', 'updated', 'name'];
 let sortMode = SORTS.includes(pref('sort', 'opened')) ? pref('sort', 'opened') : 'opened';
@@ -108,6 +114,7 @@ function rowsFor(projects) {
     // 删项目与管协作人只归所有人（与管理员），协作人只能改和看
     const canOwn = (row) => store.isManager || row.owner_id === store.user?.id;
     const archived = p.status === 'archived';
+    const card = preparation() && p.cover;
     // 成本账的明细在生成中心，这里只摆按币种的只读累计。不在这里做加总，
     // 也不给编辑入口——两处各算一遍，迟早对不上（设计稿 §3.2）。
     const costHtml = (p.costs || []).length
@@ -152,19 +159,21 @@ function rowsFor(projects) {
           class="${p.id === store.currentId ? 'sel ' : ''}${archived ? 'arch' : ''}">
         ${pickCell}
         <td class="proj-main">
+          ${card ? projectArt(p, canWrite && !archived) : preparation() ? projectMark(p) : ''}
           <span class="t-strong">${escapeHtml(p.name)}</span>
           ${nameCount.get(p.name) > 1 ? `<span class="chip gray mono" title="有同名项目，用编号区分">#${p.id}</span>` : ''}
           ${p.id === store.currentId ? '<span class="chip blue now">当前</span>' : ''}
           ${archived ? '<span class="chip gray">已归档</span>' : ''}
-          <span class="t-desc">所有人 ${escapeHtml(p.owner_name || '—')}</span>
+          <span class="t-desc pc-owner">所有人 ${escapeHtml(p.owner_name || '—')}</span>
           ${p.description
             ? `<span class="t-desc proj-desc" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span>`
             : ''}
         </td>
-        <td class="tagcell">${tagCell(p.tags)}</td>
+        <td class="tagcell" data-empty="${!p.tags.length}">${tagCell(p.tags)}</td>
         <td class="proj-content">
-          <span class="t-dim">${p.episode_count} 集 · ${p.shot_count} 镜 · ${p.asset_count} 资产</span>
-          <span class="proj-prog">${progress}</span>
+          ${card && !archived ? `<div class="pc-summary" data-pc-summary="${p.id}">读取制作进度…</div>` : ''}
+          <span class="t-dim">${p.episode_count} 集 · ${p.shot_count} 镜 · ${p.asset_count} 资产${card && p.episode_count ? ` · 文稿定稿 ${p.episode_done} 集` : ''}</span>
+          ${card ? '' : `<span class="proj-prog">${progress}</span>`}
           ${costHtml}
         </td>
         <!-- 最近活动：只有时间是真的（列表按最后打开排，最后修改是内容真动过）。
@@ -205,6 +214,10 @@ export default {
       loadError = err.message || '连接失败';
     }
     const projects = store.projects;
+    const cards = preparation() && projects.some(p => p.cover);
+    const owner = preparationScope();
+    if (owner !== selectionScope) picked.clear();
+    selectionScope = owner;
     const cur = store.current;
     const flashText = flash;   // 只带出一次：下一轮渲染就清掉
     flash = '';
@@ -225,10 +238,10 @@ export default {
       .filter((p) => (p.costs || []).some((c) => (c.pending || 0) > 0)).length;
 
     return `
-    <section class="view on projects-view">
+    <section class="view on projects-view${cards ? ' pc-page' : ''}">
       <div class="page-head">
         <h1>项目中心</h1>
-        <p>管理项目、查看进展、继续制作。集与分镜在创作中心，花费在生成中心</p>
+        <p>${cards ? '点项目切换，点阶段或交付查看工作台统计。' : '管理项目、查看进展、继续制作。集与分镜在创作中心，花费在生成中心'}</p>
         <div class="right">
           ${canWrite ? '<button class="btn primary" id="btn-new-project">新建项目</button>' : ''}
           <button class="btn" id="btn-goto-writing" ${cur ? '' : 'hidden'}>去创作中心</button>
@@ -242,13 +255,15 @@ export default {
       <div class="proj-stats" ${loadError && !projects.length ? 'hidden' : ''}>
         <div class="stat"><span class="stat-n">${activeCount}</span><span class="stat-l">在产项目</span></div>
         <div class="stat"><span class="stat-n">${archivedCount}</span><span class="stat-l">已归档</span></div>
-        <div class="stat ${pendingProjects ? 'warn' : ''}"><span class="stat-n">${pendingProjects}</span><span class="stat-l">有已计价费用待对账的项目</span></div>
+        <div class="stat ${pendingProjects ? 'warn' : ''}"><span class="stat-n">${pendingProjects}</span><span class="stat-l">${cards ? '费用待对账项目' : '有已计价费用待对账的项目'}</span></div>
+        ${cards ? issueFilter : ''}
       </div>
 
       <div class="card" ${loadError && !projects.length ? 'hidden' : ''}>
         <div class="card-head">
           <h2>项目</h2><span class="sub" id="proj-count">共 ${projects.length} 个</span>
           <div class="right">
+            ${preparation() ? modeSwitch(!!localPosition('projects').list, '项目') : ''}
             <select id="proj-sort" class="ctl sm proj-sort" aria-label="排序方式">
               ${SORTS.map((k) => `<option value="${k}"${k === sortMode ? ' selected' : ''}>${
                 { opened: '最近打开', updated: '最近修改', name: '项目名称' }[k]}</option>`).join('')}
@@ -257,6 +272,7 @@ export default {
           </div>
         </div>
         <div class="proj-filter-bar">
+          ${preparation() && pickable ? '<small class="hint">' + scopeHint + '</small>' : ''}
           <div id="proj-filters">
             ${filtersHtml(allTags)}
           </div>
@@ -267,7 +283,7 @@ export default {
         <div class="table-wrap">
           <table>
           <thead><tr>${pickable ? `<th class="c"><input type="checkbox" class="row-pick" id="pick-all"
-          aria-label="全选当前筛选结果"></th>` : ''}<th>项目</th><th>标签</th><th>内容</th><th>最近活动</th><th class="r">操作</th></tr></thead>
+          aria-label="全选当前筛选结果"></th>` : ''}<th>项目</th><th>标签</th><th>${cards ? '制作与交付' : '内容'}</th><th>最近活动</th><th class="r">操作</th></tr></thead>
           <tbody id="proj-rows">${rowsFor(projects)}</tbody>
           </table>
         </div>
@@ -286,6 +302,7 @@ export default {
            .table-wrap 有 overflow-x:auto，绝对定位的子元素会被裁在表格里 -->
       <div class="row-menu" id="row-menu" role="menu" hidden></div>
 
+      ${cards && canWrite ? coverDialog : ''}
       <div class="modal ui-dialog ui-form" id="new-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">新建项目</div>
@@ -504,7 +521,7 @@ export default {
     </section>`;
   },
 
-  mount(root) {
+  mount(root, signal) {
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     root.querySelector('#proj-reload')?.addEventListener('click', refresh);
     const goWriting = () => gotoEntry({ module: 'writing' });
@@ -524,6 +541,13 @@ export default {
     const countEl = root.querySelector('#proj-count');
     const allTags = [...new Set(store.projects.flatMap((p) => p.tags))].sort();
     const tbody = root.querySelector('#proj-rows');
+    if (preparation() && tbody) {
+      const state = localPosition('projects');
+      bindModes(root, !!state.list, list => {
+        state.list = list;
+        tbody.closest('table').classList.toggle('prep-projects-grid', !list);
+      });
+    }
     const allRows = () => (tbody ? [...tbody.querySelectorAll('tr[data-id]')] : []);
 
     // 三种排序都在本地做：项目几十个，重排 tbody 比再打一趟接口便宜，
@@ -586,7 +610,10 @@ export default {
     applySort();
 
 
+    const issueOnly = root.querySelector('#pc-filter');
     const doFilter = () => {
+      if (issueOnly) issueOnly.hidden = activeStatus === 'archived';
+      const flagged = issueOnly?.getAttribute('aria-pressed') === 'true';
       const rows = allRows();
       const kw = (searchEl?.value || '').trim().toLowerCase();
       let shown = 0;
@@ -601,7 +628,7 @@ export default {
           || tags.some((t) => t.toLowerCase().includes(kw));
         const hitTag = !activeTag || tags.includes(activeTag);
         const hitStatus = activeStatus === 'all' || tr.dataset.status === activeStatus;
-        tr.hidden = !(hitKeyword && hitTag && hitStatus);
+        tr.hidden = !(hitKeyword && hitTag && hitStatus && (!flagged || tr.dataset.alert === 'true'));
         if (!tr.hidden) {
           shown += 1;
           if (tr.dataset.id) visibleIds.add(Number(tr.dataset.id));
@@ -615,9 +642,7 @@ export default {
       // 选中的必须是看得见的：筛完把不在可见行里的勾剪掉。不剪的话批量条数着
       // 几十行外看不见的项目，点归档就打到你没看到的行为上。
       // 集合和那一行的复选框要一起剪：只剪集合，切回原筛选时会出现"看着勾着、其实没选"
-      [...picked].forEach((id) => {
-        if (visibleIds.has(id)) return;
-        picked.delete(id);
+      retainVisible(picked, visibleIds).forEach((id) => {
         const box = root.querySelector(`#proj-rows .row-pick[data-pick="${id}"]`);
         if (box) box.checked = false;
       });
@@ -627,7 +652,7 @@ export default {
         // 归档的东西"不见了"最容易被当成丢了，空结果里主动说一句去哪找
         const hint = root.querySelector('#no-match-hint');
         if (hint && !shown) {
-          hint.textContent = !kw && !activeTag && activeStatus === 'active' && archivedCount
+          hint.textContent = !flagged && !kw && !activeTag && activeStatus === 'active' && archivedCount
             ? `目前只有已归档项目，共 ${archivedCount} 个。` : '试试其他关键词，或清除筛选查看全部项目。';
         }
       }
@@ -705,6 +730,12 @@ export default {
     async function doBatch(action, extra = {}) {
       const ids = [...picked];
       if (!ids.length) return false;
+      if (action === 'archive' && preparation()) {
+        const ok = await confirmDanger({ title: '归档所选项目', okText: '确认归档',
+          body: '以下项目将从在产列表隐藏。数据会保留，可从已归档列表恢复。'
+            + archiveImpact(store.projects.filter(p => picked.has(p.id)), store.currentId) });
+        if (!ok || !bar?.isConnected || selectionScope !== preparationScope()) return false;
+      }
       let res = null;
       const ok = await run(action === 'delete' ? '批量删除' : '批量操作', async () => {
         res = action === 'delete'
@@ -744,6 +775,7 @@ export default {
       });
       applyFilter();
     }
+    if (issueOnly) bindProjectCards(root, store.projects, signal, refresh, applyFilter);
     if (filters) {
       // 只重画筛选条这一小段 + 重新筛行。原来这里走的是整页 refresh，两个毛病：
       // 搜索框会被重绘清空（词悄悄丢了），而且筛选本来就是纯前端的，不该为它重建表格
@@ -753,6 +785,7 @@ export default {
         const isStatus = chip.hasAttribute('data-status');
         if (isStatus) {
           activeStatus = chip.dataset.status;
+          if (activeStatus === 'archived') issueOnly?.setAttribute('aria-pressed', 'false');
           savePref('status', activeStatus);
         } else {
           activeTag = chip.dataset.tag;
@@ -765,6 +798,7 @@ export default {
       });
       root.querySelector('#proj-clear')?.addEventListener('click', () => {
         activeStatus = 'all';
+        issueOnly?.setAttribute('aria-pressed', 'false');
         activeTag = '';
         searchEl.value = keyword = '';
         savePref('q', '');
@@ -1313,7 +1347,8 @@ export default {
       const ok = await confirmDanger({
         title: '归档项目', okText: '归档',
         body: `把《${escapeHtml(name)}》归档？<br>它会从「在产」列表和顶栏项目菜单里隐藏，`
-          + '数据一条不删；随时可以在上面「已归档」里恢复。',
+          + '数据保留，随时可以在「已归档」里恢复。'
+          + (preparation() ? archiveImpact(store.projects.filter(p => p.id === id), store.currentId) : ''),
       });
       if (!ok) return;
       const done = await run('归档', async () => {

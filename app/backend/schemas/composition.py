@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # ---------- 成片中心（阶段 D / M3 扩展） ----------
 
 class CompositionAudioGains(BaseModel):
+    original: float = Field(default=0, ge=-60, le=12)
     dialogue: float = Field(default=0, ge=-60, le=12)
     narration: float = Field(default=0, ge=-60, le=12)
     music: float = Field(default=0, ge=-60, le=12)
@@ -45,6 +46,7 @@ class CompositionIn(BaseModel):
     subtitle_path: str | None = Field(default=None, max_length=300)
     idempotency_key: str | None = Field(default=None, max_length=120)
     mode: Literal["standard", "animatic"] = "standard"
+    source_audio: Literal["off", "auto", "mix"] = "auto"
     bgm_ducking: bool = True
     audio_gains_db: CompositionAudioGains | None = None
     foley_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")

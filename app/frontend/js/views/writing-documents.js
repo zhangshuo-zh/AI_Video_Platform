@@ -1,3 +1,5 @@
+import { preparation, localPosition } from '../workspace/preparation.js';
+import { writingPath, manuscriptSearch, bindRowKeys, pickManuscript } from '../workspace/writing-path.js';
 import { gotoEntry } from '../goto.js';
 import { store } from '../store.js';
 import { KIND_LABEL, TAB_KIND, DOC_STATUS, SHARED_DOC_PRESETS, bindRenameEpisodeModal } from './writing-shared.js';
@@ -6,7 +8,7 @@ import { errorBox, escapeHtml, bindSubChips, bindRetryButtons, run, confirmDange
 import { getParam } from '../navstate.js';
 import { selection, editor, clearEditor } from './writing-state.js';
 import { editorHtml, mountEditor } from './writing-editor.js';
-import { refDrawer, refDrawerHtml, mountRefDrawer } from './writing-references.js';
+import { refDrawerHtml, mountRefDrawer } from './writing-references.js';
 import { newDocModal, editDocMetaModal, renameEpisodeModal, newEpisodeModal, aiModalHtml, extractModalHtml } from './writing-modals.js';
 import { closeAi } from './writing-rewrite.js';
 import { closeNewDraft, bindNewDocument } from './writing-draft.js';
@@ -16,7 +18,7 @@ import { closeDetail } from '../router.js';
    小说 / 剧本：文档列表 + 编辑器 + 版本历史
    ======================================================================= */
 
-async function renderDocs(tab, subRow, { signal, clearDetail }) {
+async function renderDocs(tab, subRow, { signal, clearDetail, sourceDocument }) {
   const project = store.current;
   if (!project) {
     return `<section class="view on">
@@ -32,7 +34,13 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
   const kind = TAB_KIND[tab];
   let docs = [];
   let err = null;
-  try { docs = await api.documents(project.id, kind, { signal }); } catch (e) { err = e; }
+  const pilot = preparation();
+  try {
+    [docs] = await Promise.all([
+      api.documents(project.id, kind, { signal }),
+      store.loadEpisodes(project.id, () => !signal?.aborted),
+    ]);
+  } catch (e) { err = e; }
   if (signal?.aborted || project.id !== store.currentId) return '';
   if (err) {
     return `<section class="view on">
@@ -45,32 +53,42 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
   // 深链带进来的文档 id（地址形如 #writing/0/a12）。列表里没有就说明那条已经删了，
   // 退回列表而不是把编辑器停在一份不存在的稿子上
   const focus = getParam('writing');
-  if (focus !== undefined && !Number.isNaN(Number(focus))) {
-    if (docs.some((d) => d.id === Number(focus))) selection.pickedDocId = Number(focus);
-    else clearDetail?.();
+  const current = pickManuscript(docs, kind, focus, selection.pickedDocId);
+  if (focus != null && current?.id !== Number(focus)) clearDetail?.();
+  // 深链和拖动移集也要与顶栏同步。先等上下文写成功，再展示对应正文。
+  if (pilot && current?.episode_id && current.episode_id !== store.currentEpisodeId) {
+    if (!(await store.commitEpisode(current.episode_id))) {
+      return `<section class="view on"><div class="card">${errorBox('切换文稿分集', new Error('请重试。'))}</div></section>`;
+    }
+    if (signal?.aborted || project.id !== store.currentId) return '';
   }
-  if (!docs.some((d) => d.id === selection.pickedDocId)) selection.pickedDocId = docs.length ? docs[0].id : null;
-
-  const current = docs.find((d) => d.id === selection.pickedDocId) || null;
+  selection.pickedDocId = current?.id ?? null;
   const canWrite = store.can('doc:write');
 
   let body = '';
   let loadErr = null;
   if (current) {
     // 只有"这份文档还没读过"才拉正文：draft 里可能装着人正在写的东西，不能覆盖
-    if (editor.draft === null || editor.draftVersion === null || editor.draftFor !== current.id) {
+    if (editor.draft === null || editor.draftVersion === null || editor.draftFor !== current.id
+        || (sourceDocument === current.id && !editor.dirty)) {
       try {
         const data = await api.docContent(current.id, { signal });
         if (signal?.aborted || project.id !== store.currentId) return '';
+        if (editor.draftFor !== current.id) clearEditor();
         editor.draft = data.content;
         editor.draftVersion = data.version;
-        if (editor.draftFor !== current.id) editor.briefDraft = null;
         editor.draftFor = current.id;
         editor.serverCopy = null;
         editor.dirty = false;
       } catch (e) { loadErr = e; }
     }
     body = loadErr ? `<div class="card">${errorBox('这份正文', loadErr)}</div>` : editorHtml(current, tab);
+  } else if (pilot && store.currentEpisode) {
+    body = `<div class="card"><div class="empty">
+      <div class="empty-t">第 ${store.currentEpisode.seq} 集还没有${KIND_LABEL[kind]}</div>
+      <p>${canWrite ? '可以在本集起草，也可以从目录打开其他分集。' : '请从目录选择已有稿件。'}</p>
+      ${canWrite ? `<button type="button" class="btn primary" data-create-here>新建本集${KIND_LABEL[kind]}</button>` : ''}
+    </div></div>`;
   } else {
     body = `<div class="card"><div class="empty">
       <div class="empty-t">${docs.length ? '选一份来写' : '还没有' + KIND_LABEL[kind] + '文档'}</div>
@@ -83,11 +101,6 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
   // 只有编辑器真的渲染出来时才收目录：空态与正文读取失败时卡片里没有
   // 「▶ 目录」这个展开入口，收了就再也打不开（偏好本身仍保留，下次有正文时生效）
   const treeCollapsedNow = Boolean(selection.docTreeCollapsed && current && !loadErr);
-
-  // 目录树要列出「全项目共用 + 全部分集」：即使某集下现在 0 份文档，
-  // 也按 seq 顺序把那一行摆出来（空集还能点「+」往里新建）。集清单是项目维度
-  // 的事实，不随 kind 变；这里顺手拉一次，失败就按空集清单画，不挡页面。
-  await store.loadEpisodes(project.id).catch(() => {});
 
   // 分组 = 文档自带的分组 ∪ store.episodes 的全部分集。
   // 顺序自己定：全项目共用在最前，分集按 seq 升序。
@@ -191,6 +204,7 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
       <div class="right">${canWrite ? '<button class="btn sm primary" type="button" id="doc-import">导入原稿</button>' : ''}${subRow}</div>
     </div>
 
+    ${writingPath(tab, { shared:current && current.episode_id == null, empty:!docs.some(d => d.episode_id === store.currentEpisodeId) })}
     <div class="as-split doc-split${treeCollapsedNow ? ' is-tree-collapsed' : ''}" id="doc-split">
       <div class="card tree">
         <div class="grp u-grp-split doc-tree-head">
@@ -199,6 +213,7 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
             ${canWrite ? '<button type="button" class="btn sm primary doc-icon-btn" id="doc-ep-new" title="新建一集" aria-label="新建一集">+</button>' : ''}
           </span>
         </div>
+        ${pilot ? manuscriptSearch : ''}
         ${groups.length ? list : treeEmpty}
         ${current ? `<div class="doc-matched-assets" id="doc-matched-assets">
           <div class="grp doc-group" title="自动匹配正文中已建档的角色／场景／道具；可点右上角「抽取」识别入库"><span>命中资产</span><span class="t-dim" id="doc-matched-count">…</span></div>
@@ -214,9 +229,9 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
           <span class="doc-tree-edge-arrow" aria-hidden="true">${treeCollapsedNow ? '›' : '‹'}</span>
         </button>
       </div>
-      <div class="work-main-wrap${tab === 1 && refDrawer.open ? ' has-ref' : ''}" id="doc-work-wrap">
+      <div class="work-main-wrap" id="doc-work-wrap">
         ${body}
-        ${tab === 1 ? refDrawerHtml('对照小说原文') : ''}
+        ${tab === 1 || pilot ? refDrawerHtml(tab === 0 ? '对照剧本' : '对照小说原文') : ''}
       </div>
     </div>
 
@@ -235,7 +250,8 @@ function resetEditor() {
   closeNewDraft();
 }
 
-function mountDocs(root, tab) {
+function mountDocs(root, tab, signal) {
+  if (preparation() && root.querySelector('#doc-text')) localPosition('manuscripts')[TAB_KIND[tab]] = selection.pickedDocId;
   const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
   const canWrite = store.can('doc:write');
   bindSubChips(root, sub => gotoEntry({ module: 'writing', sub,
@@ -268,11 +284,13 @@ function mountDocs(root, tab) {
 
   /* ---------- 列表：选一份、删一份 ---------- */
   root.querySelectorAll('[data-doc]').forEach((el) => {
+    if (preparation()) bindRowKeys(el);
     el.addEventListener('click', async (e) => {
       if (e.target.closest('button')) return;
       const id = Number(el.dataset.doc);
       if (id === selection.pickedDocId) return;
-      gotoEntry({ module: 'writing', sub: tab, param: id, onEnter: resetEditor });
+      gotoEntry({ module: 'writing', sub: tab, param: id, onEnter: resetEditor,
+        episode_id: preparation() && el.dataset.docEp ? Number(el.dataset.docEp) : undefined });
     });
   });
 
@@ -478,13 +496,16 @@ function mountDocs(root, tab) {
       const title = enTitle?.value.trim() || '';
       if (!title) { enTitle?.focus(); return; }
       let created = null;
+      const project = store.currentId;
       const ok = await run('新建一集', async () => {
-        created = await api.createEpisode(store.currentId, title);
-        await store.loadEpisodes(store.currentId);
+        created = await api.createEpisode(project, title);
+        await store.loadEpisodes(project);
       }, { btn: enSave });
-      if (!ok || !created) return;
+      if (!ok || !created || !epNewModal.isConnected || project !== store.currentId) return;
       close();
-      refresh();          // 新建的空分集立刻出现在左侧目录树里
+      // 有未保存内容时只更新目录，保持编辑位置。
+      if (preparation() && !editor.dirty && !editor.briefDraft) await store.selectEpisode(created.id);
+      else refresh();
     };
     enSave?.addEventListener('click', saveNewEpisode);
     enTitle?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveNewEpisode(); } });
@@ -531,17 +552,24 @@ function mountDocs(root, tab) {
     });
   });
 
-  if (tab === 1) {
+  let references;
+  if (tab === 1 || preparation()) {
     const epAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
-    mountRefDrawer(root, {
+    references = mountRefDrawer(root, {
       wrapSelector: '#doc-work-wrap',
       toggleSelector: '#doc-ref-toggle',
-      preferredKind: 'novel',
-      episodeId: epAttr ? Number(epAttr) : null,
+      preferredKind: tab === 0 ? 'script' : 'novel',
+      episodeId: epAttr ? Number(epAttr) : store.currentEpisodeId,
+      signal,
       excludeDocId: selection.pickedDocId,
     });
   }
-  return mountEditor(root, tab, refresh, resetEditor);
+  if (!root.querySelector('#doc-text') && references?.update) {
+    api.assets(store.currentId, undefined, 'all', { signal, includeForms:true })
+      .then(rows => { if (!signal?.aborted) references.update(rows); })
+      .catch(() => { if (!signal?.aborted) references.update(null); });
+  }
+  return mountEditor(root, tab, refresh, resetEditor, signal, references);
 }
 
 export { renderDocs, mountDocs };

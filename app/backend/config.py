@@ -105,6 +105,8 @@ ENGINE_IMPACT_WINDOW_SECONDS = _env_int("FASTVIDEO_ENGINE_IMPACT_WINDOW_SECONDS"
 
 # ---------- 成片中心（阶段 D） ----------
 # FFmpeg 由 worker 的子进程执行，绝不在请求线程里跑；路径可换（brew／自编译）。
+SHOT_DETAIL_DIR = _env_path("FASTVIDEO_SHOT_DETAIL_DIR", BASE_DIR / "data" / "shot_qc")
+SHOT_QC_MODEL = _env("FASTVIDEO_SHOT_QC_MODEL", "qwen3-vl:4b")
 FFMPEG_BIN = _env("FASTVIDEO_FFMPEG", "ffmpeg")
 FFPROBE_BIN = _env("FASTVIDEO_FFPROBE", "ffprobe")
 # 默认输出 720p：目标机与局域网预览够用，合成本身是 CPU 重活，1080p 留给显式选择。

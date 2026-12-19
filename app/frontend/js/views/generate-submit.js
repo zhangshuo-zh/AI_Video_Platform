@@ -9,7 +9,7 @@ const jobSubmission = submissionIdentity();
 
 export function createJobSubmit({
   root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts,
-  refresh, openDrawer, context, clearDraft,
+  refresh, openDrawer, context, clearDraft, budgetReady,
 }) {
     let submitBusy = false;
     async function submitJob() {
@@ -106,6 +106,8 @@ export function createJobSubmit({
           }
           Object.assign(body, accepted);
         }
+
+        if (capability === 'video' && selectedOption()?.provider === 'comfyui' && !(await budgetReady())) return;
 
         // 0037：提交前跑一次统一预检（有镜头才跑——纯文本/资产生成没有"这一镜"可查）。
         // 规则只有一份：`precheck.py` 用的就是 `resolve_provider`／`validate_params`／

@@ -22,7 +22,12 @@ export function guardEdit(target) {
     host.className = 'modal';
     host.innerHTML = `<div class="modal-box"><div class="modal-head neutral">文档尚未保存</div><div class="modal-body"><p>离开前如何处理当前改动？</p><p role="status" data-edit-error></p></div><div class="modal-actions"><button class="btn" data-cancel>取消</button><button class="btn" data-discard>丢弃</button><button class="btn primary" data-save>保存后离开</button></div></div>`;
     document.body.append(host);
-    const done = (ok) => { if (!ok) active.cancel?.(); host.remove(); resolve(ok); };
+    const done = (ok) => {
+      host.remove();
+      // 模态观察器在本轮微任务解除背景 inert，此前 focus() 会被浏览器忽略。
+      if (!ok) queueMicrotask(() => { if (session === active) active.cancel?.(); });
+      resolve(ok);
+    };
     let busy = false;
     const cancel = () => { if (!busy) done(false); };
     host.querySelector('[data-cancel]').onclick = cancel;

@@ -63,7 +63,7 @@ from .content import (
     EpisodeAssetPresetIn, ShotReferenceChangeIn, AssetReferenceReplacementIn, ShotReferenceRequirement,
     EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ShotUpdateIn, ShotPatchIn, ShotCutIn, AdoptedVideoIn, ShotReorderIn, ContextIn, ShotOut, AssetIn,
     ShotJobLatest, ShotJobPreview, ShotCapabilitySummary, ShotJobSummary, ContinuityAsset, ContinuityVariant,
-    AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
+    AssetFormSummary, AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
     ShotExtractFrameIn, ShotExtractFrameOut, APPEARANCE_ATTR_KEYS, AppearanceAttrKey,
     ATTR_KEYS_BY_KIND, AssetAttrKey, PropAttrKey, SceneAttrKey, clean_appearance_attrs
 )
@@ -114,11 +114,12 @@ from .jobs import (
     JobReconcileIn, JobAttentionIn, JobRetryBatchIn, JobRetryPreviewOut, JobRetryBatchOut
 )
 
+from .story import StoryId, StoryEntry, StoryUpdate
 from .knowledge import (
     AFFIX_CATEGORIES, AffixCategory, ISSUE_CATEGORIES, IssueCategory,
     ISSUE_SEVERITIES, IssueSeverity, ISSUE_STATUSES, IssueStatus,
     StyleAffixIn, StyleAffixUpdateIn, StyleAffixOut,
-    ConsistencyIssueOut, ConsistencyScanOut, ConsistencyResolveIn
+    ConsistencyEvidence, ConsistencyIssueOut, ConsistencyScanOut, ConsistencyResolveIn
 )
 
 from .members import (
@@ -151,12 +152,13 @@ from .pipeline import (
 
 from .keyframe_board import BoardImport, FrameTarget, KeyframeGuide
 from .segment_rework import (MAX_FRAMES, MAX_ID, SegmentRange, SegmentPlan, SegmentReplacement,
-                             SegmentSource, SegmentTarget)
+                             SegmentSource, SegmentTarget, TrackingBox, ContinuityTarget, MotionClipIn)
 from .production import (
     ProductionEntry, ProductionEpisodeBrief, ProductionAssets, ProductionOverview,
+    StageNumbers, EpisodeStageNumbers, ProjectStage,
     ProductionStage, ProductionNextTask, ProductionCounts, ProductionBoard, ProductionShotTask, ProductionHandoff,
     ProductionMemory, ProductionDisk, ProductionTeam, ProductionMoney, ProductionRecovery,
-    VideoSample, ScheduleGroup, ForecastGroup, VideoForecast,
+    VideoSample, ScheduleGroup, ForecastGroup, VideoBudgetIn, VideoForecast,
     ProductionEstimate, ProductionStats, ProjectProductionOut,
     ContextOut, PrecheckOut, ShotIndexItem, ShotWorkbenchOut,
     WorkbenchAsset, WorkbenchVariant, WorkbenchRefs, WorkbenchReadiness,
@@ -165,6 +167,7 @@ from .production import (
 from .projects import (
     ArtStyle, GenreStyle, ProjectIn, ProjectStatusIn, ProjectBatchIn, ProjectBatchDeleteIn, ProjectSkip,
     ProjectNote, ProjectBatchOut, ProjectTagsIn, ProjectUpdateIn, ProjectPatch, ProjectCostOut,
+    ProjectCard, ProjectCover, ProjectCoverIn, ProjectCoverOption,
     ProjectOut, ProjectSummary, ProviderOut, ProviderUpdate, ProviderOptionOut,
     CurrentProviderOut
 )
@@ -197,8 +200,10 @@ from .workbench import (
 )
 
 __all__ = [
+    "StoryId", "StoryEntry", "StoryUpdate",
     "BoardImport", "FrameTarget", "KeyframeGuide",
     "MAX_FRAMES", "MAX_ID", "SegmentRange", "SegmentPlan", "SegmentReplacement", "SegmentSource", "SegmentTarget",
+    "TrackingBox", "ContinuityTarget", "MotionClipIn",
     "ProjectDraftOptionsOut",
     "ProjectDraftPreviewOut",
     "ProjectDraftSubmitIn",
@@ -238,6 +243,7 @@ __all__ = [
     "AssetImagePurposeIn",
     "AssetIn",
     "AssetKind",
+    "AssetFormSummary",
     "AssetOut",
     "AssetProfileIn",
     "AssetProfileOut",
@@ -253,6 +259,7 @@ __all__ = [
     "AudioLipSyncOut",
     "BACKENDS",
     "BACKEND_ORDER",
+    "ConsistencyEvidence",
     "ConsistencyIssueOut",
     "ConsistencyResolveIn",
     "ConsistencyScanOut",
@@ -375,13 +382,14 @@ __all__ = [
     "ProductionDisk",
     "ProductionEntry",
     "ProductionEpisodeBrief",
-    "VideoSample", "ScheduleGroup", "ForecastGroup", "VideoForecast",
+    "VideoSample", "ScheduleGroup", "ForecastGroup", "VideoBudgetIn", "VideoForecast",
     "ProductionEstimate",
     "ProductionMemory",
     "ProductionMoney",
     "ProductionRecovery",
     "ProductionNextTask",
     "ProductionOverview",
+    "StageNumbers", "EpisodeStageNumbers", "ProjectStage",
     "ProductionStage",
     "ProductionStats",
     "ProductionTeam",
@@ -397,6 +405,10 @@ __all__ = [
     "ProjectNote",
     "ArtStyle",
     "GenreStyle",
+    "ProjectCard",
+    "ProjectCover",
+    "ProjectCoverIn",
+    "ProjectCoverOption",
     "ProjectOut",
     "ProjectPatch",
     "ProjectProductionOut",

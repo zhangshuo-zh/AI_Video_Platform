@@ -109,7 +109,8 @@ export function enhanceSelect(sel) {
   //   高度——原生靠浏览器默认行高约 31px，自绘按钮 `padding:8px 10px` 约 38px，
   //         卡片头从 56 涨到 63，下面整块跟着下移 7px。
   // 量出来写进 inline-style，替换前后就一致了。
-  const flexible = !!sel.closest('.ui-dialog');
+  // 可变宽面板在分栏或旋转后重新分配空间，不能冻结初次测到的像素宽。
+  const flexible = !!sel.closest('.ui-dialog,[data-fluid-picks]');
   const cs = getComputedStyle(sel);
   if (!flexible && cs.width && cs.width !== 'auto') {
     wrap.style.width = cs.width;

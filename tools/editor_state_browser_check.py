@@ -396,6 +396,7 @@ try:
  q('#nd-cancel').click();
  dispose?.();
  setSub('writing',2);
+ store.permissions=['doc:write','asset:read'];
  api.shots=api.assets=async()=>{throw new Error('模拟加载失败')};
  root.innerHTML=await writing.render();writing.mount(root);
  let count=0;

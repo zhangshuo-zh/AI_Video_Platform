@@ -1,3 +1,4 @@
+import { mountWritingPath } from '../workspace/writing-path.js';
 import { editor } from './writing-state.js';
 import { getSub } from '../navstate.js';
 import { subChipRow } from '../util.js';
@@ -37,9 +38,10 @@ export default {
     return await renderDocs(tab, subRow, options);
   },
 
-  mount(root) {
+  mount(root, signal) {
+    mountWritingPath(root);
     const tab = getSub('writing') ?? 2;
-    if (tab === 2) return mountShots(root);
-    return mountDocs(root, tab);
+    if (tab === 2) return mountShots(root, signal);
+    return mountDocs(root, tab, signal);
   },
 };

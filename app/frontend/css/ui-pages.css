@@ -35,7 +35,10 @@
   overflow-wrap: anywhere;
 }
 .view .mod-stack code { font-size: var(--fs-aux) }
-.view :is(.wb-trim-field,.mc-inline-link) { font: var(--ui-dense) }
+.view :is(.wb-trim-field,.mc-inline-link,.as-voice-field,.mc-open),
+.view .form-grid > .pf-hint:not(:where(.modal *,dialog *,.drawer *)) { font: var(--ui-dense) }
+.view tr:is(.mc-collapsed,.mc-offline) > td,
+.view .perm-matrix .grp-row td { font-size: var(--ui-size-aux) }
 .view .asset-stale { margin: 4px 0 0; padding: 3px var(--ui-gap); font: var(--ui-meta) }
 .view :is(.page-head,.card-head,.toolbar) .btn:not(.xs,.sm) {
   min-height: var(--ui-hit);

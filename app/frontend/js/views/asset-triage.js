@@ -1,3 +1,5 @@
+import { preparation } from '../workspace/preparation.js';
+import { bindEvidence, evidencePane } from '../workspace/evidence.js';
 import { gotoEntry } from '../goto.js';
 import { referenceDialog } from './asset-reference-actions.js';
 import { store } from '../store.js';
@@ -144,6 +146,7 @@ function itemRow(row, assets) {
     <div class="as-item${decided ? ' is-decided' : ''}" data-item="${row.id}" id="as-item-${row.id}">
       <div class="as-item-head">
         <b>${escapeHtml(f.name)}</b>
+        ${preparation() ? `<button class="btn xs" type="button" data-proof-for="${row.id}">核对原文</button>` : ''}
         <span class="chip ${STATUS_TONE[row.status] || 'plain'}">${escapeHtml(row.status_label)}</span>
         ${row.confidence != null ? `<span class="t-dim">把握 ${Math.round(row.confidence * 100)}%</span>` : ''}
         ${row.decided_by_name ? `<span class="t-dim">${escapeHtml(row.decided_by_name)} · ${escapeHtml(row.decided_at || '')}</span>` : ''}
@@ -215,6 +218,7 @@ export default {
         itemsErr = e.message || String(e);
       }
     }
+    this._run = runRow;
     assetsCache = assets;
     itemsCache = items;
     const shown = filter ? items.filter((r) => r.kind === filter) : items;
@@ -257,6 +261,7 @@ export default {
                 class="chip ${filter === k ? 'blue' : 'plain'}" data-filter="${k}">${label}</button>`).join('')}
             </div>
           </div>
+          ${preparation() && runRow && shown.length ? '<div class="prep-pair">' : ''}
           <div class="card-body" id="as-items">
             ${itemsErr ? `<div class="bar bad">候选读不到：${escapeHtml(itemsErr)}</div>` : ''}
             ${!itemsErr && groups.length ? groups.map((g) => `
@@ -274,12 +279,19 @@ export default {
                   <span class="t-dim">待导入 ${items.filter((r) => r.kind === 'shot' && r.status === 'pending').length} 条${store.currentEpisode ? ` · 若为项目级抽取将导入「${escapeHtml(store.currentEpisode.title)}」` : ''}</span>` : ''}
               </p>` : ''}
           </div>
+          ${preparation() && runRow && shown.length ? evidencePane + '</div>' : ''}
         </div>
       </div>
     </section>`;
   },
 
-  mount(root) {
+  mount(root, signal) {
+    if (preparation() && this._run) {
+      bindEvidence(root, signal, itemsCache, this._run);
+      if (this._run.stale || !this._run.doc_id) {
+        root.querySelectorAll('[data-accept],[data-merge],[data-accept-variant],#as-import-shots').forEach(b => { b.disabled = true; });
+      }
+    }
     const project = store.current;
     if (!project) return;
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));

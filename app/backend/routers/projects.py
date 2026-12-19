@@ -8,7 +8,7 @@
 别人的，不该让那九个也做不完。
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status as http_status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status as http_status
 
 from access import ensure, is_manager
 from deps import actor_name, require_permission
@@ -19,7 +19,11 @@ from models import (ProjectBatchDeleteIn, ProjectBatchIn, ProjectBatchOut, Proje
 from ranks import row_rank, user_rank
 from repositories.projects import projects as project_repo
 from repositories.users import users as user_repo
-from services import MAX_TAGS, delete_project_cascade
+from production_pkg.project_cards import read_cards
+from schemas.projects import ProjectCard, ProjectCoverIn, ProjectCoverOption
+from services import (
+    MAX_TAGS, delete_project_cascade, project_cover_options, resolve_project_covers, set_project_cover,
+)
 from services import clean_tags as _clean_tags
 
 router = APIRouter(prefix="/api", tags=["projects"])
@@ -62,7 +66,7 @@ def member_candidates(user=Depends(require_permission("project:write"))) -> list
 
 
 @router.get("/projects", response_model=list[ProjectOut])
-def list_projects(status: str = "all",
+def list_projects(request: Request, status: str = "all", include_covers: bool = False,
                   user=Depends(require_permission("project:read"))) -> list[ProjectOut]:
     """默认给全部状态（含已归档），排序按最后打开。
 
@@ -70,7 +74,33 @@ def list_projects(status: str = "all",
     之间切，一次捞回来前端筛；而顶栏的项目下拉只认在产，走 store.activeProjects。
     """
     rows = project_repo.list_visible(user["id"], is_manager(user), status)
-    return [ProjectOut.from_row(row) for row in rows]
+    items = [ProjectOut.from_row(row) for row in rows]
+    if include_covers:
+        covers = resolve_project_covers(rows, "asset:read" in request.state.permissions)
+        for item in items:
+            item.cover = covers[item.id]
+    return items
+
+
+@router.get("/project-cards", response_model=list[ProjectCard])
+def project_cards(request: Request, ids: list[int] = Query(min_length=1, max_length=12),
+                  user=Depends(require_permission("project:read"))) -> list[ProjectCard]:
+    if any(pid < 1 or pid >= 2**63 for pid in ids):
+        raise HTTPException(422, "项目编号无效")
+    return read_cards(ids, user, "job:read" in request.state.permissions)
+
+
+@router.get("/projects/{project_id}/covers", response_model=list[ProjectCoverOption])
+def cover_options(project_id: int, request: Request,
+                  user=Depends(require_permission("project:read"))) -> list[ProjectCoverOption]:
+    ensure(user, project_id, "read")
+    return project_cover_options(project_id, "asset:read" in request.state.permissions)
+
+
+@router.put("/projects/{project_id}/cover", status_code=http_status.HTTP_204_NO_CONTENT)
+def update_cover(project_id: int, payload: ProjectCoverIn, request: Request,
+                 user=Depends(require_permission("project:write"))) -> None:
+    set_project_cover(user, project_id, payload, "asset:read" in request.state.permissions)
 
 
 @router.post("/projects/{project_id}/open", status_code=http_status.HTTP_204_NO_CONTENT)

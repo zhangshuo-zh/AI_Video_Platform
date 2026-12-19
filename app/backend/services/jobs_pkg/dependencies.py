@@ -52,7 +52,7 @@ def snapshot(shot, project_id, params, *, imported=False) -> str:
     assets, variants = load_shot_references([shot], project_id)
     images = []
     for key, field in (("image", "first_frame_image"), ("last_frame_image", "last_frame_image"),
-                       ("source_image", "first_frame_image")):
+                       ("image2", None), ("image3", None), ("source_image", "first_frame_image")):
         if key == "source_image" and str(params.get("source_video") or "").strip():
             continue
         raw = params.get(key)
@@ -66,7 +66,7 @@ def snapshot(shot, project_id, params, *, imported=False) -> str:
             path = target.relative_to((FILES_DIR if files else JOBS_DIR).resolve()).as_posix()
             item.update(root="files" if files else "jobs", path=path, sha256=file_sha256(target))
             if files:
-                if _relative(shot[field] or "") == path:
+                if field and _relative(shot[field] or "") == path:
                     item["field"] = field
                 item["members"] = _members(path, shot, assets, variants)
         except (OSError, ValueError, RuntimeError, RunnerUnavailable):
@@ -131,6 +131,8 @@ def inspect_source(job, shot, assets=None, variants=None) -> dict:
                 continue
             field = item.get("field")
             label = ("首帧" if field == "first_frame_image" else "尾帧") if field else "参考图"
+            if item.get("key") in ("image2", "image3"):
+                label = "参考图 " + item["key"][-1]
             value = _relative(shot[field] or "") if field else item["path"]
             sha = _current_image(item)
             # 只对提交时真正用过的挂接关系负责，不因其他参考图增删而失效。

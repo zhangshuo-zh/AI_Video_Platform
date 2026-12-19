@@ -384,6 +384,43 @@ class ProjectRepository:
                 (project_id,),
             ).fetchone()
 
+    def active_subset(self, ids: list[int], user_id: int, manager: bool) -> list[int]:
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        visible = "1" if manager else self._VISIBLE
+        args = ids if manager else [*ids, user_id, user_id]
+        with get_conn() as conn:
+            return [r["id"] for r in conn.execute(
+                f"SELECT p.id FROM project p WHERE p.status='active' AND p.id IN ({marks}) AND {visible}", args)]
+
+    def cover_sources(self, ids: list[int], *, assets: bool) -> list[sqlite3.Row]:
+        """一次查询这批可见项目的帧和资产引用。只读路径与显示名。"""
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        with get_conn() as conn:
+            frames = conn.execute(
+                f"""SELECT e.project_id, e.seq AS episode, s.seq, s.first_frame_image, s.last_frame_image
+                      FROM shot s JOIN episode e ON e.id=s.episode_id
+                     WHERE e.project_id IN ({marks}) AND (s.first_frame_image<>'' OR s.last_frame_image<>'')
+                     ORDER BY e.project_id, e.seq, s.seq, s.id""", ids).fetchall()
+            if not assets:
+                return frames
+            return frames + conn.execute(
+                f"""SELECT project_id, id, name, kind, ref_images FROM asset
+                     WHERE project_id IN ({marks}) AND length(ref_images)>2
+                     ORDER BY project_id, CASE kind WHEN 'scene' THEN 0 WHEN 'character' THEN 1 ELSE 2 END, id""",
+                ids).fetchall()
+
+    def set_cover(self, project_id: int, path: str, revision: int) -> bool:
+        with get_conn() as conn:
+            return conn.execute(
+                """UPDATE project SET cover_path=?, cover_revision=cover_revision+1,
+                          updated_at=datetime('now','localtime')
+                   WHERE id=? AND status='active' AND cover_revision=?""",
+                (path, project_id, revision)).rowcount == 1
+
     def asset_images(self, project_id: int) -> list[str]:
         """这个项目下所有资产的定妆图路径，删项目时连带清文件用。"""
         with get_conn() as conn:

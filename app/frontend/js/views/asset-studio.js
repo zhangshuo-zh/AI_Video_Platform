@@ -1,6 +1,9 @@
 import { candidateReviewFor, candidatesHtml } from './asset-candidates.js';
 import { deleteNamedVariant } from './asset-variant-delete.js';
-import { openReferenceImage, referenceActions, bindReferenceActions, referenceDialog } from './asset-reference-actions.js';
+import { preparation } from '../workspace/preparation.js';
+import { studioReferences, mountStudioReferences } from '../workspace/asset-inspector.js';
+import { canChangeAsset } from './asset-readiness.js';
+import { openAssetGallery, openReferenceImage, referenceActions, bindReferenceActions, referenceDialog } from './asset-reference-actions.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import {
@@ -532,7 +535,7 @@ function imagePanel(d) {
 }
 
 function variantPanel(d) {
-  const canEdit = store.can('asset:write') && (d.baseReference?.project_id != null || store.isManager);
+  const canEdit = !!d.baseReference && canChangeAsset(d.baseReference);
   const canUse = Boolean(store.currentEpisodeId && store.can('job:submit'));
   const rows = d.variants.map((v, idx) => {
     const editing = d.editing === v.id;
@@ -801,6 +804,7 @@ export default {
       ${statusBar()}
       <div id="as-notice">${noticeHtml(d)}</div>
       ${targetPanel(d, list)}
+      ${preparation() ? studioReferences(asset) : ''}
       <div class="ad-sec-tabs" role="tablist" aria-label="资产创作板块切换">
         ${studioTabs.map((t) => `<button type="button" class="ad-sec-tab${activeStudioTab === t.key ? ' on' : ''}" role="tab" aria-selected="${activeStudioTab === t.key ? 'true' : 'false'}" data-as-tab="${t.key}">${escapeHtml(t.label)}${typeof t.count === 'number' ? ` <span class="ad-sec-cnt">${t.count}</span>` : ''}</button>`).join('')}
       </div>
@@ -810,7 +814,8 @@ export default {
     </section>`;
   },
 
-  mount(root) {
+  mount(root, signal) {
+    mountStudioReferences(root, signal);
     const project = store.current;
     if (!project) return;
     const d = ensureDraft();
@@ -899,7 +904,7 @@ export default {
         refresh();
       });
     });
-    root.querySelectorAll('[data-slot]').forEach((el) => {
+    root.querySelectorAll('select[data-slot]').forEach((el) => {
       el.addEventListener('change', () => {
         const which = el.dataset.slot;
         const [provider, model] = (el.value || '|').split('|');
@@ -1289,7 +1294,14 @@ export default {
     root.querySelectorAll('.as-variant[data-variant]').forEach((panel) => {
       const variantId = Number(panel.dataset.variant);
       const variant = d.variants.find((item) => item.id === variantId);
-      if (d.baseReference && variant) bindReferenceActions(panel, d.baseReference, variant);
+      if (d.baseReference && variant) {
+        bindReferenceActions(panel, d.baseReference, variant);
+        if (preparation()) panel.querySelectorAll('[data-preview-img]').forEach(img => {
+          img.dataset.bound = '1';
+          img.addEventListener('click', () => openAssetGallery(d.baseReference, d.variants,
+            variantId, img.dataset.previewImg, signal) || openReferenceImage(img.dataset.previewImg, img.alt));
+        });
+      }
       if (variantId === d.focusVariant) {
         panel.tabIndex = -1;
         panel.focus();

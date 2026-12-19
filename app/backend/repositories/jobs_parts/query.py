@@ -251,7 +251,7 @@ class JobsQueryMixin:
         return [r["result_paths_json"] or "[]" for r in rows]
 
 
-    def latest_jobs_by_shot(self, episode_id: int,
+    def latest_jobs_by_shot(self, episode_id: int | list[int],
                             capability: str = "video") -> dict[int, sqlite3.Row]:
         """这一集每一镜的**最后一条**该能力的作业（不分状态）。键是 shot_id。
 

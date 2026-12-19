@@ -38,13 +38,15 @@ MEASURE = r"""(() => {
 })()"""
 
 
-def measure(output, frontend=None, widths=False):
+def measure(output, frontend=None, widths=False, desktop=False, subpages=False):
     if output:
         output.mkdir(exist_ok=True, parents=True)
     rows = []
     with bc.isolated_browser(bc.FORM_RECORDER, frontend=frontend) as (c, token):
         pid = bc.api("/api/projects", token, "POST", {"name": "布局采样"})["id"]
-        eid = bc.api(f"/api/projects/{pid}/episodes", token, "POST", {"title": "第一集"})["id"]
+        eid = bc.api(
+            f"/api/projects/{pid}/episodes", token, "POST", {"title": "第一集"}
+        )["id"]
         aid = bc.api(
             f"/api/projects/{pid}/assets",
             token,
@@ -75,21 +77,39 @@ def measure(output, frontend=None, widths=False):
         bc.mc.go(c, bc.BASE + "/#production")
         assert bc.wait_for(c, "document.body.dataset.view==='production'", timeout=7)
         modules = c.eval(
-            "(async()=> (await import('/js/modules.js')).MODULES.map(({id,label})=>({id,label})))()"
+            "(async()=> (await import('/js/modules.js')).MODULES.map(({id,label,subs})=>({id,label,subs})))()"
         )
         print("入口", len(modules), flush=True)
         assert len(modules) == 15
         viewports = [("day", 1280, 720), ("night", 390, 600)]
+        if desktop:
+            viewports = [
+                (mode, w, h)
+                for w, h in ((1280, 720), (1440, 900), (1920, 1080))
+                for mode in ("day", "night")
+            ] + [("night", 390, 600)]
         if widths:
             viewports += [("day", 320, 568), ("night", 640, 360)]
-        for theme, w, h in viewports:
+        targets = [
+            {"id": m["id"], "sub": i, "label": m["label"] + " · " + sub}
+            for m in modules
+            for i, sub in enumerate(m["subs"])
+        ]
+        pages = [(theme, w, h, modules) for theme, w, h in viewports]
+        if subpages:
+            assert len(targets) == 34, targets
+            assert {t["sub"] for t in targets if t["id"] == "knowledge"} == set(range(5))
+            pages += [(theme, 1440, 900, targets) for theme in ("day", "night")]
+        for theme, w, h, group in pages:
             bc.viewport(c, w, h)
             c.cmd("Page.bringToFront")
             c.cmd("Emulation.setFocusEmulationEnabled", enabled=True)
             c.eval(f"document.documentElement.dataset.theme='{theme}'")
-            for mod in modules:
+            for mod in group:
                 name = mod["id"]
                 opts = {"param": sid} if name == "shot" else {}
+                if "sub" in mod:
+                    opts["sub"] = mod["sub"]
                 js = (
                     "(async()=>{const {renderView}=await import('/js/router.js');return await renderView("
                     + json.dumps(name)
@@ -101,15 +121,25 @@ def measure(output, frontend=None, widths=False):
                 time.sleep(0.6)
                 row = c.eval(MEASURE)
                 row["name"] = mod["label"]
-                assert row["route"] == name and row["theme"] == theme and not row["errors"], (
+                assert (
+                    row["route"] == name and row["theme"] == theme and not row["errors"]
+                ), (
                     mod,
                     str(row)[:480],
                 )
-                row["image"] = f"{theme}-{w}-{name}.png"
+                suffix = ""
+                if "sub" in mod:
+                    sub = c.eval(
+                        f"(async()=> (await import('/js/navstate.js')).getSub('{name}'))()"
+                    )
+                    assert sub == mod["sub"], (mod, sub)
+                    row["sub"] = sub
+                    suffix = f"-{sub}"
+                row["image"] = f"{theme}-{w}-{name}{suffix}.png"
                 rows.append(row)
                 print(
                     theme,
-                    name,
+                    name + suffix,
                     "width",
                     w,
                     "spill",
@@ -123,7 +153,7 @@ def measure(output, frontend=None, widths=False):
                     (output / "rows.json").write_text(
                         json.dumps(rows, ensure_ascii=False, indent=2)
                     )
-    assert len(rows) == len(viewports) * len(modules)
+    assert len(rows) == sum(len(group) for _, _, _, group in pages)
     bad = [
         (r["route"], r["theme"], r["width"], r["spill"], r["examples"])
         for r in rows
@@ -131,6 +161,8 @@ def measure(output, frontend=None, widths=False):
     ]
     assert not bad, ("排版回归", bad)
     print("15 个入口完成，未发现根节点横向溢出或采样文字小于 12px")
+    if subpages:
+        print(f"{len(targets)} 个具名子页已逐项核对 1440 宽下的双主题")
     if not output:
         return
     header = [
@@ -152,9 +184,11 @@ def measure(output, frontend=None, widths=False):
 def check_inline_sizes():
     # 行内字号会绕过公共样式。画面标记的线条宽度及 SVG 比例仍由媒体组件维护。
     root = Path(__file__).resolve().parents[1] / "app/frontend/js"
-    small = re.compile(r"font-size\s*:\s*(?:[0-9]|1[01])(?:\.\d+)?px\b", re.I)
+    small = re.compile(r"font-size\s*:\s*(?:[0-9]|1[01])(?:\.\d+)?px\b", re.IGNORECASE)
     found = [
-        str(path.relative_to(root)) for path in root.rglob("*.js") if small.search(path.read_text())
+        str(path.relative_to(root))
+        for path in root.rglob("*.js")
+        if small.search(path.read_text())
     ]
     assert not found, ("行内文字小于 12px", found)
 
@@ -163,6 +197,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--extra-widths", action="store_true")
+    parser.add_argument(
+        "--desktop", action="store_true", help="三档桌面同尺寸双主题对照，保留窄屏"
+    )
+    parser.add_argument(
+        "--subpages", action="store_true", help="追加全部具名子页的双主题核对"
+    )
     parser.add_argument("--mutation", choices=["asset"])
     args = parser.parse_args()
     check_inline_sizes()
@@ -186,4 +226,9 @@ if __name__ == "__main__":
             else:
                 raise AssertionError("未识别资产列表横向溢出")
     else:
-        measure(args.screenshots, widths=args.extra_widths)
+        measure(
+            args.screenshots,
+            widths=args.extra_widths,
+            desktop=args.desktop,
+            subpages=args.subpages,
+        )
