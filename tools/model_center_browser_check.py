@@ -508,24 +508,19 @@ def main():
           // 真正天天用的是这一条：同一能力里多个 provider，模型档必须跟着换。
           set('#mf-cap', 'video'); set('#mf-be', 'local');
           const vProv = [...prov.options].map(o => o.value).join(',');
+          set('#mf-prov', 'comfyui');
+          const vComfy = [...model.options].map(o => o.value).join(',');
           set('#mf-prov', 'mlx-video');
           const vModel = [...model.options].map(o => o.value).join(',');
           set('#mf-prov', 'fastmetal');
           const vBack = [...model.options].map(o => o.value).join(',');
           set('#mf-cap', 'image');
           return [prov.tagName, model.tagName, local, localModel, cloud, hand, none,
-                  vProv, vModel, vBack, noAdapter].join(' § ');
+                  vProv, vModel, vBack, noAdapter, vComfy].join(' § ');
         })()""")
         f = [x.strip() for x in str(picks).split('§')]
-        f += ['?'] * (11 - len(f))
-        # 期望值现从清单取，不写死 provider 名单：清单本轮就多加了一家
-        # （draw_things），写死的断言会红在测试自己头上，而不是红在真缺陷上。
-        # 期望值直接读清单那一份（`adapters.py` 是唯一出处）：
-        # 上一版把 provider 名单写死成 'mflux'，本轮清单多加了 draw_things，
-        # 断言就红在测试自己头上——红在数据变了、而不是红在行为错了。
-        # 期望值现从清单取（`GET /api/providers/manifest` 就是那份 adapters.py）。
-        # 上一版把 provider 名单写死成 'mflux'，本轮清单加了 draw_things 之后
-        # 断言红在测试自己头上——红在数据变了，而不是红在行为错了。
+        f += ['?'] * (12 - len(f))
+        # 图像和视频的完整 provider 顺序以服务端清单为准，另验各视频引擎的模型切换。
         # 注意这里必须用 cdp.eval 而不是 P.eval_js：后者那层 try/catch 会把
         # promise 包成"同步返回一个 Promise 对象"，awaitPromise 就只等到一个 {}。
         want = str(cdp.eval(
@@ -535,8 +530,9 @@ def main():
             " const loc = codes('image', 'local'), cld = codes('image', 'cloud');"
             " return [loc.map((a) => a.code).join(','),"
             " loc.length ? (loc[0].models || []).map((m) => m.code).join(',') : '',"
-            " cld.map((a) => a.code).join(',')].join(' § ');})")).split(' § ')
-        want += ['?'] * (3 - len(want))
+            " cld.map((a) => a.code).join(','),"
+            " codes('video', 'local').map((a) => a.code).join(',')].join(' § ');})")).split(' § ')
+        want += ['?'] * (4 - len(want))
         check("Provider 与模型标识是下拉，选项等于清单里图像×本地那几家",
               f[0] == 'SELECT' and f[1] == 'SELECT'
               and f[2] == want[0] and f[3] == want[1] and 'mflux' in want[0],
@@ -556,10 +552,11 @@ def main():
               '清单里没有这一档' in f[10] and '禁用' in f[10],
               f"那一格念的是「{f[10]}」")
         # 级联是这一格存在的理由：只测"图像×本地只有一个 provider"等于没测。
-        check("同一能力里换 provider，模型档跟着换（视频×本地：fastmetal ↔ mlx-video）",
-              f[7] == 'fastmetal,mlx-video' and f[8].startswith('wan2.2-')
+        check("同一能力里换 provider，模型档跟着换（视频×本地：ComfyUI → MLX Video → FastMetal）",
+              f[7] == want[3] and {'fastmetal', 'mlx-video', 'comfyui'} <= set(f[7].split(','))
+              and f[11] == 'comfyui-video' and f[8] == 'wan2.2-i2v-a14b,wan2.2-t2v-a14b'
               and f[9] == 'fastmetal-1.3b-qad,fastmetal-5b-qad',
-              f"provider {f[7]}／切到 mlx-video 得 {f[8]}／切回 fastmetal 得 {f[9]}")
+              f"provider {f[7]}／ComfyUI 得 {f[11]}／切到 mlx-video 得 {f[8]}／切回 fastmetal 得 {f[9]}")
 
         # 而且这一档真提交不出去：错误要说清是清单缺档，不是"provider 要填"
         P.eval_js(cdp, """(() => {

@@ -19,7 +19,8 @@ concurrency:
 jobs:
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 全量测试与浏览器验收串行执行，模型中心之后还有 50 多条检查命令。
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: app/backend
