@@ -7,6 +7,385 @@ window.prepWriteCheck = async (sample,part) => {
   const check=(ok,msg)=>{if(!ok)throw Error(msg)};
   const click=sel=>{check(visible(q(sel)),'缺少 '+sel);q(sel).click()};
   const next=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  if(part==='composition'){
+    const ready=()=>q('[data-film] video')?.readyState>=1 && !q('[data-film]').inert;
+    const change=(sel,v)=>{
+      setValue(sel,v);
+      q(sel).dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    await route('composition',0,null);
+    await until(ready);
+    click('[data-lenses] [data-shot="'+sid+'"]');
+    await until(ready);
+    setValue('[name=first]',100);
+    change('[name=transition]','crossfade');
+    check(!q('[data-pending]').hidden && q('[data-cut-length]').textContent.includes('300 ms'),'叠化时长');
+    click('[data-new-comp]');
+    check(!visible(q('#cp-modal')),'草稿不可提交');
+    click('[data-write=cut]');
+    await until(()=>ready() && q('[name=first]')?.value==='100' && q('[data-pending]').hidden);
+    const desk=()=>api.audioDesk(pid,episode);
+    const shot=(await desk()).shots[3];
+    check(shot.trim_in_ms===100 && shot.transition==='crossfade','保存剪点和入镜转场');
+    click('[data-sound="'+sample.sounds.a+'"]');
+    await until(()=>ready() && q('[name=gain]'));
+    setValue('[name=offset]',80);
+    setValue('[name=gain]',-5);
+    click('[data-write=mix]');
+    await until(()=>ready() && q('[data-pending]').hidden);
+    const sound=(await desk()).tracks.find(t=>t.clip_id===sample.sounds.a);
+    check(sound.start_ms===shot.start_ms+80 && sound.gain_db===-5,'对白跟随新剪点');
+    click('[data-panel=titles]');
+    await until(()=>visible(q('[data-build]')));
+    click('[data-build]');
+    await until(()=>ready()&&q('[data-choose-cue]'));
+    const old=q('[data-library]').value;
+    change('[data-choose-cue]',1);
+    await until(()=>ready() && q('[data-choose-cue]').value==='1');
+    setValue('[name=first]',shot.start_ms+90);
+    setValue('[name=text]','等一下，潮水的方向变了！');
+    click('[data-write=titles]');
+    await until(()=>ready() && q('[data-library]').value!==old);
+    const file=q('[data-library]').value;
+    const saved=await api.subtitleCues(pid,file);
+    check(saved.cues[1].start_ms===shot.start_ms+90 && saved.cues[1].text.endsWith('！'),'字幕独立另存');
+    click('[data-new-comp]');
+    await until(()=>q('[data-film-plan] [data-render-mode=full]') && q('#cp-pre .chip'));
+    check(q('[data-sub-selection]').value===file,'工作版手选字幕带入弹窗');
+    change('[data-sub-selection]','');
+    await until(()=>q('[data-film-plan]').textContent.includes('自动字幕'));
+    change('[data-sub-selection]',file);
+    await until(()=>q('[data-film-plan]').textContent.includes('选定 SRT'));
+    const text=q('[data-film-plan]').textContent;
+    check(text.includes('转场') && text.includes('选定 SRT'),'手选字幕和转场全量预估 '+text);
+    click('[data-cp-ok]');
+    await until(()=>q('[data-composition-id]') && !visible(q('#cp-modal')));
+    const detail=await api.composition(Number(q('[data-composition-id]').dataset.compositionId));
+    check(detail.version===3 && detail.timeline.package_cues[1].text.endsWith('！'),'新版本必须冻结选定字幕');
+    check(!(await api.composition(sample.version)).timeline.package_cues[1].text.endsWith('！'),'旧版字幕不变');
+    return true;
+  }
+  if(part==='review'){
+    const job=sample.review.primary;
+    await route('review',1,job);
+    await until(()=>q('[data-rv-note=sound]')?.disabled===false);
+    const v=q('[data-issue-screen] video');
+    const sampleClock=async b=>{
+      click('[data-rv-hear=mute]');
+      click('[data-rv-play]');
+      try { await until(()=>!b.paused && !v.paused && b.currentTime>.28); }
+      catch(e) { throw Error(String(e)+' '+[v,b].map(p=>[p.tagName,p.currentTime,p.paused,p.readyState,p.muted])+' '+q('[data-rv-message]')?.textContent); }
+      const delta=[];
+      for(let i=0;i<15;i++){
+        await next();
+        if(!v.seeking && !b.seeking)delta.push(Math.round(Math.abs(b.currentTime-v.currentTime)*1000));
+      }
+      check(delta.length>4 && Math.max(...delta)<115,'联播未同步 '+delta);
+      click('[data-rv-play]');
+      await until(()=>v.paused && b.paused);
+      (window.reviewSamples??=[]).push(delta);
+    };
+    const picker=q('[data-rv-compare]');
+    picker.value=sample.review.secondary+'.0';
+    picker.dispatchEvent(new Event('change',{bubbles:true}));
+    await until(()=>q('[data-rv-other] video')?.readyState>=2);
+    await sampleClock(q('[data-rv-other] video'));
+    click('[data-rv-close]');
+    setValue('[data-rv-seek]',0);
+    click('[data-rv-mix]');
+    await until(()=>q('[data-rv-other] audio')?.readyState>=2);
+    await sampleClock(q('[data-rv-other] audio'));
+    click('[data-rv-close]');
+    v.muted=true;
+    click('[data-rv-replay="'+sample.review.cue+'"]');
+    await until(()=>v.paused && Math.abs(v.currentTime-.82)<.02);
+    v.muted=false;
+    setValue('[data-rv-seek]',200);
+    click('[data-rv-mix]');
+    await until(()=>q('[data-rv-other] audio')?.readyState>=1);
+    click('[data-rv-in]');
+    setValue('[data-rv-seek]',850);
+    click('[data-rv-note=sound]');
+    setValue('.ri-editor textarea','区间复核 · 对白与浪潮音量');
+    setValue('.ri-editor [name=start]',.125);
+    click('.ri-editor button[type=submit]');
+    check(q('.ri-message').textContent.includes('试听范围')&&q('.ri-editor form'),'手动回填不能越过试听起点');
+    setValue('.ri-editor [name=start]',.2);
+    click('.ri-editor button[type=submit]');
+    await until(()=>qa('[data-rv-cue]').length===3);
+    const read=async()=> (await api.reviewIssues(job)).items.find(i=>i.subject==='sound');
+    const saved=await read();
+    check(saved.x==null&&saved.y==null&&saved.start_ms===200&&saved.end_ms===850&&saved.mix_revision?.length===64,'混音批注回读');
+    const item='[data-ri-id="'+saved.id+'"]', work='[data-iw-item="'+saved.id+'"]';
+    click(item+' [data-ri-work]');
+    await until(()=>visible(q(work+' [data-iw-dispatch]')));
+    click(work+' [data-iw-dispatch]');
+    await until(()=>q(work)?.dataset.state==='dispatched');
+    click('.iw-dialog [data-iw-close]');
+    await until(()=>!visible(q('.iw-dialog')) && q(item+' [data-ri-work]')?.innerText==='跟进返工');
+    check((await read()).dispatched&&!q(item+' [data-ri-state]'),'派发后禁止直接销项');
+    check(!(await api.jobReview(job)).counts.approved,'批注派发不代签');
+    click(item+' [data-ri-work]');
+    await until(()=>visible(q(work+' [data-iw-cancel]')));
+    click(work+' [data-iw-cancel]');
+    click(work+' [data-iw-confirm]');
+    await until(()=>q(work)?.dataset.state==='pending' && !q('[data-iw-close]').disabled);
+    click('.iw-dialog [data-iw-close]');
+    await until(()=>visible(q(item+' [data-ri-state=resolve]')));
+    // 清除样例阻塞，再由首页写入测试核对首选回到第 1 镜。
+    for(const id of [saved.id,sample.review.pin,sample.review.cue]){
+      const row='[data-ri-id="'+id+'"]';
+      click(row+' [data-ri-state=resolve]');
+      await until(()=>!!q(row+' [data-ri-state=reopen]'));
+    }
+    check(q('[data-rv-todo]').textContent==='0','解决后队列及时消除阻塞');
+    const approve='.rv-check [data-jsign=approved][data-anchor=artifact]';
+    check(q(approve).disabled,'解决问题不绕过人工清单');
+    const checks=qa('.rv-check [data-check][data-state=pass]');
+    check(checks.length>=5,'视频清单');
+    checks.forEach(b=>b.click());
+    await until(()=>!q(approve).disabled);
+    const before=q('[data-issue-screen] video');
+    click(approve);
+    await until(()=>!before.isConnected && q('[data-issue-screen] video'));
+    check((await api.jobReview(job)).whole_approved && !(await api.jobReview(sample.review.secondary)).counts.approved,'核对后明确签 A，B 保持未签');
+    {
+      const {reviewDesk,bindReviewRail}=await import('/js/workspace/review-desk.js');
+      const {localPosition}=await import('/js/workspace/preparation.js');
+      const state=localPosition('review');
+      const original={...state};
+      const item=(await api.jobReviews(pid)).find(row=>row.job_id===job);
+      const rows=Array.from({length:101},(_,i)=>({...item,job_id:81000+i}));
+      const host=document.createElement('div');
+      host.innerHTML=reviewDesk(rows,81100,'');
+      bindReviewRail(host,rows,new Map([[81000,item.base_version]]),81100,()=>'');
+      check(host.querySelector('.rv-job[data-current]')?.dataset.id==='81100' &&
+        host.querySelector('[data-rv-next]').disabled,'定位第三页末项');
+      host.querySelector('[data-rv-prev]').click();
+      check(host.querySelectorAll('.rv-job').length===41 &&
+        host.querySelector('[data-pick="81000"]')?.checked,'跨页置顶已选项');
+      const field=host.querySelector('[data-rv-search]');
+      field.value='#81100';
+      field.dispatchEvent(new Event('input'));
+      check(host.querySelectorAll('.rv-job').length===2 && host.querySelector('.rv-pages').hidden &&
+        host.querySelector('.rv-job[data-current]'),'全队列搜索且不隐藏跨页勾选');
+      Object.assign(state,original);
+    }
+    return true;
+  }
+  if(part==='audio'){
+    const {a,b,chime}=sample.sound;
+    const active=id=>q('[data-lane=dialogue] [data-level="'+id+'"]');
+    const change=(s,v)=>{q(s).value=v;q(s).dispatchEvent(new Event('change',{bubbles:true}))};
+    await renderView('audio',{project:pid,episode,sub:0,param:sid});
+    check(q('[data-scope]').innerText.includes('第 4 镜'),'从其他分集回到指定镜头');
+    q('#audio-text').value='临时改写';
+    click('[data-fill]');
+    await until(()=>visible(q('[data-d-cancel]')));
+    click('[data-d-cancel]');
+    await next();
+    check(q('#audio-text').value==='临时改写','带入台词前保留手动草稿');
+    q('#audio-text').value='';
+    click('[data-voice="'+aid+'"]');
+    await until(()=>visible(q('.au-modal input[name=voice]')));
+    q('.au-modal input[name=voice]').value='低沉男声';
+    click('.au-modal button[type=submit]');
+    await until(()=>q('[data-voice="'+aid+'"]')?.innerText.includes('低沉男声'));
+    const saved=await api.assetProfile(aid);
+    check(saved.biography==='听潮人' && saved.tts_voice==='低沉男声' && saved.tts_rate===1.05,'只改声线，不覆盖其他人物档案');
+    change('[data-option="0"]',a);change('[data-option="1"]',b);
+    click('[data-keep="1"]');
+    await until(()=>active(b)&&!active(a));
+    const row=()=>q('[data-record="'+a+'"]');
+    check(row().innerText.includes('备选')&&row().querySelector('[data-solo]'),'保留未选版供回听');
+    click('[data-lane=sfx] [data-level="'+chime+'"]');
+    q('.au-modal input[name=delay]').value='0.125';
+    q('.au-modal input[name=gain]').value='-8';
+    click('.au-modal button[type=submit]');
+    await until(()=>!q('.au-modal') && active(b));
+    const c=(await api.audioClips(pid)).find(r=>r.id===chime);
+    check(c.offset_ms===125 && c.clip_gain_db===-8,'保存音效位置和音量');
+    await renderView('audio',{project:pid,episode,sub:0,param:sid});
+    window.dispatchEvent(new CustomEvent('app:refresh'));
+    click('[data-video]');
+    await new Promise(resolve=>setTimeout(resolve,160));
+    try {await until(()=>visible(q('#job-modal')) && q('#jm-capability').value==='video');}
+    catch { throw Error('视频交接 '+[q('#job-modal')?.hidden,q('#jm-capability')?.value,q('#jm-link')?.textContent,q('#jm-error')?.textContent]); }
+    check(q('#jm-prompt').value.includes('岑听澜') && q('#jm-link').textContent.includes('镜 ID '+sid),'保留镜号和视频提示词');
+    click('#jm-cancel');
+    await renderView('audio',{project:pid,episode,sub:0,param:sid});
+    click('#audio-compose');
+    await until(()=>visible(q('#cp-modal')) && q('#cp-ep'));
+    check(q('#cp-ep').value===String(episode),'按原集打开新建成片');
+    await route('overview');
+    return true;
+  }
+  if(part==='pipeline'||part==='recovery'){
+    const ready=()=>q('#pl-modal:not([hidden]) [data-pl-ok]')?.disabled===false;
+    const select=(s,v)=>{q(s).value=String(v);q(s).dispatchEvent(new Event('change',{bubbles:true}))};
+    const selected='[data-open-run][aria-pressed=true]';
+    const issue='[data-current-detail] [data-retry-node="'+sample.brokenNode+'"]';
+    const confirm=async()=>{await until(()=>visible(q('[data-d-ok]')));click('[data-d-ok]')};
+    if(part==='recovery'){
+      await route('pipeline');
+      await until(()=>visible(q(issue)));
+      check(visible(q('[data-fix-shot="'+sid+'"]')),'定位实际故障镜头');
+      click(issue); await confirm();
+      await until(()=>visible(q('[data-pause]'))&&!q(issue));
+      const recovered=await api.pipelineRun(sample.failedRun);
+      const checkNode=recovered.nodes.find(n=>n.id===sample.brokenNode);
+      check(checkNode.retry_count===1&&checkNode.status==='completed'&&recovered.nodes.filter(n=>n.retry_count).length===1,'仅复查原节点并继续到审核');
+      click('.flow-step[data-graph-key="confirm_script"]');
+      const review=q('[data-current-detail] [data-go-review]');
+      check(review?.dataset.docId===String(doc),'文档审核绑定本集剧本');
+      review.click();
+      await until(()=>visible(q('[data-review-doc="'+doc+'"].sel'))&&q('#review-detail'));
+      check(!q('[data-review-doc="'+sample.novel+'"].sel'),'文档审核不串到小说或产物');
+      await route('pipeline');
+      await until(()=>visible(q('[data-pause]')));
+      click('[data-pause]');
+      await until(()=>q('[data-pause]')?.innerText==='恢复');
+      check((await api.pipelineRun(sample.failedRun)).paused,'暂停入库');
+      click('[data-pause]');
+      await until(()=>q('[data-pause]')?.innerText==='暂停');
+      click('#pl-detail [data-cancel]');await confirm();
+      await until(()=>visible(q('#pl-detail'))&&!q('[data-pause]'));
+      check((await api.pipelineRun(sample.failedRun)).cancelled,'取消后停止下游派发');
+      return true;
+    }
+    const fresh=await api.createEpisode(pid,'编排验收');
+    const ids=[];
+    for(let i=0;i<3;i++)ids.push((await api.createShot(fresh.id,{summary:'海岸 '+i,prompt:'风浪 '+i,duration:4})).id);
+    await route('pipeline');
+    await until(()=>q('#pl-detail')&&q('#pl-ep option[value="'+fresh.id+'"]'));
+    click('[data-new-run]');
+    const tpl=qa('#pl-tpl option').find(o=>o.textContent.includes('图片预览生产'));
+    select('#pl-ep',fresh.id);
+    select('#pl-tpl',tpl.value);
+    await until(ready);
+    click('[data-include="'+ids[1]+'"]');
+    await until(ready);
+    click('[data-target-shot="'+ids[2]+'"]');
+    click('[data-wait-for="'+ids[0]+'"]');
+    await until(ready);
+    check(q('#pl-modal [data-budget-cost]').innerText.includes('2 次作业')&&!q('[data-include="'+ids[1]+'"]').checked,'局部按已选镜头重算');
+    setValue('[data-rate]','-1');
+    check(!ready(),'非法价格不能执行');
+    setValue('[data-rate]','1.58');
+    await until(ready);
+    const old=await api.pipelineRuns(pid);
+    click('[data-pl-ok]');
+    q('[data-pl-ok]').click();
+    await until(()=>q(selected)&&!old.some(r=>r.id===Number(q(selected).dataset.openRun))&&q('#pl-detail'));
+    const saved=await api.pipelineRun(Number(q(selected).dataset.openRun));
+    check(saved.episode_id===fresh.id&&saved.budget.jobs===2&&saved.budget.hourly_fen===158
+      &&saved.shots===2&&!saved.nodes.some(n=>n.shot_id===ids[1])
+      &&saved.nodes.find(n=>n.node_key==='keyframe#s'+ids[2]).depends_on.includes('review_keyframe#s'+ids[0])
+      &&(await api.pipelineRuns(pid)).length===old.length+1,'实际运行只落一次且镜头、依赖与试算和预演一致');
+    check(q('[data-live-fold=budget]').textContent.includes('2 次作业'),'刷新后保留启动预算');
+  }
+  if(part==='generation'){
+    const save={providerOptions:api.providerOptions,precheckShot:api.precheckShot,submitJob:api.submitJob,shots:api.shots};
+    const shots=(await api.shots(episode)).filter(s=>s.id===sid||s.id===other);
+    const fixture={provider:'wan',backend:'cloud',model:'wan2.7-t2v',health_state:'ok',capability:'video',
+      models:[{code:'wan2.7-t2v',params:[{name:'image',type:'image',required:false},{name:'duration',type:'int',default:3,min:1,max:10}],
+        prices:[{unit:'second',source:'演练报价',amount_micros:250000,currency:'CNY',label:'每秒'}]}]};
+    const change=(sel,value)=>{setValue(sel,value);q(sel).dispatchEvent(new Event('change',{bubbles:true}))};
+    const button=label=>qa('[data-gp-model]').find(b=>b.textContent.includes(label));
+    const select=async label=>{
+      click('#gen-new');
+      try { await until(()=>visible(q('#job-modal'))&&button(label)); }
+      catch { throw Error('未找到模型 '+label+' · '+[q('#job-modal')?.hidden,q('#jm-error')?.textContent,
+        q('#jm-capability')?.value,q('#gp-search')?.value,q('.gp-models')?.textContent]); }
+      if(q('#jm-project').value!==String(pid))change('#jm-project',String(pid));
+      await until(()=>q('#gp-episode option[value="'+episode+'"]'));
+      if(q('#gp-episode').value!==String(episode))change('#gp-episode',String(episode));
+      await until(()=>visible(q('[data-gp-check="'+sid+'"]'))&&button(label));
+      button(label).click();
+      for(const id of [sid,other])click('[data-gp-check="'+id+'"]');
+      click('[data-gp-edit="'+sid+'"]');
+    };
+    const posted=[];
+    const confirm=async title=>{
+      await until(()=>visible(q('[data-d-ok]'))||q('#jm-error').textContent.includes('阻塞'));
+      check(q('[data-d-title]')?.innerText.includes(title),'应显示 '+title+' '+q('#jm-error').textContent);
+      click('[data-d-ok]');
+      await next();
+    };
+    try{
+      api.providerOptions=async()=>[fixture,...await save.providerOptions()];
+      if(visible(q('#job-modal')))click('#jm-cancel');
+      await route('overview');
+      await route('generate');
+      await select(fixture.model);
+      check(q('#gp-cost').innerText.includes('1.5')&&q('#jm-estimate').innerText.includes('0.75'),'选中云模型按 2 镜计价 '+q('#gp-cost').innerText);
+      click('#jm-confirm');
+      change('#jm-params [data-param=duration]','4');
+      check(!q('#jm-confirm').checked&&q('#gp-cost').innerText.includes('¥2.00'),'改时长重算并撤销确认 '+q('#gp-cost').innerText);
+      change('#jm-price','0.2');
+      click('#jm-confirm');
+      click('[data-gp-tool=refs]');
+      await until(()=>visible(q('#gp-gallery [data-lib-asset="'+aid+'"]')));
+      click('#gp-gallery [data-lib-asset="'+aid+'"]');
+      click('#gp-gallery [data-lib-form="'+sample.formId+'"]');
+      const choose=qa('#gp-gallery [data-lib-choose]').find(b=>b.parentElement.querySelector('img')?.src.includes('frame-1.png'));
+      check(visible(choose),'形态图可填入参数');choose.click();
+      check(q('#jm-params [data-param=image]').value==='shots/'+pid+'/frame-1.png','选中指定形态而非主图');
+      check(q('#jm-price').value==='0.2'&&!q('#jm-confirm').checked,'换图保留手填单价并重置确认');
+      click('[data-gp-tool=presets]');
+      setValue('#gp-name','共用参数');
+      click('#gp-save');
+      await until(()=>visible(q('[data-gp-profile]'))||q('#gp-note').innerText&&!q('#gp-save').disabled);
+      check(visible(q('[data-gp-profile]')),q('#gp-note').innerText);
+      const p=(await api.generationProfiles(pid)).find(o=>o.name==='共用参数');
+      check(p.params.duration===4&&!('image' in p.params)&&p.project_id===pid,'预设剔除媒体并按项目保存');
+      change('#jm-params [data-param=duration]','2');
+      click('[data-gp-profile="'+p.id+'"]');
+      check(q('#jm-params [data-param=duration]').value==='4'&&q('#gp-cost').innerText.includes('¥2.00'),'套用后报价按新参数重算');
+      api.precheckShot=async()=>({items:[]});
+      api.submitJob=async body=>{posted.push(body);throw Object.assign(Error('演练超时'),{outcomeUnknown:true})};
+      click('#jm-confirm');click('#jm-submit');
+      await confirm('确认编排');
+      await confirm('第 4 镜');
+      await until(()=>visible(q('[data-d-cancel]'))&&q('[data-d-title]').innerText.includes('第 1 镜'));
+      click('[data-d-cancel]');
+      await until(()=>!q('#jm-submit').disabled);
+      check(!posted.length&&!q('#jm-confirm').checked,'取消末镜，整组不提交');
+      click('#jm-confirm');click('#jm-submit');
+      await confirm('确认编排');await confirm('第 4 镜');await confirm('第 1 镜');
+      await until(()=>q('#gp-receipts').innerText.includes('结果不明'));
+      q('#jm-submit').click();await next();
+      check(posted.length===1&&posted[0].shot_id===sid&&posted[0].user_confirmed_cloud,'未知结果停止且不重发');
+      await until(()=>!q('#jm-submit').disabled);
+      click('#jm-cancel');await next();
+      await select('mock-1');
+      api.precheckShot=async id=>({items:id===other?[{level:'阻塞',text:'无法提交'}]:[]});
+      click('#jm-submit');
+      await until(()=>q('#jm-error').innerText.includes('预检阻塞'));
+      check(posted.length===1,'末镜阻塞，首镜也不提交');
+      api.precheckShot=save.precheckShot;
+      api.shots=async()=>shots.map(s=>({...s,revision:s.revision+1}));
+      click('#jm-submit');await confirm('确认编排');
+      await until(()=>q('#jm-error').innerText.includes('已变化'));
+      check(posted.length===1,'镜头版本变化拦截');
+      api.shots=save.shots;
+      api.submitJob=async body=>{
+        check(body.execution_mode==='local'&&body.provider_code==='mock','仅可隔离提交 mock');
+        posted.push(body);
+        return save.submitJob(body);
+      };
+      setValue('#jm-prompt','潮汐 · 真实回执');
+      click('#jm-submit');q('#jm-submit').click();await confirm('确认编排');
+      await until(()=>q('#jm-submit').hidden||!q('#jm-submit').disabled);
+      const receipt=q('#gp-receipts').innerText;
+      const ids=[...receipt.matchAll(/入队 #(\d+)/g)].map(m=>Number(m[1]));
+      check(ids.length===2&&posted.length===3&&posted[1].idempotency_key!==posted[2].idempotency_key,'真实回执与防重 '+receipt+' '+q('#jm-error').innerText);
+      const jobs=await Promise.all(ids.map(id=>api.job(id)));
+      check(jobs[0].shot_id===sid&&jobs[0].prompt_snapshot==='潮汐 · 真实回执'&&jobs[1].shot_id===other&&jobs[1].prompt_snapshot!==jobs[0].prompt_snapshot,'按选择顺序和独立提示词入队');
+      await until(()=>!q('#jm-submit').disabled);
+      click('#jm-cancel');
+    }finally{Object.assign(api,save)}
+  }
   if(part==='story'){
     const {store}=await import('/js/store.js');
     const {world,keeper}=sample;

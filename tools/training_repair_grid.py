@@ -10,11 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app/backend'))
 from services.training_pkg import repair_core as core, training_images as images  # noqa: E402
 
 
-def source(root, name):
+def source(root, name, *, exact=False):
     if not re.fullmatch(r'[\w.-]+\.png', name) or (root / name).is_symlink():
         raise ValueError('输入必须是清单同目录中的独立 PNG 文件名')
     with (root / name).open('rb') as stream:
-        return images.decode(stream, png_only=True, remaining=16000000)
+        return images.decode(stream, png_only=True, remaining=8_000_000 if exact else 16_000_000, pixel_exact=exact)
 
 
 def prepare(manifest: Path, dest: Path, group='compare', *, adapter=None, base='noobai-xl'):

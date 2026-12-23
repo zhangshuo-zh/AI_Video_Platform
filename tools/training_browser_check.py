@@ -78,7 +78,25 @@ def main():
         frontend = A.TMP / 'frontend'
         shutil.copytree(H.FRONTEND, frontend)
         target = frontend / 'js/views/models/training.js'
-        if '--mutation-motion' in sys.argv:
+        if '--mutation-hand' in sys.argv:
+            target = frontend / 'js/hand-quality.js'
+            old, new, _ = MUTATIONS[15]
+        elif '--mutation-holder' in sys.argv:
+            target = target.with_name('training-motion.js')
+            old, new, _ = MUTATIONS[14]
+        elif '--mutation-atlas' in sys.argv:
+            target = target.with_name('training-atlas.js')
+            old, new, _ = MUTATIONS[13]
+        elif '--mutation-views' in sys.argv:
+            target = target.with_name('training-motion.js')
+            old, new, _ = MUTATIONS[12]
+        elif '--mutation-raster' in sys.argv:
+            target = target.with_name('training-motion.js')
+            old, new, _ = MUTATIONS[11]
+        elif '--mutation-auto' in sys.argv:
+            target = target.with_name('training-motion.js')
+            old, new, _ = MUTATIONS[10]
+        elif '--mutation-motion' in sys.argv:
             target = target.with_name('training-motion.js')
             old, new, _ = MUTATIONS[9]
         elif '--mutation-layers' in sys.argv:
@@ -103,6 +121,7 @@ def main():
             target = target.with_name('training-diagnosis.js')
             old, new, _ = MUTATIONS[2]
         else:
+            target = target.with_name('training-results.js' if '--mutation-release' in sys.argv else 'training-studio.js')
             old, new, _ = MUTATIONS[int('--mutation-release' in sys.argv)]
         source = target.read_text()
         assert source.count(old) == 1
@@ -126,6 +145,9 @@ def main():
         if not A.wait_css(cdp, '#wb-plan'):
             raise AssertionError(cdp.eval('document.body.innerText.slice(-450)'))
         check('两个项目样本', cdp.eval("document.querySelectorAll('[data-img]').length===2"))
+        if os.environ.get('FV_TEST_ANATOMY'):
+            from prop_motion_browser import check_anatomy
+            check_anatomy(cdp, check, os.environ['FV_TEST_ANATOMY'])
         cdp.eval("document.querySelector('[name=name]').value='rain';document.querySelector('[data-img]').click()")
         check('单图禁止检查', cdp.eval("document.querySelector('[data-op=check]').disabled"))
         cdp.eval("document.querySelectorAll('[data-img]')[1].click()")
@@ -143,6 +165,7 @@ def main():
               !document.querySelector('[data-img]').checked && document.querySelector('#wb-count').textContent==='已选 1 张'"""))
         cdp.eval("""const rep=document.querySelectorAll('[data-repeat]')[1];
                   rep.value='3';rep.dispatchEvent(new Event('input',{bubbles:true}));
+                  document.querySelector('[data-stage="1"]').click();
                   document.querySelector('[data-op=diagnose]').click()""")
         if not A.wait_css(cdp, '[data-diag-count]'):
             raise AssertionError(cdp.eval("document.querySelector('#wb-diag-note').textContent"))
@@ -193,6 +216,11 @@ def main():
               el.dispatchEvent(new Event('input',{bubbles:true}));
             }, ip=id=>document.querySelector('#wb-'+id);
             setRef('identity','face')""")
+        cdp.eval("""ip('attrs').click();setRef('identity','light')""")
+        check('开启属性拆分时排除自由提示', cdp.eval("""ip('prompt').disabled &&
+             !document.querySelector('.ls-attrs [data-fields]').hidden && ip('identity').value==='light'"""))
+        cdp.eval("""ip('attrs').click();setRef('identity','face')""")
+        check('关闭拆分恢复自由提示', cdp.eval("""!ip('prompt').disabled && document.querySelector('.ls-attrs [data-fields]').hidden"""))
         check('缺少 Face 权重时拦截该模式', cdp.eval("""ip('ip-warning').textContent.includes('plus-face') &&
               document.querySelector('[data-op=fill-queue]').disabled"""))
         cdp.eval("""setRef('identity','portrait')""")
@@ -390,6 +418,11 @@ def main():
           return rp('[data-contour]').value.endsWith('31,143') && rp('[data-board=guide] input').value.startsWith('30,40');
         })()"""))
 
+        if '--motion-video' in sys.argv:
+            from prop_motion_browser import check_auto
+            check_auto(cdp, A.TMP, check)
+            from prop_motion_browser import check_atlas
+            check_atlas(cdp, A.TMP, check, aid)
         cdp.eval("""fitChange('[data-fit-mode]','');fitChange('[data-reference]','');
           fitChange('[data-board=target] [data-points]','20,30 70,90')""")
 
@@ -439,7 +472,7 @@ def main():
               document.querySelector('[data-wb-view]').value==='正面' &&
               document.querySelectorAll('[data-repeat]')[1].value==='3' &&
               document.querySelectorAll('[data-wb-view]')[2].disabled"""))
-        cdp.eval("document.querySelector('[data-op=diagnose]').click()")
+        cdp.eval("""document.querySelector('[data-stage="1"]').click();document.querySelector('[data-op=diagnose]').click()""")
         check('通过图参与重新诊断', A.wait_css(cdp, '[data-diag-count]') and
               cdp.eval("document.querySelector('[data-diag-count]').textContent.includes('2 个来源 · 2 张')"))
         cdp.eval("""const resetSlot=document.querySelector('[data-wb-view]');resetSlot.value='';
@@ -452,6 +485,7 @@ def main():
                 break
             time.sleep(.1)
         check('本机模型缺失给出操作提示', cdp.eval("document.querySelector('#wb-note').textContent.includes('未找到可用模型')"))
+        cdp.eval("""document.querySelector('[data-stage="3"]').click()""")
         check('侧身道具不符禁止发布', cdp.eval(f"""(()=>{{
           const card=document.querySelector('[data-op=audit][data-id="{blocked}"]').closest('article');
           return card.textContent.includes('道具 · 不符') && !card.querySelector('[data-op=release]') &&
@@ -474,8 +508,8 @@ def main():
     return int(not all(results))
 
 
-MUTATIONS = [('n<2 || n>100', 'n<1 || n>100', '单图禁止检查'),
-             ('compare && c.eligible && t.tier', 'compare && t.tier', '侧身道具不符禁止发布'),
+MUTATIONS = [('total<2 || total>100', 'total<1 || total>100', '单图禁止检查'),
+             ('ok && c.eligible && p.tier', 'ok && p.tier', '侧身道具不符禁止发布'),
              ("holdout?1:Number(card.querySelector('[data-repeat]').value)", '1', '诊断不计留出且使用每轮次数'),
              ("actions('approve','通过并选入','disabled')", "actions('approve','通过并选入')", '未核对四项禁止选入'),
              ("file.value='';", "file.dataset.stale='1';", '换方向后清除旧深度图'),
@@ -483,7 +517,13 @@ MUTATIONS = [('n<2 || n>100', 'n<1 || n>100', '单图禁止检查'),
              ('!ready||!Array.from(checks).every(c=>c.checked)', '!ready', '未核对细节与身份禁止采用'),
              ('el.disabled=!!mode.value||!!foreground(card);', 'el.disabled=mode.value!=="corners"&&(!!mode.value||!!foreground(card));', '旧透视选区变更后阻止生成与导入'),
              ('(r.layers.sleeves||0)', '0', '分层预览分别报告手指与袖口像素'),
-             ('run.disabled=!!pending||!size||!marks.size||!!start;', 'run.disabled=false;', '短片跟踪只提供可用部件且未选视频禁止执行')]
+             ('run.disabled=!!pending||!size||(!mode.value&&(!marks.size||!!start));', 'run.disabled=false;', '短片跟踪只提供可用部件且未选视频禁止执行'),
+             ("if(guard&&sheath)mode.add", "if(false)mode.add", "无标记也能发起自动跟踪，默认拔剑"),
+             ("raster.sha256.slice(0,12)", "''", "回执显示逐帧解码摘要"),
+             ("sample_views:!!auto&&get('sample').checked", "sample_views:false", "按动作绑定已登记视角和试配选项 draw"),
+             ("origin==='original'","origin!=='illustrated' && false","六视角按来源展示，初次导入待复核"),
+             ("'重新找回':reasons[j.reason]", "'暂缓贴合':reasons[j.reason]",'返回区间标明重新找回'),
+             ("reversal:'左右手不符'", "reversal:'无异常'", "手型冲突明确计数")]
 
 if __name__ == '__main__':
     raise SystemExit(main())

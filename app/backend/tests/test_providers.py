@@ -113,7 +113,11 @@ def test_每类能力只能一个默认(as_role, provider_state):
     assert "只能有一个默认" in r.json()["detail"]
 
 
-def test_备注往返与健康状态(as_role, provider_state):
+def test_备注往返与健康状态(as_role, provider_state, monkeypatch, tmp_path):
+    # 只控制这条用例的运行时发现路径，宿主机可能已经用 uv 安装了 mflux。
+    monkeypatch.delenv("FASTVIDEO_MFLUX_HOME", raising=False)
+    monkeypatch.delenv("FASTVIDEO_MFLUX_BIN", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
     c = as_role("admin")
     rows = _rows(c)
     r = c.put("/api/providers", json=_payload(rows, image_local={
@@ -122,9 +126,16 @@ def test_备注往返与健康状态(as_role, provider_state):
     assert r.status_code == 200, r.text
     row = next(x for x in r.json() if x["capability"] == "image" and x["backend"] == "local")
     assert row["notes"] == "1024 方图，4 步"
-    # 本机没设 FASTVIDEO_MFLUX_HOME ⇒ 诚实地说"未检查"，不假装就绪
+    # 没有显式配置且 PATH 为空目录时，不能宣称运行时可用。
     assert row["health"]["state"] == "unknown"
     assert row["health"]["adapter"]["code"] == "mflux"
+
+    # 只放一个可发现的命令占位文件，不执行模型。重新读取应反映新状态并保留备注。
+    cli = tmp_path / "mflux-generate"
+    cli.touch(mode=0o700)
+    updated = next(x for x in _rows(c) if x["id"] == row["id"])
+    assert updated["health"]["state"] == "ok"
+    assert updated["notes"] == row["notes"]
 
 
 def test_未登记_provider_不给参数(as_role, provider_state):

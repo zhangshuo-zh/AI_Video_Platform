@@ -66,10 +66,11 @@ def check(c, token, out):
     def review(jid):
         return api(f"/api/jobs/{jid}/review")
 
-    def issue(jid, note, start_ms):
+    def issue(jid, note, start_ms, *, sound=False):
+        position = {"subject": "sync", "end_ms": start_ms + 300} if sound else {"x": .33, "y": .46}
         row, = api(f"/api/jobs/{jid}/review-issues", "POST", {
             "base_version": review(jid)["base_version"], "artifact_index": 0,
-            "start_ms": start_ms, "x": .33, "y": .46, "note": note})["items"]
+            "start_ms": start_ms, **position, "note": note})["items"]
         return row["id"]
 
     def progress(issue_id):
@@ -124,7 +125,7 @@ def check(c, token, out):
     old = [approved(i, color) for i, color in enumerate(["red", "blue", "green"])]
     api("/api/context", "PUT", {"project_id": pid, "episode_id": eid})
     original = compose(old)
-    single = issue(old[1], "单镜核对 <em>伞柄</em>", 300)
+    single = issue(old[1], "单镜核对 <em>伞柄</em> 合拢声", 300, sound=True)
     multi = issue(original, NOTE, 500)
     returned = api(f"/api/jobs/{original}/review-sign", "POST", {
         "base_version": review(original)["base_version"], "anchor": "artifact",
@@ -191,7 +192,10 @@ def check(c, token, out):
     print("通过 · 派发到已签镜头的返工草稿，意见手动追加、草稿续写与零自动提交", flush=True)
 
     open_review(old[1], single)
+    click(f'[data-ri-id="{single}"] [data-ri-locate]')
+    wait("q('.ri-pin').hidden && Math.abs(q('[data-issue-screen] video').currentTime-.3)<.01", "按声音时间定位")
     single_card = open_dialog(single)
+    assert c.eval(f"q('{single_card}').textContent.includes('音画同步')"), "返工保留音画类型"
     assert c.eval(f"""q('{single_card}').textContent.includes('<em>伞柄</em>') &&
          !q('{single_card} em')"""), "审核意见按纯文本显示"
     dispatch(single_card)
@@ -243,6 +247,15 @@ def check(c, token, out):
     assert c.eval("pixels()[0][2]>225 && pixels()[1][0]>225 && pixels()[1][1]>225"), "第二镜单独复核"
     click("[data-iw-restore]")
     wait(f"""{times}==='500,{mapped}' && visible(q('.iw-marker')) && visible(q('[data-iw-verify]'))""", "回到原标记")
+    c.cmd("Runtime.evaluate", expression="q('[data-iw-link]').click()", userGesture=True)
+    wait("qa('.iw-compare video').every(v=>!v.paused && v.currentTime>.55)", "按复核偏移联播")
+    assert c.eval("qa('.iw-compare video').map(v=>v.muted)") == [False, True]
+    click("[data-iw-sound]")
+    assert c.eval("qa('.iw-compare video').map(v=>v.muted)") == [True, False]
+    click("[data-iw-link]")
+    wait("qa('.iw-compare video').every(v=>v.paused && v.controls)", "解除复核联播")
+    click("[data-iw-restore]")
+    wait(f"{times}==='500,{mapped}' && visible(q('.iw-marker')) && visible(q('[data-iw-verify]'))", "联播后定位")
     screen("issue-work-compare")
     screen("issue-work-compare-mobile", 390)
     assert not progress(multi)["issue"]["resolved_at"]
@@ -267,6 +280,8 @@ def check(c, token, out):
     assert not c.eval(f"!!q('{card}')")
     click(f"{single_card} [data-iw-compare]")
     wait("visible(q('[data-iw-verify]'))", "单镜可复核")
+    wait("qa('.iw-compare video').length===2 && qa('.iw-compare video').every(v=>v.readyState>=2 && !v.seeking)", "单镜音画就绪")
+    assert c.eval(times) == "300,300" and c.eval("q('.iw-compare .iw-marker').hidden"), "声音复核仅按时间定位"
     current = progress(single)["issue"]
     api(f"/api/jobs/{old[1]}/review-issues/{single}", "PATCH", {
         "action": "assign", "assignee_id": uid, "revision": current["revision"]})
@@ -290,7 +305,7 @@ def check(c, token, out):
     assert progress(multi)["issue"]["verified_job_id"] == complete
     assert review(old[1])["signatures"] == signatures[1]
     assert not c.eval("window.__errs"), c.eval("window.__errs")
-    print("通过 · 复核中改派拦截旧修订、待复核与我的指派筛选、单镜重开和撤销", flush=True)
+    print("通过 · 单镜音画按时间复核、复核中改派拦截旧修订、待复核与我的指派筛选、单镜重开和撤销", flush=True)
 
 
 def main(frontend=None, screenshots=None):

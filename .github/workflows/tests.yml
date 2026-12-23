@@ -108,6 +108,7 @@ jobs:
         working-directory: .
         run: |
           python tools/test_isolated_checks.py
+          python tools/test_navigation_contract.py
           python tools/make_release_baseline.py --check --pytest-log /tmp/pytest.log
 
       # 第三道门：前端 JS 能不能加载。无构建链的项目改完 JS 没有任何本地
@@ -171,6 +172,14 @@ jobs:
         working-directory: .
         run: python tools/model_center_browser_check.py
 
+      - name: 模型选型、实例与试用对比（双主题）
+        working-directory: .
+        run: python tools/desktop_models_browser_check.py
+
+      - name: 训练集、分步审核和生成草稿（双主题）
+        working-directory: .
+        run: python tools/desktop_models_browser_check.py --training
+
       - name: 真浏览器验收（产线／生成／工作台）
         working-directory: .
         run: python tools/production_browser_check.py
@@ -201,6 +210,14 @@ jobs:
           python tools/desktop_preparation_browser_check.py --mutation asset
           python tools/desktop_preparation_browser_check.py --mutation writing
           python tools/desktop_preparation_browser_check.py --mutation story
+          python tools/desktop_preparation_browser_check.py --mutation generation
+          python tools/desktop_preparation_browser_check.py --mutation pipeline
+          python tools/desktop_preparation_browser_check.py --mutation audio
+          python tools/desktop_preparation_browser_check.py --mutation review
+          python tools/desktop_preparation_browser_check.py --mutation composition
+          python tools/desktop_preparation_browser_check.py --composition-only
+          python tools/desktop_delivery_browser_check.py
+          python tools/desktop_delivery_browser_check.py --mutation
           python tools/desktop_first_frame_browser_check.py --count 2
           python tools/ui_sample_browser_check.py
           python tools/production_consistency_browser_check.py

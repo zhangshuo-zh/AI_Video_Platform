@@ -110,6 +110,8 @@
             };
             document.addEventListener('visibilitychange',resume);
           });
+          // 多次真实跨页会在 Safari 触发短时历史写入限流。按场景留出切页时间，不替换浏览器 API。
+          await new Promise(resolve=>setTimeout(resolve,320));
           void checkpoint(mode+' · '+part);
           const row=await window.probePreparation(qaSample.preparation,part,mode);
           results.preparation.push(row);

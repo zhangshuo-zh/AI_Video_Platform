@@ -7,7 +7,7 @@ import production_browser_check as bc
 RECORDER = bc.FORM_RECORDER + r"""
 window.posts=[];
 window.resumeIssue=id=>qa('#gen-rework-drafts li').find(li=>li.querySelector('b').textContent
-  .endsWith('画面问题 #'+id))?.querySelector('[data-resume-draft]');
+  .endsWith('审核问题 #'+id))?.querySelector('[data-resume-draft]');
 window.launch=async (project,episode,shot,job,issue,revision)=>{
   const {issueReworkPrefill}=await import('/js/episode-work.js');
   const {gotoEntry}=await import('/js/goto.js');

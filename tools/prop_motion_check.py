@@ -13,12 +13,14 @@ import cv2 as cv
 import numpy as np
 
 if __package__:
+    from . import prop_motion_score
     from ._harness import BACKEND
 else:
+    import prop_motion_score
     from _harness import BACKEND
 
 sys.path.insert(0, str(BACKEND))
-from prop_motion import engine, masks, optical
+from prop_motion import engine, masks, optical, raster
 
 QUAD = np.float32([[35, 84], [35, 52], [171, 52], [171, 84]])
 
@@ -155,6 +157,48 @@ def antialiasing():
     print("subpixel phase, contour and reduced texture flicker OK")
 
 
+def paired(folder, meta):
+    # A decoded textured clip must match itself. Exercise the same comparison
+    # as the cloud runner, including provenance and mixed-input rejection.
+    track = {"component": "guard", "source": {"corners": QUAD.tolist()}, "marks": []}
+    data = {
+        "video": meta,
+        "auto": {"cuts": [0], "mode": "swing"},
+        "blend": 0.8,
+        "tracks": {"guard": {"rows": [{"raw": QUAD.tolist()}] * meta["count"]}},
+    }
+    for side in ("before", "after"):
+        root = folder / side
+        root.mkdir()
+        (root / "report.json").write_text(json.dumps(data))
+        (root / "plan.json").write_text(json.dumps({"tracks": [track]}))
+        (root / "guard.png").write_bytes(b"identical")
+        for key in ("fixed", "frames"):
+            (root / f"{key}.rgb").write_bytes((folder / "frames.rgb").read_bytes())
+    before, after = folder / "before", folder / "after"
+    score = prop_motion_score.compare(before, after)
+    assert score["n"] == meta["count"] - 1 and score["before"] == score["after"]
+    assert score["after"]["effect"] == 0 and score["after"]["energy"] > 0
+
+    def reject(reason):
+        try:
+            prop_motion_score.compare(before, after)
+        except ValueError as exc:
+            assert reason in str(exc)
+        else:
+            raise AssertionError(reason)
+
+    (after / "guard.png").write_bytes(b"changed")
+    reject("模板")
+    (after / "guard.png").write_bytes(b"identical")
+    (after / "report.json").write_text(json.dumps(dict(data, blend=0.25)))
+    reject("同一原片")
+    (after / "report.json").write_text(json.dumps(data))
+    (after / "frames.rgb").write_bytes(bytes(224 * 144 * 3 * meta["count"]))
+    reject("逐帧")
+    print("paired comparison, changed reference, blend and decoded bytes OK")
+
+
 def codec():
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
@@ -186,6 +230,17 @@ def codec():
             hashlib.sha256(path.read_bytes()).hexdigest(),
         )
         assert (folder / "frames.rgb").stat().st_size == count * 224 * 144 * 3
+        assert meta["raster"]["profile"][-1] == raster.CONVERSION
+        raster.verify(
+            np.memmap(
+                folder / "frames.rgb",
+                mode="r",
+                dtype=np.uint8,
+                shape=(count, 144, 224, 3),
+            ),
+            meta,
+        )
+        paired(folder, meta)
         path.write_bytes(b"not a video")
         run("decode", False)
         path.write_bytes(b"0000ftypcorrupt")

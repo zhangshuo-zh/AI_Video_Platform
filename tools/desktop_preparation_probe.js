@@ -1,5 +1,5 @@
 // Chrome 和 Safari 运行同一份 D2 检查。不发起生成、签收或付费操作。
-window.prepParts = ['overview','production','projects','assets','studio','gap','shots','review','return','affixes','extraction','source','knowledge','reading','manuscript','references','storyboard','world','relations','timeline','storyIssue'];
+window.prepParts = ['overview','production','projects','assets','studio','gap','shots','review','return','affixes','extraction','source','knowledge','reading','manuscript','references','storyboard','world','relations','timeline','storyIssue','queue','compare','compose','gallery','pipeline','branches','budget','voices','mix','score','effects','sync','screen','linked','monitor','cues','handback'];
 window.probePreparation = async (sample, name, mode, classic=false) => {
   const {pid,sid,other,aid,issue,time} = sample;
   const {renderView} = await import('/js/router.js');
@@ -21,7 +21,324 @@ window.probePreparation = async (sample, name, mode, classic=false) => {
   for(let t=0;t<3&&document.documentElement.dataset.theme!==mode;t++) click('.topbar [data-theme-toggle]');
   check(document.documentElement.dataset.theme===mode,'主题');
   switch(name){
+    case 'assembly': {
+      await route('composition',0,null);
+      await until(()=>q('[data-film] video')?.readyState>=1 && !q('[data-film]').inert);
+      click('[data-lenses] [data-shot="'+sid+'"]');
+      await until(()=>q('[data-monitor] video')?.readyState>=2 && q('[data-inspector]').innerText.includes('第 4 镜'));
+      check(!q('[name=first]').disabled && !q('[name=first]').matches(':disabled') &&
+        !q('[name=transition]').matches(':disabled') && !!q('[data-write=cut]'),'已签镜头必须可调整剪点和转场');
+      check(qa('[data-film] .film-track').length===6 && qa('[data-lenses] button').length===6,'工作版六镜与多轨');
+      check(q('[data-lenses] [aria-pressed=true]').dataset.shot===String(sid),'第 4 镜绑定');
+      status.start=q('[data-readout]').textContent;
+      const v=q('[data-monitor] video');
+      v.currentTime=1.958;
+      await until(()=>v.readyState>=2 && !v.seeking && Math.abs(v.currentTime-1.958)<.075);
+      status.at=v.currentTime;
+      break;
+    }
+    case 'levels': {
+      click('[data-sound="'+sample.sounds.a+'"]');
+      await until(()=>q('[name=gain]')&&q('[data-monitor] video')?.readyState>=1);
+      check(q('[name=enabled]').checked && Number(q('[name=gain]').value)===-2,'独立混音读数');
+      click('[data-listen]');
+      await until(()=>visible(q('[data-original]')));
+      check(q('[data-monitor] video').muted,'同步试听不可混入源片');
+      click('[data-original]');
+      check(!q('[data-monitor] video').muted,'恢复源片');
+      break;
+    }
+    case 'subtitles': {
+      click('[data-panel=titles]');
+      await until(()=>visible(q('[data-add]')));
+      click('[data-add]');
+      setValue('[name=text]','等一下，潮水的方向变了。');
+      check(q('[data-sub-preview]').textContent.includes('潮水'),'预览校时');
+      check(qa('[data-cue]').length===1,'字幕轨定位');
+      click('[data-revert]');
+      check(!q('[data-cue]'),'撤销字幕草稿');
+      break;
+    }
+    case 'estimate': {
+      click('.film-desk .page-head [data-new-comp]');
+      await until(()=>q('[data-film-plan] [data-render-mode=incremental]'));
+      check(q('[data-film-plan]').innerText.includes('6 镜'),'复用六镜');
+      click('[data-force-full]');
+      await until(()=>q('[data-film-plan] [data-render-mode=full]'));
+      check(q('[data-film-plan]').innerText.includes('整片重算'),'可强制全量');
+      click('[data-force-full]');
+      await until(()=>q('[data-film-plan] [data-render-mode=incremental]'));
+      q('[data-film-plan]').scrollIntoView({block:'center'});
+      break;
+    }
+    case 'receipt': {
+      click('[data-cp-cancel]');
+      setValue('[data-film-version]',String(sample.version));
+      q('[data-film-version]').dispatchEvent(new Event('change',{bubbles:true}));
+      await until(()=>q('.cp-video')?.readyState>=1 && q('[data-render-shot]'));
+      check(q('.cp-video').preload==='auto' && q('.cp-video').playsInline,'成片允许行内预载');
+      check(q('[data-render-shot]').dataset.renderShot==='4'&&qa('[data-render-shot]').length===1,'回执只有第四镜重算');
+      check(q('[data-quality-open]')&&q('[data-export-composition]')&&q('[data-review-composition]'),'质检、导出、审核同版');
+      click('[data-render-shot]');
+      await until(()=>q('.cp-video').readyState>=2 && Math.abs(q('.cp-video').currentTime-6.709)<.075 && !q('.cp-video').seeking);
+      status.at=q('.cp-video').currentTime;
+      break;
+    }
+    case 'signoff': {
+      click('[data-review-composition]');
+      await until(()=>q('[data-return-composition]'));
+      check(Number(q('[data-return-composition]').dataset.returnComposition)===sample.version,'整条签字回到指定版本');
+      click('[data-return-composition]');
+      await until(()=>q('.cp-video')?.readyState>=1);
+      check(Number(q('[data-composition-id]').dataset.compositionId)===sample.version,'审核返回成片');
+      break;
+    }
+    case 'deliver': {
+      click('[data-project-delivery]');
+      await until(()=>visible(q('#panel-deliver')));
+      check(q('#tab-deliver').getAttribute('aria-selected')==='true' && location.hash==='#production/deliver','按项目打开最终交付');
+      break;
+    }
+    case 'screen': {
+      await route('review',1,sample.review.primary);
+      await until(()=>q('[data-issue-screen] video')?.readyState>=1 && qa('[data-rv-cue]').length===2);
+      click('[data-rv-filter="2"]');
+      check(qa('.rv-job:not([hidden])').length===1 && q('.rv-job[data-current]')?.innerText.includes('第 4 镜'),'第 4 镜待解决队列');
+      click('[data-rv-filter="0"]');
+      const options=[...q('[data-rv-compare]').options];
+      check(options.length===2 && options[1].value===sample.review.secondary+'.0','不能对照其他镜头');
+      setValue('[data-rv-seek]',1958);
+      await until(()=>!q('[data-issue-screen] video').seeking);
+      break;
+    }
+    case 'linked': {
+      const a=q('[data-issue-screen] video');
+      const picker=q('[data-rv-compare]');
+      picker.value=sample.review.secondary+'.0';
+      picker.dispatchEvent(new Event('change',{bubbles:true}));
+      await until(()=>q('[data-rv-other] video')?.readyState>=1);
+      const b=q('[data-rv-other] video');
+      setValue('[data-rv-seek]',1350);
+      await until(()=>!a.seeking && !b.seeking && Math.abs(b.currentTime-1.35)<.04);
+      click('[data-rv-hear=b]');
+      check(a.muted && !b.muted,'只听 B 时 A 必须静音');
+      click('[data-rv-note=sync]');
+      check(!q('.ri-editor form')&&q('[data-rv-message]').textContent.includes('A 原声'),'避免错记到 A');
+      click('[data-rv-hear=a]');
+      check(!a.muted && b.muted && a.src.includes('/jobs/'+sample.review.primary+'/'),'切回 A 版本');
+      check(!q('[data-rv-message]').textContent && !q('.ri-message').textContent,'切回 A 清除声音来源提醒');
+      status.offsetMs=Math.abs(a.currentTime-b.currentTime)*1000;
+      check(status.offsetMs<42,'两版定位差小于一帧');
+      q('.rv-head').scrollIntoView({block:'start'});
+      break;
+    }
+    case 'monitor': {
+      click('[data-rv-close]');
+      setValue('[data-rv-seek]',0);
+      click('[data-rv-mix]');
+      try { await until(()=>q('[data-rv-other] audio')?.readyState>=1); }
+      catch(e) {
+        const track=q('[data-rv-other] audio');
+        throw Error([e,document.visibilityState,q('[data-rv-message]')?.textContent,
+          track?.readyState,track?.networkState,track?.error?.code].join(' · '));
+      }
+      const a=q('[data-issue-screen] video'), b=q('[data-rv-other] audio');
+      setValue('[data-rv-seek]',520);
+      await until(()=>!a.seeking&&!b.seeking && Math.abs(b.currentTime-.52)<.04);
+      check(a.muted && !b.muted && b.src.startsWith('blob:'),'核对独立工作混音');
+      status.offsetMs=Math.abs(a.currentTime-b.currentTime)*1000;
+      click('[data-rv-note=sync]');
+      check(q('.ri-layer').hidden && q('.ri-editor').textContent.includes('工作混音') && q('.rv-check').inert,'混音批注不需要坐标，编辑期间禁止误签');
+      break;
+    }
+    case 'cues': {
+      click('[data-ri-cancel]');
+      click('[data-rv-close]');
+      const v=q('[data-issue-screen] video');
+      click('[data-rv-cue="'+sample.review.cue+'"]');
+      await until(()=>!v.seeking&&Math.abs(v.currentTime-.42)<.04);
+      check(q('.ri-pin').hidden&&!v.muted&&q('.ri-selected').dataset.riId==sample.review.cue,'声音问题按时间定位，不显示画面图钉');
+      click('[data-rv-cue="'+sample.review.pin+'"]');
+      await until(()=>!v.seeking&&!q('.ri-pin').hidden);
+      check(Math.abs(v.currentTime-1.97)<.04&&q('.ri-selected').dataset.riId==sample.review.pin,'画面标记回到原帧');
+      break;
+    }
+    case 'handback': {
+      click('[data-ri-id="'+sample.review.cue+'"] [data-ri-work]');
+      await until(()=>visible(q('.iw-dialog [data-iw-dispatch]')));
+      check(q('.iw-dialog [data-iw-shot]:checked')?.dataset.iwShot==sid&&q('.iw-dialog').innerText.includes('音画同步'),'派发定位原镜和问题类型');
+      click('.iw-dialog [data-iw-close]');
+      click('[data-rv-audio]');
+      await until(()=>visible(q('[data-scope]')));
+      check(q('[data-scope]').textContent.includes('第 4 镜'),'审片交还同一镜配音');
+      const at=Number(q('#au-start').value);
+      check(!q('[data-review-cursor]').hidden && Math.abs(at-(161/24+1.97))<.075,'单镜批注换算到本集声音时间线');
+      status.at=at;
+      click('[data-return-review]');
+      await until(()=>q('[data-issue-screen] video')?.readyState>=1 && Math.abs(q('[data-issue-screen] video').currentTime-1.97)<.04);
+      check(q('[data-issue-screen] video').src.includes('/jobs/'+sample.review.primary+'/'),'还原审片原文件和时间');
+      break;
+    }
+    case 'voices': {
+      if(visible(q('#pl-modal')))click('[data-pl-cancel]');
+      await route('audio',0,sid);
+      const {a,b}=sample.sound;
+      check(visible(q('[data-voice="'+aid+'"]'))&&q('.au-bound')?.textContent.includes('清亮女声'),'本镜绑定的角色声线');
+      check(q('[data-scope]').textContent.includes('第 4 镜') && q('[data-fill]'),'本镜台词定位');
+      check(q('[data-lane=dialogue] [data-level="'+a+'"]')&&!q('[data-lane=dialogue] [data-level="'+b+'"]')&&
+        q('[data-record="'+b+'"]')?.innerText.includes('备选'),'第 4 镜只混入选用的 A 版，保留 B 版试听');
+      click('[data-fill]');
+      check(q('#audio-speaker').value==='岑听澜' && q('#audio-text').value==='等一下，潮水的方向变了。','填入本镜台词');
+      q('#audio-speaker').value=q('#audio-text').value='';
+      const player=q('[data-listener]');
+      player.muted=true;
+      click('[data-hear="0"]');
+      await until(()=>player.readyState>=1);
+      check(player.currentSrc.endsWith((await (await import('/js/api.js')).api.audioClips(pid)).find(c=>c.id===a).path),'A 原件');
+      player.pause();player.currentTime=0.75;
+      await until(()=>!player.seeking);
+      click('[data-hear="1"]');
+      await until(()=>player.readyState>=1 && player.currentTime>=.70);
+      player.pause();
+      check(q('[data-listener-label]').innerText.includes('#'+b+' ·') && player.duration>2.5,'B 同位置试听');
+      status.secondDuration=player.duration;
+      break;
+    }
+    case 'mix': {
+      click('[data-mix-listen]');
+      await until(()=>q('[data-listener]').src.startsWith('blob:') && q('[data-listener]').readyState>=1);
+      q('[data-listener]').pause();
+      status.mixSeconds=q('[data-listener]').duration;
+      check(status.mixSeconds>1 && status.mixSeconds<=12.01,'本镜起点混音可读且有时限');
+      click('[data-lane=sfx] [data-level="'+sample.sound.chime+'"]');
+      check(q('.au-modal [name=enabled]').checked && q('.au-modal').innerText.includes('第 3 镜起点'),'音效锚点');
+      break;
+    }
+    case 'score': {
+      click('.au-modal [data-dismiss]');
+      await route('audio',1);
+      check(q('#audio-kind').value==='music'&&q('[data-record="'+sample.sound.bed+'"]').innerText.includes('潮声渐起'),'配乐登记与整集音轨');
+      break;
+    }
+    case 'effects': {
+      await route('audio',3);
+      check(q('#audio-kind').value==='sfx'&&qa('[data-lane=sfx] [data-level]').length===2,'两条动作音效分镜摆位');
+      break;
+    }
+    case 'sync': {
+      await route('audio',2,sid);
+      check(visible(q('[data-audio-lipsync="'+sample.sound.a+'"]'))&&!q('[data-audio-lipsync="'+sample.sound.b+'"]'),'仅已采用台词可提交音画合成');
+      break;
+    }
+    case 'pipeline': {
+      if(visible(q('#job-modal'))) { click('#jm-cancel'); await frame(); }
+      await route('pipeline');
+      await until(()=>q('[data-current-detail] [data-retry-node]'));
+      check(q('[data-open-run][aria-pressed=true]').dataset.openRun===String(sample.failedRun)
+        && q('[data-current-detail] [data-retry-node]').dataset.retryNode===String(sample.brokenNode)
+        && q('[data-current-node]').dataset.currentNode==='check_shots','失败定位运行和节点');
+      check(q('[data-current-detail]').innerText.includes('04')&&!q('[data-pause]'),'已收尾失败仅重试原节点');
+      click('[data-run-filter=live]');
+      check(visible(q('[data-flow-empty]'))&&!visible(q('[data-open-run]')),'已收尾不占活动运行');
+      click('[data-run-filter=all]');
+      click('[data-graph-key=check_assets]');
+      check(!q('[data-current-detail] [data-retry-node]'),'前置未完不能重试下游');
+      click('[data-graph-key=check_shots]');
+      check(visible(q('[data-current-detail] [data-retry-node]')),'回到失败节点');
+      break;
+    }
+    case 'branches': {
+      await route('pipeline',1);
+      const standard='[data-flow-template="'+sample.standard+'"]';
+      if(q(standard).getAttribute('aria-pressed')!=='true')click(standard);
+      await until(()=>visible(q('[data-new-run="'+sample.standard+'"]')));
+      click('[data-new-run="'+sample.standard+'"]');
+      const ready=()=>q('[data-pl-ok]')&&!q('[data-pl-ok]').disabled;
+      await until(ready);
+      check(q('#pl-ep').value===String(sample.episode)&&!q('[data-include]'),'指定本集，整线不允许漏镜');
+      click('[data-sequence=proof]');
+      await until(ready);
+      click('[data-target-shot="'+sid+'"]');
+      const lens=q('#pl-modal .dep-lens');
+      check(q('#pl-modal [data-current-node]').dataset.currentNode==='keyframe#s'+sid
+         &&lens.querySelector('[data-graph-key="review_shot#s'+other+'"]')
+         &&lens.querySelectorAll('[data-graph-key^="review_shot#s"]').length===1,
+         '第 4 镜必须等待第 1 镜审核，不能误连第 3 镜');
+      click('[data-target-shot="'+other+'"]');
+      check(q('[data-wait-for="'+sid+'"]').disabled,'反向连接禁用');
+      click('[data-target-shot="'+sid+'"]');
+      check(q('[data-budget-cost]').textContent.includes('13 次作业'),'6 镜的图、视频和整集合成归集');
+      break;
+    }
+    case 'budget': {
+      const ready=()=>!q('[data-pl-ok]').disabled;
+      for(const [key,seconds] of [['keyframe',60],['shot_video',530],['compose',60]]){
+        setValue('[data-unit="'+key+'"]',String(seconds));
+      }
+      setValue('[data-rate]','1.58');
+      check(!ready(),'编辑预算立即撤销旧预演');
+      await until(ready);
+      check(q('[data-budget-cost]').innerText.includes('1.58')&&!q('[data-budget-cost]').innerText.includes('待估'),'累计 1 小时机时试算');
+      check(q('[data-pl-ok]').getBoundingClientRect().bottom<=innerHeight && q('#pl-modal .modal-box').scrollWidth<=q('#pl-modal .modal-box').clientWidth+2,'提交按钮可见');
+      status.total=q('[data-budget-cost]').textContent;
+      break;
+    }
+    case 'queue': {
+      await route('generate');
+      click('[data-queue-scope="succeeded"]');
+      const row='tr[data-job="'+sample.job+'"]';
+      await until(()=>visible(q(row+' [data-inspect-job]')));
+      check(q(row).innerText.includes('第 4 镜')&&!q(row).innerText.includes('第 1 镜'),'队列定位第 4 镜并排除第 1 镜');
+      click(row+' [data-inspect-job]');
+      await until(()=>q('[data-job-inspector] video')?.src.includes('/jobs/'+sample.job+'/'));
+      check(visible(q('[data-gd-pin]'))&&q('#gen-status').value==='succeeded','成功筛选与预览');
+      break;
+    }
+    case 'compare': {
+      click('[data-gd-pin]');
+      click('[data-inspect-job="'+sample.other_job+'"]');
+      await until(()=>visible(q('[data-gd-compare]')));
+      click('[data-gd-compare]');
+      const clips=qa('.ac-pair video');
+      check(clips.length===2&&[sample.job,sample.other_job].every((id,i)=>clips[i].src.includes('/jobs/'+id+'/')),'对比顺序 A/B 与产物归属');
+      await until(()=>visible(q('.ac-tools input')));
+      setValue('.ac-tools input','0.1');
+      await until(()=>clips.every(c=>c.readyState>=2&&!c.seeking));
+      check(clips.every(c=>Math.abs(c.currentTime-0.1)<0.04)&&q('.artifact-compare table').innerText.includes('提示词'),'同时间点与提示词差异');
+      break;
+    }
+    case 'compose': {
+      click('.artifact-compare .modal-foot button');
+      await frame();
+      click('#gen-new');
+      await until(()=>visible(q('[data-gp-check="'+sid+'"]')));
+      await until(()=>visible(q('[data-gp-model]')));
+      click('[data-gp-model]');
+      click('[data-gp-check="'+other+'"]');
+      setValue('#jm-prompt','海岸远景 · 推进');
+      click('[data-gp-check="'+sid+'"]');
+      check(q('#jm-prompt').value.includes('岑听澜')&&q('#jm-submit').innerText.includes('2 镜'),'逐镜提示词与任务数量');
+      click('[data-gp-edit="'+other+'"]');
+      check(q('#jm-prompt').value==='海岸远景 · 推进','保留独立修改');
+      click('[data-gp-edit="'+sid+'"]');
+      check(q('#gp-cost').innerText.includes('2 项')&&q('#jm-mode').value==='local','按所选路线汇总整组成本');
+      check(q('#jm-submit').getBoundingClientRect().bottom<=innerHeight&&visible(q('#gp-cost')),'费用与提交同屏');
+      break;
+    }
+    case 'gallery': {
+      click('[data-gp-tool="refs"]');
+      const lib='#gp-gallery ';
+      await until(()=>visible(q(lib+'[data-lib-asset="'+aid+'"]')));
+      click(lib+'[data-lib-asset="'+aid+'"]');
+      click(lib+'[data-lib-form="'+sample.formId+'"]');
+      const img=q(lib+'[data-lib-image] img');
+      await until(()=>img?.complete&&img.naturalWidth);
+      check(img.src.includes('frame-1.png')&&!img.src.includes('frame-3.png'),'编排工具按形态定位海岸暮色');
+      break;
+    }
     case 'overview':
+      if(visible(q('#pl-modal'))) { click('[data-pl-cancel]'); await frame(); }
+      if (visible(q('#job-modal'))) { click('#jm-cancel'); await frame(); }
       await route('overview');
       if(!classic){
         check(visible(q('[data-map-project="'+pid+'"] [data-recent]'))&&
@@ -46,7 +363,7 @@ window.probePreparation = async (sample, name, mode, classic=false) => {
         await route('overview');
         click('[data-map-step]');
         await until(()=>visible(q('#sw-next-task')));
-        check(q('.sw-task-actions').innerText.includes('第 1 镜'),'首页推荐直达第一镜');
+        check(q('.sw-task-actions').innerText.includes('第 4 镜') && location.hash==='#shot/0/a'+sid,'首页优先直达有未解决问题的第 4 镜');
         click('#sw-back');
         await until(()=>location.hash==='#production/tasks'&&visible(q('[data-plan-filter]')));
         await route('overview');

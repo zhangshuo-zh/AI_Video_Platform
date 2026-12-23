@@ -40,8 +40,10 @@ from pathlib import Path
 
 if __package__:
     from ._harness import isolated_worker_env
+    from .doc_structure_check import slug
 else:
     from _harness import isolated_worker_env
+    from doc_structure_check import slug
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "app" / "backend"
@@ -397,6 +399,19 @@ def manual_records(text: str) -> list[str]:
             if line.startswith("- ") and not line.startswith(drills)]
 
 
+def with_contents(markdown: str) -> str:
+    """Keep the generated baseline navigable as manual drill records accumulate."""
+    header, first, body = markdown.partition("## 1. ")
+    if not first:
+        raise ValueError("发布基线缺少代码事实章节")
+    header = header.partition("## 目录")[0].rstrip()
+    body = first + body
+    titles = re.findall(r"^## (.+)$", body, re.M)
+    links = [f"{i}. [{title.partition('. ')[2] or title}](#{slug(title)})"
+             for i, title in enumerate(titles, 1)]
+    return header + "\n\n## 目录\n\n" + "\n".join(links) + "\n\n" + body
+
+
 def build_md(facts: dict) -> str:
     today = date.today().isoformat()
     lines: list[str] = []
@@ -497,7 +512,7 @@ def build_md(facts: dict) -> str:
       "pytest 必须在 `app/backend` 目录下跑，在仓库根目录跑会 "
       "`ModuleNotFoundError: No module named 'main'`。")
     a("")
-    return "\n".join(lines) + "\n"
+    return with_contents("\n".join(lines) + "\n")
 
 
 # 门禁 b 的白名单：这些是**在跑但故意不列进 §11 表格**的路由。

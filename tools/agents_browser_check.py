@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _harness as H
+import navigation_contract as navigation
 
 BACKEND = H.BACKEND
 TMP = H.temp_dir("fv-ag-")
@@ -255,9 +256,7 @@ def main():
               isinstance(titles, list) and len(titles) == 5, "、".join(titles or []))
         labels = P.eval_js(cdp, "[...document.querySelectorAll('.nav-item')]"
                                 ".map(e => e.textContent.trim())")
-        check("「智能体中心」进了侧栏，且原有一级菜单一个没少",
-              "智能体中心" in (labels or []) and len(labels or []) == 14,
-              f"{len(labels or [])} 项：{'、'.join(labels or [])}")
+        check("侧栏一级入口齐全，含智能体中心和交付中心", *navigation.check_primary_navigation(labels))
         utility = P.eval_js(cdp, "[...document.querySelectorAll('.nav-group.utility "
                                  ".nav-item')].map(e => e.textContent.trim())")
         check("平台能力组里三件事挨着排（模型中心／智能体中心／系统设置）",

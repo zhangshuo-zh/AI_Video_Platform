@@ -1,4 +1,4 @@
-"""15 个视图的桌面与窄屏排版。仅临时项目，可用 --screenshots 保存截图与可见行数。"""
+"""各视图的桌面与窄屏排版。仅临时项目，可用 --screenshots 保存截图与可见行数。"""
 
 import argparse
 import json
@@ -6,6 +6,7 @@ import re
 import time
 from pathlib import Path
 
+import navigation_contract as navigation
 import production_browser_check as bc
 
 MEASURE = r"""(() => {
@@ -77,10 +78,10 @@ def measure(output, frontend=None, widths=False, desktop=False, subpages=False):
         bc.mc.go(c, bc.BASE + "/#production")
         assert bc.wait_for(c, "document.body.dataset.view==='production'", timeout=7)
         modules = c.eval(
-            "(async()=> (await import('/js/modules.js')).MODULES.map(({id,label,subs})=>({id,label,subs})))()"
+            "(async()=> (await import('/js/modules.js')).MODULES.map(({id,label,subs,hidden})=>({id,label,subs,hidden})))()"
         )
         print("入口", len(modules), flush=True)
-        assert len(modules) == 15
+        navigation.check_module_routes(modules)
         viewports = [("day", 1280, 720), ("night", 390, 600)]
         if desktop:
             viewports = [
@@ -160,7 +161,7 @@ def measure(output, frontend=None, widths=False, desktop=False, subpages=False):
         if r["spill"] > 2 or r["under12"]
     ]
     assert not bad, ("排版回归", bad)
-    print("15 个入口完成，未发现根节点横向溢出或采样文字小于 12px")
+    print(f"{len(modules)} 个入口完成，未发现根节点横向溢出或采样文字小于 12px")
     if subpages:
         print(f"{len(targets)} 个具名子页已逐项核对 1440 宽下的双主题")
     if not output:

@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import navigation_contract as navigation
 import model_center_browser_check as mc
 import proto_cdp_check as P
 
@@ -449,7 +450,9 @@ def check_timeline_render(cdp, data):
             const sub = [...document.querySelectorAll('.cp-track-seg.sub')];
             const voice = [...document.querySelectorAll('.cp-track-seg.voice')];
             return sub.length === 1 && sub[0].dataset.seekMs === '700' && sub[0].style.width === '15%'
-              && voice.length === 1 && voice[0].style.width === '6.67%'
+              && voice.length === 1 && voice[0].style.width.endsWith('%')
+              && Math.abs(parseFloat(voice[0].style.width) - 200 / 3000 * 100) < 0.00051
+              && Math.abs(parseFloat(voice[0].style.left) - 250 / 3000 * 100) < 0.00051
               && document.querySelector('.cp-multitrack').textContent.includes('1 条音频时长待确认');
           })()"""))
     P.click(cdp, '.cp-track-seg.sub')
@@ -611,15 +614,7 @@ def main():
               if na else str(nav_anim))
         labels = P.eval_js(cdp, "[...document.querySelectorAll('.nav-item')]"
                                  ".map(e => e.textContent.trim())")
-        # 按名字逐条点名，不按条数判：上一版写死 13，加「智能体中心」那天
-        # 这条就红了——红的是"数字变了"，而不是"少了菜单"，那种红只会让人学会忽略它。
-        must_have = ["模块地图", "项目工作台", "项目中心", "资产中心", "创作中心",
-                     "设定中心", "生成中心", "产线中心", "音频中心", "成片中心",
-                     "审核中心", "模型中心", "智能体中心", "系统设置"]
-        missing = [n for n in must_have if n not in (labels or [])]
-        check("一级菜单点名点得齐（含项目工作台与智能体中心），一个都没少",
-              not missing and len(labels or []) == len(must_have),
-              f"缺 {missing}｜共 {len(labels or [])} 项：{'、'.join(labels or [])}")
+        check("侧栏一级入口齐全，含项目工作台和交付中心", *navigation.check_primary_navigation(labels))
         check("顶栏出现当前集上下文", P.has(cdp, "#ep-pick"),
               P.text_of(cdp, "#cur-episode"))
 
@@ -869,7 +864,7 @@ def main():
                    or "已经能提交执行" in audio_text),
               audio_text[:70].replace("\n", " "))
         check("五类能力逐条在表里（配音／旁白／音乐／音效／口型）",
-              all(k in audio_text for k in ("配音（台词）", "旁白", "背景音乐", "音效", "口型同步")), "")
+              all(k in audio_text for k in ("配音（台词）", "旁白", "背景音乐", "音效", "口型动画")), "")
         check("未接线的能力在页面上写明「未接线」（不让人点一次吃一次 422）",
               "未接线" in audio_text, "")
         check("口型那一档明说不存在，而不是藏起来",

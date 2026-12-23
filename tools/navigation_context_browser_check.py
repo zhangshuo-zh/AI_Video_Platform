@@ -233,7 +233,7 @@ def run(c, token):
     wait("!!q('#job-modal:not([hidden]) #jm-prompt')")
     check("分镜生成草稿送达指定集、镜，仅在本次打开提交框",
           c.eval(f"""q('#jm-prompt').value==='镜头1' && +q('#jm-project').value==={pid}
-            && q('#jm-link').textContent.includes('集 {first} · 镜 {one}')
+            && /集 ID {first} · 镜 ID {one}(?![0-9])/.test(q('#jm-link').textContent)
             && !location.hash.includes('a{one}') && !nav.takeJobPrefill()"""))
     c.eval("go({module:'generate',sub:0})")
     wait("!!q('#job-modal[hidden]')")
