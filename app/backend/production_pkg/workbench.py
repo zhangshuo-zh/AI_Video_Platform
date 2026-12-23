@@ -5,6 +5,7 @@ import json
 from typing import TYPE_CHECKING
 
 from repositories.content import episodes, shots
+from repositories.shot_choices import cut_history
 from shot_generation import for_workbench
 from .audio import _audio_wired
 
@@ -152,6 +153,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
 
     clips = (audio_repo.list(project_id, episode_id=int(shot["episode_id"]), shot_id=shot_id)
              if project_id else [])
+    clips = [row for row in clips if row["mix_enabled"]]
     audio_wired = _audio_wired()
 
     check = precheck.shot_precheck(shot_id)
@@ -226,7 +228,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
         "video_plan": for_workbench(shot, clips, refs),
         "keyframes": {"jobs": image_items,
                       "formal_job_id": (int(formal_image["id"]) if formal_image else None)},
-        "videos": {"jobs": video_items, "adopted": adopted, "adoption_invalid": lost,
+        "videos": {"jobs": video_items, "cut_history": cut_history(shot_id), "adopted": adopted, "adoption_invalid": lost,
                    "formal_job_id": (int(formal_video["id"]) if formal_video else None),
                    "source_stale": stale_video},
         "audio": {"clips": [{"id": int(c["id"]), "kind": c["kind"],

@@ -16,7 +16,7 @@ def check_model_licenses(project_id: int, capability: str, mode: str, provider: 
                          model: str, params: dict) -> None:
     if mode == "local" and (params.get("lora") or params.get("workflow_json")):
         from services.training_pkg.lora_use import check_release
-        check_release(params)
+        check_release(params, project_id)
     adapter = adapters.find(capability, mode, provider)
     names = {provider}
     if adapter:

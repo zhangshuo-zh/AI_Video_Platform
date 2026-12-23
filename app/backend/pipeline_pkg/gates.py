@@ -3,7 +3,6 @@ from repositories.jobs import jobs as job_repo, retry_reason
 from repositories.pipeline import NODE_FAILED
 
 from .constants import JOB_NODES, NODE_STATUS_LABELS
-from .graph import _deps_of
 
 
 
@@ -29,10 +28,7 @@ def retry_gate(node, run, job=None) -> str:
         return ("只有失败的节点能重试；这一格现在是"
                 f"「{NODE_STATUS_LABELS.get(node['status'], node['status'])}」")
     if node["error_code"] == "review_rejected":
-        upstream = _deps_of(node)
-        return ("这一格是被驳回的，重试它没有意义：先重试上游生成节点"
-                f"{('（' + '、'.join(upstream) + '）') if upstream else ''}，"
-                "产出新产物之后这里会重新等签字。")
+        return "审核已驳回。先查看审核意见并修订输入，结束当前运行后重新编排。"
     if node["node_type"] in JOB_NODES and node["job_id"]:
         if job is None:
             job = job_repo.get(node["job_id"])

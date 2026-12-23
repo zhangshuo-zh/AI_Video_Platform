@@ -39,7 +39,7 @@ from composition import timeline as timeline_mod
 from repositories.content import assets, episodes, shots, variants
 from repositories.production import production
 from services.errors import JobInvalid
-from services.jobs_pkg.admission import check_current_engine_model, resolve_job_route
+from services.jobs_pkg.admission import check_current_engine_model, check_mock_route, resolve_job_route
 
 PASS = "通过"
 WARN = "警告"
@@ -204,6 +204,13 @@ def _model_items(capability: str, execution_mode: str | None,
     """按提交准入解析路线，健康信息只读取本机配置和已有探测结果。"""
     items: list[dict] = []
     try:
+        if (provider_code or "").strip() == "mock":
+            check_mock_route(execution_mode, (model_code or "").strip(), params or {})
+            if engine_instance_id is not None:
+                raise JobInvalid("供应商 mock 不支持绑定引擎实例")
+            return [_item("model.route", PASS, "本地演练 · 不执行模型")], {
+                "provider": "mock", "model": adapters.MOCK_MODEL, "backend": "local", "instance": None,
+            }
         route = resolve_job_route(capability, execution_mode, (provider_code or "").strip(),
                                   (model_code or "").strip(), confirmed_cloud=confirmed_cloud,
                                   engine_instance_id=engine_instance_id)
@@ -372,7 +379,11 @@ def episode_precheck(project_id: int, episode_id: int,
     同一个函数、同一份判据、同一个跳转，只是入口不同。
     """
     check = pipeline.preflight(project_id, episode_id, template_id)
-    shot_rows = shots.list_by_episode(episode_id)
+    return describe_episode(check, shots.list_by_episode(episode_id))
+
+
+def describe_episode(check: dict, shot_rows: list) -> dict:
+    """工作台与镜头编排共用定位、阻断和警告口径。"""
     items = [_item("pipeline.blocking", BLOCK, text, _episode_locate(text, shot_rows))
              for text in check.get("blocking", [])]
     items += [_item("pipeline.warning", WARN, text, _episode_locate(text, shot_rows))

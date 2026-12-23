@@ -56,7 +56,7 @@ def image_digest(image):
     return hashlib.sha256(str(image.size).encode() + image.tobytes()).hexdigest()
 
 
-def decode(stream, *, remaining=300000000, png_only=False):
+def decode(stream, *, remaining=300000000, png_only=False, pixel_exact=False):
     limit = 32 * 1024**2
     content = stream.read(limit + 1)
     if len(content) > limit:
@@ -65,9 +65,19 @@ def decode(stream, *, remaining=300000000, png_only=False):
         with Image.open(BytesIO(content)) as im:
             if png_only and im.format != 'PNG':
                 raise ValueError('仅支持静态 PNG')
+            if pixel_exact and im.width * im.height > remaining:
+                raise ValueError(f'逐像素对照单图最多 {remaining:,} 像素')
             if (min(im.size) < 256 or max(im.size) > 8192 or im.width * im.height > remaining
                     or im.format not in ('PNG', 'WEBP', 'JPEG') or getattr(im, 'is_animated', False)):
-                raise ValueError('需要 256 至 8192 像素的静态 PNG、JPEG 或 WebP，总计最多 3 亿像素')
+                raise ValueError('需要 256 至 8192 像素的静态 PNG、JPEG 或 WebP' + ('' if pixel_exact else '，总计最多 3 亿像素'))
+            if pixel_exact:
+                # Pillow reduces 16-bit PNGs to 8-bit RGB, which can hide real edits.
+                if im.format == 'PNG' and content[24] > 8:  # IHDR sample depth
+                    raise ValueError('逐像素对照请先导出 8 位 PNG')
+                if im.has_transparency_data:
+                    alpha = im.convert('RGBA').getchannel('A')
+                    if alpha.histogram()[255] < im.width * im.height:
+                        raise ValueError('逐像素对照需要不透明的图片和蒙版')
             return ImageOps.exif_transpose(im).convert('RGB')
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
         raise ValueError('训练图片无法安全解码') from exc

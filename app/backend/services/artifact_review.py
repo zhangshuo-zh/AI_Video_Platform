@@ -1,6 +1,8 @@
 import sqlite3
 import jobfiles
+import pilots
 import reviewgate
+from repositories import review_issues
 
 from artifact_fingerprint import fingerprint, original_matches
 from db import transaction
@@ -12,7 +14,7 @@ from repositories.reviews import reviews
 
 from .artifact_state import (
     ArtifactState, _artifact_anchors, _job_id_of, _job_reviewable, resolve_artifact_state,
-    artifact_version as artifact_version, artifact_version_of_manifest, load_artifact_states,
+    artifact_version as artifact_version, artifact_version_of_manifest, load_artifact_states, media_index,
 )
 from .errors import JobInvalid, ReviewNotReviewable
 from .jobs import job_source_stale
@@ -50,6 +52,8 @@ def _review_view(job, state: ArtifactState, can_sign: bool = False) -> dict:
         "execution_mode": job["execution_mode"],
         "provider_code": job["provider_code"], "model_code": job["model_code"],
         "episode_id": job["episode_id"],
+        "episode_seq": job["episode_seq"] if "episode_seq" in keys else None,
+        "rework_of_job_id": job["rework_of_job_id"] if "rework_of_job_id" in keys else None,
         "episode_title": (job["episode_title"] if "episode_title" in keys else "") or "",
         "shot_id": job["shot_id"],
         "shot_seq": job["shot_seq"] if "shot_seq" in keys else None,
@@ -75,7 +79,15 @@ def job_review_queue(project_id: int) -> list[dict]:
     """项目里的产物审核队列。签字批量取一次，不为每条作业各查一趟。"""
     rows = reviews.job_queue(project_id)
     states = load_artifact_states(rows, project_id=project_id)
-    return [_review_view(row, states[row["job_id"]]) for row in rows]
+    views = {row["job_id"]: _review_view(row, states[row["job_id"]]) for row in rows}
+    if views and pilots.enabled("review_issues"):
+        for item in review_issues.pending_by_media(project_id):
+            v = views.get(item["job_id"])
+            if v and v["base_version"] == item["base_version"] and media_index(
+                    v["artifacts"], v["capability"], index=item["artifact_index"]) is not None:
+                v["pending_issues"] = v.get("pending_issues", 0) + item["pending"]
+                v["dispatched_issues"] = v.get("dispatched_issues", 0) + item["dispatched"]
+    return list(views.values())
 
 
 def _check_index(manifest: list[dict], index: int | None) -> None:
@@ -103,7 +115,7 @@ def job_checklist(job, *, artifact_index: int | None = None) -> dict:
     if job["project_id"] and job["episode_id"] and job["shot_id"]:
         clips = [dict(c) for c in audio_clips.list(int(job["project_id"]),
                                                    episode_id=int(job["episode_id"]),
-                                                   shot_id=int(job["shot_id"]))]
+                                                   shot_id=int(job["shot_id"])) if c["mix_enabled"]]
     stale = bool(shot is not None and job_source_stale(job, shot=shot))
     stored = review_checks.get(review_checks.TARGET_KIND, int(job["id"]))
     manifest = jobfiles.artifacts(job["result_paths_json"])

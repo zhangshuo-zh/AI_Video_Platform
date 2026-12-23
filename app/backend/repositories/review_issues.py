@@ -38,7 +38,24 @@ def _entries(project_id: int, job_id: int | None, *, episode_id: int | None = No
                 SELECT MAX(v.revision) FROM review_issue_work v WHERE v.issue_id=i.id)
             WHERE {' AND '.join(where)}
             ORDER BY i.resolved_at IS NOT NULL, i.job_id DESC, i.start_ms, i.id""", params)
-        return [dict(row, dispatched=row["targets_json"] is not None) for row in rows]
+        result = [dict(row, dispatched=row["targets_json"] is not None) for row in rows]
+        for item in result:
+            if item["subject"] != "picture":
+                item["x"] = item["y"] = None
+        return result
+
+
+def pending_by_media(project_id: int) -> list:
+    """按原清单版本和文件计数。审核队列只查一次，失效的文件由调用者过滤。"""
+    with get_conn() as conn:
+        return conn.execute("""
+            SELECT i.job_id, i.base_version, i.artifact_index, count(*) AS pending,
+                   sum(CASE WHEN w.action IN ('dispatch','reopen') THEN 1 ELSE 0 END) AS dispatched
+            FROM review_issue i
+            LEFT JOIN review_issue_work w ON w.issue_id=i.id AND w.revision=(
+                SELECT MAX(v.revision) FROM review_issue_work v WHERE v.issue_id=i.id)
+            WHERE i.project_id=? AND i.resolved_at IS NULL
+            GROUP BY i.job_id, i.base_version, i.artifact_index""", (project_id,)).fetchall()
 
 
 def entries(job) -> list[dict]:
@@ -73,13 +90,16 @@ def record_work(issue_id: int, revision: int, action: str, uid: int, targets: li
 
 
 def create(job, data: dict, uid: int) -> int:
+    # 旧表的坐标不可为空。非空间意见用占位值存储，读取时还原为空，不投影到画面。
+    if data.get("subject", "picture") != "picture":
+        data = {**data, "x": 0.5, "y": 0.5}
     with get_conn() as conn:
         cur = conn.execute("""
             INSERT INTO review_issue(project_id,job_id,base_version,artifact_index,start_ms,
-                end_ms,x,y,note,assignee_id,source_issue_id,created_by)
+                end_ms,x,y,note,assignee_id,source_issue_id,created_by,subject,mix_revision)
             VALUES (:project_id,:job_id,:base_version,:artifact_index,:start_ms,:end_ms,
-                :x,:y,:note,:assignee_id,:source_issue_id,:uid)""",
-                     {**data, "job_id": job["id"], "project_id": job["project_id"], "uid": uid})
+                :x,:y,:note,:assignee_id,:source_issue_id,:uid,:subject,:mix_revision)""",
+                     {"subject": "picture", "mix_revision": None, **data, "job_id": job["id"], "project_id": job["project_id"], "uid": uid})
         assert cur.lastrowid is not None
         return cur.lastrowid
 

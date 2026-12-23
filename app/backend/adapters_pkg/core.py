@@ -53,7 +53,7 @@ ADAPTERS: tuple[Adapter, ...] = (
 # 2026-11-13.1＝ComfyUI **只接探测**：新增一条 models=() 的壳，让引擎页看得见它
 #   通不通；没有 workflow 契约，所以不进 runners.build()、不进提交框。
 # 2026-11-16.1＝ComfyUI 接通工作流执行契约（comfyui-workflow）。
-MANIFEST_VERSION = "2026-12-19.1"
+MANIFEST_VERSION = "2026-12-20.1"
 
 # 假适配器只给测试与演示用（config.ALLOW_MOCK 控制），不进清单。
 # 它不执行任何命令，只按参数睡一会儿、写一个文本结果——这样队列语义可以

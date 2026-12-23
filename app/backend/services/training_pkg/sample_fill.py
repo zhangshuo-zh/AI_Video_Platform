@@ -18,7 +18,7 @@ import managed_storage as fs
 from db import transaction
 from repositories import training_storage as store, training_supplements as repo
 from repositories.jobs import jobs
-from . import dataset_diagnosis as diagnosis, identity_control, identity_refs, local_render, lora_training as train, pose_control, sample_slots, training_images
+from . import character_constraints as constraints, dataset_diagnosis as diagnosis, identity_control, identity_refs, local_render, lora_training as train, pose_control, sample_slots, training_images
 
 PROVIDER = 'lora-sample'
 
@@ -34,6 +34,7 @@ class Batch(BaseModel):
     prompt: str = Field(default='', max_length=768)
     pose: pose_control.Mode = 'none'
     identity: identity_refs.Selection | None = None
+    attributes: constraints.Attributes | None = None
     sides_checked: bool = Field(default=False, strict=True)
 
 
@@ -58,6 +59,11 @@ def appearance(project, asset):
 def plans(project, batch, imported):
     if batch.dataset.model or len(set(batch.slots)) != len(batch.slots):
         raise ValueError('请使用已有诊断结果，每个用途只选一次')
+    if batch.attributes:
+        if batch.prompt or not set(batch.slots) <= set(pose_control.KEYPOINTS):
+            raise ValueError('分项属性仅用于侧身，不能与自由提示词混用')
+        if not imported and (not batch.identity or batch.pose != 'depth'):
+            raise ValueError('分项生成需要身份参考和单向深度图')
     if batch.identity and (imported or batch.pose == 'none'):
         raise ValueError('身份参考仅用于指定侧身姿态的本机生成')
     if batch.pose != 'none':
@@ -110,6 +116,9 @@ def plans(project, batch, imported):
                           parents=sorted(parents), blocked=blocked, version=version, guide=report['guide'].get('accessories', ''),
                           caption=caption, positive=positive, seed=batch.seed + list(sample_slots.SLOTS).index(slot),
                           base=batch.base, imported=imported))
+        if batch.attributes:
+            frozen = constraints.snapshot(batch.attributes, slot)
+            specs[-1].update(constraints=frozen, positive=frozen['positive'])
         if identity:
             specs[-1]['identity'] = identity
         specs[-1]['repair_refs'] = {ref: row['source'] for ref, row in refs.items()}
@@ -268,6 +277,8 @@ def generate(job, folder, run):
         init = folder / 'anchor.png'
         image.save(init)
         local_render.use_reference(workflow, '__UPLOADED_IMAGE__', .5 if spec['slot'] == 'correct' else .82)
+    if spec.get('constraints'):
+        constraints.apply(workflow, spec['constraints'], spec['slot'])
     if maps:
         pose_control.apply(workflow, control['mode'], {key: f'__CONTROL_{key}__' for key in maps})
     if pictures:

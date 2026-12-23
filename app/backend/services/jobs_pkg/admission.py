@@ -66,7 +66,7 @@ def _intent_of(payload) -> dict:
         "project_id", "episode_id", "shot_id", "capability", "execution_mode",
         "provider_code", "model_code", "engine_instance_id", "prompt", "params", "input_refs", "priority",
         "estimate", "user_confirmed_cloud", "rework_of_job_id", "rework_issue_id", "rework_issue_revision",
-        "segment_source",
+        "segment_source", "expected_shot_revision",
     )
     return deepcopy({name: getattr(payload, name, None) for name in fields})
 
@@ -215,6 +215,19 @@ def verify_job_links(project_id: int, episode_id: int | None, shot_id: int | Non
 
 
 
+def check_mock_route(mode: str | None, model: str, params: dict) -> None:
+    """演练路线不登记在生产清单中。开关、执行位置与参数仍由同一入口把关。"""
+    if not config.ALLOW_MOCK:
+        raise JobInvalid("假适配器没有启用（FASTVIDEO_ALLOW_MOCK=1 才可用）")
+    if mode not in (None, "local"):
+        raise JobInvalid("假适配器只能走本地")
+    if model != adapters.MOCK_MODEL:
+        raise JobInvalid(f"假适配器的模型档只有 {adapters.MOCK_MODEL}")
+    errors = adapters.validate_mock_params(params)
+    if errors:
+        raise JobInvalid("；".join(errors))
+
+
 def prepare_job(payload, created_by: int | None) -> PreparedJob:
     """解析路线、校验参数与成本，返回本次提交快照，不写入 Job。
 
@@ -254,20 +267,7 @@ def prepare_job(payload, created_by: int | None) -> PreparedJob:
         check_model_licenses(payload.project_id, capability, mode or "local", provider, model, payload.params)
 
     if provider == "mock":
-        # 测试/演示专用：不进清单、不执行命令，只在 ALLOW_MOCK 打开时可用
-        # 走 `config.ALLOW_MOCK`（模块属性）而不是 `from config import ALLOW_MOCK`
-        # 的局部副本：2026-11-08 拆包后，测试要
-        # `monkeypatch.setattr("services.ALLOW_MOCK", False)` 把它关掉，
-        # 局部副本改不动——那是拆包引入的语义差异，改成模块属性读就没有了。
-        if not config.ALLOW_MOCK:
-            raise JobInvalid("假适配器没有启用（FASTVIDEO_ALLOW_MOCK=1 才可用）")
-        if mode not in (None, "local"):
-            raise JobInvalid("假适配器只能走本地")
-        if model != adapters.MOCK_MODEL:
-            raise JobInvalid(f"假适配器的模型档只有 {adapters.MOCK_MODEL}")
-        errors = adapters.validate_mock_params(payload.params)
-        if errors:
-            raise JobInvalid("；".join(errors))
+        check_mock_route(mode, model, payload.params)
         mode = "local"
         adapter_version = "mock"
     elif provider == "ffmpeg":
@@ -377,6 +377,12 @@ def submit_job(payload, created_by: int | None, *, prepared: PreparedJob | None 
     row["idempotency_key"] = payload.idempotency_key
     try:
         with transaction():
+            revision = prepared.intent.get("expected_shot_revision")
+            if revision is not None:
+                verify_job_links(row["project_id"], row["episode_id"], row["shot_id"])
+                shot = shots.get(int(row["shot_id"])) if row["shot_id"] else None
+                if shot is None or shot["revision"] != revision:
+                    raise JobInvalid("分镜已变化，请重新读取并确认本次生成输入")
             if row.get("segment_source_json"):
                 from ..production_pkg.segment_submission import recheck_segment
 

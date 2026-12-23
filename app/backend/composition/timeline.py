@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import jobfiles
 from config import COMPOSE_MAX_SHOTS
-from composition import validators
+from composition import audio_tracks, validators
 from composition.timing import (crossfade_overlap_ms as crossfade_overlap_ms,
                                 layout as _shot_timeline_layout)
 from composition.versions import load_copy
@@ -134,44 +134,21 @@ def build(project_id: int, episode_id: int, *,
     if copy and copy.reuse_audio:
         try:
             audio = copy.audio(starts)
+            for sound in audio:
+                if total_ms and sound["start_ms"] >= total_ms:
+                    reasons.append(f"原版音频 #{sound['clip_id']} 入点超出片尾，请调整剪点或改用当前音轨")
         except (ValueError, validators.MediaInvalid) as exc:
             reasons.append(str(exc))
     for row in ([] if copy and copy.reuse_audio else audio_rows):
-        if row["status"] != "ready":
+        if row["status"] != "ready" or not row["mix_enabled"]:
             continue
-        audio_source = {"source_root": "files" if (row["path"] or "").startswith("audio/") else "jobs",
-                  "path": row["path"]}
-        target = validators.resolve_timeline_audio(project_id, audio_source)
-        if target is None:
-            reasons.append(f"音频素材 #{row['id']} 已就绪，但文件不在了")
-            continue
-        start_ms = 0 if row["kind"] == "music" else starts.get(row["shot_id"], 0)
-        aud_dur = row["duration_ms"]
-        if not aud_dur:
-            try:
-                audio_info = validators.inspect(target)
-                if not audio_info["has_audio"]:
-                    raise validators.MediaInvalid("文件中没有声音轨道")
-                aud_dur = audio_info.get("duration_ms")
-            except validators.MediaInvalid as exc:
-                reasons.append(f"音频素材 #{row['id']} 无法使用，{exc.message}")
-                continue
         try:
-            checksum = validators.media_digest(target)
-        except validators.MediaInvalid as exc:
-            reasons.append(f"音频素材 #{row['id']} {exc.message}")
-            continue
-        audio.append({
-            "clip_id": int(row["id"]),
-            "kind": row["kind"],
-            "speaker": row["speaker"],
-            **audio_source,
-            "sha256": checksum,
-            "shot_id": row["shot_id"],
-            "start_ms": start_ms,
-            "duration_ms": aud_dur,
-            "bytes": target.stat().st_size,
-        })
+            sound = audio_tracks.track(row, starts, freeze=True)
+            if total_ms and sound["start_ms"] >= total_ms:
+                raise ValueError("入点超出片尾，请调整延迟或移出混音")
+            audio.append(sound)
+        except ValueError as exc:
+            reasons.append(f"音频素材 #{row['id']} {exc}")
 
     if reasons:
         raise CompositionInvalid("合成前检查没过：", reasons)

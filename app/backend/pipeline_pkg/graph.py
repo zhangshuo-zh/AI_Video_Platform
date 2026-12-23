@@ -102,7 +102,7 @@ def _upstream_source(node: dict, by_key: dict, capability: str) -> tuple[int | N
     """遇到已审节点沿用当时签过的文件。没有审核节点才使用生成作业的当前选件。"""
     gate = "image_review" if capability == "image" else "shot_review"
     seen: set[str] = set()
-    stack = _deps_of(node)
+    stack = _media_edges(node)
     while stack:
         key = stack.pop()
         if key in seen:
@@ -120,7 +120,7 @@ def _upstream_source(node: dict, by_key: dict, capability: str) -> tuple[int | N
             return job_id, _review_binding(up_map)
         if up_map.get("node_type") == f"{capability}_generate" and up_map.get("job_id"):
             return int(up_map["job_id"]), {}
-        stack += _deps_of(up)
+        stack += _media_edges(up)
     return None, {}
 
 
@@ -177,15 +177,21 @@ def _snapshot_of(run) -> dict:
 
 
 
+def _media_edges(node) -> list[str]:
+    """调度用全部依赖，取素材和审核对象时排除纯等待的跨镜边。"""
+    sid = _shot_of_key(dict(node).get("node_key") or "")
+    return [d for d in _deps_of(node) if sid is None or _shot_of_key(d) in (None, sid)]
+
+
 def _upstream_job(node: dict, by_key: dict) -> int | None:
     """这个节点要认哪条作业：顺着依赖**逐层**往上找最近的一条。
 
     直接依赖常常是内部检查节点（`artifact_validate` 自己不挂 Job），
     只看一层就会找不到要审的作业。按层找（先看完这一层再上一层）保证拿到的是
-    "离这一格最近的那条"；而按镜头展开的支线互不相连，所以不会串到别的镜头去。
+    "离这一格最近的那条"；跨镜等待边没有媒体含义。
     """
     seen: set[str] = set()
-    frontier = _deps_of(node)
+    frontier = _media_edges(node)
     while frontier:
         nxt: list[str] = []
         for key in frontier:
@@ -198,6 +204,6 @@ def _upstream_job(node: dict, by_key: dict) -> int | None:
             up_job_id = dict(up).get("job_id")
             if up_job_id:
                 return int(up_job_id)
-            nxt += _deps_of(up)
+            nxt += _media_edges(up)
         frontier = nxt
     return None

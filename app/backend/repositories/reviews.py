@@ -32,7 +32,7 @@ AGENT_ACTION_ANCHOR = "execute"
 # 改一次判据（例如以后要排除某种 provider）就得记得改两处。
 _JOB_QUEUE_COLUMNS = f"""j.id AS job_id, j.project_id, j.capability, j.kind,
           j.execution_mode, {ARTIFACT_RECEIPT_SQL}, j.model_code,
-          j.shot_id, j.episode_id, j.status,
+          j.shot_id, j.episode_id, j.status, j.rework_of_job_id,
           j.result_paths_json, j.finished_at,
           s.seq AS shot_seq, e.seq AS episode_seq, e.title AS episode_title"""
 _JOB_QUEUE_FROM = """FROM job j

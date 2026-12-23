@@ -28,7 +28,7 @@ def _snapshot(row):
         "timeline_json", "params_json")}})
 
 
-def _output(row):
+def verified_output(row):
     job = jobs.get(row["job_id"]) if row["job_id"] else None
     if (not job or job["status"] != "succeeded" or not row["sha256"] or not row["output_path"]
             or job["project_id"] != row["project_id"] or job["episode_id"] != row["episode_id"]):
@@ -39,20 +39,30 @@ def _output(row):
         try:
             path = jobfiles.resolve_artifact(row["output_path"])
             if path is not None and path.is_file() and path.stat().st_size == row["bytes"]:
-                return path
+                return path, state
         except OSError:
             pass
     raise CompositionConflict("成片文件缺失或内容与登记不符，请恢复原文件或重新合成，再做检查")
+
+
+def _output(row):
+    return verified_output(row)[0]
+
+
+def checked_report(row, record):
+    if not record:
+        return None
+    if record["snapshot"] != _snapshot(row) or record["output_sha256"] != row["sha256"]:
+        raise CompositionConflict("成片快照或质检规则已更新，请重新检查")
+    return {**json.loads(record["report_json"]),
+            **{k: record[k] for k in ("checked_at", "confirmed_at", "reason", "token")}}
 
 
 def _view(row, record):
     result = {k: row[k] for k in ("project_id", "episode_id", "job_id", "sha256", "version")}
     result.update(composition_id=row["id"], report=None)
     if record:
-        if record["snapshot"] != _snapshot(row):
-            raise CompositionConflict("成片快照或质检规则已更新，请重新检查")
-        result["report"] = {**json.loads(record["report_json"]),
-                            **{k: record[k] for k in ("checked_at", "confirmed_at", "reason", "token")}}
+        result["report"] = checked_report(row, record)
         visual = result["report"].get("visual")
         if visual and visual.get("fusion"):
             visual["review"] = visual_feedback.queue(visual, previous_visual(row), row["version"]-1)
@@ -75,7 +85,7 @@ def latest(row):
     return _view(row, record)
 
 
-def _inputs(row):
+def frozen_inputs(row):
     try:
         timeline = json.loads(row["timeline_json"])
         params = json.loads(row["params_json"])
@@ -89,7 +99,7 @@ def _inputs(row):
 
 
 def _inspect(row, path):
-    timeline, params = _inputs(row)
+    timeline, params = frozen_inputs(row)
     report = Report()
     report.checked("integrity", "成片 SHA-256、字节数与冻结素材已核对")
     try:
@@ -145,7 +155,7 @@ def _visual_plan(row, record):
     if (not current or not current["metrics"].get("decoded") or current["errors"]
             or current["warnings"] - (current.get("visual") or {}).get("risks", 0) > LIMIT):
         raise CompositionConflict("请先完成本版技术检查并修复异常")
-    timeline, _ = _inputs(row)
+    timeline, _ = frozen_inputs(row)
     return current, visual_plan.plan(timeline, current["metrics"])
 
 
@@ -263,7 +273,7 @@ def confirm(row, user_id, token, reason, *, asset_read=True):
     if report["errors"] or not report["warnings"] or report["truncated"]:
         raise CompositionConflict("仅可复核完整且只有提示的报告，异常请修复后重检")
     try:
-        validators.verify_inputs(_inputs(row)[0], probe=False)
+        validators.verify_inputs(frozen_inputs(row)[0], probe=False)
     except validators.MediaInvalid as exc:
         raise CompositionConflict("冻结素材已变更，请重新检查") from exc
     saved = reports.confirm(row, token, user_id, reason.strip())

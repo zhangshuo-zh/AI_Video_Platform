@@ -56,7 +56,7 @@ def changed_indices(old: dict, current: dict) -> list[int]:
     return changed
 
 
-def _source(row: sqlite3.Row, timeline: dict, params: dict, recipe: dict):
+def _candidate(row, timeline: dict, params: dict, recipe: dict):
     preferred = (timeline.get("rework") or {}).get("source_id") or (params.get("cut_copy") or {}).get("base_id")
     base = compositions.previous_render(row["project_id"], row["episode_id"], row["version"], preferred)
     if not base:
@@ -69,6 +69,50 @@ def _source(row: sqlite3.Row, timeline: dict, params: dict, recipe: dict):
             or receipt.get("timeline_sha") != snapshot_digest(old)):
         raise UnsafeCut("原版参数、时间线或编码凭据不匹配")
     changed = changed_indices(old, timeline)
+    copy_audio = (old.get("audio") == timeline.get("audio") and old.get("foley") == timeline.get("foley")
+                  and all(settings.get(k) == params.get(k) for k in ("bgm_ducking", "audio_gains_db")))
+    return base, receipt, changed, copy_audio
+
+
+def _scope(base, timeline, changed, copy_audio):
+    indexes = set(changed)
+    shots = timeline["shots"]
+    return {"mode": "incremental", "base_id": base["id"], "base_version": base["version"],
+            "encoded": [shots[i]["seq"] for i in changed],
+            "reused": [s["seq"] for i, s in enumerate(shots) if i not in indexes],
+            "audio": ("copy" if copy_audio else "mix") if timeline.get("audio") else "none"}
+
+
+def forecast(timeline: dict, params: dict) -> dict:
+    """只核对快照和历史凭据。输出字节、补帧条件及切点仍以执行期校验为准。"""
+    try:
+        if params.get("force_full"):
+            raise UnsafeCut("已指定整片重算")
+        if not COMPOSE_INCREMENTAL:
+            raise UnsafeCut("已关闭增量合成")
+        if timeline.get("mode") != "standard":
+            raise UnsafeCut("动态预演需要整片处理")
+        if timeline.get("subtitles"):
+            raise UnsafeCut("字幕烧录需要整片处理")
+        if any(s.get("transition", "cut") != "cut" for s in timeline["shots"]):
+            raise UnsafeCut("叠化或淡黑转场需要整片处理")
+        recipe = profile(timeline, params, params["width"], params["height"], params["fps"],
+                         None, params.get("bgm_ducking", True))
+        if not recipe:
+            raise UnsafeCut("时间线不符合分段条件")
+        eid = timeline["episode"]["id"]
+        row = {"project_id": timeline["project_id"], "episode_id": eid, "version": compositions.next_version(eid)}
+        base, _, changed, copy_audio = _candidate(row, timeline, params, recipe)
+        return _scope(base, timeline, changed, copy_audio)
+    except UnsafeCut as exc:
+        reason = str(exc)
+    except (TypeError, ValueError, IndexError, KeyError):
+        reason = "历史合成记录不完整"
+    return {"mode": "full", "reason": reason}
+
+
+def _source(row: sqlite3.Row, timeline: dict, params: dict, recipe: dict):
+    base, receipt, changed, copy_audio = _candidate(row, timeline, params, recipe)
     path = jobfiles.resolve_artifact(base["output_path"])
     directory = (jobfiles.JOBS_DIR.resolve() / str(base["job_id"]) / "outputs")
     if (path is None or path != directory / f"{base['job_id']}-compose.mp4"
@@ -76,8 +120,6 @@ def _source(row: sqlite3.Row, timeline: dict, params: dict, recipe: dict):
             or receipt.get("artifact_sha256") != [base["sha256"]]
             or validators.media_digest(path) != base["sha256"]):
         raise UnsafeCut("原版成片缺失或摘要不符")
-    copy_audio = (old.get("audio") == timeline.get("audio") and old.get("foley") == timeline.get("foley")
-                  and all(settings.get(k) == params.get(k) for k in ("bgm_ducking", "audio_gains_db")))
     return base, path, changed, copy_audio
 
 
@@ -156,10 +198,7 @@ def _render(spec, row, temp: Path, execute: Execute) -> dict:
     if validators.media_digest(source) != base["sha256"]:
         raise UnsafeCut("合成期间原版已变化")
     os.replace(output, spec.expected[0])
-    return {"mode": "incremental", "base_id": base["id"], "base_version": base["version"],
-            "encoded": [shots[i]["seq"] for i in changed],
-            "reused": [s["seq"] for i, s in enumerate(shots) if i not in changed],
-            "audio": ("copy" if copy_audio else "mix") if timeline.get("audio") else "none"}
+    return _scope(base, timeline, changed, copy_audio)
 
 
 def try_render(job, spec, execute: Execute) -> bool:
@@ -168,6 +207,8 @@ def try_render(job, spec, execute: Execute) -> bool:
     if not meta.get("composition_id"):
         return False
     try:
+        if meta.get("force_full"):
+            raise UnsafeCut("已指定整片重算")
         if not COMPOSE_INCREMENTAL:
             raise UnsafeCut("已关闭增量合成")
         if not meta.get("render_profile"):

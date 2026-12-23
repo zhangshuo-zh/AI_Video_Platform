@@ -54,7 +54,7 @@ def video_codec(fps: float) -> list[str]:
 
 
 def audio_args(timeline: dict, *, video_inputs_count: int, bgm_ducking: bool,
-               independent_levels: bool, total_ms: int) -> tuple[list[str], list[str], bool]:
+               independent_levels: bool, total_ms: int, stem: str | None = None) -> tuple[list[str], list[str], bool]:
     """返回音频输入与滤镜、音频输出参数及是否实际触发了配乐压低。"""
     argv: list[str] = []
     maps: list[str] = []
@@ -65,8 +65,7 @@ def audio_args(timeline: dict, *, video_inputs_count: int, bgm_ducking: bool,
         if target is None:
             raise MediaInvalid(f"音频素材 #{clip.get('clip_id')} 的文件不在了")
         audio_inputs.append(target)
-    for target in audio_inputs:
-        argv += ["-i", str(target)]
+    # 分轨只加载该组输入，但配乐压低仍用完整时间线的对白区间。
 
     dialogue_windows: list[tuple[float, float]] = []
     if bgm_ducking and audio:
@@ -85,6 +84,14 @@ def audio_args(timeline: dict, *, video_inputs_count: int, bgm_ducking: bool,
 
     # New mixes preserve each track's level. Old snapshots retain the historical amix law.
     has_extra_tracks = any(c.get("clip_id") is not None or c.get("kind") == "original" for c in audio)
+    if stem:
+        selected = [(clip, path) for clip, path in zip(audio, audio_inputs, strict=True) if clip["kind"] == stem]
+        audio = [clip for clip, _ in selected]
+        audio_inputs = [path for _, path in selected]
+        if not audio:
+            raise MediaInvalid("该版没有请求的音轨")
+    for target in audio_inputs:
+        argv += ["-protocol_whitelist", "file", "-i", str(target)] if stem else ["-i", str(target)]
     bgm_ducked = False
     # 画面与混音互不依赖，分别建图。即使源视频中途变更像素格式，音轨也不应重新初始化。
     if audio_inputs:
@@ -130,10 +137,20 @@ def audio_args(timeline: dict, *, video_inputs_count: int, bgm_ducking: bool,
             len(labels), 0 if independent_levels else 1
         )
         if independent_levels and has_extra_tracks:
-            sample_mix += f",alimiter=limit=0.95:level=0:latency=1,apad,atrim=duration={total_ms/1000:.3f}"
+            # 多路原声与延时混音在片尾可能丢失时间戳。限幅后按 48 kHz 样本数限长、
+            # 有限补静音，再从样本重建时钟，不能靠无限 apad 等待时间戳触发截断。
+            samples = total_ms * 48
+            sample_mix += (f",alimiter=limit=0.95:level=0:latency=1,atrim=end_sample={samples},"
+                           f"apad=whole_len={samples},asetpts=N/SR/TB")
+        if stem:
+            samples = total_ms * 48
+            sample_mix += (f",aresample=48000,atrim=end_sample={samples},"
+                           f"apad=whole_len={samples},asetpts=N/SR/TB")
         audio_chains.append("".join(labels) + sample_mix + "[a]")
         argv += ["-filter_complex", ";".join(audio_chains)]
-        maps += ["-map", "[a]", "-c:a", "aac", "-b:a", "256k" if timeline.get("foley") else "192k"]
+        maps += ["-map", "[a]"]
+        if not stem:
+            maps += ["-c:a", "aac", "-b:a", "256k" if timeline.get("foley") else "192k"]
     else:
         maps += ["-an"]
 

@@ -44,12 +44,26 @@ def change(c, asset, actor, request, value):
         parts = json.loads(row["parts_json"])
     else:
         parts = {}
-    if value is None:
+    view = request.view
+    if view != "main":
+        if request.component not in parts:
+            raise ValueError("先保存该部件的主视角")
+        views = parts[request.component].setdefault("views", {})
+        if value is None:
+            if view not in views:
+                raise ValueError("未登记这个视角")
+            del views[view]
+            if not views:
+                parts[request.component].pop("views")
+        else:
+            views[view] = value
+    elif value is None:
         if request.component not in parts:
             raise ValueError("模板未登记该部件")
         del parts[request.component]
     else:
-        parts[request.component] = value
+        attached = parts.get(request.component, {}).get("views")
+        parts[request.component] = dict(value, views=attached) if attached else value
     if not parts:
         c.execute(
             "DELETE FROM training_prop_template WHERE id=? AND asset_id=? AND version=?",

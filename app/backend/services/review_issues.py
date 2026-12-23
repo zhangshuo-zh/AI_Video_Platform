@@ -5,9 +5,12 @@ from composition import validators
 from db import transaction
 from models import ReviewIssueIn, ReviewIssueUpdate
 from repositories import review_issues as issues
+from repositories.audio import clips
+from repositories.content import shots
 from repositories.jobs import jobs
 
 from .artifact_state import artifact_version_of_manifest, media_index
+from .audio_desk import audio_overview
 from .errors import ReviewMissing, ReviewStale
 from .issue_work import _is_current, _record_action
 
@@ -51,6 +54,8 @@ def _check_media(job, data: ReviewIssueIn) -> None:
 
 def _check_time(job, data: ReviewIssueIn) -> None:
     if job["capability"] == "image":
+        if data.subject != "picture":
+            raise ValueError("静帧只支持画面问题")
         if data.start_ms or data.end_ms is not None:
             raise ValueError("静帧无需填写时间")
         return
@@ -85,12 +90,54 @@ def _fresh(job, assignee_id: int | None, uid: int, *, work: bool = False):
     return row
 
 
+def _mix_inputs(project_id: int, episode_id: int) -> tuple:
+    """试听预检与落笔之间的并发保护。写锁内只比对数据库字段，不探测媒体。"""
+    timing = ("id", "seq", "duration", "trim_in_ms", "trim_out_ms", "transition", "adopted_video_json")
+    levels = ("id", "shot_id", "kind", "status", "job_id", "path", "speaker", "duration_ms",
+              "mix_enabled", "offset_ms", "clip_gain_db", "mix_revision")
+    return (
+        [tuple(s[k] for k in timing) for s in shots.list_by_episode(episode_id)],
+        [tuple(c[k] for k in levels) for c in clips.list(project_id, None, episode_id)],
+        {sid: (v["id"], v["result_paths_json"]) for sid, v in
+         jobs.working_videos(episode_id, review_only=True).items()},
+    )
+
+
+def _check_mix(job, data: ReviewIssueIn, uid: int) -> tuple:
+    """仅本镜实际工作版可引用混音，记录的是审阅依据，不是成片原声。"""
+    for permission in ("audio:read", "job:read", "doc:read"):
+        access.recheck_permission(uid, permission)
+    if not job["shot_id"] or not job["episode_id"]:
+        raise ValueError("只有镜头视频可参考工作混音")
+    inputs = _mix_inputs(job["project_id"], job["episode_id"])
+    desk = audio_overview(job["project_id"], job["episode_id"], {"job:read"})
+    shot = next((s for s in desk["shots"] if s["shot_id"] == job["shot_id"]), None)
+    binding = {"job_id": job["id"], "version": data.base_version, "index": data.artifact_index}
+    if not shot or shot["binding"] != binding or data.mix_revision != desk["revision"]:
+        raise ReviewStale("选片或工作混音已变化，请重新试听后再标注")
+    start = shot["trim_in_ms"]
+    end = start + shot["duration_ms"]
+    if not start <= data.start_ms < end or (data.end_ms or 0) > end:
+        raise ValueError("批注需要落在本镜剪辑范围内")
+    if not any(t["enabled"] and not t["error"] and t["duration_ms"]
+               and t["start_ms"] < shot["start_ms"] + shot["duration_ms"]
+               and t["start_ms"] + t["duration_ms"] > shot["start_ms"] for t in desk["tracks"]):
+        raise ValueError("本镜没有可用的工作混音")
+    return inputs
+
+
 def create_review_issue(job, data: ReviewIssueIn, uid: int) -> dict:
     _check_media(job, data)
     _check_time(job, data)  # ffprobe 不能占用写锁
+    inputs = _check_mix(job, data, uid) if data.mix_revision else None
     with transaction():
         fresh = _fresh(job, data.assignee_id, uid)
         _check_media(fresh, data)
+        if inputs is not None:
+            for permission in ("audio:read", "job:read", "doc:read"):
+                access.recheck_permission(uid, permission)
+            if _mix_inputs(fresh["project_id"], fresh["episode_id"]) != inputs:
+                raise ReviewStale("保存期间选片或工作混音已变化，请重新试听")
         if data.source_issue_id and not any(
             item["id"] == data.source_issue_id for item in review_issues(fresh)["source"]
         ):

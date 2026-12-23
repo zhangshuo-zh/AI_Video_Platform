@@ -41,7 +41,12 @@ def _env_for(author: str) -> dict:
     邮箱用 `<用户名>@platform.local`：不是真地址，只是 git 要求有这个格式。
     把真实邮箱写进稿件仓库没有意义——这个仓库不出本机，署名只用来分人。
     """
+    # Even an explicit cwd loses to inherited Git routing (e.g. a parent hook or test runner).
     env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX",
+                "GIT_QUARANTINE_PATH", "GIT_IMPLICIT_WORK_TREE", "GIT_SHALLOW_FILE"):
+        env.pop(key, None)
     name = (author or "平台").strip() or "平台"
     env["GIT_AUTHOR_NAME"] = name
     env["GIT_AUTHOR_EMAIL"] = f"{name}@platform.local"

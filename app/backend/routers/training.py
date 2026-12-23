@@ -2,17 +2,20 @@
 from typing import Annotated, Literal
 import subprocess
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Path, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Path, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 import access
+from repositories import training_storage
 from services import vision_ollama
+from services.training_pkg import prop_atlas, character_constraints, cloud_training, pose_locate, profile_plan, profile_review, repair_evidence, studio
 import model_parts
 from deps import require_permission
 from services.training_pkg import artifact_lifecycle, dataset_diagnosis, identity_refs, lora_compare, lora_training, pose_control, prop_parts, prop_fit, prop_motion_preview, repair_core, sample_fill, sample_repair, sample_review
 
 admin = require_permission('system:config')
 router = APIRouter(prefix='/api/workbench', tags=['training-storage'], dependencies=[Depends(admin)])
+Step = Annotated[int, Query(ge=0, le=4999)]
 ID = Annotated[int, Path(gt=0, le=2**63-1)]
 
 
@@ -25,11 +28,59 @@ def checked(fn, *args):
 
 
 @router.get('/{project}/training')
-def training(project: ID, vision: bool = False, user=Depends(admin)) -> dict:
+def training(project: ID, vision: bool = False, library: bool = False, user=Depends(admin)) -> dict:
     access.ensure(user, project, 'read')
+    if library:
+        return dict(items=training_storage.library(project))
     if vision:
         return {'models': {k: name for k, (_, name) in vision_ollama.local_vision_models().items()}}
-    return dict(checked(lora_compare.overview, project), supplements=checked(sample_review.overview, project))
+    return dict(checked(lora_compare.overview, project), supplements=checked(sample_review.overview, project),
+                datasets=training_storage.datasets(project, user['id']))
+
+
+@router.get('/{project}/training/atlases')
+def list_atlases(project: ID, user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'read')
+    return dict(items=checked(prop_atlas.repo.list_for, project))
+
+
+@router.post('/{project}/training/atlases')
+def import_atlas(project: ID, asset: Annotated[int, Form(gt=0, le=2**63-1)], file: UploadFile,
+                 user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(prop_atlas.register, project, asset, user['id'], file)
+
+
+@router.get('/{project}/training/atlases/{key}')
+def get_atlas(project: ID, key: ID, user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'read')
+    return checked(prop_atlas.detail, project, key)
+
+
+@router.post('/{project}/training/atlases/{key}/review')
+def sign_atlas(project: ID, key: ID, body: prop_atlas.Decision, user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(prop_atlas.sign, project, key, user['id'], body)
+
+
+@router.post('/{project}/training/atlases/{key}/repair/track')
+def track_atlas(project: ID, key: ID, file: UploadFile, spec: Annotated[str, Form(max_length=24000)],
+                user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(prop_motion_preview.preview, project, key, user['id'], spec, file, prop_atlas.plan)
+
+
+@router.post('/{project}/training/datasets', status_code=201)
+def save_dataset(project: ID, recipe: studio.Dataset, user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    return dict(id=checked(studio.save, project, user['id'], recipe))
+
+
+@router.delete('/{project}/training/datasets/{key}')
+def remove_dataset(project: ID, key: ID, user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    checked(training_storage.remove_dataset, project, user['id'], key)
+    return dict(removed=True)
 
 
 @router.post('/{project}/training/diagnose')
@@ -40,6 +91,36 @@ def diagnose(project: ID, dataset: dataset_diagnosis.Dataset, user=Depends(admin
     report = checked(dataset_diagnosis.diagnose, project, dataset)
     return dict(report, pose_control=pose_control.availability(),
                 identity_control=identity_refs.availability(project, dataset.samples[0].asset))
+
+
+@router.post('/{project}/training/{jid}/profile-workflow')
+def profile_workflow(project: ID, jid: ID, recipe: profile_plan.Recipe, step: Step = 0, user=Depends(admin)) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(profile_plan.export, project, jid, step, recipe)
+
+
+@router.post('/{project}/training/profile-review')
+def inspect_profile(project: ID, file: UploadFile, model: Annotated[str, Form(pattern='^[a-f0-9]{64}$')],
+                    side: Annotated[character_constraints.Side, Form()], hip: Annotated[character_constraints.Side, Form()],
+                    depth: UploadFile | None = None, user=Depends(require_permission('job:submit'))) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(profile_review.review, file.file, model, side, hip, depth.file if depth else None)
+
+
+@router.post('/{project}/training/prop-locate')
+def inspect_prop(project: ID, file: UploadFile, pose: Annotated[pose_locate.Pose, Form()],
+                 side: Annotated[character_constraints.Side, Form()], hip: Annotated[character_constraints.Side, Form()],
+                 hints: Annotated[str | None, Form(max_length=100)] = None,
+                 user=Depends(require_permission('job:submit'))) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(pose_locate.inspect, file.file, pose, side, hip, hints)
+
+
+@router.post('/{project}/training/repair-evidence')
+def inspect_repair(project: ID, before: UploadFile, after: UploadFile, mask: UploadFile,
+                   user=Depends(require_permission('job:submit'))) -> dict:
+    access.ensure(user, project, 'write')
+    return checked(repair_evidence.review, before.file, after.file, mask.file)
 
 
 @router.post('/{project}/training/supplements', status_code=202)
@@ -118,28 +199,34 @@ def review(project: ID, key: ID, body: sample_review.Decision, user=Depends(admi
 
 
 @router.post('/{project}/training/check')
-def preflight(project: ID, plan: lora_training.Plan, user=Depends(admin)) -> dict:
+def preflight(project: ID, plan: lora_training.Plan | cloud_training.Sweep, user=Depends(admin)) -> dict:
     access.ensure(user, project, 'write')
+    if isinstance(plan, cloud_training.Sweep):
+        return checked(cloud_training.prepare, project, plan)[1]
     _, issues = checked(lora_training.prepare, project, plan)
     return dict(count=len(plan.samples), issues=issues)
 
 
 @router.post('/{project}/training', status_code=202)
-def enqueue_training(project: ID, plan: lora_training.Plan, user=Depends(require_permission('job:submit'))) -> dict:
+def enqueue_training(project: ID, plan: lora_training.Plan | cloud_training.Sweep, user=Depends(require_permission('job:submit'))) -> dict:
     access.ensure(user, project, 'write')
+    if isinstance(plan, cloud_training.Sweep):
+        return dict(id=checked(cloud_training.submit, project, user['id'], plan))
     return dict(id=checked(lora_training.submit, project, user['id'], plan))
 
 
 @router.post('/{project}/training/{jid}/compare', status_code=202)
-def compare(project: ID, jid: ID, review: lora_compare.audit.Review | None = None, user=Depends(require_permission('job:submit'))) -> dict:
+def compare(project: ID, jid: ID, review: lora_compare.audit.Review | None = None, step: Step = 0,
+            user=Depends(require_permission('job:submit'))) -> dict:
     access.ensure(user, project, 'write')
-    return dict(id=checked(lora_compare.enqueue, project, jid, user['id'], review))
+    return dict(id=checked(lora_compare.enqueue, project, jid, user['id'], review, step))
 
 
 @router.post('/{project}/training/{jid}/approve/{comparison}')
-def approve(project: ID, jid: ID, comparison: ID, tier: Literal['trial', 'release'] = 'trial', user=Depends(admin)) -> dict:
+def approve(project: ID, jid: ID, comparison: ID, tier: Literal['trial', 'release'] = 'trial',
+            step: Step = 0, user=Depends(admin)) -> dict:
     access.ensure(user, project, 'write')
-    return dict(name=checked(lora_compare.approve, project, jid, user['id'], comparison, tier))
+    return dict(name=checked(lora_compare.approve, project, jid, user['id'], comparison, tier, step))
 
 
 class Change(BaseModel):

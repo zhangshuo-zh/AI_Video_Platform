@@ -298,11 +298,13 @@ def launch_engine(instance_id: int, user) -> dict:
         raise ModelOperationError(
             status_code=422,
             detail="这一档连接方式不是本机 HTTP 服务，平台不会按启动配方拉它")
-    if not engine_launch.is_local_endpoint(row["endpoint"]):
+    if not engine_launch.local_instance(row):
         raise ModelOperationError(
             status_code=422,
-            detail="该实例指向远程地址，平台不会在本地拉起进程；请在远程节点（如 Colab）侧启动")
+            detail="请在远程主机启动服务。本机实例请先核对回环地址并标记为本机硬件")
 
+    if not row["enabled"]:
+        raise ModelOperationError(status_code=422, detail="请先恢复实例调度再启动本机进程")
     result = engine_launch.launch(row["engine_code"], row["endpoint"])
     if not result.ok and not result.started and not result.reachable:
         # 三次明确拒绝（没配方 / 没装 / Popen 抛错）都落在这里；已经在跑与
@@ -343,10 +345,10 @@ def stop_engine(instance_id: int, user) -> dict:
         raise ModelOperationError(
             status_code=422,
             detail="这一档连接方式不是本机 HTTP 服务，平台不会按控制配方关闭它")
-    if not engine_launch.is_local_endpoint(row["endpoint"]):
+    if not engine_launch.local_instance(row):
         raise ModelOperationError(
             status_code=422,
-            detail="该实例指向远程地址，平台不会在本地关闭进程；请在远程节点（如 Colab）侧停止")
+            detail="请在远程主机停止服务。本机实例请先核对回环地址并标记为本机硬件")
 
     result = engine_launch.stop(row["engine_code"], row["endpoint"])
     if not result.ok:

@@ -11,7 +11,7 @@ from pathlib import Path
 import access
 import jobfiles
 from repositories.jobs import jobs
-from services.training_pkg import lora_audit, lora_compare, lora_training, sample_fill, sample_repair
+from services.training_pkg import checkpoints, cloud_bundle, cloud_training, lora_audit, lora_compare, lora_training, sample_fill, sample_repair
 from . import process_groups
 from .rss import _RssWatch
 from .helpers import JobFailure, _child_env, _write
@@ -77,9 +77,21 @@ def run(job, wid, outputs, log, pump, check, terminate, deadline):
             folder = Path(tmp)
             if job['provider_code'] == lora_training.PROVIDER:
                 _write(log, '复核训练集与 SDXL 底模，正在准备隔离目录')
-                execute(lora_training.command(job, folder))
-                files = [folder / 'adapter.safetensors']
-                extra['lora_sha256'] = lora_training.validate(files[0])
+                if 'cloud' in json.loads(job['params_json']):
+                    _write(log, '核对云端实验编号、底模和训练包，留出图仅在本机评分')
+                    extra['cloud_run'] = cloud_training.run(job, folder, check,
+                        lambda percent: jobs.splice_progress(job['id'], wid, percent / 100), deadline)
+                else:
+                    execute(lora_training.command(job, folder))
+                files, weights = checkpoints.outputs(folder, json.loads(job['params_json'])['plan'],
+                                                        lora_training.validate)
+                if 'cloud_run' in extra:
+                    adaptive = json.loads(job['params_json'])['cloud'].get('adaptive', False)
+                    files.extend(folder / name for name in cloud_bundle.view_names(adaptive))
+                extra.update(weights)
+                from services.training_pkg.studio import mps_peak
+                if peak := mps_peak(job['id']):
+                    extra['mps_driver_peak_bytes'] = peak
             elif job['provider_code'] == sample_fill.PROVIDER:
                 if 'repair' in json.loads(job['params_json']):
                     _write(log, '校验局部选区，重绘后复核选区外像素')
@@ -92,8 +104,14 @@ def run(job, wid, outputs, log, pump, check, terminate, deadline):
                 files, extra['candidate_sha256'] = lora_compare.run_comparison(job, folder, execute)
                 spec = json.loads(job['params_json']).get('audit')
                 if spec:
-                    _write(log, '六张对照图已完成，开始本机留出图审核')
-                    extra['audit'] = lora_audit.review_outputs(spec, folder, files, check)
+                    if (folder / 'strength').is_dir():
+                        from services.training_pkg import strength_review
+                        _write(log, '三档强度、两组种子，按视角在本机审核 18 张对照图')
+                        extra['audit'] = strength_review.review(job, folder, spec, check,
+                            lambda done: jobs.splice_progress(job['id'], wid, done / 19))
+                    else:
+                        _write(log, '六张对照图已完成，开始本机留出图审核')
+                        extra['audit'] = lora_audit.review_outputs(spec, folder, files, check)
                 extra['comparison'] = [hashlib.sha256(f.read_bytes()).hexdigest() for f in files]
             check()
             results = []

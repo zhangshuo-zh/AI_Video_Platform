@@ -118,12 +118,16 @@ def verified_maps(aid, side, control, depth_ref):
     if 'skeleton' in control:
         result['openpose'] = skeleton(side)
     if depth:
-        if not depth_ref or not re.fullmatch(rf'{aid}/training-[0-9a-f]{{32}}\.png', depth_ref):
-            raise ValueError('深度图不属于该角色')
-        with fs.locked(config.FILES_DIR, depth_ref, exclusive=False) as (_, stream, verify):
-            image = depth_map(stream)
-            if images.image_digest(image) != depth:
-                raise ValueError('深度图已变化，请退回后重新提交')
-            verify()
-        result['depth'] = image
+        result['depth'] = verified_depth(aid, depth_ref, depth)
     return result
+
+
+def verified_depth(aid, depth_ref, depth):
+    if not depth_ref or not re.fullmatch(rf'{aid}/training-[0-9a-f]{{32}}\.png', depth_ref):
+        raise ValueError('深度图不属于该角色')
+    with fs.locked(config.FILES_DIR, depth_ref, exclusive=False) as (_, stream, verify):
+        image = depth_map(stream)
+        if images.image_digest(image) != depth:
+            raise ValueError('深度图已变化，请退回后重新提交')
+        verify()
+    return image

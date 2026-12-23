@@ -37,6 +37,11 @@ class AudioClipOut(BaseModel):
     text: str
     status: str
     status_label: str
+    mix_enabled: bool = True
+    offset_ms: int = 0
+    clip_gain_db: float = 0
+    mix_revision: int = 0
+    artifact_index: int | None = None
     path: str | None = None
     duration_ms: int | None = None
     timestamps: list = []
@@ -87,3 +92,31 @@ class AudioLipSyncOut(BaseModel):
     source_kind: str
     audio_path: str
 
+
+
+class AudioLevelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    clip_id: int = Field(gt=0, le=2**53 - 1)
+    revision: int = Field(ge=0, le=2**53 - 1)
+    enabled: bool
+    offset_ms: int = Field(ge=0, le=3_600_000)
+    gain_db: float = Field(ge=-60, le=12, allow_inf_nan=False)
+
+
+class AudioMixIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    changes: list[AudioLevelIn] = Field(min_length=1, max_length=128)
+
+
+class AudioAuditionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start_ms: int = Field(default=0, ge=0, le=86_400_000, strict=True)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class AudioDeskOut(BaseModel):
+    shots: list[dict]
+    voices: list[dict]
+    tracks: list[dict]
+    total_ms: int
+    revision: str

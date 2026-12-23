@@ -11,6 +11,8 @@ import sys
 import av
 import numpy as np
 
+from . import raster
+
 MAX_FRAMES = 121
 MAX_PIXELS = 72_000_000
 
@@ -43,6 +45,7 @@ def decode(folder):
             ):
                 raise ValueError("请裁成 720p 以内的短片，至多 121 帧、累计 7200 万像素")
             stream.codec_context.thread_count = 2
+            decoder = raster.Decoder()
             first = None
             count = 0
             for frame in video.decode(stream):
@@ -59,7 +62,7 @@ def decode(folder):
                     first = frame.pts
                 if abs(float((frame.pts - first) * stream.time_base * fps) - (count - 1)) > 0.15:
                     raise ValueError("请先转为恒定帧率，不能跳过缺帧")
-                dest.write(frame.to_ndarray(format="rgb24").tobytes())
+                dest.write(decoder.unpack(frame))
             if count < 2 or (stream.frames and count != stream.frames):
                 raise ValueError("视频帧不完整")
             meta = dict(
@@ -68,16 +71,17 @@ def decode(folder):
                 count=count,
                 rate=str(fps),
                 fps=float(fps),
+                raster=decoder.receipt(),
                 audio=bool(video.streams.audio),
                 sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
             )
             (folder / "meta.json").write_text(json.dumps(meta))
 
 
-def encode(folder):
+def encode(folder, keys=("fixed", "review")):
     meta = json.loads((folder / "meta.json").read_text())
     w, h, n, rate = meta["width"], meta["height"], meta["count"], Fraction(meta["rate"])
-    for key in ("fixed", "review"):
+    for key in keys:
         source = folder / (key + ".rgb")
         if source.stat().st_size != 3 * w * h * n:
             raise ValueError("逐帧输出尺寸不符")
@@ -106,7 +110,9 @@ def encode(folder):
 
 if __name__ == "__main__":
     try:
-        {"decode": decode, "encode": encode}[sys.argv[1]](Path(sys.argv[2]))
+        {"decode": decode, "encode": encode, "candidate": lambda d: encode(d, ("fixed",))}[
+            sys.argv[1]
+        ](Path(sys.argv[2]))
     except ValueError as exc:
         if type(exc) is ValueError:
             print(str(exc))

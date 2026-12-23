@@ -1,6 +1,6 @@
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # ---------- 审核中心（W14） ----------
@@ -124,17 +124,30 @@ class AgentStepReviewOut(BaseModel):
 
 
 class ReviewIssueIn(BaseModel):
-    """可见画面内的坐标。时间统一以毫秒表达，静帧从 0 开始。"""
+    """画面批注需要可见位置，其余批注只用时间。时间按毫秒，静帧从 0 开始。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True, allow_inf_nan=False)
     base_version: str = Field(pattern="^[a-f0-9]{16}$")
     artifact_index: int = Field(ge=0, le=2**31-1)
     start_ms: int = Field(ge=0, le=2**53-1)
     end_ms: int | None = Field(default=None, gt=0, le=2**53-1)
-    x: float = Field(ge=0, le=1)
-    y: float = Field(ge=0, le=1)
+    subject: Literal["picture", "sound", "sync", "timing"] = "picture"
+    mix_revision: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    x: float | None = Field(default=None, ge=0, le=1)
+    y: float | None = Field(default=None, ge=0, le=1)
     note: str = Field(min_length=1, max_length=500)
     assignee_id: int | None = Field(default=None, gt=0, le=2**53-1)
     source_issue_id: int | None = Field(default=None, gt=0, le=2**53-1)
+
+    @model_validator(mode="after")
+    def check_marker(self):
+        if self.subject == "picture":
+            if self.x is None or self.y is None:
+                raise ValueError("画面问题需要标明位置")
+        elif self.x is not None or self.y is not None:
+            raise ValueError("时间批注无需画面坐标")
+        if self.mix_revision is not None and self.subject not in ("sound", "sync"):
+            raise ValueError("仅声音或音画同步问题可关联工作混音")
+        return self
 
 
 class ReviewIssueUpdate(BaseModel):

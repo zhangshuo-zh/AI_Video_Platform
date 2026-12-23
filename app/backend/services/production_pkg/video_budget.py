@@ -16,7 +16,8 @@ from shot_generation import measurements, unpack
 from .forecast import MIN_SAMPLES
 from .metering import execution_amount, rounded
 
-GIB = 1024**3
+from services.hardware_fit import GIB, memory_risk as _risk
+
 LTX = "ltx-av"
 WAN = "wan-i2v"
 DUAL = "wan-flf"
@@ -44,7 +45,7 @@ class Sample:
 
 
 @lru_cache(maxsize=1)
-def _template():
+def ltx_template():
     return json.loads((FRONTEND_DIR / "workflows" / "ltx-av.json").read_text(encoding="utf-8"))
 
 
@@ -61,7 +62,7 @@ def _spec(p: VideoBudgetIn) -> Spec | None:
         if not all(type(x) is int and 128 <= x <= 2048 and x % 32 == 0 for x in (w, h)):
             return None
         inputs.update(width=768, height=448)
-        if graph != _template() or p.last_frame or p.frames < 9 or (p.frames - 1) % 8:
+        if graph != ltx_template() or p.last_frame or p.frames < 9 or (p.frames - 1) % 8:
             return None
         return Spec(LTX, w * 2, h * 2, p.frames, p.fps, 0)
     except (KeyError, TypeError, ValueError, OSError, RecursionError):
@@ -127,16 +128,6 @@ def _capacity(node, history):
     if registered and (not old or registered <= old):
         return registered, "registered"
     return (old, "history") if old else (None, "unknown")
-
-
-def _risk(peak, capacity):
-    if not peak or not capacity:
-        return "unknown"
-    if peak > capacity:
-        return "over"
-    if capacity - peak < max(GIB, capacity // 10):
-        return "tight"
-    return "room"
 
 
 def _reduce(spec):

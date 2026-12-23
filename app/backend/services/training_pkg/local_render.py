@@ -7,16 +7,23 @@ from pathlib import Path
 
 from PIL import Image
 
-import engines
+import engine_launch
+from repositories.engine_instances import engine_instances
 import managed_storage as fs
 from . import lora_training as train
 
 
+def local_nodes():
+    return [n for n in engine_instances.instances()
+            if n['engine_code'] == 'comfyui' and n['enabled'] and engine_launch.local_instance(n)
+            and re.fullmatch(r'http://(127\.0\.0\.1|localhost):[0-9]{1,5}', n['endpoint'].rstrip('/'))]
+
+
 def endpoint():
-    address = engines.resolve_endpoint('comfyui').rstrip('/')
-    if not re.fullmatch(r'http://(127\.0\.0\.1|localhost):[0-9]{1,5}', address):
-        raise ValueError('请先启用本机 ComfyUI 实例')
-    return address
+    nodes = local_nodes()
+    if not nodes:
+        raise ValueError('请先启用本机 ComfyUI 实例，训练对照不会发给云主机')
+    return nodes[0]['endpoint'].rstrip('/')
 
 
 def weight_id(group, name, purpose):

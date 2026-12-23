@@ -15,6 +15,10 @@ import re
 import pytest
 
 from db import get_conn
+from schemas.shot_workflows import default_shot_stage
+
+_STAGE = default_shot_stage("wan")
+_WORKFLOW = {"name": "镜头工作流", "definition": {"style": "cg", "stages": [_STAGE]}}
 
 # (方法, 路径, 需要的最小 body, outsider 期望状态码)
 # 路径里的 {p} {e} {s} {a} {u} {r} {d} {c} 由 fixture 填真实 id
@@ -216,6 +220,10 @@ ROUTES = [
      {"kind": "dialogue", "speaker": "", "text": "改", "notes": ""}, 404),
     ("POST", "/api/audio-clips/{q}/submit", None, 404),
     ("POST", "/api/audio-clips/{q}/upload", "FILE", 404),
+    ("GET", "/api/projects/{p}/episodes/{e}/audio/desk", None, 404),
+    ("PATCH", "/api/projects/{p}/episodes/{e}/audio/mix", {"changes": [
+        {"clip_id": 1, "revision": 0, "enabled": True, "offset_ms": 0, "gain_db": 0}]}, 404),
+    ("POST", "/api/projects/{p}/episodes/{e}/audio/audition", {"revision": "a" * 64}, 404),
     ("POST", "/api/projects/{p}/episodes/{e}/audio/batch-tts", {}, 404),
     ("POST", "/api/audio-clips/{q}/lip-sync", {}, 404),
     ("DELETE", "/api/audio-clips/{q}", None, 404),
@@ -228,7 +236,18 @@ ROUTES = [
     ("GET", "/api/workbench/{p}/training", None, 403),
     ("POST", "/api/workbench/{p}/training", {}, 403),
     ("POST", "/api/workbench/{p}/training/check", {}, 403),
+    ("GET", "/api/workbench/{p}/training/atlases", None, 403),
+    ("POST", "/api/workbench/{p}/training/atlases", {}, 403),
+    ("GET", "/api/workbench/{p}/training/atlases/{j}", None, 403),
+    ("POST", "/api/workbench/{p}/training/atlases/{j}/review", {}, 403),
+    ("POST", "/api/workbench/{p}/training/atlases/{j}/repair/track", {}, 403),
+    ("POST", "/api/workbench/{p}/training/datasets", {}, 403),
+    ("DELETE", "/api/workbench/{p}/training/datasets/{j}", None, 403),
     ("POST", "/api/workbench/{p}/training/diagnose", {}, 403),
+    ("POST", "/api/workbench/{p}/training/profile-review", {}, 403),
+    ("POST", "/api/workbench/{p}/training/prop-locate", {}, 403),
+    ("POST", "/api/workbench/{p}/training/repair-evidence", {}, 403),
+    ("POST", "/api/workbench/{p}/training/{j}/profile-workflow", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements/import", {}, 403),
     ("POST", "/api/workbench/{p}/training/supplements/depth", {}, 403),
@@ -280,6 +299,16 @@ ROUTES = [
     # 单镜头工作台读的是这一镜的作业与签字，影响分析读的是跨项目引用清单
     # ——两条都先过可见性，看不见就是 404
     ("GET", "/api/shots/{s}/workbench", None, 404),
+    ("GET", "/api/shots/{s}/workflows", None, 404),
+    ("GET", "/api/shots/{s}/workflows/flute?style=cg", None, 404),
+    ("PUT", "/api/shots/{s}/workflows/flute", {"style": "cg", "revision": 1, "version": 0, "slots": {}}, 404),
+    ("POST", "/api/shots/{s}/workflows/flute/assemble", {"style": "cg", "revision": 1, "version": 1,
+        "segments": [{"job_id": k, "artifact_version": "old"} for k in (1, 2, 3)]}, 404),
+    ("POST", "/api/shots/{s}/cut/history/{g}/restore", {"expected_revision": 1}, 404),
+    ("POST", "/api/shots/{s}/workflows/preview", {"style": "cg", "stage": _STAGE, "revision": 1}, 404),
+    ("POST", "/api/projects/{p}/shot-workflows", _WORKFLOW, 404),
+    ("PUT", "/api/projects/{p}/shot-workflows/{g}", {**_WORKFLOW, "revision": 1}, 404),
+    ("DELETE", "/api/projects/{p}/shot-workflows/{g}?revision=1", None, 404),
     ("PUT", "/api/shots/{s}/cut", {"expected_revision": 1, "selection": None}, 404),
     ("POST", "/api/shots/{s}/media", "SHOT_MEDIA", 404),
     ("GET", "/api/shots/{s}/segment-rework?job_id={j}&artifact_index=0&expected_artifact_version=0000000000000000&expected_revision=1", None, 404),
@@ -348,6 +377,8 @@ ROUTES = [
     # 权限点一个新都没加，所以这里不会出现 403 的那一档。
     ("GET", "/api/pipeline/templates", None, 200),
     ("GET", "/api/pipeline/templates/{x}", None, 404),
+    ("POST", "/api/projects/{p}/pipeline/preview",
+     {"episode_id": "{e}", "template_id": 1, "plan": {}}, 404),
     ("POST", "/api/projects/{p}/pipeline/runs",
      {"episode_id": "{e}", "template_id": 1, "idempotency_key": "越权探测"}, 404),
     ("GET", "/api/projects/{p}/pipeline/runs", None, 404),
@@ -358,14 +389,23 @@ ROUTES = [
     ("POST", "/api/pipeline/runs/{x}/pause", None, 404),
     ("POST", "/api/pipeline/runs/{x}/resume", None, 404),
     ("POST", "/api/pipeline/runs/{x}/cancel", {"reason": "越权探测"}, 404),
+    ("GET", "/api/projects/{p}/quality/hand-samples", None, 404),
+    ("GET", "/api/projects/{p}/quality/hand-samples/{j}/{kind}", None, 404),
+    ("POST", "/api/projects/{p}/quality/hand-samples", "HAND", 404),
+    ("DELETE", "/api/projects/{p}/quality/hand-samples/{j}", None, 404),
+    ("POST", "/api/projects/{p}/quality/hand-check", "HAND", 404),
     ("GET", "/api/projects/{p}/quality/samples", None, 404),
     ("DELETE", "/api/projects/{p}/quality/samples/{x}", None, 404),
     ("POST", "/api/compositions/{x}/quality/visual/samples",
      {"token": "a" * 32, "key": "1-2", "asset_id": 1, "code": "face", "category": "general", "truth": "clear"}, 404),
     ("GET", "/api/projects/{p}/compositions", None, 404),
+    ("POST", "/api/projects/{p}/composition-plan", {"episode_id": 1}, 404),
     ("POST", "/api/projects/{p}/compositions",
      {"episode_id": 1}, 404),
     ("GET", "/api/compositions/{x}", None, 404),
+    ("GET", "/api/compositions/{x}/delivery", None, 404),
+    ("POST", "/api/compositions/{x}/deliveries", {"proof": "a" * 64}, 404),
+    ("GET", "/api/deliveries/{x}/package.zip", None, 404),
     ("GET", "/api/compositions/{x}/quality", None, 404),
     ("GET", "/api/compositions/{x}/quality/visual", None, 404),
     ("GET", "/api/compositions/{x}/quality/visual/references/{pair}", None, 404),
@@ -423,6 +463,7 @@ ROUTES = [
     # 轮不到"这条不存在"，所以期望仍是 403。
     ("GET", "/api/models", None, 403),
     ("GET", "/api/models/stats", None, 403),
+    ("GET", "/api/models/workspace", None, 403),
     # 现查那一条同样要 system:config：它会真的去连本机服务，
     # 不是"打开页面顺带读一下"那种只读接口。
     ("POST", "/api/models/probe", None, 403),
@@ -553,7 +594,7 @@ def ids(seeded, people):
             "d": seeded["document_id"], "c": seeded["commit"],
             "j": seeded["job_id"], "g": seeded["profile_id"], "i": 0,
             "v": 0,               # 不存在的形态 id：先撞"形态不存在"，也是 404
-            "x": 0, "t": 0, "q": 0, "pair": "1-2",
+            "x": 0, "t": 0, "q": 0, "pair": "1-2", "kind": "source",
             "m": 0,               # 不存在的模型登记行：外人先撞权限点，仍是 403
             "sk": "character_bio",  # 真实场景键：resolve 只要登录就能读，200
             # /files 的整段相对路径（资产目录下一张不存在的图）：
@@ -574,6 +615,8 @@ def _sub(v, ids):
 
 def _send(client, method, path, body, ids):
     url = _fill(path, ids)
+    if body == "HAND":
+        return client.request(method, url, data={"title": "质检"}, files={"file": ("x.png", b"x")})
     if body == "STEMS":
         return client.request(method, url, data={"recipe": "{}"}, files={"stems": ("surf.wav", b"x")})
     if body == "SHOT_MEDIA":

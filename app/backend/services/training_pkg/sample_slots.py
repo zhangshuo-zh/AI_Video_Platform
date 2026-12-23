@@ -10,6 +10,7 @@ SLOTS = {
     'right': ('朝右侧身', 'full body, walking, in profile, facing right, one eye visible', '右侧', '全身'),
     'oblique_left': ('左斜侧半身', 'upper body, three-quarter view, facing left', '左斜侧', '半身'),
     'oblique_right': ('右斜侧半身', 'upper body, three-quarter view, facing right', '右斜侧', '半身'),
+    'smile': ('自然微笑特写', 'portrait, gentle smile, closed mouth, natural expression', None, '近景'),
     'waist': ('道具特写', 'close-up of accessory, attachment point, costume detail, cropped torso', None, '局部'),
     'grip': ('握持动作', 'upper body, holding prop, fingers wrapped around grip, visible hand contact', None, '半身'),
 }
@@ -22,6 +23,8 @@ def target(key, expression=None):
     tags = {'frame': frame}
     if view:
         tags['view'] = view
+    if key == 'smile':
+        tags['expression'] = '微笑'
     if key in PROP:
         tags['prop'] = PROP[key]
     if expression:
@@ -39,9 +42,12 @@ def suggest(rows, require_prop):
     emotions = list(dict.fromkeys(r['tags']['expression'] for r in rows
                     if r['holdout'] and r['tags']['expression'] in EXPRESSIONS
                     and r['tags']['expression'] not in known))
+    need_smile = any(r['holdout'] and r['tags']['expression'] == '微笑' for r in rows)
     result = []
     for key in SLOTS:
         if key == 'correct' or (key in PROP and not require_prop):
+            continue
+        if key == 'smile' and not need_smile:
             continue
         tags = target(key)['tags']
         if key in PROP and any(t['prop'] == PROP[key] for t in training):

@@ -48,6 +48,7 @@ from .assets import (
 )
 
 from .audio import (
+    AudioDeskOut, AudioLevelIn, AudioMixIn, AudioAuditionIn,
     AudioClipIn, AudioClipUpdateIn, AudioClipOut, AudioCapabilitiesOut,
     AudioBatchTtsIn, AudioBatchTtsOut, AudioLipSyncIn, AudioLipSyncOut
 )
@@ -145,7 +146,7 @@ from .model_center import (
 )
 
 from .pipeline import (
-    PipelineRunIn, PipelineCancelIn, PipelineNodeOut, PipelineEventOut,
+    PipelinePlan, PipelineRunIn, PipelineCancelIn, PipelineNodeOut, PipelineEventOut,
     PipelineProgressOut, PipelineRunOut, PipelineRunSummaryOut, PipelineTemplateNodeOut,
     PipelineTemplateOut, JobReviewOut, PipelinePreflightOut
 )
@@ -199,7 +200,34 @@ from .workbench import (
     WorkbenchCounts, WorkbenchProject, WorkbenchThroughput, WorkbenchOut
 )
 
+from .flute import FLUTE_STATES, FluteAssemble, FluteBoardEdit, FluteSegment, FluteSlot, FluteStyle, flute_stages
+from .shot_workflows import (
+    ShotWorkflowBlock,
+    ShotWorkflowStage,
+    ShotWorkflowDefinition,
+    ShotWorkflowPreset,
+    ShotWorkflowUpdate,
+    ShotWorkflowPreview,
+    default_shot_stage,
+    shot_workflow_catalog,
+    SHOT_WORKFLOW_MODELS,
+    SHOT_WORKFLOW_SOURCES,
+    SHOT_WORKFLOW_STYLES,
+)
+
 __all__ = [
+    "FLUTE_STATES", "FluteAssemble", "FluteBoardEdit", "FluteSegment", "FluteSlot", "FluteStyle", "flute_stages",
+    "ShotWorkflowBlock",
+    "ShotWorkflowStage",
+    "ShotWorkflowDefinition",
+    "ShotWorkflowPreset",
+    "ShotWorkflowUpdate",
+    "ShotWorkflowPreview",
+    "default_shot_stage",
+    "shot_workflow_catalog",
+    "SHOT_WORKFLOW_MODELS",
+    "SHOT_WORKFLOW_SOURCES",
+    "SHOT_WORKFLOW_STYLES",
     "StoryId", "StoryEntry", "StoryUpdate",
     "BoardImport", "FrameTarget", "KeyframeGuide",
     "MAX_FRAMES", "MAX_ID", "SegmentRange", "SegmentPlan", "SegmentReplacement", "SegmentSource", "SegmentTarget",
@@ -251,6 +279,7 @@ __all__ = [
     "AudioBatchTtsIn",
     "AudioBatchTtsOut",
     "AudioCapabilitiesOut",
+    "AudioDeskOut", "AudioLevelIn", "AudioMixIn", "AudioAuditionIn",
     "AudioClipIn",
     "AudioClipOut",
     "AudioClipUpdateIn",
@@ -367,6 +396,7 @@ __all__ = [
     "PipelineEventOut",
     "PipelineNodeOut",
     "PipelineProgressOut",
+    "PipelinePlan",
     "PipelineRunIn",
     "PipelineRunOut",
     "PipelineRunSummaryOut",

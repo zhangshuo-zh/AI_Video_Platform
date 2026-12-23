@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, status as http_status
 
 import access
 import pipeline
+import precheck
 from deps import require_permission
 from models import (PipelineCancelIn, PipelinePreflightOut, PipelineRunIn,
                     PipelineRunOut, PipelineRunSummaryOut, PipelineTemplateOut)
@@ -88,7 +89,19 @@ def preflight(project_id: int, episode_id: int, template_id: int | None = None,
     让人在按下「开始生产」之前就看到缺什么。
     """
     access.ensure(user, project_id, "read")
-    return pipeline.preflight(project_id, episode_id, template_id)
+    return _wrap(pipeline.preflight, project_id, episode_id, template_id)
+
+
+@router.post("/projects/{project_id}/pipeline/preview", response_model=PipelinePreflightOut)
+def preview_pipeline(project_id: int, payload: PipelineRunIn,
+                     user=Depends(require_permission("job:submit"))) -> dict:
+    """只读展开本次镜头依赖与预算，长计划放在正文，避免截断。"""
+    access.ensure(user, project_id, "read")
+    check = _wrap(pipeline.preflight, project_id, payload.episode_id, payload.template_id,
+                  plan=payload.plan.model_dump() if payload.plan else None)
+    detail = precheck.describe_episode(check, check["info"].get("available_shots", []))
+    return {**check, "items": detail["items"], "can_start": bool(
+        detail["can_start"] and check["info"].get("preview_version"))}
 
 
 @router.post("/projects/{project_id}/pipeline/runs", response_model=PipelineRunOut,
@@ -99,7 +112,9 @@ def create_run(project_id: int, payload: PipelineRunIn,
     access.ensure(user, project_id, "write")
     view = _wrap(pipeline.create_run, project_id, payload.episode_id,
                  payload.template_id, user["id"],
-                 (payload.idempotency_key or "").strip() or None)
+                 (payload.idempotency_key or "").strip() or None,
+                 plan=payload.plan.model_dump() if payload.plan else None,
+                 preview_version=payload.preview_version)
     return PipelineRunOut(**view)
 
 

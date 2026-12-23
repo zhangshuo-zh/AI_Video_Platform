@@ -146,24 +146,42 @@ def prepare_composition(project_id: int, episode_id: int, *, params: dict | None
         if cut_copy or shot_jobs is not None:
             raise CompositionInvalid("问题返工请按当前工作版合成")
         timeline["rework"] = params["rework"]
+    if params.get("sidecar_path"):
+        from composition import subtitles
+
+        if subtitle_path or (cut_copy and cut_copy.get("reuse_subtitles", True)):
+            raise CompositionInvalid("请只选一种字幕来源，随包字幕不能与烧录或沿用原版同时使用")
+        try:
+            timeline["draft_srt"] = subtitles.project_srt(
+                project_id, params["sidecar_path"], timeline["total_duration_ms"])
+        except subtitles.SubtitleInvalid as exc:
+            raise CompositionInvalid(exc.message) from exc
     frozen = _params(params, timeline)
+    if params.get("force_full"):
+        frozen["force_full"] = True
     frozen["source_audio"] = source_audio
     if cut_copy:
         frozen["cut_copy"] = cut_copy
     audio_gains = params.get("audio_gains_db")
-    if audio_gains is not None or foley_revision or originals:
+    adjusted = any(c.get("clip_gain_db") or c.get("offset_ms") for c in timeline["audio"])
+    if audio_gains is not None or foley_revision or originals or adjusted:
         from schemas.composition import CompositionAudioGains
 
         gains = CompositionAudioGains.model_validate(audio_gains or {}).model_dump()
         frozen["audio_gains_db"] = gains
         for clip in timeline["audio"]:
             if clip["kind"] in gains:
-                clip["gain_db"] = gains[clip["kind"]]
+                clip["gain_db"] = gains[clip["kind"]] + clip.get("clip_gain_db", 0)
     if cut_copy and expected:
         from composition.versions import draft_digest
 
         if expected != draft_digest(timeline, frozen):
             raise CompositionConflict("选片、剪点或混音在预览后已更改，请重新核对副本")
+    if params.get("expected_timeline"):
+        from composition.versions import draft_digest
+
+        if params["expected_timeline"] != draft_digest(timeline, frozen):
+            raise CompositionConflict("选片、剪辑、音轨或字幕已变化，请重新检查后再合成")
     return episode, timeline, frozen
 
 
@@ -415,7 +433,11 @@ def _view(row, job, status, *, include_timeline: bool) -> dict:
             if isinstance(report, dict):
                 out["render"] = {key: report[key] for key in (
                     "mode", "base_id", "base_version", "encoded", "reused", "audio", "reason") if key in report}
-        timeline.pop("draft_srt", None)
+        from composition.subtitles import cue_intervals
+
+        draft = timeline.pop("draft_srt", None)
+        if draft and not timeline.get("subtitles"):
+            timeline["package_cues"] = cue_intervals(draft)[0]
         subtitle_items = [{key: value for key, value in item.items() if key != "text"}
                           for item in timeline.get("subtitles") or []]
         out["timeline"] = {**timeline, "subtitles": subtitle_items}

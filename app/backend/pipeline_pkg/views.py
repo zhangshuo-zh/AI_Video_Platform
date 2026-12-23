@@ -81,14 +81,14 @@ def node_view(row, by_key: dict, run=None, job=None) -> dict:
         output = json.loads(node["output_json"] or "{}")
     except ValueError:
         output = {}
+    try:
+        scope = json.loads(node.get("input_json") or "{}")
+        scope = scope if isinstance(scope, dict) else {}
+    except (TypeError, ValueError):
+        scope = {}
     review_job_id = None
     if node["node_type"] in REVIEW_NODES and node["node_type"] != "human_gate":
-        try:
-            node_input = json.loads(node["input_json"] or "{}")
-            if isinstance(node_input, dict):
-                review_job_id = node_input.get("job_id")
-        except ValueError:
-            pass
+        review_job_id = scope.get("job_id")
     # 没有 run 就没有判定依据（取消位挂在 run 上）——这时宁可不摆钮，
     # 也不给界面一个"看着能点、点了被接口拒"的字段。
     hint = retry_gate(node, run, job) if run is not None else "读不到这条运行，先刷新页面"
@@ -99,6 +99,7 @@ def node_view(row, by_key: dict, run=None, job=None) -> dict:
         "status": display,
         "status_label": NODE_STATUS_LABELS.get(display, display),
         "stored_status": node["status"],
+        "shot_id": scope.get("shot_id"), "shot_seq": scope.get("shot_seq"),
         "depends_on": json.loads(node["depends_on_json"] or "[]"),
         "job_id": node["job_id"],
         "job_status": job["status"] if job else None,
@@ -152,6 +153,7 @@ def run_view(run_id: int, *, with_events: bool = True) -> dict:
                      "percent": round(done * 100.0 / total, 1) if total else 0.0},
         "shots": len(snapshot.get("shots") or []),
         "document": snapshot.get("document"),
+        "plan": snapshot.get("plan"), "budget": snapshot.get("budget"),
         # 一格一条 Job 是这条详情页最主要的浪费：16 节就是 16 趟回库，
         # 而这一页是人盯着推进、会反复刷的那一页。一次按 id 批量取完再分发。
         "nodes": [node_view(row, by_key, run,

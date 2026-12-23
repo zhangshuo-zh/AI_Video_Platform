@@ -46,6 +46,7 @@ class JobSubmitIn(BaseModel):
     project_id: int
     episode_id: int | None = None
     shot_id: int | None = None
+    expected_shot_revision: int | None = Field(default=None, strict=True, gt=0, le=2**53 - 1)
     capability: Literal["text", "image", "video", "tts", "music"]
     # 不传执行方式就走这一类的默认轨；传了就必须三件一起给（方式/供应商/模型），
     # 不允许"给了 provider 却让平台自己猜后端"。
@@ -76,6 +77,8 @@ class JobOut(BaseModel):
     project_id: int | None
     episode_id: int | None
     shot_id: int | None
+    episode_seq: int | None = None
+    shot_seq: int | None = None
     capability: str
     capability_label: str
     kind: str
@@ -144,6 +147,8 @@ class JobOut(BaseModel):
         return cls(
             id=row["id"], project_id=row["project_id"],
             episode_id=row["episode_id"], shot_id=row["shot_id"],
+            episode_seq=row["episode_seq"] if "episode_seq" in keys else None,
+            shot_seq=row["shot_seq"] if "shot_seq" in keys else None,
             capability=row["capability"],
             capability_label=CAPABILITIES.get(row["capability"], row["capability"]),
             kind=row["kind"],

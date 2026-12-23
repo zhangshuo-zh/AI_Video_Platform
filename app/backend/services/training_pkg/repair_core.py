@@ -7,7 +7,7 @@ from typing import Literal
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import local_render, prop_geometry, prop_layers, prop_parts, training_images
+from . import local_render, prop_geometry, prop_layers, prop_parts, repair_evidence, training_images
 from .prop_geometry import Points
 
 SIZE = 640
@@ -152,7 +152,13 @@ def prepare(original, edit, reference=None, *, evidence=None):
             matte.paste(0, offset, protected)
             if evidence is not None and edit.part:
                 evidence["locked"] = protected.histogram()[255]
+    return resize_inputs(crop, matte)
+
+
+def resize_inputs(crop, matte):
+    """Encode both polygon and disconnected masks at the model's native resolution."""
     crop.info.clear()
+    matte.info.clear()
     return (crop.resize((SIZE, SIZE), Image.Resampling.LANCZOS),
             matte.resize((SIZE, SIZE), Image.Resampling.NEAREST).convert('RGB'))
 
@@ -172,9 +178,17 @@ def graph(edit, base, adapter=None, *, source='__UPLOADED_IMAGE__', mask='__CONT
 
 def merge(original, edit, patch, reference=None):
     """Discard the entire VAE round-trip outside the selection, including the feather fringe."""
+    bounds, mask, _ = region(original.size, edit, original)
+    result = merge_mask(original, bounds, mask, patch)
+    if edit.guide and edit.guide.lock:
+        detail, protected = _locked(edit, reference, mask, original.size)
+        result.paste(detail, bounds[:2], protected)
+    return result
+
+
+def merge_mask(original, bounds, mask, patch):
     if patch.size != (SIZE, SIZE):
         raise ValueError('局部重绘返回画布尺寸错误')
-    bounds, mask, _ = region(original.size, edit, original)
     x, y, right, bottom = context(original.size, bounds)
     area = patch.resize((right-x, bottom-y), Image.Resampling.LANCZOS)
     part = area.crop((bounds[0]-x, bounds[1]-y, bounds[2]-x, bounds[3]-y))
@@ -184,9 +198,6 @@ def merge(original, edit, patch, reference=None):
     feather = expanded.filter(ImageFilter.GaussianBlur(radius)).crop((20, 20, 20+mask.width, 20+mask.height))
     result = original.copy()
     result.paste(part, bounds[:2], ImageChops.multiply(feather, mask))
-    if edit.guide and edit.guide.lock:
-        detail, protected = _locked(edit, reference, mask, original.size)
-        result.paste(detail, bounds[:2], protected)
     result.info.clear()
     return result
 
@@ -212,7 +223,6 @@ def compare(original, result, edit, reference=None):
         if Image.composite(diff, Image.new('RGB', mask.size), protected).getbbox():
             raise ValueError('参考细节锁定区域发生变化，不能采用')
         locked = protected.histogram()[255]
-    red, green, blue = area.split()
-    changed = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+    changed = repair_evidence.channel_max(area)
     return dict(**({"layers": prop_layers.counts(layers)} if layers else {}), **({"covered": covered} if covered else {}), bounds=list(bounds), context=list(context(original.size, bounds)), size=list(original.size),
                 changed=mask.width*mask.height-changed.histogram()[0], selected=mask.histogram()[255], outside=0, locked=locked)

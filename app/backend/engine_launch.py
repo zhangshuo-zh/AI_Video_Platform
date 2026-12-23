@@ -36,6 +36,15 @@ from log import get_logger as _get_logger
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
+def local_instance(row) -> bool:
+    """回环也可能是云主机隧道。旧版无部署信息的本机实例保留控制能力。"""
+    provider = row["cloud_provider"]
+    if provider == "manual" and (row["external_instance_id"] or row["gpu_name"] or row["vram_gb"]
+                                 or row["hourly_price_micros"] is not None):
+        return False
+    return provider in {"manual", "local"} and is_local_endpoint(row["endpoint"])
+
+
 def is_local_endpoint(endpoint: str) -> bool:
     """判断实例端点是否指向本机回环地址；远程/云端隧道节点禁止触发本机进程启停。"""
     try:

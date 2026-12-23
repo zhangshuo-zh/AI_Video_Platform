@@ -19,6 +19,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 import access
+from fastapi import Path as PathParam
+from composition import hand_quality
+from repositories import hand_samples
 import pilots
 import jobfiles
 from starlette.responses import FileResponse, Response
@@ -27,7 +30,8 @@ from composition.media_response import TemporaryMediaResponse
 from composition.visual_regions import Region
 from composition import foley_store, quality, visual_report, visual_references, visual_library
 from services.asset_vision_transport import _VisionError
-from composition import exporter
+from composition import delivery, exporter
+from repositories import deliveries
 from composition import service as composition_service
 from composition import subtitles
 from composition.subtitles import MAX_SUBTITLE_BYTES
@@ -202,6 +206,69 @@ def remove_sample(project_id: int, sample_id: int, request: Request, user=Depend
     return {"removed": sample_id}
 
 
+HandId = Annotated[int, PathParam(gt=0, le=2**63-1)]
+HandReuse = Annotated[int | None, Form(gt=0, le=2**63-1)]
+
+
+def _hand_access(project_id, user, request, write=False):
+    _require_sample(request, write=write)
+    access.ensure(user, project_id, "write" if write else "read")
+
+
+def _hand_call(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/quality/hand-samples")
+def hand_library(project_id: HandId, request: Request, response: Response,
+                 user=Depends(require_permission("job:read"))):
+    _hand_access(project_id, user, request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return dict(items=hand_samples.list_for(project_id))
+
+
+@router.get("/projects/{project_id}/quality/hand-samples/{key}/{kind}")
+def hand_image(project_id: HandId, key: HandId, kind: Literal["source", "focus", "proposal"],
+               request: Request, user=Depends(require_permission("job:read"))):
+    _hand_access(project_id, user, request)
+    row = hand_samples.get(project_id, key)
+    if not row or not row[kind]:
+        raise HTTPException(404, "手部样本图不存在")
+    return Response(row[kind], media_type="image/png",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/projects/{project_id}/quality/hand-samples")
+def record_hand(project_id: HandId, request: Request, file: UploadFile,
+                title: Annotated[str, Form(min_length=1, max_length=100)],
+                focus: UploadFile | None = None, reference: UploadFile | None = None,
+                reuse: HandReuse = None, user=Depends(require_permission("review:sign"))):
+    _hand_access(project_id, user, request, True)
+    key = _hand_call(hand_quality.record, project_id, user, title, file, focus, reference, reuse)
+    return dict(id=key)
+
+
+@router.delete("/projects/{project_id}/quality/hand-samples/{key}")
+def remove_hand(project_id: HandId, key: HandId, request: Request,
+                user=Depends(require_permission("review:sign"))):
+    _hand_access(project_id, user, request, True)
+    if not hand_samples.remove(project_id, key):
+        raise HTTPException(404, "手部样本不存在")
+    return dict(removed=key)
+
+
+@router.post("/projects/{project_id}/quality/hand-check")
+def check_hands(project_id: HandId, request: Request, file: UploadFile, response: Response,
+                reference: UploadFile | None = None, reuse: HandReuse = None,
+                user=Depends(require_permission("review:sign"))):
+    _hand_access(project_id, user, request, True)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _hand_call(hand_quality.check_video, project_id, user, file, reference, reuse)
+
+
 @router.post("/compositions/{composition_id}/quality/confirm")
 def confirm_delivery(composition_id: int, payload: QualityConfirmation, request: Request,
                      user=Depends(require_permission("review:sign"))):
@@ -224,11 +291,33 @@ def _composition_detail(view: dict, request: Request) -> CompositionOut:
 def _options(payload: CompositionIn) -> dict:
     # 副本仅用用户显式修改的参数覆盖历史混音、帧率与分辨率。
     options = payload.model_dump(exclude={"episode_id", "subtitle_path", "idempotency_key"})
+    for key in ("force_full", "expected_timeline", "sidecar_path"):
+        if not options.get(key):
+            options.pop(key, None)
     if not payload.rework:
         options.pop("rework", None)
     if payload.cut_copy:
         options = {k: v for k, v in options.items() if k in payload.model_fields_set}
     return options
+
+
+@router.post("/projects/{project_id}/composition-plan")
+def composition_plan(project_id: int, payload: CompositionIn, request: Request,
+                     user=Depends(require_permission("job:read"))) -> dict:
+    """冻结前只读试算，返回范围与快照摘要，避免直接暴露文件路径。"""
+    from composition.incremental import forecast
+    from composition.versions import draft_digest
+
+    access.ensure(user, project_id, "read")
+    if payload.rework and (not pilots.enabled("review_issues") or "review:read" not in request.state.permissions):
+        raise HTTPException(403, "需要审核问题的读取权限")
+    _, timeline, params = _wrap(composition_service.prepare_composition, project_id, payload.episode_id,
+                                params=_options(payload), subtitle_path=payload.subtitle_path)
+    return {"digest": draft_digest(timeline, params), "render": forecast(timeline, params),
+            "duration_ms": timeline["total_duration_ms"], "shots": len(timeline["shots"]),
+            "width": params["width"], "height": params["height"], "fps": params["fps"],
+            "audio": len(timeline.get("audio", [])),
+            "titles": "burn" if timeline.get("subtitles") else "package" if timeline.get("draft_srt") else "none"}
 
 
 @router.post("/projects/{project_id}/compositions",
@@ -290,6 +379,39 @@ def compare_composition(composition_id: int, payload: CutCompareIn,
     return {**result, "digest": draft_digest(after, new_params), **difference(before, after, params, new_params)}
 
 
+@router.get("/compositions/{composition_id}/delivery")
+def delivery_desk(composition_id: int, user=Depends(require_permission("job:read"))):
+    return _wrap(delivery.desk, _quality_row(composition_id, user, "read"))
+
+
+@router.post("/compositions/{composition_id}/deliveries")
+def make_delivery(composition_id: int, payload: delivery.DeliveryRequest, request: Request,
+                  user=Depends(require_permission("job:read"))):
+    if not _can_check(request):
+        raise HTTPException(403, "需要提交作业或审核签字权限")
+    row = _quality_row(composition_id, user, "write")
+    permission = "job:submit" if "job:submit" in request.state.permissions else "review:sign"
+    try:
+        return _wrap(delivery.create, row, payload, user["id"], permission)
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC:
+            raise HTTPException(507, "交付空间不足，请减少导出规格或释放空间") from exc
+        raise HTTPException(409, "无法写入交付目录，请检查文件和存储") from exc
+
+
+@router.get("/deliveries/{package_id}/package.zip")
+def download_delivery(package_id: int, user=Depends(require_permission("job:read"))):
+    package = deliveries.get(package_id)
+    if not package:
+        raise HTTPException(404, "交付包不存在")
+    row = _quality_row(package["composition_id"], user, "read")
+    if package["project_id"] != row["project_id"] or package["episode_id"] != row["episode_id"]:
+        raise HTTPException(404, "交付包不存在")
+    path, name = _wrap(delivery.download, package, row)
+    return FileResponse(path, media_type="application/zip", filename=name,
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
 _export_slots = BoundedSemaphore(2)
 
 
@@ -329,9 +451,16 @@ def list_subtitles(project_id: int, user=Depends(require_permission("job:read"))
 
 
 @router.get("/projects/{project_id}/composition-subtitles/download", response_class=Response)
-def download_subtitle(project_id: int, path: str, user=Depends(require_permission("job:read"))):
+def download_subtitle(project_id: int, path: str, user=Depends(require_permission("job:read")), cues: bool = False):
     """独立下载本项目 SRT/VTT，无需本机 FFmpeg 具备字幕烧录能力。"""
     access.ensure(user, project_id, "read")
+    if cues:
+        from fastapi.responses import JSONResponse
+
+        try:
+            return JSONResponse({"cues": subtitles.project_cues(project_id, path)}, headers={"Cache-Control": "no-store"})
+        except subtitles.SubtitleInvalid as exc:
+            raise HTTPException(status_code=422, detail=exc.message) from exc
     target = jobfiles.resolve_subtitle(project_id, path)
     if target is None or jobfiles.relative(target) != f"subtitles/{project_id}/{target.name}":
         raise HTTPException(status_code=404, detail="这份字幕不在了")
@@ -359,10 +488,8 @@ def upload_subtitle(project_id: int, file: UploadFile = File(...),
         suffix = subtitles.check(file.filename or "", content)
     except subtitles.SubtitleInvalid as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
-    # 保存的返回值（相对路径）不单独回给前端：`_subtitle_out()` 已经把
-    # 这一集现有的全部字幕列了一遍，多回一条"刚存的那个"是第二份口径。
-    jobfiles.save_subtitle(project_id, content[:MAX_SUBTITLE_BYTES], suffix)
-    return _subtitle_out(project_id)
+    saved = jobfiles.save_subtitle(project_id, content[:MAX_SUBTITLE_BYTES], suffix)
+    return _subtitle_out(project_id).model_copy(update={"generated_path": saved})
 
 
 @router.delete("/projects/{project_id}/composition-subtitles",

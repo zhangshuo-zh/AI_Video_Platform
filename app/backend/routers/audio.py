@@ -3,7 +3,7 @@
 音频中心不建第二条队列：提交素材时只落一条 job，执行仍由同一个 worker。
 这一页负责"这条台词/音乐属于哪一集哪一镜"，以及作业成功后把产物路径抄回来。
 """
-from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile, status as http_status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Request, Response, UploadFile, status as http_status
 
 import access
 import services
@@ -11,6 +11,7 @@ from deps import require_permission
 from models import (AudioBatchTtsIn, AudioBatchTtsOut, AudioCapabilitiesOut,
                     AudioClipIn, AudioClipOut, AudioClipUpdateIn,
                     AudioLipSyncIn, AudioLipSyncOut)
+from models import AudioAuditionIn, AudioDeskOut, AudioMixIn
 from repositories.audio import clips
 from repositories.content import episodes, shots
 
@@ -161,3 +162,42 @@ def delete_clip(clip_id: int,
     row = _clip(clip_id, user, "write")
     clips.delete(clip_id)
     services.cleanup_uploaded_audio(row)
+
+
+@router.get("/projects/{project_id}/episodes/{episode_id}/audio/desk", response_model=AudioDeskOut,
+            dependencies=[Depends(require_permission("doc:read"))])
+def desk(project_id: int, episode_id: int, request: Request,
+         user=Depends(require_permission("audio:read"))) -> dict:
+    access.ensure(user, project_id, "read")
+    _check_links(project_id, episode_id, None)
+    try:
+        return services.audio_overview(project_id, episode_id, request.state.permissions)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/projects/{project_id}/episodes/{episode_id}/audio/mix", response_model=list[AudioClipOut])
+def mix(project_id: int, episode_id: int, payload: AudioMixIn,
+        user=Depends(require_permission("audio:write"))) -> list[AudioClipOut]:
+    access.ensure(user, project_id, "write")
+    _check_links(project_id, episode_id, None)
+    if len({c.clip_id for c in payload.changes}) != len(payload.changes):
+        raise HTTPException(422, "每条音轨只能指定一次")
+    try:
+        rows = clips.mix(project_id, episode_id, payload.changes)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return [AudioClipOut(**services.audio_clip_view(row)) for row in rows]
+
+
+@router.post("/projects/{project_id}/episodes/{episode_id}/audio/audition", response_class=Response,
+             dependencies=[Depends(require_permission("doc:read")), Depends(require_permission("job:read"))])
+def audition(project_id: int, episode_id: int, payload: AudioAuditionIn, request: Request,
+             user=Depends(require_permission("audio:read"))) -> Response:
+    access.ensure(user, project_id, "read")
+    _check_links(project_id, episode_id, None)
+    try:
+        data = services.audio_audition(project_id, episode_id, request.state.permissions, payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(data, media_type="audio/wav", headers={"Cache-Control": "private, no-store"})

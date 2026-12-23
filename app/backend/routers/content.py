@@ -219,6 +219,15 @@ def save_shot_cut(shot_id: int, payload: ShotCutIn, user=Depends(require_permiss
     return _content_call(save, int(project["id"]), shot_id, payload)
 
 
+@router.post("/shots/{shot_id}/cut/history/{version}/restore")
+def restore_shot_cut(shot_id: int, version: int, expected_revision: int = Body(embed=True, gt=0, strict=True),
+                     user=Depends(require_permission("doc:write"))) -> dict:
+    from composition.cuts import restore
+
+    project = ensure_by("shot", shot_id, user, "write", "镜头")
+    return _content_call(restore, int(project["id"]), shot_id, version, expected_revision)
+
+
 @router.put("/shots/{shot_id}", response_model=ShotOut)
 def update_shot(shot_id: int, payload: ShotUpdateIn,
                 user=Depends(require_permission("doc:write"))) -> ShotOut:

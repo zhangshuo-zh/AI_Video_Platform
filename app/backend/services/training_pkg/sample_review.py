@@ -14,7 +14,7 @@ import managed_storage as fs
 from db import transaction
 from repositories import training_props, training_supplements as repo
 from services.asset_vision_transport import _VisionError
-from . import prop_parts, dataset_labels, sample_fill as fill, training_images as images
+from . import pose_control, profile_review, prop_parts, dataset_labels, sample_fill as fill, training_images as images
 
 ACTIVE = {'queued', 'starting', 'running', 'cancel_requested'}
 DIMENSIONS = ('identity', 'pose', 'costume', 'prop')
@@ -38,6 +38,7 @@ class Decision(BaseModel):
     action: Literal['approve', 'reject']
     proof: str | None = Field(default=None, pattern='^[0-9a-f]{64}$')
     checked: set[Literal['identity', 'pose', 'costume', 'prop']] = Field(default_factory=set)
+    profile_checked: set[Literal['people', 'direction', 'mount']] = Field(default_factory=set)
     note: str = Field(default='', max_length=300)
 
 
@@ -64,7 +65,7 @@ def overview(project):
         available = prop_parts.visible(catalog, row) if row['status'] == 'pending' else []
         items.append(dict(templates=available, repair=repair, repair_count=sum(v['action']=='adopt' for v in versions),
                           repair_refs=list(spec.get('repair_refs', spec['sources'])) if row['status']=='pending' else [],
-                          identity=summary, id=row['id'], asset=row['asset_id'], name=row['name'], slot=row['slot'],
+                          constraints=spec.get('constraints'), identity=summary, id=row['id'], asset=row['asset_id'], name=row['name'], slot=row['slot'],
                           label=spec['label'], pose=spec.get('control', {}).get('mode', 'none'),
                           anchor=spec['anchor'], guide=spec['guide'], ref=row['ref'],
                           status=row['status'], job=row['job_id'], job_status=row['job_status'],
@@ -111,16 +112,25 @@ def inspect(project, key, actor, body):
     spec = row['spec']
     address = images.resolve(body.model)
     fields = dict.fromkeys(DIMENSIONS, STATES)
-    profile = None
+    profile = special = None
     encoded = images.jpeg(image)
     try:
         dims = images.recognize(address, [images.jpeg(anchor), encoded],
                                 INSTRUCTION + spec['prompt'] + ' / ' + spec['guide'], fields, time.monotonic() + 110)
-        if spec['slot'] in ('left', 'right') and dims['pose'] == 'match':
+        if spec.get('constraints'):
+            special = profile_review.inspect(address, encoded, spec['slot'], spec['constraints']['attributes']['hip'],
+                                             time.monotonic() + 110)
+            if spec.get('depth_ref'):
+                depth = pose_control.verified_depth(row['asset_id'], spec['depth_ref'], spec['control']['depth'])
+                profile_review.align(special, image, depth)
+            profile_review.merge(dims, special)
+        elif spec['slot'] in ('left', 'right') and dims['pose'] == 'match':
             dims['pose'], profile = dataset_labels.check_profile(address, encoded, spec['slot'], time.monotonic() + 110)
     except _VisionError as exc:
         raise ValueError('本机视觉模型暂时无法审核，可重试或逐图目视核对') from exc
     report = dict(model=address[1], dimensions=dims, proof=body.proof, actor=actor)
+    if special:
+        report['special'] = special
     if profile:
         report['profile'] = profile
     with transaction() as c:
@@ -140,6 +150,8 @@ def decide(project, key, actor, body):
     if approve:
         if body.checked != set(DIMENSIONS):
             raise ValueError('请逐项核对角色、姿态、服装与道具挂点或遮挡')
+        if spec.get('constraints') and body.profile_checked != {'people', 'direction', 'mount'}:
+            raise ValueError('还需逐项确认单人、朝向和佩剑挂点')
         inspection = json.loads(row['inspected_json'] or 'null')
         if inspection and (inspection['proof'] != body.proof or
                            (set(inspection['dimensions'].values()) != {'match'} and not body.note)):
@@ -153,7 +165,9 @@ def decide(project, key, actor, body):
     storage = fill.store_png(row['asset_id'], image) if copy else nullcontext(row['ref'])
     with storage as ref, transaction() as c:
         fill.authorize(project, actor)
-        pending(project, key)
+        current = pending(project, key)
+        if current['spec_json'] != row['spec_json'] or (approve and current['inspected_json'] != row['inspected_json']):
+            raise ValueError('审核依据已变化，请刷新后重新核对')
         if approve:
             accepted = [r for r in repo.rows(project, approved=True) if r['asset_id'] == row['asset_id']]
             if any(r['proof'] == body.proof for r in accepted):

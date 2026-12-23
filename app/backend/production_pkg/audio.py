@@ -135,19 +135,13 @@ def audio_status_view() -> dict:
         row("narration", "旁白", "tts", "VoxCPM2"),
         row("music", "背景音乐", "music", "ACE-Step 1.5"),
         row("sfx", "音效", "", "（无）"),
-        row("lipsync", "口型同步", "", "（设计里是 Rhubarb viseme 分层）",
+        row("lipsync", "口型动画", "", "（设计里是 Rhubarb viseme 分层）",
             can_register=False),
     ]
     ready = [r for r in rows if r["can_submit"]]
     return {
         "rows": rows,
         "any_wired": bool(ready),
-        "note": ("四类里有 " + str(len(ready)) + " 类已经能提交执行" if ready else
-                 "今天音频这一腿没有一类能真正执行：能登记台词与素材归属，"
-                 "但配音／音乐／音效／口型的执行都还没接线。"
-                 "所以这几页不给「提交」按钮——给了就是让人点一次失败一次。")
-        # `ready` 为空只说明「没有一类能提交」：可能是默认轨没配、health 不 ok，
-        # 也可能是执行没接线（见上面 `can_submit` 的三个条件）。上面那句兜底
-        # 把三种情况一并说成"执行还没接线"，是沿用旧口径的措辞，别当成现算结论；
-        # 逐类的真实缺口在每行 `missing` / `why` 里，看那两列才不会误判。
+        "note": (f"{len(ready)} 类音频已经能提交执行。" if ready else
+                 "当前音频生成没有一类能真正执行。仍可登记台词、导入录音、混音和合并音画。")
     }

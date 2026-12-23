@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -7,15 +7,30 @@ from .jobs import JobArtifactOut
 
 # ---------- 产线中心（0026／阶段 B） ----------
 
+_ShotId = Annotated[int, Field(strict=True, gt=0, le=9007199254740991)]
+
+
+class PipelinePlan(BaseModel):
+    """只允许选择镜头、追加跨镜等待与试算单价，不能覆盖模板参数。"""
+    model_config = ConfigDict(extra="forbid")
+    shot_ids: list[_ShotId] | None = Field(default=None, min_length=1, max_length=2000)
+    shot_dependencies: dict[str, list[_ShotId]] = Field(default_factory=dict, max_length=2000)
+    hourly_fen: int | None = Field(default=None, strict=True, gt=0, le=10000000)
+    seconds_per_job: dict[str, Annotated[int, Field(strict=True, gt=0, le=86400)]] = Field(
+        default_factory=dict, max_length=32)
+
+
 class PipelineRunIn(BaseModel):
     """发起一次生产运行。
 
-    只收三样：哪一集、用哪个模板、以及防连点的幂等键。
+    可按镜头编排，并携带预览版本和防连点的幂等键。
     提示词、参数与模型档都不在这里传——它们由模板与项目现有配置决定，
     运行开始时冻结进快照；让人在"开始生产"这一屏改参数，等于每次都要重新审一遍流程。
     """
     episode_id: int
     template_id: int
+    plan: PipelinePlan | None = None
+    preview_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     idempotency_key: str | None = Field(default=None, max_length=120)
 
 
@@ -43,6 +58,8 @@ class PipelineNodeOut(BaseModel):
     status: str
     status_label: str
     stored_status: str
+    shot_id: int | None = None
+    shot_seq: int | None = None
     depends_on: list[str] = []
     job_id: int | None = None
     job_status: str | None = None
@@ -111,6 +128,8 @@ class PipelineRunOut(BaseModel):
     progress: PipelineProgressOut
     shots: int = 0
     document: dict | None = None
+    plan: dict | None = None
+    budget: dict | None = None
     nodes: list[PipelineNodeOut] = []
     events: list[PipelineEventOut] = []
     # 事件中文名由服务端下发（`pipeline.EVENT_LABELS`）。原来只住在界面，
@@ -188,6 +207,10 @@ class JobReviewOut(BaseModel):
     model_code: str
     episode_id: int | None = None
     episode_title: str = ""
+    episode_seq: int | None = None
+    rework_of_job_id: int | None = None
+    pending_issues: int = 0
+    dispatched_issues: int = 0
     shot_id: int | None = None
     shot_seq: int | None = None
     status: str

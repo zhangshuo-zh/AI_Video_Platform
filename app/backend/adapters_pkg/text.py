@@ -35,7 +35,7 @@ _OLLAMA = Adapter(
         ModelSpec(
             code="qwen3:8b",
             label="Qwen3 8B（本机 Q4_K_M）",
-            note="本机 /api/tags 实测在册的唯一一档：5,225,388,164 字节、"
+            note="本机 /api/tags 实测在册：5,225,388,164 字节、"
                  "8.2B、Q4_K_M、上下文 40,960，capabilities=[completion, tools, thinking]。"
                  "换一档模型要在清单里另登记一行并重新实测，"
                  "不能拿这一行的参数表去跑没测过的档。",
@@ -53,6 +53,14 @@ _OLLAMA = Adapter(
                 Param("think", "bool", False,
                       note="关掉思考。这条默认值是量出来的：开着思考时"
                            "format(JSON schema) 会返回空 content"),
+            ),
+        ),
+        ModelSpec(
+            code="qwen3-vl:4b", label="Qwen3-VL 4B（本机文本）",
+            note="此档仅开放 Ollama 文本试用，看图仍走视觉质检或资产识别流程。",
+            params=(
+                Param("max_tokens", "int", 2048, 1, 2048, note="本机思考版也会消耗输出额度，上限太小可能没有正文"),
+                Param("temperature", "float", None, 0, 2),
             ),
         ),
     ),

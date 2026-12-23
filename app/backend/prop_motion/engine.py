@@ -10,7 +10,21 @@ import time
 import cv2 as cv
 import numpy as np
 
-from . import masks, optical
+from . import (
+    masks,
+    holder,
+    skeleton,
+    optical,
+    automatic,
+    seam,
+    temporal,
+    ornament,
+    raster,
+    detail,
+    scabbard,
+    identity,
+    texture,
+)
 
 
 def _spans(rows):
@@ -61,7 +75,39 @@ def _track(frames, track, amount):
     )
 
 
-def _paint(frame, i, refs, tracks, strength):
+def _measure(frames, spec, grip=None, observations=None):
+    paths, auto = automatic.measure(frames, spec, grip, observations)
+    tracks = {}
+    cuts = {j for i in auto["cuts"] for j in (i - 1, i)}
+    for part in spec["tracks"]:
+        key = part["component"]
+        raw, final, states = paths[key]
+        matched = [q if base is not None else None for q, base in zip(final, raw, strict=True)]
+        tracks[key] = dict(
+            component=key,
+            span=part["span"],
+            marks=[],
+            rows=_point_rows(raw, final, states, [None] * len(raw)),
+            raw_jitter=optical.jitter(raw, cuts),
+            smooth_jitter=optical.jitter(matched, cuts),
+        )
+    if "sheath" in tracks:
+        scabbard.taper(tracks["sheath"]["rows"], auto["cuts"])
+    return tracks, auto
+
+
+def _mouth(ref):
+    # Keep a full scabbard for lacquer sampling but only fit its top ferrule at the mouth.
+    texture, corners = ref
+    w = np.linalg.norm(corners[0] - corners[1])
+    length = np.linalg.norm(corners[0] - corners[-1])
+    visible = corners.copy()
+    edge = corners[:2][::-1]
+    visible[2:] = edge + (corners[2:] - edge) * min(1.0, 1.65 * w / max(length, 1.0))
+    return texture, visible
+
+
+def _paint(frame, i, refs, tracks, strength, auto=None):
     # Build a global front layer before compositing the first part. Another part cannot
     # paint over a protected finger, even if two fitted quadrilaterals overlap.
     result = frame.copy()
@@ -70,6 +116,20 @@ def _paint(frame, i, refs, tracks, strength):
     cloth = np.zeros_like(hands)
     painted = np.zeros_like(hands)
     regions = []
+    gap = auto["seams"][i] if auto else None
+    if gap:
+        q = temporal.rectangle(gap["center"], gap["unit"], 1.55 * gap["width"], gap["length"])
+        l, t = np.maximum(np.floor(q.min(axis=0)).astype(int) - 12, 0)
+        r, b = np.minimum(np.ceil(q.max(axis=0)).astype(int) + 13, frame.shape[:2][::-1])
+        region = (slice(t, b), slice(l, r))
+        shape, patch = seam.restore(frame[region], (l, t), gap, refs["sheath"])
+        skin, sleeve = masks.occlusion(
+            frame[region], shape, q - np.asarray([l, t], dtype=np.float32)
+        )
+        hands[region] |= skin
+        cloth[region] |= sleeve
+        gap.update(painted=0, before=0, after=0)
+        regions.append((gap, region, patch, shape))
     for key, track in tracks.items():
         row = track["rows"][i]
         if row["corners"] is None:
@@ -78,10 +138,40 @@ def _paint(frame, i, refs, tracks, strength):
         if row["state"] in ("review", "conflict"):
             cv.polylines(review, [np.asarray(quad, dtype=np.int32)], True, (255, 184, 53), 2)
             continue
-        region, patch, shape, hand, sleeve = masks.layer(frame, refs[key], quad)
+        view = row.get("reference", "main")
+        if view == "observe":
+            continue
+        ref = _mouth(refs[key]) if auto and key == "sheath" else refs[key]
+        if view != "main":
+            ref = refs[(key, row["sample"] if view == "sample" else view)]
+        if auto and key == "guard" and auto.get("support") and auto["support"][i] is not None:
+            surface = np.asarray(auto["support"][i], np.float32)
+            region, patch, shape, hand, sleeve = masks.layer(frame, ref, surface, quad)
+        else:
+            region, patch, shape, hand, sleeve = masks.layer(frame, ref, quad)
+        if auto:
+            offset = np.asarray([region[1].start, region[0].start], np.float32)
+            identity.constrain(frame[region], shape, quad - offset, row)
+            if auto.get("holder") and auto["mode"] == "swing":
+                holder.steel(shape, offset, auto["holder"][i])
+            # Keep the blade unpainted and do not stamp a gold fitting across a green robe.
+            r, g, b = cv.split(frame[region].astype(np.int16))
+            shape &= ~(
+                ((g > r * 1.6) & (g > b + 8) & (r < 75))
+                | ((b >= r - 13) & (b > 143) & (g > b - 16))
+            )
+        if auto and key == "guard" and auto.get("tones"):
+            patch = ornament.light(patch, shape, auto["tones"][i])
+        if row.get("observation"):
+            # A motion-blurred wing must not receive the full sharpness of a static master.
+            if row["state"] == "reidentified":
+                patch = cv.GaussianBlur(patch, (5, 5), 0.72)
+            row["view_blend"] = 0.56 if row["state"] == "reidentified" else 0.65
         hands[region] |= hand
         cloth[region] |= sleeve
         regions.append((row, region, patch, shape))
+    if auto and auto.get("holder"):
+        holder.protect(hands, auto["holder"][i])
     cloth &= ~hands
     front = hands | cloth
     for row, region, patch, shape in regions:
@@ -91,13 +181,48 @@ def _paint(frame, i, refs, tracks, strength):
             overlap=int((shape & painted[region]).sum()),
         )
         allowed = shape & ~front[region] & ~painted[region]
+        if gap is not None and row is gap:
+            before = shape & (frame[region].min(axis=2) > 140)
+            row["before"] = int(before.sum())
+            if allowed.sum() >= 0.65 * shape.sum() and allowed.sum() >= 24:
+                row["painted"] = masks.composite(
+                    result[region],
+                    review[region],
+                    patch,
+                    allowed,
+                    min(1.0, 1.23 * strength),
+                    feather=1.0,
+                )
+                painted[region] |= allowed
+            row["after"] = int((before & (result[region].min(axis=2) > 140)).sum())
+            continue
         if allowed.sum() < max(20, shape.sum() * 0.1):
+            if row.get("observation") or row.get("state") == "resumed":
+                row["reference"] = "observe"
+                continue
             row["state"] = "occluded"
             continue
-        row["painted"] = masks.composite(result[region], review[region], patch, allowed, strength)
+        if auto and (row.get("observation") or row.get("reference") == "side"):
+            patch = texture.adapt(frame[region], patch, allowed, row)
+        row["painted"] = masks.composite(
+            result[region],
+            review[region],
+            patch,
+            allowed,
+            strength * row.get("opacity", 1.0) * row.get("view_blend", 1.0),
+        )
         painted[region] |= allowed
     for area, color in [(hands, [250, 88, 76]), (cloth, [62, 148, 253])]:
-        review[area] = np.asarray(0.33 * review[area] + 0.67 * np.asarray(color, dtype=np.float32), dtype=np.uint8)
+        review[area] = np.asarray(
+            0.33 * review[area] + 0.67 * np.asarray(color, dtype=np.float32), dtype=np.uint8
+        )
+    if auto:
+        for t in tracks.values():
+            identity.marker(review, t["rows"][i])
+    if auto and auto.get("holder"):
+        holder.draw(review, auto["holder"][i])
+    if auto and (point := auto["mounts"][i]["point"]):
+        cv.circle(review, tuple(point), 10, (209, 108, 255), 2, cv.LINE_AA)
     changed = np.any(result != frame, axis=2)
     bad = int((changed & (~painted | front)).sum())
     if bad:
@@ -115,7 +240,7 @@ def _paint(frame, i, refs, tracks, strength):
     )
 
 
-def render(folder):
+def render(folder, *, palette=None):
     started = time.monotonic()
     cv.setNumThreads(1)
     cv.setRNGSeed(41)
@@ -124,6 +249,7 @@ def render(folder):
     spec = json.loads((folder / "plan.json").read_text())
     shape = (meta["count"], meta["height"], meta["width"], 3)
     frames = np.memmap(folder / "frames.rgb", np.uint8, "r", shape=shape)
+    raster.verify(frames, meta)
     if [shape[2], shape[1]] != spec["size"]:
         raise ValueError("预览尺寸与解码视频不符，请检查旋转信息")
     refs = {}
@@ -133,12 +259,36 @@ def render(folder):
         if key not in ("guard", "hilt", "sheath", "pendant") or key in refs:
             raise ValueError("请检查部件类型和重复项")
         refs[key] = masks.reference(folder / (key + ".png"), part["source"])
-        tracks[key] = _track(frames, part, spec["smooth"])
-    optical.couple_guard(frames, tracks)
+        if not spec.get("auto"):
+            tracks[key] = _track(frames, part, spec["smooth"])
+    auto = None
+    if spec.get("auto"):
+        grip = masks.reference(folder / "grip.png", spec["grip"]) if spec.get("grip") else None
+        observations = None
+        if spec.get("holder"):
+            portrait = None if palette is not None else cv.imread(str(folder / "portrait.png"))
+            if palette is None and portrait is None:
+                raise ValueError("持剑人定妆图不可用")
+            observations = skeleton.scan(
+                frames, portrait[:, :, ::-1].copy() if portrait is not None else None, palette
+            )
+        tracks, auto = _measure(frames, spec, grip, observations)
+        variants = {part["component"]: identity.load(folder, part) for part in spec["tracks"]}
+        identity.bind(frames, tracks, auto, refs, variants, spec.get("sample_views", False))
+        for key, views in variants.items():
+            refs.update({(key, view): ref for view, ref in views.items()})
+    else:
+        optical.couple_guard(frames, tracks)
     totals = []
     with (folder / "fixed.rgb").open("wb") as fixed, (folder / "review.rgb").open("wb") as overlay:
-        for i, frame in enumerate(frames):
-            output, review, stat = _paint(frame, i, refs, tracks, spec["blend"])
+        stream = (
+            _paint(frame, i, refs, tracks, spec["blend"], auto) for i, frame in enumerate(frames)
+        )
+        if auto and auto["links"]:
+            stream = detail.finish(
+                stream, frames, auto["links"], spec["smooth"] * min(1.0, spec["blend"] / 0.8)
+            )
+        for output, review, stat in stream:
             fixed.write(output.tobytes())
             overlay.write(review.tobytes())
             totals.append(stat)
@@ -151,8 +301,10 @@ def render(folder):
         seconds=round(time.monotonic() - started, 3),
         blend=spec["blend"],
         smooth=spec["smooth"],
-        engine="flow-5",
+        engine="flow-10" if spec.get("holder") else "flow-9" if auto else "flow-5",
     )
+    if auto:
+        report["auto"] = auto
     (folder / "report.json").write_text(json.dumps(report, allow_nan=False))
 
 

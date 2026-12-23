@@ -87,6 +87,7 @@ from .audio import (
     audio_lip_sync, audio_sync, audio_submit, audio_upload, cleanup_uploaded_audio
 )
 
+from .audio_desk import audio_audition, audio_overview
 from .project_covers import project_cover_options, resolve_project_covers, set_project_cover
 from .cascade import (
     clean_tags, delete_project_cascade, delete_episode_cascade
@@ -211,10 +212,17 @@ from .cloud_models import (
     is_retired_cloud_model, sync_all_cloud_models, sync_gemini_cloud_models, with_gemini_cloud_models,
 )
 
-from .production_pkg import (keyframe_board, production_cost, production_receipts,
+from .production_pkg import (shot_workflows, keyframe_board, production_cost, production_receipts,
                              segment_media, segment_rework, segment_source, segment_submission)
 
+from .hardware_fit import GIB, memory_risk
+from .model_workspace import model_workspace_snapshot
+
 __all__ = [
+    "GIB",
+    "memory_risk",
+    "model_workspace_snapshot",
+    "shot_workflows",
     "StoryIndex", "StoryError", "save_story", "remove_story", "story_notebook",
     "keyframe_board", "production_cost", "production_receipts",
     "segment_media", "segment_rework", "segment_source", "segment_submission",
@@ -379,6 +387,8 @@ __all__ = [
     "load_manifests", "matches_selection", "media_index", "resolve_artifact_state",
     "artifact_version",
     "artifact_version_of_manifest",
+    "audio_audition",
+    "audio_overview",
     "audio_batch_tts",
     "audio_clip_view",
     "audio_lip_sync",

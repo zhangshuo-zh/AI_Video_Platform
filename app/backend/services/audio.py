@@ -38,6 +38,14 @@ AUDIO_STATUS = {"draft": "草稿", "queued": "排队中",
 
 
 def audio_clip_view(row) -> dict:
+    index = None
+    if row["job_id"] and row["path"]:
+        try:
+            paths = json.loads(row["job_paths"] or "[]")
+            if isinstance(paths, list):
+                index = paths.index(row["path"])
+        except (ValueError, AttributeError, TypeError):
+            pass
     try:
         timestamps = json.loads(row["timestamps_json"] or "[]")
     except ValueError:
@@ -55,6 +63,9 @@ def audio_clip_view(row) -> dict:
         "speaker": row["speaker"], "text": row["text"],
         "status": row["status"],
         "status_label": AUDIO_STATUS.get(row["status"], row["status"]),
+        "mix_enabled": bool(row["mix_enabled"]), "offset_ms": row["offset_ms"],
+        "mix_revision": row["mix_revision"], "clip_gain_db": row["clip_gain_db"],
+        "artifact_index": index,
         "path": row["path"], "duration_ms": row["duration_ms"],
         "timestamps": timestamps, "visemes": visemes,
         "job_id": row["job_id"], "job_status": row["job_status"],
@@ -116,13 +127,14 @@ def _character_index(project_id: int) -> tuple[dict[str, dict], dict[int, dict]]
     by_id: dict[int, dict] = {}
     rows = assets.list_visible(project_id, kind="character")
     index = AssetIndex(rows)
+    voices = profiles.voices(project_id)
     for arow in rows:
         aid = int(arow["id"])
-        prof = profiles.get(aid)
+        prof = voices.get(aid, {})
         asset_name = str(arow["name"] or "").strip()
         cfg: dict = {
             "asset_id": aid,
-            "asset_name": asset_name,
+            "asset_name": asset_name, "shared": arow["project_id"] is None,
             "tts_voice": str(prof.get("tts_voice") or "").strip(),
             "tts_rate": float(prof.get("tts_rate") or 1.0),
             "tts_mood": str(prof.get("tts_mood") or "").strip(),
@@ -137,14 +149,14 @@ def _character_index(project_id: int) -> tuple[dict[str, dict], dict[int, dict]]
 
 def _resolve_character_voice(project_id: int, speaker: str, shot_id: int | None,
                              *, by_name: dict[str, dict] | None = None,
-                             by_id: dict[int, dict] | None = None) -> tuple[str, dict]:
+                             by_id: dict[int, dict] | None = None, shot_row=None) -> tuple[str, dict]:
     if by_name is None or by_id is None:
         by_name, by_id = _character_index(project_id)
     spk = (speaker or "").strip()
     match = by_name.get(spk.lower(), {})
     ids = match.get("candidate_ids", [])
     if shot_id is not None and (not spk or len(ids) > 1):
-        shot = shots.get(int(shot_id))
+        shot = shot_row if shot_row is not None else shots.get(int(shot_id))
         if shot is not None:
             bound = shot_asset_ids(shot).intersection(ids if spk else by_id)
             if len(bound) == 1:
@@ -337,6 +349,10 @@ def audio_lip_sync(
     if clip["status"] != "ready" or not str(clip["path"] or "").strip():
         raise AudioInvalid("台词音频尚未生成就绪，请先完成配音后再发起对口型")
 
+    if clip["kind"] not in ("dialogue", "narration") or not clip["mix_enabled"]:
+        raise AudioInvalid("请先选用参与混音的台词或旁白")
+    if shot_id and clip["shot_id"] and int(shot_id) != clip["shot_id"]:
+        raise AudioInvalid("音频已关联其他分镜，请核对目标镜头")
     target_shot_id = shot_id if shot_id is not None else clip["shot_id"]
     if target_shot_id is None:
         raise AudioInvalid("请先为该音频绑定所属分镜，或在请求中指定 shot_id")
@@ -347,6 +363,8 @@ def audio_lip_sync(
     if ep is None or int(ep["project_id"]) != int(clip["project_id"]):
         raise AudioInvalid("指定分镜不属于该音频所在项目")
 
+    if clip["episode_id"] and clip["episode_id"] != ep["id"]:
+        raise AudioInvalid("指定分镜不属于该音频所在集")
     audio_path = str(clip["path"]).strip()
     use_provider = (provider_code or "").strip()
     use_model = (model_code or "").strip()

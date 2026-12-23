@@ -12,7 +12,7 @@ _SELECT = """
     SELECT a.*, COALESCE(e.seq, 0) AS episode_seq,
            COALESCE(e.title, '') AS episode_title,
            COALESCE(s.seq, 0) AS shot_seq,
-           j.status AS job_status, j.error_message AS job_error
+           j.result_paths_json AS job_paths, j.status AS job_status, j.error_message AS job_error
       FROM audio_clip a
       LEFT JOIN episode e ON e.id = a.episode_id
       LEFT JOIN shot s ON s.id = a.shot_id
@@ -91,6 +91,24 @@ class AudioRepository:
                     WHERE id = ?""", (job_id, clip_id))
             return conn.execute(_SELECT + " WHERE a.id = ?", (clip_id,)).fetchone()
 
+    def mix(self, project_id: int, episode_id: int, changes) -> builtins.list[sqlite3.Row]:
+        """同时切换多条备选。任一条过期、越界或未就绪时全部回滚。"""
+        result = []
+        with transaction() as conn:
+            for change in changes:
+                cursor = conn.execute(
+                    """UPDATE audio_clip SET mix_enabled=?, offset_ms=?, clip_gain_db=?,
+                              mix_revision=mix_revision+1, updated_at=datetime('now','localtime')
+                       WHERE id=? AND project_id=? AND episode_id=? AND status='ready'
+                         AND mix_revision=?""",
+                    (change.enabled, change.offset_ms, change.gain_db, change.clip_id,
+                     project_id, episode_id, change.revision))
+                if cursor.rowcount != 1:
+                    raise ValueError("音轨已变化或不属于本集，请刷新后重试")
+                result.append(conn.execute(_SELECT + " WHERE a.id=?", (change.clip_id,)).fetchone())
+            touch(conn, "project", project_id)
+        return result
+
     def finish(self, clip_id: int, *, status: str, path: str | None,
                duration_ms: int | None, timestamps: builtins.list | None = None,
                visemes: builtins.list | None = None, external: bool = False,
@@ -100,12 +118,20 @@ class AudioRepository:
             conn.execute(
                 """UPDATE audio_clip
                       SET status = ?, path = ?, duration_ms = ?,
+                          mix_enabled = CASE WHEN ?='ready' AND status!='ready'
+                            AND kind IN ('dialogue','narration') AND shot_id IS NOT NULL
+                            AND EXISTS (SELECT 1 FROM audio_clip prior WHERE prior.id!=audio_clip.id
+                                AND prior.project_id=audio_clip.project_id AND prior.episode_id=audio_clip.episode_id
+                                AND prior.shot_id=audio_clip.shot_id AND prior.kind=audio_clip.kind
+                                AND prior.speaker=audio_clip.speaker AND prior.text=audio_clip.text
+                                AND prior.status='ready' AND prior.mix_enabled=1)
+                            THEN 0 ELSE mix_enabled END,
                           job_id = CASE WHEN ? THEN NULL ELSE job_id END,
                           timestamps_json = COALESCE(?, timestamps_json),
                           viseme_json = COALESCE(?, viseme_json),
                           updated_at = datetime('now','localtime')
                     WHERE id = ? AND (? IS NULL OR (status = 'queued' AND job_id = ?))""",
-                (status, path, duration_ms, external,
+                (status, path, duration_ms, status, external,
                  json.dumps(timestamps, ensure_ascii=False) if timestamps is not None else None,
                  json.dumps(visemes, ensure_ascii=False) if visemes is not None else None,
                  clip_id, expected_job_id, expected_job_id))

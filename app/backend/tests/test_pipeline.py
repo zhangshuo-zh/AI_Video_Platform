@@ -1469,3 +1469,170 @@ def test_dispatch_rolls_back_unlinked_jobs(mock_route, people, monkeypatch, kind
     recovered = _nodes(pipeline.advance_run(run["id"]))["generate"]
     assert recovered["status"] == "running" and recovered["job_id"]
     assert _count_jobs(f"pl-{run['id']}-") == 1
+
+
+# ---------- 桌面编排：预演和实际调度必须是同一张图 ----------
+def test_预演整集区分未知和零且不建单(as_role, mock_route, people):
+    setup = _project(people, n_shots=4)
+    url = f"/api/projects/{setup['project_id']}/pipeline/preview"
+    body = {"episode_id": setup["episode_id"], "template_id": _template(pipeline.STANDARD_EPISODE_V2),
+            "plan": {"hourly_fen": 158, "seconds_per_job": {"keyframe": 90, "shot_video": 800}}}
+    count = _count_jobs()
+    c = as_role("editor")
+    response = c.post(url, json=body)
+    assert response.status_code == 200, response.text
+    check = response.json()
+    info = check["info"]
+    budget = info["budget"]
+    assert budget["total"] == len(info["nodes"]) == 30
+    assert budget["jobs"] == 9 and budget["reviews"] == 10
+    assert budget["unknown"] == 1 and budget["known_ms"] == 3560000
+    assert budget["items"][-1]["model"] == "ffmpeg-compose-1"
+    assert not info["allow_subset"] and check["can_start"]
+    assert len(_nodes(info)["check_audio"]["depends_on"]) == 4
+    body["plan"]["seconds_per_job"]["compose"] = 40
+    full = c.post(url, json=body).json()["info"]["budget"]
+    assert full["unknown"] == 0 and full["known_cny_micros"] == 1580000
+    body["plan"]["shot_ids"] = setup["shot_ids"][:2]
+    assert c.post(url, json=body).status_code == 422
+    assert _count_jobs() == count
+    assert as_role("outsider").post(url, json=body).status_code == 404
+
+
+def test_首镜签字前不派下游且禁止串素材(as_role, mock_route, people, clean_queue):
+    setup = _project(people, n_shots=3)
+    first, skipped, last = setup["shot_ids"]
+    url = f"/api/projects/{setup['project_id']}/pipeline"
+    body = {"episode_id": setup["episode_id"], "template_id": _template(pipeline.IMAGE_PREVIEW),
+            "idempotency_key": str(uuid.uuid4()),
+            "plan": {"shot_ids": [last, first], "shot_dependencies": {str(last): [first]}}}
+    c = as_role("editor")
+    preview = c.post(url + "/preview", json=body).json()["info"]
+    assert preview["allow_subset"] and preview["shots"] == 2
+    assert preview["budget"]["unknown"] == 2 and preview["budget"]["known_cny_micros"] is None
+    body["preview_version"] = preview["preview_version"]
+    created = c.post(url + "/runs", json=body)
+    assert created.status_code == 201, created.text
+    run = created.json()
+    assert run["budget"] == preview["budget"]
+    assert run["plan"]["shot_ids"] == [last, first]
+    assert c.post(url + "/runs", json=body).json()["id"] == run["id"]
+    body["plan"]["shot_dependencies"] = {}
+    assert c.post(url + "/runs", json=body).status_code == 409
+    actual = _nodes(_pump(run["id"]))
+    assert {k: n["depends_on"] for k, n in actual.items()} == {
+        k: n["depends_on"] for k, n in _nodes(preview).items()}
+    assert not any(n["shot_id"] == skipped for n in actual.values())
+    downstream = actual[f"keyframe#s{last}"]
+    assert downstream["status"] == "blocked" and downstream["job_id"] is None
+    assert f"review_keyframe#s{first}" in downstream["depends_on"]
+    linked = {n["node_key"]: dict(n) for n in pipeline_repo.nodes_for_run(run["id"])}
+    assert pipeline._upstream_job(linked[downstream["node_key"]], linked) is None
+    assert pipeline._upstream_source(linked[downstream["node_key"]], linked, "image") == (None, {})
+    good = actual[f"keyframe#s{first}"]["job_id"]
+    _sign_job(good, setup, people)
+    after = _nodes(_pump(run["id"]))
+    assert after[f"keyframe#s{first}"]["job_id"] == good
+    assert after[f"keyframe#s{last}"]["status"] == "completed"
+    assert after[f"review_keyframe#s{last}"]["review_job_id"] == after[f"keyframe#s{last}"]["job_id"]
+
+
+def test_过期预览不能开跑(as_role, mock_route, people):
+    setup = _project(people)
+    prefix = f"/api/projects/{setup['project_id']}/pipeline"
+    body = {"episode_id": setup["episode_id"], "template_id": _template(pipeline.VIDEO_ONLY),
+            "plan": {}}
+    c = as_role("editor")
+    assert c.post(prefix + "/runs", json=body).status_code == 409
+    body["preview_version"] = c.post(prefix + "/preview", json=body).json()["info"]["preview_version"]
+    shots.create(setup["episode_id"], "新增", "提示", 3.0, [])
+    assert c.post(prefix + "/runs", json=body).status_code == 409
+    assert not pipeline.runs_for_project(setup["project_id"])
+
+
+def test_编排不接受无效依赖或改写参数(as_role, mock_route, people):
+    setup = _project(people, n_shots=3)
+    foreign = _project(people)["shot_ids"][0]
+    a, b, c = setup["shot_ids"]
+    prefix = f"/api/projects/{setup['project_id']}/pipeline"
+    editor = as_role("editor")
+    for plan in [{"shot_ids": []}, {"shot_ids": [a, a]}, {"shot_ids": [foreign]},
+                 {"shot_dependencies": {str(a): [b], str(b): [c], str(c): [a]}},
+                 {"shot_dependencies": {str(a): [a]}}, {"shot_dependencies": {str(b): [c, c]}},
+                 {"shot_ids": [a], "shot_dependencies": {str(a): [b]}},
+                 {"params": {"execution_mode": "cloud"}}, {"hourly_fen": -1},
+                 {"seconds_per_job": {"review_keyframe": 1}}]:
+        body = {"episode_id": setup["episode_id"], "template_id": _template(pipeline.IMAGE_PREVIEW),
+                "plan": plan}
+        for action in ("runs", "preview"):
+            assert editor.post(f"{prefix}/{action}", json=body).status_code == 422, plan
+    assert not pipeline.runs_for_project(setup["project_id"])
+
+
+def test_只取同项目成功模型的历史中位数(mock_route, people, clean_queue):
+    setup = _project(people, n_shots=4)
+    pid, eid = setup["project_id"], setup["episode_id"]
+    tid = _template(pipeline.IMAGE_PREVIEW)
+    run = pipeline.create_run(pid, eid, tid, people["editor"]["id"])
+    ids = [n["job_id"] for n in _pump(run["id"])["nodes"] if n["job_id"]]
+    assert len(ids) == 4
+    with get_conn() as conn:
+        conn.executemany("UPDATE job SET elapsed_ms=? WHERE id=?", zip([100, 200, 10000, 9999], ids))
+        conn.execute("UPDATE job SET model_code='different' WHERE id=?", (ids[-1],))
+    budget = pipeline.preflight(pid, eid, tid)["info"]["budget"]
+    assert budget["items"][0]["samples"] == 3
+    assert budget["known_ms"] == 800 and budget["known_cny_micros"] is None
+    other = _project(people)
+    assert pipeline.preflight(other["project_id"], other["episode_id"], tid)["info"]["budget"]["unknown"] == 2
+
+
+
+def test_预演准确定位缺项且允许只制作完整分镜(as_role, mock_route, people):
+    setup = _project(people)
+    first, last = setup["shot_ids"]
+    with get_conn() as conn:
+        conn.execute("UPDATE shot SET prompt='' WHERE id=?", (first,))
+    url = f"/api/projects/{setup['project_id']}/pipeline"
+    body = {"episode_id": setup["episode_id"], "template_id": _template(pipeline.IMAGE_PREVIEW),
+            "plan": {}}
+    editor = as_role("editor")
+    blocked = editor.post(url + "/preview", json=body).json()
+    assert not blocked["can_start"] and blocked["items"][0]["locate"]["shot_id"] == first
+    assert editor.post(url + "/runs", json=body).status_code == 422
+    body["plan"] = {"shot_ids": [last]}
+    part = editor.post(url + "/preview", json=body).json()
+    assert part["can_start"] and part["info"]["budget"]["jobs"] == 1
+    body["preview_version"] = part["info"]["preview_version"]
+    run = editor.post(url + "/runs", json=body).json()
+    assert _nodes(run)["check_shots"]["status"] == "completed"
+    assert {n["shot_id"] for n in run["nodes"] if n["shot_id"]} == {last}
+    pipeline.cancel_run(run["id"])
+
+
+def test_跨镜等待中失败恢复不抢跑也不重做独立镜头(mock_route, people, clean_queue):
+    setup = _project(people, n_shots=3)
+    pid, eid = setup["project_id"], setup["episode_id"]
+    a, b, independent = setup["shot_ids"]
+    tid = _template(pipeline.IMAGE_PREVIEW)
+    plan = {"shot_dependencies": {str(b): [a]}}
+    version = pipeline.preflight(pid, eid, tid, plan=plan)["info"]["preview_version"]
+    run = pipeline.create_run(pid, eid, tid, people["editor"]["id"], plan=plan, preview_version=version)
+    node = _nodes(run)[f"keyframe#s{a}"]
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET params_json=? WHERE id=?",
+                     (json.dumps({"sleep": 0.01, "fail": True}), node["job_id"]))
+    failed = _pump(run["id"])
+    rows = _nodes(failed)
+    assert failed["status"] == "failed" and not failed["finished_at"]
+    assert rows[f"keyframe#s{a}"]["retryable"]
+    assert rows[f"keyframe#s{b}"]["job_id"] is None
+    good = rows[f"keyframe#s{independent}"]["job_id"]
+    retried = pipeline.retry_node(node["id"], people["editor"]["id"])
+    new_job = _nodes(retried)[f"keyframe#s{a}"]["job_id"]
+    with get_conn() as conn:
+        conn.execute("UPDATE job SET params_json=? WHERE id=?", (json.dumps(FAST), new_job))
+    assert _nodes(_pump(run["id"]))[f"keyframe#s{b}"]["job_id"] is None
+    _sign_job(new_job, setup, people)
+    after = _nodes(_pump(run["id"]))
+    assert after[f"keyframe#s{b}"]["status"] == "completed"
+    assert after[f"keyframe#s{independent}"]["job_id"] == good

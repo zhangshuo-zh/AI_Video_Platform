@@ -10,7 +10,8 @@ from services.asset_vision_transport import _VisionError
 from . import lora_training as train
 
 VIEWS = ('正面', '侧身', '表情')
-FIELDS = ('face', 'hair', 'ornament', 'costume', 'pose', 'expression', 'prop')
+IDENTITY = ('face', 'hair', 'ornament', 'costume')
+FIELDS = (*IDENTITY, 'pose', 'expression', 'prop')
 OPTIONS = ['match', 'mismatch', 'uncertain']
 INSTRUCTION = """图一是角色设定参考图，图二是待审生成图。独立逐项核对脸型五官 face、发色发型 hair、
 头饰及额饰 ornament、衣服颜色领型纹样 costume、身体朝向与景别 pose、表情 expression、
@@ -50,6 +51,38 @@ def inspect_pair(address: tuple[str, str], reference, output, deadline):
     return recognize(address, [jpeg(reference), jpeg(output)], INSTRUCTION, dict.fromkeys(FIELDS, OPTIONS), deadline)
 
 
+def scorecard(report, require_prop=True):
+    """Count only visible matches. Keep uncertainty and the actual release gate separate."""
+    if not report or not isinstance(report.get('rows'), list) or len(report['rows']) != 3:
+        return None
+    rows = report['rows']
+
+    def counts(values):
+        return dict(total=len(values), **{key: values.count(key) for key in OPTIONS})
+
+    try:
+        dims = [row['dimensions'] for row in rows]
+        score = counts([d[key] for d in dims for key in IDENTITY])
+        required = counts([d[k] for i, d in enumerate(dims) for k in required_fields(i, require_prop)])
+        return dict(identity=score, required=required, by_dimension={key: counts([d[key] for d in dims])
+                    for key in FIELDS}, nearest=min(row['train_mae'] for row in rows),
+                    separation=min(row['other_mae'] for row in rows),
+                    effect=min(row['pair_mae'] for row in rows))
+    except (KeyError, TypeError):
+        return None
+
+
+def required_fields(i, require_prop):
+    fields = ['face', 'hair', 'costume', 'pose']
+    if i == 0:
+        fields.append('ornament')
+    if i == 1 and require_prop:
+        fields.append('prop')
+    if i == 2:
+        fields.append('expression')
+    return fields
+
+
 def flags(rows, require_prop):
     reasons = []
     for i, row in enumerate(rows):
@@ -59,13 +92,7 @@ def flags(rows, require_prop):
             reasons.append('叠加效果不明显')
         if row['other_mae'] <= 4:
             reasons.append('跨提示词画面雷同')
-        required = ['face', 'hair', 'costume', 'pose']
-        if i == 0:
-            required.append('ornament')
-        if i == 1 and require_prop:
-            required.append('prop')
-        if i == 2:
-            required.append('expression')
+        required = required_fields(i, require_prop)
         if any(row['dimensions'][key] != 'match' for key in required):
             reasons.append(VIEWS[i] + '关键项不符或证据不足')
     return list(dict.fromkeys(reasons))

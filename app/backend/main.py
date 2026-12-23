@@ -30,7 +30,7 @@ from routers import (agents as agents_api, chatgpt_plan as chatgpt_plan_api, aud
                      keyframe_board, model_center as model_center_api, production_cost, segment_rework,
                      pipeline as pipeline_api, profiles, production as production_api,
                      projects, review, seasons as seasons_api, settings, system,
-                     users, workbench)
+                     users, workbench, shot_workflows)
 from services import ensure_workspace
 
 
@@ -177,6 +177,7 @@ def create_app() -> FastAPI:
     app.include_router(compositions.router)
     app.include_router(seasons_api.router)
     app.include_router(profiles.router)
+    app.include_router(shot_workflows.router)
     app.include_router(projects.router)
     # 模型中心排在 settings 之前：两者都挂 system:config，但模型中心是"模型这件事的入口"，
     # settings 只剩密钥与用户，读起来先具体后通用

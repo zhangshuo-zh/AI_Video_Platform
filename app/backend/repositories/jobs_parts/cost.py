@@ -47,6 +47,17 @@ class JobsCostMixin:
     if TYPE_CHECKING:
         def _scope(self, project_ids: list[int] | None) -> tuple[str, list[int]]: ...
 
+    def pipeline_timings(self, project_id: int, capability: str, provider: str,
+                         model: str) -> list[int]:
+        """同项目、同能力和本地模型的近期作业耗时，按阶段读，不按镜头读。"""
+        with read_snapshot() as conn:
+            rows = conn.execute(
+                """SELECT elapsed_ms FROM job WHERE project_id=? AND capability=?
+                   AND execution_mode='local' AND provider_code=? AND model_code=?
+                   AND status='succeeded' AND elapsed_ms BETWEEN 1 AND 86400000
+                   ORDER BY id DESC LIMIT 30""", (project_id, capability, provider, model))
+            return [int(row[0]) for row in rows]
+
     def video_measurements(self, project_id: int):
         """最近 256 条同项目成功视频。逐条读取，避免同时加载数百份大节点图。"""
         with read_snapshot() as conn:

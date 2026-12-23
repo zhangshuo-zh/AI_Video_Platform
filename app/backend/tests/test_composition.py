@@ -715,3 +715,36 @@ def test_vtt_cue_ids_settings_and_note_blocks(tmp_path):
                     "cue-a\n00:00.700 --> 00:00.900 align:start\n现在开门\n", encoding="utf-8")
     assert snapshot(path, "draft.vtt")["cues"] == [
         {"start_ms": 700, "end_ms": 900, "text": "现在开门"}]
+
+
+def test_frozen_mix_uses_selected_take_and_adds_track_gain(stage, as_role):
+    from test_audio import _make_clip
+    from test_audio_mix import level, sound
+
+    c = as_role("editor")
+    pid, eid, uid = stage["project_id"], stage["episode_id"], stage["user_id"]
+    for job in stage["jobs"]:
+        _approve(job, pid, uid)
+    url = f"/api/projects/{pid}/episodes/{eid}/audio"
+
+    def take(frequency):
+        row = _make_clip(c, pid, eid, stage["shot_ids"][1]).json()
+        return c.post(f"/api/audio-clips/{row['id']}/upload",
+                      files={"file": ("take.wav", sound(frequency), "audio/wav")}).json()
+
+    a, b = take(220), take(440)
+    arm = c.patch(url + "/mix", json={"changes": [level(a, False), level(b, True, delay=125, gain=-6)]})
+    assert arm.status_code == 200
+    plan = c.get(url + "/desk").json()
+    assert all(s["measured"] for s in plan["shots"])
+    comp = composition_service.create(pid, eid, uid, params={"width": 640, "height": 360,
+                                      "audio_gains_db": {"dialogue": -2}})
+    first, second = arm.json()
+    assert c.patch(url + "/mix", json={"changes": [level(first, True), level(second, False)]}).status_code == 200
+    assert worker.run_once(WID) == comp["job_id"]
+    view = composition_service.view(comp["id"])
+    assert view["status"] == "succeeded", view["error_message"]
+    picked, = view["timeline"]["audio"]
+    assert picked["clip_id"] == b["id"] and picked["gain_db"] == -8 and picked["sha256"]
+    assert picked["start_ms"] == plan["shots"][1]["start_ms"] + 125
+    assert validators.inspect(jobfiles.resolve_artifact(view["output_path"]))["has_audio"]

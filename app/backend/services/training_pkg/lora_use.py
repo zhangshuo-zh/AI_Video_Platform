@@ -22,7 +22,7 @@ def _selected(params):
                 yield node['inputs'].get('lora_name'), None
 
 
-def check_release(params):
+def check_release(params, project_id=None):
     for selected, base in _selected(params):
         if not isinstance(selected, str) or not selected.strip():
             continue
@@ -33,6 +33,8 @@ def check_release(params):
         row = repo.registered(name)
         if not row:
             continue
+        if project_id is not None and row['project_id'] != project_id:
+            raise JobInvalid('不能使用其他项目的训练权重')
         if row['tier'] != 'release':
             raise JobInvalid('该 LoRA 为试验版，请先在训练中心完成审核并发布正式版')
         if selected != row['name']:

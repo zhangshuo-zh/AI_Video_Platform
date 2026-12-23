@@ -101,6 +101,9 @@ def delete_project_cascade(project_id: int, actor: str = "平台") -> None:
     from composition.foley_store import project_dir
 
     rmtree(project_dir(project_id), ignore_errors=True)
+    from composition.delivery import clean
+
+    clean(project_id)
 
 
 
@@ -122,8 +125,12 @@ def delete_episode_cascade(episode_id: int, actor: str = "平台") -> bool:
     别集也看得见的产物抹掉，也不该让"这一集跑过什么"变成查无此事。
     """
     doc_paths = docs.paths_by_episode(episode_id)
-    if not episode_repo.delete(episode_id):
+    episode = episode_repo.get(episode_id)
+    if not episode or not episode_repo.delete(episode_id):
         return False
+    from composition.delivery import clean
+
+    clean(episode["project_id"], episode_id)
     for rel in doc_paths:
         try:
             gitrepo.remove_file(rel, f"删除创作单元 {episode_id} 的稿件：{rel}", actor)

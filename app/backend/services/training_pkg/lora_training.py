@@ -11,13 +11,14 @@ import subprocess
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 import config
 import jobfiles
 import managed_storage as fs
 from db import transaction
 from repositories import training_storage as repo, training_supplements as supplements
+from . import checkpoints
 from .training_images import decode, image_digest as image_digest
 from repositories.jobs import jobs
 
@@ -43,11 +44,17 @@ class Plan(BaseModel):
     name: str = Field(min_length=1, max_length=48, pattern=r'^[\w-]+$')
     base: Literal['noobai-xl', 'sdxl'] = 'noobai-xl'
     steps: int = Field(default=500, ge=1, le=5000)
+    save_every: int = Field(default=0, ge=0, le=4999, strict=True)
     rank: Literal[4, 8, 16, 32, 64] = 16
     resolution: Literal[512, 768, 1024] = 768
     lr: float = Field(default=0.0001, ge=1e-6, le=0.001)
     seed: int = Field(default=42, ge=0, le=2147483647)
     samples: list[TrainingSample] = Field(min_length=2, max_length=100)
+
+    @model_validator(mode='after')
+    def check_interval(self):
+        checkpoints.intervals(self.steps, self.save_every)
+        return self
 
 
 def runtime():
@@ -64,14 +71,14 @@ def _base(code):
     return runtime()[2] / BASES[code]
 
 
-def environment():
+def environment(*, cloud=False):
     script, python, _, library = runtime()
     issues = []
-    if not script.is_file():
+    if not cloud and not script.is_file():
         issues.append('未配置 sd-scripts 的 sdxl_train_network.py')
-    if not python.is_file() or not os.access(python, os.X_OK):
+    if not cloud and (not python.is_file() or not os.access(python, os.X_OK)):
         issues.append('缺少可执行的训练 Python')
-    elif script.is_file():
+    elif not cloud and script.is_file():
         try:
             check = subprocess.run([str(python), '-I', '-c',
                 'import importlib.util as u,sys; sys.exit(not all(u.find_spec(x) for x in '
@@ -155,9 +162,9 @@ def frames(project, plan, target=None, *, origins=None, observe=None, training=F
     return hashes
 
 
-def prepare(project, plan):
+def prepare(project, plan, *, cloud=False):
     hashes = frames(project, plan)
-    state = environment()
+    state = environment(cloud=True) if cloud else environment()
     problems = state['issues']
     if not state['bases'][plan.base]:
         problems.append('所选底模不存在')
@@ -165,6 +172,8 @@ def prepare(project, plan):
         return None, problems
     # Preserve old idempotency keys when all images have default sampling.
     snapshot = plan.model_dump()
+    if not plan.save_every:
+        snapshot.pop('save_every')
     for sample in snapshot['samples']:
         if sample['repeat'] == 1:
             del sample['repeat']
@@ -198,6 +207,11 @@ def command(job, folder):
     if frames(job['project_id'], plan, dataset, training=True) != frozen['hashes']:
         raise ValueError('训练图片发生变化，请重新提交')
     script, python, _, _ = runtime()
+    return arguments(plan, python, script, base, dataset, folder)
+
+
+def arguments(plan, python, script, base, dataset, folder):
+    """Same training recipe on Apple Silicon and the managed CUDA runner."""
     return [str(python), str(script), '--pretrained_model_name_or_path', str(base),
             '--train_data_dir', str(dataset), '--caption_extension', '.txt',
             '--output_dir', str(folder), '--output_name', 'adapter', '--save_model_as', 'safetensors',
@@ -205,10 +219,13 @@ def command(job, folder):
             '--network_alpha', str(plan.rank), '--max_train_steps', str(plan.steps),
             '--resolution', str(plan.resolution), '--learning_rate', str(plan.lr),
             '--train_batch_size', '1', '--seed', str(plan.seed), '--optimizer_type', 'AdamW',
-            '--network_train_unet_only', '--gradient_checkpointing', '--max_data_loader_n_workers', '0']
+            '--network_train_unet_only', '--gradient_checkpointing', '--max_data_loader_n_workers', '0',
+            *(['--save_every_n_steps', str(plan.save_every)] if plan.save_every else [])]
 
 
-def adapter_name(plan, jid, digest):
+def adapter_name(plan, jid, digest, step=0):
+    if step:
+        return f'{plan.name}-{jid}-s{step}-{digest[:10]}.safetensors'
     return f'{plan.name}-{jid}-{digest[:10]}.safetensors'
 
 
@@ -253,12 +270,20 @@ def validate(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def candidate(project, jid):
+def candidate(project, jid, step=0):
     row = jobs.get(jid)
     if not row or row['project_id'] != project or row['provider_code'] != PROVIDER or row['status'] != 'succeeded':
         raise ValueError('仅可操作本项目训练成功的候选')
-    path = fs.checked(jobfiles.JOBS_DIR, f'{jid}/outputs/adapter.safetensors')
+    meter = json.loads(row['resources_json'])
+    if step:
+        plan = Plan.model_validate(json.loads(row['params_json'])['plan'])
+        if step not in checkpoints.intervals(plan.steps, plan.save_every):
+            raise ValueError('该训练没有指定检查点')
+        expected = meter.get('checkpoints', {}).get(str(step))
+    else:
+        expected = meter.get('lora_sha256')
+    path = fs.checked(jobfiles.JOBS_DIR, f'{jid}/outputs/{checkpoints.filename(step)}')
     digest = validate(path)
-    if json.loads(row['resources_json']).get('lora_sha256') != digest:
+    if expected != digest:
         raise ValueError('候选摘要变化，禁止使用')
     return row, path, digest

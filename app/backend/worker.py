@@ -518,7 +518,7 @@ def process(job, wid: str, limits: dict | None = None) -> None:
                     with _composition_heartbeat(job, wid):
                         paths, elapsed, extra = training.run(job, wid, outputs, log, _pump,
                             lambda: _check_composition_lease(job, wid), _terminate, deadline)
-                    _write_terminal(jobs.succeed, job["id"], wid, jobfiles.relative(log_path), paths,
+                    _write_terminal(training.cloud_training.complete, job["id"], wid, jobfiles.relative(log_path), paths,
                                     elapsed, resources=_resources(cpu_start, elapsed, extra=extra))
                     _write(log, "训练中心产物已校验，等待人工复核")
                     return

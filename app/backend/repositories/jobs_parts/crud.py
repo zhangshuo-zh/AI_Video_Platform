@@ -10,6 +10,16 @@ from db import get_conn
 from .common import ARTIFACT_RECEIPT_SQL, _like_escape, clamp_limit
 
 
+# 当前集序和镜号随创作重排变化。只在项目、分集、镜头仍匹配时读序号。
+_JOB_VIEW = """SELECT j.*,
+       (SELECT COUNT(*) FROM job r WHERE r.retry_of_job_id=j.id) AS retry_count,
+       (SELECT u.display_name FROM app_user u WHERE u.id=j.reconciled_by) AS reconciled_by_name,
+       (SELECT e.seq FROM episode e WHERE e.id=j.episode_id AND e.project_id=j.project_id) AS episode_seq,
+       (SELECT s.seq FROM shot s JOIN episode e ON s.episode_id=e.id
+          WHERE s.id=j.shot_id AND s.episode_id=j.episode_id AND e.project_id=j.project_id) AS shot_seq
+     FROM job j"""
+
+
 def _import_refs(sha256: str) -> str:
     return json.dumps(["source_sha256:" + sha256])
 
@@ -163,12 +173,7 @@ class JobsCrudMixin:
     def get(self, job_id: int) -> sqlite3.Row | None:
         with get_conn() as conn:
             return conn.execute(
-                """SELECT j.*,
-                          (SELECT COUNT(*) FROM job r
-                            WHERE r.retry_of_job_id = j.id) AS retry_count,
-                          (SELECT u.display_name FROM app_user u
-                            WHERE u.id = j.reconciled_by) AS reconciled_by_name
-                     FROM job j WHERE j.id = ?""", (job_id,)).fetchone()
+                _JOB_VIEW + " WHERE j.id = ?", (job_id,)).fetchone()
 
 
     def get_many(self, job_ids: list[int] | set[int], *, with_derived: bool = True
@@ -177,20 +182,15 @@ class JobsCrudMixin:
 
         列表类接口本来就攒好了一串 id（成片列表要每条的行内 Job、审核队列要
         每条的作业行），逐条 `get()` 就是把一次列表打成 N 次回库。
-        `with_derived` 决定要不要带 `retry_count`／`reconciled_by_name` 那两个
-        相关子查询——它们是**给队列页显示的**，别的调用方（成片列表）用不上，
+        `with_derived` 决定要不要带 `retry_count`／`reconciled_by_name` 和当前集镜序号
+        的相关子查询——它们是**给队列页显示的**，别的调用方（成片列表）用不上，
         那就别为此多扫两趟。
         """
         ids = sorted({int(i) for i in job_ids if i is not None})
         if not ids:
             return {}
         marks = ",".join("?" for _ in ids)
-        derived = """(SELECT COUNT(*) FROM job r WHERE r.retry_of_job_id = j.id)
-                        AS retry_count,
-                     (SELECT u.display_name FROM app_user u
-                       WHERE u.id = j.reconciled_by) AS reconciled_by_name"""
-        select = (f"SELECT j.*, {derived} FROM job j" if with_derived
-                  else "SELECT j.* FROM job j")
+        select = _JOB_VIEW if with_derived else "SELECT j.* FROM job j"
         with get_conn() as conn:
             rows = conn.execute(f"{select} WHERE j.id IN ({marks})", ids).fetchall()
         return {int(row["id"]): row for row in rows}
@@ -251,12 +251,7 @@ class JobsCrudMixin:
             # retry_count / reconciled_by_name 是列表要直接显示的派生值。
             # 用相关子查询一次带出，而不是前端拿到 200 行后再逐行问"你被重试过几次"。
             return conn.execute(
-                f"""SELECT j.*,
-                          (SELECT COUNT(*) FROM job r
-                            WHERE r.retry_of_job_id = j.id) AS retry_count,
-                          (SELECT u.display_name FROM app_user u
-                            WHERE u.id = j.reconciled_by) AS reconciled_by_name
-                     FROM job j WHERE {where}
+                f"""{_JOB_VIEW} WHERE {where}
                      ORDER BY j.id DESC LIMIT ?{offset_sql}""", args).fetchall()
 
 

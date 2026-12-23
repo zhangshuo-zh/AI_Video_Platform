@@ -18,6 +18,7 @@ from .constants import JOB_NODES, REVIEW_NODES
 from .graph import (
     _idempotency_key, _review_binding, _shot_of_key, _snapshot_of, _upstream_image, _upstream_job, _upstream_media,
 )
+from .planning import shot_problems
 from .run_create import _pick_document, _ref_image_state
 
 
@@ -98,7 +99,7 @@ def _submit_job_node(run, node: dict, by_key: dict, pending=None) -> None:
                 if (
                     synced["shot_id"] == sid
                     and synced["kind"] in ("dialogue", "narration")
-                    and synced["status"] == "ready"
+                    and synced["status"] == "ready" and synced["mix_enabled"]
                     and synced["path"]
                 ):
                     audio_rel = str(synced["path"])
@@ -410,7 +411,7 @@ def _run_internal_node(run, node: dict, by_key: dict, probes=None) -> None:
             status, output = NODE_DONE, {
                 "episode_id": episode["id"], "seq": episode["seq"],
                 "title": episode["title"], "status": episode["status"],
-                "shots": len(shots.list_by_episode(episode["id"]))}
+                "shots": len(snapshot.get("shots") or [])}
         elif ntype == "document_input":
             doc = _pick_document(run["project_id"], run["episode_id"])
             if doc is None:
@@ -424,15 +425,22 @@ def _run_internal_node(run, node: dict, by_key: dict, probes=None) -> None:
         elif ntype == "shot_validate":
             rows = shots.list_by_episode(run["episode_id"])
             problems = []
+            selected = (snapshot.get("plan") or {}).get("shot_ids")
+            if selected:
+                wanted = set(selected)
+                rows = [r for r in rows if r["id"] in wanted]
+                if len(rows) != len(wanted):
+                    problems.append("编排中的镜头已被移除，请重新预演")
+            issues = []
             for row in rows:
-                if not (row["prompt"] or "").strip():
-                    problems.append(f"镜 {int(row['seq']):02d} 没有提示词")
-                if not row["duration"] or float(row["duration"]) <= 0:
-                    problems.append(f"镜 {int(row['seq']):02d} 的时长不成立")
+                errors = shot_problems(row)
+                if errors:
+                    issues.append({"id": row["id"], "seq": row["seq"]})
+                    problems.extend(f"镜 {int(row['seq']):02d} {msg}" for msg in errors)
             if not rows:
                 raise _NodeFail("no_shots", "这一集一条镜头都没有")
             if problems:
-                raise _NodeFail("shots_incomplete", "；".join(problems[:8]))
+                raise _NodeFail("shots_incomplete", "；".join(problems[:8]), {"issues": issues})
             status, output = NODE_DONE, {
                 "shots": len(rows),
                 "total_duration": round(sum(float(r["duration"] or 0) for r in rows), 2)}
@@ -493,7 +501,7 @@ def _run_internal_node(run, node: dict, by_key: dict, probes=None) -> None:
             raise _NodeFail("unknown_node_type", f"不认识的节点类型：{ntype}")
     except _NodeFail as exc:
         pipeline_repo.finish_node(node["id"], NODE_FAILED, error_code=exc.code,
-                                  error_message=exc.message)
+                                  error_message=exc.message, output=exc.output)
         pipeline_repo.add_event(run["id"], node["id"], "node_failed",
                                 {"reason": exc.code, "detail": exc.message[:200]})
         return
@@ -516,8 +524,9 @@ def _run_internal_node(run, node: dict, by_key: dict, probes=None) -> None:
 class _NodeFail(Exception):
     """内部节点的"检查没过"。带一个稳定错误码，界面上能分类。"""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, output: dict | None = None):
         super().__init__(message)
+        self.output = output
         self.code = code
         self.message = message
 

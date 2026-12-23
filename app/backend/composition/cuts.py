@@ -5,6 +5,7 @@ import jobfiles
 from composition import validators
 from composition.timing import trim_window as trim_window
 from db import transaction
+from repositories import shot_choices
 from repositories.content import shots
 from repositories.jobs import jobs
 from schemas.content import ShotCutIn
@@ -13,7 +14,7 @@ from services.content_operations import ContentOperationError
 from services.jobs_pkg.source import job_source_stale
 
 
-def _choice(project_id: int, shot_id: int, form: ShotCutIn, *, probe: bool) -> tuple:
+def _choice(project_id: int, shot_id: int, form: ShotCutIn, *, probe: bool, restoring: bool = False) -> tuple:
     shot = shots.get(shot_id)
     if shot is None or shot["revision"] != form.expected_revision:
         raise ContentOperationError(409, "镜头已修改，请刷新后重试")
@@ -22,7 +23,7 @@ def _choice(project_id: int, shot_id: int, form: ShotCutIn, *, probe: bool) -> t
     transition = form.transition or shot["transition"]
     pick = form.selection
     if not pick:
-        if (start, end, transition) != (shot["trim_in_ms"], shot["trim_out_ms"], shot["transition"]):
+        if not restoring and (start, end, transition) != (shot["trim_in_ms"], shot["trim_out_ms"], shot["transition"]):
             raise ContentOperationError(422, "撤回时保留原剪点，请在粗剪区另行修改")
         return None, start, end, transition, 0
     job = jobs.get(pick.job_id)
@@ -53,15 +54,29 @@ def _choice(project_id: int, shot_id: int, form: ShotCutIn, *, probe: bool) -> t
     return binding, start, end, transition, duration
 
 
-def save(project_id: int, shot_id: int, payload: ShotCutIn) -> dict:
+def restore(project_id: int, shot_id: int, version: int, revision: int) -> dict:
+    history = shot_choices.cut_history(shot_id, version)
+    if not history:
+        raise ContentOperationError(404, "本镜头没有这条选片历史")
+    entry = history[0]
+    form = ShotCutIn(expected_revision=revision, **{
+        key: entry[key] for key in ("selection", "trim_in_ms", "trim_out_ms", "transition")})
+    return save(project_id, shot_id, form, restoring=True)
+
+
+def save(project_id: int, shot_id: int, payload: ShotCutIn, *, restoring: bool = False) -> dict:
     # 探测和完整读盘在写锁外。锁内复核修订、签字、来源及选件。
-    choice = _choice(project_id, shot_id, payload, probe=True)
+    choice = _choice(project_id, shot_id, payload, probe=True, restoring=restoring)
     selected, start, end, transition, duration = choice
     binding = {**selected, "raw_duration_ms": duration} if selected else None
-    with transaction():
-        if choice[:-1] != _choice(project_id, shot_id, payload, probe=False)[:-1] or not shots.save_cut(
+    with transaction() as conn:
+        if choice[:-1] != _choice(project_id, shot_id, payload, probe=False, restoring=restoring)[:-1]:
+            raise ContentOperationError(409, "镜头或文件已变化，请刷新后重试")
+        shot_choices.snapshot(conn, shot_id, payload.expected_revision)
+        if not shots.save_cut(
                 shot_id, payload.expected_revision, binding, trim_in_ms=start, trim_out_ms=end,
                 transition=transition):
             raise ContentOperationError(409, "镜头或文件已变化，请刷新后重试")
     return {"shot_id": shot_id, "revision": payload.expected_revision + 1, "adopted": binding,
-            "trim_in_ms": start, "trim_out_ms": end, "transition": transition}
+            "trim_in_ms": start, "trim_out_ms": end, "transition": transition,
+            "history": shot_choices.cut_history(shot_id)}

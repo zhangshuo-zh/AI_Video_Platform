@@ -227,8 +227,10 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
             else:
                 argv += ["-i", str(target)]
         video_inputs_count = len(shot_targets)
+        # concat 输出按微秒计时。中途再做 xfade 时两端必须同一时基。
+        clock = ",settb=AVTB" if any(span.overlap_ms for span in spans) else ""
         for idx, shot in enumerate(shots):
-            chains.append(f"[{idx}:v]" + video_filters(shot, width, height, encode_fps) + f"[sv{idx}]")
+            chains.append(f"[{idx}:v]" + video_filters(shot, width, height, encode_fps) + clock + f"[sv{idx}]")
 
         merged_label = "[sv0]"
         for idx, span in enumerate(spans[1:], start=1):
@@ -287,6 +289,7 @@ def build(job, params: dict, outputs: Path) -> RunSpec:
               "bgm_ducking": bgm_ducked,
               "timeline_sha": snapshot_digest(timeline),
               "inputs": len(shots), "audio_inputs": len(audio),
+              "force_full": bool(frozen_params.get("force_full")),
               "render_profile": profile, "params_sha": snapshot_digest(frozen_params),
               "transitions": [str(s.get("transition") or "cut") for s in shots],
               # 补帧计划交给 worker：这一段跑在 ffmpeg 之后、post_check 之前。

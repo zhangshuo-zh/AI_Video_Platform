@@ -54,6 +54,9 @@ def placement(source: Source, target, component, span=(0, 100)):
     )
 
 
+VIEWS = {"guard": ("side",), "sheath": ("end", "reverse")}
+
+
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     proof: str = Field(pattern="^[0-9a-f]{64}$")
@@ -63,6 +66,15 @@ class Change(BaseModel):
     version: int | None = Field(default=None, gt=0, le=2**31 - 1, strict=True)
     action: Literal["save", "remove"] = "save"
     source: Source | None = None
+    view: Literal["main", "side", "end", "reverse"] = "main"
+
+    @model_validator(mode="after")
+    def compatible(self):
+        if self.view != "main" and (
+            self.view not in VIEWS.get(self.component, ()) or not self.template or not self.version
+        ):
+            raise ValueError("附加视角需绑定已有的对应部件和模板版本")
+        return self
 
 
 def visible(catalog, row):
@@ -72,12 +84,20 @@ def visible(catalog, row):
         if entry["asset"] != row["asset_id"]:
             continue
         parts = {}
+        views: dict = {}
         for key, item in entry["parts"].items():
             # Do not reveal even a filename that is now held out by the current batch.
             parts[key] = (
                 item["source"] if refs.get(item["source"]["ref"]) == item["proof"] else None
             )
-        result.append(dict(entry, parts=parts))
+            for view, child in item.get("views", {}).items():
+                if view not in VIEWS.get(key, ()):
+                    continue
+                src = child["source"]
+                views.setdefault(key, {})[view] = (
+                    src if parts[key] and refs.get(src["ref"]) == child["proof"] else None
+                )
+        result.append(dict(entry, parts=parts, views=views))
     return result
 
 

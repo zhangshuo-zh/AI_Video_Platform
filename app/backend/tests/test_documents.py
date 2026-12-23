@@ -778,3 +778,18 @@ def test_creation_rollback_ignores_access_time_but_preserves_replacement(monkeyp
         assert target.read_text() == "新稿\n"
     else:
         assert not target.exists()
+
+
+def test_document_repository_ignores_inherited_git_paths(tmp_path, monkeypatch):
+    outer = tmp_path / "launcher"
+    outer.mkdir()
+    docs = tmp_path / "docs"
+    monkeypatch.setattr(gitrepo, "root", lambda: docs)
+    for key, filename in (("GIT_DIR", ".git"), ("GIT_WORK_TREE", "."), ("GIT_INDEX_FILE", "index")):
+        monkeypatch.setenv(key, str(outer / filename))
+    gitrepo.ensure_repo()
+    assert gitrepo.is_repo() and not list(outer.iterdir())
+    (docs / "draft.md").write_text("稿件")
+    sha = gitrepo.commit_file("draft.md", "save", "editor")
+    assert sha and gitrepo.sha_ok(sha)
+    assert not list(outer.iterdir())

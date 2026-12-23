@@ -58,8 +58,10 @@ from .gates import (
 
 from .graph import (
     _node_map, _find_approval, _idempotency_key, _upstream_media, _upstream_image, _upstream_video, _deps_of, _shot_of_key,
-    _snapshot_of, _upstream_job, _review_binding, _upstream_source
+    _snapshot_of, _upstream_job, _review_binding, _upstream_source, _media_edges
 )
+
+from .planning import _FFMPEG, add_waits, allow_subset, estimate, preview_digest, shot_scope, shot_problems
 
 from .run_control import (
     pause_run, resume_run, cancel_run, retry_node, _need_run
@@ -136,6 +138,7 @@ __all__ = [
     "_sync_review_nodes",
     "_unreachable",
     "_update_node_input",
+    "_FFMPEG", "_media_edges", "add_waits", "allow_subset", "estimate", "preview_digest", "shot_scope", "shot_problems",
     "_upstream_media",
     "_upstream_image",
     "_upstream_job",

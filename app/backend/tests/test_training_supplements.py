@@ -37,9 +37,11 @@ def test_gap_targets_merge_emotions_and_ignore_holdouts():
             tags('右侧', '全身', '平静', True), tags('正面', '近景', '微笑', True),
             tags('正面', '近景', '委屈', True)]
     result = sample_slots.suggest(rows, True)
-    assert [r['slot'] for r in result] == ['left', 'right', 'oblique_left', 'oblique_right', 'waist', 'grip']
+    assert [r['slot'] for r in result] == ['left', 'right', 'oblique_left', 'oblique_right', 'smile', 'waist', 'grip']
     assert [r['tags']['expression'] for r in result[2:4]] == ['微笑', '委屈']
-    assert len(sample_slots.suggest(rows, False)) == 4
+    assert result[4]['tags'] == {'frame': '近景', 'expression': '微笑'}
+    assert len(sample_slots.suggest(rows, False)) == 5
+    assert 'smile' not in {r['slot'] for r in sample_slots.suggest([*rows, tags('左斜侧', '近景', '微笑')], True)}
     assert not sample_slots.suggest(rows[2:], True)
 
 

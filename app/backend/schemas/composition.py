@@ -37,6 +37,9 @@ class CompositionRework(BaseModel):
 
 
 class CompositionIn(BaseModel):
+    expected_timeline: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    force_full: bool = False
+    sidecar_path: str | None = Field(default=None, min_length=1, max_length=300)
     rework: CompositionRework | None = None
     cut_copy: CutCopyIn | None = None
     episode_id: int

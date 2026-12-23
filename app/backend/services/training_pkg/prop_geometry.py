@@ -48,7 +48,7 @@ def coefficients(outline, source):
     return tuple(row[-1] for row in rows)
 
 
-def project(piece, frame, source_box, target_box, source_size, target_size, *, antialias=False):
+def project(piece, frame, source_box, target_box, source_size, target_size, *, antialias=False, fine=False):
     validate_quad(frame.source, source_size)
     validate_quad(frame.target, target_size)
 
@@ -62,7 +62,8 @@ def project(piece, frame, source_box, target_box, source_size, target_size, *, a
     # Only the final reference lock uses supersampling. The noise mask and model inputs
     # remain byte-identical so a cloud patch can be replayed without another inference.
     factor = 1
-    if antialias and (piece.width > width or piece.height > height):
+    # A small link may occupy just a few pixels of a multi-part projection.
+    if fine or (antialias and (piece.width > width or piece.height > height)):
         factor = min(4, max(1, 2048 // max(width, height)))
     scaled = tuple(v if i in (2, 5) else v / factor for i, v in enumerate(coeff))
     result = piece.transform(

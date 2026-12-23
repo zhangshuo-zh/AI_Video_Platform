@@ -77,6 +77,30 @@ def test_管理员不带任何筛选也能列作业(as_role, seeded):
     assert admin.get("/api/jobs?status=queued,running").status_code == 200
 
 
+def test_queue_sequence_follows_storyboard_without_changing_identity(as_role, people, clean_queue):
+    from repositories.content import episodes, shots
+    from repositories.projects import projects
+
+    c = as_role("admin")
+    pid = projects.create("队列定位", "", [], people["admin"]["id"])["id"]
+    first, second = [episodes.create(pid, title)["id"] for title in ("开端", "归来")]
+    a, b = [shots.create(second, title, "", 3.0, [])["id"] for title in ("海面", "回眸")]
+    job_id = _submit(c, pid, episode_id=second, shot_id=b).json()["id"]
+    unlinked = _submit(c, pid, prompt="独立任务").json()["id"]
+
+    def verify(seq):
+        page = {r["id"]: r for r in c.get(f"/api/jobs?project_id={pid}").json()}
+        for row in (page[job_id], c.get(f"/api/jobs/{job_id}").json()):
+            assert (row["episode_id"], row["shot_id"]) == (second, b)
+            assert (row["episode_seq"], row["shot_seq"]) == (seq, seq)
+        assert page[unlinked]["episode_seq"] is None and page[unlinked]["shot_seq"] is None
+
+    verify(2)
+    episodes.reorder(pid, [second, first])
+    shots.reorder(second, [b, a])
+    verify(1)
+
+
 def test_提交立刻返回_202_并冻结快照(as_role, clean_queue, seeded):
     c = as_role("editor")
     r = _submit(c, seeded["project_id"], episode_id=seeded["episode_id"],
@@ -983,3 +1007,39 @@ def test_job_log_redacts_paths_tokens_and_partial_lines(as_role, fresh_project, 
     assert "step 3" in text and "finished" in text
     assert not any(raw in text for raw in ("private-owner", "hidden-", "internal.invalid", "cut-secret"))
     assert "hidden-header" in target.read_text()
+
+
+def test_generation_plan_validates_revision_inside_transaction(as_role, clean_queue, seeded):
+    c = as_role("editor")
+    pid, eid, sid = (seeded[k] for k in ("project_id", "episode_id", "shot_id"))
+    shot = next(s for s in c.get(f"/api/episodes/{eid}/shots").json() if s["id"] == sid)
+    version = shot["revision"]
+    assert _submit(c, pid, expected_shot_revision=version).status_code == 422
+    req = dict(episode_id=eid, shot_id=sid, expected_shot_revision=version)
+    original = _submit(c, pid, idempotency_key="fixed-shot", **req)
+    assert original.status_code == 202, original.text
+    result = c.patch(f"/api/shots/{sid}", json={"expected_revision": version, "prompt": "新画面"})
+    assert result.status_code == 200, result.text
+    stale = _submit(c, pid, **req)
+    assert stale.status_code == 422 and "分镜已变化" in stale.text
+    replay = _submit(c, pid, idempotency_key="fixed-shot", **req)
+    assert replay.json()["id"] == original.json()["id"]
+
+
+def test_generation_plan_mock_precheck_honors_admission(as_role, seeded, monkeypatch):
+    import config
+
+    c = as_role("editor")
+    path = f"/api/precheck/shot/{seeded['shot_id']}"
+
+    def route(**overrides):
+        query = dict(provider_code="mock", model_code="mock-1", execution_mode="local")
+        data = c.get(path, params={**query, **overrides}).json()
+        return next(i["level"] for i in data["items"] if i["code"] == "model.route")
+
+    assert route() == "通过"
+    assert route(execution_mode="cloud") == "阻塞"
+    assert route(model_code="made-up") == "阻塞"
+    assert route(engine_instance_id=1) == "阻塞"
+    monkeypatch.setattr(config, "ALLOW_MOCK", False)
+    assert route() == "阻塞"

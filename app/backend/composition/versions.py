@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 
 from composition import validators
+from composition.audio_tracks import placement
 from repositories.compositions import compositions
 from repositories.jobs import jobs
 from services.artifact_state import load_artifact_states
@@ -55,12 +56,12 @@ class CutCopy:
         # 拟音使用原修订重新校验。按镜录制的对白、旁白随新切点平移，配乐从头开始。
         clips = []
         for clip in self.timeline["audio"]:
-            if clip["kind"] in ("sfx", "original"):
+            if clip["kind"] == "original" or (clip["kind"] == "sfx" and not clip.get("clip_id")):
                 continue
             target = validators.resolve_timeline_audio(self.timeline["project_id"], clip)
             if not target or validators.media_digest(target) != clip.get("sha256"):
                 raise ValueError(f"原版音频 #{clip.get('clip_id')} 缺失或内容已变化，请检查或改用当前音轨")
-            start = 0 if clip["kind"] == "music" else starts.get(clip.get("shot_id"), clip["start_ms"])
+            start = placement(clip["kind"], clip.get("shot_id"), starts, clip.get("offset_ms", 0))
             clips.append({**clip, "start_ms": start})
         return clips
 
@@ -139,7 +140,7 @@ def difference(before: dict, after: dict, params: dict, new_params: dict) -> dic
 
     def sounds(t):
         return [[clip.get(k) for k in ("clip_id", "kind", "sha256", "start_ms", "duration_ms",
-                                      "trim_in_ms", "fade_in_ms", "fade_out_ms")]
+                                      "trim_in_ms", "fade_in_ms", "fade_out_ms", "gain_db")]
                 for clip in t.get("audio", [])]
 
     def titles(t):

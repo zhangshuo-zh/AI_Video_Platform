@@ -781,6 +781,14 @@ class CharacterProfileRepository:
 
     FIELDS = ("biography", "personality", "growth_arc", "text_prompt", "tts_voice", "tts_mood")
 
+    def voices(self, project_id: int) -> dict[int, dict]:
+        with get_conn() as conn:
+            rows = conn.execute(
+                """SELECT p.asset_id, p.tts_voice, p.tts_mood, p.tts_rate
+                   FROM asset_character_profile p JOIN asset a ON a.id=p.asset_id
+                   WHERE a.kind='character' AND (a.project_id=? OR a.project_id IS NULL)""", (project_id,))
+            return {r["asset_id"]: dict(r) for r in rows}
+
     def get(self, asset_id: int) -> dict:
         with get_conn() as conn:
             row = conn.execute("SELECT * FROM asset_character_profile WHERE asset_id = ?",

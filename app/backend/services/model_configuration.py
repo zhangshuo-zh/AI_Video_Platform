@@ -269,7 +269,7 @@ def engines_payload() -> dict:
                 + ("，请重新检查" if age > engines.PROBE_TTL_SECONDS else ""),
                 previous.values)
         recipe = engine_launch.recipe_for(row["engine_code"])
-        is_local = engine_launch.is_local_endpoint(row["endpoint"])
+        is_local = engine_launch.local_instance(row)
         items.append({
             **gpu, "id": row["id"], "engine_code": row["engine_code"],
             "engine_label": adapter.label if adapter else "",

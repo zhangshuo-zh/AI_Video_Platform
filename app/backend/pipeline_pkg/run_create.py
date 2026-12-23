@@ -18,6 +18,7 @@ from repositories.pipeline import pipeline_repo
 from repositories.projects import projects as project_repo
 
 from .constants import JOB_NODES, NODE_TYPE_LABELS, PipelineConflict, PipelineInvalid, PipelineMissing
+from .planning import add_waits, allow_subset, estimate, preview_digest, shot_scope, shot_problems
 from .templates import _definition_of, validate_definition
 from .views import run_view
 
@@ -68,14 +69,15 @@ def _ref_image_state(project_id: int, asset_ids: list[int]) -> dict:
 
 
 
-def build_input_snapshot(project_id: int, episode_id: int) -> dict:
+def build_input_snapshot(project_id: int, episode_id: int, shot_rows=None) -> dict:
     """运行开始前把输入冻结下来：剧本版本、镜头四要素、资产与参考图状态。
 
     运行开始后不再改这一份——"当时跑的是哪一版剧本、哪几条镜头"必须回答得出来。
     """
     project = project_repo.get(project_id)
     episode = episodes.get(episode_id)
-    shot_rows = shots.list_by_episode(episode_id)
+    if shot_rows is None:
+        shot_rows = shots.list_by_episode(episode_id)
     doc = _pick_document(project_id, episode_id)
     doc_part = None
     if doc is not None:
@@ -113,7 +115,8 @@ def build_input_snapshot(project_id: int, episode_id: int) -> dict:
 
 
 def preflight(project_id: int, episode_id: int,
-              template_id: int | None = None, rows: dict | None = None) -> dict:
+              template_id: int | None = None, rows: dict | None = None, *,
+              plan: dict | None = None, prepared: dict | None = None) -> dict:
     """生产前检查：把"跑到一半才发现"的问题提前到按下开始之前。
 
     只做**确定性**判断——不跑模型、不发请求、不写任何状态，所以它可以被反复调用。
@@ -144,6 +147,25 @@ def preflight(project_id: int, episode_id: int,
         return {"blocking": ["这一集不属于该项目"], "warnings": [], "info": info}
 
     shot_rows = rows["shot_rows"] if "shot_rows" in rows else shots.list_by_episode(episode_id)
+    template = None
+    definition: dict = {}
+    if template_id:
+        template = (rows["template"] if "template" in rows
+                    else pipeline_repo.get_template(template_id))
+    if template is not None:
+        definition = _definition_of(template)
+        errors = validate_definition(definition)
+        if errors:
+            raise PipelineInvalid("模板定义不成立：" + "；".join(errors))
+        if not template["enabled"]:
+            blocking.append("该模板已停用")
+        if any(n.get("execution_mode") == "cloud" for n in definition["nodes"]):
+            blocking.append("产线不代发云端作业，请到生成中心逐条确认费用")
+        info["allow_subset"] = allow_subset(definition)
+        info["available_shots"] = [{"id": r["id"], "seq": r["seq"], "episode_id": episode_id,
+                                    "summary": (r["summary"] or "")[:80]}
+                                   for r in shot_rows]
+        shot_rows = shot_scope(definition, shot_rows, plan or {})
     info["shots"] = len(shot_rows)
     if not shot_rows:
         blocking.append("这一集还没有镜头；先去创作中心把分镜建起来")
@@ -155,9 +177,12 @@ def preflight(project_id: int, episode_id: int,
     # 原来这里是"逐镜 × 逐资产"各回一次库（13 镜一集、每镜两三个引用＝四十次上下），
     # 而这条接口每次打开发起弹窗都要跑一遍；现在读一次、判一次。
     referenced: dict[int, list[str]] = {}
+    validate_shots = any(n["type"] == "shot_validate" for n in definition.get("nodes", []))
     for shot in shot_rows:
-        if not (shot["prompt"] or "").strip():
-            warnings.append(f"第 {shot['seq']} 镜没有提示词，生成时会拿内容那一栏代替")
+        if validate_shots and plan is not None:
+            blocking.extend(f"第 {shot['seq']} 镜{problem}" for problem in shot_problems(shot))
+        elif not (shot["prompt"] or "").strip():
+            warnings.append(f"第 {shot['seq']} 镜没有提示词，请在制作前补齐")
         for asset_id in services.shot_asset_ids(shot):
             referenced.setdefault(asset_id, []).append(str(shot["seq"]))
     loaded = assets.get_many(set(referenced))
@@ -183,20 +208,34 @@ def preflight(project_id: int, episode_id: int,
     info["assets"] = len(referenced)
 
     if template_id:
-        template = (rows["template"] if "template" in rows
-                    else pipeline_repo.get_template(template_id))
         if template is None:
             blocking.append("流程模板不存在")
         else:
-            definition = _definition_of(template)
+            routes = {}
             needs = {JOB_NODES[n["type"]] for n in definition["nodes"]
                      if isinstance(n, dict) and n.get("type") in JOB_NODES
                      and n["type"] not in ("export_compose", "lip_sync")}
             for capability in sorted(needs):
                 try:
-                    services.resolve_provider(capability)
+                    route = services.resolve_provider(capability)
+                    if route["backend"] == "local":
+                        routes[capability] = (route["provider"], route["model"])
+                    else:
+                        blocking.append("产线不代发云端作业，请到生成中心逐条确认费用")
                 except services.NoRoute as exc:
                     warnings.append(f"{capability} 没有可用的默认轨：{exc}")
+            if len(shot_rows) <= COMPOSE_MAX_SHOTS:
+                snapshot = build_input_snapshot(project_id, episode_id, shot_rows)
+                snapshot["plan"] = plan
+                info["budget"] = snapshot["budget"] = estimate(
+                    project_id, definition, len(shot_rows), routes, plan or {})
+                expanded = expand_nodes(definition, snapshot)
+                info["nodes"] = [{k: v for k, v in n.items() if k != "input"} |
+                                 {"shot_id": n["input"].get("shot_id"),
+                                  "shot_seq": n["input"].get("shot_seq")} for n in expanded]
+                info["preview_version"] = preview_digest(template, snapshot, definition)
+                if prepared is not None:
+                    prepared.update(snapshot=snapshot, nodes=expanded)
             has_ffmpeg_node = any(
                 isinstance(n, dict) and n.get("type") in ("export_compose", "lip_sync")
                 for n in definition["nodes"]
@@ -238,13 +277,17 @@ def preflight(project_id: int, episode_id: int,
 
 
 
-def _existing_run_or_conflict(project_id, episode_id, idempotency_key):
+def _existing_run_or_conflict(project_id, episode_id, idempotency_key, template_id=None, plan=None):
     busy = pipeline_repo.unfinished_for_episode(project_id, episode_id)
     if idempotency_key:
         existing = pipeline_repo.by_key(idempotency_key)
         if existing is not None:
             if existing["project_id"] != project_id:
                 raise PipelineConflict("这个幂等键已被别的项目占用")
+            if (existing["episode_id"] != episode_id
+                    or template_id is not None and existing["template_id"] != template_id
+                    or json.loads(existing["input_snapshot_json"] or "{}").get("plan") != plan):
+                raise PipelineConflict("这个幂等键已用于另一份编排，请刷新运行记录")
             return existing
 
     if busy is not None:
@@ -255,7 +298,8 @@ def _existing_run_or_conflict(project_id, episode_id, idempotency_key):
 
 
 def create_run(project_id: int, episode_id: int, template_id: int,
-               created_by: int | None, idempotency_key: str | None = None) -> dict:
+               created_by: int | None, idempotency_key: str | None = None, *,
+               plan: dict | None = None, preview_version: str | None = None) -> dict:
     """创建并立刻开始一次生产运行。
 
     幂等：同一个 `idempotency_key` 再来一次，返回已有那条运行，不建第二条。
@@ -291,7 +335,10 @@ def create_run(project_id: int, episode_id: int, template_id: int,
             f"这一版产线不代发云端作业（要逐条确认费用）：{', '.join(cloud_nodes)}。"
             f"把模板里这些节点改成本地档，或到生成中心逐条提交。")
 
-    existing = _existing_run_or_conflict(project_id, episode_id, idempotency_key)
+    def replay():
+        return _existing_run_or_conflict(project_id, episode_id, idempotency_key, template_id, plan)
+
+    existing = replay()
     if existing is not None:
         return run_view(existing["id"])
 
@@ -299,16 +346,18 @@ def create_run(project_id: int, episode_id: int, template_id: int,
     # 幂等重放已经在上面返回了，所以这一步只对"真的要新建"的运行生效。
     # 上面为了幂等与 409 那两道判断已经读过的那几行，这里直接交给预检复用——
     # 同一次"开始生产"不该把模板、集、镜头、未结束运行各问两遍（规则仍只有一份）。
-    check = preflight(project_id, episode_id, template_id, rows={
+    prepared: dict = {}
+    check = preflight(project_id, episode_id, template_id, plan=plan, prepared=prepared, rows={
         "episode": episode, "shot_rows": shot_rows, "busy": None, "template": template})
     if check["blocking"]:
         raise PipelineInvalid("生产前检查没过：" + "；".join(check["blocking"]))
 
-    snapshot = build_input_snapshot(project_id, episode_id)
-    nodes = expand_nodes(definition, snapshot)
+    if (plan is not None or preview_version) and preview_version != check["info"]["preview_version"]:
+        raise PipelineConflict("分镜、模板或预算已变化，请刷新预演再确认")
+    snapshot, nodes = prepared["snapshot"], prepared["nodes"]
     now = _now()
     with transaction():
-        existing = _existing_run_or_conflict(project_id, episode_id, idempotency_key)
+        existing = replay()
         if existing is not None:
             return run_view(existing["id"])
         run = pipeline_repo.create_run(
@@ -381,6 +430,7 @@ def expand_nodes(definition: dict, snapshot: dict) -> list[dict]:
         else:
             out.append({"node_key": key, "node_type": ntype, "label": label,
                         "depends_on": deps_for(spec, None), "input": {"params": params}})
+    add_waits(specs, out, (snapshot.get("plan") or {}).get("shot_dependencies", {}))
     return out
 
 

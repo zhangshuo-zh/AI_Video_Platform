@@ -12,11 +12,10 @@ from pathlib import Path
 
 import jobfiles
 from composition import validators
-from composition.timing import layout, trim_window
+from composition.working_timing import working_timing
 from config import FFMPEG_BIN
 from repositories.audio import clips as audio_repo
 from repositories.content import episodes, shots
-from repositories.jobs import jobs as job_repo
 
 MAX_SUBTITLE_BYTES = 1024 * 1024      # 字幕是文本；1MB 足够一整集，再多就是传错了东西
 ALLOWED_SUFFIXES = (".srt", ".vtt")
@@ -130,6 +129,36 @@ def _cue_text(value: str | None) -> str:
     return "\n".join(line.strip() for line in (value or "").splitlines() if line.strip())
 
 
+def project_cues(project_id: int, path: str) -> list[dict]:
+    """工作版预览、字幕校时及工程包输入只读同一项目的文件。"""
+    target = jobfiles.resolve_subtitle(project_id, path)
+    if target is None or jobfiles.relative(target) != f"subtitles/{project_id}/{target.name}":
+        raise SubtitleInvalid("未找到本项目的字幕，请重新选择")
+    content, _ = read_checked(target)
+    cues, invalid = cue_intervals(content.decode("utf-8-sig"))
+    if invalid or not cues or any(not c["text"].strip() for c in cues):
+        raise SubtitleInvalid("含无法定位的时间段或空字幕，请修正后重新导入")
+    return cues
+
+
+def project_srt(project_id: int, path: str, total_ms: int) -> str:
+    return timed_text(project_cues(project_id, path), total_ms)
+
+
+def timed_text(cues: list[dict], total_ms: int, *, vtt: bool = False) -> str:
+    """工程字幕和交付版转换共用毫秒时间轴，保留正文中的标点。"""
+    def stamp(ms):
+        value = _fmt_srt_ts(ms)
+        return value.replace(",", ".") if vtt else value
+
+    blocks = []
+    for i, cue in enumerate(cues, 1):
+        if cue["end_ms"] > total_ms:
+            raise SubtitleInvalid(f"第 {i} 条字幕超出片尾，请在剪辑后重新校时")
+        blocks.append(f"{i}\n{stamp(cue['start_ms'])} --> {stamp(cue['end_ms'])}\n{cue['text']}")
+    return ("WEBVTT\n\n" if vtt else "") + "\n\n".join(blocks) + "\n"
+
+
 def build_srt_text(project_id: int, episode_id: int, *, fill_missing: bool | None = True) -> str:
     """按实际或计划时长排字幕。None 供工程包使用，仅在整集没有台词时用分镜描述。"""
     ep = episodes.get(episode_id)
@@ -139,40 +168,11 @@ def build_srt_text(project_id: int, episode_id: int, *, fill_missing: bool | Non
     if not shot_rows:
         raise SubtitleInvalid("这一集还没有分镜，无法生成字幕")
 
-    latest_videos = job_repo.working_videos(episode_id)
     audio_rows = audio_repo.list(project_id, None, episode_id)
-    from services.artifact_state import load_artifact_states
-
-    states = load_artifact_states(latest_videos.values(), project_id=project_id)
-    timed: list[dict] = []
-    for shot in shot_rows:
-        sid = int(shot["id"])
-        keys = shot.keys()
-        raw_ms = max(100, int(round(float(shot["duration"] or 5.0) * 1000)))
-        video_job = latest_videos.get(sid)
-        if video_job is not None:
-            state = states[video_job["id"]]
-            target = jobfiles.resolve_artifact(state.media_path) if state.usable and not state.block_reason else None
-            if target is not None:
-                try:
-                    info = validators.inspect(target)
-                    if int(info.get("duration_ms") or 0) >= 100:
-                        raw_ms = int(info["duration_ms"])
-                except validators.MediaInvalid:
-                    pass
-        trim_in_ms = max(0, int(shot["trim_in_ms"] or 0)) if "trim_in_ms" in keys else 0
-        trim_out_ms = max(0, int(shot["trim_out_ms"] or 0)) if "trim_out_ms" in keys else 0
-        transition = str((shot["transition"] if "transition" in keys else "cut") or "cut")
-        try:
-            first, last = trim_window(trim_in_ms, trim_out_ms, raw_ms, strict=False)
-        except ValueError as exc:
-            raise SubtitleInvalid(f"第 {shot['seq']} 镜的{exc}") from exc
-        timed.append({"shot_id": sid, "summary": shot["summary"], "transition": transition,
-                      "duration_ms": last - first})
-
-    starts, _ = layout(timed)
-    for row in timed:
-        row["start_ms"] = starts[row["shot_id"]]
+    try:
+        timed, _, _ = working_timing(project_id, episode_id, shot_rows)
+    except ValueError as exc:
+        raise SubtitleInvalid(str(exc)) from exc
     text = srt_for_shots(timed, audio_rows, fill_missing=fill_missing)
     if not text:
         if fill_missing is False:
@@ -186,6 +186,8 @@ def srt_for_shots(shot_rows: list[dict], audio_rows: list, *, fill_missing: bool
     lines_by_shot: dict[int, list[str]] = {}
     # 音频中心按类型、倒序展示。字幕按登记先后排列，保留同镜多句台词和旁白的顺序。
     for clip in sorted(audio_rows, key=lambda row: row["id"]):
+        if "mix_enabled" in clip.keys() and not clip["mix_enabled"]:
+            continue
         sid = clip["shot_id"]
         if sid is None or clip["kind"] not in ("dialogue", "narration"):
             continue

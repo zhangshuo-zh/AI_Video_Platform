@@ -11,9 +11,11 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+import access
 import engine_launch
 import engines
 import model_center as mc
+from services import model_workspace
 from services import cloud_models, model_configuration, model_operations, model_environment
 from deps import require_permission, require_user
 from repositories.engine_instances import engine_instances
@@ -78,6 +80,16 @@ def _item_of(reg_id: int) -> dict:
 @router.get("/models", response_model=ModelCatalogOut)
 def list_models(_=Depends(require_permission("system:config"))) -> dict:
     return model_configuration.catalog_payload()
+
+
+@router.get("/models/workspace")
+def model_workspace_snapshot(request: Request, project_id: int | None = Query(None, gt=0, le=2**63-1),
+                             user=Depends(require_permission("system:config"))) -> dict:
+    if project_id is not None:
+        if "job:read" not in request.state.permissions:
+            raise HTTPException(status_code=403, detail="缺少权限：job:read")
+        access.ensure(user, project_id, "read")
+    return model_workspace.model_workspace_snapshot(project_id)
 
 
 @router.get("/models/stats", response_model=ModelStatsOut)
