@@ -148,7 +148,7 @@ export default {
     }
 
     if (sub === 4 || sub === 5) return `<section class="view on">
-      <div class="page-head"><h1>${SUBS[sub]}</h1><div class="right">${subChipRow(SUBS,sub)}</div></div>
+      <div class="page-head"><h1>${sub===4?'LoRA 训练中心':SUBS[sub]}</h1><div class="right">${subChipRow(SUBS,sub)}</div></div>
       <div id="wb-panel"></div></section>`;
     const load = await loadAll(sub);
     if (load.error) {
@@ -164,7 +164,7 @@ export default {
     const s = cache.stats;
 
     return `
-    <section class="view on">
+    <section class="view on ml-center" data-ml-sub="${sub}">
       <div class="page-head">
         <div class="page-title-wrap">
           <h1>${sub === 3 ? '运行监控' : '模型中心'}</h1>
@@ -186,7 +186,7 @@ export default {
           ${subChipRow(SUBS, sub)}
           <!-- 「查看运行异常」原来在这儿，做的事只是跳到运行监控。
                跳转不该占页头一等位置，已挂到概览卡「任务」那格的可点数字上。 -->
-          <button class="btn" id="mc-sync-cloud">🔄 同步云端模型</button>
+          <button class="btn" id="mc-sync-cloud">同步云端模型</button>
           <button class="btn" id="mc-check-all">检查引擎连接</button>
           <button class="btn primary" id="mc-add">登记模型</button>
         </div>
@@ -197,7 +197,7 @@ export default {
     </section>`;
   },
 
-  mount(root) {
+  mount(root, signal) {
     bindSubChips(root, sub => gotoEntry({ module: 'models', sub }));
     if (root.querySelector('#wb-panel')) return mountWorkbench(root, getSub('models') === 4);
 
@@ -314,7 +314,7 @@ export default {
     });
 
     const sub = getSub('models') ?? 0;
-    if (sub === 0) mountRepo(root);
+    if (sub === 0) mountRepo(root,signal);
     // 引擎管理子页只挂自己的两块。运行时路径与供应商密钥已搬到
     // 「系统设置 · 参数管理」（2026-11-11），挂载点也跟着搬走了——
     // 留在这一页会挂到一个不存在的卡上（querySelector 返回 null，静默跳过），

@@ -118,11 +118,17 @@ export function closeDetail(viewId) {
   return renderView(viewId, { param: undefined });
 }
 
+// 防抖期间即便已完成导航，也不能把来源页待执行的刷新派给新弹窗。
+export function refreshForCurrentMount() {
+  const owner = disposeView;
+  return () => owner === disposeView ? refreshView() : undefined;
+}
+
 // 旧页面的保存、轮询会延迟派发刷新。跨页期间它没有权力重新导航到来源页。
 export function refreshView({ selection = false } = {}) {
   if (!selection && (store.switchingProject || (navigating && navigating.project === store.currentId))) return;
   // 用户主动换集时，移除上一集的文稿深链，防止刷新又切回原集。
-  if (selection && currentId === 'writing') return renderView('writing', { param: undefined });
+  if (selection && (currentId === 'writing' || currentId === 'delivery')) return renderView('writing', { param: undefined });
   return renderView(currentId || 'overview');
 }
 

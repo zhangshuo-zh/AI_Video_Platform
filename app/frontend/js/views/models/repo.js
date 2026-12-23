@@ -1,10 +1,14 @@
+import { selectorHtml, mountSelector } from './selection.js';
+import { modelName, routeKey, serviceModel } from '../../workspace/model-selection.js';
+import { quoteMoney } from '../../model-submission.js';
 /**
  * 模型中心 · 0 模型仓库（清单 × 本机登记 的联表）。
  *
  * 本文件由 models.js（2277 行）按子页拆出。共享底座见 ./shared.js：
  * 缓存、常量、跨子页的纯函数都在那边，这里只管本子页的渲染与交互。
  */
-import { api } from '../../api.js';
+import { gotoEntry } from '../../goto.js';
+import { api, get } from '../../api.js';
 import { store } from '../../store.js';
 import {
   agoText, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow, softFilter,
@@ -34,14 +38,14 @@ export function tagChips(tags) {
 export function priceChips(prices) {
   if (!prices || !prices.length) return '<span class="hint">无按量计价</span>';
   return prices.map((p) => {
-    const yuan = (p.amount_micros / 1e6).toFixed(p.amount_micros % 1e6 ? 2 : 1);
+    const yuan = quoteMoney(p.amount_micros,p.currency);
     // 单位名从 enums.js 那一份取：这里原来自己抄了三档（second／million_token／image），
     // 抄出来的「百万 token」和后端「百万 Token」差一个大小写，而没抄的四档
     // （token／request／minute／character）会直接把英文 code 念在价格牌上。
     const unit = unitLabel(p.unit);
     const when = Object.entries(p.when || {}).map(([k, v]) => `${k}=${v}`).join(' ');
     return `<span class="chip plain" title="${escapeHtml(p.source)}">
-      ${yuan} ${escapeHtml(p.currency)}/${escapeHtml(unit)}${when ? ' · ' + escapeHtml(when) : ''}</span>`;
+      ${escapeHtml(yuan)} /${escapeHtml(unit)}${when ? ' · ' + escapeHtml(when) : ''}</span>`;
   }).join('');
 }
 
@@ -63,6 +67,8 @@ export function statusChip(item, labels) {
  * 两边都译成"未检查"。
  */
 export function statusHealthChips(item) {
+  if (item.provider==='comfyui' && item.status==='manifest_only')
+    return `<span class="chip gray" title="本机未单独登记。请在右侧选择实例，提交前检查工作流与权重。">按实例选择</span>`;
   const s = statusChip(item, cache.catalog.status_labels);
   // 待现查的那一档，状态与健康说的是两件事（"未检查"＋"待现查"），
   // 不能按文字撞车去重——按老规则它俩不撞车，会并排出现两个黄徽章，
@@ -74,28 +80,33 @@ export function statusHealthChips(item) {
   return sLabel === hLabel ? s : `${s} ${h}`;
 }
 
+function preferred() {
+  const rank = it => it.status==='disabled'?8:it.provider==='comfyui'?0:
+    it.status==='available'?1:it.registered?2:it.model_code?3:4;
+  return [...cache.catalog.items].sort((a,b)=>rank(a)-rank(b));
+}
 export function pageRepo() {
-  const items = cache.catalog.items;
+  const items = preferred();
   // 筛选条件留在模块级：切走再切回来不该把人筛的东西重置（和 sub 同一个道理）
   const rows = items.map((it) => {
-    const name = it.display_name || it.model_label || it.model_code || '—';
+    const name = modelName(it);
     const isLocalReady = it.backend === 'local' && (it.health?.state === 'ok' || it.status === 'available');
     const sourceCls = it.backend === 'local' ? (isLocalReady ? 'local-ready' : 'plain') : 'blue';
-    return `<tr class="repo-row" data-key="${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}"
+    return `<tr class="repo-row" data-model-key="${escapeHtml(routeKey(it))}" data-key="${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}"
         data-cap="${escapeHtml(it.capability)}" data-source="${escapeHtml(it.source)}"
-        data-name="${escapeHtml((name + ' ' + it.model_code + ' ' + it.provider).toLowerCase())}"
+        data-name="${escapeHtml([name,it.model_code,it.provider,it.engine_label,it.provider_label,...(it.tags||[]).map(t=>t.tag)].join(' ').toLowerCase())}"
         data-rid="${it.registration_id || ''}"
         ${it.registered && it.status !== 'available' ? 'data-attention="1"' : ''}
         ${it.registered ? 'data-registered="1"' : ''}
         ${it.registered && it.status === 'available' ? 'data-avail="1"' : ''}>
-      <td><b>${escapeHtml(name)}</b>
+      <td><button class="ml-name" data-select aria-pressed="false" title="查看模型并设为 A"><b>${escapeHtml(name)}</b></button>
         <div class="hint mono">${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}</div></td>
       <td>${escapeHtml(cache.catalog.capabilities[it.capability] || it.capability)}
         <div class="param-chips">${tagChips(it.tags)}${it.registered ? `<span class="chip ${it.license_review_status === 'approved' ? 'green' : (it.license_review_status === 'restricted' ? 'red' : 'amber')}" title="商用许可证：${escapeHtml(it.license_type || 'unknown')}">${escapeHtml(licenseTypeLabel(it.license_type))}</span>` : ''}</div></td>
-      <td><span class="chip chip-backend ${sourceCls}">${escapeHtml(sourceLabel(it.source))}</span></td>
+      <td><span class="chip chip-backend ${sourceCls}">${escapeHtml(serviceModel(it) && it.source==='local'?'本地接口':sourceLabel(it.source))}</span></td>
       <td>${escapeHtml(it.engine_label || it.engine_code || '—')}</td>
       <td>${statusHealthChips(it)}</td>
-      <td>${it.registration_id
+      <td data-label="${escapeHtml(it.prices?.length?quoteMoney(it.prices[0].amount_micros,it.prices[0].currency)+' / '+unitLabel(it.prices[0].unit)+(it.prices.length>1?' 等 '+it.prices.length+' 档':''):it.engine_label||it.engine_code||'')}"><button class="btn xs" data-compare aria-pressed="false" aria-label="对比 ${escapeHtml(name)}">对比</button> ${it.registration_id
         // 一行只留一个入口。检查／编辑／撤登记收进详情面板底部：
         // 那里有完整上下文（状态、健康、验证出处都在），做决定比在一排小按钮里点靠谱，
         // 而撤登记这种破坏性操作多走一层本来就是对的。
@@ -110,7 +121,8 @@ export function pageRepo() {
   // 而且后端加第四档时界面永远不会知道。登记弹窗里那份（见 #mf-be）早就是生成的，
   // 两处口径现在一致。
   return `
-  <div class="card">
+  <div class="ml-layout" data-fluid-picks>
+  <div class="card ml-library">
     <div class="card-head">
       <div style="display:flex;align-items:center">
         <h2>模型仓库</h2>
@@ -130,43 +142,67 @@ export function pageRepo() {
           </span>
         </span>
       </div>
-      <span class="right"><span class="hint" id="repo-count"></span></span>
+      <span class="right"><span class="hint" id="repo-count"></span>
+      <button class="btn sm" type="button" data-reset-models>重置</button></span>
+    </div>
+    <div class="ml-trained"><button type="button" class="btn sm" data-lora-studio>LoRA 训练中心 →</button>
+      <button type="button" class="btn ghost sm" data-lora-list hidden></button>
+      <div data-lora-library hidden></div></div>
+    <div class="ml-caps" aria-label="能力分类">
+      ${[['','全部'], ...Object.entries(cache.catalog.capabilities)].map(([key,label])=>
+        `<button type="button" class="btn sm" data-cap-filter="${escapeHtml(key)}" aria-pressed="false">${escapeHtml(label)} <b>${items.filter(r=>!key || r.capability===key).length}</b></button>`).join('')}
     </div>
     <div class="card-body" style="padding-bottom:0">
       <div class="filters" style="display:flex;gap:8px;flex-wrap:wrap">
-        <input class="ctl" id="repo-search" placeholder="搜索显示名、模型标识或 provider…" style="min-width:230px">
+        <input class="ctl" id="repo-search" placeholder="搜索模型、引擎、能力标签" aria-label="搜索模型">
         <!-- 两个筛选下拉要显式给宽度：浏览器原生 <select> 会按**最短选项**算宽
              （实测这四个字只给 92px），夜间主题换成自绘按钮后照抄了这个宽度，
              「全部类型／全部来源」就折成两行。给足一行文字 + 箭头的最小宽度，
              并禁止换行，白天与夜间就都不折了。 -->
-        <select class="ctl repo-filter" id="repo-cap">
+        <select class="ctl repo-filter" id="repo-cap" aria-label="能力分类">
           <option value="">全部类型</option>
           ${Object.entries(cache.catalog.capabilities)
             .map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join('')}
         </select>
-        <select class="ctl repo-filter" id="repo-source">
+        <select class="ctl repo-filter" id="repo-source" aria-label="模型来源">
           <option value="">全部来源</option>
           ${Object.entries(sourceLabels())
             .map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join('')}
         </select>
       </div>
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap ml-scroll">
+      <p class="ml-none" hidden>没有匹配的模型。请更换筛选条件或重置。</p>
       <table>
         <thead><tr><th>模型</th><th>类型 / 能力</th><th>运行位置</th><th>所属引擎</th>
           <th>状态 / 健康</th><th>操作</th></tr></thead>
         <tbody id="repo-rows">${rows}</tbody>
       </table>
     </div>
+  </div>
+  ${selectorHtml()}
   </div>`;
 }
 
 /* ================= 工作区 0 交互 ================= */
 export function findItem(key) {
-  return cache.catalog.items.find((i) => `${i.provider}/${i.model_code}` === key);
+  return cache.catalog.items.find(i=>routeKey(i)===key);
 }
 
-export function mountRepo(root) {
+export function mountRepo(root,signal) {
+  const openTraining=param=>gotoEntry({module:'models',sub:4,param});
+  root.querySelector('[data-lora-studio]').onclick=()=>openTraining();
+  const project=store.currentId;
+  const panel=root.querySelector('[data-lora-library]'), toggle=root.querySelector('[data-lora-list]');
+  if(project) get('/api/workbench/'+project+'/training?library=true',{signal}).then(({items})=>{
+    if(signal.aborted || project!==store.currentId || !items.length) return;
+    toggle.hidden=false;
+    toggle.textContent=`本项目 · ${items.filter(r=>r.tier==='release').length} 正式版 / ${items.filter(r=>r.tier==='trial').length} 试验版`;
+    toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));};
+    panel.innerHTML=items.map(r=>`<button type="button" class="btn sm" data-version="v${r.id}-${r.checkpoint_step}" title="${escapeHtml(r.file)}">${escapeHtml(r.name)} · ${r.steps||'末'} 步 · ${r.tier==='trial'?'试验版':'正式版'} →</button>`).join('');
+    panel.onclick=e=>{const v=e.target.closest('[data-version]');if(v) openTraining(v.dataset.version);};
+  }).catch(()=>{if(!signal.aborted) root.querySelector('[data-lora-studio]').title='项目版本读取失败，可进入训练中心重试';});
+  mountSelector(root,preferred(),signal);
   const rows = [...root.querySelectorAll('#repo-rows tr')];
   const count = root.querySelector('#repo-count');
   /* 状态筛选是**临时视图**：概览那枚「N 个要看一眼」点进来时置位，
@@ -198,6 +234,7 @@ export function mountRepo(root) {
     const q = (root.querySelector('#repo-search').value || '').trim().toLowerCase();
     const cap = root.querySelector('#repo-cap').value;
     const src = root.querySelector('#repo-source').value;
+    root.querySelectorAll('[data-cap-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.capFilter===cap)));
     let n = 0;
     rows.forEach((tr) => {
       const ok = (!q || tr.dataset.name.includes(q))
@@ -206,6 +243,8 @@ export function mountRepo(root) {
       tr.style.display = ok ? '' : 'none';
       if (ok) n += 1;
     });
+    root.querySelector('.ml-none').hidden=!!n;
+    root.querySelector('.ml-scroll').scrollTop=0;
     count.textContent = `当前筛选 ${n} / ${rows.length} 档`;
   };
 
@@ -236,9 +275,14 @@ export function mountRepo(root) {
     if (capEl) capEl.value = '';
     if (sourceEl) sourceEl.value = '';
     apply();
-    root.querySelector('#repo-rows')?.scrollIntoView({ block: 'nearest' });
+    root.querySelector('.ml-scroll').scrollTop=0;
   };
   // 本屏的三个直接在原地接（kind 在下方视图统一派发，见 mountStrip）
+  root.querySelectorAll('[data-cap-filter]').forEach(b=>b.onclick=()=>{
+    capEl.value=b.dataset.capFilter;
+    capEl.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  root.querySelector('[data-reset-models]').onclick=jumpFilter('');
   setViewFilter(jumpFilter);
   apply();
 
@@ -259,12 +303,12 @@ export function mountRepo(root) {
     }
   }));
   root.querySelectorAll('[data-detail]').forEach((b) => b.addEventListener('click', () => {
-    const it = findItem(b.dataset.detail);
+    const it = findItem(b.closest('tr').dataset.modelKey);
     if (!it) return;
     openDetail(root, it, val);
   }));
   root.querySelectorAll('[data-register]').forEach((b) => b.addEventListener('click', () => {
-    const it = findItem(b.dataset.register);
+    const it = findItem(b.closest('tr').dataset.modelKey);
     if (it) openForm(null, it);
   }));
   // 检查／编辑／撤登记三个动作搬进了详情面板底部（见 openDetail），

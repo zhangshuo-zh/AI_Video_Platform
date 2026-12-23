@@ -1,0 +1,93 @@
+/* 媒体预览复用成片中心的 film-screen，其余按当前主题变量绘制。 */
+.ship-desk {
+  --ship-gap:var(--prep-gap,16px);
+  color:var(--ink); font-size:14px; line-height:1.5;
+  font-variant-numeric:tabular-nums;
+}
+.ship-desk :is(.page-head,header,.ship-line,.ship-row,.ship-caption,.ship-master,.ship-name) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;
+}
+.ship-desk :is(.page-head .right,header>:last-child,.ship-caption>:last-child,.ship-master span,.ship-batch time) { margin-left:auto }
+.ship-desk .page-head .ctl { width:auto; max-width:min(100%,24em); padding-block:0; height:36px }
+.ship-desk .card { min-width:0; box-shadow:none; margin:0; overflow:hidden }
+.ship-layout { display:grid; align-items:stretch; gap:var(--ship-gap);
+  grid-template-columns:clamp(184px,15vw,300px) minmax(0,1fr) clamp(318px,24vw,430px) }
+.ship-desk header { min-height:50px; padding:10px 16px; border-bottom:1px solid var(--line) }
+.ship-desk :is(h2,legend) { color:var(--ink); font-size:15px; line-height:1.4; font-weight:650; margin:0 }
+.ship-desk :is(small,.ship-blank,.ship-batch span,.ship-batch time,.ship-proof) { color:var(--ink-2); font-size:13px }
+.ship-versions { display:flex; flex-direction:column }
+.ship-versions>div { position:relative; flex:1 0 0; min-height:190px; overflow:auto; padding:7px }
+.ship-versions button { font:inherit; text-align:left; background:none; width:100%; color:inherit;
+  display:grid; grid-template-columns:auto 1fr; gap:4px 9px; align-items:center; padding:12px 10px;
+  border-radius:var(--r-ctl); border:1px solid transparent; cursor:pointer }
+.ship-versions button + button { margin-top:3px }
+.ship-versions small { grid-column:1/-1; overflow-wrap:anywhere }
+.ship-versions button b,.ship-num { color:var(--accent); font-weight:700; font-size:16px }
+.ship-versions button:hover { background:var(--panel-2) }
+.ship-versions button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft) }
+.ship-screen { display:grid; grid-template-rows:auto minmax(clamp(284px,25vw,680px),1fr) auto auto }
+.ship-caption { padding:9px 16px; border-bottom:1px solid var(--line) }
+.ship-gate { padding:14px 16px }
+.ship-gate p { margin:9px 0 12px; font-size:14px; overflow-wrap:anywhere }
+.ship-form { display:flex; flex-direction:column }
+.ship-form [data-options] { padding:14px 16px 0 }
+.ship-form fieldset { min-width:0; margin:0 0 14px; padding:0; border:0 }
+.ship-form legend { padding:0; margin-bottom:9px; font-size:14px }
+.ship-master { background:var(--accent-soft); color:var(--accent); padding:8px 10px; gap:3px;
+  border-radius:var(--r-ctl); font-size:13px }
+.ship-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-block:8px }
+.ship-desk .ship-audio { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:1px 6px }
+.ship-form label { cursor:pointer; font-size:14px; color:var(--ink) }
+.ship-grid label { display:grid; grid-template-columns:auto 1fr; align-items:center; column-gap:8px; padding:7px;
+  border:1px solid var(--line); border-radius:var(--r-ctl) }
+.ship-grid label:has(input:checked) { border-color:var(--accent); background:var(--accent-soft) }
+.ship-grid small { grid-column:2; font-size:12px }
+.ship-form input[type=checkbox] { margin:0; accent-color:var(--accent); width:16px; height:16px }
+.ship-row { gap:4px 12px; margin-bottom:6px }
+.ship-row label { display:flex; align-items:center; gap:6px; min-height:28px }
+.ship-form .ship-name input { min-width:80px; flex:1; height:34px; font-size:14px }
+.ship-form .ship-alert { margin-top:7px }
+.ship-form footer { display:grid; gap:8px; margin-top:auto; padding:12px 16px 15px }
+.ship-form footer .btn { width:100%; min-height:38px }
+.ship-desk [data-ship-status] { color:var(--accent); margin:var(--ship-gap) 0; overflow-wrap:anywhere }
+.ship-desk [data-ship-status].ship-alert,.ship-desk .ship-alert label { color:var(--warn) }
+.ship-history { margin-top:var(--ship-gap) }
+.ship-blank { padding:18px; margin:0 }
+.ship-batch { padding:12px 16px; overflow-wrap:anywhere }
+.ship-batch + .ship-batch { border-top:1px solid var(--line) }
+.ship-batch summary { cursor:pointer; color:var(--accent); padding:7px 0 2px }
+.ship-batch summary span { margin-left:10px }
+.ship-proof { background:var(--panel-2); padding:12px; border-radius:var(--r-ctl); margin-top:8px }
+.ship-proof p { margin:4px 0 10px }
+.ship-proof ul { margin:0; list-style:none; padding:0 }
+.ship-proof li { display:grid; grid-template-columns:minmax(230px,1.5fr) 150px 100px 106px minmax(0,1.4fr);
+  align-items:center; gap:4px 12px; padding:7px 0; border-block-start:1px solid var(--line) }
+.ship-proof li b { color:var(--ink); margin-right:6px }
+.ship-proof li summary { padding:0 }
+.ship-proof li>code { grid-column:4/-1 }
+.ship-proof code { font-size:12px; user-select:all; overflow-wrap:anywhere }
+.ship-start { display:grid; grid-template-columns:1fr 1fr; gap:var(--ship-gap); padding:clamp(16px,3vw,52px); align-items:center }
+.ship-start h2 { margin:14px 0 4px; font-size:20px }
+.ship-start :is(p,li) { color:var(--ink-2); margin:4px 0 17px }
+.ship-start ol { margin:0; padding:0; list-style:none }
+.ship-start li:last-child { margin:0 }
+.ship-start li b { display:block; color:var(--ink); margin-bottom:3px }
+.ship-other { margin-top:var(--ship-gap) }
+@media(max-width:1170px) {
+  .ship-layout { grid-template-columns:minmax(0,1fr) 318px }
+  .ship-versions { grid-column:1/-1 }
+  .ship-versions>div { display:flex; min-height:auto; flex:auto; gap:6px }
+  .ship-versions button { flex:none; width:auto; padding:5px 12px }
+  .ship-versions button small:last-child { display:none }
+  .ship-versions button + button { margin:0 }
+  .ship-proof li { grid-template-columns:1fr auto auto }
+  .ship-proof li>code,.ship-proof li>details { grid-column:1/-1 }
+}
+@media(max-width:840px) {
+  .ship-layout,.ship-start { grid-template-columns:minmax(0,1fr) }
+  .ship-screen { grid-template-rows:auto auto auto auto }
+  .ship-screen .film-screen { aspect-ratio:16/9 }
+  .ship-desk :is(.page-head .right,.ship-batch time) { margin:0 }
+  .ship-desk [data-sub-preview] { font-size:14px }
+  .ship-proof li { grid-template-columns:1fr auto }
+}

@@ -15,7 +15,7 @@ export function syncBatchBar(root) {
   const toggleBtn = root.querySelector('#gen-batch-toggle');
   if (toggleBtn) {
     toggleBtn.classList.toggle('primary', batchSelectMode);
-    toggleBtn.textContent = batchSelectMode ? '退出批量' : '☑️ 批量操作';
+    toggleBtn.textContent = batchSelectMode ? '退出批量' : '批量重试';
   }
   const batchBar = root.querySelector('#gen-batch-bar');
   if (batchBar) batchBar.hidden = !batchSelectMode;

@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { escapeHtml, fmtBytes } from '../util.js';
 
-function subtitleHtml(state, fillMissing, episodeLabel) {
+function subtitleHtml(state, fillMissing, episodeLabel, desktop) {
   const burn = state.subtitle_supported;
   const items = state.items || [];
   const options = items.map(s => {
@@ -13,27 +13,29 @@ function subtitleHtml(state, fillMissing, episodeLabel) {
     return `<option value="${escapeHtml(s.path)}">${escapeHtml(description)} · ${fmtBytes(s.bytes)}</option>`;
   }).join('');
   const selector = burn ? 'cp-sub' : 'cp-sub-library';
-  return `<label class="modal-label" for="${selector}">${burn ? '字幕（可选）' : '外挂字幕（仅下载）'}</label>
+  return `<label class="modal-label" for="${selector}">${desktop ? '工程字幕' : burn ? '字幕（可选）' : '外挂字幕（仅下载）'}</label>
     ${burn ? '' : '<select hidden disabled id="cp-sub"><option value=""></option></select>'}
     <select class="ctl" id="${selector}" data-sub-selection ${!burn && !items.length ? 'disabled' : ''}>
-      <option value="">${burn ? '不用字幕' : items.length ? '选择要下载的字幕文件' : '尚无字幕文件'}</option>${options}
+      <option value="">${desktop ? '按本集自动生成随包字幕' : burn ? '不用字幕' : items.length ? '选择要下载的字幕文件' : '尚无字幕文件'}</option>${options}
     </select>
+    ${desktop && burn ? '<label><input type="checkbox" data-burn> 将所选文件烧进画面（整片重算）</label>' : ''}
     <div class="row cp-srt-tools">
       <button class="btn xs primary" id="cp-sub-auto" type="button">生成 SRT</button>
       <label class="row u-gap-6"><input type="checkbox" id="cp-sub-fill" ${fillMissing ? 'checked' : ''}>无台词时补分镜描述</label>
       <a class="btn xs" data-sub-download download hidden></a>
-      ${burn ? `<label class="btn xs cp-srt-upload">上传 .srt／.vtt
+      ${burn || desktop ? `<label class="btn xs cp-srt-upload">上传 .srt／.vtt
         <input type="file" id="cp-sub-file" accept=".srt,.vtt" hidden>
       </label>` : ''}
       ${items.length ? '<button class="btn xs" data-cp-sub-del type="button" disabled>删除所选</button>' : ''}
     </div>
-    <p class="hint cp-srt-hint">默认只用台词与旁白，按分镜时长对齐。${burn ? '选中的字幕会烧进画面。'
+    <p class="hint cp-srt-hint">默认只用台词与旁白，按分镜时长对齐。${desktop ? (burn ? '默认以独立 SRT 随包，勾选后改为烧录。' : '本机不支持烧录，所选文件作为独立 SRT 随工程包交付。') : burn ? '选中的字幕会烧进画面。'
       : '本机仅能下载字幕，合成时不会烧入画面。'}</p>
     ${!burn && state.ffmpeg_hint ? `<details class="hint cp-srt-hint">
       <summary>如何将字幕烧进画面？</summary>${escapeHtml(state.ffmpeg_hint)}</details>` : ''}`;
 }
 
-export function bindCompositionSubtitles(modal, projectId, present, onSelection) {
+export function bindCompositionSubtitles(modal, projectId, present, onSelection, initial) {
+  const desktop = !!initial;
   const wrap = modal.querySelector('#cp-srt-wrap');
   const error = modal.querySelector('#cp-modal-err');
   const submit = modal.querySelector('[data-cp-ok]');
@@ -42,16 +44,25 @@ export function bindCompositionSubtitles(modal, projectId, present, onSelection)
   let state;
   let editing = false;
   const active = ticket => ticket === request && present() && modal.isConnected && !modal.hidden;
-  const path = () => state?.subtitle_supported ? wrap.querySelector('#cp-sub')?.value || null : null;
+  const selection = () => wrap.hidden ? null : wrap.querySelector('[data-sub-selection]')?.value || null;
+  const path = () => state?.subtitle_supported && (!desktop || wrap.querySelector('[data-burn]')?.checked)
+    ? selection() : null;
+  const sidecar = () => desktop && !path() ? selection() : null;
 
   function paint(selected = '') {
     const episodeLabel = modal.querySelector('#cp-ep').selectedOptions[0]?.textContent.split('·')[0].trim() || '';
-    wrap.innerHTML = subtitleHtml(state, fillMissing, episodeLabel);
+    wrap.innerHTML = subtitleHtml(state, fillMissing, episodeLabel, desktop);
     const select = wrap.querySelector('[data-sub-selection]');
     const download = wrap.querySelector('[data-sub-download]');
     const remove = wrap.querySelector('[data-cp-sub-del]');
     const auto = wrap.querySelector('#cp-sub-auto');
+    const burn = wrap.querySelector('[data-burn]');
+    if (burn) burn.onchange = onSelection;
     const sync = () => {
+      if (burn) {
+        burn.disabled=!select.value;
+        if (!select.value) burn.checked=false;
+      }
       if (remove) remove.disabled = !select.value;
       download.hidden = !select.value;
       if (select.value) {
@@ -65,7 +76,7 @@ export function bindCompositionSubtitles(modal, projectId, present, onSelection)
     };
     select.value = selected;
     sync();
-    select.onchange = () => { sync(); if (state.subtitle_supported) onSelection(); };
+    select.onchange = () => { sync(); if (desktop || state.subtitle_supported) onSelection(); };
     wrap.querySelector('#cp-sub-fill').onchange = event => { fillMissing = event.target.checked; };
 
     async function change(action, choose) {
@@ -80,7 +91,7 @@ export function bindCompositionSubtitles(modal, projectId, present, onSelection)
         const chosen = choose(next);
         state = next;
         paint(chosen);
-        if (state.subtitle_supported) onSelection();
+        if (desktop || state.subtitle_supported) onSelection();
       } catch (e) {
         if (active(ticket)) {
           error.textContent = e.message || '字幕操作失败。';
@@ -109,7 +120,7 @@ export function bindCompositionSubtitles(modal, projectId, present, onSelection)
       if (!file) return;
       const known = new Set(state.items.map(s => s.path));
       change(() => api.uploadCompositionSubtitle(projectId, file),
-        next => next.items.find(s => !known.has(s.path))?.path || '');
+        next => next.generated_path || next.items.find(s => !known.has(s.path))?.path || '');
     });
     if (remove) remove.onclick = () => {
       if (select.value) change(() => api.deleteCompositionSubtitle(projectId, select.value), () => '');
@@ -126,7 +137,13 @@ export function bindCompositionSubtitles(modal, projectId, present, onSelection)
       const next = await api.compositionSubtitles(projectId);
       if (!active(ticket)) return;
       state = next;
-      paint();
+      const original=initial?.(Number(modal.querySelector('#cp-ep').value));
+      paint(original || '');
+      if (original && original!==selection()) {
+        error.hidden=false;
+        error.textContent='工作版选定的字幕已不在项目库内，请重新核对字幕选择。';
+      }
+      if (desktop) onSelection();
     } catch {
       if (!active(ticket)) return;
       wrap.innerHTML = '<p class="hint">项目字幕读取失败。<button type="button" class="btn xs">重试</button></p>';
@@ -134,5 +151,5 @@ export function bindCompositionSubtitles(modal, projectId, present, onSelection)
     }
   }
 
-  return { open, path, busy: () => editing };
+  return { open, path, sidecar, busy: () => editing || (desktop && !state && !wrap.hidden) };
 }

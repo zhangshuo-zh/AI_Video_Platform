@@ -8,7 +8,7 @@ const keys=Object.keys(names);
 const cmd=(op,label)=>`<button type="button" class="btn" data-op="${op}">${label}</button>`;
 
 export function repeatField(i) {
-  return `<label class="wb-repeat">每轮次数<input type="number" min="1" max="10" step="1" value="1" data-repeat disabled aria-label="第 ${i+1} 张每轮次数"></label>`;
+  return `<label class="wb-repeat" title="这张训练图每轮采样次数">每轮<input type="number" min="1" max="10" step="1" value="1" data-repeat disabled aria-label="第 ${i+1} 张每轮次数"></label>`;
 }
 
 export function diagnosticsPanel() {
@@ -41,7 +41,7 @@ function render(r, samples, existing) {
     <p>道具覆盖按可见性统计，请逐件核对造型、佩戴位置和遮挡。</p>`:''}
     ${guide.compare?`<div class="wb-warning">按角色自身左右核对。正面和背面时，同一侧配饰在画面中的左右应互换。
     <div class="wb-line">${guide.compare.map(i=>`<div>${pic(i)}<br>#${i+1} ${esc(r.rows[i].tags.view)}</div>`).join('')}</div></div>`:''}`;
-  return summary(r)+specs+suggestions(r,samples,existing)+`<details><summary>重复与相近构图 · ${r.pairs.length} 对</summary>
+  return summary(r)+specs+suggestions(r,samples,existing)+`<details data-duplicates><summary>重复与相近构图 · ${r.pairs.length} 对</summary>
     <p>相近只是一条线索，表情不同可以保留。仅能确定同一原图记录下的裁切，外部裁切需手动核对。</p>
     ${r.pairs.map(p=>`<div class="wb-line">${pic(p.a)}${pic(p.b)} <span>#${p.a+1} 与 #${p.b+1} · ${esc(p.kind)}${p.split?' · 跨训练和留出':''}</span></div>`).join('')}</details>
     <h4>逐张校对 · ${r.rows.filter(row=>row.conflicts.length).length} 张有分歧</h4>
@@ -61,9 +61,31 @@ export function createDiagnostics(host,endpoint,opts,valid,currentSupplements) {
   const $=selector=>host.querySelector(selector);
   const cache=new Map();
   let revision=0, dataset=null;
+  const guide=$('[data-guide-samples]');
+  function drawGuide(report,samples) {
+    guide.hidden=false;
+    const unverified=report.rows.filter(r=>r.conflicts.length).length;
+    guide.innerHTML=`<div class="ls-head"><h3>逐图核对</h3><button type="button" class="btn sm" data-near>相近 ${report.pairs.length} 对 →</button></div>
+        <p>点击图片校对标签 · 冲突 ${unverified} 张</p>
+        <div class="ls-strips">${report.rows.map((r,i)=>`<button type="button" data-inspect="${i}" class="${r.conflicts.length?'ls-warn':''}">
+          <img src="${thumb(samples[i].ref)}" loading="lazy" alt="校对第 ${i+1} 张">
+          <span>#${i+1} · ${r.holdout?'留出':r.repeat+' 次'}</span><span>${esc(r.tags.view)}${r.conflicts.length?' · 冲突':''}</span>
+        </button>`).join('')}</div>`;
+  }
+  guide.onclick=event=>{
+    const b=event.target.closest('button');
+    if(!b)return;
+    const el=b.hasAttribute('data-near')?$('#wb-report [data-duplicates]'):
+      host.querySelectorAll('#wb-report .wb-diag-row')[Number(b.dataset.inspect)];
+    if(!el)return;
+    el.open=true;
+    el.querySelector('summary')?.focus({preventScroll:true});
+    el.scrollIntoView({block:'nearest'});
+  };
   function invalidate(target){
     if(!target.matches('[data-img],[data-wb-view],[data-repeat],[data-tag],#wb-prop,#wb-vision')) return;
     dataset=null;
+    guide.hidden=true;
     revision++;
     if(target.matches('[data-tag]')){
       const row=cache.get(target.dataset.ref);
@@ -80,6 +102,7 @@ export function createDiagnostics(host,endpoint,opts,valid,currentSupplements) {
   }
   async function run(op,assets) {
     dataset=null;
+    guide.hidden=true;
     const mark=++revision;
     const current=()=>valid() && mark===revision;
     const status=msg=>{if(current()) $('#wb-diag-note').textContent=msg;};
@@ -113,6 +136,7 @@ export function createDiagnostics(host,endpoint,opts,valid,currentSupplements) {
       $('#wb-report').classList.remove('wb-stale');
       dataset={samples,require_prop};
       $('#wb-report').innerHTML=render(report,samples,currentSupplements());
+      drawGuide(report,samples);
       status('诊断完成，未提交训练。');
     };
     show(await read({samples}));
@@ -120,7 +144,7 @@ export function createDiagnostics(host,endpoint,opts,valid,currentSupplements) {
     const model=$('#wb-vision').value;
     if(!model) {
       $('.wb-audit').open=true;
-      throw Error('请在下方检测并选择本机视觉模型');
+      throw Error('请在「本机视觉模型」中检测并选择模型');
     }
     const pending=samples.filter(s=>!s.observed.length);
     if(!pending.length){status('已复用本次识别标签。');return;}

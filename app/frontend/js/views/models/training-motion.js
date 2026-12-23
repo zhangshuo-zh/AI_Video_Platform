@@ -1,28 +1,38 @@
 import {request} from '../../api.js';
 import {escapeHtml as esc} from '../../util.js';
 import {fullReference} from './training-review.js';
-import {framePoint,names} from './training-parts.js';
+import {framePoint,names,partViews} from './training-parts.js';
 
 const sessions=new WeakMap();
 const catalog=item=>(item.templates||[]).filter(t=>Object.keys(names).some(k=>t.parts[k]));
 const button=(id,label)=>`<button type="button" class="btn" data-mv-${id}>${label}</button>`;
-const labels={review:'低置信',conflict:'轨迹冲突',occluded:'遮挡',lost:'失跟',linked:'剑柄联动'};
+const labels={resumed:'鞘口重识别',review:'低置信',conflict:'轨迹冲突',occluded:'遮挡',lost:'失跟',linked:'剑柄联动',recovered:'双向找回',independent:'鞘口独立跟踪'};
 
 export function motionEditor(item) {
   const templates=catalog(item);
   if(!templates.length) return '<p>在局部修复中登记可用的道具部件后，可跟踪短片。</p>';
   return `<details class="wb-motion"><summary>道具自动分割与跨帧跟踪</summary>
-    <p>选一段首帧可见佩剑的 H.264 MP4，恒定帧率，最多 121 帧、720p、32 MiB。预览静音，不替换候选图。</p>
+    <p>选择 H.264 MP4，恒定帧率，最多 121 帧、720p、32 MiB。预览静音，不替换候选图。</p>
     <div class="wb-fields">
       <label>身份模板<select data-mv-template>${templates.map(t=>`<option value="${Number(t.id)}">${esc(t.name)} · v${Number(t.version)}</option>`).join('')}</select></label>
+      <label>跟踪方式<select data-mv-mode></select></label>
       <label>选择原片<input type="file" accept="video/mp4" data-mv-file></label>
     </div>
+    ${item.atlas?`<div class="ls-holder">
+      <label><input type="checkbox" data-mv-holder ${item.binding?.proof?'checked':'disabled'}>绑定持剑人 · ${esc(item.character)}</label>
+      <small data-mv-identity></small></div>`:''}
+    <p data-mv-guide></p>
+    <div data-mv-aspects>
+      <p data-mv-registered></p>
+      <label><input type="checkbox" data-mv-sample> 用本片原帧试配缺少的视角</label>
+      <p>优先用已登记视角。试配只用于本次预览，不写入模板。缺少鞘口端面或背面图时，默认只标位置。</p>
+    </div>
     <div data-mv-editor hidden>
-      <div class="wb-fields">
+      <div class="wb-fields" data-mv-manual>
         <label>部件<select data-mv-component></select></label>
         <label>宽度（原片像素）<input type="number" min="4" max="512" data-mv-width></label>
       </div>
-      <div class="wb-line"><canvas width="156" height="108" data-mv-ref aria-label="参考部件起点和终点"></canvas>
+      <div class="wb-line" data-mv-manual><canvas width="156" height="108" data-mv-ref aria-label="参考部件起点和终点"></canvas>
         <span>按参考图 1 → 2 的顺序，在原片点两端中点。可切换部件继续标记，剑柄能辅助找回剑格。</span></div>
       <div class="wb-draw">
         <video muted playsinline data-mv-raw></video>
@@ -36,13 +46,13 @@ export function motionEditor(item) {
         <output data-mv-position></output>
         <input type="range" aria-label="定位原片帧" min="0" value="0" step="1" data-mv-frame>
       </div>
-      <div class="wb-line" data-mv-keys></div>
-      <div class="wb-line">${button('remove','撤掉当前标记')}${button('reset','清空标记')}</div>
+      <div class="wb-line" data-mv-keys data-mv-manual></div>
+      <div class="wb-line" data-mv-manual>${button('remove','撤掉当前标记')}${button('reset','清空标记')}</div>
     </div>
     <button type="button" class="btn" data-op="fill-track" disabled>分割并跟踪</button>
     <p role="status" data-mv-note></p>
     <div data-mv-result hidden>
-      <p>绿为贴合区域，红为疑似手指，蓝为衣袖或背景，橙框为待核查。点下方区间回到原片，必要时补两点，重新跟踪。</p>
+      <p>绿为贴合区域，红为疑似手指，蓝为衣袖或背景，橙框为待核查。紫圈标记挂点，青色十字标记翻转或找回位置。点区间定位，切换画面核对。${item.atlas?'持剑归属不明的帧保留原画。':'必要时改用手动跟踪。'}</p>
       <div data-mv-stats></div>
       <div class="wb-line"><a data-mv-export download="prop-preview.mp4">保存静音预览</a>
         <a data-mv-log download="prop-track.json">保存轨迹</a></div>
@@ -92,9 +102,70 @@ function reference(canvas,source){
 
 function describe(container,report,jump){
   container.replaceChildren();
+  if(report.auto){
+    const {mounts,seams,mode}=report.auto;
+    const add=(text,rows,key)=>{
+      const block=document.createElement('div'),title=document.createElement('strong');
+      title.textContent=text;
+      block.append(title);
+      for(let start=0;start<rows.length;start++){
+        const state=rows[start];
+        if(!state)continue;
+        const first=start;
+        while(rows[start+1]===state)start++;
+        const btn=document.createElement('button');
+        btn.type='button';btn.className='btn';
+        btn.textContent=state+' '+first+(start===first?'':'–'+start);
+        btn.onclick=()=>jump(key,first,true);
+        block.append(btn);
+      }
+      container.append(block);
+    };
+    const visible=mounts.filter(m=>m.point).length;
+    add(visible?`腰带挂点　可见 ${visible} / ${mounts.length} 帧 · 仅提示，不重绘`:'腰带挂点　证据不足，未标记',
+        mounts.map(m=>m.point?'可见':m.state==='hidden'?'未确认':''),'guard');
+    if(mode==='draw'){
+      const n=seams.filter(g=>g?.painted).length;
+      add(n?`鞘口接缝　局部修补 ${n} 帧 · 留意反光与金属边缘`:'鞘口接缝　未修补',
+          seams.map(g=>g?(g.painted?'修补':'保护') : ''),'sheath');
+    }else if(mode==='swing'){
+      const marks=report.frames.map(f=>f.stabilized>0?'已稳定':'');
+      const n=marks.filter(Boolean).length;
+      add(n?`剑格纹样　稳定 ${n} / ${marks.length} 帧 · 核对急转与细纹`:'剑格纹样　相邻证据不足，未调整',marks,'guard');
+    }
+    const owners=report.auto.ownership||[];
+    const joints=report.auto.holder||[];
+    if(joints.length){
+      const active=joints.filter(j=>j.reason==='linked'||j.reason==='flow').length;
+      const n=report.frames.filter(x=>x.changed).length;
+      const reasons={linked:'骨骼确认',flow:'双向光流',absent:'未确认角色',lookalike:'角色相似',hand:'手部不明',grip:'握柄不符',competing:'多剑冲突',crossing:'剑格重叠',short:'连续证据不足'};
+      add(`持剑人 · 关联 ${active} / ${joints.length} 帧 · 实修 ${n} 帧 · 黄线为手臂，青线为手指`,joints.map((j,i)=>owners[i]==='returned'?'重新找回':reasons[j.reason]||'待复核'),'guard');
+      container.lastElementChild.dataset.mvBinding='';
+    }
+    const states={matched:'已确认归属',overlap:'剑格重叠',ambiguous:'归属相近',unresolved:'暂缓贴合',returned:'重新确认',unverified:'返回待核'};
+    if(!joints.length&&owners.some(v=>states[v]))add('持剑归属 · 点区间核对',owners.map(v=>states[v]||''),'guard');
+    for(const [key,t] of Object.entries(report.tracks)){
+      const protectedFrames=t.rows.map(r=>r.texture?'细节保护':'');
+      if(protectedFrames.some(Boolean))add(names[key]+' · 自适应纹样',protectedFrames,key);
+      const labels=t.rows.map(row=>{
+        if(!row.view)return '';
+        const kind=row.state==='reidentified'?'重新识别':partViews[key]?.[row.view]||'';
+        const usage=row.reference==='observe'?'仅定位':row.reference==='sample'?'本片试配':
+          row.reference==='main'?'主视角':'已登记';
+        return kind+' · '+usage;
+      });
+      if(labels.some(Boolean))add(names[key]+'　视角与找回',labels,key);
+      const seeds=(report.auto.candidates||[]).filter(c=>c.component===key);
+      if(seeds.length){
+        const points=Array(t.rows.length).fill('');
+        for(const seed of seeds)points[seed.frame]=partViews[key][seed.view]+(seed.applied?'样本':'建议');
+        add(names[key]+'　原片取样',points,key);
+      }
+    }
+  }
   for(const [key,t] of Object.entries(report.tracks)){
     const block=document.createElement('div'),title=document.createElement('strong');
-    const acc=t.raw_jitter==null?'':` · 平滑前后中心二阶差分 ${t.raw_jitter.toFixed(2)} → ${t.smooth_jitter.toFixed(2)} px/帧²`;
+    const acc=t.raw_jitter==null||t.smooth_jitter==null?'':` · 平滑前后中心二阶差分 ${t.raw_jitter.toFixed(2)} → ${t.smooth_jitter.toFixed(2)} px/帧²`;
     title.textContent=`${names[key]}　贴合 ${t.rows.filter(r=>r.painted).length} / ${t.rows.length} 帧${acc}`;
     block.append(title);
     for(const {state,first,last} of t.spans) {
@@ -102,9 +173,18 @@ function describe(container,report,jump){
       const btn=document.createElement('button');
       btn.type='button';btn.className='btn';
       btn.textContent=labels[state]+' '+first+(last===first?'':'–'+last);
-      btn.onclick=()=>jump(key,first);
+      btn.onclick=()=>jump(key,first,state==='independent');
       block.append(btn);
     }
+    container.append(block);
+  }
+  const raster=report.video?.raster;
+  if(raster?.sha256){
+    const block=document.createElement('div');
+    const [,matrix,full,format]=raster.profile;
+    const profile=format==='planar8-q14-v1'?`BT.${matrix} · ${full?'全幅':'限幅'}`:'兼容解码';
+    block.textContent=`解码摘要　${profile} · RGB ${raster.sha256.slice(0,12)}`;
+    block.title='RGB SHA-256　'+raster.sha256+' · 完整逐帧摘要见轨迹文件';
     container.append(block);
   }
 }
@@ -116,6 +196,7 @@ export function mountMotion(card,item) {
   const file=get('file'), part=get('component'), width=get('width'), view=get('view');
   const run=box.querySelector('[data-op=fill-track]'), svg=box.querySelector('svg');
   const input=get('raw'), slider=get('frame'), template=get('template');
+  const mode=get('mode'), bound=get('holder');
   const source=()=>catalog(item).find(t=>t.id===Number(template.value));
   const note=text=>{get('note').textContent=text;};
   const marks=new Map(), urls=new Map();
@@ -138,7 +219,7 @@ export function mountMotion(card,item) {
   }
   function draw(){
     const k=marks.get(id()), raw=view.value==='raw';
-    const stopped=raw && input.paused;
+    const stopped=!mode.value && raw && input.paused;
     svg.style.display=stopped?'':'none';
     const dot=svg.querySelector('circle');
     dot.style.display=start?'':'none';
@@ -149,7 +230,7 @@ export function mountMotion(card,item) {
     get('play').textContent=active().paused?'播放':'暂停';
     get('position').textContent=frame+' / '+(video?video.count-1:0)+' 帧';
     slider.value=frame;
-    run.disabled=!!pending||!size||!marks.size||!!start;
+    run.disabled=!!pending||!size||(!mode.value&&(!marks.size||!!start));
   }
   function show(index,mode='raw') {
     start=null;
@@ -186,14 +267,14 @@ export function mountMotion(card,item) {
     draw();
   }
   function guide(){
-    if(size)reference(get('ref'),source().parts[part.value]);
+    if(size&&!mode.value)reference(get('ref'),source().parts[part.value]);
   }
-  function jump(key,index){
+  function jump(key,index,review=false){
     part.value=key;
     guide();
-    show(index);
+    show(index,review?'review':'raw');
     get('editor').scrollIntoView({block:'nearest'});
-    note('已定位到原片，可重新点选两端或逐帧检查。');
+    note(mode.value?'已定位，可切换原片、分层和修复逐帧比对。':'已定位到原片，可重新点选两端或逐帧检查。');
   }
   function reset(){
     start=null;
@@ -202,10 +283,42 @@ export function mountMotion(card,item) {
     show(0);
     list();
   }
+  function changeMode(){
+    start=null;
+    invalidate();
+    for(const el of box.querySelectorAll('[data-mv-manual]'))el.hidden=!!mode.value;
+    get('aspects').hidden=!mode.value;
+    const views=source().views||{};
+    const used=Object.entries(views).flatMap(([key,part])=>
+      key==='sheath'&&mode.value!=='draw'?[]:Object.keys(part).filter(v=>part[v]).map(v=>names[key]+partViews[key][v]));
+    get('registered').textContent=used.length?'已登记附加视角　'+used.join('、'):'目前使用主视角，可在道具身份模板中补充视角。';
+    get('guide').textContent=mode.value==='draw'?'剑格离开后独立跟踪可见鞘口。仅在两段金属套之间修补银白接缝。':
+      mode.value?'自动跟踪剑格和挂点。仅在双向匹配的贴合区域内稳定纹样。':
+      '在原片上标记可见部件。模板包含剑格可自动挥剑跟踪，补齐剑鞘可自动处理拔剑。';
+    if(bound){
+      get('identity').textContent=bound.checked?'用定妆图核对发色与衣色，再检查肩、肘、腕和 21 个手部点。人物不明时保留原画。':
+        (bound.disabled?(item.binding?.note||'缺少角色参考')+'。':'')+'当前只按道具判断，使用同款剑时可能选错人。';
+    }
+    run.textContent=mode.value?'自动跟踪并预览':'分割并跟踪';
+    guide();show(frame);
+  }
+  mode.onchange=()=>{get('sample').checked=false;changeMode();};
+  get('sample').onchange=changeMode;
+  if(bound)bound.onchange=changeMode;
   function preset(){
+    const {guard,sheath}=source().parts;
+    mode.replaceChildren();
+    if(guard&&sheath)mode.add(new Option('自动 · 拔剑','draw'));
+    if(guard)mode.add(new Option('自动 · 挥剑','swing'));
+    if(!item.atlas)mode.add(new Option('手动 · 两点标记',''));
+    else {
+      template.closest('label').hidden=true;
+      get('sample').closest('label').hidden=true;
+      get('aspects').lastElementChild.textContent='多人同镜时按剑柄与握持位置核验归属。证据不足或重叠时暂停该帧修复。';
+    }
     part.replaceChildren();
     for(const [k,v] of Object.entries(names))if(source().parts[k])part.add(new Option(v,k));
-    reset();guide();
+    get('sample').checked=false;reset();changeMode();
   }
   template.onchange=preset;
   part.onchange=()=>{guide();show(frame);note('点选'+names[part.value]+'的两端。');};
@@ -233,7 +346,7 @@ export function mountMotion(card,item) {
     list();
   }
   svg.onclick=e=>{
-    if(!size||!input.paused||input.seeking||view.value!=='raw')return;
+    if(mode.value||!size||!input.paused||input.seeking||view.value!=='raw')return;
     const p=framePoint(svg,e,size,Math.round);
     if(!p)return;
     if(start)mark(start,p);
@@ -264,7 +377,7 @@ export function mountMotion(card,item) {
     width.value=Math.max(6,Math.round(Math.min(w,h)*0.05));
     svg.setAttribute('viewBox','0 0 '+w+' '+h);
     get('editor').hidden=false;
-    note('在首帧点选'+names[part.value]+'的两端。');
+    note(mode.value?'视频已就绪，可直接跟踪。':'在首帧点选'+names[part.value]+'的两端。');
     draw();
   };
 
@@ -294,19 +407,22 @@ export function mountMotion(card,item) {
     const cancel=()=>job.abort();
     opts.signal?.addEventListener('abort',cancel,{once:true});
     const selected=source();
-    const tracks=Object.keys(names).map(component=>({
+    const auto=mode.value||undefined;
+    const components=auto?(auto==='draw'?['guard','sheath']:['guard']):Object.keys(names);
+    const tracks=components.map(component=>({
       template:selected.id,version:selected.version,component,
-      marks:[...marks.values()].filter(m=>m.component===component)
+      marks:auto?[]:[...marks.values()].filter(m=>m.component===component)
         .sort((a,b)=>a.frame-b.frame).map(({frame,corners})=>({frame,corners}))
-    })).filter(t=>t.marks.length);
+    })).filter(t=>auto||t.marks.length);
     const body=new FormData();
     body.append('file',file.files[0]);
-    body.append('spec',JSON.stringify({proof:item.proof,size,tracks}));
+    body.append('spec',JSON.stringify({proof:item.proof,size,tracks,auto,holder:bound?.checked?item.binding.proof:undefined,sample_views:!!auto&&get('sample').checked}));
     note('正在跟踪和核对遮挡区域…');
     draw();
     try{
       const out=await request(path+'/repair/track',{method:'POST',signal:job.signal,body},{timeoutMs:190000});
       if(pending!==job||!valid()||!box.isConnected)return;
+      if((out.report.request?.holder||null)!==(bound?.checked?item.binding.proof:null))throw Error('持剑人绑定已变化，请重新预览');
       video=out.report.video;
       slider.max=video.count-1;
       for(const key of ['review','fixed'])put(key,videoBlob(out[key]));
@@ -318,7 +434,7 @@ export function mountMotion(card,item) {
       describe(get('stats'),out.report,jump);
       show(frame,'review');
       const changed=out.report.frames.filter(r=>r.changed).length;
-      note(`${changed} / ${video.count} 帧有局部修改，保护区越界 0。帧号从 0 开始，联动与遮挡请逐段复核。`);
+      note(!changed&&bound?.checked?'没有通过持剑人核验。请查看分层中的暂停原因，检查定妆图和持剑手。':!changed&&auto?('没有确认可贴合的部件，保留原片。'+(item.atlas?'请核对持剑归属和参考图，或换用握柄清晰的片段。':'可切换手动模式补点。')):`${changed} / ${video.count} 帧有局部修改，保护区越界 0。帧号从 0 开始，联动与遮挡请逐段复核。`);
     } catch(err) {
       if(pending===job && !job.signal.aborted){invalidate();note(err.message);}
     } finally {

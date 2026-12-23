@@ -7,7 +7,7 @@ import { activeIssue, issueLabels, issueState, originLabel } from './issue-work-
 
 /** 项目阶段入口和制作待办使用同一份读取权限。文本提取还需要读原文。 */
 export function canOpenProductionEntry(entry, can) {
-  const permission = { composition: 'job:read', generate: 'job:read', writing: 'doc:read',
+  const permission = { delivery: 'job:read', composition: 'job:read', generate: 'job:read', writing: 'doc:read',
     assets: 'asset:read', audio: 'audio:read', review: 'review:read' }[entry.module];
   return (!permission || can(permission))
     && (entry.module !== 'assets' || entry.sub !== 2 || can('doc:read'));

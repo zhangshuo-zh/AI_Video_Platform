@@ -132,3 +132,54 @@
 .sw-clip-form summary { cursor: pointer; }
 .sw-clip-form label { display: grid; gap: 4px; margin: 6px 0; }
 [data-motion-video] { width: 100%; max-height: 320px; background: #101520; }
+
+/* 镜头工作流 */
+.wf-card { min-width: 0; }
+.wf-card summary { cursor: pointer; padding: 14px 16px; font-weight: 650; }
+.wf-card summary span,.wf-card small { font-size: 12px; color: var(--ink-2); font-weight: 450; }
+.wf-card summary span { margin-inline-start: 10px; }
+.wf-card h4 { font-size: 14px; margin: 8px 0; }
+.wf-card label { display: grid; gap: 5px; min-width: 0; font-size: 13px; color: var(--ink-2); }
+.wf-card label:has([type=checkbox]) { display: flex; align-items: center; margin: 12px 0; }
+.wf-card .ctl { min-width: 0; width: 100%; max-width: 100%; }
+.wf-card textarea { resize: vertical; }
+.wf-steps,.wf-tools,.wf-card .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wf-tools { align-items: end; margin-bottom: 10px; gap: 10px; }
+.wf-tools > label,.wf-tools > select.ctl { flex: 1 1 155px; }
+.wf-steps { margin: 14px 0 8px; }
+.wf-steps button[data-stage] { display: grid; text-align: left; gap: 5px; cursor: pointer; min-width: 0;
+  max-width: 100%; overflow-wrap: anywhere; padding: 10px 16px; font: inherit; font-size: 13px;
+  background: var(--panel-2); border-radius: var(--r-ctl); border: 1px solid var(--line); color: var(--ink); }
+.wf-steps [data-stage][aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--panel); }
+.wf-columns { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit,minmax(min(100%,420px),1fr));
+  padding-block: 14px; border-block: 1px solid var(--line); margin-block: 14px; }
+.wf-columns > div { min-width: 0; }
+.wf-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,110px),1fr)); }
+.wf-ref { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.wf-ref label { flex: 1 1 135px; }
+.wf-ref img,.wf-ref small { width: 64px; height: 64px; object-fit: contain; display: grid; place-items: center;
+  border-radius: var(--r-ctl); background: var(--panel-2); }
+.wf-blocks { padding: 0; margin: 0 0 10px; list-style: none; }
+.wf-blocks li { display: flex; gap: 6px; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
+.wf-blocks li .ctl { flex: 1 1 130px; }
+.wf-blocks .actions { margin-left: auto; }
+.wf-preview { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; background: var(--panel-2);
+  border-radius: var(--r-ctl); font-size: 13px; line-height: 1.6; }
+.wf-card .wf-error { color: var(--danger, #bc433f); }
+.wf-card [role=status]:empty { margin: 0; }
+
+/* 取笛关键帧沿动作顺序展开。 */
+.wf-flute { border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; margin: 12px 0; }
+.wf-flute summary { padding: 12px 0; }
+.wf-state-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; margin: 12px 0; }
+.wf-state-grid strong { color: var(--ink); }
+.wf-contact { overflow: hidden; position: relative; border-radius: var(--r-ctl); }
+.wf-contact .wf-guide { position: absolute; inset: 0; opacity: .45; }
+.wf-zoom .wf-contact img { transform: scale(2); transform-origin: 42% 48%; }
+.wf-flute [aria-pressed=true] { color: var(--accent); background: var(--accent-tint); }
+.wf-state-grid img,.wf-state-grid label>span { width: 100%; aspect-ratio: 4/3; object-fit: contain;
+  display: grid; place-items: center; background: var(--panel-2); border-radius: var(--r-ctl); }
+.wf-state-grid .fv-pick { min-width: 0; max-width: 100%; }
+@media (max-width: 880px) { .wf-state-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 440px) { .wf-state-grid { grid-template-columns: minmax(0,1fr); } }

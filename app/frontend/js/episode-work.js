@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { gotoEntry } from './goto.js';
 import { store } from './store.js';
+import { subjects } from './ui/review-cues.js';
 import { issueTime } from './issue-work-view.js';
 
 export const SHOT_TASK_GROUPS = {
@@ -79,14 +80,15 @@ export function openShotTask(task, projectId, episodeId, filter = 'all') {
   });
 }
 
-export function reworkDraftKey(projectId, episodeId, shotId, sourceJobId, issue) {
+export function reworkDraftKey(projectId, episodeId, shotId, sourceJobId, issue, workflow = false) {
   const key = prefix(projectId, episodeId) + `draft:${shotId}:${sourceJobId}`;
   // 一镜可能同时有整条退回和多条画面问题。撤销后重派也不能复用旧的提交键。
+  if (workflow && !issue) return key + ':workflow';
   return issue ? `${key}:issue:${issue.id}:${issue.revision}` : key;
 }
 
-export function readReworkDraft(projectId, episodeId, shotId, sourceJobId, issue) {
-  return read(reworkDraftKey(projectId, episodeId, shotId, sourceJobId, issue));
+export function readReworkDraft(projectId, episodeId, shotId, sourceJobId, issue, workflow = false) {
+  return read(reworkDraftKey(projectId, episodeId, shotId, sourceJobId, issue, workflow));
 }
 
 export function writeReworkDraft(key, draft) {
@@ -116,6 +118,16 @@ async function reworkSource(projectId, episodeId, shotId, jobId) {
     throw new Error('请重新选择当前镜头已成功的来源作业。');
   }
   return source;
+}
+
+export async function workflowDraftPrefill(projectId, episodeId, draft) {
+  const { shotId, jobId, route, params, prompt } = draft;
+  const source = await reworkSource(projectId, episodeId, shotId, jobId);
+  if (!['image', 'video'].includes(source.capability) || !route) throw new Error('返工路线已失效，请重新组合。');
+  return { projectId, episodeId, shotId, capability: source.capability, prompt, params,
+    template: { ...route, capability: source.capability, params },
+    requireReferenceImage: source.capability === 'video', requireLastFrame: draft.requireLastFrame,
+    rework: { id: jobId, workflow: true, note: '组合工作流', inputRefs: [] } };
 }
 
 export async function reworkPrefill(projectId, episodeId, shotId, jobId) {
@@ -153,6 +165,12 @@ export async function checkIssueTarget(projectId, episodeId, shotId, jobId, issu
   return { row, target };
 }
 
+export function reusableParams(params) {
+  return Object.fromEntries(Object.entries(params || {}).filter(([key, value]) =>
+    !/(image|path|file|url|ref|workflow|token|password|secret|api_key)/i.test(key) && (typeof value === 'boolean' || Number.isFinite(value)
+      || (typeof value === 'string' && !/[\\/]/.test(value)))));
+}
+
 export async function issueReworkPrefill(projectId, episodeId, shotId, jobId, issueId, revision, originJobId) {
   const [source, { row, target }] = await Promise.all([
     reworkSource(projectId, episodeId, shotId, jobId),
@@ -164,9 +182,7 @@ export async function issueReworkPrefill(projectId, episodeId, shotId, jobId, is
   const imported = source.provider_code === 'local-import';
   const { capability, execution_mode, provider_code, model_code } = source;
   // 只复用模型普通参数。导入文件的宽高、时长等是媒体信息，不能当作模型输入。
-  const params = imported ? {} : Object.fromEntries(Object.entries(source.params).filter(([key, value]) =>
-    !/(image|path|file|url|ref)/i.test(key) && (typeof value === 'boolean' || Number.isFinite(value)
-      || (typeof value === 'string' && !/[\\/]/.test(value)))));
+  const params = imported ? {} : reusableParams(source.params);
   const issue = { id: issueId, revision, originJobId: row.issue.job_id };
   const origin = row.composition_id ? `成片 v${row.composition_version} #${issue.originJobId} · ` : '';
   return {
@@ -175,7 +191,7 @@ export async function issueReworkPrefill(projectId, episodeId, shotId, jobId, is
     template: { capability, execution_mode, provider_code, model_code, params },
     rework: {
       id: jobId, issue, note: row.issue.note,
-      title: `画面问题 #${issueId} · ${origin}${issueTime(row)} → 第 ${target.seq} 镜 · 来源作业 #${jobId}`,
+      title: `${subjects[row.issue.subject] || '画面'}问题 #${issueId} · ${origin}${issueTime(row)} → 第 ${target.seq} 镜 · 来源作业 #${jobId}`,
     },
   };
 }

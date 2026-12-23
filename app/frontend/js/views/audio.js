@@ -5,6 +5,10 @@
  * 由生成中心那一个 worker 跑；这一页只负责关联到集与镜头、把产物路径收回。
  * 真实 VoxCPM2 / ACE-Step 运行时不在本机时，提交会明确说缺什么，不假装出音频。
  */
+import { sectionTabs } from '../ui/section-tabs.js';
+import { clipUrl } from '../ui/audio-playback.js';
+import { preparation } from '../workspace/preparation.js';
+import { audioWorkspace, bindAudioWorkspace, clipCard, deskModel } from '../workspace/audio-desk.js';
 import { api } from '../api.js';
 import { gotoEntry } from '../goto.js';
 import { currentSubTab, getParam } from '../navstate.js';
@@ -31,6 +35,7 @@ let audioNotice = '';   // 提交失败的原话留在页面上，不弹 alert �
 // 看上去像那边也失败了。键一对不上就丢掉——同一页签里再点一次别的行为也照旧能看见。
 let audioNoticeKey = '';
 let renderedClips = [];
+let workspace;
 // 页签下标统一走 `currentSubTab`：地址里出现越界的 sub 时按第 0 个渲染，
 // 提示条也落在同一个下标上，否则一边算 3、一边算 0，话刚写上去就被自己清掉。
 const noticeKeyOf = (pid, tab) => `${pid}:${tab}`;
@@ -41,6 +46,7 @@ const STATUS = {
 
 export default {
   async render({ signal } = {}) {
+    workspace = null;
     const project = store.current;
     if (!project) {
       audioNotice = ''; audioNoticeKey = '';
@@ -61,9 +67,19 @@ export default {
     if (signal?.aborted) return '';
     const capOf = (code) => audioCaps?.rows?.find(r => r.code === code);
     const { episodes, episode, shots } = selection;
+    let deskError;
+    const info = TABS[tab];
+    if (preparation() && episode && !selection.error && !ledger.error) {
+      try {
+        const desk = await api.audioDesk(project.id,episode.id,signal);
+        if (signal?.aborted) return '';
+        workspace = deskModel({selection,ledger,desk,tab,info,canWrite,canSubmit});
+        if (!workspace) deskError = new Error('素材刚刚发生变化，请刷新时间线。');
+      } catch (error) { deskError=error; }
+    }
+    if (signal?.aborted) return '';
     const key = noticeKeyOf(project.id, tab);
     if (audioNoticeKey !== key) { audioNotice = ''; audioNoticeKey = ''; }
-    const info = TABS[tab];
     const subRow = subChipRow(TABS.map((t) => t.label), tab);
     // 本集优先，台词按镜序和登记顺序排列。保留跨集素材的项目视图。
     const mine = ledger.clips.filter(c => info.kinds.includes(c.kind)).sort((a, b) =>
@@ -76,27 +92,15 @@ export default {
     const counts = ledger.error ? '素材读取失败，请重试' : `${shots?.length || 0} 镜 · 已有待配音 ${pending} 条`;
 
     const loadMetadata = new Set(current.slice(0, 12).map(c => c.id));
-    const rows = mine.map((c) => {
+    const renderRow = (c, card=false) => {
       const [label, tone] = STATUS[c.status] || [c.status, 'gray'];
       const where = [c.episode_title ? `第 ${c.episode_seq} 集` : '未挂集',
                      c.shot_id ? `第 ${c.shot_seq} 镜` : null].filter(Boolean).join(' · ');
-      const audioSrc = c.path
-        ? (c.job_id ? `/api/jobs/${c.job_id}/artifacts/0` : `/files/${c.path}`)
-        : '';
-      return `<tr>
-        <td><b>${escapeHtml(c.speaker || KIND_LABEL[c.kind] || c.kind)}</b>
-          <span class="t-desc">${escapeHtml(where)}</span></td>
-        <td><div class="audio-text">${escapeHtml(c.text)}</div>
-          ${c.notes ? `<span class="t-desc">${escapeHtml(c.notes)}</span>` : ''}</td>
-        <td><span class="chip ${tone}">${escapeHtml(label)}</span>
+      const audioSrc = clipUrl(c);
+      const status = `<span class="chip ${tone}">${escapeHtml(label)}</span>
           ${c.job_id ? `<span class="t-desc">作业 #${c.job_id}${c.job_status ? ' · ' + escapeHtml(jobLabel(c.job_status)) : ''}</span>` : (c.path ? '<span class="t-desc">外部导入</span>' : '')}
-          ${c.job_error ? `<span class="t-desc t-bad">${escapeHtml(c.job_error)}</span>` : ''}</td>
-        <td>${tab === 2 ? (c.visemes.length ? `${c.visemes.length} 段` : '<span class="t-dim">未生成</span>')
-          : (audioSrc ? `<audio controls preload="${loadMetadata.has(c.id) ? 'metadata' : 'none'}" aria-label="${escapeHtml(where + ' ' + (c.speaker || KIND_LABEL[c.kind]))}" style="height:30px;max-width:230px"
-              src="${escapeHtml(audioSrc)}"></audio>`
-            : '<span class="t-dim">—</span>')}</td>
-        <td class="r">
-          ${(() => {
+          ${c.job_error ? `<span class="t-desc t-bad">${escapeHtml(c.job_error)}</span>` : ''}`;
+      const actions = `${(() => {
             if (!canWrite || (c.status !== 'draft' && c.status !== 'failed')) return '';
             const cap = capOf(c.kind);
             const uploadBtn = `<label class="btn sm" title="上传外部生成的 MP3 / WAV / OGG / FLAC / M4A（如 Google Lyria BGM 或外部配音）">⬆ 导入音频<input type="file" data-audio-upload="${c.id}" accept=".mp3,.wav,.ogg,.flac,.m4a,audio/*" hidden></label>`;
@@ -108,31 +112,77 @@ export default {
               ? `<button class="btn sm" disabled title="${escapeHtml(cap.why)}">送进队列（未接线）</button>`
               : `<button class="btn sm primary" data-audio-submit="${c.id}">送进队列</button>`);
           })()}
-          ${(tab === 0 || tab === 2) && canSubmit && c.status === 'ready'
+          ${(tab === 0 || tab === 2) && canSubmit && c.status === 'ready' && c.mix_enabled && c.kind==='dialogue'
             ? (c.shot_id
-              ? `<button class="btn sm" data-audio-lipsync="${c.id}">生成对口型</button>`
+              ? `<button class="btn sm" data-audio-lipsync="${c.id}">${workspace?'生成音画合成':'生成对口型'}</button>`
               : (tab === 2 ? '<button class="btn sm" disabled title="需先关联到具体分镜才能生成对口型">生成对口型</button>' : ''))
             : ''}
-          ${canWrite ? `<button class="btn sm danger" data-audio-del="${c.id}">删除</button>` : ''}
+          ${canWrite ? `<button class="btn sm danger" data-audio-del="${c.id}">删除</button>` : ''}`;
+      if (card) return clipCard(c, workspace, status, actions);
+      return `<tr>
+        <td><b>${escapeHtml(c.speaker || KIND_LABEL[c.kind] || c.kind)}</b>
+          <span class="t-desc">${escapeHtml(where)}</span></td>
+        <td><div class="audio-text">${escapeHtml(c.text)}</div>
+          ${c.notes ? `<span class="t-desc">${escapeHtml(c.notes)}</span>` : ''}</td>
+        <td>${status}</td>
+        <td>${tab === 2 ? (c.visemes.length ? `${c.visemes.length} 段` : '<span class="t-dim">未生成</span>')
+          : (audioSrc ? `<audio controls preload="${loadMetadata.has(c.id) ? 'metadata' : 'none'}" aria-label="${escapeHtml(where + ' ' + (c.speaker || KIND_LABEL[c.kind]))}" style="height:30px;max-width:230px"
+              src="${escapeHtml(audioSrc)}"></audio>`
+            : '<span class="t-dim">—</span>')}</td>
+        <td class="r">
+          ${actions}
         </td>
       </tr>`;
-    }).join('');
+    };
 
-    return `<section class="view on" data-audio-project="${project.id}" data-audio-episode="${episode?.id || ''}">
+    const table = items => `<div class="table-wrap"><table>
+          <thead><tr><th>素材</th><th>文本</th><th>状态</th>
+            <th>${tab === 2 ? '口型' : '产物'}</th><th class="r"></th></tr></thead>
+          <tbody>${items.map(c=>renderRow(c)).join('')}</tbody></table></div>`;
+    const form = `${canWrite && episodes.length ? `
+        <div class="card-body audio-new">
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <select id="audio-kind" aria-label="素材类型" class="ctl sm" style="width:auto">
+              ${info.kinds.map((k) => `<option value="${k}">${KIND_LABEL[k]}</option>`).join('')}
+            </select>
+            ${audioSelectors(selection)}
+            <input id="audio-speaker" aria-label="说话人或素材名称" class="ctl sm" maxlength="80"
+                   placeholder="${[1,3].includes(tab)?'素材名称':'说话人（旁白可空）'}" style="width:150px">
+            <input id="audio-text" aria-label="台词或素材描述" class="ctl sm" maxlength="4000"
+                   placeholder="${[1,3].includes(tab)?'音乐或音效描述':'输入台词或旁白'}" style="flex:1;min-width:220px">
+            <button class="btn sm primary" id="audio-add" disabled>登记素材</button>
+          </div>
+          <p class="hint" ${workspace?'hidden':''} style="text-align:left;margin:8px 0 0">
+            登记后可编辑草稿或导入音频。${canSubmit ? '送进队列才会调用生成服务。' : ''}
+          </p>
+          ${tab === 0 && canSubmit ? `<div class="audio-batch-bar">
+            <button class="btn sm" id="audio-batch-tts" type="button" disabled ${ledger.error ? 'data-unavailable' : ''}>
+              ${episode ? `为第 ${episode.seq} 集配音` : '按角色音色批量配音'}
+            </button>
+            <label class="cp-check-opt"><input type="checkbox" id="audio-batch-submit"> 建单后自动送进队列</label>
+            <span class="hint" id="audio-batch-preview" role="status" data-counts="${counts}"></span>
+          </div>` : ''}
+        </div>` : ''}`;
+    const others=mine.filter(c=>c.episode_id!==episode?.id);
+    const deck=workspace ? audioWorkspace(workspace,form,workspace.selected.map(c=>renderRow(c,true)).join(''),
+      others.length?`<details class="card au-other"><summary>其他分集与未挂集 · ${others.length} 条</summary>${table(others)}</details>`:'') : '';
+    return `<section class="view on ${workspace?'au-desk':''}" data-audio-project="${project.id}" data-audio-episode="${episode?.id || ''}">
       <div class="page-head">
         <h1>音频中心</h1>
-        <p>${episode && !ledger.error ? `第 ${episode.seq} 集 · ${info.label} · ${ready} / ${current.length} 条已就绪`
-          : '按分集和镜头管理声音素材'}</p>
+        ${workspace ? sectionTabs('音频分类',TABS.map(t=>t.label),tab) : `<p>${episode && !ledger.error ? `第 ${episode.seq} 集 · ${info.label} · ${ready} / ${current.length} 条已就绪`
+          : '按分集和镜头管理声音素材'}</p>`}
         <div class="right">${store.can('job:submit')
           ? '<button class="btn bridge sm" id="au-agent-audit" disabled title="带着当前集前往智能体中心巡检台词与配音缺口">智能体查配音缺口 <span class="bridge-arrow" aria-hidden="true">→</span></button>'
           : ''}
           ${episode && store.can('job:read') ? '<button class="btn sm primary" type="button" id="audio-compose" disabled>去本集成片 →</button>' : ''}
         </div>
       </div>
-      <nav aria-label="音频分类" class="audio-tabs row u-wrap u-gap-8 u-mb-12">${subRow}</nav>
+      ${workspace ? '' : `<nav aria-label="音频分类"  class="audio-tabs row u-wrap u-gap-8 u-mb-12">${subRow}</nav>`}
+      ${deskError?`<div class="card">${errorBox('多轨时间线',deskError)}</div>`:''}
       ${selection.error ? `<div class="card">${errorBox(episodes.length ? '本集镜头' : '分集', selection.error)}</div>` : ''}
       ${ledger.error ? `<div class="card">${errorBox('音频素材', ledger.error)}</div>` : ''}
       ${audioNotice ? `<div class="card"><div class="bar bad">${escapeHtml(audioNotice)}</div></div>` : ''}
+      ${deck}
       ${audioCaps ? `<details class="card audio-cap-panel">
         <summary>生成能力 · ${audioCaps.rows.filter(r => r.can_submit).length} / ${audioCaps.rows.length} 可提交
           <span class="hint">${canWrite ? '也可以直接导入本地录音或配乐' : '展开查看引擎状态'}</span></summary>
@@ -155,41 +205,15 @@ export default {
           </div>`).join('')}
         </div>
         </div></details>` : ''}
-      <div class="card">
+      ${workspace ? '' : `<div class="card">
         <div class="card-head"><h2>${info.label}</h2><span class="sub">${info.hint}</span></div>
-        ${canWrite && episodes.length ? `
-        <div class="card-body audio-new">
-          <div class="row" style="gap:8px;flex-wrap:wrap">
-            <select id="audio-kind" class="ctl sm" style="width:auto">
-              ${info.kinds.map((k) => `<option value="${k}">${KIND_LABEL[k]}</option>`).join('')}
-            </select>
-            ${audioSelectors(selection)}
-            <input id="audio-speaker" class="ctl sm" maxlength="80"
-                   placeholder="说话人（旁白可空）" style="width:150px">
-            <input id="audio-text" class="ctl sm" maxlength="4000"
-                   placeholder="台词／音乐描述" style="flex:1;min-width:220px">
-            <button class="btn sm primary" id="audio-add" disabled>登记素材</button>
-          </div>
-          <p class="hint" style="text-align:left;margin:8px 0 0">
-            登记后可编辑草稿或导入音频。${canSubmit ? '送进队列才会调用生成服务。' : ''}
-          </p>
-          ${tab === 0 && canSubmit ? `<div class="audio-batch-bar">
-            <button class="btn sm" id="audio-batch-tts" type="button" disabled ${ledger.error ? 'data-unavailable' : ''}>
-              ${episode ? `为第 ${episode.seq} 集配音` : '按角色音色批量配音'}
-            </button>
-            <label class="cp-check-opt"><input type="checkbox" id="audio-batch-submit"> 建单后自动送进队列</label>
-            <span class="hint" id="audio-batch-preview" role="status" data-counts="${counts}"></span>
-          </div>` : ''}
-        </div>` : ''}
+        ${form}
         ${!episodes.length && !selection.error ? `<div class="empty"><div class="empty-t">还没有集</div>
           <p>导入原稿时可以一起新建分集。</p><button type="button" class="btn sm" id="audio-writing">去创作中心</button></div>`
-        : mine.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>素材</th><th>文本</th><th>状态</th>
-            <th>${tab === 2 ? '口型' : '产物'}</th><th class="r"></th></tr></thead>
-          <tbody>${rows}</tbody></table></div>`
+        : mine.length ? table(mine)
         : ledger.error || selection.error ? '' : `<div class="empty"><div class="empty-t">这一类还没有素材</div>
           <p>${canWrite ? '用上面的表单登记第一条。' : '这一页只读；你需要 audio:write 才能登记。'}</p></div>`}
-      </div>
+      </div>`}
     </section>`;
   },
 
@@ -209,10 +233,13 @@ export default {
     bindRetryButtons(root, refresh);
 
     const target = bindAudioTarget(root, signal, TABS);
+    const desk = workspace;
+    if (desk) bindAudioWorkspace(root,signal,desk,target,refresh);
     bindAudioEdit(root, signal, refresh, renderedClips);
     root.querySelector('#audio-compose')?.addEventListener('click', () => {
       const selected = target();
-      if (selected) gotoEntry({ module: 'composition', sub: 0, project_id: selected.project, episode_id: selected.episode });
+      if (selected) gotoEntry({ module: 'composition', sub: 0, project_id: selected.project, episode_id: selected.episode,
+        reviewReturn: desk ? {origin:'audio-mix', projectId:selected.project, episodeId:selected.episode} : undefined });
     });
     root.querySelector('#audio-add')?.addEventListener('click', async (event) => {
       const selected = target();

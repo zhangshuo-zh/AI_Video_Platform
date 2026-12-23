@@ -7,9 +7,14 @@
  *   * 不写审核结论：审核节点只给出「去审核」的入口，签字仍在审核中心落。
  *   * 节点状态只读服务端：进度条与计数都来自 run.progress，页面不自己数。
  *
- * 这一版是**竖向节点列表，不是画布**（需求 §1.2 禁节点图编辑器）。
- * 模板也是只读的：没有拖拽、没有新建模板，改流程要改代码再升版本。
+ * 模板规定必经步骤。桌面编排只在单次运行内选择镜头和追加等待边。
  */
+import { localPosition, preparation } from '../workspace/preparation.js';
+import { pollWhileVisible } from '../ui/visible-poll.js';
+import { sectionTabs } from '../ui/section-tabs.js';
+import { isClosed, liveMap, mountRail, primaryRun, runRail, templateDesk } from '../workspace/pipeline-desk.js';
+import { mountPipelineEditor, pipelineDialog } from '../workspace/pipeline-editor.js';
+import { bindFlowMap } from '../workspace/pipeline-map.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { currentSubTab } from '../navstate.js';
@@ -41,7 +46,7 @@ const TYPE_LABEL = {
   human_gate: '人工确认', export_prepare: '成片准备',
   export_compose: '成片合成', export_validate: '成片验收', export_review: '成片审核',
 };
-const FINISHED = ['completed', 'completed_with_errors', 'failed', 'cancelled'];
+const deskState = () => localPosition('pipeline');
 /**
  * 产线事件的中文名**不在这里**：它由服务端随详情下发（`pipeline.EVENT_LABELS`，
  * `GET /pipeline/runs/{id}` 的 `event_labels` 键）。
@@ -129,6 +134,7 @@ function createModal(episodes, templates, busy) {
   }).join('');
   const tplOptions = templates.map((t) =>
     `<option value="${t.id}">${escapeHtml(t.name)} v${t.version} · ${t.nodes.length} 个节点</option>`).join('');
+  if (preparation()) return pipelineDialog(epOptions, tplOptions);
   return `<div class="modal" id="pl-modal" hidden role="dialog" aria-modal="true" aria-label="发起生产运行">
     <div class="modal-box">
       <div class="modal-head">发起生产运行</div>
@@ -192,19 +198,18 @@ function preflightHtml(data) {
 // 发起弹窗里生产前检查的请求序号：改集/改模板都会重问一次，先发的请求可能后到，不挡就会把上一集的阻断结果显示成这一集的，或者反过来——按钮的禁用状态必须跟着最后一次点击的判断走。
 let preReqId = 0;
 
-function nodeRows(detail, canSubmit) {
+function nodeRows(detail, canSubmit, key = null) {
   const labelOf = {};
   detail.nodes.forEach((n) => { labelOf[n.node_key] = n.label; });
   return detail.nodes.map((n, i) => {
+    if (key && key !== n.node_key) return '';
     const tone = NODE_TONE[n.status] || 'gray';
     const deps = (n.depends_on || []).map((d) => labelOf[d] || d).join('、');
     // 「能不能重试」是服务端的规则（`pipeline.retry_gate`），不是前端按状态猜的：
     // 被驳回的审核节点 status 也是 failed，但那颗钮点了必吃 409。
-    // 老版本的响应里若没有这两个字段，退回原来的判法，不让页面报错。
     // 权限这一半仍在前端：服务端那道 `job:submit` 已经拦在接口上，
     // 这里只是不给只读账号摆一颗注定 403 的钮。
-    const retryable = canSubmit && ('retryable' in n
-      ? n.retryable : n.status === 'failed');
+    const retryable = canSubmit && n.retryable === true;
     const retryHint = n.retry_hint || '只有失败的节点能重试';
     // 读项目／读集／读剧本这三格，类型名和节点名几乎一样（"读取项目"与"读项目"），
     // 再挂一枚类型 chip 只是噪音；从生成节点往后类型才是有用的信息
@@ -217,7 +222,7 @@ function nodeRows(detail, canSubmit) {
       <div class="pl-main">
         <div class="pl-title"><b>${escapeHtml(n.label)}</b>
           <span class="chip ${tone}">${escapeHtml(n.status_label)}</span>
-          ${quietType ? '' : `<span class="chip plain">${escapeHtml(n.type_label || TYPE_LABEL[n.node_type] || n.node_type)}</span>`}
+          ${quietType || n.label === n.type_label ? '' : `<span class="chip plain">${escapeHtml(n.type_label || TYPE_LABEL[n.node_type] || n.node_type)}</span>`}
           ${n.retry_count ? `<span class="t-desc">已重试 ${n.retry_count} 次</span>` : ''}
         </div>
         <div class="pl-meta">
@@ -227,17 +232,19 @@ function nodeRows(detail, canSubmit) {
             <button type="button" class="btn xs" data-go-generate="${n.job_id}">去生成中心</button>` : ''}
           ${n.review_id ? `<span>签字 #${n.review_id}</span>` : ''}
           ${n.review_id || n.review_job_id || n.status === 'waiting_review'
-            ? `<button type="button" class="btn xs" data-go-review="${reviewJobId || ''}">去审核</button>` : ''}
+            ? `<button type="button" class="btn xs" data-go-review="${reviewJobId || ''}" data-doc-id="${n.node_type === 'human_gate' ? detail.document?.id || '' : ''}">去审核</button>` : ''}
           ${n.started_at ? `<span class="t-dim">开始 ${escapeHtml(n.started_at)}</span>` : ''}
           ${n.finished_at ? `<span class="t-dim">结束 ${escapeHtml(n.finished_at)}</span>` : ''}
         </div>
         ${n.error_message ? `<p class="pl-err">${escapeHtml(n.error_message)}</p>` : ''}
-        ${n.diagnosis && n.error_code ? `<div class="pl-diag">`
+        ${n.error_code === 'shots_incomplete' && Array.isArray(n.output?.issues)
+          ? n.output.issues.map(s => `<button class="btn sm" data-fix-shot="${Number(s.id)}">修正第 ${Number(s.seq)} 镜</button>`).join('') : ''}
+        ${n.diagnosis && n.error_code ? `<details class="pl-diag" ${preparation() ? '' : 'open'}><summary>${escapeHtml(n.diagnosis.action || '查看原因与建议')}</summary>`
           + diagnosisHtml({ error_message: n.error_message, diagnosis: n.diagnosis },
-            '这一格为什么停在这里，接下来怎么办') + `</div>` : ''}
+            '这一格为什么停在这里，接下来怎么办') + `</details>` : ''}
         ${retryable ? `<div class="u-gap-6 u-mt-6 row">
           <button class="btn sm" data-retry-node="${n.id}">重试这一格</button>
-          <span class="t-desc">旧作业、旧产物、旧签字都留着，新作业另起一行</span></div>` : ''}
+          <span class="t-desc">${n.job_id ? '仅补本节点的作业，保留原始产物和签字' : '只复查这个节点。已修改的生成输入需重新编排。'}</span></div>` : ''}
         ${canSubmit && !retryable && n.status === 'failed'
           ? `<p class="u-mt-6 t-desc">${escapeHtml(n.retry_hint || retryHint)}</p>`
           : ''}
@@ -250,7 +257,9 @@ function detailHtml(detail) {
   const canSubmit = store.can('job:submit');
   const canCancel = store.can('job:cancel');
   const tone = RUN_TONE[detail.status] || 'gray';
-  const finished = FINISHED.includes(detail.status);
+  const finished = isClosed(detail);
+  const modern = preparation();
+  const position = deskState();
   const events = detail.events.slice().reverse().map((ev) => `<li>
       <time>${escapeHtml(ev.created_at)}</time>
       <span>${escapeHtml(eventText(ev))}</span></li>`).join('');
@@ -273,15 +282,15 @@ function detailHtml(detail) {
       <div class="pl-head">
         <div>${progressBar(detail.progress)}</div>
         <div class="t-desc">
-          ${detail.started_at ? `开始 ${escapeHtml(detail.started_at)} · ` : ''}
-          ${detail.finished_at ? `结束 ${escapeHtml(detail.finished_at)}` : '尚未结束'}
+          ${detail.started_at ? `开始 ${escapeHtml(detail.started_at.slice(5,16))} · ` : ''}
+          ${detail.finished_at ? `结束 ${escapeHtml(detail.finished_at.slice(5,16))}` : '尚未结束'}
         </div>
       </div>
-      <ol class="pl-nodes">${nodeRows(detail, canSubmit)}</ol>
-      ${detail.events.length ? `<div class="pl-events-head">时间线</div>
-        <ol class="pl-events">${events}</ol>` : ''}
-      <p class="u-mt-10 t-desc">成本、日志与产物都不在这一页：点「去生成中心」按作业号看。
-        审核结论也不在这一页：点「去审核」到审核中心的产物审核页签签字。</p>
+      ${modern ? `${liveMap(detail, position)}
+        <details data-live-fold="allNodes" ${position.allNodes ? 'open' : ''}><summary>全部节点 · ${detail.nodes.length}</summary>
+          <ol class="pl-nodes" data-all-nodes></ol></details>` : `<ol class="pl-nodes">${nodeRows(detail, canSubmit)}</ol>`}
+      ${detail.events.length ? `<details data-live-fold="timeline" ${!modern || position.timeline ? 'open' : ''}><summary>执行记录 · ${detail.events.length}</summary>
+        <ol class="pl-events">${events}</ol></details>` : ''}
     </div>
   </div>`;
 }
@@ -606,7 +615,13 @@ export default {
       '内置流程模板（这一版只读）',
       '把一季的集排成批量：并发上限、失败恢复与 worker 状态',
     ];
-    const head = `<div class="page-head">
+    const modern = preparation(), position = deskState();
+    const head = modern ? `<div class="page-head">
+        <h1>产线中心</h1><p>${escapeHtml(project.name)}</p>
+        ${sectionTabs('产线视图', TABS, tab)}
+        <div class="right"><span class="sse-live-badge" id="pl-sse-badge"><span class="sse-dot"></span> 正在连接</span>
+          ${tab === 0 && store.can('job:submit') ? '<button class="btn primary" data-new-run>编排运行</button>' : ''}</div>
+      </div>` : `<div class="page-head">
         <h1>产线中心</h1>
         <p>${HEAD_DESC[tab] || HEAD_DESC[0]} · ${escapeHtml(project.name)}</p>
         <div class="u-gap-6 row">${subChipRow(TABS, tab)}
@@ -660,6 +675,17 @@ export default {
       let templates = [];
       let err = null;
       try { templates = await api.pipelineTemplates(); } catch (e) { err = e; }
+      if (modern) {
+        const can = store.can('job:submit');
+        let episodes = [], runs = [];
+        if (can && !err) {
+          try { [episodes,runs] = await Promise.all([api.episodes(project.id), api.pipelineRuns(project.id)]); }
+          catch (e) { err = e; }
+        }
+        return `<section class="view on flow-desk">${head}
+          ${err ? errorBox('模板', err) : templateDesk(templates, position, can, false)}
+          ${can && !err ? createModal(episodes, templates, new Set(runs.filter(r=>!isClosed(r)).map(r=>r.episode_id))) : ''}</section>`;
+      }
       const cards = templates.map((t) => {
         const nodes = t.nodes.map((n, i) => `<li>
             <span class="pl-idx">${i + 1}</span>
@@ -708,7 +734,20 @@ export default {
     if (openRunId && !list.some((r) => r.id === openRunId)) openRunId = null;
 
     const canSubmit = store.can('job:submit');
-    const busy = new Set(list.filter((r) => !FINISHED.includes(r.status)).map((r) => r.episode_id));
+    const busy = new Set(list.filter(r => !isClosed(r)).map(r => r.episode_id));
+    if (modern) {
+      if (!openRunId) openRunId = primaryRun(list)?.id || null;
+      const enabled = templates.filter(t => t.enabled !== false);
+      return `<section class="view on flow-desk">
+        ${head}
+        ${notice ? `<div class="bar ok"><p>${escapeHtml(notice)}</p></div>` : ''}
+        ${err ? errorBox('产线运行', err) : list.length ? `<div class="flow-layout">
+          ${runRail(list, openRunId, progressBar, RUN_TONE)}
+          <div id="pl-detail-host"><div class="card"><p class="hint">正在读取运行…</p></div></div>
+        </div>` : templateDesk(enabled, position, canSubmit, true)}
+        ${canSubmit ? createModal(episodes, enabled, busy) : ''}
+      </section>`;
+    }
     const rows = list.map((r) => {
       const tone = RUN_TONE[r.status] || 'gray';
       // 集的标题常常就是「第 1 集」，跟前面那列重复；只有真有名字时才再显示一次
@@ -758,6 +797,11 @@ export default {
     });
     if (!store.current) return;
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
+    const modern = preparation(), position = deskState();
+    const pid = store.current.id;
+    const modalOpen = () => !!root.querySelector('#pl-modal:not([hidden]),#ss-modal:not([hidden])')
+      || !!document.querySelector('.modal:not([hidden])');
+    let deferred = false;
     bindSubChips(root, sub => gotoEntry({ module: 'pipeline', sub }));
 
     const sseBadge = root.querySelector('#pl-sse-badge');
@@ -782,12 +826,11 @@ export default {
         try {
           const snap = JSON.parse(ev.data || '{}');
           sseBadge.classList.add('on');
-          sseBadge.innerHTML = `<span class="sse-dot"></span> 实时同步 (${(snap.pipeline_runs || []).length} 条活跃)`;
+          sseBadge.innerHTML = `<span class="sse-dot"></span> 实时同步 · 已连接`;
           const sig = JSON.stringify({ r: snap.pipeline_runs || [], a: snap.active_jobs || 0 });
           if (lastSig !== null && sig !== lastSig) {
-            const modalOpen = !root.querySelector('#pl-modal')?.hidden
-              || !root.querySelector('#ss-modal')?.hidden;
-            if (!modalOpen && !document.hidden) refresh();
+            if (modalOpen() || document.hidden) deferred = true;
+            else refresh();
           }
           lastSig = sig;
         } catch { /* ignore invalid sse chunk */ }
@@ -805,19 +848,65 @@ export default {
     }
 
     const detailHost = root.querySelector('#pl-detail-host');
+    root.querySelector('[data-flow-refresh]')?.addEventListener('click', refresh);
+    const sample = root.querySelector('.flow-sample');
+    if (sample) bindFlowMap(sample, () => position.sample);
+    root.querySelectorAll('[data-flow-template]').forEach(b => b.addEventListener('click', () => {
+      position.templateId = Number(b.dataset.flowTemplate);
+      refresh();
+    }));
+    if (modern) mountRail(root, position);
+    let detail = null;
+    const wanted = openRunId;
+    pollWhileVisible(async () => {
+      if (!alive() || modalOpen()) return;
+      if (deferred) { deferred = false; refresh(); return; }
+      if (!detail || isClosed(detail) || wanted !== openRunId) return;
+      try {
+        const next = await api.pipelineRun(wanted);
+        if (!alive() || wanted !== openRunId) return;
+        if (JSON.stringify(next) !== JSON.stringify(detail)) {
+          if (modalOpen() || document.hidden) deferred = true;
+          else refresh();
+        }
+      } catch { /* 断网等待下一次同步。 */ }
+    }, 12000, signal);
     // 错误卡片自带的「重试」：只重画这一页，不重新发起任何动作
     root.querySelectorAll('.empty.err [data-retry]').forEach((btn) => {
       btn.addEventListener('click', refresh);
     });
     if (detailHost && openRunId) {
       try {
-        const detail = await api.pipelineRun(openRunId);
+        detail = await api.pipelineRun(wanted);
         // 详情是异步读的：读回来时人可能已经切走或换了项目
         if (!detailHost.isConnected) return;
         // 事件中文名来自服务端（见 `eventLabel` 上面那段）。先收进模块状态再画，
         // 因为 `eventText()` 在渲染过程中就要用；老后端没带就保留上一次的。
         if (detail.event_labels) eventLabels = detail.event_labels;
+        if (wanted !== openRunId || detail.project_id !== pid) return;
         detailHost.innerHTML = detailHtml(detail);
+        if (modern) {
+          const nodeSlot = detailHost.querySelector('[data-current-detail]');
+          const show = key => {
+            if (!key) return;
+            nodeSlot.innerHTML = nodeRows(detail, store.can('job:submit'), key);
+          };
+          show(detailHost.querySelector('[data-current-node]')?.dataset.currentNode);
+          bindFlowMap(detailHost, () => detail.nodes, item => {
+            position.nodes ??= {};
+            position.nodes[detail.id] = item.node_key;
+            show(item.node_key);
+          });
+          detailHost.querySelectorAll('[data-live-fold]').forEach(fold => {
+            const toggle = () => {
+              position[fold.dataset.liveFold] = fold.open;
+              const slot = fold.querySelector('[data-all-nodes]');
+              if (slot) slot.innerHTML = fold.open ? nodeRows(detail, store.can('job:submit')) : '';
+            };
+            fold.addEventListener('toggle', toggle);
+            toggle();
+          });
+        }
       } catch (e) {
         if (!detailHost.isConnected) return;
         detailHost.innerHTML = errorBox('这次运行', e);
@@ -833,21 +922,24 @@ export default {
     });
 
     // 「去生成中心／去审核」只是跳转：看成本、日志、产物与签字都在东家模块
-    root.querySelectorAll('[data-go-generate]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const jobId = Number(btn.dataset.goGenerate);
-        gotoEntry({ module: 'generate', sub: 0, job_id: jobId });
-      });
-    });
-    root.querySelectorAll('[data-go-review]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const jobId = Number(btn.dataset.goReview);
-        gotoEntry({ module: 'review', sub: 1, job_id: jobId });
-      });
+    detailHost?.addEventListener('click', e => {
+      const button = e.target.closest('[data-go-generate],[data-go-review],[data-fix-shot]');
+      if (!button || !detail) return;
+      const { goGenerate, goReview, docId } = button.dataset;
+      const scope = { project_id: pid, episode_id: detail.episode_id };
+      if (button.dataset.fixShot) gotoEntry({ ...scope, module:'shot', sub:0, shot_id:Number(button.dataset.fixShot) });
+      else if (goGenerate) gotoEntry({ ...scope, module:'generate', sub:0, job_id:Number(goGenerate) });
+      else if (goReview) gotoEntry({ ...scope, module:'review', sub:1, job_id:Number(goReview) });
+      else gotoEntry({ ...scope, module:'review', sub:0, param:docId ? 'doc-' + docId : undefined });
     });
 
+    let operating = false;
     const act = async (label, fn, okText) => {
-      if (!(await run(label, fn))) return;
+      if (operating || !alive() || wanted !== openRunId) return;
+      operating = true;
+      try { if (!(await run(label, fn))) return; }
+      finally { operating = false; }
+      if (!alive() || wanted !== openRunId) return;
       notice = okText; noticeKey = `${store.current.id}:${currentSubTab('pipeline', TABS)}`;
       refresh();
     };
@@ -866,21 +958,36 @@ export default {
           + '已经完成的节点与已生成的产物<b>一个都不动</b>。',
         okText: '取消运行',
       }))) return;
-      await act('取消', () => api.cancelPipelineRun(openRunId, '在产线中心取消'), '这条运行已取消。');
+      await act('取消', () => api.cancelPipelineRun(wanted, '在产线中心取消'), '这条运行已取消。');
     });
-    root.querySelectorAll('[data-retry-node]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+    detailHost?.addEventListener('click', async event => {
+        const btn = event.target.closest('[data-retry-node]');
+        if (!btn) return;
         if (!(await confirmDanger({
           title: '只重试这一格',
-          body: '旧作业、旧产物、旧签字都留着，新作业另起一行；参数原样带过去，'
-            + '原因没除掉就还会再失败一次。',
+          body: detail?.nodes.find(n => n.id === Number(btn.dataset.retryNode))?.job_id
+            ? '保留已有作业、产物和签字。将按原参数补交这一项，可能增加执行机时。'
+            : '重新检查该节点。通过后会继续派发下游任务，仍使用启动时冻结的生成输入。',
           okText: '重试',
           danger: false,
         }))) return;
+        if (!alive() || !btn.isConnected || wanted !== openRunId) return;
         await act('重试', () => api.retryPipelineNode(Number(btn.dataset.retryNode)),
-          '这一格已重试，新作业另起一行。');
-      });
+          '已单独重试该节点，已通过的节点保持不变。');
     });
+
+    if (modern) {
+      mountPipelineEditor(root, pid, store.currentEpisodeId, preflightHtml, view => {
+        openRunId = view.id;
+        position.filter = 'all';
+        position.scroll = 0;
+        notice = '运行已发起，可在流程图中查看进度。';
+        noticeKey = `${pid}:0`;
+        if (currentSubTab('pipeline', TABS) === 0) refresh();
+        else gotoEntry({ module:'pipeline', sub:0 });
+      }, signal);
+      return closeEs;
+    }
 
     // ---- 发起运行弹窗 ----
     const modal = root.querySelector('#pl-modal');

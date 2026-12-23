@@ -34,7 +34,8 @@ function summary(stage, ov, stages) {
 
 function entryButton(row, { key, entry }) {
   // 有候选时直接到提取结果。没有解析记录时从原文发起。
-  const target = key === 'parse' && row.total ? { module: 'assets', sub: 2 } : entry;
+  const target = key === 'deliver' ? {module:'delivery'} :
+    key === 'parse' && row.total ? { module: 'assets', sub: 2 } : entry;
   if (!target || !canVisit(target.module) || (key === 'review' && !row.total)
       || !canOpenProductionEntry(target, code => store.can(code))) return '';
   const action = key === 'parse' && !row.total ? '查看原文' : labels[key][3];
@@ -66,7 +67,8 @@ function panel(tab, active, ov, stages, videoByEpisode, chip) {
         ${row ? entryButton(row, tab) : ''}
       </div></li>`;
   }).join('');
-  const note = key === 'assets' ? '同一资产跨集只计一次，任一集缺少所需参考图即列为待补。'
+  const note = key === 'deliver' ? '此处按项目目标的最新整片签字统计。进入交付中心核对质检、打包与历史清单。'
+    : key === 'assets' ? '同一资产跨集只计一次，任一集缺少所需参考图即列为待补。'
     : key === 'review' ? '按当版可用视频统计。核对项仅含关联分集的作业，可在各集待办处理。'
     : key === 'video' ? '各镜只看当前版本，旧版成功记录不计入可用视频。' : '';
   return `<section class="card project-panel" role="tabpanel" data-project-panel="${key}"

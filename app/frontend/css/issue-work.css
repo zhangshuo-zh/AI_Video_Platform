@@ -28,12 +28,6 @@
   cursor: pointer; padding: 10px; font-size: 13px; }
 .iw-choices label:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .iw-choices label:has(:disabled) { opacity: .6; cursor: default; }
-.iw-choices input[type="checkbox"] { flex: none; width: 16px; height: 16px; border-radius: 4px; margin: 2px 0; }
-.iw-choices input[type="checkbox"]:checked { background: var(--accent); }
-.iw-choices input[type="checkbox"]:checked::before {
-  content: ''; display: block; width: 4px; height: 8px; margin: 0 auto; transform: rotate(45deg);
-  border: solid var(--accent-fg); border-width: 0 2px 2px 0;
-}
 .iw-choices small { color: var(--ink-2); padding-left: 3px; }
 .iw-choices label > span { min-width: 0; }
 .iw-choices span span { display: block; overflow-wrap: anywhere; font-size: 12px; color: var(--ink-2); line-height: 1.5; margin-top: 4px; }

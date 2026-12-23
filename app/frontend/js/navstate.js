@@ -56,7 +56,9 @@ export function syncAddress(id, desktop = null, push = false) {
   else if (param !== undefined) target += '/' + (sub ?? 0) + '/a' + param;
   else if (sub !== undefined) target += '/' + sub;
   if (push && location.hash !== target) history.pushState(desktop, '', target);
-  else if (desktop || history.state?.desktop || location.hash !== target) history.replaceState(desktop, '', target);
+  else if (location.hash !== target || desktop?.desktop !== history.state?.desktop) {
+    history.replaceState(desktop, '', target);
+  }
 }
 
 export function audioShotFor(project, episode) {

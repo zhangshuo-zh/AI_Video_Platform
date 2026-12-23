@@ -1,3 +1,4 @@
+import {attributeFields, profileSignoff, readAttributes} from './training-profile.js';
 import {disposeMotion, motionEditor, mountMotion, trackMotion} from './training-motion.js';
 import { mountRepair, repairAction, repairEditor, repairReview } from './training-repair.js';
 import { request, send } from '../../api.js';
@@ -87,6 +88,9 @@ export function suggestions(report,samples,existing) {
       return `<label><input type="checkbox" data-slot="${s.slot}" ${prev?'disabled':s.slot==='correct'?'':'checked'}>${esc(s.label)}${prev?(prev.status==='approved'?' · 已通过':' · 待处理'):''}</label>`;
     }).join('')}</div>
     ${report.guide?.compare?'<label><input id="wb-sides" type="checkbox">已按人物自身左右核对主参考的挂件</label>':''}
+    ${options.some(o=>isSide(o.slot))?`<div class="ls-attrs">
+      <label><input type="checkbox" id="wb-attrs"> 分项约束 · 单人侧身与佩剑</label>
+      <div data-fields hidden>${attributeFields()}<p>仅用于单张侧身导入，或选择深度图和身份参考后本机生成。替代自由提示词，需额外核对三项。</p></div></div>`:''}
     <label>补充人物和道具描述（本机底模建议用英文，留空用角色设定）<textarea id="wb-prompt" maxlength="768" rows="2"></textarea></label>
     <p>沿用表单中的底模和种子，按用途分别排队。本机 ComfyUI 图生图可能出现姿势或外观偏差。</p>
     <div class="wb-line">${actions('queue','生成所选候选')}<span>或单选一项导入</span>
@@ -118,7 +122,8 @@ function candidate(item) {
       <div class="wb-targets">${Object.entries(dimensions).map(([key,title])=>`<label>
         <input type="checkbox" data-criterion="${key}">${title}${compare?' · '+(states[compare[key]]||'待核对'):''}</label>`).join('')}</div>
       ${profile?`<p class="wb-warning">单图复核 · ${esc(profileViews[profile]||'方向不确定')}。请对照鼻尖、肩线与鞋尖核对左右，不要仅凭视线判断。</p>`:''}
-      ${checkSide&&!profile?'<p>双图预审若判姿态相符，会再单看候选图检查方向。</p>':''}
+      ${profileSignoff(item,source.split('?')[0])}
+      ${checkSide&&!item.constraints&&!profile?'<p>双图预审若判姿态相符，会再单看候选图检查方向。</p>':''}
       ${inspection?`<p>${esc(inspection.model)} 的结果仅供参考，有分歧请注明目视判断依据。</p>`:''}`:
       `<p>${esc(item.error|| (running?'正在生成，可离开本页':'未获得有效图片，请退回重做'))}</p>`}
     ${running?`<button type="button" class="btn" data-op="cancel" data-id="${job}">取消作业 #${job}</button>`:
@@ -159,9 +164,13 @@ export function updateInbox(container,items) {
 export function fillInput(host,target) {
   poseInput(host,target);
   syncIdentity(host,target);
-  if(target.matches('[data-criterion]')){
+  if(target.id==='wb-attrs'){
+    host.querySelector('.ls-attrs [data-fields]').hidden=!target.checked;
+    host.querySelector('#wb-prompt').disabled=target.checked;
+  }
+  if(target.matches('[data-criterion],[data-special]')){
     const card=target.closest('[data-candidate]');
-    card.querySelector('[data-op=fill-approve]').disabled=!!card.querySelector('[data-criterion]:not(:checked)');
+    card.querySelector('[data-op=fill-approve]').disabled=!!card.querySelector('[data-criterion]:not(:checked),[data-special]:not(:checked)');
   }
   if(target.matches('[data-slot]') && target.checked) {
     for(const box of host.querySelectorAll('[data-slot]')){
@@ -192,6 +201,12 @@ export async function fillAction({op,button,host,endpoint,opts,valid,items,datas
         spec.companion=null;
         const identity=readIdentity(host);
         if(identity) spec.identity=identity;
+      }
+      if($('#wb-attrs')?.checked){
+        if(slots.length!==1||!isSide(slots[0])) throw Error('分项约束请单选朝左或朝右侧身');
+        if(op!=='fill-upload'&&(!spec.identity||pose!=='depth')) throw Error('分项生成需要身份参考和单向深度图');
+        spec.attributes=readAttributes($('.ls-attrs'),slots[0]);
+        spec.prompt='';
       }
       const depth=needsDepth(pose)?$('#wb-depth').files[0]:null;
       if(needsDepth(pose)&&(!depth||slots.length!==1)) throw Error('请选择一个朝向和对应的深度图');
@@ -233,10 +248,11 @@ export async function fillAction({op,button,host,endpoint,opts,valid,items,datas
     } else {
       const action=op==='fill-approve'?'approve':'reject';
       const checked=Array.from(card.querySelectorAll('[data-criterion]:checked'),el=>el.dataset.criterion);
+      const profile_checked=Array.from(card.querySelectorAll('[data-special]:checked'),el=>el.dataset.special);
       const reason=card.querySelector('[data-reason]').value.trim();
       if(action==='reject'&&!reason) throw Error('请说明退回原因');
       note('正在核验图片…');
-      await send('POST',path+'/review',{action,checked,proof,note:reason},opts);
+      await send('POST',path+'/review',{action,checked,proof,note:reason,...(profile_checked.length?{profile_checked}:{})},opts);
     }
     if(valid()) await reload(op==='fill-approve'?item.id:null);
   } catch(err) { note(err.message); throw err; }

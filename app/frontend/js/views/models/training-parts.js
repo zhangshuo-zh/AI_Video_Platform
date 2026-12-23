@@ -8,6 +8,7 @@ export function lockHint(pixels){
   const caution=pixels<64?' · 可见细节很少，请放大核对或换更完整的视角':'';
   return `<p data-part-locked>部件参考锁定 ${pixels} 像素${caution}</p>`;
 }
+export const partViews={guard:{side:'侧面'},sheath:{end:'端面',reverse:'翻转背面'}};
 const states=new WeakMap();
 const opt=(v,t)=>'<option value="'+esc(String(v))+'">'+esc(t)+'</option>';
 export function partPanel(item){
@@ -16,6 +17,7 @@ export function partPanel(item){
       <label>道具身份模板<select data-preset>${opt('','新建模板')+(item.templates||[]).map(t=>opt(t.id,t.name+' · v'+t.version)).join('')}</select></label>
       <label>部件<select data-component>${Object.entries(names).map(([k,v])=>opt(k,v)).join('')}</select></label>
     </div>
+    <label data-aspect-picker hidden>部件视角<select data-part-view><option value="main">主视角</option></select></label>
     <label data-part-new>模板名<input data-part-name maxlength="40" placeholder="例如 观微佩剑"></label>
     <div class="wb-fields"><label>参考起点 %<input type="number" min="0" max="85" value="0" data-span-start></label>
       <label>参考终点 %<input type="number" min="15" max="100" value="100" data-span-end></label></div>
@@ -130,7 +132,8 @@ export function bindParts(card,item,{parse,reset,overlay}){
     const pts=parse(contour.value),pt=originalPoint(guide.querySelector('img'),e);
     if(pt&&pts.length<64)field(contour,coordinates([...pts,pt]));
   },true);
-  function sync(){
+  const angle=get('part-view');
+  function sync(keep=false){
     tool('');
     const active=mode.value==='part';
     get('parts').hidden=!active;
@@ -140,16 +143,30 @@ export function bindParts(card,item,{parse,reset,overlay}){
       return;
     }
     const t=state.templates.find(t=>String(t.id)===list.value);
-    const k=component.value,source=t?.parts[k];
+    const k=component.value,views=t?.parts[k]?partViews[k]:null;
+    if(!keep){
+      angle.replaceChildren(new Option('主视角','main'));
+      for(const [v,title] of Object.entries(views||{})){
+        const tag=t.views?.[k]?.[v]?'已登记':t.views?.[k]?.[v]===null?'本批不可用':'待补充';
+        angle.add(new Option(title+' · '+tag,v));
+      }
+    }
+    get('aspect-picker').hidden=!views;
+    const extra=angle.value!=='main';
+    const source=extra?t?.views?.[k]?.[angle.value]:t?.parts[k];
+    get('op=fill-repair-template').textContent=extra?'保存视角':'保存部件';
+    get('op=fill-repair-remove').textContent=extra?'移除此视角':'移除部件';
     get('span-start').value='0';
     get('span-end').value='100';
     get('target').value=k==='pendant'?'pendant':'sword';
     get('lock').checked=true;
     get('part-new').hidden=!!t;
-    get('op=fill-repair-remove').hidden=!t||!(k in t.parts);
+    get('op=fill-repair-remove').hidden=source===undefined;
     get('part-editor').open=!source;
     get('part-info').textContent=source?'参考已载入，请依相同顺序在待修图上标四角。':
       source===null?'原图未入选本批，请重新登记可用的参考。':'尚未登记，先选道具参考并保存部件。';
+    if(extra)get('part-info').textContent=(source?'已登记视角。':'先选择对应原图并标四角。')+
+      '自动跟踪会按角度取用，静帧定位请切回主视角。'+(angle.value==='reverse'?'只框鞘口后方的暗色套管。':'');
     if(source){
       ref.value=source.ref;
       ref.dispatchEvent(new Event('change'));
@@ -158,11 +175,11 @@ export function bindParts(card,item,{parse,reset,overlay}){
     field(contour,coordinates(source?.outline||[]));
     reset();
   }
-  list.onchange=component.onchange=()=>{
+  angle.onchange=list.onchange=component.onchange=e=>{
     field(target.querySelector('[data-points]'),'');
     get('point-clear').click();
     get('unshield').click();
-    sync();
+    sync(e?.target===angle);
   };
   ref.addEventListener('change',()=>{tool('');field(contour,'');});
   mode.addEventListener('change',()=>{get('point-clear').click();sync();});
@@ -180,6 +197,11 @@ export function templateSpec(card,proof,parse,action){
   const t=states.get(card).templates.find(t=>String(t.id)===read('preset'));
   const component=read('component');
   const binding={component,template:t?.id,version:t?.version};
+  const view=read('part-view');
+  if(view&&view!=='main'){
+    if(action==='locate')throw Error('附加视角用于自动跟踪，静帧定位请切回主视角');
+    binding.view=view;
+  }
   if(action==='remove')return {...binding,proof,action};
   const corners=parse(card.querySelector('[data-board=guide] input').value),outline=parse(read('contour'));
   const source={ref:read('reference'),corners,outline:outline.length?outline:null};

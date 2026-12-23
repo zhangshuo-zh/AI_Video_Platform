@@ -1,4 +1,5 @@
 /** 同一张资产卡在网格里按图找人，在清单里按用途核对。 */
+import { store } from '../store.js';
 import { escapeHtml as esc } from '../util.js';
 import { mediaThumb } from '../ui/collection.js';
 import { frameUrl } from '../ui/media-url.js';
@@ -56,6 +57,7 @@ export function catalogCard(a, { list, batch, checked, icon }) {
       ${batch ? (!canEdit || a.ref_shot_count ? '<small>删除受保护</small>' : '') : `
       <button class="btn xs" type="button" data-inspect-asset="${a.id}"
         aria-expanded="false" aria-controls="asset-inspector">参考与形态</button>
+      ${a.project_id===store.currentId && store.can('system:config') ? `<button type="button" class="btn xs" data-train-asset="${a.id}">训练 LoRA</button>`:''}
       ${canEdit ? `<button type="button" class="btn xs" data-studio="${a.id}">去创作</button>` : ''}`}
     </footer>
   </article>`;

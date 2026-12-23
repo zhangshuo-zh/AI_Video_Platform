@@ -20,6 +20,7 @@ const LOADERS = {
   generate: () => import('./generate.js'),
   pipeline: () => import('./pipeline.js'),
   composition: () => import('./composition.js'),
+  delivery: () => import('./delivery.js'),
   audio: () => import('./audio.js'),
   review: () => import('./review.js'),
   knowledge: () => import('./knowledge.js'),

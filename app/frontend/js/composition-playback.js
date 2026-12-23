@@ -2,16 +2,16 @@ import { bindPlayback, bindRangeMark, restorePosition, seekMedia, shotWindow } f
 import { playbackBlocks } from './timeline-media.js';
 import { escapeHtml } from './util.js';
 
-function renderSummary(report) {
+export function renderSummary(report, forecast = false) {
   if (!report) return '';
-  if (report.mode === 'full') return `<p class="hint" data-render-mode="full">全量合成 · ${escapeHtml(report.reason)}</p>`;
+  if (report.mode === 'full') return `<p class="hint" data-render-mode="full">${forecast ? "预计" : ""}全量合成 · ${escapeHtml(report.reason)}</p>`;
   if (report.mode !== 'incremental') return '';
   const audio = { copy: '沿用原音轨', mix: '重新混音', none: '无音轨' }[report.audio] || '';
   return `<div class="cut-row" data-render-mode="incremental">
-    <span class="chip green">增量合成</span>
+    <span class="chip green">${forecast ? "预计" : ""}增量合成</span>
     <span class="hint">沿用 v${Number(report.base_version)} 的 ${report.reused.length} 镜 · ${audio}</span>
     ${report.encoded.length ? `<span>重新编码 ${report.encoded.length} 镜</span>` : ''}
-    ${report.encoded.map(n => `<button type="button" class="btn xs" data-render-shot="${Number(n)}">第 ${Number(n)} 镜</button>`).join('')}
+    ${forecast ? report.encoded.map(n => '第 ' + Number(n) + ' 镜').join('、') : report.encoded.map(n => `<button type="button" class="btn xs" data-render-shot="${Number(n)}">第 ${Number(n)} 镜</button>`).join('')}
   </div>`;
 }
 

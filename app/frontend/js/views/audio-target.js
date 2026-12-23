@@ -12,7 +12,7 @@ export async function readAudioTarget(project, canWrite, signal) {
   const episode = episodes.find(e => e.id === store.currentEpisodeId && e.project_id === project);
   const shot = audioShotFor(project, episode?.id);
   const target = { episodes, episode, shot, shots: [] };
-  if (!episode || !canWrite || signal?.aborted || project !== store.currentId) return target;
+  if (!episode || (!canWrite && !store.can('doc:read')) || signal?.aborted || project !== store.currentId) return target;
   try {
     target.shots = (await api.shots(episode.id)).filter(s => s.episode_id === episode.id);
   } catch (error) {

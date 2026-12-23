@@ -103,6 +103,12 @@ export const MODULES = [
     ents: 'Composition',
   },
   {
+    id: 'delivery', label: '交付中心', icon: 'ic-delivery', subs: [],
+    perms: ['job:read'], group: 'quality', group_label: G.quality,
+    desc: '核对成片签字和质检，导出多规格视频、字幕与音轨，追溯交付历史。',
+    ents: 'DeliveryPackage',
+  },
+  {
     id: 'audio', label: '音频中心', icon: 'ic-audio',
     subs: ['配音管理', '音乐管理', '口型对齐', '音效管理'],
     group: 'produce', group_label: G.produce,

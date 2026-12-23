@@ -61,6 +61,7 @@ export function compositionActions(comp, review, { reviewing = false } = {}) {
       ${done && store.can('job:read') ? '<button class="btn sm" data-quality-open aria-haspopup="dialog">交付质检</button>' : ''}
       ${done && comp.shot_count > 1 && store.can('job:read') ? continuityButton : ''}
       ${link}${downloads}
+      ${done && store.can('job:read') ? `<button class="btn sm" data-go-delivery="${comp.id}">最终交付 →</button>` : ''}
     </div>`;
 }
 
@@ -69,6 +70,8 @@ export function bindCompositionActions(host, comp, options = {}) {
   bindContinuity(host, { projectId: comp.project_id, episodeId: comp.episode_id, episodeSeq: comp.episode_seq,
     comp, ...options });
   const scope = { project_id: comp.project_id, episode_id: comp.episode_id };
+  host.querySelector('[data-go-delivery]')?.addEventListener('click', () =>
+    gotoEntry({ ...scope, module:'delivery', param:comp.id }));
   host.querySelector('[data-review-composition]')?.addEventListener('click', () =>
     gotoEntry({ ...scope, module: 'review', sub: 1, job_id: comp.job_id }));
   host.querySelector('[data-return-composition]')?.addEventListener('click', () =>

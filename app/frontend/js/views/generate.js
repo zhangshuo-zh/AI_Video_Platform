@@ -1,3 +1,6 @@
+import { preparation } from '../workspace/preparation.js';
+import { bindGenerationPlan } from '../workspace/generation-plan.js';
+import { bindGenerationDesk, queueTabs, jobLocation, inFlight } from '../workspace/generation-desk.js';
 import { kv, jobCostsHtml, jobErrorHtml, confirmJobRetry } from '../job-detail.js';
 import { amountText, jobCostCell, pageCounts, countText } from '../job-money.js';
 import { canRetry, canBatchRetry, recoveryHelp, recoveryOptions, recoveryTrail } from '../job-recovery.js';
@@ -8,7 +11,7 @@ import { bindJobProfiles } from './generate-profiles.js';
 import { batchSelectMode, selectedJobIds, bindJobBatch, syncBatchBar } from './generate-batch.js';
 import { createJobSubmit } from './generate-submit.js';
 import { canTrackIssues, openIssueWork } from '../issue-work.js';
-import { episodeDrafts, issueReworkPrefill, readReworkDraft, reworkDraftKey, reworkPrefill,
+import { episodeDrafts, workflowDraftPrefill, issueReworkPrefill, readReworkDraft, reworkDraftKey, reworkPrefill,
   writeReworkDraft } from '../episode-work.js';
 import { gotoEntry } from '../goto.js';
 import { canVisit, closeDetail } from '../router.js';
@@ -102,8 +105,7 @@ function projectName(id) {
 
 function rowHtml(job, signal) {
   const cap = CAPS[job.capability] || job.capability;
-  const link = [job.episode_id ? `集 ${job.episode_id}` : '',
-    job.shot_id ? `镜 ${job.shot_id}` : ''].filter(Boolean).join(' · ');
+  const link = jobLocation(job);
   // 行内三个动作按接口要的权限点显隐（与抽屉里同一套口径）：列表只要 job:read
   // 就能出这一行，不隐的话只读的人每行都挂着三个点了必 403 的钮。
   const canCancel = store.can('job:cancel');
@@ -138,7 +140,7 @@ function rowHtml(job, signal) {
     <tr data-job="${job.id}"${orphan ? ' data-orphan="1"' : ''}${batchSelectMode && checked ? ' class="is-selected"' : ''}>
       ${selCell}
       <td>
-        <b class="job-id">#${job.id}</b>
+        ${preparation() ? `<button class="job-id" data-inspect-job="${job.id}" aria-label="预览作业 #${job.id}">#${job.id}</button>` : `<b class="job-id">#${job.id}</b>`}
         <span class="t-desc" title="${escapeHtml(job.prompt_preview || '')}">${escapeHtml(job.prompt_preview || '（无提示词）')}</span>
       </td>
       <td>${escapeHtml(projectName(job.project_id))}
@@ -307,6 +309,7 @@ function filtersHtml() {
   const statusOpts = [
     ['', '全部状态'],
     ['queued', '等待中'],
+    [inFlight, '排队与执行'],
     [RUNNING_STATUS, '进行中'],
     ['succeeded', '已成功'],
     ['failed', '已失败'],
@@ -353,16 +356,16 @@ export default {
     }
     const canSubmit = store.can('job:submit');
     return `
-    <section class="view on gen-view">
+    <section class="view on gen-view${preparation() ? ' gen-desk' : ''}">
       <div class="page-head">
         <h1>生成中心</h1>
-        <p>唯一队列 · 本地优先 · 云端逐条确认成本</p>
+        <p>${preparation() ? '任务队列 · 结果对比' : '唯一队列 · 本地优先 · 云端逐条确认成本'}</p>
         <div class="right">
           <span class="gen-worker" id="gen-worker"><span class="dot idle"></span> 正在读取 worker 状态</span>
           <span class="sse-live-badge" id="gen-sse-badge"><span class="sse-dot"></span> 实时待命</span>
           <button class="btn" id="gen-profiles">参数模板</button>
-          ${canSubmit ? `<button class="btn${batchSelectMode ? ' primary' : ''}" id="gen-batch-toggle">${batchSelectMode ? '退出批量' : '☑️ 批量操作'}</button>` : ''}
-          ${canSubmit ? '<button class="btn primary" id="gen-new">提交作业</button>' : ''}
+          ${canSubmit ? `<button class="btn${batchSelectMode ? ' primary' : ''}" id="gen-batch-toggle">${batchSelectMode ? '退出批量' : '批量重试'}</button>` : ''}
+          ${canSubmit ? `<button class="btn primary" id="gen-new">${preparation() ? '编排任务' : '提交作业'}</button>` : ''}
         </div>
       </div>
 
@@ -375,7 +378,9 @@ export default {
       </div>
       <div id="gen-rework-drafts"></div>
 
+      ${preparation() ? '<div class="gd-layout">' : ''}
       <div class="card">
+        ${preparation() ? queueTabs() : ''}
         <div class="gen-filters">${filtersHtml()}</div>
         <div class="gen-recovery" hidden><span></span><button class="btn xs" data-back-production>返回项目工作台</button></div>
         ${canSubmit ? `<div class="card-body" id="gen-batch-bar" style="padding:8px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap"${batchSelectMode ? '' : ' hidden'}>
@@ -404,6 +409,7 @@ export default {
         <!-- 无主作业（所属项目已删除）的折叠入口：默认收着，一行按钮展开审计 -->
         <div id="gen-orphan-bar" class="gen-orphan-bar"></div>
       </div>
+      ${preparation() ? '<aside class="card gd-inspector" aria-label="作业预览" data-job-inspector></aside></div>' : ''}
 
       <div class="card mt-card" >
         <div class="card-head"><h2>成本账</h2>
@@ -666,6 +672,7 @@ export default {
      * 判活要看自己抓到的那个节点，`isConnected` 才说真话。
      */
     const alive = () => stats.isConnected;
+    const desk = bindGenerationDesk(root, signal, { openDrawer, openJobModal, projectName });
 
     const lastHtmlMap = new WeakMap();
     function setHtmlIfChanged(el, html) {
@@ -745,6 +752,7 @@ export default {
           animateRows(rows, () => { rows.innerHTML = nextRowsHtml; }, 'data-job');
         }
       }
+      desk?.sync(state.error ? [] : shown, state);
       // 翻页条就地更新文字与页码按钮，避免销毁重建 <select id="gen-page-size"> 引起闪烁抽搐。
       if (moreHost) {
         if (state.error) {
@@ -1002,8 +1010,7 @@ export default {
         <div class="kv-grid">
           ${kv('状态', statusChip(job.status, job.status_label, true))}
           ${kv('项目', escapeHtml(projectName(job.project_id)))}
-          ${kv('关联', [job.episode_id ? `集 ${job.episode_id}` : '',
-            job.shot_id ? `镜 ${job.shot_id}` : ''].filter(Boolean).join(' · ') || '—')}
+          ${kv('关联', jobLocation(job) || '—')}
           ${kv('能力', escapeHtml(job.capability_label))}
           ${kv('执行', `${escapeHtml(job.execution_mode_label)} · ${escapeHtml(job.provider_code)} / ${escapeHtml(job.model_code)}${job.engine_instance_id ? ` · 实例 #${job.engine_instance_id}` : ''}`)}
           ${kv('入队', timeText(job.queued_at))}
@@ -1395,6 +1402,7 @@ export default {
 
     let requireReferenceImage = false;
     let requireLastFrame = false;
+    let modelTrial = null;
     let rework = null;
     let draftState = null;
     let referenceMarkup = null;
@@ -1487,16 +1495,23 @@ export default {
       };
       paramsHost.querySelector('[data-ltx]')?.addEventListener('click', () => preset(true));
       paramsHost.querySelector('[data-wan]')?.addEventListener('click', () => preset(false));
-      const instances = await loadComfyInstances();
+      const instances = await loadComfyInstances({force:!!modelTrial});
       if (!anchor.isConnected) return;
       let instSel = paramsHost.querySelector('#jm-comfy-instance');
-      if (instances.length > 1 && !instSel && (!wf || root.querySelector('#jm-mode').value !== 'default')) {
+      if ((instances.length > 1 || modelTrial?.nodeId) && !instSel && (!wf || root.querySelector('#jm-mode').value !== 'default')) {
         const wrap = document.createElement('label');
         wrap.className = 'param';
-        wrap.innerHTML = `<span>节点实例</span><select class="ctl" id="jm-comfy-instance">${instanceOptionsMarkup(instances, rememberedInstanceId())}</select>`;
+        wrap.innerHTML = `<span>节点实例</span><select class="ctl" id="jm-comfy-instance">${instanceOptionsMarkup(instances, modelTrial?.nodeId || rememberedInstanceId())}</select>`;
         paramsHost.querySelector('.param-grid')?.prepend(wrap);
         instSel = wrap.querySelector('#jm-comfy-instance');
         showForecast();
+      }
+      if (modelTrial?.nodeId) {
+        if (instSel) { instSel.value=String(modelTrial.nodeId); instSel.disabled=true; }
+        if (!instSel?.value) {
+          root.querySelector('#jm-error').textContent='原实例不可用，请返回模型中心重新选择。';
+          return;
+        }
       }
       const currentInstance = () => Number(instSel?.value) || instances[0]?.id || null;
       const select = document.createElement('select');
@@ -1588,9 +1603,10 @@ export default {
       void runComfyPreflight();
     }
 
-    function renderCostSection() {
+    function renderCostSection(keepManual = false) {
       showForecast();
-      renderJobQuote(root, isCloud(), selectedOption(), readParams());
+      renderJobQuote(root, isCloud(), selectedOption(), readParams(), keepManual === true);
+      plan?.sync();
     }
 
     // 参数管理弹窗有自己的项目范围，提交弹窗单独持有模板和请求序号。
@@ -1633,10 +1649,13 @@ export default {
         `<option value="${p.id}">${escapeHtml(p.name)}${p.project_id === null ? '（全局）' : ''}</option>`).join('');
       if (list.some((p) => String(p.id) === keep)) sel.value = keep;
       else sel.value = '';
+      plan?.sync();
     }
 
+    let unavailableProfile = false;
     function applyProfile(p) {
       if (!p) return;
+      unavailableProfile = false;
       const capSel = root.querySelector('#jm-capability');
       capSel.value = p.capability;
       refreshModeSelect();
@@ -1651,9 +1670,14 @@ export default {
           const idx = opts.findIndex((o) => o.provider === p.provider_code
             && o.model === p.model_code);
           if (idx >= 0) root.querySelector('#jm-route').value = String(idx);
+        } else if ((plan || modelTrial) && !rework) {
+          unavailableProfile = true;
+          root.querySelector('#jm-error').textContent = '原模型已不可用，请重新选择模型。';
+          root.querySelector('#jm-route').selectedIndex = -1;
         }
       }
       renderParams(p.params || {});
+      renderCostSection();
       syncAffixPillStates?.();
     }
 
@@ -1769,7 +1793,7 @@ export default {
         <div class="card-head"><h2>本集返工草稿</h2></div>
         <div class="card-body"><ul class="pb-tasks flush">
           ${drafts.map(({ draft }, i) => `<li>
-            <div class="pb-task-copy"><b>作业 #${Number(draft.jobId)}${draft.issue ? ` · 画面问题 #${Number(draft.issue.id)}` : ''}</b>
+            <div class="pb-task-copy"><b>作业 #${Number(draft.jobId)}${draft.issue ? ` · 审核问题 #${Number(draft.issue.id)}` : ''}</b>
               <span>${escapeHtml((draft.prompt || '').slice(0, 80))}</span></div>
             <div class="actions">
               <button type="button" class="btn xs" data-resume-draft="${i}">继续编辑</button>
@@ -1787,6 +1811,7 @@ export default {
             prefill = draft.issue
               ? await issueReworkPrefill(projectId, episodeId, draft.shotId, draft.jobId,
                 draft.issue.id, draft.issue.revision, draft.issue.originJobId)
+              : draft.workflow ? await workflowDraftPrefill(projectId, episodeId, draft)
               : await reworkPrefill(projectId, episodeId, draft.shotId, draft.jobId);
           }, { btn: resume });
           if (ok && resume.isConnected && jobModal.hidden
@@ -1829,18 +1854,37 @@ export default {
       // 列表先于引擎选项绘制。首屏立即点击也要等当前视图的路线就绪。
       await providerReady;
       if (!alive() || !jobModal.hidden) return;
+      unavailableProfile = false;
       jobModal.hidden = false;
+      root.querySelectorAll('[data-trial-only]').forEach(el=>el.remove());
       root.querySelector('#jm-error').textContent = state.optionsError
         ? '加载模型路线失败，请刷新页面后重试。' : '';
+      modelTrial = prefill?.modelTrial || null;
+      if (modelTrial) {
+        const back=document.createElement('button');
+        back.type='button'; back.className='btn sm'; back.dataset.trialOnly='';
+        const release=modelTrial.release;
+        back.textContent=release?'返回训练中心':'返回试用对比';
+        back.onclick=()=>{
+          if (isSubmitting()) return;
+          if (!jobModal.hidden) closeJobModal();
+          gotoEntry(release?{module:'models',sub:4,param:'v'+release.key}:{module:'models',sub:0});
+        };
+        root.querySelector('#jm-cancel').before(back);
+        const again=back.cloneNode(true);
+        again.onclick=back.onclick;
+        root.querySelector('.page-head .right, .page-head')?.prepend(again);
+      }
       rework = prefill?.rework ? { ...prefill.rework } : null;
       const draftStatus = root.querySelector('#jm-draft-status');
       draftStatus.hidden = !rework;
       draftState = null;
       if (rework) {
         const { projectId, episodeId, shotId } = prefill;
-        const key = reworkDraftKey(projectId, episodeId, shotId, rework.id, rework.issue);
-        const saved = readReworkDraft(projectId, episodeId, shotId, rework.id, rework.issue);
+        const key = reworkDraftKey(projectId, episodeId, shotId, rework.id, rework.issue, rework.workflow);
+        const saved = readReworkDraft(projectId, episodeId, shotId, rework.id, rework.issue, rework.workflow);
         const data = saved || { shotId, jobId: rework.id, issue: rework.issue, attemptKey: newSubmissionKey() };
+        if (rework.workflow) Object.assign(data, { workflow: true, requireLastFrame: prefill.requireLastFrame });
         draftState = { key, data, status: draftStatus };
         if (saved) {
           prefill = { ...prefill, prompt: saved.prompt, params: saved.params,
@@ -1851,12 +1895,16 @@ export default {
       requireLastFrame = Boolean(prefill?.requireLastFrame);
       pendingPrefillParams = prefill?.params ? { ...prefill.params } : null;
       const segment = prefill?.segmentSource;
-      const fixed = Boolean(rework || segment);
+      const fixed = Boolean(rework || segment || modelTrial);
+      if (prefill?.projectId && !store.projects.some(p => p.id === Number(prefill.projectId))) {
+        jobModal.hidden = true;
+        return;
+      }
       linked = (prefill?.episodeId || prefill?.shotId)
         ? { episodeId: prefill.episodeId || null, shotId: prefill.shotId || null, segment } : null;
       const linkEl = root.querySelector('#jm-link');
       linkEl.textContent = rework?.issue ? '提交会创建新作业，原签字保留。完成后需审核新版并复核原问题。' : linked
-        ? `关联：${linked.episodeId ? `集 ${linked.episodeId}` : ''}${linked.episodeId && linked.shotId ? ' · ' : ''}${linked.shotId ? `镜 ${linked.shotId}` : ''}（提交后不改镜头内容）`
+        ? `关联：${linked.episodeId ? `集 ID ${linked.episodeId}` : ''}${linked.episodeId && linked.shotId ? ' · ' : ''}${linked.shotId ? `镜 ID ${linked.shotId}` : ''}（提交后不改镜头内容）`
         : '';
       const context = root.querySelector('#jm-rework-context');
       context.hidden = !rework;
@@ -1927,6 +1975,13 @@ export default {
       void loadJobTemplates();
       void loadModalAffixes(projectSel.value);
       void refreshForecast(projectSel.value);
+      plan?.start(prefill);
+      if (modelTrial) {
+        projectSel.disabled=true;
+        context.hidden=false;
+        context.textContent=`试用 ${modelTrial.letter} · ${modelTrial.name}${modelTrial.location?' · '+modelTrial.location:''}。仅创建独立作业，请核对参数与费用。`;
+        root.querySelectorAll('#jm-mode,#jm-engine,#jm-route').forEach(el=>el.disabled=true);
+      }
       root.querySelector(fixed ? '#jm-prompt' : '#jm-project').focus();
     }
 
@@ -1935,6 +1990,11 @@ export default {
     });
 
     function closeJobModal() {
+      if (modelTrial) {
+        root.querySelectorAll('#jm-project,#jm-mode,#jm-engine,#jm-route').forEach(el=>el.disabled=false);
+        modelTrial=null;
+      }
+      plan?.close();
       profileRevision += 1;
       affixSeq += 1;
       jobModal.hidden = true;
@@ -1957,10 +2017,30 @@ export default {
       return out;
     }
 
+    jobModal.addEventListener('change', event => {
+      if (event.target.matches('#jm-mode,#jm-engine,#jm-route,#jm-capability') && unavailableProfile) {
+        unavailableProfile = false;
+        root.querySelector('#jm-error').textContent = '';
+        renderParams();
+        renderCostSection();
+      }
+    }, true);
+    const plan = bindGenerationPlan(jobModal, signal, {
+      optionsFor, selectedOption, isCloud, readParams, refreshRouteSelect, loadJobTemplates, refresh,
+      link(value) { linked = value; },
+      invalidRoute: () => unavailableProfile,
+      clearInputs() {
+        pendingPrefillParams = null;
+        renderParams({});
+        renderCostSection();
+      },
+    });
+
     const { submitJob, busy: isSubmitting } = createJobSubmit({
+      plan,
       root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts, refresh, openDrawer,
       budgetReady: videoBudget.ready,
-      context: () => ({ linked, rework, draftState, requireReferenceImage, requireLastFrame }),
+      context: () => ({ linked, rework, draftState, requireReferenceImage, requireLastFrame, modelTrial }),
       clearDraft: () => { draftState = null; },
     });
 
@@ -2112,7 +2192,7 @@ export default {
       const open = e.target.closest('[data-open]');
       if (open) { openDrawer(Number(open.dataset.open)); return; }
       const tr = e.target.closest('tr[data-job]');
-      if (tr) openDrawer(Number(tr.dataset.job));
+      if (tr) (desk?.inspect || openDrawer)(Number(tr.dataset.job));
     });
 
     empty.addEventListener('click', async (e) => {
@@ -2219,13 +2299,14 @@ export default {
     });
     root.querySelector('#jm-params').addEventListener('change', showForecast);
     root.querySelector('#jm-params').addEventListener('change', () => {
-      if (!jobModal.hidden && isCloud()) renderCostSection();
+      if (!jobModal.hidden && isCloud()) renderCostSection(true);
     });
     root.querySelector('#jm-template').addEventListener('change', (e) => {
       const p = modalProfiles.find((x) => String(x.id) === e.target.value);
       if (p) applyProfile(p);
     });
     root.querySelector('#jm-project').addEventListener('change', (e) => {
+      plan?.changeProject();
       void loadJobTemplates();
       void loadModalAffixes(e.target.value);
       void refreshForecast(e.target.value);

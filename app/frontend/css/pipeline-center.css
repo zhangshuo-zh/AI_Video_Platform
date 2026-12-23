@@ -1,0 +1,101 @@
+/* 桌面产线复用准备区的语义色和排版。图内只在多镜列表滚动。 */
+.flow-desk { color:var(--ink); font-size:14px; line-height:1.55 }
+.flow-desk .page-head,.flow-desk .page-head .right,.flow-desk .wr-tabs,.flow-desk header,
+.flow-foot,.flow-modes,.flow-filters,.flow-edit .flow-rail,.flow-alerts,.flow-budget .flow-rate,.flow-rail .flow-shot { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.flow-desk .page-head .right { margin-left:auto }
+.flow-desk .card-body,.flow-desk .card-head { padding:14px 18px }
+.flow-desk :is(small,.t-desc,.sub,.hint,.pl-meta,.pl-err,.pl-idx,.pl-summary,.pl-pre-group b,.pl-pre-group ul) { font-size:13px; line-height:1.5 }
+.flow-desk :is(small,.flow-foot,.flow-modes span,header>span,.t-desc,.flow-sample p) { color:var(--ink-2) }
+.flow-desk header,.flow-foot,.flow-budget .flow-rate,.flow-list button>span { justify-content:space-between }
+.flow-desk header>span,.flow-foot,.flow-modes span { font-size:13px }
+.flow-layout { display:grid; grid-template-columns:clamp(255px,21vw,405px) minmax(0,1fr); gap:var(--prep-gap); align-items:start }
+.flow-layout .card,.flow-layout>* { margin:0; min-width:0; overflow-wrap:anywhere }
+.flow-layout .card { box-shadow:none }
+.flow-runs { display:grid; align-content:start; position:sticky; top:12px }
+.flow-runs header { padding:14px 16px }
+.flow-runs h2 { margin:0; font-size:16px }
+.flow-filters { padding:0 14px 12px; gap:5px }
+.flow-runs .flow-list { overflow:auto; max-height:max(360px,calc(100dvh - 315px)); padding:0 10px 10px; display:grid; gap:6px }
+.flow-list button { font:inherit; color:var(--ink); text-align:left; cursor:pointer; display:grid; border-radius:9px; padding:12px; gap:4px;
+  background:var(--panel); border:1px solid var(--line); overflow-wrap:anywhere; min-width:0 }
+.flow-list button>span,.flow-alerts>div,.flow-peers { display:flex; gap:6px; flex-wrap:wrap; align-items:center }
+.flow-list button>strong,.flow-list button span strong { font-size:15px }
+.flow-list .pl-bar { width:100%; margin-block:5px }
+.flow-welcome { font-size:15px; font-weight:600; margin-bottom:8px }
+.flow-desk :is(.flow-list button,.flow-step,.flow-shot button):hover { border-color:var(--accent) }
+.flow-desk :is(.flow-list,.flow-stages,.flow-edit,.flow-peers,.flow-alerts,.flow-filters) button[aria-pressed=true] {
+  color:var(--accent); background:var(--accent-soft); border-color:var(--accent); box-shadow:none }
+.flow-map { display:grid; margin-block:14px 8px; gap:12px; min-width:0 }
+.flow-map>* { min-width:0 }
+.flow-stages,.flow-edit,.flow-budget { display:grid; gap:10px; min-width:0 }
+.flow-stages>div { display:grid; grid-template-columns:72px minmax(0,1fr); align-items:center; gap:8px }
+.flow-stages>div>span { color:var(--ink-2); font-size:13px; font-weight:600 }
+.flow-stages>div>div { display:flex; gap:12px; align-items:stretch; flex-wrap:wrap; min-width:0 }
+.flow-step { background:var(--panel-2); border:1px solid var(--line); border-radius:8px; position:relative; font:inherit;
+  flex:1 1 82px; min-width:0; cursor:pointer; padding:9px 5px; color:var(--ink); overflow-wrap:anywhere }
+.flow-step b { font-size:13px; font-weight:550 }
+.flow-step small { display:block; font-size:12px; margin-top:3px }
+.flow-step:not(:last-child)::after { position:absolute; content:'›'; font-size:16px; color:var(--ink-2); left:calc(100% + 4px); top:50%; transform:translateY(-50%) }
+.flow-desk [data-state=completed] { --tone:var(--ok) }
+.flow-desk [data-state=failed] { --tone:var(--bad) }
+.flow-desk :is([data-state=attention],[data-state=waiting_review]) { --tone:var(--warn) }
+.flow-desk [data-state=running] { --tone:var(--accent) }
+.flow-desk [data-state] small,.flow-alerts .btn,.flow-peers .btn { color:var(--tone,var(--ink-2)) }
+.flow-peers,.flow-alerts>div,.flow-edit .flow-rail { overflow:auto; padding:3px; max-height:100px; position:relative }
+.flow-alerts>div { flex:1 1 290px }
+.flow-desk [data-live-fold] { border-top:1px solid var(--line); margin-top:10px; padding-top:10px }
+.flow-desk [data-live-fold]>summary { cursor:pointer; font-weight:600; font-size:14px }
+.flow-desk .pl-nodes { margin:10px 0; max-height:unset }
+.flow-desk .pl-node { overflow-wrap:anywhere }
+.flow-desk .pl-diag summary { font-size:13px; cursor:pointer; color:var(--ink) }
+.flow-desk .pl-head .t-desc { max-width:none; white-space:normal; overflow-wrap:anywhere }
+.flow-desk .pl-head { align-items:center }
+.flow-desk .pl-head>div:first-child { flex:1 1 235px }
+.flow-desk .pl-head .pl-bar { width:100%; margin-bottom:5px }
+.flow-dialog.modal { padding:clamp(8px,2vw,36px) }
+.flow-dialog .modal-box { display:flex; flex-direction:column; width:min(1440px,100%); max-width:100%; max-height:94vh; max-height:94dvh; overflow:hidden; border:1px solid var(--line); border-radius:16px; background:var(--panel) }
+.flow-dialog .modal-head { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr); padding:15px 20px; gap:14px; align-items:center; font-size:17px; flex:none }
+.flow-dialog .modal-head label { display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr); gap:10px; min-width:0; font-size:14px; color:var(--ink-2) }
+.flow-dialog .modal-head :is(.fv-pick,select.ctl) { min-width:0; width:100%; font-size:14px }
+.flow-dialog .modal-body { overflow:auto; min-height:0; overscroll-behavior:contain; padding:16px 20px }
+.flow-editor-grid { display:grid; grid-template-columns:minmax(0,1fr) clamp(344px,31vw,450px); align-items:start; gap:20px }
+.flow-editor-grid>* { min-width:0 }
+.flow-edit { padding-bottom:10px; border-bottom:1px solid var(--line) }
+.flow-shot { gap:3px; color:var(--ink); flex-wrap:nowrap }
+.flow-shot button { background:var(--panel); color:inherit; font:inherit; font-size:13px; cursor:pointer; border:1px solid var(--line); border-radius:6px; padding:4px 8px }
+.flow-shot input { width:16px; height:16px }
+.flow-rail b { font-size:13px }
+.flow-desk button:disabled { opacity:.55; cursor:default }
+.flow-budget { padding:14px; background:var(--panel-2); border:1px solid var(--line); border-radius:12px; line-height:1.5; margin-top:8px }
+.flow-dialog .flow-budget { margin-top:0 }
+.flow-budget strong { color:var(--accent); font-size:15px }
+.flow-line { display:flex; gap:8px; justify-content:space-between; align-items:center; flex-wrap:wrap; font-size:13px; padding-top:9px; border-top:1px solid var(--line) }
+.flow-line>div { flex:1 1 125px; overflow-wrap:anywhere }
+.flow-line small { display:block; font-size:12px }
+.flow-budget label { font-size:13px; display:flex; align-items:center; gap:4px }
+.flow-budget :is(.flow-rate,.flow-line) label input.ctl { width:78px; min-height:34px; font-size:14px; padding:5px }
+.flow-budget .flow-rate { padding-top:8px; border-top:1px solid var(--line) }
+.flow-dialog .modal-actions { padding:12px 20px; gap:9px; flex-wrap:wrap; flex:none; border-top:1px solid var(--line); align-items:center }
+.flow-dialog #pl-modal-err { min-width:0; flex:1 1 200px; color:var(--ink-2); font-size:13px; overflow:auto; max-height:66px; overflow-wrap:anywhere }
+.flow-dialog #pl-modal-err.pl-err { color:var(--bad) }
+.flow-dialog .pl-pre { max-height:136px }
+@media(max-width:1040px) {
+  .flow-editor-grid { grid-template-columns:minmax(0,1fr) }
+  .flow-layout { grid-template-columns:minmax(0,1fr) }
+  .flow-runs { position:static }
+  .flow-runs .flow-list { display:flex; max-height:none; overflow:auto }
+  .flow-runs .flow-list button { flex:0 0 min(260px,80%) }
+}
+@media(max-width:750px) {
+  .flow-dialog .modal-head { padding:10px; gap:6px; grid-template-columns:minmax(0,1fr) }
+  .flow-dialog .modal-body,.flow-dialog .modal-actions { padding:10px }
+  .flow-dialog #pl-modal-err { flex-basis:100% }
+  .flow-desk .card-body,.flow-desk .card-head { padding:10px }
+  .flow-stages>div { grid-template-columns:minmax(0,1fr); gap:4px }
+  .flow-desk .page-head .right { margin-left:0 }
+}
+@media(max-height:530px) {
+  .flow-dialog .modal-head strong,.flow-dialog #pl-modal-err:empty { display:none }
+  .flow-dialog .modal-head { grid-template-columns:repeat(2,minmax(0,1fr)); padding:5px }
+  .flow-dialog .modal-actions { padding:5px }
+}

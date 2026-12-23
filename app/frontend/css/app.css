@@ -1630,6 +1630,13 @@ td.mono{font-family:var(--mono);font-size:11.5px}
   border-color:var(--accent);
   background:radial-gradient(circle,var(--accent-fg) 0 2.5px,transparent 3px) var(--accent);
 }
+/* 同组允许勾选多项，方形勾选区别于单项选择。 */
+.multi-check input[type="checkbox"] { flex: none; width: 16px; height: 16px; border-radius: 4px; margin: 2px 0; }
+.multi-check input[type="checkbox"]:checked { background: var(--accent); }
+.multi-check input[type="checkbox"]:checked::before {
+  content: ''; display: block; width: 4px; height: 8px; margin: 0 auto; transform: rotate(45deg);
+  border: solid var(--accent-fg); border-width: 0 2px 2px 0;
+}
 .row-pick:indeterminate,input[type="checkbox"]:indeterminate{
   border-color:var(--accent);
   background:linear-gradient(var(--accent-fg),var(--accent-fg)) center/7px 1.5px no-repeat var(--accent);

@@ -1,4 +1,6 @@
 /** 复核时保留原版标记。镜序与剪辑时长可能改变，按同镜在两版各自的起点定位。 */
+import { spatial } from './ui/review-cues.js';
+import { linkMedia } from './ui/media-link.js';
 import { api } from './api.js';
 import { escapeHtml as esc } from './util.js';
 import { timelineBlocks } from './timeline-media.js';
@@ -44,7 +46,8 @@ export async function mountIssueCompare(host, row, { projectId, episodeId, writa
       <output class="hint"></output>
     </article>`).join('')}</div>
     <div class="iw-actions">
-      <span class="hint">仅原版显示原标记。${video ? '新版定位供参考，可分别播放查看。' : ''}确认解决不改变签字。</span>
+      <span class="hint">${row.issue.mix_revision ? '原批注参考工作混音。此处播放两版文件原声，需另核混音。' : spatial(row.issue) ? '仅原版显示原标记。' : '按时间定位。'}${video ? '新版定位供参考，可分别播放查看。' : ''}确认解决不改变签字。</span>
+      ${video ? `${iwButton('link','同步播放')}<button type="button" class="btn sm" data-iw-sound hidden>听复核版</button>` : ''}
       ${iwButton('restore','回到标注')}
       ${writable ? '<button type="button" class="btn sm primary" data-iw-verify disabled>复核通过并解决</button>' : ''}
     </div></section>`;
@@ -59,7 +62,7 @@ export async function mountIssueCompare(host, row, { projectId, episodeId, writa
   function draw() {
     const screen = marker.parentElement;
     const box = pictureBox(media[0]);
-    marker.hidden = !box || !ready[0] || (video && Math.abs(media[0].currentTime * 1000 - row.issue.start_ms) > 40);
+    marker.hidden = !spatial(row.issue) || !box || !ready[0] || (video && Math.abs(media[0].currentTime * 1000 - row.issue.start_ms) > 40);
     if (marker.hidden) return;
     const frame = screen.getBoundingClientRect();
     marker.style.left = `${box.left - frame.left + row.issue.x * box.width}px`;
@@ -80,7 +83,36 @@ export async function mountIssueCompare(host, row, { projectId, episodeId, writa
     }
     update(i);
   }
+  let link;
+  const sound = host.querySelector('[data-iw-sound]');
+  const toggle = host.querySelector('[data-iw-link]');
+  function unlink() {
+    if (!link) return;
+    link.dispose();
+    link = null;
+    media[1].controls = true;
+    sound.hidden = true;
+    toggle.textContent = '同步播放';
+  }
+  if (video) toggle.onclick = () => {
+    if (link) return unlink();
+    media[1].controls = false;
+    sound.hidden = false;
+    let second = false;
+    sound.textContent = '听复核版';
+    sound.onclick = () => {
+      second = !second;
+      link.hear(second ? 'b' : 'a');
+      sound.textContent = second ? '听原版' : '听复核版';
+    };
+    toggle.textContent = '解除联播';
+    link = linkMedia(...media, { signal, offset: (times[1]-times[0])/1000,
+      onError: text => { unlink(); outputs[0].textContent = text; } });
+    media[0].pause();
+    link.play();
+  };
   function select(target, restore = false) {
+    unlink();
     const ms = row.issue.start_ms;
     times = timelines ? correspondingTimes(...timelines, target.shot_id, ms) : [ms, ms];
     if (restore) times[0] = ms;
@@ -108,7 +140,7 @@ export async function mountIssueCompare(host, row, { projectId, episodeId, writa
       for (const event of ['seeked','loadeddata','seeking','timeupdate']) {
         player.addEventListener(event, () => update(i), { signal });
       }
-      player.addEventListener('play', () => media[1-i].pause(), { signal });
+      player.addEventListener('play', () => { if (!link) media[1-i].pause(); }, { signal });
     } else player.addEventListener('load', () => update(i), { signal });
     player.src = api.jobArtifactUrl(sources[i].job_id, sources[i].artifact_index);
   });

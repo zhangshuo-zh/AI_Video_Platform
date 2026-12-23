@@ -1,3 +1,4 @@
+import {drawRepairCrop} from './training-repair-canvas.js';
 import {bindParts,foreground,layerPanel,lockHint,names,originalPoint,partPanel,templateSpec} from './training-parts.js';
 import { applyProposal, overlay, fitButton, fitPanel, fitVersion, locateRequest, protectionPanel, resolvedEdit, setupFit, showPreview } from './training-fit.js';
 import { request, send } from '../../api.js';
@@ -147,14 +148,8 @@ function compareImages(card,draft){
     const ready=images.every(({img})=>img.complete&&img.naturalWidth===stats.size[0]&&img.naturalHeight===stats.size[1]);
     card.querySelector('[data-op=fill-repair-adopt]').disabled=!ready||!Array.from(checks).every(c=>c.checked);
     if(!ready) return;
-    const [x,y,r,b]=zoom.value==='full'?[0,0,...stats.size]:stats[zoom.value];
-    for(const {img,canvas} of images){
-      const scale=Math.min(3,1200/Math.max(r-x,b-y));
-      canvas.width=Math.round((r-x)*scale);
-      canvas.height=Math.round((b-y)*scale);
-      canvas.getContext('2d').drawImage(img,x,y,r-x,b-y,0,0,canvas.width,canvas.height);
-      canvas.dataset.loaded='true';
-    }
+    const rect=zoom.value==='full'?[0,0,...stats.size]:stats[zoom.value];
+    for(const {img,canvas} of images) drawRepairCrop(canvas,img,rect);
   }
   zoom.onchange=sync;
   checks.forEach(c=>{c.onchange=sync;});
@@ -190,9 +185,11 @@ export async function repairAction({op,card,item,path,opts,valid,reload,note}){
   if(action==='template'||action==='remove'){
     const body=templateSpec(card,item.proof,parse,action==='remove'?'remove':'save');
     const exists=item.templates?.find(t=>t.id===body.template);
-    if(exists&&body.component in exists.parts){
+    const replacing=body.view?exists?.views?.[body.component]?.[body.view]!==undefined:exists&&body.component in exists.parts;
+    if(replacing){
       const verb=action==='remove'?'移除':'更新';
-      if(!await confirmDanger({body:verb+'此部件会使使用旧版的待审修复失效，原图保留。继续吗？'})||!current())return;
+      const target=body.view?'此视角':action==='remove'?'此部件及其附加视角':'此部件';
+      if(!await confirmDanger({body:verb+target+'会使使用旧版的待审修复失效，原图保留。继续吗？'})||!current())return;
     }
     const result=await send('POST',url+'/template',body,opts);
     if(!current())return;
@@ -207,6 +204,11 @@ export async function repairAction({op,card,item,path,opts,valid,reload,note}){
     set('[data-fit-mode]','part');
     set('[data-preset]',result.id||'');
     set('[data-component]',body.component);
+    if(body.view&&result.id){
+      set('[data-part-view]',body.view);
+      next.querySelector('[data-fill-status]').textContent=action==='remove'?'附加视角已移除，主视角保留':'附加视角已保存，自动跟踪可用。';
+      return;
+    }
     next.querySelector('[data-fill-status]').textContent=action==='remove'?'部件已移除':'部件已保存，可继续登记或贴合。';
     return;
   }

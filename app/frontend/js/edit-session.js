@@ -2,7 +2,10 @@
 import { bindModalDismiss } from './util.js';
 let session = null;
 let pending = null;
-export function setEditSession(value) { session = value; }
+export function setEditSession(value, signal) {
+  session = value;
+  signal?.addEventListener('abort', () => { if (session === value) session = null; }, {once:true});
+}
 export function guardEdit(target) {
   if (!session?.dirty() || session.matches(target)) return Promise.resolve(true);
   if (pending) return pending.then(ok => ok && guardEdit(target));

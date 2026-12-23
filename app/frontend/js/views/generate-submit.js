@@ -1,3 +1,5 @@
+import { trialMatch } from '../workspace/model-selection.js';
+import { precheckQuery } from '../workspace/generation-dispatch.js';
 import { formEstimate, modelSpec, paramError, takeCloudQuote } from '../model-submission.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
@@ -9,7 +11,7 @@ const jobSubmission = submissionIdentity();
 
 export function createJobSubmit({
   root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts,
-  refresh, openDrawer, context, clearDraft, budgetReady,
+  refresh, openDrawer, context, clearDraft, budgetReady, plan,
 }) {
     let submitBusy = false;
     async function submitJob() {
@@ -26,12 +28,13 @@ export function createJobSubmit({
       // 也顺手挡住"按钮还没禁用但事件已经排在队列里"的第二下。
       // 形状照 `writing.js` 的 `applyAi`（入口 `if (ai.busy) return; ai.busy = true;`）。
       if (submitBusy) return;
+      if (plan?.blocked()) return;
       submitBusy = true;
       const submitBtn = root.querySelector('#jm-submit');
-      const form = context().rework?.issue && root.querySelector('#job-modal .modal-body');
+      const form = (plan || context().rework?.issue) && root.querySelector('#job-modal .modal-body');
       if (submitBtn) submitBtn.disabled = true;
       try {
-        const { linked, rework, draftState, requireReferenceImage, requireLastFrame } = context();
+        const { linked, rework, draftState, requireReferenceImage, requireLastFrame, modelTrial } = context();
         // 防止预检等待期间新输入的内容被较早的提交结果清除。
         if (form) form.inert = true;
         const errEl = root.querySelector('#jm-error');
@@ -93,6 +96,11 @@ export function createJobSubmit({
           }
         }
 
+        if (modelTrial?.nodeId && body.provider_code!=='comfyui') body.engine_instance_id=modelTrial.nodeId;
+        if (!trialMatch(modelTrial,body)) {
+          errEl.textContent=modelTrial?.release?'请保持正式版 LoRA、训练底模和实例不变，使用默认工作流。':'试用模型、项目或实例不匹配，请返回模型中心重新选择。';
+          return;
+        }
         if (isCloud()) {
           const estimate = formEstimate(root);
           if (!estimate) {
@@ -109,18 +117,23 @@ export function createJobSubmit({
 
         if (capability === 'video' && selectedOption()?.provider === 'comfyui' && !(await budgetReady())) return;
 
+        if (plan) {
+          if (!alive()) return;
+          try {
+            if (await plan.beforeSubmit(body)) return;
+          } catch (err) {
+            errEl.textContent = err.message || '分镜预检失败，请重新检查。';
+            return;
+          }
+        }
+
         // 0037：提交前跑一次统一预检（有镜头才跑——纯文本/资产生成没有"这一镜"可查）。
         // 规则只有一份：`precheck.py` 用的就是 `resolve_provider`／`validate_params`／
         // `health` 这些服务端原判据，所以这里拦下的，提交也一定拦；这里放行的，
         // 提交不会再因为同一类原因失败。警告不拦人，只把话说在前面。
         if (linked?.shotId) {
           try {
-            const q = { capability };
-            if (mode === 'local' || mode === 'cloud') q.execution_mode = mode;
-            if (body.provider_code) q.provider_code = body.provider_code;
-            if (body.model_code) q.model_code = body.model_code;
-            if (body.engine_instance_id) q.engine_instance_id = String(body.engine_instance_id);
-            if (isCloud()) q.confirmed_cloud = 'true';
+            const q = precheckQuery(body, isCloud());
             const check = await api.precheckShot(linked.shotId, q);
             const blockers = (check.items || []).filter((i) => i.level === '阻塞');
             if (blockers.length) {
@@ -151,6 +164,7 @@ export function createJobSubmit({
 
         // 按钮在这里**已经**灰了（入口处），不必再 disabled 一次。
         try {
+          if (plan && (!alive() || context().linked !== linked)) return;
           const submittingDraft = draftState;
           if (rework?.issue) {
             // 预检可能耗时，派发可在此期间被撤销。无法复查时保留草稿。
@@ -161,7 +175,9 @@ export function createJobSubmit({
             body.rework_issue_revision = rework.issue.revision;
           }
           body.idempotency_key = submittingDraft?.data.attemptKey || jobSubmission.key(body);
+          if (modelTrial && (context().modelTrial!==modelTrial || !alive())) return;
           const job = await api.submitJob(body);
+          modelTrial?.onSubmitted?.(job.id);
           jobSubmission.clear();
           if (submittingDraft) writeReworkDraft(submittingDraft.key, null);
           if (!alive()) return;

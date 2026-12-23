@@ -8,7 +8,7 @@ export const labels = {
   audio:      ['条', '音频就绪', '未登记音频', '制作音频'],
   review:     ['镜', '审核通过', '暂无可审镜头', '去审核'],
   compose:    ['集', '已合成', '暂无分集', '去合成'],
-  deliver:    ['集', '已交付', '暂无分集', '查看成片'],
+  deliver:    ['集', '已交付', '暂无分集', '进入交付中心'],
 };
 
 export function progressPercent({ done, total }) {

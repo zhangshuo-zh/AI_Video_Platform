@@ -371,6 +371,10 @@ function sortShown(list) {
 
 /** 卡片点开的绑定。网格重画后要再来一次，所以单独一条。 */
 function bindCards(root) {
+  root.querySelectorAll('[data-train-asset]').forEach(btn=>btn.onclick=e=>{
+    e.stopPropagation();
+    gotoEntry({module:'models',sub:4,param:Number(btn.dataset.trainAsset)});
+  });
   root.querySelectorAll('#asset-grid-box [data-gap-asset], #asset-grid-box [data-manage-asset]').forEach(btn => {
     btn.addEventListener('click', () => followTask(btn));
   });

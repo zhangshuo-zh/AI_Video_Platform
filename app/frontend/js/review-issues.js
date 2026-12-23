@@ -1,3 +1,4 @@
+import { cueLabel, spatial } from './ui/review-cues.js';
 import { seekMedia } from './media-playback.js';
 import { pictureBox } from './video-frames.js';
 /** 单镜与审核详情共用。坐标只属于当前作业、清单摘要和实际播放的那件产物。 */
@@ -11,11 +12,11 @@ const seconds = ms => String(ms / 1000);
 const clamp = n => Math.max(0, Math.min(1, n));
 const unavailable = Object.freeze({ openAt: () => false, canEdit: () => false, hasDraft: () => false });
 
-export function issuePanelHtml(job, { preview = false } = {}) {
+export function issuePanelHtml(job, { preview = false, expanded = false } = {}) {
   if (!store.pilotEnabled('review_issues') || !store.can('review:read')
     || !['image', 'video'].includes(job?.capability) || reviewMediaIndex(job) < 0) return '';
-  return `<details class="ri-panel">
-    <summary>画面问题 <span class="ri-count"></span></summary>
+  return `<details class="ri-panel" ${expanded ? 'open' : ''}>
+    <summary>${expanded ? '问题批注' : '画面问题'} <span class="ri-count"></span></summary>
     ${preview ? `<div data-issue-screen>${artifactPreview(job, true)}</div>` : ''}
     <div class="ri-toolbar"><button type="button" class="btn sm" data-ri-add hidden>＋ 标记问题</button>
       <button type="button" class="btn sm" data-ri-back hidden>退出定位</button>
@@ -31,7 +32,7 @@ function options(names, id) {
     `<option value="${key}" ${Number(key) === id ? 'selected' : ''}>${esc(name)} · #${key}</option>`).join('');
 }
 
-function issueRow(item, { names, video, source, canLocate, writable, tracking }) {
+function issueRow(item, { names, video, source, canLocate, writable, tracking, replay }) {
   const time = video ? `${seconds(item.start_ms)}${item.end_ms ? '–' + seconds(item.end_ms) : ''} 秒` : '静帧';
   const status = item.resolved_at ? (item.verified_job_id ? `已复核 #${item.verified_job_id}` : '已解决')
     : item.dispatched ? '已派发' : '待处理';
@@ -42,6 +43,8 @@ function issueRow(item, { names, video, source, canLocate, writable, tracking })
     <div class="ri-toolbar">
       ${canLocate ? `<button type="button" class="btn xs" data-ri-locate>${source ? '看原版' : '定位'} · ${time}</button>`
         : `<span>${time} · 产物 ${item.artifact_index + 1}</span>`}
+      ${replay && canLocate && !source && item.end_ms ? `<button type="button" class="btn xs" data-rv-replay="${item.id}">回放区间</button>` : ''}
+      <span class="chip plain">${cueLabel(item)}</span>
       <span class="chip ${item.resolved_at ? 'plain' : 'gray'}">${title}</span>
       <span class="hint">${esc(item.creator || '已注销')} · #${item.id}${item.source_issue_id ? ' ← #' + item.source_issue_id : ''}</span>
     </div>
@@ -61,7 +64,7 @@ function issueRow(item, { names, video, source, canLocate, writable, tracking })
 }
 
 export function bindReviewIssues(host, job, { signal, selectReviewVersion, initialId, onLocate,
-  episodeId = job.episode_id, onWorkChange } = {}) {
+  episodeId = job.episode_id, onWorkChange, onItems, onDraft, annotationSource, replay=false } = {}) {
   const panel = host.querySelector('.ri-panel');
   const screen = host.querySelector('[data-issue-screen]');
   const media = screen?.querySelector('video,img');
@@ -77,7 +80,7 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
   const message = panel.querySelector('.ri-message');
   const add = panel.querySelector('[data-ri-add]');
   const back = panel.querySelector('[data-ri-back]');
-  let data, point, selected, busy = false;
+  let data, point, selected, busy = false, needsPoint = true;
   const hasDraft = () => !!editor.childElementCount;
   const canEdit = () => active() && !busy && writable() && !hasDraft();
   const pin = document.createElement('span');
@@ -97,13 +100,13 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
   function draw() {
     back.hidden = !selected;
     // 暂停定位时移开浏览器的控制条，便于检查靠近画面下沿的细节。
-    if (video) media.controls = !panel.open || (!selected && !editor.childElementCount);
+    if (video) media.controls = !panel.open || (!selected || !spatial(selected)) && (!hasDraft() || !needsPoint);
     if (!panel.open || (!point && !selected)) { pin.hidden = true; return; }
     const box = pictureBox(media);
     const p = editor.childElementCount ? point : selected;
     const now = video ? Math.round(media.currentTime * 1000) : 0;
     const outside = selected && (now < selected.start_ms - 40 || now > (selected.end_ms ?? selected.start_ms) + 40);
-    pin.hidden = !box || !panel.open || !p || !!outside;
+    pin.hidden = !box || !panel.open || !p || !spatial(p) || !!outside;
     if (pin.hidden) return;
     const bounds = screen.getBoundingClientRect();
     pin.style.left = `${box.left - bounds.left + p.x * box.width}px`;
@@ -118,19 +121,20 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     media.addEventListener('timeupdate', () => { if (selected) draw(); });
     media.addEventListener('play', () => {
       if (selected) clearSelection();
-      if (!layer.hidden) media.pause();
+      if (hasDraft()) media.pause();
     });
   }
   panel.addEventListener('toggle', () => {
     if (!panel.open && panel.contains(media) && video) media.pause();
     if (!panel.open && selected) clearSelection();
-    layer.hidden = !panel.open || !editor.childElementCount;
+    layer.hidden = !panel.open || !needsPoint || !hasDraft();
     draw();
   });
   function closeEditor() {
     point = null;
     layer.hidden = true;
     editor.replaceChildren();
+    onDraft?.(false);
     add.hidden = !writable();
     list.hidden = false;
     draw();
@@ -165,10 +169,11 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     if (next.items.length > current.length) count.textContent += ` · 历史 ${next.items.length - current.length}`;
     if (next.source.length) count.textContent += ` · 原版 ${next.source.length}`;
     const row = (item, source) => issueRow(item, {
-      names: next.assignees, video, source, writable: editable, tracking: canTrackIssues(episodeId),
+      names: next.assignees, video, source, replay, writable: editable, tracking: canTrackIssues(episodeId),
       canLocate: fresh && (source ? item.current && !!selectReviewVersion : here(item)),
     });
     add.hidden = !editable || hasDraft();
+    onItems?.(fresh ? current : [], editable, fresh);
     list.innerHTML = next.items.map(item => row(item, false)).join('') +
       (next.source.length ? `<h4>原版 #${next.source[0].job_id} · 只读</h4>${next.source.map(item => row(item, true)).join('')}` : '');
     if (selected && fresh) list.querySelector(`[data-ri-id="${selected.id}"]`)?.classList.add('ri-selected');
@@ -214,9 +219,20 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     position.textContent = `横 ${Math.round(p.x * 100)}% · 纵 ${Math.round(p.y * 100)}%`;
     draw();
   }
-  function edit(source, { startMs, endMs, note = source?.note || '' } = {}) {
+  function edit(source, { startMs, endMs, note = source?.note || '', subject = source?.subject || 'picture' } = {}) {
     if (!canEdit()) return false;
+    // 新版重标沿用原意见文字，声音证据必须取自这次实际监听的版本。
+    let mixRevision = null;
+    if (video && annotationSource) {
+      try { mixRevision = annotationSource(subject,startMs ?? Math.round(media.currentTime*1000),endMs); }
+      catch (err) {
+        if (!source) throw err;
+        message.textContent = err.message;
+        return false;
+      }
+    }
     panel.open = true;
+    needsPoint = spatial({subject});
     point = null;
     clearSelection();
     onLocate?.();
@@ -227,7 +243,8 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     message.textContent = '';
     list.hidden = add.hidden = true;
     editor.innerHTML = `<form>
-      <div class="ri-toolbar"><span class="ri-position" role="status">在画面上点选位置，或用方向键移动</span></div>
+      <div class="ri-toolbar"><strong>${cueLabel({subject, mix_revision:mixRevision})}</strong>
+        <span class="ri-position" role="status">${needsPoint ? '在画面上点选位置，或用方向键移动' : '按时间定位，无需点选画面'}</span></div>
       <textarea class="ctl" name="note" maxlength="500" required rows="2" placeholder="描述这里需要修改的地方" aria-label="问题描述">${esc(note)}</textarea>
       <div class="ri-toolbar">
         ${video ? `<label>起点（秒）<input class="ctl" type="number" required min="0" step="0.001" name="start" value="${startMs != null ? seconds(startMs) : media.currentTime.toFixed(3)}"></label>
@@ -237,35 +254,44 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
       <div class="ri-toolbar"><button type="submit" class="btn sm primary">保存问题</button>
       <button type="button" class="btn sm" data-ri-cancel>取消</button></div>
     </form>`;
-    layer.hidden = false;
+    layer.hidden = !needsPoint;
+    onDraft?.(true);
     draw();
-    layer.focus({ preventScroll: true });
-    screen.scrollIntoView({ block: 'nearest' });
+    (needsPoint ? layer : editor.querySelector('textarea')).focus({ preventScroll: true });
+    if (needsPoint) screen.scrollIntoView({ block: 'nearest' });
+    else editor.scrollIntoView({ block: 'nearest' });
     editor.querySelector('form').onsubmit = e => {
       e.preventDefault();
-      if (!point) {
+      if (needsPoint && !point) {
         message.textContent = '请先在画面内标出位置。';
         layer.focus();
         return;
       }
       const inputs = e.target.elements;
       const payload = {
-        base_version: version, artifact_index: index, ...point, note: inputs.note.value,
+        base_version: version, artifact_index: index, subject, mix_revision: mixRevision, ...point, note: inputs.note.value,
         start_ms: video ? Math.round(inputs.start.valueAsNumber * 1000) : 0,
         end_ms: video && inputs.end.value ? Math.round(inputs.end.valueAsNumber * 1000) : null,
         assignee_id: Number(inputs.owner.value) || null, source_issue_id: source?.id || null,
       };
+      // 手动修改秒数后也要留在这一次实际试听的窗口内。
+      if (video && annotationSource) {
+        try {
+          if (annotationSource(subject,payload.start_ms,payload.end_ms) !== mixRevision)
+            throw Error('试听来源已变化，请重新核对后再标注。');
+        } catch (err) { message.textContent = err.message; return; }
+      }
       request(() => api.createReviewIssue(job.job_id, payload), true);
     };
     return true;
   }
   // 连续性对照与质检只提供时间和提示。画面坐标与处理人必须在目标视频上重新选择。
-  function openAt({ startMs, endMs, note = '' } = {}) {
+  function openAt({ startMs, endMs, note = '', subject } = {}) {
     if (!video || media.error || !Number.isFinite(media.duration)
       || !Number.isSafeInteger(startMs) || startMs < 0 || startMs > media.duration * 1000
       || typeof note !== 'string' || note.length > 500) return false;
     const stop = Number.isSafeInteger(endMs) ? Math.min(endMs, Math.floor(media.duration * 1000)) : null;
-    return edit(null, { startMs, endMs: stop > startMs ? stop : null, note });
+    return edit(null, { startMs, subject, endMs: stop > startMs ? stop : null, note });
   }
   layer.onclick = event => {
     if (busy) return;
@@ -288,7 +314,7 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
   const cancel = () => { closeEditor(); message.textContent = ''; add.focus(); };
   host.addEventListener('keydown', event => {
     if (busy || event.defaultPrevented || event.key !== 'Escape') return;
-    if (!layer.hidden) { event.preventDefault(); cancel(); }
+    if (hasDraft()) { event.preventDefault(); cancel(); }
     else if (selected) { event.preventDefault(); clearSelection(); }
   });
   const load = () => request(() => api.reviewIssues(job.job_id, { signal }));
@@ -326,5 +352,7 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     if (btn.dataset.riState) patch(item, btn.dataset.riState);
   });
   const ready = load();
-  return { ready, openAt, canEdit, hasDraft, reload: () => { if (!hasDraft()) load(); } };
+  return { ready, openAt, canEdit, hasDraft, cancel,
+    locateId: id => { if (!busy && !hasDraft()) locate(data?.items.find(item => item.id === id)); },
+    reload: () => { if (!hasDraft()) load(); } };
 }

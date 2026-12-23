@@ -113,3 +113,7 @@
 .wb-motion [data-mv-note] { min-height:1.6em }
 .wb-motion [data-mv-ref] { border-radius:7px; max-width:100%; height:auto; background:#102129 }
 .wb-motion [data-mv-ref]+span { flex:1 1 180px; font-size:13px }
+
+.wb-motion [data-mv-manual][hidden] { display:none }
+.wb-motion [data-mv-guide] { padding:8px 12px; border-inline-start:3px solid #459986; background:#4599860c; line-height:1.6 }
+.wb-motion [data-mv-mode] { width:100% }

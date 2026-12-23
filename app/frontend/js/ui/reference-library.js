@@ -1,4 +1,4 @@
-/** 文稿、分镜和编辑弹窗共用的只读图库。主视图提供清单，浏览不修改引用。 */
+/** 文稿、分镜和编辑弹窗共用图库。仅显式选择时把参考图交给宿主，浏览不改变引用。 */
 import { escapeHtml as esc } from '../util.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { assetReadiness } from '../views/asset-readiness.js';
@@ -6,7 +6,7 @@ import { frameUrl } from './media-url.js';
 import { mediaThumb, observeSearch, pageSlice, pagination } from './collection.js';
 import { openImageGallery } from './image-gallery.js';
 
-export function referenceLibrary(host, { signal, context, visit }) {
+export function referenceLibrary(host, { signal, context, visit, choose }) {
   if (!host) return;
   host.classList.add('ref-library');
   host.innerHTML = `<div data-lib-filters>
@@ -62,8 +62,9 @@ export function referenceLibrary(host, { signal, context, visit }) {
       <div class="prep-line" role="group" aria-label="参考形态">${forms.map(f =>
         `<button type="button" class="btn sm" data-lib-form="${f.id}" aria-pressed="${f.id === form.id}">${esc(f.name)} · ${f.images.length}</button>`).join('')}</div>
       ${form.images.length ? `<div class="lib-grid lib-images">${form.images.map(img =>
-        `<button type="button" data-lib-image="${data.images.indexOf(img)}" ${frameUrl(img.path) ? '' : 'disabled'}>
-          ${mediaThumb(frameUrl(img.path,true),img.label,'路径不可用')}<small>${esc(img.label)}</small></button>`).join('')}</div>`
+        `${choose ? '<div class="lib-choice">' : ''}<button type="button" data-lib-image="${data.images.indexOf(img)}" ${frameUrl(img.path) ? '' : 'disabled'}>
+          ${mediaThumb(frameUrl(img.path,true),img.label,'路径不可用')}<small>${esc(img.label)}</small></button>
+          ${choose ? `<button type="button" class="btn xs" data-lib-choose="${data.images.indexOf(img)}" ${frameUrl(img.path) ? '' : 'disabled'}>选用此图</button></div>` : ''}`).join('')}</div>`
         : '<p class="hint" role="status">此形态还没有参考图。</p>'}
       ${a.summary ? `<p class="lib-note">${esc(a.summary)}</p>` : ''}`;
     list.scrollTop = 0;
@@ -74,6 +75,7 @@ export function referenceLibrary(host, { signal, context, visit }) {
     const btn = e.target.closest('button');
     if (!btn) return;
     const d = btn.dataset;
+    if ('libChoose' in d) choose?.(data.images[Number(d.libChoose)], selected);
     if ('libImage' in d) openImageGallery(selected.name, data.images, data.images[Number(d.libImage)], signal);
     if ('libAsset' in d) show(Number(d.libAsset));
     if ('libForm' in d) show(selected.id, Number(d.libForm));

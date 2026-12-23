@@ -1,3 +1,4 @@
+import { bindShotWorkflow, workflowCard } from '../shot-workflows.js';
 import { basis, gpuUsage } from '../production-cost-view.js';
 import { money, seconds } from '../production-units.js';
 import { bindPlayback, bindRangeMark, restorePosition, seekMedia, versionPosition } from '../media-playback.js';
@@ -599,6 +600,7 @@ export default {
         <strong>${SHOT_TASK_GROUPS[work.group]} · 第 ${work.seq} 镜</strong>
         <button type="button" class="btn primary" id="sw-next-task">继续下一镜</button>
         <span role="status" id="sw-task-status"></span></div>` : ''}
+      ${!entry?.reviewReturn && !reviewing && store.can('job:submit') && store.can('job:read') ? workflowCard() : ''}
       ${!entry?.reviewReturn && !reviewing ? planHtml(d.video_plan) : ''}
       ${currentJob ? section('当前作业', `<p>#${currentJob.job_id} · ${jobChip(currentJob)}</p>
         <button type="button" class="btn" data-task-job="${currentJob.job_id}">查看作业与诊断</button>`) : ''}
@@ -614,7 +616,7 @@ export default {
       ${section(`视频（${d.videos.jobs.length} 条记录）`, (() => {
         const candidates = comparisons;
         const abToolbar = candidates.length >= 2
-          ? `<div class="actions"><button class="btn sm primary" type="button" id="sw-ab-compare">🎬 同镜 A/B 同步对比（${candidates.length} 候选）</button></div>`
+          ? `<div class="actions"><button class="btn sm primary" type="button" id="sw-ab-compare">🎬 同镜${candidates.length > 2 ? "多候选" : " A/B "}同步对比（${candidates.length} 候选）</button></div>`
           : '';
         return abToolbar
           + jobRows(d.videos.jobs, d.videos.formal_job_id)
@@ -926,6 +928,7 @@ export default {
         reviewReturn: returnContext });
       else go({ module: 'writing', sub: 2 });
     });
+    bindShotWorkflow(root, currentShotData, { signal, go, current });
     const readMotion = bindMotion(root, currentShotData, signal);
     root.querySelector('#sw-apply-plan')?.addEventListener('click', async event => {
       const shotId = currentShotData.shot_id, plan = readMotion();

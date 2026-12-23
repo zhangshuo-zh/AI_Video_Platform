@@ -1,0 +1,312 @@
+/** 以分镜为定位点，音色和混音都编辑原有业务对象。 */
+import { api } from '../api.js';
+import { store } from '../store.js';
+import { gotoEntry } from '../goto.js';
+import { setAudioShot, syncAddress } from '../navstate.js';
+import { confirmDanger, escapeHtml as esc, withBusy } from '../util.js';
+import { episodePosition } from '../ui/shot-time.js';
+import { timeLabel, trackLayout } from '../ui/track-layout.js';
+import { clipUrl, bindAudition } from '../ui/audio-playback.js';
+import { localPosition } from './preparation.js';
+import { audioEditor, editVoice, editLevel, levelChange } from './audio-editor.js';
+import { audioTimeline, trackNames } from './audio-timeline.js';
+
+const describe = c => `#${c.id} · ${c.shot_id?'镜 '+c.shot_seq:'整集'} · ${c.speaker || c.kind_label} · ${c.text.slice(0,26)}`;
+const matching = (a,b) => a && b && a.id !== b.id && a.kind === b.kind && a.shot_id === b.shot_id;
+const spoken = c => ['dialogue','narration'].includes(c.kind);
+const tabFor = kind => ({dialogue:0,narration:0,music:1,sfx:3})[kind];
+
+export function deskModel({ selection, ledger, desk, tab, info, canWrite, canSubmit }) {
+  const {episode, shots, shot} = selection;
+  const meta = new Map(desk.tracks.map(t=>[t.clip_id,t]));
+  const current = ledger.clips.filter(c=>c.episode_id===episode.id);
+  const stale = current.length!==meta.size || current.some(c=> {
+    const t=meta.get(c.id);
+    return !t || c.mix_revision!==t.revision || t.status!==c.status;
+  });
+  if (stale) return null;
+  const sounds = current.map(c=>({...c,...meta.get(c.id)}))
+    .sort((a,b)=>(a.shot_seq-b.shot_seq)||(a.id-b.id));
+  const selected = sounds.filter(c=>info.kinds.includes(c.kind));
+  const playable = selected.filter(c=>clipUrl(c));
+  const focus = shot || null;
+  const playableHere = playable.filter(c=>c.shot_id===focus);
+  const first = playableHere[0] || playable[0];
+  const second = playable.find(c=>matching(first,c)) || playable.find(c=>c!==first);
+  const position = localPosition('audio');
+  const pair = position[tab] || [first?.id,second?.id];
+  const options = pair.map((id,i)=>playable.find(c=>c.id===id) || (i?second:first));
+  return { desk, pid:episode.project_id, episode, shots, sounds, selected, playable,
+    focus, options, canWrite, canSubmit, tab, listen:store.can('job:read') };
+}
+
+function rail(ctx) {
+  const {sounds, desk, shots} = ctx;
+  const voiced = sounds.filter(spoken);
+  const summary = new Map(shots.map(s=>[s.id,s.summary]));
+  const items = desk.shots.map(s=>{
+    const cues = voiced.filter(c=>c.shot_id===s.shot_id && c.mix_enabled);
+    const n = cues.filter(c=>c.status==='ready' && !c.error).length;
+    const missing = s.line && !cues.length;
+    const state = missing?'缺配音':cues.length ? `${n}/${cues.length} 就绪`:'无台词';
+    return `<button data-cue="${s.shot_id}" data-missing="${!!(missing || n<cues.length)}">
+      <span><b>第 ${s.seq} 镜</b><small>${timeLabel(s.start_ms)}</small></span>
+      <strong>${esc(s.line?.text || summary.get(s.shot_id) || '未填写分镜描述')}</strong>
+      <span><small>${s.measured?'实测':'计划'} ${(s.duration_ms/1000).toFixed(2)} 秒</small>
+        <em>${state}</em></span></button>`;
+  });
+  return `<aside class="card au-rail"><header><h2>本集分镜</h2><span>${items.length} 镜</span></header>
+    <div class="au-tools"><button class="btn sm" data-cue="0">整集</button>
+      <button class="btn sm" aria-pressed="false" data-gaps>只看缺口</button></div>
+    <div class="au-lenses">${items.join('')}<p hidden data-no-gaps>当前没有配音缺口</p>
+      ${items.length?'':'尚未创建分镜'}</div></aside>`;
+}
+
+function voices(ctx) {
+  const people = ctx.desk.voices;
+  if (!people.length) return `<div class="au-note">可在资产中心建立角色，设置专属声线。</div>`;
+  return `<header><h2>角色音色</h2><span>${people.length} 位</span></header>
+    <div class="au-voices">${people.map(v=>`<div data-person="${v.asset_id}">
+      <button data-voice="${v.asset_id}" title="查看或编辑音色">
+        <b>${esc(v.asset_name)} ${v.shared?'· 共享':''}</b><small title="${esc(v.tts_mood)}">${esc(v.tts_voice || '默认声线')} · ${v.tts_rate}×${v.tts_mood?' · '+esc(v.tts_mood):''}</small></button>
+      ${ctx.canWrite?`<button class="btn sm" data-cast="${v.asset_id}">填入</button>`:''}</div>`).join('')}
+    </div>`;
+}
+
+function listening(ctx) {
+  const {playable,options}=ctx;
+  return `<header><h2>对比试听</h2><span>原始录音</span></header>
+    <div class="au-listen">
+    ${playable.length ? options.map((opt,i)=>`<div><select class="ctl sm" data-option="${i}" aria-label="候选 ${i?'B':'A'}">
+        ${playable.map(c=>`<option value="${c.id}" ${c===opt?'selected':''}>${esc(describe(c))}</option>`).join('')}</select>
+      <button class="btn sm" data-hear="${i}" ${!i||playable.length>1?'':'disabled'}>听 ${i?'B':'A'}</button></div>`).join('')
+     : '<span>导入或生成就绪后，可在这里试听不同版本。</span>'}
+    ${playable.length>1?`<label class="au-check"><input type="checkbox" data-align checked> 切换时保持播放位置</label>
+      ${ctx.canWrite?'<div><button class="btn sm" data-keep="0">只用 A</button><button class="btn sm" data-keep="1">只用 B</button></div><small data-pair-note></small>':''}`:''}
+    <b aria-live="polite" data-listener-label></b>
+    <audio controls hidden preload="none" aria-label="音频试听" data-listener></audio>
+    <small role="status" data-audio-message></small></div>`;
+}
+
+export function clipCard(c, ctx, status, actions) {
+  const v = ctx.desk.voices.find(p=>p.asset_id===c.role);
+  return `<article class="au-clip" data-record="${c.id}" data-owner="${c.shot_id||0}">
+    <div><strong>${esc(c.speaker||c.kind_label)}</strong><span>${c.shot_id?`第 ${c.shot_seq} 镜`:'整集'} · #${c.id}</span>
+      ${status}${c.status==='ready'?`<span class="au-mixed">${c.mix_enabled?'入混':'备选'} · ${c.clip_gain_db} dB</span>`:''}</div>
+    <div><div class="audio-text">${esc(c.text)}</div>
+      ${c.ambiguous?'<small class="au-alert">同名角色，请核对镜头绑定</small>':v?`<small>当前声线 · ${esc(v.tts_voice||'默认')} · ${v.tts_rate}×</small>`:''}
+      ${c.notes?`<small>${esc(c.notes)}</small>`:''}
+      ${c.duration_ms?`<small>入点 ${timeLabel(c.start_ms)} · 时长 ${timeLabel(c.duration_ms)}</small>`:''}
+      ${c.error?`<small class="au-alert">${esc(c.error)}</small>`:''}</div>
+    <div class="au-tools">
+      ${clipUrl(c)?`<button class="btn sm" data-solo="${c.id}">试听</button>`:''}
+      ${c.status==='ready'?`<button class="btn sm" data-level="${c.id}">混音设置</button>`:''}
+      ${c.job_id && ctx.listen?`<button class="btn sm" data-job-link="${c.job_id}">查看作业</button>`:''}
+      ${actions}</div></article>`;
+}
+
+export function audioWorkspace(ctx, form, cards, archive) {
+  const { desk, tab, selected } = ctx;
+  return `<div class="au-layout">
+    ${rail(ctx)}
+    <div class="au-main card">
+      <header><h2 data-scope></h2><div class="au-tools">
+        <button class="btn sm" data-reload>刷新</button>
+        <button class="btn sm" data-return-review hidden>返回审片</button>
+        <button class="btn sm" data-work>镜头工作台</button>
+        ${store.can('job:submit')?'<button class="btn sm" data-video>视频生成 →</button>':''}</div></header>
+      <div class="au-direction" data-direction></div>
+      <div class="au-note" data-review-cursor hidden></div>
+      ${tab===2?'<div class="au-note">用已选台词和本镜画面生成音画合成作业。FFmpeg 只合并声音和画面，不改变人物嘴型。</div>':''}
+      ${form}
+      <div class="au-records">${cards}
+        <p class="au-note" data-blank>这个范围还没有素材。${tab===2?'请先在配音管理登记台词。':'可登记描述后导入文件。'}</p></div>
+      <footer>本集本类 · ${selected.filter(c=>c.status==='ready').length} / ${selected.length} 条已就绪 · ${selected.filter(c=>c.status==='queued').length} 条排队中</footer>
+    </div>
+    <aside class="au-side card">${listening(ctx)}
+      ${[0,2].includes(tab)?voices(ctx):`<div class="au-note">${tab===1?'配乐从片头开始，可在混音设置中延后入点。对白与旁白期间默认自动压低。':'环境音可从片头开始，动作音效可跟随镜头。分镜剪点改变时会自动重新定位。'}</div>`}
+    </aside>
+    ${audioTimeline(ctx)}
+    ${archive}
+  </div>`;
+}
+
+export function bindAudioWorkspace(root, signal, ctx, target, refresh) {
+  const q = sel=>root.querySelector(sel), all=sel=>[...root.querySelectorAll(sel)];
+  const {pid,episode,desk,tab,options,playable,sounds}=ctx;
+  const active = () => !signal.aborted && store.currentId===pid && store.currentEpisodeId===episode.id && !!target();
+  const open = audioEditor(root,signal,active,refresh);
+  const message = text=>{q('[data-audio-message]').textContent=text;};
+  const play = bindAudition(root,signal,message);
+  const player = q('[data-listener]');
+  const shot = q('#audio-shot'), start=q('#au-start');
+  const chosen = ()=>desk.shots.find(s=>s.shot_id===ctx.focus);
+  const find = id=>sounds.find(c=>c.id===Number(id));
+  const pair = all('[data-option]');
+  const remember = localPosition('audio');
+  let hearing, intent=0;
+  function configurePair() {
+    const valid = matching(...options);
+    all('[data-keep]').forEach(b=>b.disabled=!valid);
+    if(q('[data-pair-note]')) q('[data-pair-note]').textContent=valid
+      ? '只切换这两条，保留原件。' : '选同镜同类的两条素材才能二选一。';
+    const same=options[0]===options[1];
+    if(q('[data-hear="1"]')) q('[data-hear="1"]').disabled=same;
+    pair.forEach((p,i)=>{if(options[i])p.value=String(options[i].id)});
+  }
+  pair.forEach((p,i)=>p.onchange=()=>{
+    options[i]=find(p.value);
+    remember[tab]=options.map(c=>c?.id);
+    configurePair();
+  });
+  function cursor(ms) {
+    if (!start) return;
+    q('.au-headline i').style.left=trackLayout(desk.total_ms).pct(ms);
+  }
+  if(start) start.oninput=()=>cursor(Number(start.value)*1000);
+  function focus(id, change=true) {
+    if (id!==ctx.focus && (id || ctx.focus)) {
+      intent++;
+      player.pause();
+      hearing=undefined;
+    }
+    ctx.focus=id||null;
+    const item=chosen(), row=ctx.shots.find(s=>s.id===id);
+    if (shot && change) {
+      shot.value=id?String(id):'';
+      shot.dispatchEvent(new Event('change',{bubbles:true}));
+      return;
+    }
+    if (!shot && change) {
+      setAudioShot(id||undefined,pid,episode.id);
+      syncAddress('audio');
+    }
+    all('[data-cue]').forEach(b=>b.setAttribute('aria-pressed', String(Number(b.dataset.cue)===(id||0))));
+    all('[data-person]').forEach(b=>b.classList.toggle('au-bound',!!item?.roles.includes(Number(b.dataset.person))));
+    q('[data-scope]').textContent=(item?`第 ${item.seq} 镜`:'整集')+' · '+['配音','配乐','音画对齐','音效'][tab];
+    q('[data-work]').disabled=!item;
+    q('[data-return-review]').hidden=!item || remember.review?.shot!==id || !store.can('review:read');
+    if(q('[data-video]')) q('[data-video]').disabled=!item;
+    const lead=item?.line;
+    const fill=tab===0 && lead && ctx.canWrite;
+    q('[data-direction]').innerHTML= item
+      ? `<span>${esc(lead? [lead.speaker,lead.text].filter(Boolean).join(' · '):row?.summary || '暂无台词')}</span>
+         ${fill?'<button class="btn sm" data-fill>带入台词</button>':''}`
+      : ['点左侧分镜查看台词，或按本集批量建立配音草稿。','配乐以片头为起点。登记音乐描述后，可导入本地文件。','选择就绪的台词，检查对应镜头的画面。','整集环境音从片头起算，动作音效可选镜头。'][tab];
+    let count=0;
+    for(const r of all('[data-record]')){
+      r.hidden=!!id && Number(r.dataset.owner)!==id && !(tab===1 || (tab===3 && !Number(r.dataset.owner)));
+      if(!r.hidden) count++;
+    }
+    q('[data-blank]').hidden=!!count;
+    const preview=q('[data-review-cursor]');
+    const choice=remember.review?.artifactChoice;
+    preview.hidden=q('[data-return-review]').hidden || !start;
+    const at=preview.hidden ? null : episodePosition(item,choice,Math.round(choice.time*1000));
+    if (!preview.hidden) preview.textContent = at==null
+      ? '审片来源不在本镜当前剪辑范围，时间线从镜头开头显示。'
+      : '来自审片 #'+choice.jobId+' · 已定位到本集 '+(at/1000).toFixed(3)+' 秒';
+    if (start) {
+      const ms=at ?? (item?.start_ms || 0);
+      start.value=String(ms/1000);
+      cursor(ms);
+    }
+    const subset=playable.filter(c=>c.shot_id===id);
+    if(hearing!==undefined || change || q('[data-scope]').dataset.initial){
+      if (subset.length) {
+        options[0]=subset[0];
+        options[1]=subset[1] || playable.find(c=>c!==subset[0]);
+      }
+    }
+    q('[data-scope]').dataset.initial='1';
+    configurePair();
+  }
+  shot?.addEventListener('change',()=>{if(shot.value!=='missing')focus(Number(shot.value),false)});
+  focus(ctx.focus,false);
+  q('.au-lenses [aria-pressed=true]')?.scrollIntoView({block:'nearest'});
+  player.ontimeupdate=()=>{if(typeof hearing==='number')cursor(hearing+player.currentTime*1000)};
+  function hear(c,align=false){
+    intent++;
+    const offset=align && hearing==='clip' && !player.ended ? player.currentTime : 0;
+    hearing='clip';
+    play(clipUrl(c),describe(c),offset);
+  }
+  const gaps=q('[data-gaps]');
+  gaps.onclick=()=>{
+    const show=gaps.getAttribute('aria-pressed')!=='true';
+    gaps.setAttribute('aria-pressed',String(show));
+    all('[data-missing]').forEach(b=>b.hidden=show && b.dataset.missing!=='true');
+    q('[data-no-gaps]').hidden=!show || !!q('[data-missing=true]');
+  };
+  root.addEventListener('click',async e=>{
+    const b=e.target.closest('button');
+    if(!b || b.disabled || !root.contains(b))return;
+    const d=b.dataset;
+    if('reload' in d) return refresh();
+    if('cue' in d && !signal.aborted && !store.pendingEpisodeWrite && store.currentId===pid && store.currentEpisodeId===episode.id)
+      return focus(Number(d.cue));
+    if(!active())return;
+    const entry={project_id:pid,episode_id:episode.id,shot_id:ctx.focus};
+    try {
+      if(d.switch) {
+        remember.kind=d.switch;
+        gotoEntry({...entry,module:'audio',sub:tabFor(d.switch)});
+      }
+      if ('returnReview' in d && remember.review?.shot===ctx.focus) {
+        const ref=remember.review;
+        return gotoEntry({...entry,module:'review',sub:1,job_id:ref.jobId,
+          reviewReturn:{...ref,fromDesktop:true},onEnter:()=>{delete remember.review;}});
+      }
+      if('work' in d)gotoEntry({...entry,module:'shot'});
+      if(d.jobLink)gotoEntry({...entry,module:'generate',sub:0,job_id:Number(d.jobLink)});
+      if('video' in d){
+        const s=ctx.shots.find(s=>s.id===ctx.focus);
+        if(s)gotoEntry({module:'generate',sub:0,jobPrefill:{projectId:pid,episodeId:episode.id,
+          shotId:s.id,capability:'video',sceneKey:'shot_video',prompt:s.prompt||s.summary,
+          params:{},requireReferenceImage:true}});
+      }
+      if(d.voice)await withBusy(b,'读取…',()=>editVoice(open,desk.voices.find(v=>v.asset_id===Number(d.voice))));
+      if(d.cast) {
+        q('#audio-speaker').value=desk.voices.find(v=>v.asset_id===Number(d.cast)).asset_name;
+        q('#audio-text').focus();
+      }
+      if('fill' in d) {
+        const line=chosen()?.line;
+        if(line){
+          const typed = q('#audio-text').value.trim();
+          if (typed && typed!==line.text) {
+            const replace = await confirmDanger({title:'换成本镜台词？', body:'当前输入的内容还没有登记，替换后会丢失。',
+              okText:'替换台词', danger:false, scope:b});
+            if (!replace || !active() || chosen()?.line!==line) return;
+          }
+          q('#audio-speaker').value=line.speaker;
+          q('#audio-text').value=line.text;
+          q('#audio-kind').value='dialogue';
+          q('#audio-text').focus();
+        }
+      }
+      if(d.solo) hear(find(d.solo));
+      if(d.hear) hear(options[Number(d.hear)],q('[data-align]')?.checked);
+      if(d.level) editLevel(open,find(d.level),ctx);
+      if(d.keep && matching(...options)){
+        const changes=options.map((c,i)=>levelChange(c,i===Number(d.keep)));
+        await withBusy(b,'保存中…',()=>api.saveMix(pid,episode.id,changes));
+        if(active())refresh();
+      }
+      if('mixListen' in d){
+        const ms=Math.round(Number(start.value)*1000);
+        if(!start.value || !Number.isFinite(ms) || ms<0 || ms>=desk.total_ms) throw Error('试听起点应在本集范围内。');
+        const ticket=++intent;
+        player.pause();
+        const blob=await withBusy(b,'准备混音…',()=>api.audition(pid,episode.id,
+          {start_ms:ms,revision:desk.revision},signal));
+        if(active() && intent===ticket) {
+          hearing=ms;
+          play(blob,'本集混音 · 从 '+timeLabel(ms)+' 开始');
+        }
+      }
+    } catch(err) {if(!signal.aborted)message(err.message);}
+  },{signal});
+  if(q('#audio-kind') && tabFor(remember.kind)===tab && !q('#audio-text').value)q('#audio-kind').value=remember.kind;
+  delete remember.kind;
+}

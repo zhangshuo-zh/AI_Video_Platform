@@ -1,3 +1,5 @@
+import { instanceFilters, nodeAttributes, bindInstances } from './instances.js';
+import { hostLabel } from '../../workspace/model-selection.js';
 /**
  * 模型中心 · 1 引擎管理（能力轨十行）＋ 1b 引擎实例（0040）。
  *
@@ -324,7 +326,7 @@ export function pageEngines() {
   </tr>`).join('');
 
   const configuredCount = cache.providers.filter((r) => r.provider).length;
-  const instCount = (cache.engines?.instances || []).length;
+  const instCount = (cache.engines?.items || []).length;
   const engineCount = Object.keys(byCode).length + (cache.catalog.unintegrated_engines || []).length;
   const engTabs = [
     { key: 'slots', label: '能力轨', count: configuredCount },
@@ -1123,7 +1125,7 @@ export function engineInstStatusCell(it) {
 }
 
 const CLOUD_PROVIDER_LABELS = {
-  manual: '手动远程',
+  manual: '手工接入',
   colab: 'Google Colab',
   autodl: 'AutoDL',
   runpod: 'RunPod',
@@ -1135,9 +1137,9 @@ function gpuSpecSummary(it) {
   const parts = [];
   const provLabel = CLOUD_PROVIDER_LABELS[it.cloud_provider] || it.cloud_provider || '';
   if (provLabel && (it.cloud_provider !== 'manual' || it.gpu_name || it.vram_gb || it.hourly_price_micros != null)) {
-    parts.push(provLabel);
+    if (!it.display_name) parts.push(provLabel);
   }
-  if (it.gpu_name) parts.push(it.gpu_name);
+  if (it.gpu_name && it.gpu_name!==it.display_name) parts.push(it.gpu_name);
   if (it.vram_gb) parts.push(`${it.vram_gb}GB`);
   if (it.hourly_price_micros != null) {
     parts.push(`${formatMoney(it.hourly_price_micros, it.currency)}/h`);
@@ -1190,9 +1192,9 @@ export function engineInstancesCard() {
                             : '<span class="chip amber">变量没值</span>'}`
       : '<span class="hint">—</span>';
     const specText = gpuSpecSummary(it);
-    return `<tr class="engine-inst" data-inst="${it.id}">
+    return `<tr class="engine-inst" data-inst="${it.id}" ${nodeAttributes(it)}>
       <td class="t-strong" title="引擎标识：${escapeHtml(it.engine_code)}">
-        <div>${escapeHtml(name)}${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;vertical-align:middle">非服务型</span>' : ''}</div>
+        <div><span class="chip plain">${escapeHtml(hostLabel(it))}</span> ${escapeHtml(name)}${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;vertical-align:middle">非服务型</span>' : ''}</div>
         ${specText ? `<div class="t-dim t-meta" style="margin-top:3px">${escapeHtml(specText)}</div>` : ''}
       </td>
       <td>
@@ -1223,7 +1225,7 @@ export function engineInstancesCard() {
       <td class="t-dim">${escapeHtml(it.note || '')}</td>
       <td class="c inst-actions">
         <div class="inst-actions-grid">
-          ${(it.can_control ?? (it.launch_ready || it.connection_type === 'local_http')) ? (
+          ${(it.enabled && (it.can_control ?? it.launch_ready)) ? (
             (it.is_running ?? (it.health_state === 'ok')) ? `
               <button type="button" class="btn-control-engine btn-stop-engine" data-act-stop="${it.id}"
                       title="关闭本机常驻服务物理进程（优雅退出）">
@@ -1246,7 +1248,7 @@ export function engineInstancesCard() {
           ) : `
             <div class="btn-control-engine btn-ctrl-placeholder" title="该实例为远程或无控制配方服务，不支持本机进程启停">
               <span class="ctrl-icon">☁</span>
-              <span class="ctrl-label">外部服务</span>
+              <span class="ctrl-label">${it.enabled?'外部服务':'已停用'}</span>
             </div>
           `}
           <div class="inst-actions-subgrid">
@@ -1294,6 +1296,7 @@ export function engineInstancesCard() {
         <button class="btn sm ghost" id="btn-toggle-add-inst">${addInstOpen ? '✕ 收起登记面板' : '＋ 登记新实例'}</button>
       </span>
     </div>
+    ${instanceFilters(items)}
     <div class="table-wrap"><table class="tbl-fixed mc-engine-inst-table">
       <colgroup>
         <col style="width:160px">
@@ -1337,7 +1340,7 @@ export function engineInstancesCard() {
         <div class="field-item">
           <label>算力来源</label>
           <select class="ctl sm" id="eng-cloud-provider">
-            <option value="manual">手动远程</option>
+            <option value="manual">手工接入</option>
             <option value="colab">Google Colab</option>
             <option value="autodl">AutoDL</option>
             <option value="runpod">RunPod</option>
@@ -1701,6 +1704,7 @@ export function mountEngines(root) {
  * 这一格最容易被理解成"把 Draw Things 删了"。
  */
 export function mountEngineInstances(root) {
+  bindInstances(root);
   const repaint = () => window.dispatchEvent(new CustomEvent('app:refresh'));
 
   const toggleBtn = root.querySelector('#btn-toggle-add-inst');

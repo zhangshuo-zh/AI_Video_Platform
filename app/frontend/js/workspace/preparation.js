@@ -1,8 +1,8 @@
-/** D2 只接管六个准备模块。范围变化时回收来源状态，不存正文或 DOM。 */
+/** 桌面准备与生成模块共用试点开关。范围变化时回收来源状态，不存正文或 DOM。 */
 import { store } from '../store.js';
 import { getParam, getSub } from '../navstate.js';
 
-const pages = new Set(['overview', 'projects', 'production', 'assets', 'writing', 'knowledge', 'shot']);
+const pages = new Set(['overview', 'projects', 'production', 'assets', 'writing', 'knowledge', 'shot', 'generate', 'pipeline', 'audio', 'review', 'composition', 'delivery', 'models']);
 let paused = false;
 let scope;
 const positions = new Map();

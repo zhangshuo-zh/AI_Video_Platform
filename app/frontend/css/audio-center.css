@@ -1,0 +1,115 @@
+/* 录音工作区使用全站的语义颜色。外层不滚动横轴；拥挤的声道按时间分行。 */
+.au-desk { color:var(--ink); font-size:14px; line-height:1.55 }
+.au-desk .page-head,.au-desk .page-head .right,.au-desk .wr-tabs,.au-desk header,.au-tools,.au-check,.au-direction { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.au-desk .page-head .right,.au-desk header .au-tools { margin-left:auto }
+.au-layout { display:grid; grid-template-columns:clamp(196px,16vw,326px) minmax(0,1fr) clamp(270px,21vw,410px); gap:var(--prep-gap); align-items:start; margin-bottom:var(--prep-gap) }
+.au-layout .card { min-width:0; margin:0; overflow-wrap:anywhere; box-shadow:none }
+.au-layout header { padding:13px 16px; justify-content:space-between }
+.au-layout h2 { font-size:16px; margin:0; color:var(--ink) }
+.au-desk :is(header span, small,.t-desc,.hint,.au-note,footer,.audio-cap .mono,.au-listen span) { font-size:13px; color:var(--ink-2); line-height:1.55 }
+.au-desk .ctl { font-size:14px; min-width:0; min-height:34px }
+.au-rail>.au-tools { padding:0 12px 10px }
+.au-rail .au-lenses,.au-records,.au-voices { overflow-y:auto; overscroll-behavior:contain; display:grid; gap:6px; min-width:0; padding:2px 10px 10px; max-height:clamp(280px,40dvh,600px) }
+.au-lenses button,.au-voices button[data-voice] { display:grid; min-width:0; gap:4px; cursor:pointer; text-align:left; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit }
+.au-desk .au-lenses button:hover,.au-desk .au-voices button:hover { border-color:var(--accent) }
+.au-desk .au-rail [aria-pressed=true],.au-desk .au-bound button[data-voice] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent); box-shadow:none }
+.au-lenses button>span { display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap }
+.au-lenses button>strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:450 }
+.au-lenses em { color:var(--ink-2); font-size:12px; font-style:normal }
+.au-desk [data-missing=true] em,.au-desk .au-alert { color:var(--warn) }
+.au-direction,.au-note,.au-desk footer { padding:10px 16px; line-height:1.6 }
+.au-direction { background:var(--panel-2); border-block:1px solid var(--line); justify-content:space-between }
+.au-direction>span { flex:1 1 190px; white-space:pre-wrap; max-height:80px; overflow:auto }
+.au-main .audio-new { padding:12px 16px }
+.au-main .audio-new>.row { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto; gap:8px }
+.au-desk .audio-new .row .ctl { min-width:0!important; width:100%!important }
+.au-main #audio-text { grid-column:1/4 }
+.au-main #audio-add { align-self:stretch }
+.au-desk .audio-batch-bar { border:0; padding:0; margin-top:10px }
+.au-desk .audio-batch-bar .hint { text-align:left; margin:0 }
+.au-desk :is(.au-check,.cp-check-opt) { font-size:13px }
+.au-records { padding:0; gap:0; max-height:clamp(204px,27dvh,435px) }
+.au-clip { display:grid; align-items:start; gap:12px; grid-template-columns:minmax(92px,20%) 1fr minmax(140px,31%); padding:12px 16px; border-bottom:1px solid var(--line) }
+.au-clip>div { min-width:0 }
+.au-clip .au-tools { justify-content:end; gap:6px }
+.au-clip .audio-text { overflow-wrap:anywhere; white-space:pre-wrap; max-height:110px; overflow:auto; margin-bottom:4px; font-size:15px }
+.au-clip :is(small,.t-desc),.au-clip>div:first-child>span:not(.chip) { display:block; font-size:12px; margin:3px 0; color:var(--ink-2) }
+.au-clip .au-mixed { font-weight:600 }
+.au-clip .btn.danger { background:none; color:var(--bad); border:0; box-shadow:none }
+.au-side .au-listen { padding:0 14px 14px; display:grid; gap:10px; border-bottom:1px solid var(--line); min-width:0 }
+.au-listen>* { min-width:0; max-width:100% }
+.au-listen>div { display:flex; gap:7px; align-items:center }
+.au-listen :is(.ctl,.fv-pick) { flex:1; min-width:0 }
+.au-listen>.au-check { display:flex; gap:6px }
+.au-listen > :empty:not(audio) { display:none }
+.au-listen audio[data-listener] { height:42px; min-width:0; width:100% }
+.au-voices { max-height:212px }
+.au-voices>div { display:flex; align-items:center; gap:6px }
+.au-voices button[data-voice] { flex:1; padding:10px; gap:2px }
+.au-voices small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.au-timeline,.au-other { grid-column:1/-1; padding:12px 16px }
+.au-timeline header { padding:0 0 10px; justify-content:start; gap:12px }
+.au-timeline #au-start { width:88px; font-variant-numeric:tabular-nums }
+.au-timeline footer { padding:10px 0 0 }
+.au-timeline { --head:58px }
+.au-tracks { position:relative; display:grid; gap:5px }
+.au-lane,.au-scale { display:grid; grid-template-columns:var(--head) minmax(0,1fr); align-items:center; font-size:13px }
+.au-scale>div { display:flex; justify-content:space-between; font-size:12px; color:var(--ink-2); margin-bottom:5px }
+.au-stack { display:grid; gap:3px; --tray:var(--accent-soft); --paint:var(--accent) }
+.au-stack[data-lane=video] { --tray:var(--panel); --paint:var(--ink-2) }
+.au-stack[data-lane=music] { --tray:var(--warn-soft); --paint:var(--warn) }
+.au-stack[data-lane=sfx] { --tray:var(--ok-soft); --paint:var(--ok) }
+.au-stack>div { background:linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0 / 5% 100%,var(--panel-2); height:31px; position:relative; border-radius:5px; min-width:0 }
+.au-stack button { position:absolute; inset-block:0; display:block; cursor:pointer; background:var(--tray); font:inherit; font-size:12px; font-weight:560; color:var(--paint); border:1px solid var(--line); padding:0; border-radius:5px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:3px; box-shadow:inset 3px 0 var(--paint) }
+.au-stack button:is([aria-pressed=true],:hover) { background:var(--accent); color:var(--accent-fg); box-shadow:none; z-index:2 }
+.au-stack button.au-empty { box-shadow:none; padding-inline:12px; background:var(--panel); color:var(--ink-2) }
+.au-headline { position:absolute; inset:0 0 0 var(--head); pointer-events:none }
+.au-headline i { position:absolute; height:100%; width:2px; background:var(--accent); z-index:3 }
+.au-headline i:before { content:''; position:absolute; top:-3px; left:-3px; width:8px; height:8px; background:var(--accent); border-radius:50% }
+.au-other summary { cursor:pointer }
+.au-modal .modal-body { display:grid; gap:12px }
+.au-modal label { font-size:14px; min-width:0 }
+.au-modal .ctl { display:block; width:100%; margin-top:6px }
+.au-modal p { overflow-wrap:anywhere; margin:0; max-height:130px; overflow:auto }
+.au-modal .modal-err:empty { display:none }
+@media (min-width:1061px) {
+  .au-layout { --board:clamp(438px,55dvh,680px) }
+  .au-layout>:is(.au-main,.au-rail,.au-side) { display:flex; flex-direction:column; min-height:var(--board) }
+  .au-layout header { padding-block:9px }
+  .au-rail .au-lenses { max-height:calc(var(--board) - 92px); flex:auto; align-content:start }
+  .au-records { max-height:calc(var(--board) - 266px); align-content:start; flex:auto }
+  .au-main .audio-new { padding-block:9px }
+  .au-direction,.au-desk footer { padding-block:7px }
+  .au-clip { padding-block:9px }
+  .au-clip>div:first-child>span.t-desc { display:inline; margin-left:5px }
+  .au-clip .au-tools { gap:5px }
+  .au-side .au-listen { gap:6px; padding-bottom:9px }
+  .au-listen [data-listener-label] { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px }
+  .au-side .au-voices { max-height:clamp(123px,15dvh,225px); align-content:start }
+  .au-voices button[data-voice] { padding:6px 9px; gap:0 }
+  .au-voices>div { min-width:0 }
+  .au-timeline { padding-top:8px }
+}
+@media (max-width:1250px) {
+  .au-clip { grid-template-columns:105px minmax(0,1fr); gap:7px }
+  .au-clip>.au-tools { grid-column:1/-1; justify-content:flex-start }
+  .au-main .audio-new>.row { grid-template-columns:auto minmax(0,1fr) }
+  .au-main #audio-text { grid-column:1/-1; grid-row:3 }
+  .au-main #audio-add { grid-column:1/-1 }
+}
+@media (max-width:1060px) {
+  .au-layout { grid-template-columns:minmax(0,1fr) 260px }
+  .au-rail { grid-column:1/-1 }
+  .au-rail .au-lenses { display:flex; overflow:auto }
+  .au-rail .au-lenses button { flex:0 0 180px }
+  .au-rail header,.au-rail>.au-tools { display:inline-flex }
+}
+@media (max-width:760px) {
+  .au-layout { grid-template-columns:minmax(0,1fr) }
+  .au-timeline { --head:42px; padding:10px }
+  .au-scale>div>span:nth-child(even) { display:none }
+  .au-main .audio-new>.row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) }
+  .au-timeline header .au-tools { margin-left:0 }
+  .au-side .au-voices { max-height:170px }
+  .au-clip { grid-template-columns:90px minmax(0,1fr) }
+}

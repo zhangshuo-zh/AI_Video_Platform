@@ -2,9 +2,9 @@
 import { api } from './api.js';
 import { escapeHtml, fmtBytes } from './util.js';
 
-export async function readJobArtifacts(id) {
+export async function readJobArtifacts(id, options) {
   try {
-    const data = await api.jobArtifacts(id);
+    const data = await api.jobArtifacts(id, options);
     const items = Array.isArray(data) ? data : data?.items;
     if (!Array.isArray(items) || items.some(a => typeof a?.path !== 'string' || typeof a.exists !== 'boolean')) {
       throw new Error('产物清单格式异常');
@@ -15,19 +15,27 @@ export async function readJobArtifacts(id) {
   }
 }
 
+export function artifactKind(path) {
+  const ext = path.split('.').pop().toLowerCase();
+  if (/^(mp4|webm|mov|m4v)$/.test(ext)) return 'video';
+  if (/^(png|jpg|jpeg|webp|gif|avif)$/.test(ext)) return 'image';
+  if (/^(mp3|wav|m4a|flac|ogg|aac|opus)$/.test(ext)) return 'audio';
+  return 'file';
+}
+
 function artifactItem(id, item, index) {
   const name = escapeHtml(item.path.split('/').pop() || item.path);
   if (!item.exists) {
     return `<div class="artifact-item"><span class="artifact"><span>${name}</span><i>文件已清理或丢失</i></span></div>`;
   }
   const url = escapeHtml(api.jobArtifactUrl(id, index));
-  const ext = item.path.split('.').pop().toLowerCase();
+  const kind = artifactKind(item.path);
   let preview = '';
-  if (/^(mp4|webm|mov|m4v)$/.test(ext)) {
+  if (kind === 'video') {
     preview = `<video class="artifact-video" controls preload="metadata" src="${url}"></video>`;
-  } else if (/^(png|jpg|jpeg|webp|gif|avif)$/.test(ext)) {
+  } else if (kind === 'image') {
     preview = `<img class="artifact-image" src="${url}" alt="${name}" loading="lazy">`;
-  } else if (/^(mp3|wav|m4a|flac|ogg|aac|opus)$/.test(ext)) {
+  } else if (kind === 'audio') {
     preview = `<audio class="artifact-audio" controls preload="metadata" src="${url}"></audio>`;
   }
   return `<div class="artifact-item">

@@ -305,6 +305,8 @@ export const api = {
   // 模型中心（0035）：登记层与策略层。
   // 目录是"清单 × 登记"的联表，所以只有这一个读接口就够——前端不再自己拼第二套口径。
   models: () => get('/api/models'),
+  modelWorkspace: (projectId, opts) => get('/api/models/workspace' +
+    (projectId ? '?project_id=' + encodeURIComponent(projectId) : ''), opts),
   modelStats: () => get('/api/models/stats'),
   // 现查服务型引擎：`GET /api/models` 不出网（打开页面不该被一台卡住的服务拖住），
   // 所以"这一档到底连不连得上"有一个显式入口。fresh=1 绕过 15 秒缓存。
@@ -564,6 +566,7 @@ export const api = {
   pipelineTemplate: (id) => get(`/api/pipeline/templates/${id}`),
   pipelineRuns: (pid) => get(`/api/projects/${pid}/pipeline/runs`),
   pipelineRun: (id) => get(`/api/pipeline/runs/${id}`),
+  pipelinePreview: (pid, body) => send('POST', `/api/projects/${pid}/pipeline/preview`, body),
   createPipelineRun: (pid, body) => send('POST', `/api/projects/${pid}/pipeline/runs`, body),
   advancePipelineRun: (id) => send('POST', `/api/pipeline/runs/${id}/advance`),
   pausePipelineRun: (id) => send('POST', `/api/pipeline/runs/${id}/pause`),
@@ -574,6 +577,8 @@ export const api = {
   // 成片中心（阶段 D）：每次合成是一条普通 Job，版本只增不改
   compositions: (pid, params = {}, opts) => get(`/api/projects/${pid}/compositions?` + new URLSearchParams(
       Object.fromEntries(Object.entries(params).filter(([, v]) => v))), opts),
+  compositionPlan: (pid, body, signal) => send('POST', `/api/projects/${pid}/composition-plan`, body, {signal, timeoutMs:30000}),
+  subtitleCues: (pid, path, signal) => get(`/api/projects/${pid}/composition-subtitles/download?cues=true&path=${encodeURIComponent(path)}`, {signal}),
   createComposition: (pid, body) => send('POST', `/api/projects/${pid}/compositions`, body),
   composition: (id, opts) => get(`/api/compositions/${id}`, opts),
   projectFoley: (id, { catalog, revision, signal } = {}) => {
@@ -599,6 +604,9 @@ export const api = {
     { signal, timeoutMs: 240000 }),
   confirmQuality: (id, body, signal) => send('POST', `/api/compositions/${id}/quality/confirm`, body,
     { signal, timeoutMs: 60000 }),
+  deliveryDesk: (id, signal) => get(`/api/compositions/${id}/delivery`, {signal, timeoutMs:90000}),
+  packageDelivery: (id, body, signal) => send('POST', `/api/compositions/${id}/deliveries`, body, {signal,timeoutMs:7200000}),
+  deliveryURL: (id) => `/api/deliveries/${id}/package.zip`,
   compositionExportBundleUrl: (id) => `/api/compositions/${id}/export-bundle.zip`,
   // 字幕是"喂给一次合成的输入文件"，不进库、不进 Git 工作区；
   // 列表同时带回这台机器的 FFmpeg 能不能烧字幕，界面据此决定控件是可选还是禁用
@@ -625,6 +633,10 @@ export const api = {
   retrySeasonFailed: (id) => send('POST', `/api/seasons/${id}/retry-failed`, {}),
 
   // 音频中心（W15）：素材仍送生成中心的同一条队列
+  audioDesk: (pid, eid, signal) => get(`/api/projects/${pid}/episodes/${eid}/audio/desk`, { signal, timeoutMs:30000 }),
+  saveMix: (pid, eid, changes) => send('PATCH', `/api/projects/${pid}/episodes/${eid}/audio/mix`, { changes }),
+  audition: (pid, eid, body, signal) => send('POST', `/api/projects/${pid}/episodes/${eid}/audio/audition`,
+    body, { signal, blob:true, timeoutMs:30000 }),
   audioClips: (pid, params = {}) => get(`/api/projects/${pid}/audio-clips?` + new URLSearchParams(
       Object.fromEntries(Object.entries(params).filter(([, v]) => v)))),
   createAudioClip: (pid, body) => send('POST', `/api/projects/${pid}/audio-clips`, body),

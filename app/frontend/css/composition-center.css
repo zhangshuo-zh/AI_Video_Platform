@@ -1,0 +1,94 @@
+/* 工作版与历史版本共用桌面准备模块的主题、间距和控件。 */
+.film-desk { color:var(--ink); font-size:14px; line-height:1.5; --film-height:clamp(372px,46dvh,620px) }
+.film-desk :is(.page-head,.page-head .right,.film-line,.film-actions,.film-handoff,header) { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.film-desk :is(.page-head .right,.film-line>:last-child,.film-timeline header .film-actions) { margin-left:auto }
+.film-desk .page-head .ctl { width:auto; max-width:min(22em,100%); height:36px; padding-block:0 }
+.film-layout { display:grid; grid-template-columns:clamp(188px,16vw,324px) minmax(0,1fr) clamp(294px,22vw,410px); gap:var(--prep-gap); margin-bottom:var(--prep-gap) }
+.film-layout .card,.film-desk .film-timeline { margin:0; min-width:0; box-shadow:none; overflow:hidden }
+.film-desk [data-film] :is(small,header span,.film-line span),.film-plan small { color:var(--ink-2); font-size:13px; font-variant-numeric:tabular-nums }
+.film-desk [data-film] .film-warning,.film-warning { color:var(--warn) }
+.film-layout .card { height:var(--film-height) }
+.film-desk header,.film-monitor .film-line { padding:10px 14px }
+.film-reel header { justify-content:space-between; border-bottom:1px solid var(--line) }
+.film-reel [data-lenses] { position:relative; height:calc(100% - 43px); padding:6px; overflow:auto }
+.film-desk [data-film] button:not(.btn) { font:inherit; border:0; color:inherit; background:transparent; cursor:pointer }
+.film-desk [data-lenses] button[data-shot] { display:grid; grid-template-columns:32px minmax(0,1fr); gap:2px 9px; width:100%; text-align:left; padding:10px 8px; align-items:center; border-radius:var(--r-ctl) }
+.film-reel button b { grid-row:1/3; background:var(--panel-2); border:1px solid var(--line); text-align:center; border-radius:var(--r-ctl); padding:4px 0; font-variant-numeric:tabular-nums }
+.film-reel button strong { text-overflow:ellipsis; white-space:nowrap; overflow:hidden; font-weight:500 }
+.film-reel button span { font-size:12px; color:var(--ink-2) }
+.film-desk [data-film] :is(.film-tabs,[data-lenses]) button:hover { background:var(--panel-2) }
+.film-desk [data-film] :is(.film-tabs,[data-lenses]) button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); font-weight:600 }
+.film-monitor { display:grid; grid-template-rows:auto minmax(0,1fr) auto }
+.film-screen { position:relative; min-height:0; display:grid; place-items:center; background:#101719; color:#f6f7f7; overflow:hidden }
+.film-screen video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain }
+.film-screen [data-sub-preview] { position:absolute; inset:auto 5% 19%; max-height:60%; overflow:hidden; white-space:pre-wrap; font-size:clamp(16px,1.3vw,28px); font-weight:600; text-shadow:0 1px 3px #000,0 1px 7px #000; pointer-events:none; text-align:center; overflow-wrap:anywhere }
+.film-layout [data-inspector] { overflow:auto }
+.film-tabs { position:sticky; top:0; background:var(--panel); display:flex; padding:7px; border-bottom:1px solid var(--line); gap:4px; z-index:1 }
+.film-tabs button { flex:1; min-height:32px; border-radius:var(--r-ctl) }
+.film-fields,.film-fields fieldset { display:grid; align-content:start; gap:9px; min-width:0; border:none; margin:0; padding:0 }
+.film-fields { padding:12px 14px; overflow-wrap:anywhere }
+.film-summary { font-size:13px; color:var(--ink-2); margin:0; max-height:3em; overflow:auto }
+.film-fields label { min-width:0; font-size:13px }
+.film-fields .ctl { width:100%; min-width:0; min-height:34px; font-size:14px; margin-top:3px; padding:6px 8px }
+.film-fields textarea.ctl { resize:vertical }
+.film-pair { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.film-fields .btn { white-space:normal }
+.film-timeline header { border-bottom:1px solid var(--line) }
+.film-timeline [data-note] { flex:1 1 160px; text-align:center; overflow-wrap:anywhere }
+.film-timeline [data-beds] { overflow:auto; max-height:45dvh; padding:0 14px 10px 0 }
+.film-sheet { position:relative; width:var(--film-zoom); min-width:640px; --labels:74px }
+.film-track { display:grid; grid-template-columns:var(--labels) 1fr; align-items:stretch; margin-bottom:3px }
+.film-track b { position:sticky; left:0; z-index:2; font-size:13px; text-align:center; align-content:center; font-weight:500; background:var(--panel); color:var(--ink-2) }
+.film-bed { position:relative; border-radius:5px; background:var(--panel-2); min-height:26px }
+.film-lane { position:relative; height:29px }
+.film-desk [data-film] .film-ruler button { position:absolute; font-size:12px; font-variant-numeric:tabular-nums; transform:translateX(-50%); color:var(--ink-2); padding:0; height:100% }
+.film-desk [data-film] .film-ruler button:first-child { transform:none }
+.film-desk [data-film] .film-ruler button:last-child { transform:translateX(-100%) }
+.film-ruler .film-bed { background:none }
+.film-track { --tint:var(--accent) }
+.film-track:nth-child(2) { --tint:#6788da }
+.film-track:nth-child(4) { --tint:#9770cb }
+.film-track:nth-child(5) { --tint:#c08b42 }
+.film-track:nth-child(6) { --tint:#66878b }
+.film-desk [data-film] .film-lane button { position:absolute; top:1px; height:27px; border-radius:5px; text-align:left; padding:0; text-indent:8px; font-size:12px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; background:color-mix(in srgb,var(--tint) 20%,var(--panel)); box-shadow:inset 0 0 0 1px var(--panel); font-variant-numeric:tabular-nums }
+.film-desk [data-film] .film-lane .film-muted { color:var(--ink-2); background:transparent; border:1px dashed var(--line) }
+.film-desk [data-film] .film-lane button:is([aria-pressed=true],:hover) { box-shadow:inset 0 0 0 2px var(--accent); color:var(--accent); font-weight:650 }
+.film-desk [data-film] .film-blank { position:sticky; left:var(--labels); padding:4px 8px; color:var(--ink-2); font-size:12px }
+.film-desk [data-film] .film-lane :is([data-sound],[data-cue])[aria-pressed=true] { cursor:ew-resize; touch-action:pan-y; z-index:1 }
+.film-desk [data-film] .film-lane :is([data-sound],[data-cue]):active { user-select:none; -webkit-user-select:none }
+.film-cursor { z-index:1; position:absolute; inset:26px 0 0 var(--labels); pointer-events:none }
+.film-cursor i { position:absolute; height:100%; width:2px; background:var(--accent) }
+.film-cursor i:before { content:""; position:absolute; left:-4px; border-top:6px solid var(--accent); border-inline:5px solid transparent }
+.film-desk :is(.film-history,.film-sources) { margin:var(--prep-gap) 0 }
+.film-desk :is(.film-history,.film-sources)>summary { cursor:pointer; padding:8px 0; color:var(--ink-2); font-weight:550 }
+.film-desk .cp-track-seg,.film-desk .cp-track-seg>span,.film-desk .cp-track-label { font-size:12px }
+.film-desk .cp-detail .cp-video { margin:10px auto; box-shadow:none; max-height:43dvh; object-fit:contain; background:#101719 }
+.film-handoff,.film-plan { padding:10px 14px; background:var(--accent-soft); border-radius:var(--r-ctl); color:var(--ink); margin:8px 0 12px; font-size:13px }
+.film-handoff { justify-content:space-between }
+.film-desk .film-plan header { padding:0; margin-bottom:6px }
+.film-plan p { margin:3px 0 }
+.film-desk #cp-modal .modal-box { max-width:min(790px,96vw); max-height:90dvh; display:flex; flex-direction:column }
+.film-desk #cp-modal :is(label,small,.modal-label,.hint) { font-size:13px }
+@media(min-width:761px) {
+  .film-desk #cp-modal .cp-options { display:grid; grid-template-columns:1.2fr 1fr .55fr; column-gap:10px }
+  .film-desk #cp-modal .cp-options label { grid-row:1 }
+  .film-desk #cp-modal .cp-options .ctl { grid-row:2; width:100% }
+}
+.film-desk #cp-modal .modal-body { overflow:auto; min-height:0 }
+.film-desk #cp-modal :is(.modal-actions,.modal-head) { flex-shrink:0 }
+.film-desk #cp-modal :is(.cp-mode-row,.cp-srt-tools) { flex-wrap:wrap }
+.film-desk #cp-modal .ctl { min-width:0; max-width:100%; font-size:14px }
+@media(max-width:1130px) {
+  .film-layout { grid-template-columns:minmax(0,1fr) 294px }
+  .film-layout .film-reel { grid-column:1/-1; height:auto }
+  .film-reel header { padding-block:6px }
+  .film-reel [data-lenses] { display:flex; height:auto; overflow:auto }
+  .film-desk [data-lenses] button[data-shot] { flex:0 0 186px }
+}
+@media(max-width:760px) {
+  .film-layout { grid-template-columns:minmax(0,1fr) }
+  .film-layout [data-inspector] { height:auto; overflow:visible }
+  .film-monitor { height:350px }
+  .film-desk .page-head .right { margin:0 }
+  .film-timeline [data-note] { text-align:left }
+}

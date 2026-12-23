@@ -1,6 +1,6 @@
 import { escapeHtml as esc } from '../../util.js';
 
-const modes={soft:'Plus · 头部轻量 0.25',portrait:'Plus · 限定头部 0.65',face:'Plus Face · 限定头部 0.65'};
+const modes={light:'Plus · 头部与可选腰部各 0.25',soft:'Plus · 头部轻量 0.25',portrait:'Plus · 限定头部 0.65',face:'Plus Face · 限定头部 0.65'};
 
 export function identityPanel(control, choices) {
   if(!control) return '';
@@ -18,7 +18,7 @@ export function identityPanel(control, choices) {
         <label>头部参考<select id="wb-portrait"><option value="">请选择训练图</option>${choices()}</select></label>
         <label>腰部与佩剑<select id="wb-detail"><option value="">不加腰部参考</option>${choices()}</select></label>
         <label>角色 LoRA<select id="wb-adapter"><option value="">不加载 LoRA</option>
-          ${adapters.map(a=>`<option data-base="${esc(a.base)}" value="${a.id}">#${a.id} · ${esc(a.name)}</option>`).join('')}
+          ${adapters.map(a=>`<option data-base="${esc(a.base)}" value="${a.id}${a.step?':'+a.step:''}">#${a.id} · ${esc(a.name)}</option>`).join('')}
         </select></label>
       </div>
       <p id="wb-adapter-note"></p>
@@ -61,13 +61,14 @@ export function readIdentity(host) {
   const mode=value('identity');
   if(!mode) return null;
   if(!value('portrait')) throw Error('请选择一张独立的头部训练图');
-  return {mode,portrait:value('portrait'),detail:value('detail')||null,lora_job_id:Number(value('adapter'))||null};
+  const [job,step]=value('adapter').split(':').map(Number);
+  return {mode,portrait:value('portrait'),detail:value('detail')||null,lora_job_id:job||null,...(step?{lora_step:step}:{})};
 }
 
 export function identityConfirmation(choice) {
   if(!choice) return '';
-  const adapter=choice.lora_job_id?`正式 LoRA #${choice.lora_job_id}`:'不加载 LoRA';
-  return `身份参考使用${esc(modes[choice.mode])}${choice.detail?'，另加腰部 0.60':''}，${adapter}。主参考只供审核对照。`;
+  const adapter=choice.lora_job_id?`正式 LoRA #${choice.lora_job_id}${choice.lora_step?' · '+choice.lora_step+' 步':''}`:'不加载 LoRA';
+  return `身份参考使用${esc(modes[choice.mode])}${choice.detail?(choice.mode==='light'?'，另加腰部 0.25':'，另加腰部 0.60'):''}，${adapter}。主参考只供审核对照。`;
 }
 
 export function identitySummary(item) {

@@ -1,3 +1,4 @@
+import {bindHands} from './hand-quality.js';
 /** 项目样本读写和策略回放。预测、成本和分母均由服务端计算。 */
 import { previewStrip } from './visual-strip.js';
 import { api } from './api.js';
@@ -74,7 +75,11 @@ function card(row) {
     ${store.can('review:sign') ? '<button class="btn sm" data-vs-remove>移出样本库</button>' : ''}</details>`;
 }
 
-export function mountSamples(root, projectId, signal) {
+export function mountSamples(container, projectId, signal) {
+  container.innerHTML = `<button type="button" class="btn" data-hq-open aria-expanded="false">手部质检</button>
+    <section data-hand-check class="hq-box" hidden></section><div data-vs-main></div>`;
+  bindHands(container,projectId,signal);
+  const root=container.querySelector('[data-vs-main]');
   root.innerHTML = `<div class="dq-result"><strong>质检样本库与策略评估</strong>
     <button class="btn sm" data-vs-export disabled>导出对照 JSON</button></div>
     <p class="hint">本项目各版已标注的证据 · 仅回放，不调用模型，不影响交付。</p>

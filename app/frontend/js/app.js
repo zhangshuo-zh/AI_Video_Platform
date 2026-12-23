@@ -8,7 +8,7 @@ import { MODULES, subIcon } from './modules.js';
 import { store } from './store.js';
 import { api } from './api.js';
 import { gotoEntry } from './goto.js';
-import { canVisit as allowed, renderView as goView, refreshView, closeDesktopSession } from './router.js';
+import { canVisit as allowed, renderView as goView, refreshView, refreshForCurrentMount, closeDesktopSession } from './router.js';
 import { escapeHtml, announce, setInert } from './util.js';
 import { applyPicks, restorePicks } from './pick.js';
 import { mountNotifications, stopNotifications } from './notifications.js';
@@ -1305,9 +1305,10 @@ async function boot() {
       void refreshView({ selection: true });
       return;
     }
+    const refresh = refreshForCurrentMount();
     refreshTimer = setTimeout(async () => {
       syncChrome();
-      await refreshView();
+      await refresh();
     }, 80);
   });
   // 会话过期的出口（W02-a）：api.js 认到 401 就派这条。原来只有启动那一次

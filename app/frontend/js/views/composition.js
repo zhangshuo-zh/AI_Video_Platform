@@ -7,6 +7,10 @@
  *   * 每次合成版本加一，旧版本不覆盖；时间线快照冻结在创建那一刻。
  *   * 只跟踪打开的活动版本。离开、切换版本或作业结束时停止。
  */
+import { preparation } from '../workspace/preparation.js';
+import { filmHeader, mountFilm } from '../workspace/film-desk.js';
+import { bindFilmPlan, filmPlanControls } from '../workspace/film-plan.js';
+import { trackLayout } from '../ui/track-layout.js';
 import { bindPreview, episodeScope, previewControls } from '../composition-playback.js';
 import { versionPosition } from '../media-playback.js';
 import { bindCompositionReceipt } from '../composition-receipt.js';
@@ -102,7 +106,7 @@ function multitrackHtml(d) {
   const playable = d.status === 'succeeded' && Boolean(d.artifact_url);
   const videoBlocks = playbackBlocks(d);
   const totalMs = Math.max(1000, Number(d.total_duration_ms) || videoBlocks.at(-1).end);
-  const pct = (ms) => `${Math.max(0, Math.min(100, (ms / totalMs) * 100)).toFixed(2)}%`;
+  const { pct, place: position } = trackLayout(totalMs);
 
   const videoSegs = videoBlocks.map(({ shot, start, dur }) => {
     const media = timelineMedia(shot.video);
@@ -116,7 +120,7 @@ function multitrackHtml(d) {
   const voiceClips = allAudio.filter((a) => ['dialogue','narration'].includes(a.kind));
   const bgmClips = allAudio.filter((a) => a.kind === 'music');
   const segment = (label, start, duration, kind) => {
-    const place = `left:${pct(start)};width:${pct(Math.min(duration, totalMs - start))}`;
+    const place = position(start, duration);
     const title = escapeHtml(`${label} · ${fmtDuration(start)} · ${duration} ms`);
     return playable
       ? `<button type="button" class="cp-track-seg ${kind} cp-timed-segment"
@@ -131,7 +135,8 @@ function multitrackHtml(d) {
   const voiceSegs = timed(voiceClips, 'voice');
   const bgmSegs = timed(bgmClips, 'bgm');
   const subs = d.subtitles || [];
-  const subSegs = subs.flatMap((item) => item.cues || [])
+  const included = !subs.length && d.timeline?.package_cues?.length;
+  const subSegs = (included ? d.timeline.package_cues : subs.flatMap((item) => item.cues || []))
     .filter((cue) => cue.start_ms < totalMs)
     .map((cue) => segment(cue.text || '字幕', cue.start_ms, cue.end_ms - cue.start_ms, 'sub')).join('');
   const unknownAudio = allAudio.filter((clip) => !(Number(clip.duration_ms) > 0)).length;
@@ -143,9 +148,9 @@ function multitrackHtml(d) {
     </div>
     <div class="cp-track-row"><span class="cp-track-label">🎬 视频镜号</span><div class="cp-track-lane">${videoSegs}</div></div>
     ${originals ? `<div class="cp-track-row"><span class="cp-track-label">视频原声</span><div class="cp-track-lane">${originals}</div></div>` : ''}
-    ${effects ? `<div class="cp-track-row"><span class="cp-track-label">拟音</span><div class="cp-track-lane">${effects}</div></div>` : ''}
+    ${effects ? `<div class="cp-track-row"><span class="cp-track-label">音效与拟音</span><div class="cp-track-lane">${effects}</div></div>` : ''}
     <div class="cp-track-row"><span class="cp-track-label">🎙️ 对白配音</span><div class="cp-track-lane">${voiceSegs || '<span class="hint u-ml-8">暂无对白轨</span>'}</div></div>
-    <div class="cp-track-row"><span class="cp-track-label">💬 字幕轨</span><div class="cp-track-lane">${subSegs || `<span class="hint u-ml-8">${subs.length ? '这一版没有可定位的字幕时间点' : '未挂载字幕'}</span>`}</div></div>
+    <div class="cp-track-row"><span class="cp-track-label">${included ? "随包字幕" : "字幕轨"}</span><div class="cp-track-lane">${subSegs || `<span class="hint u-ml-8">${subs.length ? '这一版没有可定位的字幕时间点' : '未挂载字幕'}</span>`}</div></div>
     <div class="cp-track-row"><span class="cp-track-label">🎵 BGM 音乐</span><div class="cp-track-lane">${bgmSegs || '<span class="hint u-ml-8">未挂载 BGM</span>'}</div></div>
     ${playable ? '<div class="cp-playhead" aria-hidden="true" hidden></div>' : ''}
     ${unknownAudio ? `<p class="hint">${unknownAudio} 条音频时长待确认，详见音频清单。</p>` : ''}
@@ -187,13 +192,17 @@ function detailHtml(d, review) {
         ${d.job_id ? `<button class="btn sm" data-go-job="${d.job_id}">去生成中心</button>` : ''}
       </div></div>
     <div class="card-body">
-      ${d.status === 'succeeded' && d.params?.mode === 'standard' ? '<section class="cut-compare" data-cut-compare aria-label="版本对照"></section>' : ''}
+      ${preparation() && d.status === 'succeeded' ? `<div class="film-handoff">
+        <b>${d.params?.mode==='animatic'?'预演版 · 仅供审看':review?.whole_approved?'整条已签 · 请核对本版交付质检':'先审这版 · 有问题可定位返工'}</b>
+        ${store.can('project:read')?'<button class="btn sm" data-project-delivery>查看项目交付进度</button>':''}
+        <span>${d.timeline?.package_cues?.length?'独立字幕随工程包，MP4 未烧录。':''}下载和导出不会改变审核状态。</span></div>` : ''}
+      ${!preparation() && d.status === 'succeeded' && d.params?.mode === 'standard' ? '<section class="cut-compare" data-cut-compare aria-label="版本对照"></section>' : ''}
       ${d.status === 'succeeded' && d.timeline?.rework && canTrackIssues(d.episode_id)
         ? `<button class="btn sm primary" data-cp-issue>返回问题 #${Number(d.timeline.rework.issue_id)} 复核</button>` : ''}
       ${compositionActions(d, review)}
       ${d.error_message ? `<div class="bar bad"><p>${escapeHtml(d.error_message)}</p></div>` : ''}
       ${d.status === 'succeeded' && d.artifact_url ? `
-        <video class="cp-video" controls preload="metadata" src="${escapeHtml(d.artifact_url)}"></video>
+        <video class="cp-video" controls playsinline preload="${preparation()?'auto':'metadata'}" src="${escapeHtml(d.artifact_url)}"></video>
         ${previewControls(d.timeline?.shots, d.render)}
         <div class="cp-meta">
           <span><b>${d.width}×${d.height}</b> · ${fmtDuration(d.duration_ms)} · ${fmtBytes(d.bytes)}</span>
@@ -207,6 +216,8 @@ function detailHtml(d, review) {
           ${canSubmit ? '<div class="empty-form"><button class="btn primary" data-new-comp>重新发起一版</button></div>' : ''}
         </div>`}
       ${multitrackHtml(d)}
+      ${preparation() && d.status === 'succeeded' && d.params?.mode === 'standard' ? '<section class="cut-compare" data-cut-compare aria-label="版本对照"></section>' : ''}
+      ${preparation()?'<details class="film-sources"><summary>镜头、声音和版本来源</summary>':''}
       <div class="cp-sub">时间线（${d.shot_count} 镜 · ${fmtDuration(d.total_duration_ms)}）</div>
       <ol class="pl-nodes">${shots || '<li class="t-desc">没有镜头</li>'}</ol>
       ${audio ? `<div class="cp-sub">音频（${audio.length}）</div><ul class="cp-audios">${audio}</ul>` : ''}
@@ -218,6 +229,7 @@ function detailHtml(d, review) {
       <div class="cp-sub">版本与来源</div>
       <p class="cp-src">第 ${d.episode_seq} 集 · v${d.version} · 创建于 ${escapeHtml(d.created_at)}
         ${d.job_id ? ` · 关联作业 #${d.job_id}` : ''} · 输出分辨率 ${d.params?.width}×${d.params?.height} @ ${d.params?.fps}fps</p>
+      ${preparation()?"</details>":""}
     </div>
   </div>`;
 }
@@ -232,6 +244,7 @@ function createModal(episodes) {
         <p class="modal-meta">正式成片需逐镜通过视频审核。只有静帧时，可选择动态故事板预演。</p>
         <p class="hint" data-cp-repeat hidden></p>
         <div class="cut-copy" data-copy-form hidden></div>
+        <div class="cp-options">
         <label class="modal-label" for="cp-ep">集</label>
         <select class="ctl" id="cp-ep">${options}</select>
         <label class="modal-label" for="cp-res">分辨率</label>
@@ -243,6 +256,7 @@ function createModal(episodes) {
         <select class="ctl" id="cp-fps">
           <option value="16">16 fps</option><option value="24" selected>24 fps</option><option value="30">30 fps</option>
         </select>
+        </div>
         <label class="modal-label" for="cp-mode">合成模式与混音</label>
         <div class="cp-mode-row">
           <select class="ctl u-w-auto" id="cp-mode">
@@ -266,6 +280,7 @@ function createModal(episodes) {
             `<label>${label} <input class="ctl u-w-auto" type="number" min="-60" max="12" step="0.5"
               value="0" data-cp-gain="${kind}" aria-label="${label}音量"></label>`).join('')}
         </fieldset>
+        ${preparation() ? filmPlanControls : ""}
         <!-- 0037：合成前检查。数字与判据都来自服务端同一份规则（precheck.py），
              这一栏只负责摊开给人看并给跳转，不在界面重算一遍。 -->
         <div class="modal-label" data-precheck-label>正式成片合成前检查</div>
@@ -309,7 +324,14 @@ export default {
       ]);
     } catch (e) { err = e; }
     const canSubmit = store.can('job:submit');
-    const head = `<div class="page-head">
+    const desktop = preparation();
+    const selected = list.find(item => item.id===openId);
+    const finished = selected?.status==='succeeded' ? selected : null;
+    const tools = `${issueWorkButton(selected?.episode_id ?? store.currentEpisodeId, 'cp-issue-work')}
+            ${productionTools(finished?.episode_id ?? store.currentEpisodeId, 'cp', finished?.id)}
+            ${canSubmit ? '<button class="btn sm primary" data-new-comp>新建成片</button>'
+              : '<span class="t-desc">发起合成需要 job:submit</span>'}`;
+    const head = desktop ? filmHeader(project,episodes,list,selected,tools) : `<div class="page-head">
         <h1>成片中心</h1>
         <p>已审镜头按顺序合成一集：时间线快照、版本与 sha256 · ${escapeHtml(project.name)}</p>
         <div class="row" style="gap:6px">${subChipRow(TABS, tab)}</div>
@@ -317,8 +339,8 @@ export default {
     const missing = openId && !err && !list.some(item => item.id === openId);
     if (missing) clearDetail?.();
     const rows = list.map(item => rowMeta(item, openId)).join('');
-    const finished = list.find(item => item.id === openId && item.status === 'succeeded');
-    return `<section class="view on">
+    const detail = openId && !missing && !err ? `<div id="cp-detail-host" data-comp="${openId}"><div class="card mt-card" ><div class="card-body"><p class="hint">正在读成片…</p></div></div></div>` : '';
+    return `<section class="view on${desktop?" film-desk":""}">
       ${head}
       <div class="bar warn cut-row" data-cp-receipt hidden>
         <span data-receipt-status role="status"></span>
@@ -330,14 +352,13 @@ export default {
       </div>
       ${missing ? '<div class="bar warn">当前项目未找到指定成片，请在下方选择版本。</div>' : ''}
       ${err ? errorBox('成片列表', err) : ''}
+      ${desktop ? (detail || '<div data-film></div>') +
+        `<details class="film-history" ${missing?'open':''}><summary>全部成片版本 · ${list.length}</summary>` : ''}
       <div class="card">
         <div class="card-head"><h2>成片版本</h2>
           <span class="sub">旧版本保留，打开合成中的版本可跟踪进度</span>
           <div class="right">
-            ${issueWorkButton(store.currentEpisodeId, 'cp-issue-work')}
-            ${productionTools(finished?.episode_id ?? store.currentEpisodeId, 'cp', finished?.id)}
-            ${canSubmit ? '<button class="btn sm primary" data-new-comp>新建成片</button>'
-              : '<span class="t-desc">发起合成需要 job:submit</span>'}
+            ${desktop ? '' : tools}
           </div></div>
         ${list.length ? `<div class="table-wrap"><table>
           <thead><tr><th>集</th><th>版本</th><th>状态</th><th class="num">时间线</th>
@@ -350,7 +371,7 @@ export default {
           ${canSubmit ? '<div class="empty-form"><button class="btn primary" data-new-comp>新建成片</button></div>' : ''}
         </div>`}
       </div>
-      ${openId && !missing && !err ? `<div id="cp-detail-host" data-comp="${openId}"><div class="card mt-card" ><div class="card-body"><p class="hint">正在读成片…</p></div></div></div>` : ''}
+      ${desktop ? '</details>' : detail}
       ${canSubmit ? foleyEditorHtml() : ''}
       ${createModal(episodes)}
     </section>`;
@@ -382,6 +403,7 @@ export default {
     bindRetryButtons(root, refresh);
 
     const projectId = store.currentId;
+    const film = preparation() ? mountFilm(root,projectId,signal) : null;
     const work = root.querySelector('#cp-issue-work');
     work?.addEventListener('click', () => openIssueWork(root, { episodeId: Number(work.dataset.episode), signal }));
     const present = () => !signal.aborted && projectId === store.currentId;
@@ -436,6 +458,8 @@ export default {
           cost.dataset.episode = d.episode_id;
           cost.dataset.version = d.status === 'succeeded' ? d.id : '';
         }
+        host.querySelector('[data-project-delivery]')?.addEventListener('click', () =>
+          gotoEntry({module:'production', project_id:projectId, param:'deliver'}));
         mountVersions(root, d, signal, (source, changes) => {
           if (receipt.pending()) return showReceipt();
           copy.configure(source, changes);
@@ -447,7 +471,7 @@ export default {
             if (button) button.outerHTML = qualityLink(d.id, report);
           },
           resume: returnTo?.projectId === projectId && returnTo.compositionId === d.id ? returnTo : null });
-        if (!lastStatus) host.scrollIntoView({ block: 'start' });
+        if (!lastStatus && !preparation()) host.scrollIntoView({ block: 'start' });
         lastStatus = d.status;
         currentDetail = d;
         host.querySelector('[data-cp-issue]')?.addEventListener('click', () =>
@@ -498,13 +522,19 @@ export default {
         bgm_ducking: modal.querySelector('#cp-ducking').checked,
         foley_revision: modal.querySelector('#cp-foley').checked ? foleyRevision : null,
         subtitle_path: subtitles.path(),
+        ...(modal.querySelector('[data-force-full]')?.checked ? {force_full:true} : {}),
+        ...(subtitles.sidecar() ? {sidecar_path:subtitles.sidecar()} : {}),
       }));
     };
+    const planner = bindFilmPlan(modal,projectId,draft,signal);
     modal.addEventListener('change', e => {
+      if (!copy.active() && e.target.matches('#cp-res,#cp-fps,#cp-source-audio,[data-cp-gain],#cp-ducking,#cp-foley,[data-force-full]'))
+        planner?.update();
       if (copy.active() && e.target.matches('#cp-res,#cp-fps,#cp-source-audio,[data-cp-gain],#cp-ducking'))
         paintPre(Number(modal.querySelector('#cp-ep').value));
     });
     const paintPre = async (episodeId) => {
+      planner?.update();
       const request = ++preRequest;
       const mode = modal.querySelector('#cp-mode').value;
       modal.querySelector('[data-precheck-label]').textContent = mode === 'animatic' ? '动态故事板预演检查' : '正式成片合成前检查';
@@ -560,7 +590,8 @@ export default {
     });
 
     const subtitles = bindCompositionSubtitles(modal, projectId, present,
-      () => paintPre(Number(modal.querySelector('#cp-ep').value) || null));
+      () => paintPre(Number(modal.querySelector('#cp-ep').value) || null),
+      planner ? id => copy.active() ? null : film?.path(id) : null);
     const openModal = () => {
       const err = modal.querySelector('#cp-modal-err');
       err.hidden = true;
@@ -570,7 +601,10 @@ export default {
       subtitles.open();
       paintPre(Number(modal.querySelector('#cp-ep')?.value) || null);
     };
-    const closeModal = () => { preRequest++; modal.hidden = true; copy.close(); repeat.close(); };
+    const closeModal = () => { preRequest++; planner?.clear();
+      const force = modal.querySelector('[data-force-full]');
+      if (force) force.checked=false;
+       modal.hidden = true; copy.close(); repeat.close(); };
     bindModalDismiss(modal, closeModal);
     modal.querySelector('[data-cp-cancel]').addEventListener('click', () => {
       const issueId = repeat.issueId();
@@ -579,7 +613,10 @@ export default {
       if (issueId && !receipt.pending()) openIssueWork(root, { episodeId, issueId, signal });
     });
     modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
-    root.querySelectorAll('[data-new-comp]').forEach((b) => b.addEventListener('click', openModal));
+    root.querySelectorAll('[data-new-comp]').forEach((b) => b.addEventListener('click', () => {
+      if (receipt.pending()) return showReceipt();
+      if (!film || film.ready()) openModal();
+    }));
     host?.addEventListener('click', event => {
       if (!event.target.closest('[data-new-comp]') || !currentDetail || !modal.hidden) return;
       if (receipt.pending()) return showReceipt();
@@ -606,7 +643,7 @@ export default {
         loadError.hidden = false;
       } finally { retry.disabled = false; }
     };
-    if (returnTo?.origin === 'production-check' && returnTo.projectId === projectId
+    if (['production-check','audio-mix'].includes(returnTo?.origin) && returnTo.projectId === projectId
         && returnTo.episodeId === store.currentEpisodeId && store.can('job:submit')) {
       if (receipt.pending()) showReceipt();
       else if (Number(modal.querySelector('#cp-ep').value) === returnTo.episodeId) {
@@ -662,6 +699,17 @@ export default {
       try {
         const submission = draft();
         if (submission.cut_copy) submission.cut_copy.expected_digest = preState.digest;
+        else if (planner) {
+          const digest=planner.digest(submission);
+          if (!digest) {
+            err.textContent = '请先核对本次合成范围，等待试算完成后再提交。';
+            err.hidden = false;
+            modal.querySelector('[data-film-plan]').scrollIntoView({block:'center'});
+            planner.update();
+            return;
+          }
+          submission.expected_timeline=digest;
+        }
         if (!receipt.begin(submittedKey, episodeId)) {
           closeModal();
           showReceipt();
@@ -688,7 +736,7 @@ export default {
           return;
         }
         // 前置检查的原话（哪几镜缺片／未审）留在弹窗里，不让人关了再猜
-        if (copy.active()) paintPre(episodeId);
+        if (copy.active() || planner) paintPre(episodeId);
         err.textContent = e.message || '没发起成功。';
         err.hidden = false;
       } finally {

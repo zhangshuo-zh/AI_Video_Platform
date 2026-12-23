@@ -1,8 +1,8 @@
 import { seekMedia, shotWindow } from './media-playback.js';
-import { api } from './api.js';
+import { api, send } from './api.js';
 import { getShotEntry, setShotEntry } from './navstate.js';
 import { store } from './store.js';
-import { bindModalDismiss, escapeHtml } from './util.js';
+import { bindModalDismiss, escapeHtml, confirmDanger } from './util.js';
 import { videoArtifactIndex, mediaLabel } from './review-media.js';
 import { boundedTrim, clipControls, clipSeconds, clipSource, sequencePlayer } from './cut-player.js';
 import { shotDraft } from './shot-desk.js';
@@ -10,6 +10,19 @@ import { shotDraft } from './shot-desk.js';
 function candidatesFor(d, target) {
   return d.videos.jobs.map(j => j.job_id === target?.job_id ? target : j)
     .filter(j => videoArtifactIndex(j) >= 0);
+}
+
+function historyControls(d) {
+  const list = d.videos.cut_history || [];
+  if (!list.length || !store.can('doc:write')) return '';
+  return `<div class="cut-row cut-history">
+    <label>选片历史 <select class="ctl sm" data-cut-history>${list.map(h => {
+      const part = h.selection ? '#' + h.selection.job_id + ' · 第 ' + (h.selection.artifact_index + 1) + ' 件' : '自动选片';
+      const end = h.trim_out_ms ? clipSeconds(h.trim_out_ms) : '片尾';
+      return `<option value="${h.id}">v${h.revision}　${part}　${clipSeconds(h.trim_in_ms)} → ${end}</option>`;
+    }).join('')}</select></label>
+    <button type="button" class="btn sm" data-cut-restore>回退到此版</button>
+  </div>`;
 }
 
 export function cutToolbar(d, target) {
@@ -20,8 +33,9 @@ export function cutToolbar(d, target) {
     <span class="chip ${issue ? 'amber' : picked ? 'green' : 'plain'}">${picked
       ? `本集采用 #${picked.job_id} · 第 ${picked.artifact_index + 1} 件${issue ? ' · 已失效' : ''}`
       : '自动选片 · 最新成功版'}</span>
-    ${count ? `<button class="btn sm" data-open-cut>${count > 1 ? 'A/B 对比与采用' : '选片与连播'}</button>` : ''}
+    ${count ? `<button class="btn sm" data-open-cut>${count > 2 ? '多候选对比与采用' : count > 1 ? 'A/B 对比与采用' : '选片与连播'}</button>` : ''}
     ${picked && store.can('doc:write') ? '<button class="btn xs" data-cut-clear>撤回采用</button>' : ''}
+    ${historyControls(d)}
     <span class="hint" data-cut-note role="status">${issue ? '请重新选择已签文件，合成已暂停' :
       picked ? '新试拍不会替换本片' : '新试拍成功后需通过审核才能合成'}</span>
   </div>`;
@@ -34,6 +48,7 @@ export function comparisonHtml(d, target) {
   const others = candidates.filter(j => j.job_id !== first.job_id);
   const second = others.find(j => j.job_id === first.rework_of_job_id)
     || others.find(j => j.job_id === d.videos.adopted?.job_id) || others[0];
+  const extra = others.filter(j => j !== second).slice(0, 2);
   const pane = (side, initial) => `<div class="wb-ab-pane" data-pane="${side}">
     <div class="cut-row">
       <label for="sw-ab-sel-${side}">候选 ${side.toUpperCase()}</label>
@@ -42,8 +57,8 @@ export function comparisonHtml(d, target) {
     <select class="ctl sm" id="sw-ab-sel-${side}">${candidates.map(j =>
       `<option value="${j.job_id}" data-index="${videoArtifactIndex(j)}"${j.job_id === initial.job_id ? ' selected' : ''}>#${j.job_id}${mediaLabel(j)} · ${escapeHtml(j.provider)}/${escapeHtml(j.model)}${j.review_id && !j.block_reason && j.media_index === (j.original ?? j.media_index) ? ' · 已通过' : ''}</option>`
     ).join('')}</select>
-    <video id="sw-ab-vid-${side}" controls muted playsinline preload="none"
-      src="${api.jobArtifactUrl(initial.job_id, videoArtifactIndex(initial))}"></video>
+    <div class="cut-inspect"><video id="sw-ab-vid-${side}" controls muted playsinline preload="none"
+      src="${api.jobArtifactUrl(initial.job_id, videoArtifactIndex(initial))}"></video></div>
     <div class="cut-row">
       <button class="btn sm" data-cut-focus>剪辑 ${side.toUpperCase()}</button>
       ${store.can('doc:write') ? '<button class="btn sm primary" data-adopt disabled>设为本集采用版</button>' : ''}
@@ -51,12 +66,14 @@ export function comparisonHtml(d, target) {
   </div>`;
   return `<div class="modal" id="sw-ab-modal" hidden data-compares-source="${Boolean(second && first.rework_of_job_id === second.job_id)}">
     <div class="modal-box wb-ab-box" role="dialog" aria-modal="true" aria-labelledby="sw-ab-title">
-      <div class="modal-head neutral" id="sw-ab-title">第 ${d.setting.seq} 镜 · ${second ? '同镜 A/B 对比' : '选片与连播'}</div>
+      <div class="modal-head neutral" id="sw-ab-title">第 ${d.setting.seq} 镜 · ${extra.length ? '多候选同步对比 · 最多四路' : second ? '同镜 A/B 对比' : '选片与连播'}</div>
       <div class="modal-body">
-        <div class="wb-ab-grid${second ? '' : ' cut-single'}">${pane('a', first)}${second ? pane('b', second) : ''}</div>
+        <div class="wb-ab-grid${second ? '' : ' cut-single'}">${pane('a', first)}${second ? pane('b', second) : ''}
+          ${extra.map((job,i) => pane(i ? 'd' : 'c', job)).join('')}</div>
         <div class="wb-ab-bar">
           <button class="btn sm primary" id="sw-ab-toggle">${second ? '同步播放' : '播放'}</button>
           <button class="btn sm" id="sw-ab-reset">归零</button>
+          <button class="btn sm" id="sw-ab-zoom" aria-pressed="false">手部放大 2×</button>
           <input type="range" aria-label="对比进度" id="sw-ab-seek" min="0" max="10" step="0.01" value="0">
           <span class="mono hint" id="sw-ab-time"></span>
           <select aria-label="播放速度" class="ctl sm" id="sw-ab-rate">
@@ -86,12 +103,33 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   let changed = false;
   let adopted = d.videos.adopted;
   let revision = d.setting.revision;
-  const save = async (selection, cut) => {
-    const result = await api.saveShotCut(d.shot_id, { expected_revision: revision, selection, ...cut });
+  const restore = root.querySelector('[data-cut-restore]');
+  const restoreEntry = id => send('POST', '/api/shots/' + d.shot_id + '/cut/history/' + id + '/restore',
+    { expected_revision: revision }, { signal });
+  if (restore) restore.onclick = async () => {
+    if (saving) return;
+    if (drafts.read()) { note.textContent = '请先保存或还原粗剪草稿'; return; }
+    const id = Number(root.querySelector('[data-cut-history]').value);
+    const entry = d.videos.cut_history.find(h => h.id === id);
+    const label = entry.selection ? '作业 #' + entry.selection.job_id + '，并复核原签字与文件'
+      : '自动选片，按当前最新成功作业取片';
+    if (!await confirmDanger({title:'回退到选片历史 v'+entry.revision+'？',
+      body:'将恢复'+label+'。剪点和转场一并恢复，当前版本也会保留在历史中。',okText:'确认回退',scope:root})
+        || signal.aborted || saving) return;
+    saving = restore.disabled = true;
+    try {
+      await restoreEntry(id);
+      if (!signal.aborted) refresh();
+    } catch (err) { note.textContent = err.message; }
+    finally { saving = restore.disabled = false; }
+  };
+  const save = async (selection, cut, historyId) => {
+    const result = historyId ? await restoreEntry(historyId) : await api.saveShotCut(d.shot_id, { expected_revision: revision, selection, ...cut });
     revision = result.revision;
     adopted = result.adopted;
     changed = true;
     drafts.write(null);
+    return result.history?.[0];
   };
   if (clear) clear.onclick = async () => {
     if (saving) return;
@@ -125,6 +163,11 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   const start = q('[data-cut-in]'), end = q('[data-cut-out]');
   const toggle = q('#sw-ab-toggle'), seek = q('#sw-ab-seek'), rate = q('#sw-ab-rate');
   const undo = q('[data-cut-undo]');
+  q('#sw-ab-zoom').onclick = event => {
+    const zoom = modal.classList.toggle('cut-zoom');
+    event.currentTarget.setAttribute('aria-pressed', String(zoom));
+    for (const s of sides) s.video.controls = !zoom;
+  };
   let active = sides[0], previous = null;
   let savedCut = { trim_in_ms: d.setting.trim_in_ms, trim_out_ms: d.setting.trim_out_ms, transition: d.setting.transition };
   const pausedLabel = sides.length > 1 ? '同步播放' : '播放';
@@ -204,16 +247,17 @@ export function bindComparison(root, d, target, signal, autoCompare) {
     const before = { selection: adopted && clipSource(adopted, adopted.artifact_index), item: savedCut };
     try {
       const snapshot = { ...item };
-      await save(selection, snapshot);
-      previous = reverting ? null : before;
+      const itemBefore = await save(selection, snapshot, reverting ? previous?.historyId : null);
+      previous = reverting ? null : { ...before, historyId: itemBefore?.id };
       undo.hidden = !previous;
-      if (selection) savedCut = snapshot;
+      if (selection || reverting) savedCut = snapshot;
+      if (reverting && selection) cuts.set(selection.job_id, snapshot);
       status(adopted ? `已采用 #${adopted.job_id} · 第 ${adopted.artifact_index + 1} 件，后续试拍不影响本片`
-        : '已恢复自动选片，保留当前剪点');
+        : '已恢复自动选片和原剪点');
     } catch (err) { status(err.message); }
     finally { saving = false; paint(); }
   }
-  undo.onclick = () => apply(previous.selection, previous.selection ? previous.item : {}, true);
+  undo.onclick = () => previous && apply(previous.selection, previous.item, true);
   for (const s of sides) {
     if (s.button) s.button.onclick = () => {
       active = s;
@@ -227,14 +271,18 @@ export function bindComparison(root, d, target, signal, autoCompare) {
       s.video.src = source(s.job);
       s.video.onloadedmetadata = () => { seekTo(t); paint(); };
       s.video.load();
+      s.video.playbackRate = Number(rate.value);
       paint();
     };
     s.video.addEventListener('loadedmetadata', paint);
     s.video.addEventListener('error', () => status('素材无法播放，请检查源文件'));
-    s.video.onended = () => { if (s === active) stop(); };
+    s.video.onended = () => { if (sides.every(other => other.video.paused || other.video.ended)) stop(); };
     s.video.ontimeupdate = () => {
-      if (s !== active) return;
-      clock();
+      if (s !== active && !active.video.ended) return;
+      if (s !== active && !s.video.paused) {
+        seek.value = s.video.currentTime;
+        q('#sw-ab-time').textContent = `${Number(seek.value).toFixed(2)} / ${Number(seek.max).toFixed(2)} s`;
+      } else clock();
       if (!s.video.paused) for (const other of sides) {
         if (other !== s && !other.video.paused && Math.abs(other.video.currentTime - s.video.currentTime) > 0.14)
           seekMedia(other.video, s.video.currentTime, signal);
@@ -245,7 +293,7 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   toggle.onclick = async () => {
     if (sides.some(s => !s.video.paused)) { stop(); return; }
     preview.stop();
-    seekTo(active.video.ended ? 0 : active.video.currentTime);
+    seekTo(Number(seek.value) >= Number(seek.max) - 0.02 ? 0 : Number(seek.value));
     try {
       await Promise.all(sides.map(s => s.video.play()));
       toggle.textContent = '暂停';

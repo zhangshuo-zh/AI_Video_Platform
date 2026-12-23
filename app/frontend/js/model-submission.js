@@ -66,7 +66,7 @@ export function imageEstimate(options, mode, provider, model, params = {}) {
 }
 
 // 三位数量和六位单价均以十进制解析，拒绝截断小数后仍代为提交。
-function fixed(text, places) {
+export function fixed(text, places) {
   const value = String(text).trim();
   if (!/^(?:\d+\.?\d*|\.\d+)$/.test(value)) return null;
   const [whole, fraction = ''] = value.split('.');
@@ -75,7 +75,7 @@ function fixed(text, places) {
   return Number.isSafeInteger(scaled) ? scaled : null;
 }
 
-function validEstimate(e) {
+export function validEstimate(e) {
   const units = fixed(e.quantity, 3);
   return units > 0 && units <= 1e9 && Object.hasOwn(UNITS, e.unit) &&
     Number.isSafeInteger(e.unit_price_micros) && e.unit_price_micros >= 0 && e.unit_price_micros <= 1e12 &&

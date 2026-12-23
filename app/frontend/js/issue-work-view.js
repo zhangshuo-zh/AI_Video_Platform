@@ -1,4 +1,5 @@
 /** 问题清单、来源镜头提示条共用状态。候选只供人工复核，不根据作业号自动销项。 */
+import { cueLabel } from './ui/review-cues.js';
 import { escapeHtml as esc } from './util.js';
 
 export const canCompose = row => !!row.composition_id && row.dispatched && !row.verification
@@ -29,7 +30,7 @@ export function originLabel(row) {
 export function issueTime(row) {
   if (!row.composition_id && row.targets[0]?.capability === 'image') return '静帧';
   const { start_ms: start, end_ms: end } = row.issue;
-  return `${(start / 1000).toFixed(3)}${end != null ? ' – ' + (end / 1000).toFixed(3) : ''} 秒`;
+  return `${cueLabel(row.issue)} · ${(start / 1000).toFixed(3)}${end != null ? ' – ' + (end / 1000).toFixed(3) : ''} 秒`;
 }
 
 export const iwButton = (key, text, primary = false) =>
@@ -43,7 +44,7 @@ function choices(row) {
     <strong>选择返工镜头${possible.length > 1 ? '（可多选）' : ''}</strong>
     <span class="hint">${row.composition_id ? '按原片时间预选，叠化可能同时命中两镜。可补选其他受影响的镜头。' : '沿用原作业的镜头与类型。'}</span>
     </div>
-    <div class="iw-choices">${row.targets.map(t =>
+    <div class="iw-choices multi-check">${row.targets.map(t =>
       `<label title="${esc(t.summary || '')}"><input type="checkbox" data-iw-shot="${t.shot_id}"
         ${!t.available ? 'disabled' : t.suggested ? 'checked' : ''}>
         <span><b>第 ${t.seq} 镜</b> <small>${!t.available ? '来源不可用' : t.suggested ? '标注所在' : '#' + t.job_id}</small>
