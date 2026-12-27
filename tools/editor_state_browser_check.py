@@ -179,7 +179,8 @@ try:
      checks.latePoll=painted===0 && opts.cache.gens[0].status==='running';
    } finally {window.setTimeout=originalTimer;window.clearTimeout=originalClear}
    root.innerHTML='<button id="gen-batch-toggle"></button><button id="gen-batch-select-shown"></button>'
-     +'<button id="gen-batch-retry-btn"></button><div id="rows"><input type="checkbox" data-select-job="9">'
+     +'<button id="gen-batch-retry-btn"></button><div id="gen-batch-receipt" role="alert">上次中断</div>'
+     +'<div id="rows"><input type="checkbox" data-select-job="9">'
      +'<input type="checkbox" data-select-job="10"><input type="checkbox" data-select-job="11"></div>';
    let refreshed=0, sent;
    api.retryFailedJobs=async(pid,body)=>{sent=[pid,...body.job_ids];return {retried_count:1}};
@@ -190,7 +191,9 @@ try:
      paint:()=>batch.syncBatchBar(root),refresh:async()=>refreshed++});
    find('#gen-batch-toggle').click();find('#gen-batch-select-shown').click();
    find('#gen-batch-retry-btn').click();document.querySelector('[data-d-ok]').click();await tick();
-   checks.batch=sent?.join(',')==='4,9' && refreshed===1 && !batch.batchSelectMode && !batch.selectedJobIds.size;
+   const receipt=find('#gen-batch-receipt');
+   checks.batch=sent?.join(',')==='4,9' && refreshed===1 && !batch.batchSelectMode && !batch.selectedJobIds.size
+     && receipt.hidden && !receipt.childNodes.length;
    root.innerHTML='<button id="jm-submit"></button><div id="jm-error"></div><input id="jm-project" value="4">'
       +'<input id="jm-capability" value="text"><input id="jm-mode" value="default"><input id="jm-prompt" value="test">';
    let release, submitted=0, prechecks=0;
