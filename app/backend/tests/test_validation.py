@@ -61,7 +61,7 @@ def test_环境检查不点亮真实调用那一格(fresh_project):
     assert summary["production_ready"] is False
 
 
-def test_mock_成功不能记成真实调用(fresh_project, clean_queue):
+def test_mock_成功不能记成真实调用(fresh_project, clean_queue, as_role):
     pid = fresh_project("editor")
     job = _succeeded_job(pid, execution_mode="local", provider="mock", model="mock-1")
     with pytest.raises(validations.ValidationInvalid) as exc:
@@ -71,20 +71,71 @@ def test_mock_成功不能记成真实调用(fresh_project, clean_queue):
     with pytest.raises(validations.ValidationInvalid) as exc:
         validations.from_job(job["id"], "artifact_review", created_by=None, passed=True)
     assert "假适配器" in str(exc.value)
+    # 即便 payload 声称是真机，仍须依实际作业判定，拒绝后不能留下绿色凭据。
+    c = as_role("admin")
+    url = f"/api/providers/validate-job/{job['id']}"
+    payload = {"capability": "video", "backend": "local", "kind": "target_machine"}
+    before = val_repo.latest("video", "local", "mock", "target_machine", "mock-1")
+    denied = c.post(url, json=payload)
+    assert denied.status_code == 422
+    assert "假适配器" in denied.json()["detail"]
+    assert val_repo.latest("video", "local", "mock", "target_machine", "mock-1") == before
+    simulated = c.post(url, json={**payload, "kind": "mock"})
+    assert simulated.status_code == 200 and simulated.json()["kind"] == "mock"
 
 
-def test_真实作业产物不可读时拒记(fresh_project, clean_queue):
+def test_真实作业产物不可读时拒记(fresh_project, clean_queue, as_role, monkeypatch):
     pid = fresh_project("editor")
     job = _succeeded_job(pid, artifact=None)
     with pytest.raises(validations.ValidationInvalid) as exc:
         validations.from_job(job["id"], "real_call", created_by=None)
     assert "产物文件已不可读" in str(exc.value)
+    with pytest.raises(validations.ValidationInvalid, match="产物文件已不可读"):
+        validations.from_job(job["id"], "target_machine", created_by=None)
+
+    # 作业成功后产物可能被清空，或在检查路径和读取之间被移动。
+    model = "unreadable-fixture"
+    job = _succeeded_job(pid, artifact=b"", model=model)
+    client = as_role("admin")
+    url = f"/api/providers/validate-job/{job['id']}"
+    payload = {"capability": "video", "backend": "local", "kind": "target_machine"}
+
+    def assert_rejected():
+        result = client.post(url, json=payload)
+        assert result.status_code == 422 and "产物文件" in result.json()["detail"]
+        assert val_repo.latest("video", "local", "fastmetal", "target_machine", model) is None
+
+    assert_rejected()
+    _, outputs = jobfiles.ensure_dirs(job["id"])
+    target = outputs / "out.bin"
+    target.write_bytes(b"nonempty")
+    original_open = type(target).open
+
+    def interrupted(path, *args, **kwargs):
+        if path == target:
+            raise PermissionError("read interrupted")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(target), "open", interrupted)
+    assert_rejected()
+
+    def replaced(path, *args, **kwargs):
+        handle = original_open(path, *args, **kwargs)
+        if path == target:
+            other = outputs / "new.bin"
+            other.write_bytes(b"new data")
+            other.replace(target)
+        return handle
+
+    monkeypatch.setattr(type(target), "open", replaced)
+    assert_rejected()
 
 
 def test_真实本地成功登记_real_call_带产物指纹(fresh_project, clean_queue):
     pid = fresh_project("editor")
     payload = b"real-local-artifact-123456"
-    job = _succeeded_job(pid, artifact=payload)
+    # 会写入目标机记录，使用独立档位，避免改变其他用例的默认 1.3B 徽章。
+    job = _succeeded_job(pid, artifact=payload, model="local-validation-fixture")
     result = validations.from_job(job["id"], "real_call", created_by=None)
     rec = result["validation"]
     assert rec["kind"] == "real_call" and rec["state"] == "ok"
@@ -94,6 +145,9 @@ def test_真实本地成功登记_real_call_带产物指纹(fresh_project, clean
     assert checks["artifact_bytes"] == len(payload)
     assert checks["artifact_sha256_present"] is True
     assert checks["execution_mode"] == "local"
+    target = validations.from_job(job["id"], "target_machine", created_by=None)["validation"]
+    assert target["artifact_sha256"] == rec["artifact_sha256"]
+    assert target["kind"] == "target_machine" and target["job_id"] == job["id"]
 
 
 def test_云端真实调用要先有计费确认(fresh_project, clean_queue):
@@ -105,6 +159,8 @@ def test_云端真实调用要先有计费确认(fresh_project, clean_queue):
     with pytest.raises(validations.ValidationInvalid) as exc:
         validations.from_job(job["id"], "real_call", created_by=None)
     assert "计费确认" in str(exc.value)
+    with pytest.raises(validations.ValidationInvalid, match="计费确认"):
+        validations.from_job(job["id"], "target_machine", created_by=None)
     # 补上确认后才放行
     from db import get_conn
     with get_conn() as conn:

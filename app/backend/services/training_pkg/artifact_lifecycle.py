@@ -13,45 +13,61 @@ from db import transaction
 from repositories import training_storage as repo
 
 
-def category(name):
-    if re.match(r'^(tmp|temp)[_.-]', name) or name.endswith(('.tmp', '.partial')):
-        return 'temp'
-    if re.match(r'^(preview|thumb)[_.-]', name):
-        return 'preview'
-    if re.match(r'^(intermediate|draft)[_.-]', name):
-        return 'intermediate'
-    return 'delivery'
-
-
-def policy():
-    return {k: max(1, int(os.getenv('FASTVIDEO_' + k.upper() + '_DAYS', default)))
-            for k, default in [('temp', 2), ('preview', 14), ('intermediate', 30)]}
+category = fs.category
+policy = fs.policy
 
 
 def _describe(job, file, record, protected, days):
     name = file.name
     kind = category(name)
     row = dict(job=job['id'], name=name, kind=kind, pinned=bool(record and record['pinned']),
-               archived=False, bytes=0, reason='', proof=[])
+               archived=False, bytes=0, reason='', proof=[], provider=job['provider_code'],
+               capability=job['capability'], created_at=job['created_at'], status=job['status'])
     try:
         rel = f"{job['id']}/outputs/{name}"
         path = fs.checked(jobfiles.JOBS_DIR, rel)
         mark = fs.identity(path)
-        row.update(bytes=mark[2], proof=list(map(str, mark)))
-        if kind == 'delivery' or rel in json.loads(job['result_paths_json'] or '[]'):
+        row.update(bytes=mark[2], proof=list(map(str, mark)), modified=mark[3]//10**9)
+        if record and record['archive']:
+            row['reason'] = '有同名文件待恢复'
+            row['proof'] = []
+        elif job['provider_code'] in ('sd-scripts','lora-compare') or file.suffix.lower() in fs.WEIGHT_SUFFIXES:
+            row['reason'] = '训练、对照或模型权重'
+            row['proof'] = []
+        elif kind == 'delivery' or rel in json.loads(job['result_paths_json'] or '[]'):
             row['reason'] = '正式、待审核或未分类产物'
         elif job['status'] not in ('succeeded', 'failed', 'cancelled'):
             row['reason'] = '任务未结束'
         elif job['id'] in protected or job['rework_of_job_id'] or job['shot_id'] or job['rework_issue_id']:
             row['reason'] = '镜头、引用、审核或返工依赖'
-        elif record and (record['archive'] or record['pinned']):
-            row['reason'] = '已隔离或手动保留'
+        elif record and record['pinned']:
+            row['reason'] = '手动保留'
         elif not fs.expired(mark[3] / 1e9, 24 * days[kind]):
             row['reason'] = '保留期内'
         elif fs.occupied(path):
             row['reason'] = '正在使用'
     except (ValueError, OSError, TypeError, RuntimeError, subprocess.TimeoutExpired):
         row['reason'] = '无法核实文件身份'
+    return row
+
+
+def _archived(jid, name, record):
+    row = dict(job=jid, name=name, kind=category(name), archived=True, recoverable=False,
+               updated_at=record['updated_at'], bytes=0, reason='隔离文件不可用，请核查备份', proof=[], pinned=False)
+    if not re.fullmatch(r'\.isolated/[a-f0-9]{32}', record['archive']):
+        return row
+    try:
+        archived = fs.checked(jobfiles.JOBS_DIR, record['archive'])
+        row['bytes'] = fs.identity(archived)[2]
+        original = fs.checked(jobfiles.JOBS_DIR, f'{jid}/outputs/{name}')
+        if os.path.lexists(original):
+            row['reason'] = '原位置已有同名文件，不覆盖'
+        elif not original.parent.is_dir():
+            row['reason'] = '原目录不可用，请核查作业'
+        elif record['proof']:
+            row.update(reason='可恢复，操作时校验内容', recoverable=True)
+    except (ValueError, RuntimeError, OSError):
+        pass
     return row
 
 
@@ -69,8 +85,7 @@ def preview(project):
             continue
     for (jid, name), r in saved.items():
         if r['archive']:
-            rows.append(dict(job=jid, name=name, kind=category(name), archived=True,
-                             bytes=0, reason='已隔离，可恢复', proof=[], pinned=False))
+            rows.append(_archived(jid, name, r))
     return dict(**fs.summary(rows), days=days)
 
 
@@ -109,6 +124,8 @@ def change(project, actor, body):
                 with fs.locked(root, source, body.proof if action == 'isolate' else None) as (src, stream, verify):
                     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
                     if action == 'restore':
+                        if os.path.lexists(target):
+                            raise ValueError('原位置已有同名文件，未覆盖，隔离副本已保留')
                         if digest != record['proof']:
                             raise ValueError('隔离文件校验失败')
                         archive = None

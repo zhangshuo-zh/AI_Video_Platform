@@ -79,3 +79,15 @@ export function statusCell(r) {
       <span class="mc-validation">${validationCell(r)}</span>
     </div>`;
 }
+/** 触屏也能直接核对清单，范围和说明不能只放在悬停标题里。 */
+export function parameterDetails(adapter, model, provider) {
+  const params = adapter?.models?.find(m=>m.code===model)?.params || [];
+  if (!adapter?.params_known || !params.length) return paramsCell(adapter,model,provider);
+  return `<div class="er-specs">${params.map(p=>{
+    const limits = [p.min!=null && p.max!=null ? `${p.min} – ${p.max}` :
+      p.min!=null ? `≥ ${p.min}` : p.max!=null ? `≤ ${p.max}` : '',
+      p.multiple_of ? `${p.multiple_of} 的倍数` : '',p.unit].filter(Boolean);
+    return `<div><strong>${escapeHtml(p.name)}</strong><span>${p.default!=null ? '默认 '+escapeHtml(String(p.default)) : '未设默认'}</span>
+      <small>${escapeHtml([p.type,...limits,p.note].filter(Boolean).join(' · '))}</small></div>`;
+  }).join('')}</div><small class="hint">以上为模型清单规格。具体任务的参数在生成中心调整。</small>`;
+}

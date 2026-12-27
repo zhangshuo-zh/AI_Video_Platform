@@ -241,6 +241,8 @@ def sample_check(c, token, folder, out):
 
 def main(out, frontend=None, samples=None):
     recorder = bc.FORM_RECORDER + """
+      // 覆盖自绘长选项在横竖屏间重排。
+      if (!localStorage.getItem('fv.theme')) localStorage.setItem('fv.theme','night');
       window.pick=(s,value)=>{const el=q(s);el.value=value;
         for (const ev of ['input','change']) el.dispatchEvent(new Event(ev,{bubbles:true}));};
     """

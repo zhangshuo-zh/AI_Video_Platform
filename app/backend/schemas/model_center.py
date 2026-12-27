@@ -543,6 +543,8 @@ class ChatGPTModelsOut(BaseModel):
 
 class ChatGPTDraftOut(BaseModel):
     model_config = ConfigDict(extra="allow")
+    project_id: int | None = None
+    episode_id: int | None = None
 
 
 class ChatGPTAcceptOut(BaseModel):

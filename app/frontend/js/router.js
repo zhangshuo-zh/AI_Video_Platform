@@ -1,8 +1,14 @@
+import { mountAudioReturn } from './workspace/audio-links.js';
+import { mountSettingsReturn } from './workspace/settings-links.js';
+import { mountAgentReturn } from './workspace/agent-links.js';
+import { clearModelTarget } from './workspace/model-links.js';
+import { mountPipelineLinks } from './workspace/pipeline-links.js';
 import { mountPreparation, resetPreparation, preparation } from './workspace/preparation.js';
 import { desktopRoute, commitDesktop, resetDesktop } from './workspace/session.js';
+import { takeNav } from './take.js';
 import { mountTaskTrail } from './task-trail.js';
 import { api } from './api.js';
-import { guardEdit } from './edit-session.js';
+import { guardEdit, hasUnsavedEdits, resumeEditSession } from './edit-session.js';
 import { store } from './store.js';
 /** 路由：按 id 渲染视图并同步侧栏高亮、地址栏 hash。 */
 import { loadView, hasView } from './views/index.js';
@@ -10,6 +16,7 @@ import { getParam, getSub, setParam, setSub, setShotEntry, stageRoute, syncAddre
   setJobPrefill, setAgentPrefill, setReviewReturn } from './navstate.js';
 import { MODULES } from './modules.js';
 import { escapeHtml, announce } from './util.js';
+import { mountRecordLists } from './ui/record-list.js';
 import { applyPicks } from './pick.js';
 
 let currentId = null;
@@ -29,7 +36,7 @@ function disposeCurrent() {
 }
 
 // 以实际卸载为界。导航被编辑守卫取消时，当前页仍应保留资源。
-function mountView(view, root) {
+function mountView(view, root, id) {
   const owner = new AbortController();
   let cleanup = null;
   disposeView = () => {
@@ -41,6 +48,8 @@ function mountView(view, root) {
     if (owner.signal.aborted) fn();
     else cleanup = fn;
   }
+  mountRecordLists(root, owner.signal);
+  takeNav(root, owner.signal, id);
   const result = view.mount?.(root, owner.signal);
   if (typeof result?.then === 'function') {
     Promise.resolve(result).then(register).catch((err) => {
@@ -59,6 +68,7 @@ function captureFocus(root) {
   const el = document.activeElement;
   if (!el || el === document.body || !root.contains(el)) return null;
   let sel = el.id ? `#${CSS.escape(el.id)}` : '';
+  if (!sel && el.matches('.take [data-shot-view]')) sel = `[data-shot-view="${CSS.escape(el.dataset.shotView)}"]`;
   if (!sel) {
     for (const attr of ['data-k', 'data-field', 'data-act', 'data-i', 'name']) {
       const v = el.getAttribute(attr);
@@ -91,18 +101,30 @@ export function canVisit(item) {
   return !!entry && (!entry.perms || entry.perms.some(code => store.can(code)));
 }
 
-export function closeDesktopSession() {
-  resetDesktop();
-  resetPreparation();
-  const page = document.querySelector('#view-root [data-workspace]');
-  if (!page && !navigating?.desktop) return;
+let suspended = false;
+export function suspendSession() {
+  suspended = true;
   ++renderSeq;
   pendingRender?.abort();
   pendingRender = navigating = null;
-  if (page) {
-    disposeCurrent();
-    page.remove();
-  }
+  resetDesktop();
+  resetPreparation();
+  const root = document.getElementById('view-root');
+  // 普通编辑器保留原有草稿守卫。其余页面与桌面工作区立即停止推送、轮询和监听。
+  if (!root.querySelector('[data-workspace]') && hasUnsavedEdits()) return;
+  disposeCurrent();
+  root.replaceChildren();
+  currentId = null;
+}
+
+export function resumeSession() {
+  suspended = false;
+}
+
+// 旧视图在目的页挂载前仍连接着 DOM，异步预填不能抢回用户刚发起的导航。
+export function navigationCheckpoint() {
+  const seq = renderSeq;
+  return () => seq === renderSeq && !navigating && !suspended;
 }
 
 export function currentViewId() {
@@ -127,12 +149,33 @@ export function refreshForCurrentMount() {
 // 旧页面的保存、轮询会延迟派发刷新。跨页期间它没有权力重新导航到来源页。
 export function refreshView({ selection = false } = {}) {
   if (!selection && (store.switchingProject || (navigating && navigating.project === store.currentId))) return;
-  // 用户主动换集时，移除上一集的文稿深链，防止刷新又切回原集。
-  if (selection && (currentId === 'writing' || currentId === 'delivery')) return renderView('writing', { param: undefined });
+  // 顶栏换集只清除旧文稿或成片版本。保留原模块、子页与编辑守卫。
+  if (selection && (currentId === 'writing' || currentId === 'delivery' || currentId === 'composition')) return renderView(currentId, { param: undefined });
   return renderView(currentId || 'overview');
 }
 
+// 保留当前页面和焦点。离开编辑确认通过后才计时，快速切换和后台轮询不闪提示。
+function routeProgress(id, signal) {
+  const label = MODULES.find(m => m.id === id)?.label || '页面';
+  let notice;
+  const timer = setTimeout(() => {
+    notice = document.createElement('div');
+    notice.className = 'route-progress';
+    notice.setAttribute('role', 'status');
+    notice.textContent = `正在加载${label}…`;
+    document.body.append(notice);
+  }, 350);
+  function clear() {
+    clearTimeout(timer);
+    notice?.remove();
+    signal.removeEventListener('abort', clear);
+  }
+  signal.addEventListener('abort', clear, { once: true });
+  return clear;
+}
+
 export async function renderView(id, options = {}) {
+  if (suspended) return false;
   if (hasView(id) && !canVisit(id)) return false;
   const seq = ++renderSeq;
   const project = store.currentId;
@@ -140,23 +183,31 @@ export async function renderView(id, options = {}) {
   const request = new AbortController();
   pendingRender = request;
   navigating = id !== currentId || Object.keys(options).length ? { project } : null;
+  let clearProgress, shown;
+  const started = () => {
+    if (navigating || document.querySelector('#view-root .empty.err')) {
+      clearProgress = routeProgress(id, request.signal);
+    }
+  };
   try {
-    const shown = await renderTarget(id, options, seq, project, request.signal);
+    shown = await renderTarget(id, options, seq, project, request.signal, started);
     // 只在这一次地址栏导航取消或失败时复位。加载中刷新应仍访问所请求的地址。
     if (!shown && seq === renderSeq && options.previousURL && location.href === options.requestedURL) {
       history.replaceState(null, '', options.previousURL);
     }
     return shown;
   } finally {
+    clearProgress?.();
     if (seq === renderSeq) {
       pendingRender = null;
       navigating = null;
+      if (!shown) resumeEditSession();
       window.dispatchEvent(new CustomEvent('app:context'));
     }
   }
 }
 
-async function renderTarget(id, options, seq, project, signal) {
+async function renderTarget(id, options, seq, project, signal, started) {
   let destination = options.project ?? project;
   let episode = options.episode;
   const sub = options.sub ?? getSub(id) ?? (id === 'writing' ? 2 : 0);
@@ -166,6 +217,7 @@ async function renderTarget(id, options, seq, project, signal) {
   if (id === 'assets') guardTarget.asset = detail;
   if (!(await guardEdit(guardTarget))) return;
   if (seq !== renderSeq || project !== store.currentId) return;
+  started();
   // 视图按需加载（2026-11-11 审计 F-06）。这一句必须在**任何** DOM 改动之前
   // await：取模块要走一次网络，中途人可能已经点了别处，等它回来再看 seq。
   // 所以「拿视图」放在最前面，拿不到就不必再动屏幕。
@@ -187,10 +239,9 @@ async function renderTarget(id, options, seq, project, signal) {
     disposeCurrent();
     root0.innerHTML = `<section class="view on">
       <div class="page-head"><h1>${escapeHtml(MODULES.find((m) => m.id === id)?.label || id)}</h1></div>
-      <div class="card"><div class="empty">
+      <div class="card"><div class="empty err" role="alert">
         <div class="empty-t">这一页没有加载出来</div>
-        <p>${escapeHtml(err && err.message ? err.message : String(err))}</p>
-        <p class="hint">页面代码没能取回来，请检查网络后重试。</p>
+        <p>请检查网络连接后重试。如果仍然无法打开，请保存其他页面的草稿后刷新浏览器。</p>
       <button class="btn" data-page-retry>重新加载本页</button>
       </div></div></section>`;
     document.querySelector('[data-page-retry]')?.addEventListener('click', () => renderView(id, options));
@@ -206,7 +257,7 @@ async function renderTarget(id, options, seq, project, signal) {
     } catch (error) {
       if (signal.aborted) return;
       window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { kind: 'err', text: error.message || '读不到这一镜' } }));
+        detail: { kind: 'err', text: `暂时读不到这一镜：${error.message || '请稍后再试。'} 请重新打开镜头。` } }));
       if (!currentId) return renderView('shot', { param: undefined });
       return;
     }
@@ -218,6 +269,17 @@ async function renderTarget(id, options, seq, project, signal) {
     }
     destination = initialShot.project_id;
     episode = initialShot.episode_id;
+  }
+  // 地址只含成片编号。复用本来就要读的项目版本列表，不用外部链接切换项目。
+  let initialCompositions;
+  if (['composition','delivery'].includes(viewId) && project && destination === project && detail && episode == null) {
+    try {
+      initialCompositions = await api.compositions(project, {}, { signal });
+      episode = initialCompositions.find(row => row.id === Number(detail) && row.project_id === project)?.episode_id;
+    } catch (error) {
+      initialCompositions = { error }; // 交给原列表的可重试错误提示。
+    }
+    if (signal.aborted || seq !== renderSeq || project !== store.currentId) return;
   }
   // 粘贴链接时，另一个标签页可能刚新建项目。权限以最新的在产项目清单为准。
   if (options.fromHash && destination !== project && !store.activeProjects.some(p => p.id === destination)) {
@@ -326,7 +388,7 @@ async function renderTarget(id, options, seq, project, signal) {
     }
     if (!view) view = await loadView(viewId);
     if (signal.aborted) { dropMoveWatch(); return; }
-    html = await view.render({ signal, initialShot, clearDetail, sourceDocument: options.sourceDocument });
+    html = await view.render({ signal, initialShot, initialCompositions, clearDetail, sourceDocument: options.sourceDocument });
   } catch (err) {
     dropMoveWatch();
     if (seq !== renderSeq) return;
@@ -335,10 +397,9 @@ async function renderTarget(id, options, seq, project, signal) {
     disposeCurrent();
     root.innerHTML = `<section class="view on">
       <div class="page-head"><h1>${escapeHtml(MODULES.find((m) => m.id === id)?.label || id)}</h1></div>
-      <div class="card"><div class="empty">
+      <div class="card"><div class="empty err" role="alert">
         <div class="empty-t">这一页没有渲染出来</div>
-        <p>${escapeHtml(err && err.message ? err.message : String(err))}</p>
-        <p class="hint">暂时无法读取页面数据，请检查连接后重试。</p>
+        <p>${escapeHtml(err?.status != null && err.message || '页面暂时无法显示，请重新加载。如果问题持续，请联系管理员。')}</p>
       <button class="btn" data-page-retry>重新加载本页</button>
       </div></div></section>`;
     document.querySelector('[data-page-retry]')?.addEventListener('click', () => renderView(id, options));
@@ -365,15 +426,14 @@ async function renderTarget(id, options, seq, project, signal) {
   mountPreparation(root, id, options, origin => origin
     ? renderView(origin.id, { sub: origin.sub, param: undefined, backToEvidence: true, onEnter: origin.onReturn })
     : renderView(id));
-  mountView(view, root);
+  mountPipelineLinks(root, id);
+  mountAgentReturn(root, id);
+  mountSettingsReturn(root, id);
+  mountView(view, root, id);
+  clearModelTarget(id);
+  mountAudioReturn(root, id);
   mountTaskTrail(root, id, options, (project, episode, param) => renderView('production', { project, episode, param }));
-  // 夜间主题的把 `<select>` 换成自绘下拉，必须**在这一次渲染里就做完**。
-  // 原来只靠 `app.js` 的 MutationObserver 补，带 80ms 去抖——于是每次重绘
-  // （包括切项目）都先摆出原生 select、80ms 后才换成自绘的那个，两者宽度不同
-  // （项目中心那个排序下拉：原生 112px、自绘 146px），列表跟着跳一次再跳回来。
-  // 人看到的就是"列表先一个大小，后来又变成另一个大小"。
-  // 这里同步补一次，把它压进同一帧；Observer 仍留着兜底（弹窗异步填充、
-  // 视图 mount 之后再插 select 的那些地方）。
+  // 首帧同步增强，异步表单由 watchPicks 增量处理。
   applyPicks(root);
 
   // 从长审核页回到待办时，让当前建议出现在屏内。同页保存/刷新仍保持原位置。
@@ -409,15 +469,19 @@ async function renderTarget(id, options, seq, project, signal) {
     const label = MODULES.find((m) => m.id === id)?.label || id;
     announce(`已进入${label}`);
   }
+  const parentId = id === 'shot' ? 'writing' : id;
   document.querySelectorAll('.nav-item').forEach((el) => {
-    el.classList.toggle('on', el.dataset.v === id);
+    const selected = el.dataset.v === parentId;
+    el.classList.toggle('on', selected);
+    if (selected) el.setAttribute('aria-current', id === parentId ? 'page' : 'location');
+    else el.removeAttribute('aria-current');
   });
 
   // 二级导航的高亮由视图自己声明（subIndex），默认第一个
-  const group = document.querySelector(`.nav-item[data-v="${id}"]`)?.closest('.nav-group');
+  const group = document.querySelector(`.nav-item[data-v="${parentId}"]`)?.closest('.nav-group');
   if (group) {
     group.querySelectorAll('.sub').forEach((el, i) => {
-      el.classList.toggle('on', i === (getSub(id) ?? view.subIndex ?? 0));
+      el.classList.toggle('on', i === (id === 'shot' ? 2 : getSub(id) ?? view.subIndex ?? 0));
     });
   }
   if (options.exitDesktop) resetDesktop();

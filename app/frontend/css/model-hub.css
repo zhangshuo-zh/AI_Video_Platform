@@ -1,0 +1,39 @@
+/* 模型工作区与生产入口。宽屏共享一条横带，窄屏按操作分组。 */
+.ml-center .mh-links,.ml-center .mh-notice {
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px; min-width:0;
+}
+.ml-center .mh-links {padding:5px 10px}
+.ml-center .mh-links .btn {min-height:32px; font-weight:550; background:transparent; border-color:transparent; color:var(--ink-2)}
+.ml-center .mh-links .btn:is([data-mh-back],:hover,:focus-visible) {background:var(--take-tint);color:var(--take-signal);border-color:var(--line)}
+.ml-center .mc-overview {display:flex; align-items:center; flex-wrap:wrap}
+.ml-center .mc-overview .mc-strip {flex:1 1 auto; min-width:0}
+.ml-center .mc-overview .mh-links {margin-inline-start:auto}
+.ml-center .mh-notice:not([hidden]) {justify-content:space-between; padding:10px 14px; border-radius:10px; background:var(--take-tint); color:var(--ink); margin-bottom:10px}
+.ml-center .mh-notice[hidden] {display:none}
+.ml-center #val-modal .modal-head {overflow-wrap:anywhere}
+@media(max-width:860px) {
+  .ml-center .mc-overview .mc-strip {width:100%}
+  .ml-center .mh-links {width:100%;gap:2px; padding:3px 6px;justify-content:space-around}
+  .ml-center .mc-overview .mh-links {border-top:1px solid var(--line)}
+  .ml-center .mh-links .btn {min-height:40px; font-size:12px; padding-inline:5px}
+  .ml-center .mh-links [data-mh-back] {flex:1 0 100%}
+}
+.ml-center .mh-disclose {display:none}
+@media(max-width:860px) {
+  .ml-center .mc-overview .mh-disclose {
+    display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;
+    min-height:40px;width:100%;padding:6px 12px;border:0;border-radius:10px;background:transparent;
+    font:inherit;font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums
+  }
+  .ml-center .mh-disclose [data-mh-toggle] {font-weight:650;color:var(--take-signal)}
+  .ml-center .mc-overview .mh-disclose[aria-expanded=false] + .mc-strip {display:none}
+  .ml-center .mc-overview .mc-strip .st > .hint {display:none}
+  .ml-center .mc-overview .mc-strip .st {padding:0;flex-wrap:wrap}
+  .ml-center .mc-overview .mc-strip .st + .st::before {display:none}
+  #pl-detail .btn[data-pl-model],.run-page .run-link[data-mh-instance] {min-height:40px}
+}
+.ml-center .page-title-wrap .mh-jump {display:none}
+@media(max-width:560px),(max-height:500px) {
+  .ml-center .page-title-wrap .mh-jump {display:inline-flex;min-height:40px;margin-inline-start:auto;font-size:12px}
+  .ml-center #repo-rows tr {scroll-margin-top:64px}
+}

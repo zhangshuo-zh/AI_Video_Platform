@@ -1,5 +1,5 @@
 import { preparation } from '../workspace/preparation.js';
-import { moduleMap, bindModuleMap } from '../workspace/module-map.js';
+import { moduleMap, bindModuleMap, homeShortcuts } from '../workspace/module-map.js';
 import { amountText } from '../job-money.js';
 import { gotoEntry } from '../goto.js';
 import { api } from '../api.js';
@@ -11,7 +11,7 @@ import { workerAlerts } from '../job-alerts.js';
 
 function alertsBlock(w) {
   const alerts = workerAlerts(w?.alerts || [], {
-    readJobs: store.can('job:read'), monitor: canVisit('models'),
+    readJobs: store.can('job:read'), monitor: canVisit('monitor'),
   });
   return alerts.length ? `<div class="gen-alerts">${alerts.join('')}</div>` : '';
 }
@@ -21,8 +21,7 @@ function alertsBlock(w) {
  * 待办和模块共用原生按钮，键盘操作与鼠标点击走同一个导航入口。
  */
 function todoStrip(data) {
-  const c = data?.counts;
-  if (!c) return '';
+  const c = data?.counts || {};
   const review = (c.review_documents || 0) + (c.review_artifacts || 0);
   const items = [
     { n: review, label: '待你签字', go: 'review',
@@ -38,7 +37,8 @@ function todoStrip(data) {
   ].filter(item => canVisit(item.go));
   // worker 离线不是"有几条待办"，是"待办不会自己往前走"。
   // 它没有数量，塞进数字卡会变成一句"1"；单独一条提示，且即使零待办也要出现。
-  const down = store.worker ? !store.worker.online : false;
+  const down = store.worker && !store.workerError && !store.worker.online &&
+    !store.worker.alerts?.some(alert => alert.code === 'worker_offline');
   const has = items.some((it) => it.n > 0);
   if (!has && !down) return '';
   const downBar = down ? `<div class="gen-alerts"><div class="gen-alert warn">
@@ -103,7 +103,8 @@ export default {
     else dashErr = dashResult.reason;
     const todo = todoResult.value;
     const progress = projectResult.value;
-    const w = store.worker;
+    const w = store.workerError ? null : store.worker;
+    const workerLabel = !w ? '状态未知' : w.online ? '在线' : '未接入';
     const q = w?.queue || { queued: 0, running: 0 };
     // 模块卡按侧栏顺序分组。活动点只表示有待办，具体数量由顶部卡片展示。
     const c = todo?.counts || {};
@@ -135,7 +136,7 @@ export default {
       else groups.push({ key: m.group, label: m.group_label, items: [m] });
     });
     const cards = groups.map((g) => ''
-      + '<div class="mod-group"><div class="mod-group-t">' + g.label + '</div>'
+      + '<div class="mod-group" data-group="' + g.key + '"><div class="mod-group-t">' + g.label + '</div>'
       + '<div class="mods">' + g.items.map(modCard).join('') + '</div></div>').join('');
 
     // 归档的项目不计进"在产"，但也不藏起来：单独一行摆出来，
@@ -143,22 +144,25 @@ export default {
     const archivedN = store.projects.length - store.activeProjects.length;
 
     return `
-    <section class="view on">
+    <section class="view on studio-map">
       <div class="page-head">
         <h1>模块地图</h1>
-        ${enhanced ? '' : '<p>查看在产项目的待办，进入对应的制作环节</p>'}
+        ${enhanced ? homeShortcuts() : '<p>查看在产项目的待办，进入对应的制作环节</p>'}
         <div class="right">
           ${!enhanced && store.current && canVisit('production') ? `<button type="button" class="btn sm primary" data-go="production">
             ${store.currentEpisode ? '第 ' + store.currentEpisode.seq + ' 集 · ' : ''}制作待办</button>` : ''}
-          <span class="chip plain">在产项目 ${store.activeProjects.length}</span>
-          <span class="chip ${w?.online && !store.workerError ? 'green' : 'gray'}">Worker ${store.workerError ? '状态未知' : w?.online ? '在线' : '未接入'}</span>
+          ${enhanced ? '' : `<span class="chip plain">在产项目 ${store.activeProjects.length}</span>
+          ${!w || w.online ? `<span class="chip ${w?.online ? 'green' : 'gray'}">Worker ${workerLabel}</span>` : ''}`}
           ${enhanced ? '<button type="button" class="btn sm" data-map-refresh>刷新</button>' : ''}
         </div>
       </div>
 
-      ${enhanced ? alertsBlock(w) + moduleMap(todo, progress) : todoStrip(todo)}
+      ${(!enhanced && (todoResult.status === 'rejected' || dashErr)) || projectResult.status === 'rejected'
+        ? '<div class="bar warn board-retry" role="status">部分制作进度暂时无法读取，仍可进入各模块。<button class="btn sm" data-reload-board>重新加载</button></div>' : ''}
+      ${enhanced ? moduleMap(todo, progress, w, alertsBlock(w))
+        : alertsBlock({ alerts: w?.alerts?.filter(a => a.code === 'worker_offline') }) + todoStrip(todo)}
 
-      <div class="mod-board">
+      <div class="mod-board"${enhanced ? ' tabindex="-1" aria-label="全部模块"' : ''}>
         ${cards}
       </div>
       <!-- 技术栈不是模块：它不可点、也不属于任何阶段，混在模块卡里会让人
@@ -199,7 +203,7 @@ export default {
         <div class="card">
           <div class="card-head"><h2>本机状态</h2></div>
           <div class="card-body stack" style="gap:10px">
-            ${enhanced ? '' : alertsBlock(w)}
+            ${enhanced ? '' : alertsBlock({ alerts: w?.alerts?.filter(a => a.code !== 'worker_offline') })}
             <div class="row" style="justify-content:space-between">
               <span class="note">在产项目</span>
               <span class="num" style="font-size:var(--ui-size-aux)">${store.activeProjects.length}</span>
@@ -210,12 +214,12 @@ export default {
             </div>` : ''}
             <div class="row" style="justify-content:space-between">
               <span class="note">生成 worker</span>
-              <span class="chip ${w?.online ? 'green' : 'gray'}">${w?.online ? '在线' : '未接入'}</span>
+              <span class="chip ${w?.online ? 'green' : 'gray'}">${workerLabel}</span>
             </div>
             <div class="row" style="justify-content:space-between">
               <span class="note">队列</span>
               <span class="chip ${(q.queued + q.running) ? 'blue' : 'gray'}">${
-                (q.queued + q.running) ? `等待 ${q.queued} · 运行 ${q.running}` : '空闲'}</span>
+                !w ? '状态未知' : (q.queued + q.running) ? `等待 ${q.queued} · 运行 ${q.running}` : '空闲'}</span>
             </div>
             <div class="row" style="justify-content:space-between">
               <span class="note">受限模型（H3 音画同生）</span>
@@ -224,7 +228,7 @@ export default {
             ${enhanced && store.can('job:read') && c.jobs_failed ? `<div class="row">
               <span class="note">在产项目累计失败 ${c.jobs_failed} 次，含重试前的记录</span>
               <button class="btn sm" data-go="generate" data-job-status="failed">查看失败记录</button></div>` : ''}
-            ${throughputRows(todo?.throughput)}
+            ${todoResult.status === 'rejected' ? '<p class="hint">出片速度暂不可用，请重新加载。</p>' : throughputRows(todo?.throughput)}
             <hr class="sep">
             <p class="note">同时最多 1 个本地作业，其余排队。云端 API 可并发提交、串行落库。</p>
           </div>
@@ -235,6 +239,9 @@ export default {
   },
 
   mount(root, signal) {
+    root.querySelectorAll('[data-reload-board]').forEach(button => {
+      button.addEventListener('click', () => gotoEntry({ module: 'overview' }), { signal });
+    });
     const details = root.querySelector('.map-more');
     if (details) {
       bindModuleMap(root, signal);
@@ -242,7 +249,7 @@ export default {
       const pid = store.currentId;
       const report = details.querySelector('[data-map-report]');
       let requested = false;
-      details.addEventListener('toggle', async () => {
+      const readReport = async () => {
         if (!details.open || requested || !pid || !canVisit('production')) return;
         requested = true;
         report.textContent = '正在读取项目统计…';
@@ -253,19 +260,24 @@ export default {
           requested = false;
           if (!signal.aborted && store.currentId === pid) report.innerHTML = dashCard(null, err);
         }
+      };
+      details.addEventListener('toggle', readReport);
+      report.addEventListener('click', e => {
+        if (e.target.closest('[data-map-retry]')) void readReport();
       });
     }
     root.querySelectorAll('[data-recent]').forEach(button => button.onclick = () => {
       const pid = Number(button.dataset.recent);
-      if (store.activeProjects.some(p => p.id === pid)) gotoEntry({ module: 'production', project_id: pid, switchProject: true });
+      if (!signal.aborted && !store.switchingProject && !store.pendingEpisodeWrite && store.activeProjects.some(p => p.id === pid)) gotoEntry({ module: 'production', project_id: pid, switchProject: true });
     });
-    root.querySelector('.gen-alerts')?.addEventListener('click', e => {
+    root.querySelectorAll('.gen-alerts').forEach(group => group.addEventListener('click', e => {
       const button = e.target.closest('button');
       if (!button) return;
       const { monitorTarget, gotoJob, jobStatus } = button.dataset;
-      if (monitorTarget) gotoEntry({ module: 'models', sub: 3 });
-      else if (store.can('job:read')) gotoEntry({ module: 'generate', job_id: gotoJob, job_status: jobStatus });
-    });
+      if (monitorTarget) gotoEntry({ module: 'monitor' });
+      else if (store.can('job:read')) gotoEntry({ module: 'generate', job_id: gotoJob,
+        job_status: jobStatus, showLog:button.hasAttribute('data-show-log') });
+    }));
     root.querySelectorAll('[data-go]').forEach((el) => {
       el.addEventListener('click', () => {
         gotoEntry({ module: el.dataset.go, job_status: el.dataset.jobStatus });
@@ -284,7 +296,8 @@ function dashCard(d, err) {
   }
   if (err) {
     return `<div class="card mt-card" ><div class="bar bad">
-      读不到项目看板：${escapeHtml(err.message || String(err))}</div></div>`;
+      暂时读不到项目看板：${escapeHtml(err.message || String(err))}
+      ${preparation() ? '<button class="btn sm" data-map-retry>重试</button>' : ''}</div></div>`;
   }
   if (!d) return '';
   const chips = (list, cls) => list.length

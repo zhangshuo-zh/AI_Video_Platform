@@ -3,9 +3,10 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 import job_state
+from asset_generation_refs import parse_refs
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .enums import BACKENDS, BILLABLE_LABELS, CAPABILITIES, ERROR_LABELS, JOB_STATUSES, BillingUnit
+from .enums import ASSET_GEN_OPERATIONS, BACKENDS, BILLABLE_LABELS, CAPABILITIES, ERROR_LABELS, JOB_STATUSES, BillingUnit
 from .segment_rework import SegmentSource
 
 
@@ -215,6 +216,7 @@ class JobDetailOut(JobOut):
     prompt_snapshot: str
     params: dict
     input_refs: list
+    target_asset_id: int | None = Field(default=None, exclude_if=lambda v: v is None)
     log_path: str | None
     result_paths: list
     return_code: int | None
@@ -240,7 +242,9 @@ class JobDetailOut(JobOut):
                 return fallback
             return value if isinstance(value, type(fallback)) else fallback
 
+        refs = parse_refs(row)
         return cls(**base,
+                   target_asset_id=refs["asset_id"] if refs["operation"] in ASSET_GEN_OPERATIONS else None,
                    adapter_version=row["adapter_version"],
                    prompt_snapshot=row["prompt_snapshot"],
                    params=load(row["params_json"], {}),

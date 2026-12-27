@@ -110,6 +110,19 @@ class VariantIn(BaseModel):
 
 
 
+class VariantSwapIn(BaseModel, extra="forbid"):
+    """只调顺序，不接收内容字段。"""
+    swap_with: int = Field(gt=0, le=2**63 - 1)
+    expected_sort_order: int = Field(ge=0, le=2**63 - 1)
+    expected_other_sort_order: int = Field(ge=0, le=2**63 - 1)
+
+
+class VariantTextSnapshot(BaseModel):
+    variant_type: VariantType
+    name: str
+    prompt: str
+
+
 class VariantUpdateIn(BaseModel):
     """整体更新。**没有 asset_id 字段**：形态挂在哪个资产不是可编辑项。"""
     change_dims: list[str] | None = Field(default=None, max_length=10)
@@ -117,6 +130,14 @@ class VariantUpdateIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     prompt: str = Field(default="", max_length=2000)
     sort_order: int = Field(default=0, ge=0, le=9999)
+    expected_text: VariantTextSnapshot | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def no_mixed_swap(cls, data):
+        if isinstance(data, dict) and data.keys() & VariantSwapIn.model_fields.keys():
+            raise ValueError("形态排序与内容保存请分开操作")
+        return data
 
 
 

@@ -72,6 +72,20 @@ from db import get_conn  # noqa: E402
 from security import hash_password, new_session_token  # noqa: E402
 
 
+@pytest.fixture
+def backend_sources():
+    """只在入口跳过运行数据、测试和虚拟环境。整站备份里也有后端源码和测试。"""
+    root = Path(__file__).resolve().parents[1]
+    files = []
+    for folder, children, names in os.walk(root):
+        directory = Path(folder)
+        if directory == root:
+            children[:] = [name for name in children if name not in {"data", "tests", ".venv"}]
+        files.extend(directory / name for name in names if name.endswith(".py"))
+    assert root / "main.py" in files and root / "adapters.py" in files
+    return sorted(files)
+
+
 @pytest.fixture(scope="session")
 def app():
     return main.app

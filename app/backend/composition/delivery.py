@@ -27,6 +27,7 @@ from . import delivery_media as media
 from . import quality, validators
 from .encoding import snapshot_digest
 from .service import CompositionConflict, CompositionInvalid, CompositionMissing
+from .subtitles import end_limit
 
 _BUSY = BoundedSemaphore(1)
 _STALE = "所选成片、项目目标、质检或签字已变化，请刷新后核对"
@@ -138,7 +139,8 @@ def _check(row):
     info = None if not report else {k: report[k] for k in ("errors", "warnings", "checked_at", "confirmed_at")}
     cues, caption_source = media.captions(timeline)
     metrics = report["metrics"] if report else {}
-    if cues and metrics.get("duration_ms") and any(c["end_ms"] > metrics["duration_ms"] for c in cues):
+    limit = end_limit(metrics)
+    if cues and limit and any(c["end_ms"] > limit for c in cues):
         caption_source = "invalid"
     if info is not None and report:
         info["metrics"] = {k: metrics[k] for k in ("decoded_frames", "video_duration_ms", "audio_duration_ms",

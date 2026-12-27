@@ -36,7 +36,7 @@
 }
 .vq-bar,.vq-controls { background:var(--panel-2); padding:12px 14px; border-radius:var(--r-ctl); margin:12px 0; }
 .vq-pick { margin:12px 0 8px; }
-.vq-panel select { flex:1 1 225px; min-width:0; width:100%; max-width:100%; }
+.vq-panel select,.vq-panel .fv-pick { flex:1 1 225px; min-width:0; width:100%; max-width:100%; }
 .vq-panel .hint { line-height:1.6; }
 .vq-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:14px 0; }
 .vq-strip button {
@@ -117,7 +117,7 @@
 .vb-queue:empty { display:none; }
 .vs-library { font-size:13px; line-height:1.7; }
 .vs-fields { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; align-items:center; }
-.vs-fields select,.vq-panel .vs-fields select { flex:1 1 130px; max-width:100%; min-width:0; }
+.vs-fields select,.vq-panel .vs-fields select,.vq-panel .vs-fields .fv-pick { flex:1 1 130px; max-width:100%; min-width:0; }
 .vs-fields label { display:flex; align-items:center; gap:5px; }
 .vs-scroll { margin:10px 0; overflow:auto; border:1px solid var(--line); border-radius:var(--r-ctl); }
 .vs-table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; white-space:nowrap; font-size:13px; }
@@ -130,3 +130,57 @@
 .vs-card summary { cursor:pointer; font-weight:600; }
 .vs-card div,.vs-card p { margin:6px 0; }
 .vs-focus img { display:block; width:100%; max-height:380px; object-fit:contain; border-radius:var(--r-ctl); }
+
+/* 交付中心只呈现本版已核验的指标。 */
+.ship-desk [data-ship-inspection]:empty { display:none }
+.ship-desk .dq-strip { display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding-top:9px;
+  margin-top:9px;border-top:1px solid var(--line);font-size:12px;font-variant-numeric:tabular-nums;
+  line-height:1.5;color:var(--ink-2);text-align:left }
+.dq-strip .dq-warning { color:var(--warn) }
+.dq-strip .dq-error { color:var(--bad) }
+
+/* 报告内搜索不改变问题编号、签字状态或下载内容。 */
+.dq-dialog :is(.dq-row,.dq-confirm,.dq-tools,.dq-no-match,[data-dq-partial])[hidden] { display:none }
+.dq-dialog .dq-grid { gap:7px; margin:12px 0 7px }
+.dq-dialog .dq-grid>div { padding:10px 12px }
+.dq-category { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px }
+.dq-category b { font-size:14px; font-weight:600 }
+.dq-dialog .dq-category .chip { margin-left:0 }
+.dq-dialog .dq-result strong { font-size:19px }
+.dq-dialog .dq-row[data-dq-target] { background:var(--accent-soft); padding-inline:10px; border-radius:var(--r-ctl) }
+.dq-dialog [data-dq-index] .hint { font-size:13px; font-variant-numeric:tabular-nums }
+.dq-index { color:var(--ink-2); font-size:12px; font-variant-numeric:tabular-nums; margin-right:8px }
+.dq-find { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0 }
+.dq-find .ctl { min-width:110px; flex:1 1 150px; min-height:34px }
+.dq-find output { font-size:13px; font-variant-numeric:tabular-nums; color:var(--ink-2) }
+.dq-find [aria-pressed=true] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
+.dq-dialog .dq-no-match { border:1px dashed var(--line); padding:18px; color:var(--ink-2); font-size:14px; text-align:center }
+.dq-dialog .hint[data-dq-partial] { color:var(--warn); padding-top:8px }
+@media(max-width:760px) {
+  .dq-dialog .modal-head { display:flex; flex-wrap:nowrap; gap:6px }
+  .dq-dialog .modal-head>div { min-width:0 }
+  .dq-dialog .modal-head [data-dq-close] { flex:none }
+  .dq-dialog .dq-result .dq-tools { justify-content:start }
+  .dq-dialog .dq-row .dq-tools { margin-left:auto }
+  .dq-dialog .modal-body :is(.dq-tools,.dq-confirm) .btn { min-height:39px; padding-inline:9px }
+  .dq-dialog .dq-find .ctl { font-size:16px; min-height:40px }
+}
+@media(max-width:520px) {
+  .dq-dialog .modal-body { padding:12px }
+  .dq-dialog .dq-grid { grid-template-columns:repeat(2,minmax(0,1fr));gap:5px }
+  .dq-dialog .dq-grid>div { padding:8px }
+  .dq-dialog .dq-result { gap:8px }
+  .dq-dialog .dq-grid .hint { line-height:1.35 }
+  .dq-dialog .dq-category b { font-size:13px }
+  .dq-dialog .dq-category .chip { font-size:12px; padding-inline:5px }
+  .dq-dialog .dq-result .dq-tools,.dq-dialog .dq-find .dq-tools { width:100%; flex-wrap:nowrap }
+  .dq-dialog .modal-body :is(.dq-result,.dq-find) .dq-tools .btn { padding-inline:4px; flex:1 1 0; font-size:13px }
+  .dq-dialog .dq-find .ctl { flex:1 1 120px }
+  .dq-dialog .dq-row>div:first-child { flex-basis:100% }
+  .dq-dialog .modal-actions { gap:6px; padding-block:8px }
+}
+@media(max-height:475px) {
+  .modal.dq-dialog.ui-panel { --panel-room:6px; --panel-block:5px }
+  .dq-dialog .modal-box .modal-actions { padding-block:6px }
+  .dq-dialog .modal-actions .hint { font-size:12px; line-height:1.35 }
+}

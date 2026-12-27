@@ -9,7 +9,9 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status as http_status
 
+from db import transaction
 from log import get_logger
+from repositories.settings_history import note
 from deps import actor_name, require_permission
 from models import (PasswordResetIn, PermissionOut, RoleOut, RolePermIn,
                     UserCreateIn, UserDeleteIn, UserOut, UserRolesIn, UserUpdateIn)
@@ -75,7 +77,7 @@ def list_users(user=Depends(require_permission("user:read"))) -> list[UserOut]:
 @router.post("/users", response_model=UserOut,
              status_code=http_status.HTTP_201_CREATED)
 def create_user(payload: UserCreateIn, request: Request,
-                _=Depends(require_permission("user:write"))) -> UserOut:
+                user=Depends(require_permission("user:write"))) -> UserOut:
     if users.get_by_username(payload.username) is not None:
         raise HTTPException(status_code=409, detail="用户名已存在")
     if payload.roles:
@@ -89,6 +91,7 @@ def create_user(payload: UserCreateIn, request: Request,
         must_change_password=True,
         role_codes=payload.roles,
     )
+    note(user["id"], "user_create", str(row["id"]))
     return UserOut.from_row(users.user_row(row["id"]))
 
 
@@ -101,21 +104,25 @@ def update_user(user_id: int, payload: UserUpdateIn,
 
     if payload.display_name is not None:
         users.set_display_name(user_id, payload.display_name.strip() or "")
+        note(user["id"], "user_edit", str(user_id))
     if payload.is_active is not None:
         users.set_active(user_id, payload.is_active)
+        note(user["id"], "user_enable" if payload.is_active else "user_disable", str(user_id))
     return _user_out(user_id)
 
 
 @router.put("/users/{user_id}/roles", response_model=UserOut)
 def set_user_roles(user_id: int, payload: UserRolesIn,
                    user=Depends(require_permission("user:assign"))) -> UserOut:
-    _guard_target(user_id, "改角色", user)
-    if user_id == user["id"]:
-        # 自己给自己降权就是当场把自己锁在外面，除非还留着别的管理员
-        raise HTTPException(status_code=422, detail="不能修改自己的角色")
-
-    users.set_roles(user_id, payload.roles)
-    return _user_out(user_id)
+    with transaction():
+        target = _guard_target(user_id, "改角色", user)
+        if user_id == user["id"]:
+            raise HTTPException(status_code=422, detail="不能修改自己的角色")
+        if payload.expected_roles is not None and set(payload.expected_roles) != set(json.loads(target["roles"])):
+            raise HTTPException(409, "该账号角色已由其他人修改，请重新读取后再核对。")
+        users.set_roles(user_id, payload.roles)
+        note(user["id"], "user_roles", str(user_id))
+        return _user_out(user_id)
 
 
 @router.post("/users/{user_id}/password", response_model=UserOut)
@@ -123,6 +130,7 @@ def reset_password(user_id: int, payload: PasswordResetIn,
                    user=Depends(require_permission("user:write"))) -> UserOut:
     _guard_target(user_id, "重置口令", user)
     users.reset_password(user_id, hash_password(payload.new_password))
+    note(user["id"], "user_password", str(user_id))
     return _user_out(user_id)
 
 
@@ -194,6 +202,8 @@ def delete_user(user_id: int, payload: UserDeleteIn,
         # 这一支原来是缺的——`elif owned:` 为假时函数一路走到结尾什么都没做，
         # 却照样回 204：界面说"已删除"，库里账号还在（阶段 B 验收时撞到的）。
         users.delete(user_id)
+    action = "user_transfer" if payload.transfer_to is not None else "user_cascade" if owned else "user_delete"
+    note(user["id"], action, str(user_id))
 
 
 @router.get("/roles", response_model=list[RoleOut])
@@ -210,12 +220,16 @@ def list_permissions(_=Depends(require_permission("user:read"))) -> list[Permiss
 
 @router.put("/roles/{role_id}/permissions", response_model=RoleOut)
 def set_role_permissions(role_id: int, payload: RolePermIn,
-                         _=Depends(require_permission("user:write"))) -> RoleOut:
-    target = next((row for row in users.all_roles() if row["id"] == role_id), None)
-    if target is None:
-        raise HTTPException(status_code=404, detail="角色不存在")
-    if target["code"] == PROTECTED_ROLE:
-        raise HTTPException(status_code=422, detail="内置的 admin 角色不许改权限")
-
-    users.set_role_permissions(role_id, payload.permissions)
-    return _role_out(next(r for r in users.all_roles() if r["id"] == role_id))
+                         user=Depends(require_permission("user:write"))) -> RoleOut:
+    with transaction():
+        target = next((row for row in users.all_roles() if row["id"] == role_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail="角色不存在")
+        if target["code"] == PROTECTED_ROLE:
+            raise HTTPException(status_code=422, detail="内置的 admin 角色不许改权限")
+        if (payload.expected_permissions is not None
+                and set(payload.expected_permissions) != set(json.loads(target["permissions"] or "[]"))):
+            raise HTTPException(409, "权限已被修改。请先核对未保存的选择，再重新读取角色。")
+        users.set_role_permissions(role_id, payload.permissions)
+        note(user["id"], "role_permissions", str(role_id))
+        return _role_out(next(r for r in users.all_roles() if r["id"] == role_id))

@@ -1,0 +1,170 @@
+/* 桌面保留现有页头和批量操作，移动端只在勾选模式下固定列表操作。 */
+.gen-view :is(.jm-jumps,.gen-touch) { display:none }
+#gen-batch-bar:not([hidden]) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+  padding:8px 16px; border-bottom:1px solid var(--line)
+}
+#gen-batch-selected-count { font-size:var(--ui-size-dense); font-variant-numeric:tabular-nums }
+@media (max-width:1199px), (max-width:1366px) and (any-pointer:coarse) {
+  .gen-view .card:has(> #gen-batch-bar:not([hidden])) { overflow:clip }
+  #gen-batch-bar:not([hidden]) {
+    position:sticky; top:52px; z-index:calc(var(--z-sticky) - 1);
+    gap:4px; padding:5px 8px; background:var(--panel-2); box-shadow:var(--sh-1)
+  }
+  #gen-batch-bar .btn { gap:0; padding-inline:8px; min-height:40px; font-size:13px; justify-content:center }
+  #gen-batch-bar .gen-touch { display:inline-flex }
+  #gen-batch-bar .gen-wide { display:none }
+  #gen-batch-bar > .t-dim { font:var(--ui-meta); line-height:1.45 }
+  #gen-batch-selected-count { margin-right:auto; color:var(--accent); font-size:13px }
+  #gen-batch-bar:not([hidden]) ~ .table-wrap :is(input,button) { scroll-margin-top:98px }
+  .gen-view [data-select-job] { min-width:24px; min-height:24px }
+  .gen-view [data-select-job]:disabled { opacity:.45; cursor:not-allowed }
+  #gen-rows tr.is-selected { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent) }
+  #gen-rows tr.is-selected > td { background:transparent }
+  #gen-rows tr.is-selected > .gen-sel-col::before { display:none }
+
+  #job-modal .modal-head { padding-block:8px; font:var(--ui-control); font-weight:650 }
+  #job-modal.jm-constrained {
+    --jm-height:var(--dialog-height,100dvh);
+    --jm-room:clamp(4px,(var(--jm-height) - 160px) * .12,var(--panel-room));
+    --panel-height:calc(var(--jm-height) - 2 * var(--jm-room));
+    padding-top:calc(var(--dialog-top,0px) + var(--jm-room));
+    padding-bottom:calc(var(--dialog-end,0px) + var(--jm-room))
+  }
+  /* 编排模式的成本说明可能将按钮挤到第二行，按剩余空间限制多行输入框。 */
+  #job-modal.jm-constrained > .modal-box { height:var(--panel-height) }
+  #job-modal.jm-constrained .modal-body {
+    flex:1; container-type:size; scroll-padding-block:3px;
+    padding-block:clamp(6px,(var(--jm-height) - 160px) * .15,var(--panel-side))
+  }
+  #job-modal.jm-constrained .gen-form textarea { min-height:40px; max-height:max(40px,100cqh - 8px) }
+  /* 横屏键盘动画中逐渐收紧留白，标题空间不足时仍保留菜单与操作。 */
+  #job-modal.jm-constrained .modal-head {
+    max-height:max(0px,(var(--jm-height) - 185px) * .6); overflow:hidden;
+    display:flex; align-items:center; padding-block:clamp(0px,var(--jm-height) - 185px,8px)
+  }
+  #job-modal.jm-short .modal-head { clip-path:inset(50%) }
+  #job-modal.jm-constrained .jm-jumps { padding-block:clamp(1px,(var(--jm-height) - 160px) * .04,4px) }
+  #job-modal.jm-constrained .modal-actions {
+    padding-block:clamp(3px,(var(--jm-height) - 160px) * .1,var(--panel-block));
+    max-height:max(52px,calc(var(--jm-height) - 105px)); overflow:auto
+  }
+  #job-modal .jm-jumps {
+    flex:none; display:flex; align-items:center; gap:4px; padding:4px 8px;
+    background:var(--panel-2); border-bottom:1px solid var(--line)
+  }
+  .jm-jumps button,.jm-locator {
+    color:var(--ink); font:var(--ui-dense); font-weight:550; min-height:40px;
+    padding:0 6px; border:0; background:none; border-radius:var(--r-ctl);
+    display:flex; align-items:center; justify-content:center; flex:1 0 auto; cursor:pointer
+  }
+  .jm-jumps button:is(:hover,:focus-visible) { background:var(--hover) }
+  .jm-locator { position:relative; background:var(--accent-soft); color:var(--accent) }
+  .jm-locator::after {
+    content:""; width:6px; height:6px; border:solid currentColor;
+    border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); margin-left:6px
+  }
+  .jm-locator select {
+    position:absolute; inset:0; width:100%; height:100%; opacity:0;
+    min-width:0; font-size:16px; cursor:pointer
+  }
+  .jm-locator:focus-within { outline:2px solid var(--accent); outline-offset:1px }
+  #job-modal:not(:has(#jm-cost:not([hidden]))) [data-jump="cost"] { display:none }
+  #job-modal:has(.gen-form[inert]) .jm-jumps { display:none }
+  #job-modal .modal-body :is(input.ctl,textarea,select.ctl,.fv-pick-btn) { font-size:16px; min-height:40px }
+  #job-modal .param-grid { grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr)); gap:12px }
+  #job-modal .param.u-full { grid-column:1/-1 }
+  #job-modal .param .btn { min-height:40px; margin-block:2px; font-size:13px }
+  #job-modal .param { align-content:start; font:var(--ui-dense); color:var(--ink-2) }
+  #job-modal .param i { font:var(--ui-meta); color:var(--ink-2); opacity:1 }
+  #job-modal .param:focus-within > span { color:var(--accent); font-weight:650 }
+  #job-modal .param :is(.fv-pick,.fv-pick-btn) { min-width:0; max-width:100% }
+  #job-modal .cost-inputs label { font:var(--ui-meta); color:var(--ink-2) }
+  #job-modal .cost-confirm { min-height:40px; font:var(--ui-dense) }
+  #job-modal #jm-confirm { min-width:24px; min-height:24px }
+  #job-modal .gp-shot input { min-width:24px; min-height:24px }
+  #job-modal .gp-tools .wr-tabs button { min-height:40px }
+}
+@media (max-width:640px) {
+  #job-modal .modal-head { font-size:18px }
+  #job-modal .modal-body :is(input.ctl,textarea,select.ctl,.fv-pick-btn) { min-height:44px }
+  #job-modal.jm-constrained.gp-modal .modal-actions { gap:4px; padding-inline:6px }
+  #job-modal.jm-constrained #gp-cost { flex:1 1 112px; text-wrap:balance }
+  #job-modal.jm-constrained.gp-modal .modal-actions .btn { flex:none; padding-inline:6px }
+  #gen-batch-bar .btn { padding-inline:5px; min-width:40px }
+  #gen-batch-bar > .t-dim { flex-basis:100% }
+  #job-modal .jm-jumps { padding-inline:4px; gap:2px }
+  .jm-jumps button,.jm-locator { padding-inline:2px; font-size:13px }
+  #job-modal .gen-form .emp-pair { flex-wrap:wrap }
+  #job-modal .gen-form .emp-pair > * { min-width:0; flex:1 1 140px }
+}
+/* 卡片化以后由页面滚动。沿用桌面表体的最大高度会把后面的记录锁在卡片外。 */
+@media (max-width:860px) {
+  .gen-desk .gd-layout .table-wrap:has(.gen-table) { max-height:none }
+}
+/* 批选时勾选框与作业号同行。作业编号、状态和所有明细沿用同一份表格。 */
+@media (max-width:860px) {
+  #gen-rows tr:has(.gen-sel-col) {
+    grid-template-columns:26px repeat(2,minmax(0,1fr)); gap:6px 10px;
+    padding:10px 12px; -webkit-tap-highlight-color:transparent
+  }
+  #gen-rows tr:has(.gen-sel-col) > .gen-sel-col { grid-area:1/1 }
+  #gen-rows tr:has(.gen-sel-col) > td:has(.job-id) { grid-area:1/2 }
+  #gen-rows tr:has(.gen-sel-col) > td:nth-last-child(5) { grid-area:1/3 }
+  #gen-rows tr:has(.gen-sel-col) > td:is(:nth-last-child(8),:nth-last-child(6),:nth-last-child(3)) { grid-column:1/3 }
+}
+@media (min-width:660px) and (max-width:860px) {
+  #gen-rows tr:has(.gen-sel-col) { grid-template-columns:26px repeat(4,minmax(0,1fr)) }
+  #gen-rows tr:has(.gen-sel-col) > td:has(.job-id) { grid-area:1/2/2/5 }
+  #gen-rows tr:has(.gen-sel-col) > td:nth-last-child(5) { grid-area:1/5 }
+  #gen-rows tr:has(.gen-sel-col) > td:nth-last-child(6) { grid-column:4 }
+  #gen-rows tr:has(.gen-sel-col) > td:nth-last-child(2) { grid-column:3/5 }
+  #gen-rows tr:has(.gen-sel-col) > td:last-child { grid-column:5 }
+}
+
+/* 桌面标题行只占一行，原生下拉与触屏定位栏共享字段和定位动作。 */
+.jm-desktop-locator { display:none }
+#jm-forecast { grid-column:1/-1 }
+@media (min-width:1200px) and (not (any-pointer:coarse)), (min-width:1367px) {
+  .gen-view .card:has(> #gen-batch-bar:not([hidden])) { overflow:clip }
+  #gen-batch-bar:not([hidden]) {
+    position: sticky; top:52px; z-index:calc(var(--z-sticky) - 1);
+    background:var(--panel-2); box-shadow:var(--sh-1)
+  }
+  #gen-batch-bar:not([hidden]) ~ .table-wrap :is(input,button) { scroll-margin-top:110px }
+  #gen-rows tr.is-selected > td { background:var(--accent-soft) }
+  #job-modal .modal-head {
+    display:flex; align-items:center; justify-content:space-between; padding-block:10px
+  }
+  #job-modal:not(:has(.gen-form[inert])) .jm-desktop-locator { display:flex; align-items:center; gap:6px }
+  #job-modal .modal-box.wide { width:min(96vw,1850px); max-width:100% }
+  #job-modal.gp-modal .modal-body > * { max-height:min(84dvh,1360px) }
+  #job-modal .param-grid { grid-template-columns:repeat(auto-fit,minmax(138px,1fr)) }
+  #job-modal .param:has([data-param="workflow_json"]) { grid-column:span 2 }
+  #job-modal .param { align-content:start; color:var(--ink-2); font-size:12px }
+  #job-modal .param i { color:var(--ink-2) }
+  #job-modal .param :is(.fv-pick,.fv-pick-btn) { min-width:0; max-width:100% }
+
+  /* 常规表单左栏最多 12 行（含场景、预填和费用），最后的弹性行吸收长参数
+     产生的高度差。共用一个滚动区，展开输入快照或切换模型仍按文档顺序聚焦。 */
+  #job-modal:not(.gp-modal) .modal-body { padding:14px 18px }
+  #job-modal:not(.gp-modal) .gen-form {
+    grid-template-columns:78px minmax(0,38fr) minmax(0,62fr);
+    grid-template-rows:repeat(12,max-content) 1fr; gap:8px 12px
+  }
+  #job-modal:not(.gp-modal) :is(#jm-scene-panel,#jm-scene-prefill,#jm-forecast) { grid-column:1/3 }
+  #job-modal:not(.gp-modal) .gen-form > .draft-offer { grid-column:1/3; margin:0 }
+  #job-modal:not(.gp-modal) .gen-form > .pf-label:not(#jm-cost-label) {
+    grid-area:1/3; justify-self:start; padding-left:16px; font:var(--ui-dense); color:var(--ink)
+  }
+  #job-modal:not(.gp-modal) .gen-form > div:has(> #jm-params) {
+    grid-area:2/3/-1/4; align-self:start; padding-left:16px; border-left:1px solid var(--line)
+  }
+  #job-modal:not(.gp-modal) .gen-form .emp-pair { flex-wrap:wrap }
+  #job-modal:not(.gp-modal) .gen-form .emp-pair > * { min-width:0; flex:1 1 140px }
+}
+.jm-desktop-locator select {
+  font:var(--ui-dense); width:156px; color:var(--ink); background:var(--panel-2);
+  border:1px solid var(--line); padding:5px 8px; border-radius:var(--r-ctl)
+}
+#job-modal:not(:has(#jm-cost:not([hidden]))) [data-field="cost"] { display:none }

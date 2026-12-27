@@ -1,13 +1,15 @@
+import { mountStorage } from './models/storage.js';
 import { mountWorkbench } from './models/training.js';
 import { gotoEntry } from '../goto.js';
 /**
  * 模型中心（v0.99，0035）——**入口文件**，只做编排，不写渲染与交互。
  *
- * 四个工作区：
+ * 六个工作区：
  *   0 模型仓库   清单 x 登记 的联表：这台机器上到底有哪些档、各是什么状态
  *   1 引擎管理   能力轨十行（从系统设置搬来，一行功能没减）＋ 按引擎分组的健康
  *   2 调用策略   九个任务场景 -> 必需能力 / 建议轨 / 偏好 / 备用轨
  *   3 运行监控   队列、worker、成本、最近失败——全部现读，不复制 Job 的事实
+ *   4 训练中心和 5 存储管理由独立工作台挂载
  *
  * 三条贯穿全模块的边界，都是为了让「模型中心」不长出第二个执行系统：
  *
@@ -26,114 +28,79 @@ import { gotoEntry } from '../goto.js';
  */
 import { api } from '../api.js';
 import { store } from '../store.js';
-import {
-  bindModalDismiss, bindSubChips, closeModal, escapeHtml, run, subChipRow,
-} from '../util.js';
+import { modelTarget, modelReturn, modelReturnLabel, openModelTarget } from '../workspace/model-links.js';
+import { confirmDanger, bindRetryButtons, errorBox, bindModalDismiss, bindSubChips, closeModal, escapeHtml, subChipRow } from '../util.js';
 import { getSub } from '../navstate.js';
 import {
   SUBS, SUB_NEEDS, cache, MODALS, overviewCard, setPendingFilter, viewFilter, alertNotify,
 } from './models/shared.js';
-import { pageRepo, mountRepo, openForm } from './models/repo.js';
-import { pageEngines, mountEngines, mountEngineInstances,
+import { pageRepo, mountRepo, openForm, focusRepository } from './models/repo.js';
+import { locateEngine, pageEngines, mountEngines, mountEngineInstances,
   openProbeResults, probeAllConnections } from './models/engines.js';
 import { pagePolicies, mountPolicies } from './models/policies.js';
 import { pageMonitor, mountMonitor } from './models/monitor.js';
 
 /* ================= 数据装载 ================= */
-async function loadAll(sub) {
-  try {
-    // 顶部四数跟着 `GET /api/models` 一起回来（后端 `stats(rows)` 用的就是同一份 rows）。
-    // 所以这里不再单独要 `/api/models/stats`：那一次请求会把整张目录连同每一行的
-    // 引擎探测重算一遍，而算出来的数字必须与下面这张表逐行对得上。
-    // 老地址还在（命令行与验收脚本按它取数），只是这一页不走它了。
-    //
-    // 引擎实例只在「引擎管理」那一屏取：`GET /api/engines` 会**逐台真发 HTTP 探测**，
-    // 四个子页都取等于把没人看的那一屏也探一遍。切到别的屏时它是 null，
-    // 那一屏根本不读它。
-    // **按子页取**：四个子页各需要的东西不一样，一次全取等于每切一次标签页
-    // 都打七个接口（其中三个只有别的子页会读）。桌面端看不出来，本机接口
-    // 一慢就能感觉到"点一下标签要等一秒"。
-    //
-    // 公共底座（两个下拉的取值、状态译名、顶部四数）只有目录一条接口——
-    // 它已经带 stats，不再单独要 `/api/models/stats`（那一次会把整张目录重算一遍）。
-    //
-    // 目录**不出网**（后端 2026-11-07 起）：服务型引擎那一格在列表里是"待现查"，
-    // 要现查请按页头的「检查引擎连接」或那一行的「探测」。
-    const need = SUB_NEEDS[sub] || SUB_NEEDS[0];
-    const [catalog, manifest] = await Promise.all([api.models(), api.providerManifest()]);
-    const [providers, policies, worker, validations, engines] = await Promise.all([
-      need.providers ? api.providers() : null,
-      need.policies ? api.modelPolicies() : null,
-      need.worker && !need.process ? api.workerStatus() : null,
-      need.validations ? api.providerValidations(50) : null,
-      need.engines ? api.engines() : null,
-    ]);
-    // 兼容两种响应：后端给了 stats 就用它；万一部署的是老版本（没有这个键），
-    // 再退回单独取一次——宁可多一次请求，也不能让顶部四数空着。
-    const stats = catalog.stats || await api.modelStats();
-    // **必须逐字段写回，不能整对象重新赋值。**
-    // cache 是 shared.js 里 export let 导出的：ESM 的 import 绑定指向声明本身，
-    // 不是快照——这里若写 cache = {...}，只有本模块看到新对象，
-    // repo/engines/policies/monitor 拿到的仍是旧的空缓存（拆完第一版就是这样：
-    // 表里 0 行、概览四个数全 0，而接口明明回了 7 档）。
-    Object.assign(cache, {
-              catalog, manifest,
-              providers: providers || cache.providers || [],
-              policies: policies || cache.policies || { items: [], preference_labels: {}, no_auto_fallback: true },
-              worker: worker || cache.worker || {},
-              workerProcess: cache.workerProcess || {},
-              workerDaemon: cache.workerDaemon || {},
-              // 验证历史是分页读的（一页 + 总量），缓存里存整个对象而不是数组：
-              // 只存数组会把总量丢掉，监控页就只能说"这里有 20 条"，说不出"共多少条"。
-              validations: validations || cache.validations || { items: [], total: 0 },
-              // 整页重载＝回到第一页。翻页是模块内状态，不该跟着刷新一起漂。
-              validationPage: validations ? { before: null, pages: 0 } : cache.validationPage,
-      stats, engines,
-    });
-    return { error: '' };
-  } catch (err) {
-    // 部分失败不整页挡死：登记读不到时至少还能看能力轨。真读不到才给空态。
-    //
-    // 但**降级必须说出来**：上一版在这里造了一份"全 0"的 stats 悄悄顶上，
-    // 顶部四数就变成"已登记 0 / 可用 0 / 引擎 0"，看着像一台干净机器，
-    // 而真相是目录接口挂了。现在两条都改：造出来的 stats 带上 caliber
-    // （overviewCard 要读它，缺了会抛 TypeError 把整页钉在上一屏），
-    // 并且打上 degraded 标记，由概览卡自己挂一条黄条。
-    try {
-      const [providers, manifest] = await Promise.all([api.providers(), api.providerManifest()]);
-      cache.providers = providers; cache.manifest = manifest;
-      cache.catalog = { items: [], capabilities: {}, status_labels: {},
-                        unintegrated_engines: [] };
-      // 这几个 0 是"空位"不是"事实"：口径那一句必须跟着数字一起给，
-      // 否则界面只能猜哪一格是降级值。形状与真响应一致（键一个不少），
-      // 少一个键就会把 "undefined" 印在顶上。
-      // 这几个 0 是"空位"不是"事实"：每格的口径那一句必须跟着数字一起给。
-      // 形状与真响应逐键一致——少一个键，概览卡就会把 undefined 加到数字上。
-      const caliber = {
-        registered_total: '目录接口没读回来，这个 0 不是"没有登记"',
-        available_total: '同上：这一格现在是空位，不是真的 0',
-        engine_total: '同上：引擎数来自目录，目录没回就是 0',
-      };
-      caliber.queued = '同上：队列数来自目录，目录没回就是 0';
-      cache.stats = {
-        registered_total: 0, available_total: 0, engine_total: 0,
-        engine_params_known: 0, unintegrated_engines: [],
-        needs_attention: 0, running: 0, registered_by_capability: {},
-        degraded: err.message || String(err), caliber,
-      };
-      cache.stats.queued = 0;
-      cache.policies = { items: [], preference_labels: {}, no_auto_fallback: true };
-      cache.engines = null;
-      return { error: '' };
-    } catch (e2) {
-      return { error: e2.message || err.message };
-    }
-  }
+function validationScope(sub,signal) {
+  const { capability, backend, provider, model } = modelTarget(sub,signal) || {};
+  return sub===3 ? {capability,backend,provider,model} : {};
 }
 
+async function loadAll(sub, signal, validationTarget) {
+  const need = SUB_NEEDS[sub] || SUB_NEEDS[0];
+  const opts = {signal};
+  const missing = [];
+  // 配置与规格是共享必需项。其余请求独立降级，避免一次失败清空其他面板。
+  const required = async read => {
+    try { return await read(opts); }
+    catch (error) {
+      if (signal?.aborted || error?.status===401) throw error;
+      return read(opts);
+    }
+  };
+  const optional = (label, request) => request.catch(error => {
+    if (signal?.aborted || error?.status===401) throw error;
+    missing.push(label);
+    return null;
+  });
+  try {
+    const [catalog, manifest, providers, policies, validations, engines] = await Promise.all([
+      optional('模型目录',api.models(opts)), required(api.providerManifest), required(api.providers),
+      need.policies ? optional('调用策略',api.modelPolicies(opts)) : null,
+      need.validations ? optional('验证记录',api.providerValidations(50,null,{...validationTarget,signal})) : null,
+      need.engines ? optional('引擎实例',api.engines(opts)) : null,
+    ]);
+    if (signal?.aborted) return;
+    const stats = catalog && (catalog.stats || await optional('概览统计',api.modelStats(opts)));
+    if (signal?.aborted) return;
+    Object.assign(cache, {
+      catalog: catalog || {items:[],capabilities:{},status_labels:{},unintegrated_engines:[]},
+      manifest, providers, policies, engines,
+      stats: stats || {registered_total:'—',available_total:'—',needs_attention:'—'},
+      worker:{}, workerProcess:{}, workerDaemon:{},
+      validations:validations || {items:[],total:0,unavailable:true},
+      validationPage:{before:null,pages:0},
+    });
+    return { missing, stats, catalog, blocked: (!catalog && [0,2].includes(sub)) || (!policies && sub===2) };
+  } catch (error) { return {error}; }
+}
+
+const destinations = [
+  ['generate','生成中心',0], ['pipeline','产线中心',0],
+  ['monitor','平台监控',0], ['system-config','参数管理',2],
+];
+
+function hubLinks() {
+  const back=modelReturnLabel();
+  return `<nav class="mh-links" aria-label="模型工作区联动">
+    ${back ? `<button type="button" class="btn sm" data-mh-back>← ${escapeHtml(back)}</button>` : ''}
+    ${destinations.filter(([id]) => !['generate','pipeline'].includes(id) || store.can('job:read'))
+      .map(([id,label])=>`<button type="button" class="btn sm" data-mh-go="${id}">${label}</button>`).join('')}
+  </nav>`;
+}
 
 export default {
-  async render() {
+  async render({ signal } = {}) {
     const sub = getSub('models') ?? 0;
     this.subIndex = sub;
     if (!store.can('system:config')) {
@@ -147,24 +114,26 @@ export default {
         </div></div></section>`;
     }
 
-    if (sub === 4 || sub === 5) return `<section class="view on">
-      <div class="page-head"><h1>${sub===4?'LoRA 训练中心':SUBS[sub]}</h1><div class="right">${subChipRow(SUBS,sub)}</div></div>
+    if (sub === 4 || sub === 5) return `<section class="view on ops-studio${sub===4?' ts-studio':' sg-page'}">
+      <div class="page-head"><h1>${sub===4?'LoRA 训练中心':SUBS[sub]}</h1>
+        <button type="button" class="btn sm" aria-controls="ts-links" data-studio-nav aria-expanded="false">模型导航</button>
+        <div class="right" id="ts-links">${subChipRow(SUBS,sub)}</div></div>
       <div id="wb-panel"></div></section>`;
-    const load = await loadAll(sub);
+    const load = await loadAll(sub, signal, validationScope(sub,signal));
+    if (signal?.aborted) return;
     if (load.error) {
       return `<section class="view on">
-        <div class="page-head"><h1>模型中心</h1><p>${SUBS[sub]}</p></div>
-        <div class="card"><div class="empty">
-          <div class="empty-t">读不到模型数据</div><p>${escapeHtml(load.error)}</p>
-        </div></div></section>`;
+        <div class="page-head"><h1>模型中心</h1><p>${SUBS[sub]}</p>
+          <div class="right">${subChipRow(SUBS,sub)}</div></div>
+        <div class="card">${errorBox('模型数据', load.error)}</div></section>`;
     }
 
-    const body = sub === 0 ? pageRepo() : sub === 1 ? pageEngines()
-      : sub === 2 ? pagePolicies() : pageMonitor();
+    const body = load.blocked ? '': sub === 0 ? pageRepo() : sub === 1 ? pageEngines()
+      : sub === 2 ? pagePolicies() : pageMonitor(validationScope(sub));
     const s = cache.stats;
 
     return `
-    <section class="view on ml-center" data-ml-sub="${sub}">
+    <section class="view on ml-center" data-ml-sub="${sub}" ${load.blocked ? 'data-mh-blocked' : ''}>
       <div class="page-head">
         <div class="page-title-wrap">
           <h1>${sub === 3 ? '运行监控' : '模型中心'}</h1>
@@ -177,10 +146,11 @@ export default {
                 <li><b>四层信息架构</b>：规格住代码（清单只读）、登记管机器实例、选型定默认轨（能力轨打勾）、证据重验证（真实调用）。</li>
                 <li><b>默认轨唯一来源</b>：引擎管理中打勾项为默认执行轨；调用策略的建议轨与备用轨仅作参考，不改默认。</li>
                 <li><b>绝不自动降级</b>：本地失败绝不自动转云端，避免意外产生账单；云端视频需逐镜头显式另选。</li>
-                <li><b>验证分离原则</b>：健康只反映环境齐不齐；验证必须具备真实调用或产物验收凭据方达生产可用。</li>
+                <li><b>验证分离原则</b>：能力轨生产可用需环境检查、真实调用、产物验收全部通过，目标机基准单列。</li>
               </ul>
             </span>
           </span>
+          ${sub===0 && !load.blocked ? '<button class="btn sm mh-jump" type="button">跳到模型列表 ↓</button>' : ''}
         </div>
         <div class="right">
           ${subChipRow(SUBS, sub)}
@@ -188,10 +158,17 @@ export default {
                跳转不该占页头一等位置，已挂到概览卡「任务」那格的可点数字上。 -->
           <button class="btn" id="mc-sync-cloud">同步云端模型</button>
           <button class="btn" id="mc-check-all">检查引擎连接</button>
-          <button class="btn primary" id="mc-add">登记模型</button>
+          <button class="btn${sub === 0 ? ' primary' : ''}" id="mc-add" ${load.catalog ? '' : 'disabled title="请先重新读取模型目录"'}>登记模型</button>
         </div>
       </div>
-      ${sub === 3 ? '' : overviewCard(s)}
+      ${sub===3 || !load.stats ? hubLinks() : overviewCard(s,hubLinks())}
+      ${load.missing.length ? `<div class="mh-notice" role="status">${load.missing.join('、')}暂时无法读取
+        <button type="button" class="btn sm" data-mh-retry>重新读取</button></div>` : ''}
+      <div class="mh-notice" data-mh-snapshot hidden role="status">
+        <span>连接检查已结束。实例与目录为上次读取的快照，请保存修改后更新。</span>
+        <button type="button" class="btn sm" data-mh-refresh>更新页面</button>
+      </div>
+      <div class="mh-notice" data-mh-miss hidden role="status"></div>
       ${body}
       ${MODALS}
     </section>`;
@@ -199,7 +176,45 @@ export default {
 
   mount(root, signal) {
     bindSubChips(root, sub => gotoEntry({ module: 'models', sub }));
-    if (root.querySelector('#wb-panel')) return mountWorkbench(root, getSub('models') === 4);
+    if (root.querySelector('#wb-panel')) {
+      const navigation=root.querySelector('[data-studio-nav]');
+      navigation.onclick=()=>{
+        const expanded=navigation.getAttribute('aria-expanded')!=='true';
+        navigation.setAttribute('aria-expanded',String(expanded));
+        navigation.parentElement.classList.toggle('ts-nav-open',expanded);
+      };
+      return getSub('models')===5?mountStorage(root,signal):mountWorkbench(root);
+    }
+
+    const sub = getSub('models') ?? 0;
+    const target = modelTarget(sub);
+    const user = store.user;
+    const pid = store.currentId, episode = store.currentEpisodeId;
+    const active = () => !signal?.aborted && user===store.user && store.can('system:config')
+      && pid===store.currentId && episode===store.currentEpisodeId;
+    const refresh = () => {
+      if (!active()) return;
+      if (target) return openModelTarget(target);
+      return gotoEntry({module:'models',sub});
+    };
+    if (!root.querySelector('[data-ml-sub]')) {
+      bindRetryButtons(root, refresh);
+      return;
+    }
+
+    root.querySelector('[data-mh-back]')?.addEventListener('click',modelReturn);
+    root.querySelector('[data-mh-retry]')?.addEventListener('click',refresh);
+    root.querySelectorAll('[data-mh-go]').forEach(btn=>btn.onclick=()=>{
+      const [, , next] = destinations.find(([id])=>id===btn.dataset.mhGo);
+      if (active()) gotoEntry({module:btn.dataset.mhGo,sub:next});
+    });
+
+    const disclose=root.querySelector('.mh-disclose');
+    disclose?.addEventListener('click',()=>{
+      const next=disclose.getAttribute('aria-expanded')!=='true';
+      disclose.setAttribute('aria-expanded',String(next));
+      disclose.querySelector('[data-mh-toggle]').textContent=next ? '收起' : '展开';
+    });
 
     /* ---------- 概览带：四个数点得下去（一处派发，四个子页都在顶部） ----------
        registered／available／attention 的行在模型仓库那张表里：当前就在
@@ -234,19 +249,21 @@ export default {
     root.querySelector('#mc-add')?.addEventListener('click', () => openForm(null));
     root.querySelector('#mc-sync-cloud')?.addEventListener('click', async () => {
       const btn = root.querySelector('#mc-sync-cloud');
-      if (!btn) return;
+      if (!btn || btn.disabled || !active()) return;
       btn.disabled = true;
       const oldText = btn.textContent;
       btn.textContent = '同步中…';
       try {
+        if (!await confirmDanger({title:'同步云端模型目录？',
+          body:'将访问已配置的供应商，自动登记并启用新模型，清理已退役的云端登记。不会发起生成或更改默认轨。',
+          okText:'确认同步'}) || !active()) return;
         const res = await api.syncCloudModels(true);
-        const regN = res.registered ?? res.added ?? 0;
-        const delN = res.deleted ?? res.removed_retired ?? 0;
-        const msg = `云端模型同步完成（${res.source || 'cloud'}）：自动登记并启用 ${regN} 个，清理过时模型 ${delN} 个，当前共 ${res.total ?? 0} 个`;
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: 'ok' } }));
-        window.dispatchEvent(new CustomEvent('app:refresh'));
+        if (!active()) return;
+        if (res.source==='no_key') return alertNotify('未配置云端密钥。请先到参数管理配置供应商。','warn');
+        alertNotify(`同步目录 ${res.total} 档，新增登记 ${res.registered} 档，清理退役登记 ${res.deleted} 档。`,'ok');
+        if (sub===0) window.dispatchEvent(new CustomEvent('app:refresh'));
       } catch (err) {
-        alertNotify(`同步云端模型失败：${err.message || err}`, 'err');
+        if (active()) alertNotify(`同步云端模型失败：${err.message || err}`, 'err');
       } finally {
         if (btn.isConnected) {
           btn.disabled = false;
@@ -257,9 +274,11 @@ export default {
     root.querySelector('#mc-goto-monitor')?.addEventListener('click', () => {
       gotoEntry({ module: 'models', sub: 3 });
     });
+    let refreshTracks;
+    root.querySelector('[data-mh-refresh]').onclick=refresh;
     root.querySelector('#mc-check-all')?.addEventListener('click', async () => {
       const filled = cache.providers.filter((r) => r.provider);
-      if (!filled.length) { alertNotify('十条能力轨都还没填 provider，没有可检查的对象。', 'warn'); return; }
+      if (!active()) return;
       const btn = root.querySelector('#mc-check-all');
       btn.disabled = true;
 
@@ -278,27 +297,26 @@ export default {
           handle.update(engineList, cloudRows);
         }
 
-        // 十条能力轨的环境检查留痕**全并发在后台跑**，绝不阻塞用户读弹窗。
-        // 原来是 for-await 串行十次 HTTP（~1 秒），现在 ~100 ms 全部发出。
-        // 留痕只写库不改配置，并发无冲突。
-        Promise.all(
-          filled.map((r) => api.validateProvider({
-            capability: r.capability, backend: r.backend,
-            provider: r.provider, kind: 'env_check',
-          }))
-        ).then(() => {
-          // 留痕写完后静默刷新页面数据，让概览卡的数字与时间戳更新。
-          // 弹窗已挂在 body 上，不受 app:refresh 重绘影响。
-          window.dispatchEvent(new CustomEvent('app:refresh'));
-        }).catch(() => {
-          // 留痕失败不影响弹窗展示，静默忽略
-        });
+        if (!active()) return;
+        const writes = await Promise.allSettled(filled.map(r=>api.validateProvider({
+          capability:r.capability, backend:r.backend, provider:r.provider, model:r.model||'',
+          match_target:true, kind:'env_check',
+        })));
+        const failed=writes.filter(row=>row.status==='rejected').length;
+        if (!active()) return;
+        root.querySelector('[data-mh-snapshot]').hidden=false;
+        if (refreshTracks && filled.length) {
+          try { await refreshTracks(); } catch {
+            if (active()) alertNotify('读取最新验证摘要失败，请保存修改后更新页面。','err');
+          }
+        }
+        if (active() && failed) alertNotify(`${failed} 条能力轨未能登记环境检查，请刷新核对配置。`,'warn');
       } catch (err) {
         // 探测主请求失败：骨架屏替换为错误提示
         if (handle.isAlive()) {
-          handle.update({ items: [], service_engines: [] }, []);
+          handle.update({items:[], failed:true}, null);
         }
-        alertNotify(`引擎探测失败：${err.message}`, 'err');
+        if (active()) alertNotify(`引擎探测失败：${err.message}`, 'err');
       }
       btn.disabled = false;
     });
@@ -313,14 +331,29 @@ export default {
       bindModalDismiss(m, () => closeModal(m));
     });
 
-    const sub = getSub('models') ?? 0;
-    if (sub === 0) mountRepo(root,signal);
-    // 引擎管理子页只挂自己的两块。运行时路径与供应商密钥已搬到
-    // 「系统设置 · 参数管理」（2026-11-11），挂载点也跟着搬走了——
-    // 留在这一页会挂到一个不存在的卡上（querySelector 返回 null，静默跳过），
-    // 看起来"没报错"，实际是两块配置都不响应。
-    if (sub === 1) { mountEngines(root); mountEngineInstances(root); }
-    if (sub === 2) mountPolicies(root);
-    if (sub === 3) return mountMonitor(root);
+    if (root.querySelector('[data-mh-blocked]')) return;
+    let found = true;
+    if (sub===0) {
+      mountRepo(root,signal);
+      root.querySelector('.mh-jump').onclick=()=>{
+        const first=[...root.querySelectorAll('#repo-rows [data-select]')].find(el=>el.getClientRects().length);
+        const focus=first || root.querySelector('#repo-search');
+        focus.focus({preventScroll:true});
+        (first?.closest('tr') || focus).scrollIntoView({block:'start'});
+      };
+      if (target) found = focusRepository(root,target);
+    }
+    if (sub===1) {
+      refreshTracks=mountEngines(root,signal);
+      mountEngineInstances(root);
+      if (target) found = locateEngine(root,target);
+    }
+    if (sub===2) mountPolicies(root,signal);
+    if (sub===3) return mountMonitor(root,signal,validationScope(sub));
+    if (!found) {
+      const msg=root.querySelector('[data-mh-miss]');
+      msg.hidden=false;
+      msg.textContent='当前清单中找不到对应的模型、实例或能力轨，请核对原记录。';
+    }
   },
 };

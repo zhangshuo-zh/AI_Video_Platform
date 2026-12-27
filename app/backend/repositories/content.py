@@ -925,6 +925,30 @@ class VariantRepository:
             return conn.execute("SELECT * FROM asset_variant WHERE id = ?",
                                 (variant_id,)).fetchone()
 
+    def swap_adjacent(self, asset_id: int, variant_id: int, other_id: int,
+                      expected: int, other_expected: int) -> sqlite3.Row | None:
+        """仅在同一资产的展示顺序中换相邻两项。过期、越界或非相邻请求均不写入。"""
+        with transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, sort_order FROM asset_variant WHERE asset_id = ? ORDER BY sort_order, id",
+                (asset_id,)).fetchall()
+            indices = {row["id"]: i for i, row in enumerate(rows)}
+            i, j = indices.get(variant_id), indices.get(other_id)
+            if (i is None or j is None or abs(i - j) != 1 or rows[i]["sort_order"] != expected
+                    or rows[j]["sort_order"] != other_expected):
+                return None
+            changes = [(other_expected, variant_id), (expected, other_id)]
+            # 历史导入允许同号。只交换数字可能不动，或意外越过第三行。
+            if any(r["sort_order"] in (expected, other_expected)
+                   and r["id"] not in (variant_id, other_id) for r in rows) or expected == other_expected:
+                rows[i], rows[j] = rows[j], rows[i]
+                changes = [(n, row["id"]) for n, row in enumerate(rows, 1) if row["sort_order"] != n]
+            conn.executemany(
+                "UPDATE asset_variant SET sort_order = ?, updated_at = datetime('now','localtime') WHERE id = ?",
+                changes)
+            touch(conn, "asset", asset_id)
+            return self.get(variant_id)
+
     def delete(self, variant_id: int) -> sqlite3.Row | None:
         """删记录，并把被删的那行还回去。
 

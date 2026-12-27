@@ -2,28 +2,28 @@
  * 应用入口：侧栏、命令面板、项目选择器、启动流程。
  * 页面内容全部由 router + views 负责，这里只管壳。
  */
+import { clearFieldError, fieldError } from './ui/form-feedback.js';
 import { preparation } from './workspace/preparation.js';
+import { followOverlayArea } from './ui/visual-area.js';
+import { setupModuleSheet } from './ui/module-sheet.js';
 import { mountHelpTips } from './help-tips.js';
+import { guardEdit, resetUnloadChecks } from './edit-session.js';
+import { clearTemporary, hasTemporaryDrafts } from './studio/memory.js';
+import { commandSearch } from './studio/search.js';
+import { applyPreferences, preferences } from './studio/preferences.js';
 import { MODULES, subIcon } from './modules.js';
 import { store } from './store.js';
 import { api } from './api.js';
 import { gotoEntry } from './goto.js';
-import { canVisit as allowed, renderView as goView, refreshView, refreshForCurrentMount, closeDesktopSession } from './router.js';
-import { escapeHtml, announce, setInert } from './util.js';
-import { applyPicks, restorePicks } from './pick.js';
+import { canVisit as allowed, renderView as goView, refreshView, refreshForCurrentMount, suspendSession, resumeSession } from './router.js';
+import { escapeHtml, announce, setInert, confirmDanger } from './util.js';
+import { applyPicks, restorePicks, watchPicks } from './pick.js';
 import { mountNotifications, stopNotifications } from './notifications.js';
 import { setupRightQueueDock } from './right-dock.js';
 
 /* ---------------- worker 状态条 ---------------- */
 
-/** 侧栏两行状态一起画：worker 点＋文字、队列点＋文字。
- *
- * 顶栏那颗 worker 胶囊 2026-11-07 撤了：左下角已经有同名同状态的一行，
- * 同一件事摆两处，人还得想「这俩是不是不一样」。侧栏这一份更全（还带点），
- * 所以留侧栏、撤顶栏。
- *
- * 读不到状态就保持「未接入」——不拿 0 冒充「队列空闲」。
- */
+// 顶栏只显示后端已确认的状态。详情按需读取。
 let workerSpoken = null;      // 上一次播报过的 worker/队列口径
 let workerOnlineSpoken = null;
 
@@ -31,68 +31,31 @@ function paintWorker() {
   const w = store.worker;
   const dot = document.getElementById('worker-dot');
   const label = document.getElementById('worker-label');
-  const queueDot = document.getElementById('queue-dot');
   const queue = document.getElementById('queue-label');
-  if (!dot || !label) return;
-
-  if (store.workerError) {
-    dot.className = 'dot idle';
-    label.textContent = 'worker 状态读取失败';
-    label.title = store.workerError;
-    if (queue) queue.textContent = '队列 状态待更新';
-    if (queueDot) queueDot.className = 'dot idle';
-    return;
+  const status = document.getElementById('worker-status');
+  const trigger = document.getElementById('queue-toggle');
+  const q = w?.queue;
+  const known = !store.workerError && w?.online != null;
+  const online = known && w.online;
+  const alerts = known ? w.alerts?.length || 0 : 0;
+  label.textContent = !known ? '状态待更新' : alerts ? `${alerts} 条告警` : online ? 'Worker 在线' : 'Worker 离线';
+  status.title = `运行监控 · ${store.workerError || label.textContent}`;
+  status.setAttribute('aria-label', status.title);
+  dot.className = 'dot ' + (alerts ? 'warning' : online ? 'live' : 'idle');
+  const counted = known && Number.isFinite(q?.queued) && Number.isFinite(q?.running);
+  const total = counted ? q.queued + q.running : null;
+  const summary = counted ? `运行 ${q.running} · 等待 ${q.queued}` : '状态待更新';
+  queue.textContent = counted ? (total > 99 ? '99+' : total) : '—';
+  trigger.title = `队列 · ${summary}`;
+  trigger.setAttribute('aria-label', trigger.title);
+  trigger.dataset.busy = String(total > 0);
+  if (!counted) return;
+  const spoken = label.textContent + '|' + summary;
+  if (workerSpoken !== null && workerSpoken !== spoken) {
+    announce(label.textContent + '，' + summary, online !== workerOnlineSpoken);
   }
-  label.title = '';
-  const online = !!w?.online;
-  dot.className = 'dot ' + (online ? 'live' : 'idle');
-  label.textContent = online ? '本地 worker 在线' : '本地 worker 未接入';
-
-  if (queue) {
-    const q = w?.queue || { queued: 0, running: 0 };
-    const busy = (q.queued + q.running) > 0;
-    queue.textContent = busy
-      ? `队列 等待 ${q.queued} · 运行 ${q.running}`
-      : '队列 空闲';
-    // 队列那行的点：有活就亮，空闲就灰着。它与 worker 点说的不是一件事
-    // （worker 在不在线 vs 队列有没有活），所以各用各的，不合并。
-    if (queueDot) queueDot.className = 'dot ' + (busy ? 'live' : 'idle');
-
-    // 一句话口径：worker 在不在 + 队列几个等、几个跑。变化与否比这一串就够了。
-    const spoken = (online ? '在线' : '未接入') + '|' + q.queued + '|' + q.running;
-
-    // 读屏那边只播"变了"的那一下：这函数每 20 秒被轮询叫一次，
-    // 每轮都念一遍"队列 空闲"会把人烦到把读屏关掉——那比不播还糟。
-    // 首帧（workerSpoken 还是 null）也不播：页面刚打开就念一句
-    // "worker 在线"是噪音，这一行本来就写在侧栏上让人自己看。
-    if (workerSpoken !== null) {
-      if (online !== workerOnlineSpoken) {
-        announce(online ? '本地 worker 已连接' : '本地 worker 已断开', true);
-      } else if (workerSpoken !== spoken) {
-        // 队列数变了通常正是"有活开跑了"或"跑完了"，是人想知道的那一下
-        announce(busy ? `队列有活：等待 ${q.queued}，运行 ${q.running}` : '队列已空闲');
-      }
-    }
-    workerSpoken = spoken;
-    workerOnlineSpoken = online;
-  }
-
-  // 同步右侧边缘感应条与实时队列浮窗头部状态
-  const rEdge = document.getElementById('right-dock-edge');
-  const rdDot = document.getElementById('rd-worker-dot');
-  const rdLabel = document.getElementById('rd-worker-label');
-  const rdStats = document.getElementById('rd-stats');
-  const q = w?.queue || { queued: 0, running: 0 };
-  const busy = (q.queued + q.running) > 0;
-  if (rEdge) rEdge.dataset.busy = busy ? 'true' : 'false';
-  if (rdDot) rdDot.className = 'dot ' + (online ? 'live' : 'idle');
-  if (rdLabel) rdLabel.textContent = online ? '在线' : '离线';
-  const procsActive = document.querySelector('#rd-tabs [data-rd-tab="procs"].on');
-  if (rdStats && !procsActive) {
-    rdStats.innerHTML = busy
-      ? `<span class="pill blue">运行中 ${q.running}</span><span class="pill">排队 ${q.queued}</span>`
-      : `<span class="pill">队列空闲</span>`;
-  }
+  workerSpoken = spoken;
+  workerOnlineSpoken = online;
 }
 
 /* ---------------- 侧栏 ---------------- */
@@ -116,7 +79,7 @@ function buildNav() {
       // 真 <button>：Tab 能停、Enter／空格直接触发（浏览器自带，不用另写激活逻辑）。
       // 原来是 <div> 且只监听 click——键盘用户整条侧栏一个入口都进不去，
       // 读屏也只把它当成一段普通文字。
-      const item = `<button type="button" class="nav-item" data-v="${m.id}" data-label="${escapeHtml(m.label)}" aria-label="${escapeHtml(m.label)}"><span class="nav-ico" aria-hidden="true"><svg><use href="#${m.icon}"/></svg></span><span class="nav-lbl">${m.label}</span></button>`;
+      const item = `<button type="button" class="nav-item" data-v="${m.id}" title="${escapeHtml(m.label)}" data-short="${escapeHtml(m.short || m.label.slice(0, 2))}" data-label="${escapeHtml(m.label)}" aria-label="${escapeHtml(m.label)}"><span class="nav-ico" aria-hidden="true"><svg><use href="#${m.icon}"/></svg></span><span class="nav-lbl">${m.label}</span></button>`;
       if (!m.subs.length) return item;
       const subs = m.subs
         .map((s, i) => `<button type="button" class="sub${i === 0 ? ' on' : ''}"><span class="sub-ico" aria-hidden="true"><svg><use href="#${subIcon(m.id, s)}"/></svg></span>${s}</button>`).join('');
@@ -144,7 +107,11 @@ function goHashView(event) {
     return goView(view, options);
   }
   if (view === rawView && rawSub !== undefined && rawSub !== '') options.sub = Number(rawSub);
-  // a57 这种写法：只有数字部分认，别的都当没给（粘错地址不该渲染出一个空详情壳）
+  // 文档与作业的数字编号可能相同，文档地址只在审核的文档页接受。
+  const reviewDoc = view === 'review' && rawSub === '0' && /^adoc-([1-9]\d*)$/.exec(deep || '');
+  if (reviewDoc && Number.isSafeInteger(Number(reviewDoc[1]))) {
+    options.param = 'doc-' + reviewDoc[1];
+  }
   if (view === rawView && ((/^a[1-9]\d*$/.test(rawDeep || '') && Number.isSafeInteger(Number(rawDeep.slice(1)))) || (view === 'assets' && rawDeep === 'anew'))) {
     options.param = rawDeep === 'anew' ? 'new' : Number(rawDeep.slice(1));
   }
@@ -171,14 +138,14 @@ function bindNav() {
   });
   // 方向键在导航项之间移动焦点（与顶栏菜单、通知菜单同一套键盘行为）。
   // 列表只收"此刻真能聚焦"的那些：收起的二级项在 CSS 里是 visibility:hidden
-  // （Dock 模式全部、固定展开里非当前模块的那几组），浏览器本来就不会把焦点
+  // （紧凑模式全部、展开时非当前模块的那几组），浏览器本来就不会把焦点
   // 给它们，方向键也不该撞进去。Home／End 到两端，到头不循环。
   // Tab 照常，不拦——方向键只是给"不想一路 Tab"的人抄的近路。
   nav.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp'
         && e.key !== 'Home' && e.key !== 'End') return;
     const entries = [...nav.querySelectorAll('.nav-item, .nav-sub .sub')]
-      .filter((el) => getComputedStyle(el).visibility !== 'hidden');
+      .filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
     const at = entries.indexOf(document.activeElement);
     if (at < 0) return;
     const next = e.key === 'Home' ? 0
@@ -210,11 +177,16 @@ function openProjMenu() {
   const list = store.activeProjects;
   if (!list.length) return;
   const menu = document.getElementById('proj-menu');
+  const seen = new Set(), duplicates = new Set();
+  for (const p of list) {
+    if (seen.has(p.name)) duplicates.add(p.name);
+    seen.add(p.name);
+  }
   menu.innerHTML = list.map((p) => `
     <div class="pm-item" role="option" data-id="${p.id}"
          aria-selected="${p.id === store.currentId}">
       <span class="pm-tick">${p.id === store.currentId ? TICK : ''}</span>
-      <span class="pm-name">${escapeHtml(p.name)}</span>
+      <span class="pm-name" title="${escapeHtml(p.name)} · #${p.id}">${duplicates.has(p.name) ? `#${p.id} · ` : ''}${escapeHtml(p.name)}</span>
       <span class="pm-meta">${p.episode_count} 集 · ${p.shot_count} 镜 · ${p.asset_count} 资产</span>
     </div>`).join('');
   const items = pmItems();
@@ -223,6 +195,7 @@ function openProjMenu() {
   menu.hidden = false;
   document.getElementById('proj-pick').setAttribute('aria-expanded', 'true');
   document.getElementById('proj-pick').classList.add('open');
+  items[pmIndex]?.scrollIntoView({ block:'nearest' });
 }
 
 function closeProjMenu(returnFocus) {
@@ -247,7 +220,9 @@ function moveProjMenu(step) {
 
 function chooseProject(el) {
   closeProjMenu(true);
-  store.select(Number(el.dataset.id));
+  const id = Number(el.dataset.id);
+  if (id === store.currentId && !store.switchingProject) return;
+  if (store.activeProjects.some(p => p.id === id)) store.select(id);
 }
 
 function setupProjPick() {
@@ -311,51 +286,90 @@ function paintEpisode() {
   if (!btn || !label) return;
   const ep = store.currentEpisode;
   label.textContent = ep ? `第 ${ep.seq} 集` : '未选集';
+  const name = document.getElementById('cur-episode-title');
+  const title = ep?.title?.trim();
+  if (name) name.textContent = title ? `· ${title}` : '';
+  const full = title ? `${label.textContent} · ${title}` : label.textContent;
+  btn.setAttribute('aria-label', `切换当前集，${full}`);
   const has = (store.episodes || []).length;
   btn.disabled = !store.currentId || has === 0;
   btn.title = !store.currentId ? '先选一个项目'
     : has === 0 ? '这个项目还没有集，去创作中心建一集'
-      : '切换当前集';
+      : `切换当前集 · ${full}`;
 }
 
-function closeEpMenu(returnFocus) {
-  const menu = document.getElementById('ep-menu');
-  const btn = document.getElementById('ep-pick');
-  if (!menu || menu.hidden) return;
-  menu.hidden = true;
-  btn.setAttribute('aria-expanded', 'false');
-  if (returnFocus) btn.focus();
-}
+/** 顶栏两种选择器共用方向键和归焦。移动焦点不改当前值，只有激活才提交。 */
+function bindTopMenu(btn, menu, render, choose) {
+  const rows = () => [...menu.querySelectorAll('.pm-item')];
+  const close = (restore = false) => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    if (restore) btn.focus({ preventScroll: true });
+  };
+  const open = (last = false) => {
+    render();
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    const items = rows();
+    const current = last ? items.at(-1) : menu.querySelector('[aria-selected="true"]') || items[0];
+    current?.focus();
+  };
 
-function openEpMenu() {
-  const menu = document.getElementById('ep-menu');
-  const btn = document.getElementById('ep-pick');
-  const list = store.episodes || [];
-  menu.innerHTML = list.map((e) => `
-    <div class="pm-item${e.id === store.currentEpisodeId ? ' on' : ''}" role="option"
-         data-id="${e.id}" tabindex="-1">第 ${e.seq} 集${e.title ? ' · ' + escapeHtml(e.title) : ''}</div>`).join('')
-    || '<div class="pm-empty">这个项目还没有集</div>';
-  menu.hidden = false;
-  btn.setAttribute('aria-expanded', 'true');
+  btn.addEventListener('click', () => menu.hidden ? open() : close(true));
+  btn.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    if (menu.hidden) open(e.key === 'ArrowUp');
+  });
+  menu.addEventListener('click', e => {
+    const item = e.target.closest('.pm-item');
+    if (!item || menu.hidden) return;
+    close(true);
+    choose(item);
+  });
+  menu.addEventListener('keydown', e => {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Tab') return close(true);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      return close(true);
+    }
+    const item = e.target.closest('.pm-item');
+    if (!item) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!e.repeat) item.click();
+      return;
+    }
+    const items = rows();
+    const at = items.indexOf(item);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    items[(to + items.length) % items.length]?.focus();
+  });
+  const outside = e => {
+    if (!btn.contains(e.target) && !menu.contains(e.target)) close();
+  };
+  document.addEventListener('click', outside, true);
+  document.addEventListener('focusin', outside);
 }
 
 function setupEpPick() {
   const btn = document.getElementById('ep-pick');
   const menu = document.getElementById('ep-menu');
   if (!btn || !menu) return;
-  btn.addEventListener('click', () => { menu.hidden ? openEpMenu() : closeEpMenu(true); });
-  menu.addEventListener('click', (e) => {
-    const it = e.target.closest('.pm-item');
-    if (!it) return;
-    closeEpMenu(true);
-    store.selectEpisode(Number(it.dataset.id));
-  });
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#ep-pick') && !e.target.closest('#ep-menu')) closeEpMenu(false);
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !menu.hidden) closeEpMenu(true);
-  });
+  bindTopMenu(btn, menu, () => {
+    menu.innerHTML = store.episodes.map(e => {
+      const current = e.id === store.currentEpisodeId;
+      return `<div class="pm-item${current ? ' on' : ''}" role="option" aria-selected="${current}"
+        data-id="${e.id}" tabindex="-1">
+        <span class="pm-tick">${current ? TICK : ''}</span>
+        <span class="pm-name">第 ${e.seq} 集${e.title ? ' · ' + escapeHtml(e.title) : ''}</span></div>`;
+    }).join('');
+  }, row => store.selectEpisode(Number(row.dataset.id)));
 }
 
 /* ---------------- 轻提示 ----------------
@@ -381,13 +395,33 @@ const TOAST_TTL = 3000;   // 非失败类的自动消失时长（3 秒）
 let toastHost = null;
 
 function ensureToastHost() {
-  if (toastHost && document.body.contains(toastHost)) return toastHost;
-  toastHost = document.createElement('div');
-  toastHost.className = 'toast-host';
-  toastHost.id = 'toast-host';
-  document.body.appendChild(toastHost);
+  // 原生模态框会让 body 中其余节点不可交互，单纯提高 z-index 无效。
+  const selector = CSS.supports('selector(dialog:modal)') ? 'dialog:modal' : 'dialog[open]';
+  const dialog = document.activeElement?.closest(selector) || [...document.querySelectorAll(selector)].at(-1);
+  const parent = dialog || document.body;
+  if (!toastHost) {
+    toastHost = document.createElement('div');
+    toastHost.className = 'toast-host';
+    toastHost.id = 'toast-host';
+  }
+  if (toastHost.parentNode !== parent) {
+    parent.appendChild(toastHost);
+    if (dialog) {
+      toastHost.setAttribute('aria-live', 'polite');
+      dialog.addEventListener('close', () => {
+        if (toastHost.parentNode === dialog && !dialog.open) ensureToastHost();
+      }, { once: true });
+    } else toastHost.removeAttribute('aria-live');
+  }
   return toastHost;
 }
+
+const TOAST_GLYPH = {
+  ok: '<path d="m5 12 4 4L19 6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.2"/>',
+  warn: '<path d="M12 3 2 20h20L12 3Zm0 6v4m0 3v.2"/>',
+  err: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/>',
+};
 
 function toastDismiss(el) {
   if (!el || el.dataset.leaving || !el.isConnected) return;
@@ -411,7 +445,15 @@ function toastDismiss(el) {
   setTimeout(finish, 280);
 }
 
+function toastPause(el) {
+  clearTimeout(Number(el.dataset.timer));
+  delete el.dataset.timer;
+}
+
 function toastArmTimer(el) {
+  toastPause(el);
+  if (el.dataset.leaving || !el.isConnected || el.matches(':focus-within')
+      || (matchMedia('(hover: hover)').matches && el.matches(':hover'))) return;
   el.dataset.timer = String(setTimeout(() => toastDismiss(el), TOAST_TTL));
 }
 
@@ -419,7 +461,7 @@ function toastTrim(host) {
   const items = [...host.querySelectorAll('.toast-item')].filter((el) => !el.dataset.leaving);
   while (items.length > TOAST_MAX) {
     // 先挤最老的非失败条目；清一色失败条目时再挤最老那条
-    const idx = items.findIndex((el) => el.dataset.kind !== 'err');
+    const idx = items.slice(0, -1).findIndex((el) => el.dataset.kind !== 'err');
     const victim = items.splice(idx >= 0 ? idx : 0, 1)[0];
     if (victim) {
       if (victim.dataset.timer) clearTimeout(Number(victim.dataset.timer));
@@ -438,7 +480,7 @@ function prefixOf(kind) {
 function toast(text, kind = 'info') {
   const body = String(text || '').trim();
   if (!body) return;
-  const k = TOAST_TONE[kind] ? kind : 'info';
+  const k = Object.hasOwn(TOAST_TONE, kind) ? kind : 'info';
   const host = ensureToastHost();
 
   // 同文案合并计数：批量失败的 5 条原因常常一字不差——那不是 5 个问题，
@@ -449,9 +491,8 @@ function toast(text, kind = 'info') {
     el.dataset.count = String(n);
     const badge = el.querySelector('.toast-count');
     if (badge) { badge.textContent = `x${n}`; badge.hidden = n < 2; }
-    if (el.dataset.timer) clearTimeout(Number(el.dataset.timer));
-    delete el.dataset.timer;
     if (k !== 'err') toastArmTimer(el);
+    host.scrollTop += el.getBoundingClientRect().top - host.getBoundingClientRect().top;
     // 合并了也要出声：屏幕上数字从 x1 变 x2，读屏若不说话，
     // 用耳朵的人会以为只发生了一次。这里**强制**重播，
     // 因为同文同义、普通去重会把它当重复吞掉。
@@ -464,15 +505,27 @@ function toast(text, kind = 'info') {
   el.dataset.kind = k;
   el.dataset.text = body;
   el.dataset.count = '1';
-  el.innerHTML = '<span class="toast-text"></span>'
+  el.setAttribute('role', 'group');
+  el.setAttribute('aria-label', { ok: '成功', info: '信息', warn: '提醒', err: '错误' }[k]);
+  el.innerHTML = `<svg class="toast-icon" viewBox="0 0 24 24" aria-hidden="true">${TOAST_GLYPH[k]}</svg>`
+    + '<span class="toast-text"></span>'
     + '<span class="toast-count" hidden></span>'
     + '<button class="toast-x" type="button" aria-label="关闭">&times;</button>';
   el.querySelector('.toast-text').textContent = body;   // 调用方给什么显示什么
   el.addEventListener('click', (e) => {
     if (e.target.closest('.toast-x')) toastDismiss(el);
   });
+  if (k !== 'err') {
+    el.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') toastPause(el); });
+    el.addEventListener('pointerleave', () => toastArmTimer(el));
+    el.addEventListener('focusin', () => toastPause(el));
+    el.addEventListener('focusout', () => queueMicrotask(() => toastArmTimer(el)));
+  }
   host.appendChild(el);
   toastTrim(host);
+  host.scrollTop = host.scrollHeight;
+  const message = el.querySelector('.toast-text');
+  if (message.scrollHeight > message.clientHeight) message.tabIndex = 0;
   if (k !== 'err') toastArmTimer(el);   // 失败不自动消失：人得有机会读完
 
   // 读屏：轻提示是**新增信息**，得念出来。
@@ -489,7 +542,11 @@ function toast(text, kind = 'info') {
 let lastLoginPassword = '';   // 强制改密时拿它当"原密码"，省得再输一遍
 let appStarted = false;
 
+let dismissPalette;
 function showGate(mode, note = '') {
+  clearFieldError(document.getElementById('gate-form'));
+  dismissPalette?.(false);
+  closeProjMenu(false);
   const gate = document.getElementById('gate');
   const login = document.getElementById('gate-login');
   const pwd = document.getElementById('gate-password');
@@ -512,10 +569,12 @@ function showGate(mode, note = '') {
   // 导航项改成真按钮之后这条路更容易撞上（键盘用户从登录框按 Tab 会走进背后的
   // 侧栏与顶栏）。把 .app 整块锁成 inert，焦点才只留在闸门里。
   setInert(document.querySelector('.app'), 'gate', true);
-  (mode === 'login' ? document.getElementById('gate-user') : document.getElementById('gate-new')).focus();
+  gate.scrollTop = 0;
+  document.getElementById(mode === 'login' ? 'gate-user' : needOld ? 'gate-old' : 'gate-new').focus();
 }
 
 function hideGate() {
+  clearFieldError(document.getElementById('gate-form'));
   document.getElementById('gate').hidden = true;
   setInert(document.querySelector('.app'), 'gate', false);
   ['gate-pass', 'gate-old', 'gate-new', 'gate-new2']
@@ -536,6 +595,7 @@ function renderUserChip() {
   const btn = document.getElementById('user-btn');
   btn.textContent = (u.display_name || u.username).slice(0, 1);
   btn.title = `${u.display_name}（${u.username}）`;
+  btn.setAttribute('aria-label', `账户，${btn.title}`);
 }
 
 async function submitLogin() {
@@ -543,10 +603,20 @@ async function submitLogin() {
   const passEl = document.getElementById('gate-pass');
   const errEl = document.getElementById('gate-err');
   const btn = document.getElementById('gate-submit');
+  if (btn.disabled) return;
+  clearFieldError(btn.form);
   errEl.hidden = true;
+  if (!userEl.value.trim()) return fieldError(userEl, '请输入用户名。', errEl);
+  if (!passEl.value) return fieldError(passEl, '请输入密码。', errEl);
   btn.disabled = true;
   try {
     const me = await api.login(userEl.value.trim(), passEl.value);
+    // 过期后换账号时重新建立模块状态，不让前一账号的草稿和缓存进入新会话。
+    if (store.user && store.user.id !== me.user.id) {
+      btn.disabled = false;
+      location.reload();
+      return;
+    }
     lastLoginPassword = passEl.value;
     store.setSession(me);
   } catch (err) {
@@ -576,19 +646,18 @@ async function submitChangePassword() {
   const btn = document.getElementById('gate-psave');
   const needsOld = !document.getElementById('gate-old-wrap').hidden;
 
+  if (btn.disabled) return;
+  clearFieldError(btn.form);
   errEl.hidden = true;
+  const invalid = (field, message, related) => {
+    fieldError(field, message, errEl, related);
+    shakeGate();
+  };
+  if (needsOld && !oldEl.value) return invalid(oldEl, '请输入原密码。');
   const length = Array.from(newEl.value).length;
-  if (length < 6 || length > 64) {
-    errEl.textContent = '新密码须为 6 至 64 个字符';
-    errEl.hidden = false;
-    shakeGate();
-    return;
-  }
+  if (length < 6 || length > 64) return invalid(newEl, '新密码须为 6 至 64 个字符。');
   if (newEl.value !== new2El.value) {
-    errEl.textContent = '两次输入的新密码不一样';
-    errEl.hidden = false;
-    shakeGate();
-    return;
+    return invalid(new2El, '两次输入的新密码不一样，请重新核对。', [newEl]);
   }
 
   btn.disabled = true;
@@ -618,115 +687,171 @@ function setupGate() {
     else submitChangePassword();
   });
   // 只有"主动改密"才给取消——强制改密没有退路，取消就得回到登录
-  document.getElementById('gate-pcancel').addEventListener('click', hideGate);
+  document.getElementById('gate-pcancel').addEventListener('click', () => {
+    hideGate();
+    document.getElementById('user-btn').focus({ preventScroll: true });
+  });
 }
 
 function bindUserMenu() {
   const btn = document.getElementById('user-btn');
   const menu = document.getElementById('user-menu');
-  const close = () => {
-    menu.hidden = true;
-    btn.setAttribute('aria-expanded', 'false');
-  };
-
   const renderMenu = () => {
     const u = store.user;
     if (!u) return;
     menu.innerHTML = `
-      <div class="pm-item" role="menuitem" data-act="pwd">
+      <div class="pm-item" role="menuitem" tabindex="-1" data-act="pwd">
         <span class="pm-tick"></span>
         <span class="pm-name">修改密码</span>
         <span class="pm-meta">${escapeHtml(u.username)}</span>
       </div>
-      <div class="pm-item" role="menuitem" data-act="out">
+      <div class="pm-item" role="menuitem" tabindex="-1" data-act="jump">
+        <span class="pm-tick"></span><span class="pm-name">搜索与跳转</span><span class="pm-meta">⌘ / Ctrl K</span>
+      </div>
+      <div class="pm-item" role="menuitem" tabindex="-1" data-act="prefs">
+        <span class="pm-tick"></span><span class="pm-name">个人工作区</span>
+      </div>
+      <div class="pm-item" role="menuitem" tabindex="-1" data-act="out">
         <span class="pm-tick"></span>
         <span class="pm-name">退出登录</span>
         <span class="pm-meta"></span>
       </div>`;
   };
 
-  btn.addEventListener('click', () => {
-    if (menu.hidden) {
-      renderMenu();
-      menu.hidden = false;
-      btn.setAttribute('aria-expanded', 'true');
-    } else close();
-  });
-
-  menu.addEventListener('click', async (e) => {
-    const item = e.target.closest('.pm-item');
-    if (!item) return;
-    close();
+  bindTopMenu(btn, menu, renderMenu, async item => {
+    if (item.dataset.act === 'prefs') return preferences(MODULES.filter(m => !m.hidden && allowed(m)));
+    if (item.dataset.act === 'jump') return window.dispatchEvent(new Event('app:command'));
     if (item.dataset.act === 'pwd') {
       showGate('voluntary', '改完密码会退出所有端，需要重新登录。');
       return;
     }
     // 退出：服务端删会话，本地也清干净，然后整页重来一遍最省心
+    const uid = store.user?.id;
+    if (hasTemporaryDrafts(uid) && !(await confirmDanger({
+      title: '退出会清除本标签页的草稿',
+      body: '尚未提交的内容和重试记录会被清除。需要保留的内容请先保存或复制。',
+      okText: '继续退出',
+    }))) return;
+    if (!(await guardEdit({ logout: true })) || store.user?.id !== uid) return;
     try { await api.logout(); } catch { /* 会话本来就过期了也无所谓 */ }
+    resetUnloadChecks();
+    clearTemporary(uid);
     store.clearSession();
     location.reload();
   });
-
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#user-btn') && !e.target.closest('#user-menu')) close();
-  });
-  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
 /* ---------------- 命令面板 ---------------- */
 
 function setupPalette() {
   const pal = document.getElementById('palette');
+  const app = document.querySelector('.app');
   const input = document.getElementById('palette-input');
   const list = document.getElementById('palette-list');
+  const desktopSearch = document.getElementById('ws-palette');
   let shown = [];
   let index = 0;
+  let opener;
 
-  const render = (q = '') => {
-    const key = q.trim();
-    shown = MODULES.filter((m) => !m.hidden && allowed(m) && m.label.includes(key));
-    index = 0;
-    list.innerHTML = shown.length
-      ? shown.map((m, i) =>
-          `<div class="pal-item${i === 0 ? ' cur' : ''}" data-v="${m.id}">${m.label}</div>`).join('')
-      : '<div class="pal-empty">没有匹配的模块</div>';
+  const highlight = next => {
+    const previous = list.children[index];
+    previous?.classList.remove('cur');
+    previous?.setAttribute('aria-selected', 'false');
+    index = next;
+    const row = list.children[index];
+    row.classList.add('cur');
+    row.setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', row.id);
+    row.scrollIntoView({ block: 'nearest' });
   };
-  const move = (step) => {
-    if (!shown.length) return;
-    const items = list.querySelectorAll('.pal-item');
-    items[index]?.classList.remove('cur');
-    index = (index + step + shown.length) % shown.length;
-    items[index]?.classList.add('cur');
-    items[index]?.scrollIntoView({ block: 'nearest' });
-  };
-  const open = () => { pal.hidden = false; input.value = ''; render(); input.focus(); };
-  const desktopSearch = document.getElementById('ws-palette');
-  desktopSearch?.addEventListener('click', open);
-  const close = () => {
-    pal.hidden = true;
-    if (desktopSearch?.offsetWidth) desktopSearch.focus({ preventScroll: true });
-  };
-
-  document.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      pal.hidden ? open() : close();
+  const status = document.createElement('div');
+  status.className = 'r4-results hint';
+  status.setAttribute('role','status');
+  list.after(status);
+  const draw = rows => {
+    const selected = input.value === list.dataset.query && shown[index]?.id;
+    list.dataset.query = input.value;
+    shown = rows;
+    if (!shown.length) {
+      list.innerHTML = '<div class="pal-empty" role="status">没有匹配的结果</div>';
+      input.removeAttribute('aria-activedescendant');
       return;
     }
+    list.innerHTML = shown.map(m =>
+      `<div class="pal-item" role="option" aria-selected="false" id="pal-${m.id}" data-v="${m.id}">${escapeHtml(m.label)}</div>`).join('');
+    highlight(Math.max(0, shown.findIndex(m => m.id === selected)));
+  };
+  const commands = commandSearch(() => MODULES.filter(m => !m.hidden && allowed(m)),draw,status);
+  const render = () => commands.search(input.value);
+  const open = () => {
+    if (!appStarted || !document.getElementById('gate').hidden || !pal.hidden) return;
+    if (app.inert || document.querySelector('.modal:not([hidden]),dialog[open],.drawer:not([hidden])')) return;
+    const source = document.activeElement;
+    const topMenu = source?.closest('.proj-menu');
+    opener = topMenu ? document.querySelector(`[aria-controls="${topMenu.id}"]`) : source;
+    closeProjMenu(false);
+    if (!document.getElementById('bell-menu').hidden) document.getElementById('bell-btn').click();
+    setInert(app, 'palette', true);
+    pal.hidden = false;
+    input.value = '';
+    render();
+    input.focus();
+  };
+  const close = (restore = true) => {
     if (pal.hidden) return;
-    if (e.key === 'Escape') close();
-    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-    if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-    if (e.key === 'Enter' && shown[index]) {
-      gotoEntry({ module: shown[index].id });
-      close();
+    commands.cancel();
+    shown = [];
+    list.replaceChildren();
+    status.textContent = input.value = '';
+    delete list.dataset.query;
+    pal.hidden = true;
+    setInert(app, 'palette', false);
+    if (restore) {
+      const target = opener?.isConnected && opener !== document.body && !opener.disabled && opener.getClientRects().length
+        ? opener : desktopSearch?.offsetWidth ? desktopSearch : document.getElementById('user-btn');
+      target?.focus({ preventScroll: true });
+    }
+    opener = null;
+  };
+  dismissPalette = close;
+  const contextChanged = () => { if (!pal.hidden && !commands.valid()) close(); };
+  window.addEventListener('app:context', contextChanged);
+  window.addEventListener('app:refresh', contextChanged);
+  window.addEventListener('app:command', open);
+  desktopSearch?.addEventListener('click', open);
+  document.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (!e.repeat) pal.hidden ? open() : close();
     }
   });
-  input.addEventListener('input', () => render(input.value));
-  pal.addEventListener('click', (e) => { if (e.target === pal) close(); });
-  list.addEventListener('click', (e) => {
-    const it = e.target.closest('.pal-item');
-    if (it) { gotoEntry({ module: it.dataset.v }); close(); }
+  pal.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (!['Tab','Escape','ArrowDown','ArrowUp','Enter'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Tab') return input.focus();
+    if (e.key === 'Escape') return close();
+    if (!shown.length) return;
+    if (e.key === 'Enter') {
+      const row = shown[index];
+      close();
+      commands.run(row);
+    } else {
+      highlight((index + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length);
+    }
+  });
+  input.addEventListener('input', render);
+  pal.addEventListener('click', e => { if (e.target === pal) close(); });
+  pal.addEventListener('mousedown', e => { if (e.target !== input) e.preventDefault(); });
+  list.addEventListener('click', e => {
+    const item = e.target.closest('.pal-item');
+    if (item) {
+      const row = shown.find(m => m.id === item.dataset.v);
+      close();
+      commands.run(row);
+    }
   });
 }
 
@@ -737,392 +862,39 @@ function setupPalette() {
  */
 
 const THEME_KEY = 'fv.theme';
-const SIDEBAR_KEY = 'fv.sidebar';
 
-/**
- * 侧栏 Dock 引擎：
- * - 默认处于 dock 自动隐藏态（100% 满屏画布），鼠标靠近左边缘即呼出；
- * - 鼠标离开或 4.5s 闲置自动收起隐藏；
- * - 鼠标在图标上滑动时产生 macOS Dock 波纹鱼眼放大 + 轻快跳跃动效；
- * - 悬停立即展示模块名称，停顿 280ms 弹出带独立图标的二级菜单浮卡；
- * - 点击左上角按钮可在「自动隐藏 Dock」与「固定展开（pinned）」之间切换。
- */
-function setupDockSidebar() {
-  const sidebar = document.getElementById('sidebar');
-  const nav = document.getElementById('nav');
-  const edge = document.getElementById('dock-edge');
-  const flyout = document.getElementById('dock-flyout');
-  const btn = document.getElementById('sidebar-toggle');
-  if (!sidebar || !nav || !flyout || !btn) return;
-
+function setupSidebar() {
   const root = document.documentElement;
-  const isDockMode = () => root.dataset.sidebar !== 'pinned' && window.innerWidth > 860;
-
-  let closeTimer = 0;
-  let idleTimer = 0;
-  let subDelayTimer = 0;
-  let activeItem = null;
-  let flyoutHover = false;
-  let sidebarHover = false;
-
-  // 焦点在侧栏或浮卡里都算"人还在这儿"：下面几处收起的判断都要先看它。
-  // 只认**键盘送进来的**焦点：鼠标点一下导航项，浏览器也会把焦点留在按钮上，
-  // 那不算"人在键盘操作"，否则"鼠标移开就收起"这条对鼠标用户就失效了。
-  let keyboardMode = false;
-  document.addEventListener('keydown', () => { keyboardMode = true; }, true);
-  document.addEventListener('pointerdown', () => { keyboardMode = false; }, true);
-  const containsFocus = () => sidebar.contains(document.activeElement)
-    || flyout.contains(document.activeElement);
-  const hasFocus = () => keyboardMode && containsFocus();
-
-  /* 收起态整条侧栏在屏幕外（transform + opacity:0），但节点还在文档里，里面的
-     按钮照样能被 Tab 到——导航项改成真按钮之后，焦点会一路走进这排看不见的入口，
-     读屏也会把它们念出来。inert 一次把整棵子树挪出 Tab 序列、无障碍树与指针命中：
-     收起即锁、展开即放。入口是左边那条 14px 的感应条（它是真按钮）。 */
-  const syncInert = () => {
-    const closed = isDockMode() && !sidebar.classList.contains('dock-open');
-    setInert(sidebar, 'sidebar', closed);
-    if (edge) edge.setAttribute('aria-expanded', closed ? 'false' : 'true');
-  };
-
-  const clearTimers = () => {
-    clearTimeout(closeTimer); closeTimer = 0;
-    clearTimeout(idleTimer); idleTimer = 0;
-    clearTimeout(subDelayTimer); subDelayTimer = 0;
-  };
-
-  const resetWave = () => {
-    nav.querySelectorAll('.nav-item').forEach((el) => {
-      el.style.removeProperty('--dock-scale');
-      el.style.removeProperty('--dock-shift');
-    });
-  };
-
-  const hideFlyout = () => {
-    clearTimeout(subDelayTimer); subDelayTimer = 0;
-    activeItem = null;
-    flyoutHover = false;
-    flyout.hidden = true;
-    flyout.classList.remove('open', 'is-label');
-    flyout.innerHTML = '';
-  };
-
-  const closeDock = () => {
-    // 焦点若还在侧栏／浮卡里，收起后人就看不见它了（接着 inert 还会把焦点甩到
-    // body 上）：先记下来，收完还到入口那条边上。这里不分键盘鼠标——
-    // 只要人还在里面，收起就得把他带出来。
-    const keep = containsFocus() ? edge : null;
-    clearTimers();
-    hideFlyout();
-    resetWave();
-    sidebar.classList.remove('dock-open');
-    sidebarHover = false;
-    flyoutHover = false;
-    syncInert();
-    keep?.focus();
-  };
-
-  const bumpIdle = () => {
-    clearTimeout(idleTimer);
-    if (!isDockMode() || !sidebar.classList.contains('dock-open')) return;
-    idleTimer = setTimeout(() => {
-      // 键盘用户正停在里面时不算"无操作"：4.5 秒把菜单从他手下收走，
-      // 等于把人正在走的那条路抽掉。
-      if (hasFocus()) return;
-      // 即使鼠标仍停在 Dock 上，只要 4.5s 完全无操作/移动也自动隐藏
-      closeDock();
-    }, 4500);
-  };
-
-  const openDock = () => {
-    if (!isDockMode()) return;
-    clearTimeout(closeTimer); closeTimer = 0;
-    if (!sidebar.classList.contains('dock-open')) {
-      sidebar.classList.add('dock-open');
-      syncInert();
-    }
-    bumpIdle();
-  };
-
-  const scheduleClose = (delay = 340) => {
-    clearTimeout(closeTimer);
-    if (!isDockMode()) return;
-    closeTimer = setTimeout(() => {
-      if (!sidebarHover && !flyoutHover && !hasFocus()) closeDock();
-    }, delay);
-  };
-
-  const syncModeBtn = () => {
-    const pinned = root.dataset.sidebar === 'pinned';
-    btn.setAttribute('aria-expanded', pinned ? 'true' : 'false');
-    const label = pinned ? '收起为隐藏 Dock 菜单' : '钉住展开侧栏菜单';
-    btn.setAttribute('aria-label', label);
-    btn.title = label;
-    if (pinned) closeDock();
-  };
-
-  syncModeBtn();
-  syncInert();
-
-  btn.addEventListener('click', () => {
-    const nextPinned = root.dataset.sidebar !== 'pinned';
-    root.dataset.sidebar = nextPinned ? 'pinned' : 'dock';
-    try {
-      localStorage.setItem(SIDEBAR_KEY, root.dataset.sidebar);
-    } catch { /* ignore */ }
-    syncModeBtn();
-    syncInert();
-  });
-
-  // 左边缘靠近或快速左甩出界呼出，远离或点击浮窗外屏幕即收起
-  document.addEventListener('pointermove', (e) => {
-    if (!isDockMode()) return;
-    const gate = document.getElementById('gate');
-    if (gate && !gate.hidden) return;
-    if (e.clientX <= 16) {
-      openDock();
-    } else if (sidebar.classList.contains('dock-open') && !sidebarHover && !flyoutHover && e.clientX > 84) {
-      scheduleClose(320);
-    }
-  }, { passive: true });
-
-  document.addEventListener('mouseleave', (e) => {
-    if (!isDockMode()) return;
-    const gate = document.getElementById('gate');
-    if (gate && !gate.hidden) return;
-    if (e.clientX <= 24 && e.clientY >= 0 && e.clientY <= window.innerHeight) {
-      openDock();
-    }
-  });
-
-  document.addEventListener('pointerdown', (e) => {
-    if (!isDockMode() || !sidebar.classList.contains('dock-open')) return;
-    if (sidebar.contains(e.target) || flyout.contains(e.target) || (edge && edge.contains(e.target))) return;
-    closeDock();
-  }, { passive: true });
-
-  if (edge) {
-    edge.addEventListener('pointerenter', () => openDock());
-    edge.addEventListener('mouseenter', () => openDock());
-    // 键盘入口：Dock 收起时侧栏对 Tab 不可见（inert），这里是唯一的门。
-    // 回车／空格触发 click（原生按钮行为），开完把焦点交给当前那一项——
-    // 不这么做，人打开了菜单却还得从页首重新 Tab 一遍。
-    // 鼠标／触摸点它只负责"开"：那一路悬停已经开过了，做成开合的话
-    // 触屏 tap 会先由 pointerenter 打开、再被这一下关掉。
-    edge.addEventListener('click', (e) => {
-      if (e.detail !== 0) { openDock(); return; }
-      if (sidebar.classList.contains('dock-open')) { closeDock(); return; }
-      openDock();
-      (nav.querySelector('.nav-item.on') || nav.querySelector('.nav-item'))?.focus();
-    });
+  const toggle = document.getElementById('sidebar-toggle');
+  const wide = matchMedia('(min-width: 1500px)');
+  const key = () => wide.matches ? 'fv.sidebar.wide' : 'fv.sidebar.laptop';
+  const choices = new Map();
+  function sync(mode) {
+    root.dataset.sidebar = mode;
+    const expanded = mode === 'pinned';
+    toggle.title = expanded ? '收窄模块导航' : '展开模块导航';
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.setAttribute('aria-expanded', String(expanded));
   }
-
-  // 焦点离开侧栏与浮卡＝人走了，按"鼠标移开"那一套收起。
-  // 用延迟而不是当场关：焦点在两处之间挪动时会先经过一次 focusout。
-  sidebar.addEventListener('focusout', (e) => {
-    if (!isDockMode()) return;
-    const next = e.relatedTarget;
-    if (next && (sidebar.contains(next) || flyout.contains(next))) return;
-    scheduleClose(200);
+  sync(root.dataset.sidebar);
+  toggle.addEventListener('click', () => {
+    const next = root.dataset.sidebar === 'pinned' ? 'compact' : 'pinned';
+    choices.set(key(), next);
+    try { localStorage.setItem(key(), next); } catch { /* 本次窗口仍然有效 */ }
+    sync(next);
   });
-  flyout.addEventListener('focusout', (e) => {
-    if (!isDockMode()) return;
-    const next = e.relatedTarget;
-    if (next && (sidebar.contains(next) || flyout.contains(next))) return;
-    scheduleClose(200);
+  wide.addEventListener('change', () => {
+    let mode = choices.get(key());
+    let legacy;
+    try {
+      mode ||= localStorage.getItem(key());
+      legacy = localStorage.getItem('fv.sidebar');
+    } catch { /* 不依赖持久存储 */ }
+    sync(mode === 'compact' || mode === 'pinned' ? mode
+      : wide.matches || legacy === 'pinned' ? 'pinned' : 'compact');
   });
-
-  sidebar.addEventListener('mouseenter', () => {
-    sidebarHover = true;
-    openDock();
-  });
-  sidebar.addEventListener('mouseleave', (e) => {
-    sidebarHover = false;
-    if (!isDockMode()) return;
-    if (e.relatedTarget && (flyout.contains(e.relatedTarget) || (edge && edge.contains(e.relatedTarget)))) return;
-    scheduleClose(340);
-  });
-
-  flyout.addEventListener('mouseenter', () => {
-    flyoutHover = true;
-    clearTimeout(closeTimer); closeTimer = 0;
-    bumpIdle();
-  });
-  flyout.addEventListener('mouseleave', (e) => {
-    flyoutHover = false;
-    if (!isDockMode()) return;
-    if (e.relatedTarget && sidebar.contains(e.relatedTarget)) return;
-    scheduleClose(300);
-  });
-
-  // 定位并渲染悬停气泡（先出模块名称，停顿 280ms 后若有二级菜单则展开带图标子菜单）
-  const positionFlyout = (itemEl) => {
-    const r = itemEl.getBoundingClientRect();
-    const sr = sidebar.getBoundingClientRect();
-    const left = Math.round(sr.right + 10);
-    const maxTop = window.innerHeight - 24;
-    flyout.style.left = `${left}px`;
-    flyout.style.top = `${Math.max(16, Math.min(maxTop, Math.round(r.top + r.height / 2)))}px`;
-  };
-
-  const renderLabelFlyout = (itemEl, mod) => {
-    flyout.classList.add('is-label');
-    flyout.innerHTML = `<div class="dock-fly-head">`
-      + `<span class="dock-fly-ico" aria-hidden="true"><svg><use href="#${mod.icon}"/></svg></span>`
-      + `<span>${escapeHtml(mod.label)}</span></div>`;
-    positionFlyout(itemEl);
-    flyout.hidden = false;
-    requestAnimationFrame(() => flyout.classList.add('open'));
-  };
-
-  const renderSubFlyout = (itemEl, mod) => {
-    if (!mod || !mod.subs.length) return;
-    const group = itemEl.closest('.nav-group');
-    const activeIdx = group
-      ? [...group.querySelectorAll('.nav-sub .sub')].findIndex((s) => s.classList.contains('on'))
-      : -1;
-    const rows = mod.subs.map((s, idx) => {
-      const ico = subIcon(mod.id, s);
-      const onCls = idx === activeIdx ? ' on' : '';
-      return `<button type="button" class="dock-fly-sub${onCls}" data-v="${mod.id}" data-sub-idx="${idx}">`
-        + `<span class="dock-fly-ico" aria-hidden="true"><svg><use href="#${ico}"/></svg></span>`
-        + `<span>${escapeHtml(s)}</span></button>`;
-    }).join('');
-    flyout.classList.remove('is-label');
-    flyout.innerHTML = `<button type="button" class="dock-fly-title" data-v="${mod.id}">`
-      + `<span class="dock-fly-ico" aria-hidden="true"><svg><use href="#${mod.icon}"/></svg></span>`
-      + `<span>${escapeHtml(mod.label)}</span></button>`
-      + `<div class="dock-fly-list">${rows}</div>`;
-    positionFlyout(itemEl);
-    // 确保展开后底部不超出视口
-    const fr = flyout.getBoundingClientRect();
-    if (fr.bottom > window.innerHeight - 12) {
-      const overflow = fr.bottom - (window.innerHeight - 12);
-      const curTop = parseFloat(flyout.style.top) || 16;
-      flyout.style.top = `${Math.max(16, Math.round(curTop - overflow))}px`;
-    }
-    flyout.hidden = false;
-    requestAnimationFrame(() => flyout.classList.add('open'));
-  };
-
-  // 波纹鱼眼效果 + 图标跳跃 + 模块名称 & 停顿二级菜单
-  let waveRaf = 0;
-  nav.addEventListener('mousemove', (e) => {
-    if (!isDockMode()) return;
-    bumpIdle();
-    const clientY = e.clientY;
-    if (!waveRaf) {
-      waveRaf = requestAnimationFrame(() => {
-        waveRaf = 0;
-        const items = [...nav.querySelectorAll('.nav-item')];
-        const radius = 112;
-        items.forEach((el) => {
-          const r = el.getBoundingClientRect();
-          const cy = r.top + r.height / 2;
-          const d = Math.abs(clientY - cy);
-          const w = d < radius ? 0.5 * (1 + Math.cos((Math.PI * d) / radius)) : 0;
-          el.style.setProperty('--dock-scale', (1 + 0.20 * w).toFixed(3));
-          el.style.setProperty('--dock-shift', `${(4 * w).toFixed(2)}px`);
-        });
-      });
-    }
-
-    const item = e.target.closest('.nav-item');
-    if (item && item !== activeItem) {
-      activeItem = item;
-      clearTimeout(subDelayTimer);
-
-      const mod = MODULES.find((m) => m.id === item.dataset.v);
-      if (mod) {
-        renderLabelFlyout(item, mod);
-        if (mod.subs.length) {
-          const targetItem = item;
-          subDelayTimer = setTimeout(() => {
-            if (activeItem === targetItem && isDockMode() && sidebar.classList.contains('dock-open')) {
-              renderSubFlyout(targetItem, mod);
-            }
-          }, 280);
-        }
-      }
-    }
-  });
-
-  nav.addEventListener('mouseleave', (e) => {
-    resetWave();
-    if (!isDockMode()) return;
-    if (e.relatedTarget && flyout.contains(e.relatedTarget)) return;
-    clearTimeout(subDelayTimer); subDelayTimer = 0;
-    setTimeout(() => {
-      if (!flyoutHover && !sidebarHover) hideFlyout();
-    }, 140);
-  });
-
-  // 浮卡点击跳转一级/二级页并收起 Dock。
-  // 键盘触发（Enter／空格）时 click 的 detail 是 0：这时只收浮卡、焦点还给
-  // 对应的一级项，Dock 保持展开——否则一按回车整个菜单就收走，下一跳又得从边界重开。
-  flyout.addEventListener('click', (e) => {
-    const subBtn = e.target.closest('.dock-fly-sub');
-    const titleBtn = subBtn ? null : e.target.closest('.dock-fly-title');
-    const btn = subBtn || titleBtn;
-    if (!btn) return;
-    const viewId = btn.dataset.v;
-    const sub = subBtn ? Number(subBtn.dataset.subIdx) : undefined;
-    if (e.detail === 0 && isDockMode()) {
-      const back = nav.querySelector(`.nav-item[data-v="${CSS.escape(viewId)}"]`);
-      hideFlyout();
-      back?.focus();
-    } else {
-      closeDock();
-    }
-    gotoEntry({ module: viewId, sub });
-  });
-
-  // 浮卡里的键盘退路：←／Esc 收起浮卡、焦点回到刚才那个一级项。
-  // stopPropagation 是必须的——document 上那条 Esc 会把整个 Dock 一起收走。
-  flyout.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' && e.key !== 'ArrowLeft') return;
-    const back = activeItem;
-    if (!back) return;
-    e.preventDefault();
-    e.stopPropagation();
-    hideFlyout();
-    back.focus();
-  });
-
-  // Dock 模式下二级项住在浮卡里：在一级项上按 → 把它摆出来并送进去，
-  // 与顶栏那几个菜单"上下移动、右进左出"是同一套。
-  nav.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowRight' || !isDockMode()) return;
-    const item = e.target instanceof Element ? e.target.closest('.nav-item') : null;
-    if (!item) return;
-    const mod = MODULES.find((m) => m.id === item.dataset.v);
-    if (!mod || !mod.subs.length) return;
-    e.preventDefault();
-    activeItem = item;
-    clearTimeout(subDelayTimer); subDelayTimer = 0;
-    renderSubFlyout(item, mod);
-    flyout.querySelector('.dock-fly-sub')?.focus();
-  });
-
-  // 点击 Dock 图标跳转后温柔收起。键盘触发（detail 为 0）时不收：
-  // 焦点还在侧栏里，一收就跟着 inert 一起被清掉。
-  nav.addEventListener('click', (e) => {
-    if (isDockMode() && e.detail !== 0) setTimeout(() => closeDock(), 120);
-  });
-
-  // Esc 收起 Dock（closeDock 会把焦点还到入口那条边上）
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isDockMode() && sidebar.classList.contains('dock-open')) {
-      closeDock();
-    }
-  });
-
-  window.addEventListener('resize', () => {
-    if (!isDockMode()) closeDock();
-    syncInert();
-  });
+  document.getElementById('worker-status').addEventListener('click', () => gotoEntry({ module: 'monitor' }));
 }
-
 
 function getSystemIsDark() {
   try {
@@ -1219,18 +991,6 @@ function setupTheme() {
   });
 }
 
-/**
- * 视图每次重绘、弹窗每次填充都会换一批 select；按 DOM 变化补增强。
- * 80ms 去抖，且 `applyPicks` 只处理没标记过的节点，所以不会自己触发自己。
- */
-let pickTimer = 0;
-function watchPicks() {
-  new MutationObserver(() => {
-    clearTimeout(pickTimer);
-    pickTimer = setTimeout(() => applyPicks(), 80);
-  }).observe(document.body, { childList: true, subtree: true });
-}
-
 /* ---------------- 启动 ---------------- */
 
 function renderBackendDown(err) {
@@ -1251,6 +1011,8 @@ async function startApp() {
     return;
   }
 
+  resumeSession();
+  applyPreferences();
   appStarted = true;
   // 铃铛在 boot 里挂过一次（未登录也要在），这里再挂一次是**幂等**的：
   // 节点委托有 __bellBound 判重，轮询与 document 监听每次先收再挂。
@@ -1258,10 +1020,12 @@ async function startApp() {
   // 不再经过 boot——不补这一下，过期重登后角标就永远不动了。
   mountNotifications();
   await store.loadWorker();
+  if (!appStarted) return;
   paintWorker();
   // 0037：当前集是服务端上下文，不是浏览器缓存——启动时读一次，
   // 之后顶栏、工作台、成片都按它算
   await store.loadContext();
+  if (!appStarted) return;
   buildNav();
   syncChrome();
   await goHashView();
@@ -1270,13 +1034,15 @@ async function startApp() {
 async function boot() {
   mountHelpTips();
   setupTheme();       // 要在问身份之前：未登录时能看见的只有闸门里那枚切换钮
-  setupDockSidebar();
-  setupRightQueueDock({ isReady: () => appStarted, onNavigate: gotoEntry });
+  setupSidebar();
+  setupRightQueueDock({ isReady: () => appStarted, onNavigate: gotoEntry, paintWorker });
   // 通知铃铛（0049）：DOM 就绪就能挂；未登录时接口 401，refresh 内部 catch
   // 掉、不显示角标——所以不必等身份回来。
   mountNotifications();
   watchPicks();
   bindNav();
+  followOverlayArea();
+  setupModuleSheet();
   setupProjPick();
   setupEpPick();
   setupPalette();
@@ -1287,6 +1053,7 @@ async function boot() {
   // 就退回在产第一个）。所以渲染完要再同步一次顶栏——先同步的那次拿的是旧状态，
   // 会出现"列表里已经没有这个项目、顶栏还写着它"。
   window.addEventListener('app:context', syncChrome);
+  window.addEventListener('app:worker', paintWorker);
   window.addEventListener('app:go', (e) => gotoEntry({ module: e.detail }));
   window.addEventListener('hashchange', (event) => {
     if (!appStarted) return;
@@ -1296,6 +1063,7 @@ async function boot() {
   window.addEventListener('app:toast', (e) => toast(e.detail?.text || '', e.detail?.kind || 'info'));
   let refreshTimer = 0;
   window.addEventListener('app:refresh', (event) => {
+    if (!appStarted) return;
     // 一次操作常连发两三条（保存 + 刷新列表 + 切集）。合并成一次重绘，
     // 既少闪一下，也不让刚恢复的焦点被下一次重绘再冲掉。
     clearTimeout(refreshTimer);
@@ -1320,7 +1088,9 @@ async function boot() {
     // 这条路只是把闸门盖上，页面还活着。不在这儿收掉通知轮询，它就会
     // 每 20 秒再吃一个 401、再派一次 app:unauthorized，一直转到人重新登录
     // 或关掉标签页（2026-11-11 审计 F-07 实测：过期后 22 秒仍有 1 次请求）。
-    closeDesktopSession();
+    clearTimeout(refreshTimer);
+    suspendSession();
+    workerSpoken = workerOnlineSpoken = null;
     appStarted = false;      // worker 心跳那两条回调也据此停下
     stopNotifications();
     showGate('login', '登录会话已过期（默认 12 小时）。重新登录后回到原来这一页。');

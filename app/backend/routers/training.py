@@ -6,6 +6,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Path, Query, Upload
 from pydantic import BaseModel, ConfigDict, Field
 
 import access
+import image_previews
+import sysres
+from services.training_pkg import storage_inventory
 from repositories import training_storage
 from services import vision_ollama
 from services.training_pkg import prop_atlas, character_constraints, cloud_training, pose_locate, profile_plan, profile_review, repair_evidence, studio
@@ -240,13 +243,29 @@ class Change(BaseModel):
 @router.get('/{project}/storage')
 def storage(project: ID, user=Depends(admin)) -> dict:
     access.ensure(user, project, 'read')
-    return checked(artifact_lifecycle.preview, project)
+    return dict(checked(artifact_lifecycle.preview, project), assets=checked(storage_inventory.references, project))
 
 
 @router.post('/{project}/storage')
 def change(project: ID, body: Change, user=Depends(admin)) -> dict:
     access.ensure(user, project, 'write')
-    return checked(artifact_lifecycle.change, project, user['id'], body)
+    result = checked(artifact_lifecycle.change, project, user['id'], body)
+    sysres.invalidate_cache()
+    return result
+
+
+@router.get('/storage/inventory')
+def inventory(weights: bool = False, project_id: int | None = Query(default=None, gt=0), user=Depends(admin)):
+    if project_id is not None:
+        access.ensure(user, project_id, 'read')
+    if weights:
+        return checked(storage_inventory.weights, project_id)
+    return checked(storage_inventory.space)
+
+
+@router.post('/storage/clear-previews')
+def clear_previews(confirm: Literal['thumbnails'] = Query(...)) -> dict:
+    return image_previews.preview_cache(clear=True)
 
 
 class Receipt(BaseModel):

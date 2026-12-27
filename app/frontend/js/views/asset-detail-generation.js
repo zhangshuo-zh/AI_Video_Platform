@@ -3,7 +3,7 @@ import { imageCharges, summarizeCharges } from '../model-submission.js';
 import { confirmTemplate, coverSteps, renderTemplateEstimate, templateFields } from './generation-steps.js';
 import { buildPropUseStatePrompt } from './asset-view-plan.js';
 import { pendingImages } from './asset-detail-references.js';
-import { referenceDialog } from './asset-reference-actions.js';
+import { referenceDialog, viewChoices, viewSource } from './asset-reference-actions.js';
 import { PROP_USE_STATE_SLOT } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
@@ -28,7 +28,7 @@ const COMPLETE_COVER_META = {
     emptyErr: '请先在第 1 格「封面定妆」导入一张正视图。',
     newEmptyErr: '请先预选一张正视图作为封面。',
     modalNewTitle: '创建角色并补全其余 3 个视角',
-    modalEditTitle: '以当前封面图补全其余 3 个视角',
+    modalEditTitle: '以参考图补全其余 3 个视角',
     otherLabels: '侧面90°、背面180°、面部特写',
     unitWord: '视角',
   },
@@ -61,6 +61,10 @@ const COMPLETE_COVER_META = {
 };
 export function completeCoverMeta(kind) {
   return COMPLETE_COVER_META[kind] || COMPLETE_COVER_META.character;
+}
+
+export function supportsViewTemplate(opt) {
+  return opt.provider !== 'mock' && opt.models?.some(model => model.code === opt.model) && supportsRefImage(opt);
 }
 
 // 生成入口共享模型状态，排队和页面跳转仍由详情页提供。
@@ -233,7 +237,7 @@ export function bindAssetGenerationDialogs({
       }));
       let targetAsset = null;
       if (isNew) {
-        targetAsset = await createNewAsset(payload, saveTvBtn);
+        targetAsset = await createNewAsset(payload, saveTvBtn, submittedFields);
       } else {
         const updated = await run('保存', () => api.updateAsset(a.id, {
           ...payload,
@@ -321,7 +325,7 @@ export function bindAssetGenerationDialogs({
         <span style="font-size:var(--ui-size-aux);color:var(--ink-2)">表情差分提示词（随上方勾选实时更新，可直接复制给 GPT 等外部生图）</span>
         <textarea class="ctl" rows="5" readonly data-expr-prompt-preview></textarea>
         <div class="row" style="justify-content:flex-start">
-          <button class="btn sm" type="button" data-expr-copy>📋 复制提示词</button>
+          <button class="btn sm" type="button" data-expr-copy><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-copy"/></svg>复制提示词</button>
         </div>
       </div>
       <p class="hint" data-expr-estimate></p>
@@ -494,6 +498,7 @@ export function bindAssetGenerationDialogs({
 
   const openCoverDialog = async (ev) => {
     const isTemplate = ev.currentTarget.hasAttribute('data-step-template');
+    const fillGaps = ev.currentTarget.hasAttribute('data-fill-gaps');
     if (form.saving) return;
     const btn = ev.currentTarget;
     const curKind = currentKind();
@@ -515,8 +520,7 @@ export function bindAssetGenerationDialogs({
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: coverMeta.newEmptyErr, kind: 'err' } }));
       return;
     }
-    const imgOpts = (cache.imageOptions || []).filter((opt) => !isTemplate
-      || (opt.provider !== 'mock' && opt.models?.some((model) => model.code === opt.model) && supportsRefImage(opt)));
+    const imgOpts = (cache.imageOptions || []).filter(opt => !isTemplate || supportsViewTemplate(opt));
     const tvSel = root.querySelector('#ad-tv-model');
     const rawPick = (!isTemplate && tvSel?.value) || (imgOpts[0]
       ? `${imgOpts[0].backend}|${imgOpts[0].provider}|${imgOpts[0].model}` : '');
@@ -645,20 +649,23 @@ export function bindAssetGenerationDialogs({
         return `<option value="${escapeHtml(val)}"${val === rawPick && !noRef ? ' selected' : ''}${noRef ? ' disabled' : ''}>${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}${noRef ? '（不支持参考图）' : ''}</option>`;
       }).join('')
       : `<option value="${escapeHtml(rawPick)}" selected>${escapeHtml(rawPick.replace(/\|/g, ' / '))}</option>`;
-    const checksHtml = preFollowSpecs.map((sp) => `
-      <label class="chk">
-        <input type="checkbox" data-cc-purpose="${escapeHtml(sp.purpose)}"${sp.purpose === PROP_USE_STATE_SLOT.key ? '' : ' checked'}>
-        <span>${escapeHtml(sp.label)}</span>
-      </label>`).join('');
+    const checksHtml = viewChoices(isNew ? null : a, preFollowSpecs, {
+      variant:false, fillGaps, optional:PROP_USE_STATE_SLOT.key,
+    });
     const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
     const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
     const initLoraVal = (tvLoraSel?.value === '__unused__' ? tvLoraSel?.dataset.lastComfyValue : tvLoraSel?.value) ?? 'auto';
     const advanced = `<label style="display:grid;gap:5px">生图模型 <select class="ctl" data-cc-model>${optHtml}</select></label>
       ${renderDialogComfyFields('cc', initInstHtml, initCkptHtml, isTemplate ? 'auto' : initLoraVal)}`;
+    const refIndex = a.ref_images.indexOf(preCheckPath);
+    const refLabel = isNew ? '预选的第 1 张图' : [
+      a.image_purposes?.[preCheckPath] || '当前主图',
+      refIndex >= 0 ? `第 ${refIndex + 1} 张` : '',
+    ].filter(Boolean).join(' · ');
     const dialog = isTemplate
       ? referenceDialog('定妆照补侧背面', templateFields(a, preCheckPath, projectStyle, checksHtml, advanced))
       : referenceDialog(isNew ? coverMeta.modalNewTitle : coverMeta.modalEditTitle, `
-      <p class="hint">将以当前第 1 张主图作为参考底图（可先用高质模型出首图，再选本地低成本模型补全其余设定图）。</p>
+      ${viewSource(preCheckPath, refLabel, '提交前请核对视角和模型费用。勾选已有图会重新生成该用途。')}
       ${advanced}
       <div>
         <span style="display:block;font-size:var(--ui-size-aux);color:var(--ink-2);margin-bottom:6px">选择要补全的视角</span>

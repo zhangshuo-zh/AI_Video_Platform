@@ -23,6 +23,7 @@ function shell(id, title, body, actions = '') {
 
 function strip(rows, id, vertical) {
   return rows.map(row => `<button type="button" data-shot="${row.id}" title="${esc(row.summary)}"
+    aria-label="第 ${row.seq} 镜 · ${esc(row.summary || '未填摘要')}"
     ${row.id === id ? 'aria-current="step"' : ''}>
     <span class="ws-thumb">${thumbnail(row)}</span>
     <span><b>${String(row.seq).padStart(2, '0')}</b>${vertical ? '<span>　' + esc(row.summary || '未填摘要') + '</span>' : ''}</span>
@@ -188,7 +189,7 @@ export function desktopView(entry, navigate, handoff) {
         if ('review' in data && choice && store.can('review:read')) return to('review', entry.shot, choice);
         if ('full' in data) {
           if (entry.id === 'review') return navigate('review', { ...scoped, sub: 1, param: choice.jobId,
-            reviewReturn: { artifactChoice: choice, fromDesktop: true, episode: entry.episode, shot: entry.shot } });
+            reviewReturn: { artifactChoice: choice, projectId: entry.project, fromDesktop: true, episode: entry.episode, shot: entry.shot } });
           return navigate('shot', { ...scoped, param: entry.shot, shotEntry: {
             shotId: entry.shot, fromDesktop: true, focus: 'review', jobId: choice?.jobId, artifactChoice: choice,
             reviewPosition: choice && { scope: `shot/${entry.shot}`, version: choice.jobId, time: choice.time },

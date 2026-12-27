@@ -1,0 +1,125 @@
+/* 推荐区与其余待办共用原按钮和过滤器。 */
+.take.studio-production .studio-progress .card-head{padding-block:14px}
+.take.studio-production .pt-queue .pt-lead.take-hero {
+ padding:clamp(18px,1.65vw,38px);min-height:clamp(285px,21vw,470px);justify-content:space-between;align-items:flex-end;
+ flex-direction:row;gap:12px;background:linear-gradient(120deg,#112129,#19414a);border-radius:14px;
+ box-shadow:inset 0 0 0 1px #ffffff15;
+}
+.take.studio-production .pt-lead.take-hero .pb-task-copy{min-width:0;width:auto;flex:1;gap:7px;max-width:100%}
+.take.studio-production .pt-lead.take-hero .pb-task-copy b{font-size:clamp(25px,2vw,41px);letter-spacing:.045em;font-weight:700}
+.take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child{position:absolute;top:17px;left:17px;line-height:1.6;color:#ffdc9b;background:#0a151bda;border:1px solid #ffffff27;padding:5px 10px;border-radius:8px}
+.take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child:before{content:'';display:inline-block;vertical-align:2px;width:6px;height:6px;background:#ffc873;border-radius:100%;margin-right:8px}
+.take.studio-production .pt-lead.take-hero .pb-task-copy span:last-child{font-size:14px;font-weight:520;overflow-wrap:anywhere;color:#e0e8ea}
+.take.studio-production .take-photo:after{background:linear-gradient(0deg,#061014f5,#06101499 24%,transparent 63%),linear-gradient(120deg,#05111761,transparent 56%)}
+.take.studio-production .take-photo span{top:18px;bottom:auto;right:17px;background:#05181cd1;border-radius:6px;padding:6px 9px}
+.take.studio-production .pt-lead.take-hero .btn.primary{background:#ffd398;color:#131b1b;border:0;min-height:44px;padding-inline:18px}
+.take.studio-production .pt-lead.take-hero .btn.primary:after{content:' →';margin-left:4px}
+.take.studio-production .pt-lead.take-hero .btn.primary:hover{background:#ffe6c2}
+.cut-reel{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 40px)/6);gap:8px;position:relative;overflow:auto;scrollbar-width:thin;padding:4px 2px;margin:10px -2px 0;overscroll-behavior-inline:contain}
+.cut-reel button{position:relative;overflow:hidden;cursor:pointer;border:2px solid transparent;min-height:44px;aspect-ratio:1.58;border-radius:9px;background:var(--bg);width:100%;min-width:0;color:white}
+.cut-reel button img{width:100%;height:100%;object-fit:cover;opacity:.75;transition:opacity var(--fast)}
+.cut-reel button:is(:hover,[aria-pressed=true]) img{opacity:1}
+.cut-reel button span{position:absolute;left:3px;bottom:3px;min-width:23px;text-align:center;font:600 12px/20px var(--mono);border-radius:4px;background:#051318cf}
+.cut-reel button[aria-pressed=true]{border-color:var(--accent)}
+.cut-reel button[aria-pressed=true] span{background:var(--accent);color:var(--accent-fg)}
+.take.studio-production .studio-stages .mc-strip{padding-block:18px}
+.take.studio-production .mc-strip .st b{color:var(--ink);font-variant-numeric:tabular-nums}
+.take.studio-production .studio-stages .mc-strip .st:last-of-type b{color:var(--cut-mint)}
+.take.studio-production [data-records=stages] td.t-strong{white-space:nowrap}
+.take.studio-production [data-records=stages] tr:has(.pb-priority-stage){background:var(--accent-soft)}
+.take.studio-production [data-records=stages] tr:has(.pb-priority-stage) [data-plan-stage]{background:var(--accent);color:var(--accent-fg);border:1px solid var(--accent)}
+.take.studio-production [data-records=stages] .take-line{width:48px;max-width:100%;margin-inline:auto}
+.take.studio-production [data-records=stages] .take-seq{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--take-muted);font-size:13px;color:var(--ink-2)}
+.take.studio-production [data-records=stages] tr:has(.chip.green) .take-seq{background:var(--take-tint);color:var(--cut-mint)}
+.take.studio-production .pt-queue .pb-shot-task-group summary{background:var(--take-muted)}
+@container production (min-width:1480px) and (max-width:2159px){
+ .take.studio-production .studio-progress{grid-template-columns:minmax(0,45fr) minmax(0,55fr);gap:22px}
+ .take.studio-production .studio-stages [data-records=stages] tbody td{padding-block:12px}
+ .take.studio-production .studio-tasks .pt-queue .card-body{padding:17px}
+}
+@media(max-height:820px){
+ .take.studio-production .pt-queue .pt-lead.take-hero{min-height:220px;padding:16px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy b{font-size:23px}
+ .take.studio-production [data-records=stages] .take-seq{display:none}
+ .take.studio-production .studio-stages .mc-strip{padding-block:9px}
+ .take.studio-production .studio-progress .card-head{padding-block:9px}
+}
+@media(max-width:960px){
+ .take.studio-production [data-records=stages] .take-seq{display:none}
+ .take.studio-production .studio-progress .card-head{padding-block:9px}
+}
+@media(max-width:600px){
+ .take.studio-production .pt-queue .pt-lead.take-hero{min-height:210px;padding:12px;gap:4px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy{gap:3px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy b{font-size:22px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child{font-size:12px;left:10px;top:10px;padding:3px 7px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:last-child{font-size:12px}
+ .take.studio-production .take-photo span{top:11px;right:10px;padding:4px}
+ .take.studio-production .pt-lead.take-hero .btn.primary{padding-inline:9px;font-size:13px}
+ .cut-reel{grid-auto-columns:max(65px,22%);gap:5px;margin-top:5px}
+}
+@media(max-width:360px){
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child:before,.take.studio-production .pt-lead.take-hero .btn.primary:after{display:none}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child{letter-spacing:0}
+}
+.take.studio-production .studio-progress .pt-queue .pb-shot-task-group{padding:0;overflow:hidden}
+.take.studio-production .pt-queue .pb-shot-task-group summary{padding:10px 14px}
+.take.studio-production .pt-queue .pb-shot-task-group summary:focus-visible{outline-offset:-3px}
+@media(max-width:600px){
+ .take.studio-production .pt-queue .pt-lead.take-hero{margin-top:8px}
+ .take.studio-production .pt-queue .pt-filters{gap:5px}
+}
+/* 中等宽度改为左右构图，避免在超宽横幅中裁掉场景上下边缘。 */
+@container production (min-width:580px) and (max-width:1099px) {
+ .take.studio-production .pt-queue .pt-lead.take-hero {
+  flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:9px;min-height:clamp(208px,27cqw,285px);
+  padding:61px 16px 15px;background:linear-gradient(100deg,#0c2027,#1a333a)
+ }
+ .take.studio-production .pt-lead.take-hero .pb-task-copy{max-width:44%;width:44%;flex:none;gap:3px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:last-child{font-size:13px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child{top:13px;left:15px}
+ .take.studio-production .take-photo{left:44%}
+ .take.studio-production .take-photo img{object-fit:contain;object-position:center}
+ .take.studio-production .take-photo:after{background:linear-gradient(90deg,#12272e,transparent 13%)}
+ .take.studio-production .take-photo span{top:auto;bottom:10px;right:10px}
+ .take.studio-production .pt-queue .pt-filters .hint{flex:1 1 auto}
+ .take.studio-production .pt-queue .pt-filters{gap:6px}
+ .take.studio-production .studio-stages .mc-strip{padding-block:10px}
+ .take.studio-production .studio-progress .pt-queue .cut-reel{margin-top:5px}
+ .take.studio-production .studio-progress .cut-reel button{aspect-ratio:2}
+}
+@media(min-width:700px) and (max-width:860px){
+ .take.studio-production .page-head .right{grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px}
+ .take.studio-production .page-head .right :is(.fv-pick,select){grid-column:auto}
+ .take.studio-production .page-head .right>.btn{padding-inline:14px}
+}
+@container production (min-width:1100px) and (max-width:1479px) {
+ .take.studio-production .take-photo img{object-position:center 12%}
+}
+/* 手机横屏先给任务和操作留空间。胶片条仍可按镜头切换，标签继续标明参考图来源。 */
+@media(min-width:560px) and (max-width:960px) and (max-height:480px) {
+ .take.studio-production .studio-progress .pt-queue .card-head{padding-block:5px}
+ .take.studio-production .pt-queue .pt-lead.take-hero{
+   padding:6px 10px;min-height:0;align-items:center;margin-top:6px;gap:8px;flex-wrap:nowrap;
+ }
+ .take.studio-production .pt-lead.take-hero .pb-task-copy{gap:0;max-width:none;width:auto;flex:1}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child{
+   position:static;padding:0;font-size:12px;border:0;background:none;letter-spacing:0;
+ }
+ .take.studio-production .pt-lead.take-hero .pb-task-copy b{font-size:16px}
+ .take.studio-production .pt-lead.take-hero .pb-task-copy span:last-child{font-size:12px}
+ .take.studio-production .take-photo{inset:0}
+ .take.studio-production .take-photo:after{background:#041319d9}
+ .take.studio-production .take-photo span{position:absolute;top:4px;right:6px;bottom:auto;padding:0 4px}
+ .take.studio-production .pt-lead.take-hero .btn.primary{margin-top:14px}
+}
+
+@media(max-width:540px){
+ .take.studio-production .pt-queue .card-head > .row:not(:empty){flex:1 0 100%}
+ .take.studio-production .pt-queue .card-head > .row .btn{flex:1 1 auto;padding-inline:6px;white-space:normal}
+ .take.studio-production .pt-queue .pt-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .take.studio-production .pt-queue .pt-filters .btn{min-height:40px;white-space:normal}
+ .take.studio-production .pt-queue .pt-filters .hint{order:0;line-height:1.4}
+ /* 筛选项随权限和任务类别增减。奇数个时让刷新补齐最后一行。 */
+ .take.studio-production .pt-queue .pt-filters [data-plan-filter]:nth-child(odd)+.hint{order:1;grid-column:1/-1}
+}

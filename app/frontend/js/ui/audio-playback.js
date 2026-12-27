@@ -23,20 +23,26 @@ export function bindAudition(root, signal, message) {
   const stop = exclusiveAudio(root, signal);
   const player = root.querySelector('[data-listener]');
   const active = root.querySelector('[data-listener-label]');
-  let blob = '', generation = 0;
+  let blob = '', generation = 0, align;
   const release = () => {
     generation++;
+    if (align) player.removeEventListener('loadedmetadata', align);
     player.pause();
-    player.removeAttribute('src');
-    player.load();
+    player.hidden = true;
+    active.textContent = '';
+    if (player.hasAttribute('src')) {
+      player.removeAttribute('src');
+      player.load();
+    }
     if (blob) URL.revokeObjectURL(blob);
     blob = '';
   };
   signal.addEventListener('abort', release, { once:true });
   player.addEventListener('error', () => {
-    if (player.hasAttribute('src')) message('当前浏览器无法播放这条素材，请检查文件或改用 WAV。');
-  });
-  return (source, label, position = 0) => {
+    if (player.error && player.hasAttribute('src')) message('当前浏览器无法播放这条素材，请检查文件或改用 WAV。');
+  }, {signal});
+  const play = (source, label, position = 0) => {
+    if (signal.aborted || !source || !player.isConnected) return;
     stop();
     release();
     const ticket = generation;
@@ -46,15 +52,18 @@ export function bindAudition(root, signal, message) {
     player.src = source instanceof Blob ? (blob = URL.createObjectURL(source)) : source;
     player.hidden = false;
     player.load();
-    const align = () => {
+    align = () => {
       if (ticket !== generation || !position || !Number.isFinite(player.duration)) return;
       player.currentTime = position < player.duration ? position : 0;
     };
-    if (player.readyState) align();
-    else player.addEventListener('loadedmetadata', align, { once:true });
+    if (position > 0) {
+      if (player.readyState) align();
+      else player.addEventListener('loadedmetadata', align, { once:true });
+    }
     // Safari 异步拿到混音后可能要求再点一次，原生控件始终可用。
-    player.play().catch(() => {
-      if (generation === ticket && !player.error) message('已准备好，请点播放器的播放键试听。');
+    player.play().catch(err => {
+      if (generation === ticket && !player.error && err.name!=='AbortError') message('已准备好，请点播放器的播放键试听。');
     });
   };
+  return { play, release };
 }

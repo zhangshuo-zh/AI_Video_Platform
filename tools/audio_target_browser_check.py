@@ -55,8 +55,11 @@ def check(c, token, data):
       return el && el.scrollWidth-el.clientWidth<=1 && el.getBoundingClientRect().right<=390;
     })""")
     c.cmd("Emulation.clearDeviceMetricsOverride")
+    # Page.reload 可在旧文档销毁前返回。只允许新页面的分集、镜头控件满足等待。
+    previous = c.eval("performance.timeOrigin")
     c.cmd("Page.reload", ignoreCache=True)
-    wait("!!document.querySelector('#audio-ep')")
+    wait(f"""performance.timeOrigin !== {previous} && document.readyState==='complete'
+          && !!document.querySelector('#audio-ep') && !!document.querySelector('#audio-shot')""")
     checks["reload"] = c.eval("""[+document.querySelector('#audio-ep').value,
                                     +document.querySelector('#audio-shot').value]""") == [episode, shot]
     c.eval("""document.querySelector('#audio-text').value='潮水回来了';

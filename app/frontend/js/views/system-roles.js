@@ -1,6 +1,8 @@
+import { reconcileSelection } from '../ui/settings-selection.js';
+import { setEditSession } from '../edit-session.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { stamp, escapeHtml, run } from '../util.js';
+import { confirmDanger, bindRetryButtons, errorBox, stamp, escapeHtml, run } from '../util.js';
 
 /**
  * 系统设置 · 角色管理（v0.111 从「用户与角色」那一页拆出来）。
@@ -28,7 +30,7 @@ function groupPermissions(perms) {
 }
 
 export default {
-  async render() {
+  async render({ signal } = {}) {
     if (!store.can('user:read')) {
       return `<div class="card"><div class="empty">
         <div class="empty-t">没有权限</div><p>查看角色与权限点需要 user:read。</p>
@@ -39,26 +41,28 @@ export default {
     let roles = [];
     let perms = [];
     try {
-      [users, roles, perms] = await Promise.all([api.users(), api.roles(), api.permissions()]);
+      [users, roles, perms] = await Promise.all([api.users({ signal }), api.roles({ signal }), api.permissions({ signal })]);
     } catch (err) {
-      return `<div class="card"><div class="empty">
-        <div class="empty-t">读不到角色</div><p>${escapeHtml(err.message)}</p>
-      </div></div>`;
+      return `<div class="card">${errorBox('角色', err)}</div>`;
     }
 
     const canWrite = store.can('user:write');
     const members = (code) => users.filter((u) => (u.roles || []).includes(code));
 
+    const recent = users.filter(u => u.last_login_at)
+      .sort((a, b) => new Date(b.last_login_at) - new Date(a.last_login_at)).slice(0, 12);
     const overview = roles.map((r) => {
       const who = members(r.code);
       return `<tr>
         <td class="t-strong">${escapeHtml(r.name)}
           <span class="t-dim mono"> ${escapeHtml(r.code)}</span></td>
-        <td class="c">${(r.permissions || []).length}</td>
-        <td class="c">${who.length
+        <td class="c" data-count-for="${r.id}" data-field="权限点">${(r.permissions || []).length}</td>
+        <td class="c" data-field="在用账号">${who.length
           ? `${who.length} 个` : '<span class="t-dim">没人用</span>'}</td>
-        <td class="t-dim">${who.map((u) => escapeHtml(u.display_name || u.username)).slice(0, 6).join('、')
-          || '—'}</td>
+        <td class="t-dim" data-field="成员">${who.length
+            ? `<details><summary>${who.slice(0, 2).map(u => escapeHtml(u.display_name || u.username)).join('、')}${who.length > 2 ? '…' : ''}</summary>
+            ${who.map(u => `<div>${escapeHtml(u.display_name)} · ${escapeHtml(u.username)}${u.is_active ? '' : '（停用）'}</div>`).join('')}</details>`
+            : '—'}</td>
         <td>${r.code === 'admin'
           ? '<span class="chip blue">内置，不可改</span>'
           : (canWrite ? '<span class="t-dim">可改</span>' : '<span class="t-dim">只读</span>')}</td>
@@ -70,89 +74,195 @@ export default {
     const matrix = groupPermissions(perms).map((g) => `
       <tr class="grp-row"><td colspan="${roles.length + 1}">${escapeHtml(g.name)}</td></tr>
       ${g.items.map((p) => `
-        <tr>
+        <tr data-ss-permission="${escapeHtml(g.name + ' ' + p.name + ' ' + p.code)}">
           <td>${escapeHtml(p.name)}<span class="t-dim mono"> ${escapeHtml(p.code)}</span></td>
           ${roles.map((r) => `
-            <td><input type="checkbox" data-role="${r.id}" data-perm="${escapeHtml(p.code)}"
+            <td><label class="perm-toggle"><input type="checkbox" aria-label="${escapeHtml(r.name)} · ${escapeHtml(p.name)}" data-role="${r.id}" data-perm="${escapeHtml(p.code)}"
                        ${r.permissions.includes(p.code) ? 'checked' : ''}
-                       ${r.code === 'admin' ? 'disabled' : ''}></td>`).join('')}
+                       ${r.code === 'admin' || !canWrite ? 'disabled' : ''}></label></td>`).join('')}
         </tr>`).join('')}`).join('');
 
-    return `
+    return `<div class="ss-roles">
       <div class="card">
         <div class="card-head"><h2>角色概览</h2>
-          <span class="sub">${roles.length} 个角色 · 权限点数与"几个账号在用"都是现算</span></div>
+          <span class="sub">${roles.length} 个角色 · 按当前可见成员统计</span></div>
         <div class="table-wrap">
-          <table>
+          <table data-ops="compact" class="ops-roles" aria-label="角色概览">
           <thead><tr>
             <th>角色</th><th class="c">权限点</th><th class="c">在用账号</th>
-            <th>都是谁</th><th>能不能改</th><th class="r"></th>
+            <th>成员</th><th>编辑权限</th><th class="r"></th>
           </tr></thead>
           <tbody>${overview}</tbody>
           </table>
         </div>
         <div class="card-body" style="border-top:1px solid var(--line)">
-          <p class="note flush" ><b>内置 admin 那一列是灰的。</b>
-            它不是"还没配好"，是服务端规则：admin 的权限点由代码固定，
-            改它等于给自己造一个锁死门的角色。</p>
+          <p class="note flush" >内置管理员（admin）拥有全部权限，由系统固定。</p>
         </div>
       </div>
 
       <div class="card mt-card"  id="perm-matrix-card">
         <div class="card-head"><h2>角色权限矩阵</h2>
-          <span class="sub">一列一个角色，勾完点那一列顶部或底部的保存 ·
-            ${perms.length} 个权限点</span></div>
+          <span class="sub">${perms.length} 个权限点 · ${canWrite ? '每个角色单独保存' : '只读'}</span></div>
+        <div class="ss-tools">
+          <input type="search" class="ctl" data-ss-perms aria-label="搜索权限" placeholder="搜索权限名称、分组或代码">
+          ${canWrite ? '<button class="btn sm" aria-pressed="false" data-ss-diff>只看改动</button>' : ''}
+          <span role="status" data-ss-found></span>
+        </div>
+        <div class="ss-deltas" role="status">${canWrite ? roles.filter(r => r.code !== 'admin').map(r =>
+          `<p class="ss-message ss-warn" data-ss-conflict="${r.id}" hidden></p>
+          <div data-ss-delta="${r.id}" hidden><strong>${escapeHtml(r.name)} · ${members(r.code).length} 个可见账号</strong>
+          <span></span><button class="btn sm" data-ss-undo="${r.id}">撤销本列</button></div>`).join('') : ''}</div>
         <div class="table-wrap">
-          <table class="perm-matrix">
+          <table class="perm-matrix" aria-label="角色权限矩阵">
           <thead><tr>
-          <th>权限点</th>
-          ${roles.map((r) => `<th>
+          <th scope="col">权限点</th>
+          ${roles.map((r) => `<th data-ss-col="${r.id}" scope="col">
           <span>${escapeHtml(r.name)}</span>
-          ${r.code === 'admin' ? '<span class="t-dim">（内置，不可改）</span>'
-          : (canWrite ? `<button class="btn sm" data-save-role="${r.id}">保存</button>` : '')}
+          ${r.code === 'admin' ? '<span class="t-dim">只读</span>'
+          : (canWrite ? `<small role="status" id="role-state-${r.id}">未改动</small>
+            <button class="btn sm" aria-label="保存${escapeHtml(r.name)}权限" aria-describedby="role-state-${r.id}" data-save-role="${r.id}">保存</button>` : '')}
           </th>`).join('')}
           </tr></thead>
           <tbody>${matrix}</tbody>
           </table>
         </div>
         <div class="card-body" style="border-top:1px solid var(--line)">
-          <p class="note flush" >勾上不等于生效，<b>按那一列的「保存」才写库</b>；
-            保存后那列按钮会先变「已保存」再刷新一次。真正的拦截在服务端，
-            这一页只是让你看清"这个岗位到底给了哪些权限点"。</p>
+          <p class="note flush" >${canWrite ? '修改后请点击对应角色上方的「保存」。离开本页前请确认所有修改都已保存。' : '当前账号可以查看权限。'}</p>
         </div>
       </div>
 
       <div class="card mt-card" >
         <div class="card-head"><h2>最近登录</h2>
-          <span class="sub">角色改完想看谁受影响，回「用户管理」那一页对最后登录</span></div>
+          <span class="sub">其余账号请到用户管理查看</span></div>
         <div class="table-wrap">
-          <table>
+          <table data-ops="compact" class="ops-recent" aria-label="最近登录">
           <thead><tr><th>用户名</th><th>显示名</th><th>角色</th><th>最后登录</th></tr></thead>
-          <tbody>${users.slice(0, 12).map((u) => `<tr>
+          <tbody>${!recent.length ? '<tr><td colspan="4">还没有可见的登录记录</td></tr>' : recent.map((u) => `<tr>
             <td class="mono">${escapeHtml(u.username)}</td>
             <td>${escapeHtml(u.display_name)}</td>
             <td>${(u.roles || []).map((c) => `<span class="chip plain">${escapeHtml(c)}</span>`).join(' ') || '—'}</td>
-            <td class="t-dim mono">${stamp(u.last_login_at) || '—'}</td>
+            <td class="t-dim mono" data-field="最后登录">${stamp(u.last_login_at) || '—'}</td>
           </tr>`).join('')}</tbody>
           </table>
         </div>
-      </div>`;
+      </div></div>`;
   },
 
-  mount(root) {
+  mount(root, signal) {
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
+    bindRetryButtons(root, refresh);
+    const matrix = root.querySelector('.perm-matrix');
+    if (!matrix) return;
+    const owner = store.user;
+    const active = () => matrix.isConnected && store.user === owner && store.can('user:write');
 
-    root.querySelectorAll('[data-save-role]').forEach((btn) => {
+    const fields = [...matrix.querySelectorAll('input[data-perm]')];
+    const changed = input => input.checked !== input.defaultChecked;
+    const busy = () => !!matrix.querySelector('[data-save-role][aria-busy]');
+    const query = root.querySelector('[data-ss-perms]');
+    const diff = root.querySelector('[data-ss-diff]');
+    const rows = [...matrix.tBodies[0].rows];
+    function filter() {
+      const term = query.value.trim().toLowerCase();
+      const onlyChanges = diff?.getAttribute('aria-pressed') === 'true';
+      let group;
+      let count = 0;
+      for (const row of rows) {
+        if (row.classList.contains('grp-row')) {
+          group = row;
+          group.hidden = true;
+          continue;
+        }
+        row.hidden = !row.dataset.ssPermission.toLowerCase().includes(term)
+          || (onlyChanges && ![...row.querySelectorAll('input')].some(changed));
+        if (!row.hidden) { count++; group.hidden = false; }
+      }
+      root.querySelector('[data-ss-found]').textContent = count ? `${count} 项` : '无匹配项';
+    }
+    query.oninput = filter;
+    if (diff) diff.onclick = () => {
+      diff.setAttribute('aria-pressed', String(diff.getAttribute('aria-pressed') !== 'true'));
+      filter();
+    };
+    filter();
+    setEditSession({
+      dirty: () => active() && (busy() || fields.some(changed)),
+      matches: () => false,
+      confirmDiscard: () => busy() ? Promise.resolve(false) : confirmDanger({
+        scope: matrix, title: '还有权限未保存', body: '离开会放弃本页尚未保存的权限改动。', okText: '放弃并离开',
+      }),
+      discard: () => fields.forEach(input => { input.checked = input.defaultChecked; }),
+    }, signal);
+
+    // 单列保存只更新这一列的基线。整页重绘会同时丢掉其它列的未保存选择。
+    root.querySelectorAll('[data-save-role]').forEach(btn => {
+      const roleId = Number(btn.dataset.saveRole);
+      const inputs = [...matrix.querySelectorAll(`input[data-role="${roleId}"]`)];
+      const delta = root.querySelector(`[data-ss-delta="${roleId}"]`);
+      const notice = root.querySelector(`[data-ss-conflict="${roleId}"]`);
+      const undo = delta.querySelector('button');
+      const update = () => {
+        let changes = 0;
+        inputs.forEach(input => {
+          const changed = input.checked !== input.defaultChecked;
+          input.closest('td').classList.toggle('ops-modified', changed);
+          if (changed) changes++;
+        });
+        btn.closest('th').querySelector('small').textContent = changes ? `${changes} 项待存` : '未改动';
+        btn.classList.toggle('primary', changes > 0);
+        delta.hidden = changes === 0;
+        delta.querySelector('span').textContent = inputs.filter(changed)
+          .map(i => (i.checked ? '＋' : '−') + i.closest('tr').cells[0].firstChild.textContent).join('　');
+        undo.disabled = btn.disabled;
+        filter();
+        if (!btn.disabled) btn.textContent = '保存';
+      };
+      undo.onclick = () => {
+        if (!active() || btn.disabled) return;
+        inputs.forEach(input => { input.checked = input.defaultChecked; });
+        notice.hidden = true;
+        update();
+        btn.focus();
+      };
+      inputs.forEach(input => input.addEventListener('change', update));
       btn.addEventListener('click', async () => {
-        const roleId = Number(btn.dataset.saveRole);
-        const codes = [...root.querySelectorAll(`input[data-role="${roleId}"]`)]
-          .filter((el) => el.checked)
-          .map((el) => el.dataset.perm);
-          const ok = await run('保存', () => api.setRolePermissions(roleId, codes), { btn: btn });
-        if (!ok) return;
-        btn.textContent = '已保存';
+        if (!active() || btn.disabled) return;
+        const submitted = new Set(inputs.filter(input => input.checked).map(input => input.dataset.perm));
+        const expected = inputs.filter(input => input.defaultChecked).map(input => input.dataset.perm);
+        undo.disabled = true;
+        let saved;
+        let conflict = false;
+        const ok = await run('保存', async () => {
+          try {
+            saved = await api.setRolePermissions(roleId, [...submitted], expected);
+          } catch (err) {
+            if (err.status !== 409 || !active()) throw err;
+            conflict = true;
+            saved = (await api.roles({ signal })).find(row => row.id === roleId);
+          }
+          if (saved?.id !== roleId || !Array.isArray(saved.permissions)) throw new Error('角色回执不匹配，请刷新核对');
+        }, { btn });
+        if (!active()) return;
+        if (!ok) { update(); return; }
+        if (conflict) {
+          reconcileSelection(inputs, 'perm', saved.permissions, notice);
+          root.querySelector(`[data-count-for="${roleId}"]`).textContent = saved.permissions.length;
+          update();
+          notice.scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        notice.hidden = true;
+        const permissions = new Set(saved.permissions);
+        inputs.forEach(input => {
+          // 请求返回前用户可能继续修改，保留最新勾选。
+          const checked = input.checked;
+          input.defaultChecked = permissions.has(input.dataset.perm);
+          input.checked = checked === submitted.has(input.dataset.perm) ? input.defaultChecked : checked;
+        });
+        root.querySelector(`[data-count-for="${roleId}"]`).textContent = permissions.size;
+        update();
+        if (!btn.classList.contains('primary')) btn.textContent = '已保存';
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '角色权限已保存', kind: 'ok' } }));
-        setTimeout(refresh, 400);
       });
     });
 
@@ -162,9 +272,14 @@ export default {
       btn.addEventListener('click', () => {
         const card = root.querySelector('#perm-matrix-card');
         if (!card) return;
+        query.value = '';
+        diff?.setAttribute('aria-pressed', 'false');
+        filter();
         card.scrollIntoView({ block: 'start' });
         window.scrollBy(0, -70);
         const roleId = Number(btn.dataset.jumpMatrix);
+        matrix.querySelectorAll('td, th').forEach(cell => cell.classList.toggle('ss-focus',
+          Number(cell.dataset.ssCol || cell.querySelector('input')?.dataset.role) === roleId));
         card.querySelector(`input[data-role="${roleId}"]`)?.focus();
       });
     });

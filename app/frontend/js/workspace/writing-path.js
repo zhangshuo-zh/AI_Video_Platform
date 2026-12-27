@@ -5,16 +5,16 @@ import { escapeHtml as esc } from '../util.js';
 import { localPosition, preparation } from './preparation.js';
 import { observeSearch } from '../ui/collection.js';
 
-export function pickManuscript(docs, kind, requested, previous) {
+export function pickManuscript(docs, kind, requested) {
   const target = docs.find(d => d.id === Number(requested));
   if (target) return target;
-  if (!preparation()) return docs.find(d => d.id === previous) || docs[0];
   const episode = store.currentEpisodeId;
   const saved = localPosition('manuscripts')[kind];
   const candidates = docs.filter(d => d.episode_id == null || d.episode_id === episode);
   return candidates.find(d => d.id === saved)
     || candidates.find(d => d.episode_id === episode && episode != null)
-    || candidates.find(d => d.episode_id == null)
+    || (!episode || docs.every(d => d.episode_id == null)
+      ? candidates.find(d => d.episode_id == null) : undefined)
     || (!episode ? docs[0] : undefined);
 }
 
@@ -61,7 +61,7 @@ export function mountWritingPath(root) {
     root.querySelector(`[data-tree-ep-add="${store.currentEpisodeId ?? ''}"]`)?.click();
   });
   const search = root.querySelector('[data-manuscript-search]');
-  if (!search) return;
+  if (!search || search.closest('.np-view')) return;
   const groups = [...root.querySelectorAll('[data-drop-ep]')];
   const active = root.querySelector('.doc-tree-row.on');
   const selected = groups.find(g => g.dataset.dropEp === String(store.currentEpisodeId));

@@ -2,10 +2,13 @@ import { seekMedia, shotWindow } from './media-playback.js';
 import { api, send } from './api.js';
 import { getShotEntry, setShotEntry } from './navstate.js';
 import { store } from './store.js';
-import { bindModalDismiss, escapeHtml, confirmDanger } from './util.js';
+import { bindModalDismiss, escapeHtml, confirmDanger, openModal } from './util.js';
 import { videoArtifactIndex, mediaLabel } from './review-media.js';
 import { boundedTrim, clipControls, clipSeconds, clipSource, sequencePlayer } from './cut-player.js';
 import { shotDraft } from './shot-desk.js';
+import { bindStills, closeComparison, stillCandidates, stillComparison } from './workbench-stills.js';
+
+export { stillCandidates };
 
 function candidatesFor(d, target) {
   return d.videos.jobs.map(j => j.job_id === target?.job_id ? target : j)
@@ -15,7 +18,7 @@ function candidatesFor(d, target) {
 function historyControls(d) {
   const list = d.videos.cut_history || [];
   if (!list.length || !store.can('doc:write')) return '';
-  return `<div class="cut-row cut-history">
+  return `<div class="cut-row cut-history" data-fluid-picks>
     <label>选片历史 <select class="ctl sm" data-cut-history>${list.map(h => {
       const part = h.selection ? '#' + h.selection.job_id + ' · 第 ' + (h.selection.artifact_index + 1) + ' 件' : '自动选片';
       const end = h.trim_out_ms ? clipSeconds(h.trim_out_ms) : '片尾';
@@ -43,34 +46,36 @@ export function cutToolbar(d, target) {
 
 export function comparisonHtml(d, target) {
   const candidates = candidatesFor(d, target);
-  if (!candidates.length) return '';
+  const stills = stillComparison(d, target);
+  if (!candidates.length) return stills;
   const first = candidates.find(j => j.job_id === target?.job_id) || candidates[0];
   const others = candidates.filter(j => j.job_id !== first.job_id);
   const second = others.find(j => j.job_id === first.rework_of_job_id)
     || others.find(j => j.job_id === d.videos.adopted?.job_id) || others[0];
   const extra = others.filter(j => j !== second).slice(0, 2);
-  const pane = (side, initial) => `<div class="wb-ab-pane" data-pane="${side}">
-    <div class="cut-row">
-      <label for="sw-ab-sel-${side}">候选 ${side.toUpperCase()}</label>
+  const views = [first, second, ...extra].filter(Boolean);
+  const pane = (side, initial) => `<div class="wb-ab-pane" data-pane="${side}" data-fluid-picks>
+    <div class="take-picker">
+      <label for="sw-ab-sel-${side}" aria-label="候选 ${side.toUpperCase()}">${side.toUpperCase()}</label>
+      <select class="ctl sm" id="sw-ab-sel-${side}">${candidates.map(j =>
+      `<option value="${j.job_id}" data-index="${videoArtifactIndex(j)}"${j.job_id === initial.job_id ? ' selected' : ''}>#${j.job_id}${mediaLabel(j)} · ${escapeHtml(j.provider)}/${escapeHtml(j.model)}${j.review_id && !j.block_reason && j.media_index === (j.original ?? j.media_index) ? ' · 已通过' : ''}</option>`
+      ).join('')}</select>
       <span data-cut-label></span>
     </div>
-    <select class="ctl sm" id="sw-ab-sel-${side}">${candidates.map(j =>
-      `<option value="${j.job_id}" data-index="${videoArtifactIndex(j)}"${j.job_id === initial.job_id ? ' selected' : ''}>#${j.job_id}${mediaLabel(j)} · ${escapeHtml(j.provider)}/${escapeHtml(j.model)}${j.review_id && !j.block_reason && j.media_index === (j.original ?? j.media_index) ? ' · 已通过' : ''}</option>`
-    ).join('')}</select>
     <div class="cut-inspect"><video id="sw-ab-vid-${side}" controls muted playsinline preload="none"
       src="${api.jobArtifactUrl(initial.job_id, videoArtifactIndex(initial))}"></video></div>
+    <details class="take-info"><summary></summary><div></div></details>
+    <button type="button" class="btn sm" data-take-retry hidden>视频读取失败，重新加载</button>
     <div class="cut-row">
       <button class="btn sm" data-cut-focus>剪辑 ${side.toUpperCase()}</button>
       ${store.can('doc:write') ? '<button class="btn sm primary" data-adopt disabled>设为本集采用版</button>' : ''}
     </div>
   </div>`;
-  return `<div class="modal" id="sw-ab-modal" hidden data-compares-source="${Boolean(second && first.rework_of_job_id === second.job_id)}">
+  return `${stills}<div class="modal" id="sw-ab-modal" hidden data-compares-source="${Boolean(second && first.rework_of_job_id === second.job_id)}">
     <div class="modal-box wb-ab-box" role="dialog" aria-modal="true" aria-labelledby="sw-ab-title">
       <div class="modal-head neutral" id="sw-ab-title">第 ${d.setting.seq} 镜 · ${extra.length ? '多候选同步对比 · 最多四路' : second ? '同镜 A/B 对比' : '选片与连播'}</div>
       <div class="modal-body">
-        <div class="wb-ab-grid${second ? '' : ' cut-single'}">${pane('a', first)}${second ? pane('b', second) : ''}
-          ${extra.map((job,i) => pane(i ? 'd' : 'c', job)).join('')}</div>
-        <div class="wb-ab-bar">
+        <div class="wb-ab-bar" data-fluid-picks>
           <button class="btn sm primary" id="sw-ab-toggle">${second ? '同步播放' : '播放'}</button>
           <button class="btn sm" id="sw-ab-reset">归零</button>
           <button class="btn sm" id="sw-ab-zoom" aria-pressed="false">手部放大 2×</button>
@@ -79,7 +84,14 @@ export function comparisonHtml(d, target) {
           <select aria-label="播放速度" class="ctl sm" id="sw-ab-rate">
             <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option>
           </select>
+          <div class="take-jumps">
+            ${Array.from('abcd'.slice(0, views.length), side =>
+              `<button type="button" class="btn sm" data-jump-take="${side}" aria-label="定位候选 ${side.toUpperCase()}">${side.toUpperCase()}</button>`).join('')}
+            <button type="button" class="btn sm" data-jump-take="edit">到剪点</button>
+          </div>
         </div>
+        <div class="wb-ab-grid${second ? '' : ' cut-single'}">
+          ${views.map((job, i) => pane('abcd'[i], job)).join('')}</div>
         ${clipControls()}
       </div>
       <div class="modal-actions">
@@ -95,6 +107,7 @@ const source = job => api.jobArtifactUrl(job.job_id, videoArtifactIndex(job));
 const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
 
 export function bindComparison(root, d, target, signal, autoCompare) {
+  bindStills(root, d, target, signal);
   const modal = root.querySelector('#sw-ab-modal');
   const clear = root.querySelector('[data-cut-clear]');
   const note = root.querySelector('[data-cut-note]');
@@ -128,7 +141,7 @@ export function bindComparison(root, d, target, signal, autoCompare) {
     revision = result.revision;
     adopted = result.adopted;
     changed = true;
-    drafts.write(null);
+    if (!signal.aborted) drafts.write(null);
     return result.history?.[0];
   };
   if (clear) clear.onclick = async () => {
@@ -144,13 +157,18 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   };
   if (!modal) return;
   const q = sel => modal.querySelector(sel);
-  const status = msg => { q('[data-cut-status]').textContent = msg; };
+  const feedback = q('[data-cut-status]');
+  const status = msg => { feedback.textContent = msg; };
+  const loading = '正在读取相邻镜头…';
   const preview = sequencePlayer(modal, status, signal);
   const candidates = candidatesFor(d, target);
   const sides = [...modal.querySelectorAll('[data-pane]')].map(el => ({
     el, video: el.querySelector('video'), select: el.querySelector('select'), button: el.querySelector('[data-adopt]'),
     get job() { return candidates.find(j => j.job_id === Number(this.select.value)); },
-    get total() { return Math.round((this.video.duration || 0) * 1000); },
+    get total() {
+      return this.video.readyState && !this.video.error && Number.isFinite(this.video.duration)
+        ? Math.round(this.video.duration * 1000) : 0;
+    },
   }));
   const cuts = new Map();
   const cut = s => {
@@ -168,20 +186,24 @@ export function bindComparison(root, d, target, signal, autoCompare) {
     event.currentTarget.setAttribute('aria-pressed', String(zoom));
     for (const s of sides) s.video.controls = !zoom;
   };
-  let active = sides[0], previous = null;
+  let active = sides[0], previous = null, playback = 0;
   let savedCut = { trim_in_ms: d.setting.trim_in_ms, trim_out_ms: d.setting.trim_out_ms, transition: d.setting.transition };
   const pausedLabel = sides.length > 1 ? '同步播放' : '播放';
   const stop = () => {
+    ++playback;
+    if (feedback.textContent === loading) status('');
     preview.stop();
     sides.forEach(s => s.video.pause());
     toggle.textContent = pausedLabel;
   };
   const seekTo = t => {
-    for (const s of sides) if (s.total) seekMedia(s.video, t, signal);
+    // 每一路都登记最新位置。异步加载完只定位该路，不让迟到的旧片把四路一起拖回旧时间。
+    for (const s of sides) seekMedia(s.video, t, signal);
   };
   const clock = () => {
-    seek.max = Math.max(...sides.map(s => s.total), 100) / 1000;
-    seek.value = active.video.currentTime;
+    const longest = Math.max(...sides.map(s => s.total));
+    if (longest) seek.max = longest / 1000;
+    if (active.total) seek.value = active.video.currentTime;
     q('#sw-ab-time').textContent = `${Number(seek.value).toFixed(2)} / ${Number(seek.max).toFixed(2)} s`;
   };
   const valid = s => {
@@ -192,13 +214,39 @@ export function bindComparison(root, d, target, signal, autoCompare) {
     const original = d.videos.jobs.find(j => j.job_id === s.job.job_id);
     return original.review_id && !original.block_reason && original.media_index === videoArtifactIndex(s.job);
   };
+  // 拖动剪点也会触发 paint。只在换片或元数据就绪时重建详情。
+  function describeTake(s, job, signed) {
+    if (s.described === job && s.duration === s.total) return;
+    s.described = job;
+    s.duration = s.total;
+    const index = videoArtifactIndex(job);
+    const meta = s.el.querySelector('.take-info');
+    const from = job.rework_of_job_id ? '返工自 #' + job.rework_of_job_id
+      : job.retry_of_job_id ? '重试自 #' + job.retry_of_job_id : '';
+    meta.querySelector('summary').textContent = [from, s.total ? clipSeconds(s.total) : '',
+      s.total ? s.video.videoWidth + '×' + s.video.videoHeight : '', '版本详情'].filter(Boolean).join(' · ');
+    meta.querySelector('div').textContent = [
+      '#' + job.job_id + ' · 第 ' + (index + 1) + ' 件', job.artifacts[index].path.split('/').pop(),
+      job.finished_at || job.created_at, signed ? '审核 #' + job.review_id : job.block_reason || '需在审核中通过此件后才能采用',
+    ].filter(Boolean).join(' · ');
+  }
   function paint() {
+    if (signal.aborted || modal.hidden) return;
     for (const s of sides) {
       const picked = adopted?.job_id === s.job.job_id && adopted.artifact_index === videoArtifactIndex(s.job)
         && adopted.artifact_version === s.job.artifact_version && adopted.review_id === s.job.review_id;
       s.el.classList.toggle('cut-active', s === active);
       s.el.querySelector('[data-cut-focus]').setAttribute('aria-pressed', String(s === active));
-      s.el.querySelector('[data-cut-label]').textContent = picked ? '本集采用' : eligible(s) ? '已签候选' : '试拍 · 待复核';
+      const badge = s.el.querySelector('[data-cut-label]');
+      const signed = eligible(s);
+      badge.textContent = picked && signed ? '本集采用' : signed ? '已签候选' : '待复核';
+      badge.classList.toggle('take-signed', Boolean(signed));
+      const job = s.job;
+      describeTake(s, job, signed);
+      s.el.querySelector('[data-take-retry]').disabled = saving;
+      s.el.querySelector('[data-take-retry]').hidden = !s.video.error;
+      s.select.disabled = saving;
+      s.el.querySelector('[data-cut-focus]').disabled = saving;
       if (s.button) {
         s.button.disabled = saving || !eligible(s) || !valid(s);
         s.button.textContent = picked ? '保存采用版剪点' : '设为本集采用版';
@@ -213,10 +261,12 @@ export function bindComparison(root, d, target, signal, autoCompare) {
     bar.style.left = percent(a, total);
     bar.style.right = percent(total - Number(end.value), total);
     q('[data-cut-title]').textContent = `剪辑 ${active.el.dataset.pane.toUpperCase()} · #${active.job.job_id}`;
-    q('[data-cut-time]').textContent = !active.total ? '正在读取素材…' : !valid(active)
+    q('[data-cut-time]').textContent = active.video.error ? '素材无法播放，请重新加载或换片' : !active.total ? '正在读取素材…' : !valid(active)
       ? '剪点越界或不足 100 毫秒，请调整' : `${clipSeconds(a)} → ${b ? clipSeconds(b) : '片尾'} · 净长 ${clipSeconds((b || total) - a)}`;
     start.disabled = end.disabled = !active.total || saving;
-    q('[data-cut-play]').disabled = q('[data-cut-context]').disabled = !valid(active);
+    q('[data-cut-play]').disabled = q('[data-cut-context]').disabled = saving || !valid(active);
+    q('[data-cut-reset]').disabled = q('#sw-ab-close').disabled = saving;
+    toggle.disabled = saving || sides.some(s => !s.total);
     undo.disabled = saving;
     clock();
   }
@@ -258,24 +308,31 @@ export function bindComparison(root, d, target, signal, autoCompare) {
     finally { saving = false; paint(); }
   }
   undo.onclick = () => previous && apply(previous.selection, previous.item, true);
+  for (const jump of modal.querySelectorAll('[data-jump-take]')) jump.onclick = () => {
+    const pane = sides.find(s => s.el.dataset.pane === jump.dataset.jumpTake);
+    const target = pane?.el || q('.cut-edit');
+    target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    target.querySelector('.fv-pick-btn,select:not([data-fv-pick]),button:not(:disabled)')?.focus({ preventScroll: true });
+  };
   for (const s of sides) {
     if (s.button) s.button.onclick = () => {
       active = s;
       apply(clipSource(s.job, videoArtifactIndex(s.job)), cut(s));
     };
     s.el.querySelector('[data-cut-focus]').onclick = () => { stop(); active = s; paint(); };
-    s.select.onchange = () => {
+    s.select.onchange = s.el.querySelector('[data-take-retry]').onclick = () => {
       const t = active.video.currentTime;
+      const position = active.total ? t : Number(seek.value);
       stop();
       active = s;
       s.video.src = source(s.job);
-      s.video.onloadedmetadata = () => { seekTo(t); paint(); };
       s.video.load();
       s.video.playbackRate = Number(rate.value);
+      seekTo(position);
       paint();
     };
     s.video.addEventListener('loadedmetadata', paint);
-    s.video.addEventListener('error', () => status('素材无法播放，请检查源文件'));
+    s.video.addEventListener('error', () => { if (s.video.error && !modal.hidden) { stop(); paint(); } });
     s.video.onended = () => { if (sides.every(other => other.video.paused || other.video.ended)) stop(); };
     s.video.ontimeupdate = () => {
       if (s !== active && !active.video.ended) return;
@@ -293,11 +350,16 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   toggle.onclick = async () => {
     if (sides.some(s => !s.video.paused)) { stop(); return; }
     preview.stop();
+    const run = ++playback;
     seekTo(Number(seek.value) >= Number(seek.max) - 0.02 ? 0 : Number(seek.value));
     try {
       await Promise.all(sides.map(s => s.video.play()));
-      toggle.textContent = '暂停';
-    } catch { stop(); status('播放失败，请检查素材'); }
+      if (playback === run) toggle.textContent = '暂停';
+    } catch {
+      if (playback !== run) return;
+      stop();
+      status('播放失败，请检查素材');
+    }
   };
   seek.oninput = () => { preview.stop(); seekTo(Number(seek.value)); clock(); };
   rate.onchange = () => sides.forEach(s => { s.video.playbackRate = Number(rate.value); });
@@ -305,10 +367,11 @@ export function bindComparison(root, d, target, signal, autoCompare) {
 
   const showClip = context => {
     stop();
+    const run = playback;
     const idx = d.shot_index.findIndex(s => s.id === d.shot_id);
     const part = shotWindow(d.shot_index, idx, context);
     if (!part.length) return status('该镜头已不在本集，请刷新后再试');
-    status(context ? '正在读取相邻镜头…' : '');
+    status(context ? loading : '');
     preview.play(async () => {
       const list = await Promise.all(part.map(async shot => {
         if (shot.id === d.shot_id) return { ...cut(active), job: active.job, label: ' · 候选 ' + active.el.dataset.pane.toUpperCase() };
@@ -318,7 +381,7 @@ export function bindComparison(root, d, target, signal, autoCompare) {
           throw new Error(`第 ${shot.seq} 镜缺少可用工作版，请先核对签字和来源`);
         return { ...neighbor.setting, job, label: ' · 工作版' };
       }));
-      status('');
+      if (playback === run) status('');
       return list.map((c, i) => ({ start: c.trim_in_ms, end: c.trim_out_ms, url: source(c.job),
         title: `第 ${part[i].seq} 镜${c.label} · #${c.job.job_id}` }));
     }, Number(rate.value));
@@ -326,10 +389,11 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   q('[data-cut-context]').onclick = () => showClip(true);
   q('[data-cut-play]').onclick = () => showClip(false);
 
+  let opener;
   const close = () => {
     if (saving) return;
     stop();
-    modal.hidden = true;
+    closeComparison(modal, changed ? null : opener, root);
     if (changed && !signal.aborted) {
       const player = sides.find(s => s.job.job_id === adopted?.job_id)?.video;
       setShotEntry({ ...getShotEntry(), shotId: d.shot_id, focus: 'preview',
@@ -337,9 +401,10 @@ export function bindComparison(root, d, target, signal, autoCompare) {
       refresh();
     }
   };
-  const open = () => {
+  const open = event => {
     root.querySelectorAll('video').forEach(v => v.pause());
-    modal.hidden = false;
+    opener = event?.currentTarget;
+    openModal(modal, q('#sw-ab-close'), opener);
     for (const s of sides) if (!s.video.readyState) { s.video.preload = 'auto'; s.video.load(); }
     paint();
   };
@@ -347,7 +412,13 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   q('#sw-ab-close').onclick = close;
   modal.onclick = e => { if (e.target === modal) close(); };
   bindModalDismiss(modal, close);
-  signal.addEventListener('abort', stop, { once: true });
+  signal.addEventListener('abort', () => {
+    stop();
+    for (const s of sides) {
+      s.video.removeAttribute('src');
+      s.video.load();
+    }
+  }, { once: true });
   if (autoCompare === 'cut' || (autoCompare === 'compare' && modal.dataset.comparesSource === 'true')) open();
 }
 

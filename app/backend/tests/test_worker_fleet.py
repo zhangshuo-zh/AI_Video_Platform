@@ -210,7 +210,12 @@ class TestDaemon:
         """**这条是这个模块最该被读懂的一句**：`enabled=true` 不等于在守。
         线程没在跑时界面必须红着说，不然人会以为有兜底。"""
         daemon = env["daemon"]
-        daemon.stop_thread()          # 确保没有别处起的线程在跑
+        # stop_thread 只发送停止信号。等前序用例启动的线程真正退出，再构造“已开启但未运行”。
+        daemon.stop_thread()
+        thread = daemon._THREAD
+        if thread is not None:
+            thread.join(timeout=2)
+            assert not thread.is_alive(), "前序守护线程未退出"
         daemon.save_config(enabled=True, desired=2)
         status = daemon.check()
         assert status["enabled"] is True

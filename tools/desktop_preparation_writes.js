@@ -632,7 +632,7 @@ window.prepWriteCheck = async (sample,part) => {
     await route('overview');
     click('[data-recent="'+pid+'"]');
     await until(()=>store.currentId===pid&&visible(q('#panel-all')));
-    const original={workbench:api.workbench,production:api.production,can:store.can};
+    const original={workbench:api.workbench,production:api.production,cards:api.projectCards,can:store.can};
     try {
       // 在真实跨项目跳转上叠加异常读模型，不发起云任务或重试。
       const data=await api.production(pid,episode,true,{projectStages:true});
@@ -649,6 +649,9 @@ window.prepWriteCheck = async (sample,part) => {
       await route('overview');
       check(q('.map-tasks').innerText.includes('未能读取')&&q('[data-map-stage=video]'),'待办离线仍有项目进度');
       api.workbench=async()=>summary;
+      // 同一组模拟数据也用于异步卡片，否则真实的未恢复失败会与模拟的历史失败混在一起。
+      api.projectCards=async(...args)=>(await original.cards(...args)).map(card=>({...card,
+        recovery:{attention:Number(card.project_id===recent),unverified:0,failed:0}}));
       api.production=async()=>{throw Error('进度离线')};
       await route('overview');
       check(q('.map-project').innerText.includes('无法读取')&&!q('[data-map-stage]')&&visible(q('[data-map-task]')),
@@ -661,6 +664,7 @@ window.prepWriteCheck = async (sample,part) => {
       check(q('[data-map-filter=current]').getAttribute('aria-pressed')==='true'&&!visible(q('[data-current=false]')),
         '刷新保留当前项目范围');
       click('[data-map-filter=all]');
+      await until(()=>q('[data-map-critical] b')?.textContent==='1 组 · 1 个项目');
       check(q('[data-map-task]').dataset.mapTask==='attention'&&!q('[data-map-task=failed]')&&
         !q('.map-tasks').innerText.includes('不可见项目'),'优先结果核对，排除已归档和历史失败');
       click('[data-map-task=attention]');
@@ -668,6 +672,7 @@ window.prepWriteCheck = async (sample,part) => {
       check(store.currentId===recent&&q('#gen-project').value===String(recent),'结果核对携带正确项目筛选');
     } finally {
       api.workbench=original.workbench;
+      api.projectCards=original.cards;
       api.production=original.production;
       store.can=original.can;
     }

@@ -258,31 +258,54 @@ def main() -> int:
         # 仅在临时页面覆盖抽取 API，实际执行弹窗、分页、合并及局部更新。
         result = cdp.eval("""(async () => {
           const {api} = await import('/js/api.js');
+          const {store} = await import('/js/store.js');
+          const {tabDraft} = await import('/js/studio/drafts.js');
           const q = s => document.querySelector(s);
+          const pid = store.currentId, runId = 711;
+          const drafts = [4,5].map(id=>tabDraft('extract-item',pid,runId,id));
           const assets = Array.from({length:500}, (_,i) => ({
-            id:i+1, name:'人物'+i, aliases:['别名'+i], kind:'character', project_id:1
+            id:i+1, name:'人物'+i, aliases:['别名'+i], kind:'character', project_id:pid, version:'v1'
           }));
           assets.push({id:501,name:'别名499',kind:'scene'});
           const items = Array.from({length:101}, (_,i) => ({
-            id:i+1, kind:'character', kind_label:'角色', payload:{name:'候选'+i},
+            id:i+1, run_id:runId, kind:'character', kind_label:'角色', payload:{name:'候选'+i},
+            evidence:{quote:'第一集',start:0,end:3},
             status:'pending', status_label:'待处理'
           }));
-          let merged;
-          const run = () => ({id:1,status:'succeeded',counts:{
-            pending:merged?100:101,merged:merged?1:0,accepted:0,rejected:0}});
+          items[6].evidence = {};
+          items.push({...items[0],id:102,kind:'shot',kind_label:'镜头',payload:{summary:'雨落'}});
+          const merges = [];
+          let accepted, preview;
+          const run = () => ({id:runId,project_id:pid,status:'done',counts:{
+            pending:items.filter(i=>i.status==='pending').length,merged:merges.length,accepted:+!!accepted,rejected:0}});
           const overrides = {
-            assets: async () => assets,
+            assets: async () => structuredClone(assets),
             extractOptions: async () => ({execution_mode:'local',health_state:'ok',model:'test',
               provider:'test',chars:12,doc_title:'测试',unit:'million_token'}),
             extractItems: async () => structuredClone(items),
             extractSubmit: async () => run(), extractRun: async () => run(),
-            extractMerge: async (id,target) => {
-              merged=[id,target]; items[id-1].status='merged'; items[id-1].status_label='已合并';
+            extractMerge: async (id,target,version) => {
+              merges.push([id,target,version]);
+              const item=items[id-1], asset=assets.find(a=>a.id===target);
+              if (version!==asset.version) throw Error('目标版本不符');
+              Object.assign(item,{status:'merged',status_label:'已合并',asset_id:target});
+              asset.aliases.push(item.payload.name);
+              asset.version='v'+(merges.length+1);
+              return structuredClone({item,asset});
             },
+            extractAccept: async (id,body) => {
+              accepted=[id,body.skip_existing];
+              const item=items[id-1], asset={...assets[0],id:502,name:item.payload.name,aliases:['新录别名']};
+              Object.assign(item,{status:'accepted',status_label:'已入库',asset_id:asset.id});
+              assets.push(asset);
+              return structuredClone({item,asset});
+            },
+            extractMatches: async (_,body) => { preview=body; return {matches:[],digest:'0'.repeat(64)}; },
           };
           const saved = Object.fromEntries(Object.keys(overrides).map(k=>[k,api[k]]));
           Object.assign(api,overrides);
           try {
+            drafts.forEach((box,i)=>box.write({variantMode:!!i,values:{name:'暂存'+i}}));
             q('#doc-extract').click();
             for(let i=0;i<100 && !q('#ex-start');i++) await new Promise(r=>setTimeout(r,20));
             const start=performance.now();
@@ -297,6 +320,15 @@ def main() -> int:
             const last=!!q('[data-ex-card="101"]');
             q('#ex-prev').click();
             const keep=q('[data-ex-card="2"]');
+            const search = (id,term) => {
+              q('[data-ex-target="'+id+'"]').click();
+              const field=q('.ex-list input[type=search]');
+              field.value=term;
+              field.dispatchEvent(new Event('input'));
+              return q('.ex-list select');
+            };
+            const second=search(2,'别名499');
+            second.value='500'; second.dispatchEvent(new Event('change'));
             q('[data-ex-target="1"]').click();
             const input=q('.ex-list input[type=search]');
             const size=q('.ex-list select').options.length;
@@ -304,17 +336,52 @@ def main() -> int:
             const select=q('.ex-list select');
             const filtered=select.options.length;
             select.value='500'; select.dispatchEvent(new Event('change'));
+            const open=search(6,'候选0');
+            const noAlias=open.options.length===1;
             q('[data-ex-merge="1"]').click();
             await new Promise(r=>setTimeout(r,0));
-            return {count,initial,last,ms,height,size,filtered,merged,stable:keep.isConnected,
-              changed:q('[data-ex-card="1"]').innerText.includes('已合并')};
-          } finally { Object.assign(api,saved); q('#ex-close')?.click(); }
+            const stable=keep.isConnected, changed=q('[data-ex-card="1"]').innerText.includes('已合并');
+            const refreshed=noAlias && open.isConnected && open.options.length===2 && open.options[1].value==='500'
+              && q('.ex-list input[type=search]').value==='候选0' && q('[data-ex-target="2"]').value==='500';
+            q('[data-ex-merge="2"]').click();
+            await new Promise(r=>setTimeout(r,0));
+            const savedTwice=q('[data-ex-card="2"]').innerText.includes('已合并');
+            q('[data-ex-accept="3"]').click();
+            await new Promise(r=>setTimeout(r,0));
+            const fresh=search(8,'新录别名');
+            const created=fresh.options.length===2 && fresh.options[1].value==='502'
+              && q('[data-ex-card="3"]').innerText.includes('已入库');
+            const blocked=[4,5].every(id=>{
+              const card=q('[data-ex-card="'+id+'"]');
+              return card.innerText.includes('校对草稿') && !card.querySelector('button');
+            }) && !!q('#ex-check-batch') && !!q('[data-ex-accept="6"]') && !q('[data-ex-accept="7"]');
+            q('[data-ex-kind="shot"]').click();
+            q('#ex-asset-all').click();
+            for(let i=0;i<100 && !preview;i++) await new Promise(r=>setTimeout(r,20));
+            const checked=[...document.querySelectorAll('.ex-asset-chk:checked')].map(el=>Number(el.value));
+            const protectedDrafts=drafts.every((box,i)=>box.read()?.values.name==='暂存'+i)
+              && q('#ex-body').innerText.includes('校对草稿');
+            return {count,initial,last,ms,height,size,filtered,merged:merges[0]?.slice(0,2),stable,changed,
+              merges,refreshed,savedTwice,accepted,created,blocked,checked,preview,protectedDrafts};
+          } finally {
+            drafts.forEach(box=>box.write(null));
+            Object.assign(api,saved); q('#ex-close')?.click();
+          }
         })()""")
         check("候选分页首屏无重复选项", result["count"] == 100 and result["initial"] == 0
               and result["last"] and result["height"] > 0, str(result))
         check("按同类别名选择并合并正确资产", result["size"] == 51 and result["filtered"] == 2
               and result["merged"] == [1, 500])
         check("只替换变化的候选卡", result["stable"] and result["changed"])
+        check("连续合并沿用最新版本，保持已选目标和打开的别名搜索",
+              result["refreshed"] and result["savedTwice"]
+              and result["merges"] == [[1, 500, "v1"], [2, 500, "v2"]])
+        check("新建资产当场可按别名选择", result["accepted"] == [3, True] and result["created"])
+        check("资产及形态草稿阻断创作中心快捷入库、合并和驳回", result["blocked"])
+        allowed = [6, *range(8, 102)]
+        check("全选联写资产和镜头匹配预览都跳过草稿与无证据项",
+              result["protectedDrafts"] and result["checked"] == allowed
+              and result["preview"] == {"item_ids": [102], "asset_item_ids": allowed})
 
         # 直接测编辑器使用的匹配模块；P95 是同步派发耗时，另计后台完成耗时。
         perf = cdp.eval("""(async () => {

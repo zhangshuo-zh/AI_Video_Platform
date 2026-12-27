@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
 
 from repositories.content import episodes, shots
@@ -55,8 +56,20 @@ def _job_rows(job_rows, states: dict[int, ArtifactState]) -> list[dict]:
     return out
 
 
+def _rail_frames(index) -> dict[int, str]:
+    """只取选镜条可预览的本站参考帧。沿用短集上限，不读取文件。"""
+    if len(index) > 96:
+        return {}
+    refs: dict[int, str] = {}
+    for row in index:
+        path = (row["first_frame_image"] or "").strip().removeprefix("/files/")
+        if (re.fullmatch(r"(?:shots/)?[0-9]+/[^\\?#]+", path)
+                and not any(part in ("", ".", "..") for part in path.split("/"))):
+            refs[row["id"]] = path
+    return refs
 
-def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
+
+def shot_workbench(shot_id: int, *, job_id: int | None = None, include_frame_refs: bool = False) -> dict:
     """单镜头生产工作台（任务书 §6.1 八段）。
 
     采用版优先。尚未采用时正式预览展示最近通过且有可用媒体的版本，手动合成核对最新成功视频，
@@ -188,7 +201,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
                        f"{sum(1 for c in clips if c['status'] != 'ready')} 条素材未就绪"),
         # 这一句只在**两条腿都没有分支**时才该出现；有分支就不该再说"未接入"，
         # 剩下的缺口（比如音乐默认轨没配）由 `audio_note` 那一格分开说。
-        "engine_note": ("配音/音乐执行引擎尚未接入，音频段只能登记台账"
+        "engine_note": ("配音/音乐执行引擎尚未接入，仍可上传并使用已有音频"
                         if not any(v["runner_wired"] for v in audio_wired.values()) else ""),
         "blockers": blockers,
         "can_compose": not blockers,
@@ -202,6 +215,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None) -> dict:
         "shot_id": shot_id, "project_id": project_id,
         "episode_id": int(shot["episode_id"]),
         "shot_index": [{"id": row["id"], "seq": row["seq"], "summary": row["summary"]} for row in index],
+        "shot_frame_refs": _rail_frames(index) if include_frame_refs else {},
         "next_shot_id": int(next_shot["id"]) if next_shot is not None else None,
         "next_shot_revision": int(next_shot["revision"]) if next_shot is not None else None,
         "next_shot_first_frame_image": next_shot["first_frame_image"] if next_shot is not None else None,

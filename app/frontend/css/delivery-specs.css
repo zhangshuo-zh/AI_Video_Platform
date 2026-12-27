@@ -1,0 +1,54 @@
+/* 按交付配置区本身的宽度排版。宽工作区能同时看到预览、规格和生成按钮。 */
+.ship-form [data-options]:has(.spec-sheet) { overflow:auto; overscroll-behavior:contain }
+@media(min-width:841px) { .ship-form [data-options] { padding:11px 13px } }
+.ship-form .spec-sheet { min-width:0; container:delivery-spec / inline-size }
+.spec-sheet :is(.spec-quick,[data-resume-spec])[hidden] { display:none }
+.spec-sheet .spec-quick { display:grid; grid-template-columns:1fr 1.2fr 1.2fr 1fr; gap:5px; margin-bottom:9px }
+.spec-sheet .spec-quick .btn { min-width:0; padding-inline:2px; justify-content:center; min-height:32px; font-size:13px }
+.spec-sheet .spec-quick .btn[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent) }
+.spec-sheet [data-resume-spec] { width:100%; justify-content:center; color:var(--accent); margin-bottom:8px }
+.ship-form .spec-sheet fieldset { margin:0 0 10px }
+.ship-form .spec-sheet legend { width:100%; margin-bottom:5px; display:flex; align-items:center; flex-wrap:wrap; gap:3px 8px }
+.ship-form .spec-sheet small { font-size:12px; font-weight:400; letter-spacing:normal }
+.ship-form .spec-sheet legend small { margin-left:auto }
+.ship-form .spec-sheet .ship-master { padding:6px 8px; gap:2px 5px; font-size:12px }
+.spec-sheet .ship-master b { font-weight:600 }
+.spec-sheet .ship-grid { margin-block:6px 3px }
+.spec-sheet .ship-grid label { grid-template-columns:auto minmax(0,1fr) auto; padding:5px 7px; gap:0 6px }
+.spec-sheet .ship-grid small { grid-column:2/-1; white-space:nowrap }
+.spec-sheet .spec-frame { display:grid; place-items:center; background:var(--ink-2); border-radius:2px; overflow:hidden }
+.spec-sheet .spec-frame i { display:block; background:var(--panel); outline:1px solid var(--ink-2); outline-offset:-1px }
+.spec-sheet label:has(:checked) .spec-frame i { background:var(--accent); outline-color:var(--accent) }
+.spec-sheet [data-scale-note] { display:block; color:var(--ink-2); line-height:1.5 }
+.spec-sheet .ship-row { display:grid; gap:5px; margin:0; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.spec-sheet .ship-row.ship-audio { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.spec-sheet .ship-row label { border:1px solid var(--line); border-radius:var(--r-ctl); min-height:33px; padding:3px 7px; font-size:13px }
+.spec-sheet label:has(input:checked) { border-color:var(--accent); background:var(--accent-soft); color:var(--ink) }
+.spec-sheet label:has(input:disabled) { cursor:default }
+.spec-sheet label:has(input:enabled):hover { border-color:var(--accent) }
+.spec-sheet .spec-preview { margin-block:6px 10px; background:var(--panel-2); border-radius:var(--r-ctl) }
+.spec-sheet .spec-preview summary { padding:8px; color:var(--accent); cursor:pointer; font-size:13px; font-weight:600 }
+.spec-sheet .spec-preview small { float:right; color:var(--ink) }
+.spec-sheet .spec-preview div { padding:0 10px 8px; font-size:13px; overflow-wrap:anywhere }
+.spec-sheet .spec-preview p { margin:0 0 4px }
+.spec-sheet .spec-preview ul { margin:0; list-style:none; padding:0 }
+.spec-sheet .spec-preview li { font:12px/1.6 ui-monospace,monospace; color:var(--ink-2) }
+.spec-sheet .ship-row.ship-alert { grid-template-columns:1fr; margin-top:8px }
+.spec-sheet .ship-alert label { color:var(--warn); min-height:38px }
+.ship-form:has(.spec-sheet) footer { border-top:1px solid var(--line); padding:9px 13px 12px; gap:6px }
+.ship-form:has(.spec-sheet) [data-ship-estimate] { font-size:13px }
+@container delivery-spec (max-width:268px) {
+  .spec-sheet .ship-grid label,.spec-sheet .ship-row label { padding-inline:4px; column-gap:4px }
+  .spec-sheet .ship-grid small { grid-column:1/-1 }
+  .spec-sheet .spec-preview small { float:none; display:block }
+  .spec-sheet .ship-row.ship-audio { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@container delivery-spec (min-width:535px) {
+  .spec-sheet .ship-grid { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  .spec-sheet .ship-row.ship-audio { grid-template-columns:repeat(auto-fit,minmax(86px,1fr)) }
+}
+@media(max-width:840px) {
+  .ship-form:has(.spec-sheet) [data-options] { overscroll-behavior:auto }
+  .ship-form .spec-sheet :is(.spec-quick .btn,.ship-row label,.spec-preview summary,.ship-name input,[data-resume-spec]) { min-height:40px }
+  .ship-form:has(.spec-sheet) footer .btn { min-height:44px }
+}

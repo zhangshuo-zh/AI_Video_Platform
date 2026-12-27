@@ -59,11 +59,11 @@ export function issueContext(root, data, signal) {
 export function storyLayout(data, tab) {
   const kind = kinds[tab];
   const count = data.entries.filter(r => r.kind === kind).length;
-  const modes = { world:[], relation:[['entries','已登记'],['pairs','同框线索']], event:[['entries','剧情顺序'],['shots','分镜顺序']] };
+  const modes = { world:[], relation:[['entries','已登记'],['pairs','同框线索']], event:[['entries','剧情顺序'],['shots','分镜顺序 · ' + data.shots.length + ' 镜']] };
   return `<section class="st-desk" data-story="${kind}">
     <section class="st-index">
-      <div class="st-head"><h2>${kind === 'event' ? '剧情时间线' : titles[kind]} <span>${count}</span></h2>
-        ${canEdit() ? `<button type="button" class="btn sm primary" data-st-new>＋ 新增${kind === 'world' ? '设定' : kind === 'event' ? '事件' : '关系'}</button>` : ''}</div>
+      <div class="st-head"><h2>${kind === 'event' ? '剧情时间线' : titles[kind]} <span>已登记 ${count}</span></h2>
+        ${canEdit() ? `<button type="button" class="btn sm primary" data-st-new><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-add"/></svg>新增${kind === 'world' ? '设定' : kind === 'event' ? '事件' : '关系'}</button>` : ''}</div>
       <input type="search" class="ctl" data-st-search aria-label="搜索设定和关联资产" placeholder="搜索标题、内容或关联资产">
       <div class="prep-line">${modes[kind].map(([id,label]) => chip('mode',id,label)).join('')}
         <button type="button" class="btn sm" data-st-review>待核对</button></div>
@@ -106,13 +106,20 @@ function portraits(data,row) {
 }
 
 function detail(data, row, issues, kind) {
-  if (!row) return `<h2>${esc(store.current.name)}</h2>
-    <p class="st-body">${esc(store.current.description || '还没有符合条件的条目。')}</p>
-    <p class="hint">${kind === 'world' ? '在这里记录世界规则、时间背景和禁忌，之后可由角色关系或剧情事件引用。'
-        : kind === 'relation' ? '可从同一镜头绑定的角色中选取线索，也可以直接登记关系。'
-        : '倒叙或闪回可按故事实际发生的顺序登记，分镜顺序不会改变。'}</p>
-    ${data.documents.length ? '<h3>项目文稿</h3><div class="prep-line">' +
-      data.documents.slice(0,8).map(d => chip('doc',d.id,d.title)).join('') + '</div>' : ''}`;
+  if (!row) {
+    const shot = data.shots.find(s => s.episode_id === store.currentEpisodeId) || data.shots[0];
+    const guide = {
+      world:['为故事划定边界','记下时代背景、世界规则与禁忌。登记后，角色关系和剧情事件都可以引用这些规则。'],
+      relation:['从同框到关系','同一镜头绑定两位或更多角色后，系统会列出同框线索。人物关系和方向由你单独登记。'],
+      event:['按故事发生的顺序编排','选中一镜后可以登记关联事件。倒叙、闪回都按剧情时间排序，不影响分镜顺序。'],
+    }[kind];
+    return `<h2>${guide[0]}</h2>
+      <p class="st-body">${guide[1]}</p>
+      ${kind === 'relation' && shot ? chip('shot',shot.id, '检查分镜 · 第 ' + data.episode.get(shot.episode_id).seq + ' 集第 ' + shot.seq + ' 镜 ↗') : ''}
+      ${store.current.description ? '<h3>项目简介</h3><p class="st-body">' + esc(store.current.description) + '</p>' : ''}
+      ${data.documents.length ? '<h3>项目文稿</h3><div class="prep-line">' +
+        data.documents.slice(0,8).map(d => chip('doc',d.id,d.title)).join('') + '</div>' : ''}`;
+  }
   const doc = data.document.get(row.document_id);
   const ep = data.episode.get(row.episode_id);
   const shot = data.shot.get(row.shot_id);
@@ -123,7 +130,7 @@ function detail(data, row, issues, kind) {
   const linked = names(data,row);
   return `<div class="st-head"><span>${esc(caption(data,row))}</span>
     ${canEdit() ? `<div class="prep-line">${row.id ? chip('edit',row.id,'编辑') + chip('delete',row.id,'删除')
-      : chip('create','',row.shots ? '登记关系' : '登记事件')}</div>` : ''}</div>
+      : chip('create','',row.shots ? '登记关系' : '为第 ' + shot.seq + ' 镜登记事件')}</div>` : ''}</div>
     <h2>${esc(row.title)}</h2>
     ${row.kind === 'relation' ? portraits(data,row) : ''}
     ${row.shots ? '<p class="hint">仅说明两人曾绑定在同一镜头。关系和方向由你确认。</p>' : ''}
@@ -172,7 +179,9 @@ export function mountStory(root, signal, data, tab, issues, inspectIssue, refres
     filter.hidden = state.mode !== 'entries';
     const list = q('[data-st-list]');
     list.innerHTML = page.items.length ? page.items.map(r => tile(data,r,r === row)).join('') + pagination(page)
-      : '<p class="hint">没有符合条件的记录</p>';
+      : term || state.review ? '<p class="hint">没有符合条件的记录</p>' + chip('clear','','清除筛选')
+      : `<p class="hint">${state.mode === 'pairs' ? '暂无同框线索' : state.mode === 'shots' ? '暂无可关联的分镜' :
+        ('尚未登记' + titles[kind] + (canEdit() ? '，点「＋ 新增」开始。' : '。'))}</p>`;
     if (reveal) {
       const current = list.querySelector('[aria-pressed=true]');
       if (current && current.offsetTop + current.offsetHeight > list.clientHeight) list.scrollTop = current.offsetTop;
@@ -186,10 +195,14 @@ export function mountStory(root, signal, data, tab, issues, inspectIssue, refres
       library.update(data.assets,ids,shot?.variant_ids,true);
     }
   }
-  observeSearch(search, term => { Object.assign(state,{term,page:1}); paint(); });
+  const syncSearch = observeSearch(search, term => {
+    if (state.term === term) return;
+    Object.assign(state,{term,page:1}); paint();
+  });
   function changeMode(mode, key) {
     Object.assign(state,{key, mode, page:1, term:'', review:false});
     search.value = '';
+    syncSearch({});
   }
   desk.addEventListener('click',async e => {
     const b = e.target.closest('button');
@@ -204,6 +217,8 @@ export function mountStory(root, signal, data, tab, issues, inspectIssue, refres
       state.page = Number(d.prepPage); q('[data-st-list]').scrollTop = 0; paint();
     } else if (d.stMode) {
       changeMode(d.stMode); paint();
+    } else if ('stClear' in d) {
+      changeMode(state.mode); paint(); search.focus({preventScroll:true});
     } else if ('stReview' in d) {
       state.review = !state.review; state.page = 1; paint();
     } else if (d.stEntry) visitRow(data,Number(d.stEntry));
@@ -224,7 +239,7 @@ export function mountStory(root, signal, data, tab, issues, inspectIssue, refres
         story_order:Math.min(next + 10,999999)};
       editStory(q('.st-editor'),data,draft,alive,saved => {
         changeMode('entries',String(saved.id)); refresh();
-      },b);
+      },b,signal);
     } else if (canEdit() && d.stDelete) {
       const target = row;
       if (!await confirmDanger({title:'删除' + titles[kind], body:'将移除「' + target.title + '」。来源和资产会保留。',okText:'删除'}) || !alive()) return;

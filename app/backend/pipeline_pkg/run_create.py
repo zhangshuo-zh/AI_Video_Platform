@@ -226,6 +226,9 @@ def preflight(project_id: int, episode_id: int,
                     warnings.append(f"{capability} 没有可用的默认轨：{exc}")
             if len(shot_rows) <= COMPOSE_MAX_SHOTS:
                 snapshot = build_input_snapshot(project_id, episode_id, shot_rows)
+                if not snapshot.get("document") and any(
+                        n["type"] in ("human_gate", "document_input") for n in definition["nodes"]):
+                    warnings.append("缺少剧本或小说正文，正文相关步骤将失败。建议先补正文，再发起运行。")
                 snapshot["plan"] = plan
                 info["budget"] = snapshot["budget"] = estimate(
                     project_id, definition, len(shot_rows), routes, plan or {})

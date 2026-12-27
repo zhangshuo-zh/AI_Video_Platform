@@ -152,7 +152,7 @@ def check(c, token, folder, screens, rain):
         assert "50 秒" in c.eval("q('[data-plan=whole]').innerText")
         assert "25 秒" in c.eval("q('[data-plan=segment]').innerText")
         c.eval("q('[data-sr-forecast] input').value='1.58'")
-        click("[data-sr-forecast] button")
+        click("[data-sr-forecast] [data-rate] button")
         wait("q('[data-plan=segment]').innerText.includes('0.010972')", "按片段实际规格试算时价")
     else:
         assert "缺少依据" in c.eval("q('[data-plan=segment]').innerText")

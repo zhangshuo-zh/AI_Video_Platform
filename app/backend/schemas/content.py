@@ -439,7 +439,17 @@ class AssetFormSummary(BaseModel):
                    ref_images=images, image_purposes=_image_purposes_of(row, images))
 
 
+class AssetImageSource(BaseModel):
+    path: str
+    variant_id: int | None
+    job_id: int
+    artifact_index: int | None
+    model_code: str
+    created_at: str
+
+
 class AssetOut(BaseModel):
+    image_sources: list[AssetImageSource] | None = Field(default=None, exclude_if=lambda v: v is None)
     library_forms: list[AssetFormSummary] | None = Field(default=None, exclude_if=lambda v: v is None)
     prop_dimensions: PropDimensions = Field(default_factory=PropDimensions)
     stale_derived_paths: list[str] = Field(default_factory=list)

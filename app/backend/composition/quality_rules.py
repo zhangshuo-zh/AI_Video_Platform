@@ -85,7 +85,7 @@ class Report:
         for i, cue in enumerate(cues, 1):
             start, end = cue["start_ms"], cue["end_ms"]
             label = f"{source}第 {i} 条"
-            if start >= duration or end > duration + 50:
+            if start >= duration or end > duration:
                 self.add("subtitles", "overflow", "字幕超出片尾", f"{label}结束于 {end/1000:.3f} 秒。", start, end)
             if start < previous_end:
                 self.add("subtitles", "overlap", "字幕时间重叠", f"{label}与前面的字幕同时显示。", start, min(end, previous_end))

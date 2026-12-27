@@ -1,0 +1,88 @@
+/* 参数页沿用原卡片与字段。触屏目录在顶栏下方，切换目标时不提交、不改筛选。 */
+.parameter-locator {display:none}
+.parameter-index {width:min(640px,100% - 24px);max-height:calc(100dvh - 24px);padding:0 14px 14px}
+.parameter-index header {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  position:sticky;top:0;background:var(--panel);padding-block:12px;
+}
+.parameter-index h2 {font-size:16px}
+.parameter-index .parameter-options {display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.parameter-index .parameter-options button {
+  background:var(--panel-2);border:1px solid var(--line);border-radius:var(--r-ctl);
+  color:var(--ink);padding:10px;text-align:left;font-size:14px;font-weight:600;overflow-wrap:anywhere;line-height:1.35;
+}
+.parameter-index .parameter-options span {display:block;font-weight:400;font-size:12px;color:var(--ink-2);margin-top:4px}
+.parameter-index .parameter-options button:is(:hover,:focus-visible) {border-color:var(--accent)}
+@media(min-width:600px) {
+  .parameter-index .parameter-options {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:1200px),(pointer:coarse) {
+  /* 连续保存的提示堆叠时，别占住顶部的下一项入口。 */
+  body:has(.parameter-locator) > .toast-host {top:auto;bottom:max(12px,env(safe-area-inset-bottom))}
+  .parameter-locator {
+    display:flex;align-items:center;gap:4px;background:var(--panel);
+    position:sticky;top:52px;z-index:calc(var(--z-sticky) - 1);
+    border-block:1px solid var(--line);padding-block:4px;margin-block:0 12px;
+  }
+  .parameter-locator > span {font-size:13px;color:var(--ink-2);padding-inline:8px}
+  .parameter-locator button {
+    color:var(--ink);min-height:42px;padding-inline:8px;min-width:44px;cursor:pointer;
+    border:0;border-radius:var(--r-ctl);font:inherit;font-size:14px;font-weight:600;background:var(--panel-2);
+  }
+  .parameter-locator button:is(:hover,:focus-visible) {background:var(--hover)}
+  .parameter-locator button[aria-haspopup]::after {
+    content:'';display:inline-block;width:6px;height:6px;border:solid currentColor;
+    border-width:0 1.5px 1.5px 0;transform:translateY(-3px) rotate(45deg);margin-left:8px;
+  }
+  .parameter-locator button[data-locate=drafts] {color:var(--accent);background:var(--accent-soft);margin-left:auto}
+  .ops-settings[data-section="2"] :is(.mt-card,[data-rp],[data-sv],button,input) {scroll-margin-top:54px}
+  .ops-settings[data-section="2"] :is([data-rp],[data-sv]):focus-within {background:var(--accent-soft)}
+  .ops-settings #mc-runtime-paths [data-rp-input] {font-size:16px}
+  .ops-settings #mc-runtime-paths :is([data-rp-input],[data-rp-save],[data-rp-clear]) {min-height:42px}
+  @container ops-compact (width > 850px) {
+    .ops-settings #mc-runtime-paths .table-wrap tr[data-rp] > td {padding-block:3px}
+    .ops-settings #mc-runtime-paths tr[data-rp] [data-rp-input] {width:calc(100% - 54px)}
+    .ops-settings #mc-runtime-paths tr[data-rp]:has([data-rp-clear]) [data-rp-input] {width:calc(100% - 106px)}
+  }
+  @container ops-compact (max-width:850px) {
+    /* 列表切成卡片后首格没有左内边距，去掉桌面悬停时覆盖首字的竖线。 */
+    .ops-settings[data-section="2"] .table-wrap > table tbody tr:hover > td:first-child::before {content:none}
+    .ops-settings[data-section="2"] .table-wrap > table tbody tr:focus-within > td {background:transparent}
+    .view #mc-runtime-paths table[data-ops] > tbody > tr {grid-template-columns:minmax(0,1fr) auto}
+    .view #mc-runtime-paths table[data-ops] > tbody > tr[data-rp] > td:nth-child(2) {grid-column:1}
+    .view #mc-runtime-paths table[data-ops] > tbody > tr[data-rp] > td:nth-child(3) {grid-column:2;align-self:start}
+    .view #mc-runtime-paths .table-wrap .table tr[data-rp] > td:last-child {
+      display:flex;align-items:center;flex-wrap:wrap;gap:6px;
+    }
+    .view #mc-runtime-paths .table-wrap [data-rp-input] {width:0;min-width:0;flex:1;margin:0}
+    .view #mc-runtime-paths tr[data-rp] > td:last-child .t-desc {flex-basis:100%}
+  }
+  @container ops-compact (min-width:620px) and (max-width:850px) {
+    .view #mc-runtime-paths table[data-ops] > tbody,.view #mc-secret-values table[data-ops] > tbody {
+      display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;
+    }
+    /* 并排的只读卡没有输入框。让两列共享标题、值和操作区的行高。 */
+    .view #mc-runtime-paths table[data-ops] > tbody > tr[data-rp] {
+      grid-template-rows:auto 1fr auto;align-items:start;
+    }
+    @supports (grid-template-rows:subgrid) {
+      .view #mc-runtime-paths table[data-ops] > tbody > tr[data-rp] {
+        grid-row:span 3;grid-template-rows:subgrid;
+      }
+    }
+  }
+}
+@media(max-width:420px) {
+  .parameter-locator > span {display:none}
+  .parameter-locator button {padding-inline:5px}
+}
+
+/* 原生 dialog 仍由浏览器管理焦点和关闭。键盘出现时只收拢弹窗本身。 */
+.ops-settings :is(.parameter-index,.sv-dialog) {
+  inset-block:var(--dialog-top,0px) var(--dialog-end,0px);
+  max-height:calc(var(--dialog-height,100dvh) - 24px);
+  overscroll-behavior:contain;
+}
+@media(max-width:1200px),(pointer:coarse) {
+  .ops-settings .sv-modal-input {font-size:16px;min-height:42px}
+}

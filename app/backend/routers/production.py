@@ -206,7 +206,7 @@ def composition_precheck_api(project_id: int, episode_id: int,
 
 
 @router.get("/shots/{shot_id}/workbench", response_model=ShotWorkbenchOut)
-def shot_workbench_api(shot_id: int, job_id: int | None = Query(default=None, gt=0, le=2**63 - 1),
+def shot_workbench_api(request: Request, shot_id: int, job_id: int | None = Query(default=None, gt=0, le=2**63 - 1),
                        user=Depends(require_permission("project:read"))) -> dict:
     """单镜头生产工作台：八段一屏（设定／引用／关键帧／视频／音频／预览／审核／可合成）。
 
@@ -215,7 +215,9 @@ def shot_workbench_api(shot_id: int, job_id: int | None = Query(default=None, gt
     （提交要 `job:submit`、签字要 `review:sign`），这里一个写口子都不开。
     """
     access.ensure_by("shot", shot_id, user, "read", "镜头")
-    out = production.shot_workbench(shot_id, job_id=job_id)
+    out = production.shot_workbench(
+        shot_id, job_id=job_id, include_frame_refs="doc:read" in request.state.permissions,
+    )
     if out.get("error"):
         raise HTTPException(status_code=404, detail=out["error"])
     return out

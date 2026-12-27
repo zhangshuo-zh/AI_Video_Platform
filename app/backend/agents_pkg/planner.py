@@ -180,10 +180,21 @@ def create_run(*, project_id: int, episode_id: int | None, goal: str,
         numbers["shots"] = len(shots_repo.list_by_episode(int(episode["id"])))
 
     key = (idempotency_key or "").strip()
-    if key:
-        existing = agent_runs.by_idempotency(key)
-        if existing is not None and int(existing["project_id"]) == int(project_id):
-            return {"run": existing, "reused": True, "route": route}
+
+    def previous_run():
+        existing = agent_runs.by_idempotency(key) if key else None
+        if existing is None:
+            return None
+        if (existing["project_id"] != project_id or existing["created_by"] != user["id"]
+                or existing["episode_id"] != (episode["id"] if episode else None)
+                or existing["goal"] != goal or existing["scene_key"] != scene_key.strip()
+                or existing["approval_valid_seconds"] != approval_valid_seconds):
+            raise AgentInvalid("提交标识已用于其他任务，请核对内容后重新发起")
+        return {"run": existing, "reused": True, "route": route,
+                "plan_job_id": existing["plan_job_id"]}
+
+    if previous := previous_run():
+        return previous
 
     snapshot = {
         "capability": "text",
@@ -208,6 +219,9 @@ def create_run(*, project_id: int, episode_id: int | None, goal: str,
     )
     prepared = services.prepare_job(payload, user["id"])
     with transaction() as conn:
+        # 预校验期间相同请求可能已经提交。拿到写锁后重查，避免唯一键争抢变成 500。
+        if previous := previous_run():
+            return previous
         run = agent_runs.create({
             "project_id": project_id,
             "episode_id": episode["id"] if episode else None,

@@ -262,8 +262,8 @@ export function mountComfyGraphEditor(container, {
           <span class="cg-zoom-val" data-cg-zoom-label>86%</span>
           <button type="button" class="btn xs" data-cg-zoom="0.12" title="放大">＋</button>
           <button type="button" class="btn xs" data-cg-fit>适应画布</button>
-          ${canEdit && onSaveTemplate ? '<button type="button" class="btn xs" data-cg-save-tpl>💾 存为工作流模板</button>' : ''}
-          ${canEdit && onRerun ? '<button type="button" class="btn xs primary" data-cg-rerun>🚀 用此工作流重跑</button>' : ''}
+          ${canEdit && onSaveTemplate ? '<button type="button" class="btn xs" data-cg-save-tpl><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-save"/></svg>存为工作流模板</button>' : ''}
+          ${canEdit && onRerun ? '<button type="button" class="btn xs primary" data-cg-rerun><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-retry"/></svg>用此工作流重跑</button>' : ''}
         </div>
       </div>
       <div class="cg-save-bar" data-cg-save-bar hidden>
@@ -547,6 +547,7 @@ export function mountComfyGraphEditor(container, {
     if (!name) { tplNameInput?.focus(); return; }
     const btn = container.querySelector('[data-cg-tpl-confirm]');
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     try {
       await onSaveTemplate(name, working);
       if (saveBar) saveBar.hidden = true;
@@ -554,6 +555,7 @@ export function mountComfyGraphEditor(container, {
     } catch (err) {
       if (statusEl) statusEl.textContent = `保存模板失败：${err.message || err}`;
     } finally {
+      btn.removeAttribute('aria-busy');
       btn.disabled = false;
     }
   });
@@ -561,12 +563,15 @@ export function mountComfyGraphEditor(container, {
   container.querySelector('[data-cg-rerun]')?.addEventListener('click', async () => {
     const btn = container.querySelector('[data-cg-rerun]');
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     if (statusEl) statusEl.textContent = '正在用当前工作流提交重跑任务…';
     try {
       await onRerun(working);
     } catch (err) {
       if (statusEl) statusEl.textContent = `重跑提交失败：${err.message || err}`;
       btn.disabled = false;
+    } finally {
+      btn.removeAttribute('aria-busy');
     }
   });
 
@@ -653,7 +658,11 @@ export async function openComfyGraphModal(job, { onRerunCreated } = {}) {
     });
   } catch (err) {
     if (host.isConnected) {
-      modalBody.innerHTML = errorBox('读取 ComfyUI 工作流失败', err, false);
+      modalBody.innerHTML = errorBox('ComfyUI 工作流', err);
+      modalBody.querySelector('[data-retry]').addEventListener('click', () => {
+        closeModal();
+        void openComfyGraphModal(job, { onRerunCreated });
+      });
     }
   }
 }

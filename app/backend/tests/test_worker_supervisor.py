@@ -649,13 +649,20 @@ def test_环境变量启动Worker且启动失败不阻塞API(monkeypatch, failur
             raise OSError("worker unavailable")
         return {"ok": True}
 
+    # 测试库的 PID 目录看不到同仓现役 Worker。隔离启动前的清理，禁止扫描并停止宿主进程。
+    # 清理本身由 test_worker_fleet 的模拟进程表与信号断言覆盖。
+    def cleanup(*, timeout):
+        calls.append({"cleanup_timeout": timeout})
+        return []
+
     monkeypatch.setattr(main.threading, "Thread", DeferredThread)
+    monkeypatch.setattr(worker_supervisor, "stop_unmanaged", cleanup)
     monkeypatch.setattr(worker_supervisor, "start", start)
     monkeypatch.setattr(main.get_logger("fastvideo.main"), "warning", lambda *args: warnings.append(args))
     app = main.create_app()
     assert app is not None and not calls and len(callbacks) == 1
     callbacks[0]()
-    assert calls == [{"count": 1, "only_if_empty": True}]
+    assert calls == [{"cleanup_timeout": 4.0}, {"count": 1, "only_if_empty": True}]
     assert any("worker_auto_start_failed" in args[0] for args in warnings) == failure
 
 

@@ -26,12 +26,20 @@ const textOperations = new WeakMap();
 export async function submitTextJob(owner, submit, target, body) {
   let operation = textOperations.get(owner);
   if (!operation) {
-    operation = submissionIdentity();
+    operation = { identity: submissionIdentity(), pending: null };
     textOperations.set(owner, operation);
   }
-  const idempotency_key = operation.key([target, body]);
-  const job = await submit(target, { ...body, idempotency_key });
-  if (!job?.job_id) throw new Error('未收到作业编号，请重试以查找原作业');
-  operation.clear();
-  return job;
+  const signature = JSON.stringify([target, body]);
+  if (operation.pending) {
+    if (operation.signature !== signature) throw new Error('上一条请求正在提交，请稍后再试。');
+    return operation.pending;
+  }
+  operation.signature = signature;
+  const idempotency_key = operation.identity.key([target, body]);
+  operation.pending = Promise.resolve().then(() => submit(target, { ...body, idempotency_key })).then(job => {
+    if (!job?.job_id) throw new Error('未收到作业编号，请重试以查找原作业');
+    operation.identity.clear();
+    return job;
+  }).finally(() => { operation.pending = null; });
+  return operation.pending;
 }

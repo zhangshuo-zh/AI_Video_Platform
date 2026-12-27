@@ -1,0 +1,106 @@
+/* AI 改写和剧本化共用这一份原文与回稿对照。 */
+#ai-modal .modal-box.wide {
+  width: min(1080px, 100%);
+  max-height: calc(var(--dialog-height, 100dvh) - 32px);
+}
+#ai-modal #ai-body { min-height: 0; overflow-wrap: anywhere; }
+#ai-modal .rewrite-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+#ai-modal .rewrite-grid > section { min-width: 0; }
+#ai-modal .rewrite-main { display: flex; flex-direction: column; }
+#ai-modal .rewrite-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+#ai-modal .rewrite-caption strong {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+#ai-modal .ai-form-row { margin-top: 14px; gap: 6px; }
+#ai-modal .ai-ops .chip { min-height: 32px; }
+#ai-modal .ai-ops [aria-pressed=true] {
+  background: var(--accent-tint);
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+#ai-modal #ai-instruction { flex: 1; min-height: 112px; line-height: 1.75; resize: vertical; }
+#ai-modal .ai-ctx-box { margin-top: 0; margin-bottom: 14px; }
+#ai-modal .ai-ctx-row-head, #ai-modal .ai-ctx-head-right { flex-wrap: wrap; }
+#ai-modal .ai-ctx-head-right { max-width: 100%; }
+#ai-modal .ai-ref-list { max-height: 148px; overflow-y: auto; }
+#ai-modal .ai-ctx-link-btn { min-height: 26px; }
+#ai-modal .ai-ctx-link-btn:disabled { color: var(--ink-3); text-decoration: none; cursor: default; }
+#ai-modal .ai-price-cost, #ai-modal .ex-model-loading { white-space: normal; }
+#ai-modal .ai-price-summary { flex-wrap: wrap; gap: 6px; }
+#ai-modal .rewrite-source, #ai-compare section {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: var(--r-ctl);
+}
+#ai-modal .rewrite-source { margin: 14px 0 6px; }
+#ai-modal .rewrite-source p { margin: 4px 0 0; }
+#ai-modal .rewrite-source summary, #ai-modal .rewrite-diff summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.6;
+  cursor: pointer;
+}
+#ai-source, #ai-modal .rewrite-copy {
+  margin-top: 8px;
+  max-height: 36dvh;
+  overflow-y: auto;
+  font-size: 15px;
+  line-height: 1.9;
+  letter-spacing: .015em;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#ai-source { max-height: 18dvh; }
+#ai-modal .ai-status { font-size: 13px; color: var(--ink-2); }
+#ai-modal .ai-status > strong { color: var(--ink); }
+#ai-compare h3 { margin: 0; font-size: 13px; color: var(--ink-2); }
+#ai-compare section:last-child { background: var(--accent-tint); border-color: var(--accent-line); }
+#ai-compare section:last-child h3 { color: var(--accent); }
+#ai-modal .rewrite-diff { margin: 14px 0; }
+#ai-modal #ai-diff { white-space: pre-wrap; overflow-wrap: anywhere; }
+#ai-modal #ai-actions { flex-wrap: wrap; align-items: center; }
+#ai-modal #ai-error {
+  width: 100%;
+  max-height: 14dvh;
+  overflow-y: auto;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--bad);
+}
+#ai-modal #ai-error:empty { display: none; }
+
+@media (max-width: 840px) {
+  #ai-modal .rewrite-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  #ai-modal .modal-box.wide { max-height: calc(var(--dialog-height, 100dvh) - 16px); }
+  #ai-modal .ai-ops .chip, #ai-modal .ai-ref-item { min-height: 36px; }
+  #ai-modal .ai-ctx-link-btn { min-height: 34px; }
+  #ai-modal #ai-instruction { min-height: 96px; font-size: 16px; }
+  #ai-modal .rewrite-copy { max-height: 25dvh; }
+  #ai-modal .ai-actions-bar { gap: 6px; }
+  #ai-modal .ai-confirm-inline { line-height: 1.5; }
+  #ai-modal #ai-actions { padding: 10px 12px; gap: 6px; }
+  #ai-modal #ai-actions .btn { min-height: 38px; padding-inline: 10px; }
+}
+@media (max-height: 460px) {
+  #ai-modal .modal-box.wide { overflow-y: auto; }
+  #ai-modal #ai-body { flex: none; }
+  #ai-modal .rewrite-copy { max-height: 160px; }
+}

@@ -21,7 +21,7 @@
 .prep-page :is(.sb-avatar-pill, .sb-card-dur,.sb-card-seq,small,.hint,.t-dim,.sub) { font-size:var(--ui-size-aux,12px); line-height:1.55 }
 .prep-page :is(.btn.sm,.btn.xs) { min-height:30px; font-size:max(var(--ui-size-aux),12px) }
 .prep-page :is(.prep-line,.prep-modes,.prep-pager),.ws .prep-modes { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
-.prep-line h2,.prep-proof h2,.prep-cost h2 { font:600 16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif; margin:0; color:var(--ink); overflow-wrap:anywhere }
+.prep-line h2,.prep-proof h2,.prep-cost h2 { font:var(--ui-section); margin:0; color:var(--ink); overflow-wrap:anywhere }
 .prep-line h2 { margin-right:auto }
 .prep-pager { margin:0 0 12px; justify-content:end }
 .prep-impact { margin:12px 0; max-height:40dvh; overflow:auto; padding-left:22px; overflow-wrap:anywhere; line-height:1.9 }
@@ -112,7 +112,7 @@
 .prep-page .prep-manuscript { flex:1; align-items:stretch; gap:0 }
 .prep-page textarea.ctl.doc-area { font-size:16px; line-height:1.96; color:var(--ink); padding:22px max(22px,calc((100% - 46em)/2)); min-width:0; background:var(--panel); height:100%; border-radius:0 }
 .prep-page .doc-split.prep-writing { grid-template-columns:minmax(0,1fr) }
-.prep-page #doc-split.prep-writing > :is(.card.tree,.doc-tree-edge-rail) { display:none }
+.prep-page #doc-split.prep-writing > .card.tree { display:none }
 .prep-page #doc-split.prep-writing .work-main-wrap { grid-column:1 / -1; min-width:0 }
 .prep-page .kn-issue-card [data-proof-for] { align-self:flex-start; width:fit-content; justify-self:start }
 .prep-page .kn-issue-card .t-desc { white-space:normal; display:block; overflow-wrap:anywhere }
@@ -168,7 +168,85 @@ body:has([data-project-desk]) .topbar .ep-crumb { display:none }
 .project-panel li:first-child { border:0 }
 .project-panel li.project-empty { display:flex; align-items:center; flex-wrap:wrap }
 .prep-cost .project-counts { font-size:13px; text-wrap:pretty }
-.prep-page .prep-dashboard .job-recovery { margin:var(--prep-gap) 0 0 }
+/* 工作台的建议和异常各自标明范围，与下方分集表和计费卡共用分栏。 */
+.desk-top { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--prep-gap); margin-bottom:var(--prep-gap) }
+.desk-top > :only-child { grid-column:1/-1 }
+.prep-page .desk-top .job-recovery { margin:0; padding:14px 17px; min-width:0; align-content:center; gap:6px }
+.desk-top .recovery-line { gap:6px 8px }
+.desk-top .recovery-line > b { font:var(--ui-section); margin-right:auto }
+.desk-top .recovery-line > b + button[data-desk-to] { margin-left:auto }
+.desk-top .recovery-line:has(> b)::after { content:""; width:100%; order:1; height:0; margin-top:-6px }
+.desk-top .recovery-line > :not(b,[data-desk-to]) { order:2 }
+.desk-list { scroll-margin-block:82px }
+.desk-checkpoints { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:var(--prep-gap);
+  border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:5px; gap:4px }
+.desk-checkpoints button { min-width:0; display:flex; flex-wrap:wrap; align-content:start; text-align:left; gap:4px 12px;
+  appearance:none; border:none; border-radius:8px; background:none; padding:10px 13px; font:inherit;
+  color:var(--ink); cursor:pointer; overflow-wrap:anywhere; align-items:baseline }
+.desk-checkpoints button:is(:hover,:focus-visible) { background:var(--take-muted) }
+.desk-checkpoints span { width:100%; color:var(--ink-2); font-size:13px }
+.desk-checkpoints b { font-size:15px; font-weight:600 }
+.desk-checkpoints small { color:var(--ink-2) }
+.desk-top .job-recovery .note { line-height:1.55; font-size:13px }
+.desk-lead { display:flex; align-items:center; justify-content:space-between; gap:16px;
+  background:linear-gradient(110deg,var(--take-tint),var(--take-muted) 72%); border:1px solid var(--take-border);
+  border-radius:12px; padding:18px 22px; min-width:0; overflow-wrap:anywhere }
+.desk-focus { min-width:0; display:grid; gap:5px }
+.desk-focus > span { color:var(--take-signal); font-weight:650; font-size:13px }
+.desk-focus h2 { font-size:clamp(17px,1.35vw,24px); line-height:1.45; margin:0; text-wrap:balance }
+.desk-focus p { margin:0; color:var(--ink-2); font-size:14px }
+.desk-steps,.desk-sequence,.desk-filters,.desk-filters > div,.desk-select,.desk-pages,.desk-pick,.desk-select label {
+  display:flex; flex-wrap:wrap; align-items:center; gap:7px }
+.desk-steps { flex:0 0 auto }
+.desk-steps [data-desk-list] { display:none }
+.desk-sequence { color:var(--ink-2); font-size:13px }
+.project-tabs .pc-bar { height:3px; margin:2px 12% 0 }
+.project-tabs .pc-bar i,.project-detail .pc-bar i { background:var(--take-signal) }
+.project-detail > b { display:flex; gap:10px; align-items:center }
+.project-detail .pc-bar { flex:1 0 20px; max-width:112px; height:4px }
+.project-detail .desk-risk { color:var(--warn); font-weight:550 }
+.desk-filters { margin:2px 18px 10px; justify-content:space-between }
+.desk-filters .ctl { width:min(100%,215px); min-width:0 }
+.desk-filters .btn[aria-pressed=true] { color:var(--accent); border-color:currentColor; background:var(--accent-soft) }
+.desk-select { margin:0 18px; padding-block:9px; color:var(--ink-2); font-size:13px; gap:6px 12px;
+  border-block:1px solid var(--line) }
+.desk-select [role=status] { margin-right:auto }
+.desk-select label,.desk-pick { cursor:pointer; min-height:30px }
+.desk-pick { flex-wrap:nowrap; min-width:0 }
+.desk-list input[type=checkbox] { flex:none; width:16px; height:16px; margin:0; cursor:pointer }
+.desk-list li { padding:12px 0; scroll-margin:80px 0 }
+.desk-list .btn { scroll-margin-block:94px }
+.desk-list li[aria-current] .desk-pick,.desk-list li:has(input:checked) .desk-pick { color:var(--take-signal) }
+.desk-list li:has(input:checked) { background:var(--studio-row-hover);
+  box-shadow:10px 0 var(--studio-row-hover),-10px 0 var(--studio-row-hover) }
+@media(min-height:560px) {
+  .desk-list.has-picks .desk-select { position:sticky; top:52px; z-index:2; background:var(--panel); box-shadow:var(--sh-1) }
+  .desk-list.has-picks :is(.btn,input)[data-pick-episode],.desk-list.has-picks li .btn { scroll-margin-top:190px }
+}
+.desk-pages { justify-content:center; padding:12px; border-top:1px solid var(--line) }
+@media(min-width:1050px) {
+  .desk-top { grid-template-columns:minmax(0,1fr) clamp(310px,24vw,406px) }
+}
+@media(max-width:1049px) {
+  .desk-steps [data-desk-list] { display:inline-flex }
+  .desk-steps { flex-shrink:1 }
+  .desk-top .recovery-line:has(> b)::after { display:none }
+}
+@media(max-width:860px) {
+  .desk-checkpoints { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .prep-page :is(.desk-list,.desk-top,.desk-sequence,.pb-batch) .btn { min-height:40px }
+  .desk-checkpoints button { padding:8px; gap:2px 8px }
+}
+@media(max-width:680px) {
+  .desk-lead { align-items:start; flex-direction:column; gap:10px; padding:14px }
+  .desk-filters .ctl { width:100%; font-size:16px }
+  .desk-filters > div { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); width:100% }
+  .desk-filters,.desk-select { margin-inline:12px }
+  .desk-list .desk-pick,.desk-select label { min-height:36px }
+  .desk-list .project-actions .btn { flex:auto }
+  .desk-list li { gap:5px }
+  .desk-list .project-detail { margin-bottom:6px }
+}
 .project-episode strong { font-size:14px; font-weight:600 }
 .project-detail { display:grid; gap:3px }
 .project-detail b { font-weight:550 }

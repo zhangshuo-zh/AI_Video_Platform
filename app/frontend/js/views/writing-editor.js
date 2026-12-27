@@ -1,3 +1,4 @@
+import { tabDraft, draftNotice } from '../studio/drafts.js';
 import { preparation } from '../workspace/preparation.js';
 import { readingTools, mountReading } from '../workspace/reading.js';
 import { DOC_STATUS_ORDER, DOC_STATUS, charCount } from './writing-shared.js';
@@ -8,8 +9,10 @@ import { bindMatchedAssets } from './writing-matched-assets.js';
 import { api } from '../api.js';
 import { setEditSession } from '../edit-session.js';
 import { bindRewrite } from './writing-rewrite.js';
+import { manuscriptToolbar, manuscriptNotes, mountManuscriptReader } from './novel-reader.js';
 import { bindExtraction } from './writing-extraction.js';
 import { runAiSummaryExtract, cancelSummary } from './writing-summary.js';
+import { bindVersions } from './novel-versions.js';
 
 function docStatusRollerInner(status) {
   const idx = Math.max(0, DOC_STATUS_ORDER.indexOf(status));
@@ -43,8 +46,14 @@ function editorHtml(doc, tab) {
   const canWrite = store.can('doc:write');
   const heldByOther = doc.lock_holder_name && doc.lock_holder_id !== store.user?.id;
   const st = docStatusRollerInner(doc.status);
+  const actions = canWrite ? `          <button class="btn sm" id="doc-ai"
+                  title="扩写／续写／润色／剧本化／提示词；结果先看 diff，确认后才写回">${tab === 0 ? 'AI 改写' : 'AI 改编'}</button>
+          <button class="btn sm" id="doc-extract"
+                  title="从正文抽取角色／场景／道具／镜头候选；证据要逐字对得上，人确认后才入资产">${tab === 0 ? '文本提取' : '分镜提取'}</button>
+` : '';
+  const history = '<button class="btn sm" id="doc-hist">版本对比</button>';
   const hasBrief = Boolean(editor.briefDraft?.id === doc.id || String(doc.summary || '').trim() || String(doc.outro || '').trim());
-  const briefHtml = hasBrief ? `
+  const briefHtml = hasBrief || canWrite ? `
     <details class="doc-brief-bar" id="doc-brief-bar" open>
       <summary class="doc-brief-head">
         <span class="doc-brief-title">故事简介 / 文末引子</span>
@@ -73,25 +82,23 @@ function editorHtml(doc, tab) {
   return `
   <div class="card">
     <div class="card-head">
+      ${preparation() ? '' : `<button type="button" class="btn sm" id="doc-tree-toggle" aria-controls="doc-directory"
+        aria-expanded="${!selection.docTreeCollapsed}" title="${selection.docTreeCollapsed ? '展开' : '收起'}文稿目录">
+        <svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-book"/></svg>目录</button>`}
+      ${doc.episode_id == null ? '<span class="chip blue">全项目共用</span>' : ''}
       <h2 id="doc-editor-title" data-doc-ep="${doc.episode_id ?? ''}">${escapeHtml(doc.title)}</h2>
-      <span class="sub">${escapeHtml(doc.rel_path)}</span>
       <div class="right">
-        ${tab === 1 && !preparation() ? `<button type="button" class="btn sm" id="doc-ref-toggle" title="右侧同屏只读对照同集或全项目小说原文">对照原稿</button>` : ''}
         ${canWrite ? `
           <button type="button" id="doc-status" class="doc-status-roller tone-${st.tone}"
                   data-status="${escapeHtml(st.curKey)}"
                   aria-label="当前状态：${escapeHtml(st.curLabel)}，点击切换为${escapeHtml(st.nextLabel)}"
                   title="点击滑动切换为「${escapeHtml(st.nextLabel)}」（左：下一状态「${escapeHtml(st.nextLabel)}」 · 右：上一状态「${escapeHtml(st.prevLabel)}」）">${st.html}</button>
-          <button class="btn sm" id="doc-ai"
-                  title="扩写／续写／润色／剧本化／提示词；结果先看 diff，确认后才写回">AI 改写</button>
-          <button class="btn sm" id="doc-extract"
-                  title="从正文抽取角色／场景／道具／镜头候选；证据要逐字对得上，人确认后才入资产">抽取</button>
           <span class="doc-save-group"><span class="chip ${editor.dirty ? 'amber' : 'green'}" id="doc-dirty" role="status">${editor.dirty ? '未保存' : '与盘上一致'}</span>
           <button class="btn sm primary" id="doc-save" ${canWrite ? '' : 'disabled'}>保存</button></span>`
         : `<span class="chip gray" title="只读角色没有编辑文档的权限">${escapeHtml(st.curLabel)}</span>`}
-        <button class="btn sm" id="doc-hist">版本</button>
       </div>
     </div>
+    ${manuscriptToolbar(actions, history, tab === 1)}
 
     ${editor.lockWarn || (heldByOther && !editor.lockWarn) ? `<div class="bar warn">
         ${escapeHtml(editor.lockWarn || `${doc.lock_holder_name} 正在编辑这一份（锁到 ${doc.lock_expires_at} 自己松开）。
@@ -114,27 +121,30 @@ function editorHtml(doc, tab) {
         <p class="hint u-text-left">「刷新版本令牌」＝ 对照过了，确认要用我这边这份覆盖盘上那份。</p>
       </div>` : ''}
 
-    ${editor.notice ? `<div class="bar ok">${escapeHtml(editor.notice)}</div>` : ''}
+    ${editor.notice ? `<div class="bar ${editor.dirty || editor.briefDraft ? 'warn' : 'ok'}">${escapeHtml(editor.notice)}</div>` : ''}
 
-    ${briefHtml}
+    <div class="np-canvas">${manuscriptNotes(briefHtml, tab === 1)}
 
     ${preparation() ? readingTools + '<div class="prep-manuscript">' : ''}
-    <textarea id="doc-text" data-focus-key="${doc.id}" class="ctl doc-area" spellcheck="false"
-              ${canWrite ? '' : 'readonly'} placeholder="在这里写正文……">${escapeHtml(editor.draft ?? '')}</textarea>
+    <textarea id="doc-text" aria-labelledby="doc-editor-title" data-focus-key="${doc.id}" class="ctl doc-area" spellcheck="false"
+              ${canWrite ? '' : 'readonly'} placeholder="在这里写正文……">
+${escapeHtml(editor.draft ?? '')}</textarea>
+    ${tab === 1 ? '<article id="sp-paper" tabindex="0" aria-label="剧本排版阅读" hidden></article>' : ''}
 
     ${preparation() ? '<aside class="prep-proof" id="prep-copy" hidden></aside></div>' : ''}
+    </div>
     <div class="card-body u-card-foot u-foot-bar">
+      <button class="btn sm" type="button" data-np-step="-1">上一篇</button>
+      <button class="btn sm" type="button" data-np-step="1">下一篇</button>
+      <span class="sub" data-np-progress></span>
+      <details class="doc-file-info"><summary>文稿信息</summary>
+        <code>${escapeHtml(doc.rel_path)}</code></details>
       <span class="sub" id="doc-count">${charCount(editor.draft)} 字</span>
       <span class="sub" id="doc-commit">${doc.git_commit ? '当前提交 ' + doc.git_commit.slice(0, 8) : '还没有提交记录'}</span>
       <span class="sub u-ml-auto" id="doc-updated" data-created="${escapeHtml(doc.created_at)}">创建 ${escapeHtml(doc.created_at)}
         · 改动 ${escapeHtml(doc.updated_at)}</span>
     </div>
 
-    <div id="doc-hist-panel" hidden class="card-body u-bt">
-      <p class="hint u-text-left">版本历史来自工作区的 Git 仓库，最多列最近 30 次。</p>
-      <div id="doc-hist-list"><span class="sub">载入中…</span></div>
-      <pre id="doc-diff" class="diff" hidden></pre>
-    </div>
   </div>`;
 }
 
@@ -143,13 +153,21 @@ function mountEditor(root, tab, refresh, resetEditor, signal, references) {
   const ta = root.querySelector('#doc-text');
   if (!ta) return;
   const docId = selection.pickedDocId;
+  if (!editor.dirty) editor.cleanText = ta.value;
   const stopReading = mountReading(root, ta, docId, editor);
+  // 路由确认离开后旧控件有时仍会收到最后一次输入，须带上这份稿自己的基线。
+  let mountedVersion = editor.draftVersion;
+  let saving = false;
   const countEl = root.querySelector('#doc-count');
   const saveBtn = root.querySelector('#doc-save');
-  const brief = bindBrief(root, ta, docId);
+  const bodyBox = tabDraft('document', store.currentId, docId);
+  const briefBox = tabDraft('brief', store.currentId, docId);
+  const brief = bindBrief(root, ta, docId, briefBox);
+  const persist = () => bodyBox.write(editor.dirty ? { text: editor.draft, version: editor.draftVersion } : null);
   const { scheduleMatched, dispose } = bindMatchedAssets(root, ta, signal, references);
   const setDirty = (v) => {
     editor.dirty = v;
+    persist();
     const chip = root.querySelector('#doc-dirty');
     if (chip) {
       chip.className = 'chip ' + (v ? 'amber' : 'green');
@@ -158,14 +176,20 @@ function mountEditor(root, tab, refresh, resetEditor, signal, references) {
   };
 
   ta.addEventListener('input', () => {
+    if (!ta.isConnected) return;
+    if (editor.draftFor !== docId) {
+      const kept = bodyBox.write({ text: ta.value, version: mountedVersion });
+      if (kept) draftNotice('切稿期间的输入已暂存到原稿。');
+      return;
+    }
     editor.draft = ta.value;
     countEl.textContent = `${charCount(ta.value)} 字`;
-    setDirty(true);
+    setDirty(saving || editor.serverCopy !== null || editor.cleanText === null || ta.value !== editor.cleanText);
     // 只做局部重扫：250ms 防抖，落点在 #doc-matched-*，不重绘编辑器
     scheduleMatched();
     // 一开始打字就顺手拿锁：界面能在别人那边显示"谁在改"，
     // 而不是等到保存被 423 挡回来才发现有人在写同一份
-    if (!editor.locking && editor.draftVersion !== null) {
+    if (editor.dirty && !editor.locking && editor.draftVersion !== null) {
       editor.locking = true;
       api.lockDocument(docId)
         .then((r) => {
@@ -213,15 +237,16 @@ function mountEditor(root, tab, refresh, resetEditor, signal, references) {
     btn.innerHTML = st.html;
     const treeDot = root.querySelector(`.tree [data-doc="${docId}"] .doc-status-dot`);
     if (treeDot) {
+      treeDot.closest('[data-doc]').dataset.stage = st.curKey;
+      root.querySelector('#doc-directory').dispatchEvent(new Event('stage-change'));
       treeDot.className = `doc-status-dot tone-${st.tone}`;
       treeDot.setAttribute('title', `状态：${st.curLabel}`);
       treeDot.setAttribute('aria-label', `状态：${st.curLabel}`);
     }
   });
 
-  let saving = false;
   const save = async () => {
-    if (saving) return false;
+    if (saving || !ta.isConnected || editor.draftFor !== docId) return false;
     saving = true;
     const submitted = ta.value;
     const version = editor.draftVersion;
@@ -234,8 +259,10 @@ function mountEditor(root, tab, refresh, resetEditor, signal, references) {
       const out = await api.saveDocContent(docId, submitted, version);
       if (editor.draftFor !== docId || !ta.isConnected) return false;
       editor.draft = ta.value;
-      editor.draftVersion = out.version;
+      mountedVersion = editor.draftVersion = out.version;
       editor.serverCopy = null;
+      editor.cleanText = submitted;
+      editor.locking = false;
       setDirty(ta.value !== submitted);
       ta.dispatchEvent(new Event('writing-saved'));
       // 底部那行"当前提交 / 改动"要当场换掉：不换的话刚存完还写着旧的提交号与旧时间，
@@ -257,14 +284,20 @@ function mountEditor(root, tab, refresh, resetEditor, signal, references) {
       // 按钮自己亮一下：这一屏的保存是高频动作，每次弹 toast 会烦；
       // 而只靠「未保存」chip 从琥珀变绿，人未必往那儿看。
       pulseSaved(saveBtn);
-      await store.load();
+      try { await store.load(); }
+      catch { if (ta.isConnected) editor.notice += '。正文已保存，列表暂时未刷新。'; }
     } catch (err) {
       if (editor.draftFor !== docId || !ta.isConnected) return false;
       if (err.status === 409) {
         // 不覆盖、也不自动合并：把人正在写的东西留着，另把盘上那份取下来对照
         editor.notice = '';
         editor.lockWarn = '';
-        try { editor.serverCopy = (await api.docContent(docId)).content; } catch { editor.serverCopy = '（取不到）'; }
+        try {
+          const remote = await api.docContent(docId);
+          if (ta.isConnected && editor.draftFor === docId) editor.serverCopy = remote.content;
+        } catch {
+          if (ta.isConnected) editor.lockWarn = '盘上版本已变化，暂时无法读取对照。请保留草稿，联网后重试。';
+        }
       } else if (err.status === 423) {
         editor.lockWarn = err.message;
       } else {
@@ -290,7 +323,23 @@ function mountEditor(root, tab, refresh, resetEditor, signal, references) {
       if (brief?.dirty() && !(await brief.save())) return;
       if (editor.dirty) await save();
     },
-    discard: resetEditor,
+    // 切集写回失败会保留旧页面。重新挂载，以原版本恢复被暂存的正文。
+    resume: () => {
+      if (ta.isConnected && editor.draftFor == null && selection.pickedDocId === docId
+          && store.currentId === editorProject) refresh();
+    },
+    busy: () => saving || brief?.busy(),
+    keep: () => {
+      if (saving || brief?.busy() || (editor.dirty && !persist())
+          || (editor.briefDraft && !briefBox.write(editor.briefDraft))) return false;
+      resetEditor();
+      return true;
+    },
+    discard: () => {
+      bodyBox.write(null);
+      briefBox.write(null);
+      resetEditor();
+    },
     cancel: () => {
       if (ta.isConnected) ta.focus({ preventScroll: true });
     },
@@ -310,34 +359,47 @@ function mountEditor(root, tab, refresh, resetEditor, signal, references) {
       title: '用盘上这份',
       body: '你这边<b>没保存的草稿会被丢掉</b>，编辑器换成工作区里现在这份。',
       okText: '丢掉我的草稿',
-    }).then((sure) => {
-      if (!sure) return;
-      editor.draft = editor.serverCopy;
-      api.docContent(docId)
-        .then((d) => { if (selection.pickedDocId === docId) editor.draftVersion = d.version; })
-        .catch(() => {});   // 令牌没换成：下次保存照样撞 409，那一屏会教人怎么补救
+    }).then(async (sure) => {
+      if (!sure || saving || !ta.isConnected) return;
+      const previous = ta.value;
+      const current = await api.docContent(docId).catch(() => null);
+      if (!ta.isConnected || editor.draftFor !== docId || saving || editor.serverCopy === null) return;
+      if (!current || previous !== ta.value) return draftNotice('无法安全替换，已保留你的草稿。请重新核对。');
+      editor.draft = current.content;
+      editor.draftVersion = current.version;
+      editor.notice = '已载入盘上最新版本。';
       editor.serverCopy = null;
       setDirty(false);
       refresh();
     });
   });
   root.querySelector('#doc-conflict-refresh')?.addEventListener('click', async () => {
-    // 只换令牌，不换文本：等于"我对照过了，确认用我这份覆盖"
+    const reviewed = editor.serverCopy;
+    if (saving || reviewed === null) return;
     const d = await api.docContent(docId).catch(() => null);
-    if (!d) return;
-    if (selection.pickedDocId !== docId) return;   // 等的期间切走了：别把旧文档的令牌写到新文档上
-    editor.draftVersion = d.version;
+    if (saving || !ta.isConnected || editor.draftFor !== docId || reviewed !== editor.serverCopy) return;
+    if (!d) return draftNotice('未能读取最新版本，已保留你的草稿。');
+    if (reviewed !== d.content) {
+      editor.serverCopy = d.content;
+      draftNotice('盘上内容又有变化，请重新核对。');
+      refresh();
+      return;
+    }
+    editor.cleanText = d.content;
+    mountedVersion = editor.draftVersion = d.version;
     editor.serverCopy = null;
+    persist();
     editor.notice = '版本令牌已更新。再点「保存」会用你这边这份覆盖盘上那份。';
     refresh();
   });
-  bindVersions(root, docId);
-  bindRewrite(root, ta, docId);
+  bindVersions(root, docId, editor, signal);
+  bindRewrite(root, ta, docId, save, signal);
+  const stopReader = mountManuscriptReader(root, ta, editor, signal, tab === 1);
   const disposeExtraction = bindExtraction(root, docId, save);
-  return () => { stopReading?.(); disposeExtraction?.(); brief?.dispose(); dispose(); };
+  return () => { stopReader(); stopReading?.(); disposeExtraction?.(); brief?.dispose(); dispose(); };
 }
 
-function bindBrief(root, ta, docId) {
+function bindBrief(root, ta, docId, briefBox) {
   const bar = root.querySelector('#doc-brief-bar');
   const area = bar?.querySelector('#doc-brief-edit-area');
   if (!area) return null;
@@ -361,19 +423,21 @@ function bindBrief(root, ta, docId) {
   const paint = () => {
     if (active()) {
       editor.briefDraft = changed() ? { id: docId, saved, summary: summary.value, outro: outro.value } : null;
+      briefBox.write(editor.briefDraft);
     }
     status.textContent = saving ? '保存中…' : changed() ? '有未保存的修改' : '与已保存版本一致';
     status.classList.toggle('pending', changed());
   };
   const finish = () => {
     editor.briefDraft = null;
+    briefBox.write(null);
     cancelSummary(summary);
     summary.value = saved.summary;
     outro.value = saved.outro;
     edit.hidden = false;
     area.hidden = true;
     view.hidden = false;
-    bar.hidden = !saved.summary && !saved.outro;
+    bar.hidden = !bar.closest('.np-view') && !saved.summary && !saved.outro;
   };
   edit.addEventListener('click', (event) => {
     event.preventDefault();
@@ -427,42 +491,10 @@ function bindBrief(root, ta, docId) {
   }
   submit.addEventListener('click', save);
   return {
+    busy: () => saving,
     dirty: () => saving || (!area.hidden && changed()), save,
     dispose: () => { disposed = true; cancelSummary(summary); },
   };
-}
-
-function bindVersions(root, docId) {
-  /* ---------- 版本历史 ---------- */
-  const histBtn = root.querySelector('#doc-hist');
-  const panel = root.querySelector('#doc-hist-panel');
-  histBtn?.addEventListener('click', async () => {
-    panel.hidden = !panel.hidden;
-    if (panel.hidden) return;
-    const listEl = root.querySelector('#doc-hist-list');
-    try {
-      const vs = await api.docVersions(docId);
-      listEl.innerHTML = vs.length ? vs.map((v) => `
-        <div class="ver" data-ver="${escapeHtml(v.commit)}">
-          <span class="mono v-sha">${escapeHtml(v.commit.slice(0, 8))}</span>
-          <span class="v-subj" title="${escapeHtml(v.subject)}">${escapeHtml(v.subject)}</span>
-          <span class="v-when">${escapeHtml(v.at)} · ${escapeHtml(v.author)}</span>
-          <button class="btn sm" data-diff>看差异</button>
-        </div>`).join('') : '<p class="hint u-text-left">还没有提交记录。</p>';
-      listEl.querySelectorAll('[data-ver]').forEach((row) => {
-        row.addEventListener('click', async () => {
-          const pre = root.querySelector('#doc-diff');
-          pre.hidden = false;
-          pre.textContent = '载入中…';
-          try {
-            pre.textContent = (await api.docDiff(docId, row.dataset.ver)).diff;
-          } catch (err) { pre.textContent = `读不到这一版：${err.message}`; }
-        });
-      });
-    } catch (err) {
-      listEl.innerHTML = `<p class="t-bad">${escapeHtml(err.message)}</p>`;
-    }
-  });
 }
 
 /**
@@ -474,9 +506,9 @@ function bindVersions(root, docId) {
  * 那时候人刚点了保存、不在输入状态，丢不了东西。
  */
 function paintBars(root) {
-  root.querySelectorAll('.bar').forEach((b) => b.remove());
+  root.querySelectorAll('#doc-work-wrap > .card > .bar').forEach((b) => b.remove());
   if (editor.lockWarn) upsertBar(root, 'warn', editor.lockWarn);
-  if (editor.notice && editor.serverCopy === null) upsertBar(root, 'ok', editor.notice);
+  if (editor.notice && editor.serverCopy === null) upsertBar(root, editor.dirty || editor.briefDraft ? 'warn' : 'ok', editor.notice);
   if (editor.serverCopy !== null) {
     window.dispatchEvent(new CustomEvent('app:refresh'));
   }
@@ -486,9 +518,8 @@ function upsertBar(root, kind, text) {
   const bar = document.createElement('div');
   bar.className = `bar ${kind}`;
   bar.textContent = text;
-  const ta = root.querySelector('#doc-text');
-  (ta ? ta.parentElement : root.querySelector('.card')).insertBefore(
-    bar, ta || root.querySelector('.card > *'));
+  const card = root.querySelector('#doc-work-wrap > .card');
+  card?.querySelector('.card-head')?.after(bar);
   return bar;
 }
 

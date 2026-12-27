@@ -61,6 +61,7 @@ class PasswordResetIn(BaseModel):
 
 class UserRolesIn(BaseModel):
     roles: list[str] = []
+    expected_roles: list[str] | None = None
 
 
 
@@ -85,6 +86,7 @@ class PermissionOut(BaseModel):
 
 class RolePermIn(BaseModel):
     permissions: list[str] = []
+    expected_permissions: list[str] | None = None
 
 
 class AuthProfileOut(BaseModel):

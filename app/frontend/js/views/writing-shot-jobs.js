@@ -1,5 +1,7 @@
 /** 分镜表与故事板共用同一份按镜摘要，展开历史时才读队列页。 */
 import { api } from '../api.js';
+import { mediaThumb } from '../ui/collection.js';
+import { frameUrl } from '../ui/media-url.js';
 import { CAPS } from '../enums.js';
 import { bindModalDismiss, escapeHtml } from '../util.js';
 import { jobTone, publicStatus } from '../validation.js';
@@ -19,16 +21,77 @@ export function shotJobStatus(shot, canRead) {
             aria-label="查看第 ${shot.seq} 镜的 ${total} 条作业历史">${total} 条 · #${latest.id}</button>`;
 }
 
+export function shotReference(shot) {
+  const first = frameUrl(shot.first_frame_image, true);
+  return { url: first || frameUrl(shot.last_frame_image, true), label: first ? '首帧' : '尾帧' };
+}
+
 export function shotJobThumbnail(shot, fallbackRef) {
   const preview = shot.job_summary?.preview;
-  if (preview) {
-    const src = api.jobArtifactUrl(preview.job_id, preview.index);
-    return preview.capability === 'video'
-      ? `<video preload="metadata" src="${src}" aria-label="第 ${shot.seq} 镜"></video>`
-      : `<img src="${src}" loading="lazy" alt="第 ${shot.seq} 镜">`;
+  const title = `第 ${shot.seq} 镜`;
+  const src = preview && api.jobArtifactUrl(preview.job_id, preview.index);
+  if (src && preview.capability !== 'video') return mediaThumb(src, title);
+
+  // 参考帧与作业产物要明确区分。视频只在点播时挂载，避免整集开几十路解码器。
+  const frame = shotReference(shot);
+  const cover = frame.url || (fallbackRef ? '/files/' + encodeURI(fallbackRef) + '?thumb=true' : '');
+  const label = frame.url ? frame.label + '参考' : '资产参考';
+  const poster = cover ? mediaThumb(cover, title + label) + `<span class="lib-frame-label">${label}</span>` : '';
+  if (!src) return poster || `<div class="sb-card-empty">${title} · 暂无预览</div>`;
+  return `<button type="button" class="lib-play" data-preview-video="${escapeHtml(src)}"
+    aria-label="播放${title}的作业样片">${poster}<span class="lib-play-label" role="status">播放样片</span></button>`;
+}
+
+export function bindShotPreviews(root) {
+  const gallery = root.querySelector('.lib-shots .sb-grid');
+  if (!gallery?.querySelector('[data-preview-video]')) return;
+  let active;
+  function release() {
+    if (!active) return;
+    const { player, trigger } = active;
+    active = null;
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    player.remove();
+    trigger.hidden = false;
   }
-  if (fallbackRef) return `<img src="/files/${encodeURI(fallbackRef)}" loading="lazy" alt="第 ${shot.seq} 镜参考图">`;
-  return `<div class="sb-card-empty">第 ${shot.seq} 镜 · 暂无预览</div>`;
+  function play(event) {
+    const trigger = event.target.closest('[data-preview-video]');
+    if (!trigger || trigger.hidden || !gallery.isConnected) return;
+    release();
+    const player = document.createElement('video');
+    player.controls = true;
+    player.muted = true;
+    player.playsInline = true;
+    const label = trigger.querySelector('.lib-play-label');
+    label.textContent = '播放样片';
+    player.setAttribute('aria-label', trigger.getAttribute('aria-label'));
+    active = { player, trigger };
+    const fail = () => {
+      if (active?.player !== player) return;
+      const focused = document.activeElement === player;
+      release();
+      label.textContent = '加载失败，重试';
+      if (focused) trigger.focus({ preventScroll: true });
+    };
+    player.addEventListener('error', fail, { once: true });
+    trigger.hidden = true;
+    trigger.after(player);
+    player.src = trigger.dataset.previewVideo;
+    player.focus({ preventScroll: true });
+    player.play().catch(fail);
+  }
+  const stopHidden = () => {
+    if (active?.trigger.closest('[data-sid]')?.hidden) release();
+  };
+  gallery.addEventListener('shots:filter', stopHidden);
+  gallery.addEventListener('click', play);
+  return () => {
+    gallery.removeEventListener('shots:filter', stopHidden);
+    gallery.removeEventListener('click', play);
+    release();
+  };
 }
 
 export const shotJobDialog = `<div class="modal" id="shot-history" hidden aria-labelledby="shot-history-title">

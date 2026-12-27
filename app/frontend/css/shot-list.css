@@ -7,7 +7,7 @@
 .shot-actions { display: flex; align-items: center; justify-content: end; gap: 5px; flex-wrap: wrap; }
 .shot-actions .btn.sm { min-height: 30px; padding-inline: 9px; white-space: nowrap; }
 .shot-actions [data-gen-shot] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
-.shot-actions [data-shot-more] { color: var(--ink-2); letter-spacing: 1px; }
+.shot-actions [data-shot-more] { color: var(--ink-2); }
 .shot-actions [aria-expanded="true"], .shot-actions [data-gen-shot]:hover {
   color: var(--accent-fg); background: var(--accent); border-color: var(--accent);
 }
@@ -29,7 +29,7 @@
 }
 #shot-list-menu { min-width: min(170px, 95vw); }
 #shot-list-menu button { min-height: 35px; }
-#shot-list-menu button:disabled { color: var(--ink-3); opacity: .6; cursor: default; }
+#shot-list-menu button:disabled { color: var(--ink-3); background:var(--chip-bg); cursor: default; }
 #shot-list-menu .danger { border-top: 1px solid var(--line); margin-top: 3px; }
 
 [data-shot-list="table"] :is(th, td) { padding-inline: 8px; }

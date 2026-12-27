@@ -1,0 +1,94 @@
+/* 产线与后期。让当前对象、待办与操作保持在同一视线中。 */
+.take .season-workers[data-worker-state=offline] .card-head,
+.take .season-workers[data-worker-state=unknown] .card-head {background:var(--accent-soft)}
+.take .season-workers:not([data-worker-state=online]) h2 {color:var(--accent)}
+.take .season-workers .card-body b {font-size:12px;color:var(--ink-2);margin-right:5px}
+.take .season-workers .hint {text-align:start;margin:12px 0 0}
+.take .season-workers code {color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.take .pl-tpl .card-head {background:linear-gradient(115deg,var(--take-muted),transparent)}
+.take .pl-tpl .pl-summary {width:fit-content;color:var(--cut-mint);padding-block:6px}
+.take .pl-tpl .pl-tpl-nodes {border-inline-start:2px solid var(--take-border);padding-left:12px}
+.take .pl-tpl .pl-idx {color:var(--cut-mint);background:var(--take-tint)}
+.take .finish-caption {display:flex;align-items:center;gap:9px;flex-wrap:wrap;color:var(--ink-3);font-size:12px;margin:0 0 9px}
+.take :is(.finish-caption,.audio-batch-bar) b {font-size:13px;color:var(--cut-mint)}
+.take:not(.au-desk) .audio-batch-bar {border:1px solid var(--line);background:var(--take-muted);padding:12px;border-radius:10px;gap:8px 14px;margin-top:12px}
+.take .audio-batch-bar .hint {margin:0;text-align:start}
+/* 登记表的三组选择器在切换分集、旋转屏幕后随列宽重排。 */
+.take:not(.au-desk) .audio-new > .row {
+  display:grid;grid-template-columns:90px minmax(132px,1fr) minmax(120px,1fr) 150px minmax(220px,3fr) auto
+}
+.view .audio-new > .row > :is(.ctl,.fv-pick) {min-width:0!important;width:100%!important;max-width:100%}
+.view .audio-new > .row :is(.ctl,.fv-pick-btn,#audio-add),
+.view .cp-detail :is(.cut-compare,.cp-preview) :is(.btn,.ctl,.fv-pick-btn) {min-height:34px}
+.cp-detail .cut-compare > .cut-row label {display:flex;align-items:center;gap:6px;white-space:nowrap}
+.cp-detail .cut-compare > .cut-row .fv-pick {width:auto}
+.cp-detail .cp-preview .hint:empty {display:none}
+.take table[data-records=jobs] .finish-pick {display:inline-grid;place-items:center;min-width:24px;min-height:24px;vertical-align:middle;cursor:pointer}
+@media (max-width:960px) {
+  .take:not(.au-desk) .audio-new > .row {grid-template-columns:minmax(150px,1fr) minmax(0,2fr) minmax(120px,1fr)}
+}
+.take .finish-align {display:grid;gap:2px;font-size:12px;color:var(--ink-3);white-space:nowrap}
+.take .finish-align span {color:var(--ink-2)}
+.take .finish-align span:first-child {font-weight:600;color:var(--cut-mint)}
+.take .finish-scope {margin:0;padding:11px 16px;color:var(--ink-3)}
+.take .finish-identity {display:flex;align-items:center;gap:10px;min-width:0;min-height:62px}
+.take .finish-identity > div {min-width:0;max-width:18em}
+.take .finish-identity b {color:var(--cut-mint);font-size:12px;font-variant-numeric:tabular-nums}
+.take .finish-identity strong {display:block;font-size:14px;line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.take .finish-identity .t-desc {white-space:normal;overflow-wrap:anywhere;font-weight:400}
+.take .finish-reference {display:grid;flex:none;align-content:center;gap:3px;color:var(--ink-3);font-size:10px;text-align:center;font-weight:500}
+.take .finish-reference img {width:72px;aspect-ratio:16/9;border-radius:6px;object-fit:cover;background:var(--take-muted)}
+.take .finish-reference:not(:has(img)) {display:none}
+.take .finish-paths {margin:14px auto 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:600px;text-align:start}
+.take .finish-paths p {margin:0;padding:14px 16px;color:var(--ink-2);background:var(--take-muted);border-radius:10px}
+.take .finish-paths b {display:block;margin-bottom:4px;color:var(--cut-mint);font-size:14px}
+.take .ship-start li {border-inline-start:3px solid var(--line);padding:8px 12px;margin:0}
+.take .ship-start [aria-current=step] {border-color:var(--cut-mint);background:var(--take-muted);border-radius:0 10px 10px 0}
+.take .ship-start [aria-current=step] b {color:var(--cut-mint)}
+.take[data-delivery-step=check] .ship-gate,
+.take[data-delivery-step=pack] .ship-form>header {background:var(--take-muted);box-shadow:inset 3px 0 var(--cut-mint)}
+@media (max-width:1100px) {
+  .take .finish-reference img {width:56px}
+  .take .finish-identity {gap:6px}
+  .take .finish-identity > div {max-width:min(15em,32vw)}
+}
+@media (max-width:860px) {
+  .take .finish-align {white-space:normal}
+  .take [data-records=audio] td:has(.finish-align) {grid-column:1/-1}
+  .take .finish-align {display:flex;flex-wrap:wrap;gap:6px 12px;padding:9px 10px;border-radius:8px;background:var(--take-muted)}
+  .take .pl-tpl .pl-summary {min-height:40px;padding-block:10px}
+  .view .audio-new > .row :is(.ctl,.fv-pick-btn,#audio-add),
+  .view .cp-detail :is(.cut-compare,.cp-preview) :is(.btn,.ctl,.fv-pick-btn) {min-height:40px}
+}
+@media (max-width:580px) {
+  .take .finish-paths {grid-template-columns:1fr}
+  .take .finish-identity > div {max-width:100%}
+  .take:not(.au-desk) .audio-new > .row {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .take:not(.au-desk) .audio-new :is(#audio-text,#audio-add) {grid-column:1/-1}
+  .view[data-audio-project] table[data-records=audio] tr > td:last-child:has(button):not([hidden]),
+  .view .au-clip > .au-tools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:8px}
+  .view :is(table[data-records=audio] td:last-child,.au-clip > .au-tools) > .btn {
+    white-space:normal;min-height:40px;padding-inline:4px;margin-block:0
+  }
+  .view :is(table[data-records=audio] td:last-child,.au-clip > .au-tools) > .btn:last-child:nth-child(odd) {grid-column:1/-1}
+  .cp-detail .cp-preview {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cp-detail .cp-preview :is([data-cp-replay],.hint) {grid-column:1/-1}
+  /* 自绘下拉会沿用桌面选集的 96px 下限，转为窄屏时需要让出定位文字的空间。 */
+  .cp-detail .cp-preview label :is(select,.fv-pick) {flex:1;min-width:0!important}
+  .cp-detail .cut-compare [data-cut-origin] {flex-basis:100%}
+  .cp-detail .cut-compare > .cut-row label {flex:auto}
+  .cp-detail .cut-compare > .cut-row label :is(select,.fv-pick) {flex:1}
+  .take .audio-batch-bar b {width:100%}
+}
+@media (max-width:370px) {
+  .view[data-audio-project] .audio-tabs {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .view[data-audio-project] .audio-new > .row {grid-template-columns:minmax(0,1fr) minmax(156px,1fr)}
+  .cp-detail .cr-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cp-detail .cr-actions .chip {justify-self:start}
+  .cp-detail .cr-actions .btn {white-space:normal;padding-inline:4px;min-height:40px}
+  .cp-detail .cr-actions :is(.hint,:last-child:nth-child(odd)) {grid-column:1/-1}
+}
+@media (max-width:659px) {
+  .take .finish-reference {display:none}
+  .take .finish-identity > div {max-width:100%}
+}

@@ -1,3 +1,4 @@
+import { continuityMemory } from './studio/continuity-memory.js';
 import { seekMedia } from './media-playback.js';
 /** 分镜预览和当版成片共用的对照窗。只读检查，正式标注交由审核页原有编辑器保存。 */
 import { api } from './api.js';
@@ -79,13 +80,23 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
     </div>
     <div class="modal-body"></div>
     <div class="modal-actions"><span id="ct-status" class="hint" role="status"></span>
+      <button type="button" class="btn sm" data-ct-redo hidden>重新核对本组</button>
       <button type="button" data-ct-seen class="btn sm primary" disabled>已核对，下一组</button></div>
     </div>`;
   host.append(modal);
   const q = sel => modal.querySelector(sel);
   const body = q('.modal-body'), status = q('#ct-status'), seen = q('[data-ct-seen]');
   let session, shots, plan, list, pair, group, focus, url, bridgeFrom;
-  const checked = new Set();
+  const owner = store.user?.id;
+  let checked = new Set(), memory, persisted;
+  const redo = q('[data-ct-redo]');
+  const remember = () => { persisted = memory?.save(group, pair); };
+  redo.onclick = () => {
+    if (!pair || !active()) return;
+    checked.delete(checkKey(pair));
+    select(group, pair.key);
+    q('#ct-pair').focus();
+  };
   const checkKey = p => `${group}/${p.key}`;
   const isChecked = p => checked.has(checkKey(p));
   const frames = {}, readers = {};
@@ -114,12 +125,16 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
   q('[data-ct-close]').onclick = close;
   const dispose = () => { close(); modal.remove(); };
   signal?.addEventListener('abort', dispose, { once: true });
-  const active = () => !modal.hidden && modal.isConnected && store.currentId === projectId && !signal?.aborted;
+  const active = () => !modal.hidden && modal.isConnected && store.user?.id === owner && store.currentId === projectId && !signal?.aborted;
 
   function progress() {
     const ready = frames.left && frames.right;
     const count = list.filter(isChecked).length;
-    status.textContent = `本次核对 ${count} / ${list.length} 组 · 仅本窗口记录，不改变签字`;
+    redo.hidden = !isChecked(pair);
+    const where = persisted ? '本机保留 7 天' : '仅当前页面';
+    const changed = list.some(p => memory.pending.has(checkKey(p)));
+    const restored = changed ? '素材已变，请复核 · ' : memory.restored ? '已续看 · ' : '';
+    status.textContent = `${restored}核对 ${count} / ${list.length} 组 · ${where}，不改变签字`;
     seen.disabled = !ready || isChecked(pair);
     seen.textContent = isChecked(pair) ? '本次已核对' : count === list.length - 1 ? '标为已核对' : '已核对，下一组';
     const diff = ready ? Math.abs(frames.left.luma - frames.right.luma) : 0;
@@ -172,6 +187,7 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
     sides.forEach(cancel);
     zoom(null);
     pair = next;
+    remember();
     const i = list.indexOf(pair);
     q('#ct-number').textContent = `${i + 1} / ${list.length}`;
     q('#ct-pair').value = pair.key;
@@ -219,8 +235,14 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
     }
     if (button.hasAttribute('data-ct-open')) {
       const entry = { module: 'shot', project_id: projectId, episode_id: episodeId, shot_id: s.id, job_id: s.jobId };
-      if (final) entry.reviewReturn = { projectId, compositionJobId: comp.job_id, compositionId: comp.id,
-        origin: issues ? 'review' : 'composition', group, key: pair.key };
+      if (final) {
+        if (s.jobId) entry.sourceMedia = s.sourceMedia;
+        entry.reviewReturn = { projectId, compositionJobId: comp.job_id, compositionId: comp.id,
+          origin: issues ? 'review' : 'composition', group, key: pair.key };
+      } else if (s.artifactVersion && s.jobId) {
+        entry.sourceMedia = { job_id:s.jobId, artifact_version:s.artifactVersion,
+          artifact_index:s.mediaIndex, media_kind:s.image ? 'image' : 'video' };
+      }
       if (gotoEntry(entry)) close();
       return;
     }
@@ -280,13 +302,14 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
     else if (b.hasAttribute('data-ct-edge')) { sample('left', 1); sample('right', 0); }
     else if (b.hasAttribute('data-ct-mid')) { sample('left', .5); sample('right', .5); }
     else if (b === seen) {
+      memory.pending.delete(checkKey(pair));
       checked.add(checkKey(pair));
       const i = list.indexOf(pair);
       const next = list.slice(i + 1).concat(list.slice(0, i)).find(p => !isChecked(p));
       const option = q('#ct-pair').options[i];
       option.textContent = '✓ ' + option.textContent;
       if (next) show(next);
-      else progress();
+      else { remember(); progress(); }
       q('#ct-pair').focus();
     }
   });
@@ -298,6 +321,8 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
     player?.pause();
     status.textContent = '读取镜头…';
     seen.disabled = true;
+    redo.hidden = true;
+    let film;
     body.innerHTML = '';
     try {
       if (final) {
@@ -309,6 +334,7 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
             (review && (review.job_id !== d.job_id || review.episode_id !== episodeId || review.project_id !== projectId))) {
           throw new Error('成片版本与当前预览不符，请刷新后重试。');
         }
+        film = d;
         url = player.src;
         shots = compositionShots(d);
       } else {
@@ -320,7 +346,10 @@ export function bindContinuity(host, { projectId, episodeId, episodeSeq, comp, r
       if (shots.length < 2) throw new Error('至少需要两个镜头才能对照。');
       plan = planContinuity(shots);
       body.innerHTML = panelHtml(plan);
-      select(resume?.group, resume?.key);
+      memory = continuityMemory(owner, projectId, episodeId, film, shots, plan);
+      checked = memory.checked;
+      if (resume) select(resume.group, resume.key);
+      else select(memory.group, memory.key);
       resume = null;
     } catch (e) {
       if (reading.aborted || !active()) return;

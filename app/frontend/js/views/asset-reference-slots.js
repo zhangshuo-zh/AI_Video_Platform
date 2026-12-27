@@ -4,7 +4,7 @@
 import { api } from '../api.js';
 import { escapeHtml } from '../util.js';
 
-import { evaluateReferenceImage, MIN_SHORT_SIDE } from './asset-reference-spec.js';
+import { MIN_SHORT_SIDE } from './asset-reference-spec.js';
 export * from './asset-reference-spec.js';
 
 export function readImageSize(file) {
@@ -178,7 +178,7 @@ function askInteractiveCrop(file, dims, slot) {
       <div class="row ad-slot-acts">
         <button class="btn" type="button" data-act="cancel">取消</button>
         <button class="btn" type="button" data-act="raw">原图直接上传</button>
-        <button class="btn primary" type="button" data-act="crop">✂️ 裁剪并上传</button>
+        <button class="btn primary" type="button" data-act="crop"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-scan"/></svg>裁剪并上传</button>
       </div>
     </div>`;
 
@@ -582,7 +582,7 @@ export async function askFixReferenceImage(imageUrl, slot) {
 
     dlg.innerHTML = `<div class="stack">
       <div class="ad-crop-head">
-        <h2>✨ 修正「${escapeHtml(slot.label)}」比例</h2>
+        <h2><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>修正「${escapeHtml(slot.label)}」比例</h2>
         <span class="t-dim">无损补边对齐 ${escapeHtml(ratioLabel)}，不裁切人物主体</span>
       </div>
       <div class="ad-crop-ratios">
@@ -597,8 +597,8 @@ export async function askFixReferenceImage(imageUrl, slot) {
       <p class="ad-crop-meta">原图 <b>${img.naturalWidth}×${img.naturalHeight}</b> → 补边输出 <b>${outW}×${outH} px</b>（对齐 ${escapeHtml(ratioLabel)}）</p>
       <div class="row ad-slot-acts">
         <button class="btn" type="button" data-act="cancel">取消</button>
-        <button class="btn" type="button" data-act="recrop">✂️ 改用交互裁剪</button>
-        <button class="btn primary" type="button" data-act="pad">✨ 补边对齐并替换</button>
+        <button class="btn" type="button" data-act="recrop"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-scan"/></svg>改用交互裁剪</button>
+        <button class="btn primary" type="button" data-act="pad"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>补边对齐并替换</button>
       </div>
     </div>`;
 

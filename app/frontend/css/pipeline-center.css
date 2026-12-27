@@ -99,3 +99,9 @@
   .flow-dialog .modal-head { grid-template-columns:repeat(2,minmax(0,1fr)); padding:5px }
   .flow-dialog .modal-actions { padding:5px }
 }
+
+.season-workers .worker-history{flex-wrap:wrap;align-items:center}
+.season-workers .worker-history .t-desc{flex:1 1 24rem;min-width:0;white-space:normal;line-height:1.6}
+@media(max-width:860px){
+ .season-workers .worker-history .btn{min-height:40px}
+}

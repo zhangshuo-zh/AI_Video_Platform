@@ -404,6 +404,9 @@ for _codes, _label, _explain, _action, _retryable in (
      "检查该加载节点的模型目录和引擎连接，再提交作业。", True),
     (("comfyui_slot_missing",), "工作流缺少参考图槽位", "参考图未绑定到指定的 LoadImage。",
      "检查首帧、尾帧及各张参考图的独立占位符。", False),
+    (("comfyui_image_output",), "ComfyUI 未找到正式成图",
+     "引擎已完成任务，但无法确认与工作流匹配的正式图像。临时预览不能作为成品。",
+     "先核对原任务历史，检查参考图是否接到成图分支，并确认 SaveImage 或自定义输出节点已保存正式图片。", False),
     (("comfyui_invalid_video", "comfyui_video_output"), "视频输出无效",
      "未选中唯一的有效 H.264 MP4 成品，或音视频未通过解码检查。",
      "检查 SaveVideo 格式和输出节点编号，确保单镜不超过 120 秒。", False),
@@ -520,6 +523,12 @@ def for_node(node, *, retry_hint: str = "") -> dict:
     """
     code = (node["error_code"] or "").strip()
     view = lookup(code) if code else lookup("node_not_failed")
+    if code == "document_missing" and node["node_type"] == "human_gate":
+        view = {**view, "retryable": False, "explain": "运行启动时未找到可供签字的正文。",
+                "action": "先去创作中心补正文，再重新编排。旧运行无法改签新稿。",
+                "technical": "人工确认只接受启动时绑定的文稿，签字须对应当前正文版本。"}
+    elif code == "document_missing" and retry_hint:
+        view = {**view, "action": retry_hint}
     return {"node_id": int(node["id"]),
             "node_type": node["node_type"],
             "label": node["label"],

@@ -114,9 +114,9 @@ function toggleInstructionText(cur, target) {
     .replace(/^[；;\s]+|[；;\s]+$/g, '');
 }
 
-function renderPresetRowHtml(presets, customList, currentText = '') {
+function renderPresetRowHtml(presets, customList, currentText = '', morePresets = []) {
   const cur = String(currentText || '');
-  const sysChips = presets.map((item) => {
+  const chips = (items) => items.map((item) => {
     const txt = typeof item === 'string' ? item : item.text;
     const short = typeof item === 'string' ? (txt.length > 14 ? txt.slice(0, 14) + '…' : txt) : item.short;
     const active = cur.includes(txt);
@@ -139,11 +139,14 @@ function renderPresetRowHtml(presets, customList, currentText = '') {
   return `
     <div class="ai-presets">
       <span class="t-dim">快捷要求：</span>
-      ${sysChips}
+      ${chips(presets)}
       ${customChips}
       <button type="button" class="btn xs" data-preset-save="1">+ 存为常用</button>
       <button type="button" class="btn xs" data-preset-clear="1">清空</button>
-    </div>`;
+    </div>
+    ${morePresets.length ? `<details class="script-ai-more">
+      <summary>更多通用要求</summary><div class="ai-presets">${chips(morePresets)}</div>
+    </details>` : ''}`;
 }
 
 function bindPresetRow(container, textareaEl, { scopeKey, onUpdate, rerender }) {

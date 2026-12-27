@@ -10,13 +10,30 @@ export const readingTools = `<div class="prep-line prep-reading">
 </div>`;
 
 export function mountReading(root, area, docId, editor) {
-  const compare = root.querySelector('[data-read-diff]');
-  if (!compare) return;
+  const current = () => area.isConnected && editor.draftFor === docId;
   const status = root.querySelector('[data-read-status]');
+  const origin = localPosition('origin').value;
+  const adaptation = localPosition('novel-script');
+  const selected = adaptation.anchor;
+  delete adaptation.anchor;
+  const range = (origin?.object === docId && origin.anchor) || (selected?.object === docId && selected);
+  if (range) {
+    if (origin) delete origin.anchor;
+    const matches = () => !editor.dirty && range.version === editor.draftVersion;
+    if (matches()) {
+      requestAnimationFrame(() => { if (current() && matches()) selectRange(area, ...range.range); });
+      if (status) status.textContent = range === selected ? '已定位到对照选段' : '已定位到证据原文';
+    } else {
+      const text = '正文已变化，请重新核对位置';
+      if (status) status.textContent = text;
+      else window.dispatchEvent(new CustomEvent('app:toast', { detail: { kind:'warn', text } }));
+    }
+  }
+  const compare = root.querySelector('[data-read-diff]');
+  if (!compare && !area.closest('.np-view')) return;
   const panel = root.querySelector('#prep-copy');
   const read = root.querySelector('[data-read-mode]');
   const state = localPosition('reader');
-  const origin = localPosition('origin').value;
   // 只记已保存版本的数字位置，不保留正文。来源引文优先于上次阅读位置。
   const positions = state.positions ??= new Map();
   const savedPlace = positions.get(docId);
@@ -26,7 +43,14 @@ export function mountReading(root, area, docId, editor) {
       end:area.selectionEnd, top:area.scrollTop, direction:area.selectionDirection });
   }
   for (const event of ['blur','select','keyup','pointerup','scroll','writing-saved']) area.addEventListener(event, remember);
-  const current = () => area.isConnected && editor.draftFor === docId;
+  if (!range && !editor.dirty && savedPlace?.version === editor.draftVersion) {
+    requestAnimationFrame(() => {
+      if (!current() || editor.dirty || editor.draftVersion !== savedPlace.version) return;
+      area.setSelectionRange(savedPlace.start, savedPlace.end, savedPlace.direction);
+      area.scrollTop = savedPlace.top;
+    });
+  }
+  if (!compare) return remember;
   const mode = on => {
     state.focus = on;
     root.querySelector('#doc-split')?.classList.toggle('prep-writing', on);
@@ -38,21 +62,6 @@ export function mountReading(root, area, docId, editor) {
     mode(!state.focus);
     area.focus({ preventScroll: true });
   };
-  const range = origin?.object === docId && origin.anchor;
-  if (range) {
-    delete origin.anchor;
-    if (!editor.dirty && range.version === editor.draftVersion) {
-      requestAnimationFrame(() => { if (current() && !editor.dirty) selectRange(area, ...range.range); });
-      status.textContent = '已定位到证据原文';
-    } else status.textContent = '正文已变化，请重新核对位置';
-  }
-  if (!range && !editor.dirty && savedPlace?.version === editor.draftVersion) {
-    requestAnimationFrame(() => {
-      if (!current() || editor.dirty || editor.draftVersion !== savedPlace.version) return;
-      area.setSelectionRange(savedPlace.start, savedPlace.end, savedPlace.direction);
-      area.scrollTop = savedPlace.top;
-    });
-  }
   let saved, pending, timer;
   const close = () => {
     pending?.abort();

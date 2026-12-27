@@ -48,10 +48,13 @@ def media(tmp_path_factory):
 
 @pytest.fixture
 def scene(as_role, fresh_project, media, clean_queue):
+    return _scene(as_role, fresh_project, *media)
+
+
+def _scene(as_role, fresh_project, src, replacement):
     pid, eid = _episode(fresh_project)
     c = as_role("editor")
     sid = _shot(c, eid, duration=1)["id"]
-    src, replacement = media
     jid = _upload(c, sid, src.read_bytes()).json()["job_id"]
     target = {"job_id": jid, "artifact_index": 0, "expected_artifact_version": services.artifact_version(jobs.get(jid)),
               "expected_revision": 1}
@@ -396,3 +399,64 @@ def test_variable_frame_timing_rejected(tmp_path):
     with pytest.raises(HTTPException) as fail:
         segment_media.inspect(src)
     assert fail.value.status_code == 422
+
+
+def _audio_packets(path):
+    return json.loads(subprocess.check_output([
+        FFPROBE_BIN, "-v", "error", "-select_streams", "a", "-show_data_hash", "sha256",
+        "-show_entries", "stream=index,codec_name,time_base,sample_rate,extradata_hash,duration_ts:"
+        "packet=stream_index,pts,dts,duration,size,flags,data_hash:packet_side_data",
+        "-of", "json", str(path)], timeout=8))
+
+
+@pytest.mark.parametrize("legacy_track", [0, 1])
+def test_splice_mixed_aac_packet_tails(as_role, fresh_project, clean_queue, media, tmp_path, legacy_track):
+    """让同一文件同时携带旧短末包和新版完整末包，逐轨验证，禁止对全部 AAC 去填充。"""
+    src = tmp_path / "两轨.mp4"
+    # 9.1 能直接构造两种表述。旧版原生写短末包，仍跑同一套逐包比对。
+    side_data = b"side_data" in _ffmpeg("-bsfs").split()
+    legacy = [f"-bsf:a:{legacy_track}",
+              r"side_data=remove=skip_samples,setts=duration=if(eq(NEXT_PTS\,NOPTS)\,768\,DURATION)"] if side_data else []
+    _ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x90:r=16:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=531:r=48000:d=2",
+            "-map", "0:v", "-map", "1:a", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-aac_coder", "twoloop", *legacy, str(src))
+    before = _audio_packets(src)
+    assert len(before["streams"]) == 2
+    for i, stream in enumerate(before["streams"]):
+        packets = [p for p in before["packets"] if p["stream_index"] == stream["index"]]
+        assert len(packets) == 95 and packets[0]["pts"] == -1024
+        assert packets[-1]["pts"] == 95232 and stream["duration_ts"] == 96000
+        if side_data:
+            assert packets[-1]["duration"] == (768 if i == legacy_track else 1024)
+            assert packets[-1]["side_data_list"][0]["discard_padding"] == 256
+    s = _scene(as_role, fresh_project, src, media[1])
+    task = _execute(s, _replace(s))
+    saved = jobfiles.artifact_at(jobs.get(task["job_id"])["result_paths_json"], 0)
+    assert _audio_packets(saved) == before
+    assert [i for i, (x, y) in enumerate(zip(_yuv(src), _yuv(saved), strict=True)) if x != y] == [3, 4, 5, 6]
+
+
+@pytest.mark.parametrize("damage", ["duration", "content"])
+def test_splice_rejects_damaged_audio_before_publish(scene, monkeypatch, damage):
+    encode = segment_media._encode
+
+    def corrupt(source, clip, target, *args):
+        expected = encode(source, clip, target, *args)
+        # 已合成的真实 H.264 保持不变。只换掉声音，或删掉后半段音频包。
+        broken = target.with_name("damaged.mp4")
+        audio = (["-t", "0.5", "-i", str(target), "-map", "0:v", "-map", "1:a", "-c:a", "copy"]
+                 if damage == "duration" else
+                 ["-f", "lavfi", "-i", "sine=frequency=990:d=1", "-map", "0:v", "-map", "1:a",
+                  "-c:a", "aac", "-aac_coder", "twoloop"])
+        _ffmpeg("-i", str(target), *audio, "-c:v", "copy", str(broken))
+        assert _yuv(broken) == _yuv(target)
+        assert _audio_packets(broken) != _audio_packets(target)
+        broken.replace(target)
+        return expected
+
+    monkeypatch.setattr(segment_media, "_encode", corrupt)
+    result = _execute(scene, _replace(scene), "failed")
+    assert "逐帧或原音轨校验失败" in result["error"]
+    assert not (jobfiles.job_dir(result["job_id"]) / "outputs/segment.mp4").exists()
+    assert jobs.get(scene.jid)["status"] == "succeeded"

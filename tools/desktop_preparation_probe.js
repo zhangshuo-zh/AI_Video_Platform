@@ -447,6 +447,11 @@ window.probePreparation = async (sample, name, mode, classic=false) => {
         click('[data-view-mode=grid]');
         await until(()=>visible(q('.asset-grid '+button)));
         check(q('#asset-search').value==='岑听澜','搜索保留');
+        click('.ac-item [data-asset-source="'+aid+'"]');
+        await until(()=>visible(q('.asset-sources [data-receipts]')) && !q('.asset-sources').innerText.includes('正在读取'));
+        check(q('.asset-sources h2').innerText==='岑听澜' && !q('.asset-sources [role=alert]'),'当前资产的来源与相关生成记录');
+        click('[data-source-close]');
+        await until(()=>!q('.asset-sources'));
         if(q(button).getAttribute('aria-expanded')!=='true')click(button);
         await until(()=>q('[data-slot][data-image]')&&q('.prep-affected'));
         check(q('[data-asset-pane]').innerText.includes('海岸暮色'),'形态');
@@ -473,6 +478,15 @@ window.probePreparation = async (sample, name, mode, classic=false) => {
       click('[data-studio-refs] summary');
       await until(()=>q('[data-studio-refs] [data-image]')&&q('.prep-affected'));
       check(q('[data-studio-refs]').innerText.includes('海岸暮色'),'创作形态对照');
+      click('[data-as-tab=looks]');
+      await until(()=>q('[data-look-group] option:nth-child(2)'));
+      const group = q('[data-look-group]'), original = q('#as-img-variant').value;
+      group.selectedIndex=1;
+      group.dispatchEvent(new Event('change',{bubbles:true}));
+      check(q('[data-look-group]').selectedIndex===1 && q('#as-img-variant').value===original,'查看形态不改变生成目标');
+      click('[data-as-tab=picks]');
+      check(!q('[data-as-panel=picks]').hidden && q('[data-as-panel=looks]').hidden,'候选独立切换');
+      click('[data-as-tab=looks]');
       break;
     case 'gap':
       click('[data-studio-refs] [data-form="0"][data-slot]:not([data-image])');
@@ -615,6 +629,14 @@ window.probePreparation = async (sample, name, mode, classic=false) => {
       if(q('#doc-ref-toggle').getAttribute('aria-expanded')!=='true') click('#doc-ref-toggle');
       await until(()=>q('#ref-drawer-body')?.value.includes('潮音'));
       check(q('#ref-drawer-doc').value===String(sample.novel)&&q('#ref-drawer-body').readOnly,'剧本优先对照同集原稿');
+      const script=q('#doc-text'), original=script.value;
+      click('[data-sp-read]');
+      await until(()=>visible(q('#sp-paper h3'))&&visible(q('#sp-paper strong')));
+      check(!visible(script)&&q('#sp-paper h3').textContent.includes('外景')&&
+        q('#sp-paper strong').textContent==='传令官：','排版区分场头与台词');
+      click('#sp-paper strong');
+      check(q('#doc-text')===script&&visible(script)&&script.value===original&&
+        script.value.slice(script.selectionStart,script.selectionEnd)==='传令官：潮汐异动！','读稿定位原行且不改正文');
       click('[data-open-manuscript]');
       await until(()=>q('.wr-tabs [aria-current]')?.dataset.sub==='0');
       await frame();

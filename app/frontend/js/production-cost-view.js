@@ -25,6 +25,21 @@ function currencyBlock({ currency, micros, per_second_micros: sec, per_minute_mi
   </section>`;
 }
 
+function localUsage(data) {
+  const jobs = data.rows.filter(row => row.source === 'compose');
+  const inputs = data.imports;
+  if (!jobs.length && !inputs.length) return '';
+  const used = data.adoption_known && inputs.length ? inputs.filter(item => item.selected).length : null;
+  const selected = jobs.find(row => row.job_id === data.chosen?.job_id);
+  const timed = jobs.filter(row => row.execution_us != null);
+  const total = timed.length ? timed.reduce((sum, row) => sum + row.execution_us, 0) : null;
+  return `<div class="pcost-times pcost-metrics" data-pcost-local>
+    <div>本版采用 / 导入<strong>${used == null ? '—' : used + ' / ' + inputs.length}</strong></div>
+    <div>本版合成<strong>${seconds(selected?.execution_us)}</strong></div>
+    <div>合成累计 · ${timed.length}/${jobs.length}<strong>${seconds(total)}</strong></div>
+  </div>`;
+}
+
 export function overview(data) {
   const { summary: s, versions, chosen, duration_ms: ms } = data;
   const metric = (key, label) => {
@@ -41,11 +56,14 @@ export function overview(data) {
         : '缺少有效成片时长，暂不摊销'}${chosen && !data.adoption_known ? ' · 采用关系缺失' : ''}</span>
     <label>试算时价 <input id="pcost-rate" type="number" inputmode="decimal" min="0" max="1000000"
       step="0.000001" placeholder="原时价"> 元/时</label>
-    <button class="btn sm" id="pcost-apply" type="button">重算</button>
+    <button class="btn sm" id="pcost-apply" type="button" ${s.count ? '' : 'disabled'}>重算</button>
   </div>
-  ${s.currencies.map(currencyBlock).join('') || '<p class="pcost-empty">暂无可计价记录。可填时价试算，或导入逐条云端回执。</p>'}
-  <div class="pcost-times pcost-metrics">${metric('execution_us','执行')}${metric('wait_us','排队 / 等待')}
-    ${metric('transfer_us','回执获取')}</div>
+  ${s.currencies.map(currencyBlock).join('') || `<p class="pcost-empty">暂无可计价记录。${s.count
+    ? '可填时价试算，或导入逐条云端回执。'
+    : '本地导入与合成不按生成时价计费。导入人民币回执后可试算。'} </p>`}
+  ${localUsage(data)}
+  ${s.count ? `<div class="pcost-times pcost-metrics" data-pcost-generation>${metric('execution_us','生成执行')}
+    ${metric('wait_us','生成等待')}${metric('transfer_us','回执获取')}</div>` : ''}
   ${s.job_counts ? `<p data-episode-costs>本集平台作业 · ${esc(countText(s.job_counts))}。计数包含各次尝试，金额按供应商任务去重。</p>` : ''}
   <p>生成 ${s.count} 次　补拍 / 返工 ${s.retakes}　${counts}</p>
   ${s.missing ? `<p class="pcost-warn">${s.missing} 条缺计量或价格，金额仅含可计价部分。</p>` : ''}
@@ -63,7 +81,7 @@ export function overview(data) {
     补拍 / 返工含重试、问题返工、局部片段与同镜后续回执，和采用、失败分类有重叠。</p>
     <p>新 ComfyUI 视频按引擎事件计时，按起跑时价分摊，缺少事件时不计价。其他记录使用作业耗时或外部回执执行秒数。等待为入队至开工，外部取提交至执行成功扣除执行时间。
     回执获取对 ComfyUI 视频为下载用时，对外部回执为执行成功至收到回执。分数为有记录条数，仅对执行耗时试算，未计闲置、等待、轮询和下载。
-    导入、拼接和成片合成单列，不增加生成次数。</p>
+    导入、拼接和成片合成单列，不增加生成次数。合成累计包含本集各版有执行耗时记录的合成尝试，分数为已计时次数与总次数。</p>
     <p>填写时价可临时替代人民币回执、人民币执行时价及实例现价与未标价本地生成任务的时价。
     清空重算还原，不修改账单。未被快照引用的成功作业不代表对制作没有贡献。</p>
   </details>`;

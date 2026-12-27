@@ -1,3 +1,5 @@
+import { tabDraft, textDraft, draftNotice } from '../studio/drafts.js';
+import { fieldError } from '../ui/form-feedback.js';
 import { episodeTarget, episodeTargetHtml, bindEpisodeTarget, resolveEpisode } from './writing-episode-target.js';
 import { readUtf8File } from '../text-file.js';
 import { submitTextJob } from '../submission.js';
@@ -13,6 +15,7 @@ import { paintAssetPicker, paintReferencePicker } from './writing-context-picker
 import { publicStatus } from '../validation.js';
 import { closeAi } from './writing-rewrite.js';
 import { gotoEntry } from '../goto.js';
+import { rememberAdaptation, versionLabel } from './novel-script.js';
 
 // 项目级 AI 起草（分集右侧「+」）。和文档内改写分开：起草提交前不创建文档，
 // 结果只进结构化预览，确认保存才落盘。jobId 一旦拿到就只认它。
@@ -41,12 +44,15 @@ const ND_ENDINGS = [
   '西西弗斯式回到原点',
 ];
 
-function openCreatedDocument(created, tab, project, onEnter) {
+function openCreatedDocument(created, tab, project, reset, adaptation) {
   gotoEntry({ module: 'writing', sub: tab, project_id: project, episode_id: created.episode_id,
-    param: created.id, onEnter });
+    param: created.id, onEnter: () => {
+      reset();
+      if (adaptation) rememberAdaptation(adaptation.source, created.id);
+    } });
 }
 
-function bindNewDocument(root, tab, resetEditor) {
+function bindNewDocument(root, tab, resetEditor, signal) {
   /* ---------- 新建（弹窗）：分集默认 AI 起草，切换可导入外部稿件；共用直接手动新建 ---------- */
   const modal = root.querySelector('#nd-modal');
   if (modal) {
@@ -71,8 +77,11 @@ function bindNewDocument(root, tab, resetEditor) {
     const project = store.currentId;
     const targetField = root.querySelector('#nd-target');
     let newDocTargetEpId = null;
+    let adaptation = null;
     let target = null;
     let reader = null;
+    let drafts;
+    modal.addEventListener('draft-close', () => { drafts?.close(); drafts = null; adaptation = null; });
     let saving = false;
     const active = () => !modal.hidden && modal.isConnected && project === store.currentId;
     function paintTarget() {
@@ -101,9 +110,12 @@ function bindNewDocument(root, tab, resetEditor) {
       if (bodyEl) {
         bodyEl.classList.toggle('is-import', importing);
         bodyEl.rows = importing ? 12 : 5;
+        bodyEl.setAttribute('aria-required', String(importing));
+        bodyEl.labels?.[0]?.classList.toggle('field-required', importing);
         bodyEl.placeholder = importing ? BODY_PLACEHOLDER_IMPORT : BODY_PLACEHOLDER_MANUAL;
       }
-      if (saveBtn) saveBtn.textContent = importing ? '导入并保存' : '建这份文档';
+      if (saveBtn) saveBtn.textContent = adaptation ? '保存为本集剧本' : importing ? '导入并保存' : '建这份文档';
+      if (bodyEl && adaptation) bodyEl.placeholder = '在这里写入或导入剧本。保存后，可与原章同屏对照。';
     };
 
     const close = () => {
@@ -129,6 +141,10 @@ function bindNewDocument(root, tab, resetEditor) {
       if (isAi) {
         cancelSummary(summaryEl);
         paintNdAi(root);
+        if (ndDraft && !ndDraft.setupStarted) {
+          ndDraft.setupStarted = true;
+          startNdDraftSetup(root);
+        }
       } else if (focusTitle) {
         titleEl.focus();
       }
@@ -141,20 +157,32 @@ function bindNewDocument(root, tab, resetEditor) {
       titlePresetsEl.querySelectorAll('[data-nd-title-preset]').forEach((btn) => {
         btn.addEventListener('click', () => {
           titleEl.value = btn.dataset.ndTitlePreset || '';
+          titleEl.dispatchEvent(new Event('input', { bubbles: true }));
           titleEl.focus();
         });
       });
     };
 
-    const openNewDoc = (presetEpId, groupLabel, importing = false) => {
+    const openNewDoc = (presetEpId, groupLabel, importing = false, link = null) => {
       abortRead();
       cancelSummary(summaryEl);
+      adaptation = link;
+      const source = link?.source;
       newDocTargetEpId = presetEpId;
       target = importing ? episodeTarget(store.episodes) : null;
       paintTarget();
       headEl.textContent = importing ? `导入${tab === 1 ? '剧本' : '小说'}原稿`
         : groupLabel ? `新建文档 · ${groupLabel}` : '新建文档';
-      titleEl.value = ''; delete titleEl.dataset.fileTitle; bodyEl.value = '';
+      headEl.classList.toggle('novel-script-heading', !!source);
+      if (source) {
+        headEl.textContent = `改编剧本 · ${groupLabel}`;
+        const origin = document.createElement('small');
+        origin.textContent = `${source.title} · ${versionLabel(source)}`;
+        headEl.append(origin);
+      }
+      root.querySelector('#nd-tab-manual').textContent = source ? '手写 / 导入' : '导入外部稿件';
+      titleEl.value = source ? Array.from(source.title).slice(0, 72).join('') + ' · 剧本' : '';
+      delete titleEl.dataset.fileTitle; bodyEl.value = '';
       if (summaryEl) summaryEl.value = '';
       if (fileInput) fileInput.value = '';
       setManualError('');
@@ -167,16 +195,27 @@ function bindNewDocument(root, tab, resetEditor) {
       const canAi = newDocTargetEpId != null;
       if (modeTabsEl) modeTabsEl.hidden = !canAi;
       syncManualPane();
+      drafts?.dispose();
+      drafts = textDraft({
+        box: source ? tabDraft('adapt-script', project, presetEpId, source.id)
+          : tabDraft('new-document', project, tab, presetEpId ?? null, importing),
+        fields: [titleEl, bodyEl, summaryEl], host: manualPane.querySelector('.modal-body'),
+        restored: updateBodyCount, signal,
+      });
       modal.hidden = false;
       if (canAi) {
-        initNdDraft(root, newDocTargetEpId, TAB_KIND[tab]);
-        setMode('ai');
-        startNdDraftSetup(root);
+        initNdDraft(root, newDocTargetEpId, source ? 'script' : TAB_KIND[tab], link);
+        setMode(source ? 'manual' : 'ai');
       } else {
         setMode('manual', { focusTitle: !importing });
         if (importing) fileBtn.focus();
       }
     };
+
+    modal.addEventListener('start-script', ({ detail }) => {
+      if (modal.hidden && detail.source.project === project && detail.source.target === store.currentEpisodeId
+          && store.can('doc:write')) openNewDoc(detail.source.target, detail.label, false, detail);
+    });
 
     bodyEl?.addEventListener('input', () => {
       if (manualErrorEl?.textContent) setManualError('');
@@ -214,6 +253,7 @@ function bindNewDocument(root, tab, resetEditor) {
           titleEl.value = String(file.name).replace(/\.(txt|md)$/i, '').trim().slice(0, 80);
           titleEl.dataset.fileTitle = titleEl.value;
         }
+        drafts?.save();
         if (target) {
           const input = targetField.querySelector('input');
           input.placeholder = titleEl.value.slice(0, 60) || '默认使用文档标题';
@@ -252,19 +292,17 @@ function bindNewDocument(root, tab, resetEditor) {
 
     const create = async () => {
       const title = titleEl.value.trim();
-      if (!title) { titleEl.focus(); return; }
+      if (!title) return fieldError(titleEl, '请填写文档标题。', manualErrorEl);
       if (reader || saving || !active()) return;
       const importing = Boolean(target) || newDocTargetEpId != null;
       const content = bodyEl.value;
       if (importing && !content.trim()) {
         const msg = '请先贴入或导入正文内容';
-        setManualError(msg);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: msg, kind: 'warn' } }));
-        bodyEl.focus();
-        return;
+        return fieldError(bodyEl, msg, manualErrorEl);
       }
       setManualError('');
       const summary = importing ? String(summaryEl?.value || '').trim() : '';
+      const link = adaptation;
       let created = null;
       saving = true;
       manualPane.querySelector('.modal-body').inert = true;
@@ -273,10 +311,11 @@ function bindNewDocument(root, tab, resetEditor) {
         const episodeId = target
           ? await resolveEpisode(target, title, active, paintTarget)
           : newDocTargetEpId;
-        if (!active()) return;
+        if (link) await link.verify();
+        if (!active() || adaptation !== link) return;
         created = await api.createDocument(project, {
           episode_id: episodeId,
-          kind: TAB_KIND[tab],
+          kind: link ? 'script' : TAB_KIND[tab],
           title,
           content,
           summary,
@@ -285,9 +324,12 @@ function bindNewDocument(root, tab, resetEditor) {
       saving = false;
       manualPane.querySelector('.modal-body').inert = false;
       modeTabsEl.inert = false;
-      if (!ok || !created || !active()) return;
+      if (!ok || !created?.id) return;
+      drafts?.clear();
+      drafts = null;
+      if (!active()) return;
       close();
-      openCreatedDocument(created, tab, project, resetEditor);
+      openCreatedDocument(created, link ? 1 : tab, project, resetEditor, link);
     };
     saveBtn?.addEventListener('click', create);
     root.querySelector('#nd-cancel')?.addEventListener('click', close);
@@ -308,6 +350,7 @@ function closeNewDraft(root) {
   const scope = root && typeof root.querySelector === 'function' ? root : document;
   const modal = scope.querySelector('#nd-modal');
   if (modal) {
+    modal.dispatchEvent(new Event('draft-close'));
     cancelSummary(modal.querySelector('#nd-summary'));
     modal.hidden = true;
     const box = modal.querySelector('.modal-box');
@@ -315,20 +358,27 @@ function closeNewDraft(root) {
   }
 }
 
-function initNdDraft(root, episodeId, kind) {
+function initNdDraft(root, episodeId, kind, adaptation) {
+  const box = adaptation ? tabDraft('adapt-instruction', store.currentId, episodeId, adaptation.source.id)
+    : tabDraft('instruction', store.currentId, episodeId, kind);
+  const saved = box.read();
+  const instruction = typeof saved === 'string' ? saved : '';
+  if (instruction) draftNotice('已恢复本集创意要求，请重新核对模型和费用。', 'ok');
   ndDraft = {
+    box,
     pid: store.currentId,
     episodeId,
     kind,
     mode: 'ai',
-    instruction: '',
+    adaptation,
+    instruction: instruction || (adaptation ? '将参考原文《' + adaptation.source.title + '》改编为本集剧本，保留主要人物、场景和关键情节。' : ''),
     structure: '',
     ending: '',
     assetIds: [],
     availableAssets: [],
     assetsLoaded: false,
     assetsTouched: false,
-    refDocIds: [],
+    refDocIds: adaptation ? [adaptation.source.id] : [],
     refDocs: [],
     refDocsLoaded: false,
     refDocsTouched: false,
@@ -435,7 +485,7 @@ function paintNdAi(root) {
             : '<span class="t-dim">正在取计价…</span>'));
   pane.innerHTML = `
     <div class="modal-body">
-      <p class="modal-meta u-m-0">按本集要求与所选结构／结局起一份新稿；先生成预览，<b>确认保存前不会新增文档</b>。</p>
+      <p class="modal-meta u-m-0">${target.adaptation ? '已锁定原章作为参考，最多取开头 6000 字。' : '按本集要求与所选结构／结局起一份新稿。'}先生成预览，<b>确认保存前不会新增文档</b>。</p>
 
       <label class="modal-label" for="nd-instruction">创意 / 本集要求（可选）</label>
       <textarea id="nd-instruction" class="ctl" rows="3" maxlength="2000"
@@ -496,7 +546,9 @@ function paintNdAi(root) {
     </div>`;
 
   pane.querySelector('#nd-instruction')?.addEventListener('input', (e) => {
-    if (ndDraft === target) target.instruction = e.target.value;
+    if (ndDraft !== target) return;
+    target.instruction = e.target.value;
+    target.box.write(target.instruction || null);
   });
   pane.querySelectorAll('[data-nd-structure]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -550,6 +602,10 @@ function paintNdRefDocs(root) {
     updateNdCtxSummary(root);
     loadNdOptions(root);
   });
+  if (ndDraft?.adaptation) {
+    const item = root.querySelector(`[data-nd-ref-doc="${ndDraft.adaptation.source.id}"]`);
+    if (item) item.disabled = true;
+  }
 }
 
 function updateNdCtxSummary(root, optionsData = null) {
@@ -642,6 +698,12 @@ async function submitNdDraft(root) {
   const btn = root.querySelector('#nd-draft-submit');
   if (btn) { btn.disabled = true; btn.textContent = '正在提交…'; }
   try {
+    if (target.adaptation) {
+      await target.adaptation.verify();
+      if (ndDraft !== target || target.mode !== 'ai') return;
+      if (target.options !== o || target.loadingModel) throw new Error('选项已变化，请核对后重新提交。');
+      if (!target.refDocIds.includes(target.adaptation.source.id)) throw new Error('原章未选中，请重新发起改编。');
+    }
     const job = await submitTextJob(target, api.projectDraftSubmit, target.pid, {
       episode_id: target.episodeId,
       kind: target.kind,
@@ -663,6 +725,7 @@ async function submitNdDraft(root) {
       user_confirmed_cloud: !isLocal,
     });
     if (ndDraft !== target) return;
+    target.box.write(null);
     target.jobId = job.job_id;
     target.preview = { ...job, ready: false, note: job.note || '作业已排队，生成完成后会自动展示结构化预览。' };
     target.previewForm = null;
@@ -863,7 +926,9 @@ async function saveNdDraftDocument(root) {
   if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
   setErr('');
   try {
-    const created = await api.createDocument(store.currentId, {
+    if (target.adaptation) await target.adaptation.verify();
+    if (ndDraft !== target || store.currentId !== target.pid) return;
+    const created = await api.createDocument(target.pid, {
       episode_id: target.episodeId,
       kind: target.kind,
       title,
@@ -875,7 +940,7 @@ async function saveNdDraftDocument(root) {
     if (ndDraft !== target) return;
     closeNewDraft(root);
     openCreatedDocument(created, target.kind === 'script' ? 1 : 0, target.pid,
-      () => { clearEditor(); closeAi(); });
+      () => { clearEditor(); closeAi(); }, target.adaptation);
   } catch (err) {
     if (ndDraft !== target) return;
     target.busy = false;

@@ -165,7 +165,8 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
       const go = await confirmCloudText(`重骰「${label}」`, providerCode, modelCode, '确认重骰');
       if (!go || !btn.isConnected) return;
     }
-    const prevText = btn.textContent;
+    const previous = [...btn.childNodes];
+    btn.setAttribute('aria-busy', 'true');
     btn.disabled = true;
     btn.textContent = '重骰中…';
     if (attrsStatus) attrsStatus.textContent = `正在单独重骰「${label}」…`;
@@ -198,7 +199,8 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
     } finally {
       if (btn.isConnected) {
         btn.disabled = false;
-        btn.textContent = prevText;
+        btn.removeAttribute('aria-busy');
+        btn.replaceChildren(...previous);
       }
     }
   });
@@ -252,7 +254,8 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
       if (!go || !aiTranslateBtn.isConnected || root.querySelector('#ad-prompt').value.trim() !== zh) return;
     }
     aiTranslateBtn.disabled = true;
-    const prevText = aiTranslateBtn.textContent;
+    const previous = [...aiTranslateBtn.childNodes];
+    aiTranslateBtn.setAttribute('aria-busy', 'true');
     aiTranslateBtn.textContent = '翻译中…';
     if (aiStatus) aiStatus.textContent = '正在翻译提炼为 FLUX 英文短语…';
     try {
@@ -268,7 +271,8 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
     } finally {
       if (aiTranslateBtn.isConnected) {
         aiTranslateBtn.disabled = false;
-        aiTranslateBtn.textContent = prevText;
+        aiTranslateBtn.removeAttribute('aria-busy');
+        aiTranslateBtn.replaceChildren(...previous);
       }
     }
   });
@@ -284,6 +288,7 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
     }
     const selected = selectedTextModel(root.querySelector('#ad-ai-model'));
     aiBtn.disabled = true;
+    aiBtn.setAttribute('aria-busy', 'true');
     if (aiStatus) aiStatus.textContent = '正在检查可用文本模型…';
     try {
       const options = await api.providerOptions({ includeUnregistered: true });
@@ -399,6 +404,7 @@ export function bindAssetAiEditor({ root, id, a, isNew, kindSel, currentKind, fo
     } catch (err) {
       if (aiStatus && aiBtn.isConnected) aiStatus.textContent = `完善失败：${err.message || err}`;
     } finally {
+      aiBtn.removeAttribute('aria-busy');
       if (aiBtn.isConnected) aiBtn.disabled = false;
     }
   });

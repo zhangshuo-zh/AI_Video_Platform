@@ -371,6 +371,7 @@ class ShotWorkbenchOut(BaseModel):
     project_id: int
     episode_id: int
     shot_index: list[ShotIndexItem]
+    shot_frame_refs: dict[int, str] = Field(default_factory=dict)
     setting: dict
     refs: WorkbenchRefs
     compose_ready: WorkbenchReadiness

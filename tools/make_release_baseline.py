@@ -299,7 +299,7 @@ def provider_slot_counts() -> tuple[int, int]:
     path = live_db_path()
     if not path.exists():
         return 0, 0
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         total = int(con.execute("SELECT COUNT(*) FROM provider_config").fetchone()[0])
         configured = int(con.execute(
@@ -310,34 +310,33 @@ def provider_slot_counts() -> tuple[int, int]:
 
 
 def validation_matrix() -> list[dict]:
-    """只读现役库：每个配置过的槽位，五档出处各自最新一条的状态。"""
+    """与 latest_matrix(by_model=True) 一致，旧型号留行，不能替当前配置作证。"""
     path = live_db_path()
     if not path.exists():
         return []
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     slots: dict[tuple, dict] = {}
     try:
         for r in con.execute("SELECT capability, backend, provider, model, enabled "
                              "FROM provider_config ORDER BY capability, backend"):
             if r["provider"]:
-                slots[(r["capability"], r["backend"], r["provider"])] = {
-                    "model": r["model"], "enabled": bool(r["enabled"]),
-                    "kinds": {}}
-        for r in con.execute("SELECT capability, backend, provider, kind, state, job_id, "
+                slots[(r["capability"], r["backend"], r["provider"], r["model"])] = {
+                    "configured": True, "enabled": bool(r["enabled"]), "kinds": {}}
+        for r in con.execute("SELECT capability, backend, provider, model, kind, state, job_id, "
                              "created_at FROM model_validation ORDER BY id"):
-            key = (r["capability"], r["backend"], r["provider"])
-            slot = slots.setdefault(key, {"model": "", "enabled": True, "kinds": {}})
+            key = (r["capability"], r["backend"], r["provider"], r["model"])
+            slot = slots.setdefault(key, {"configured": False, "enabled": False, "kinds": {}})
             slot["kinds"][r["kind"]] = {"state": r["state"], "job_id": r["job_id"],
                                         "at": r["created_at"]}
     finally:
         con.close()
     out = []
-    for (cap, backend, provider), slot in sorted(slots.items()):
+    for (cap, backend, provider, model), slot in sorted(slots.items()):
         kinds = slot["kinds"]
         ready = all(kinds.get(k, {}).get("state") == "ok" for k in PRODUCTION_READY_KINDS)
         out.append({"capability": cap, "backend": backend, "provider": provider,
-                    "model": slot["model"], "enabled": slot["enabled"],
+                    "model": model, "configured": slot["configured"], "enabled": slot["enabled"],
                     "kinds": kinds, "production_ready": ready})
     return out
 
@@ -345,24 +344,79 @@ def validation_matrix() -> list[dict]:
 KIND_ORDER = ("env_check", "mock", "real_call", "target_machine", "artifact_review")
 KIND_LABELS = {"env_check": "环境检查", "mock": "模拟", "real_call": "真实调用",
                "target_machine": "目标机基准", "artifact_review": "产物验收"}
+MATRIX_HEADER = ["槽位", *(KIND_LABELS[k] for k in KIND_ORDER), "生产可用"]
+TARGET_METRICS = {"冷", "热", "冷启动", "热态", "纯生成", "参考图", "带参考图", "超分", "扩图",
+                  "配音", "首 token", "完整回答", "工具调用", "VL 首 token", "VL 完整回答"}
 TARGET_BASELINE = DOCS / "目标机基准.md"
+TARGET_TRACKS = (
+    "视频 · ComfyUI 主力视频工作流（Wan I2V / LTX-2 + MLX）",
+    "视频 · FastMetal 5B-QAD",
+    "图像 · ComfyUI 主力生图与参考图锁定（FLUX / Kontext / IP-Adapter）",
+    "图像 · ComfyUI 动漫超分与扩图（Real-ESRGAN Anime / Outpaint）",
+    "配音 · VoxCPM2-8bit",
+    "文本与视觉 · Ollama 大尺寸主力模型（文本 + VL 看图反推）",
+)
+
+
+def _table_cells(line: str) -> list[str]:
+    line = line.strip()
+    if not line.startswith("|") or not line.endswith("|"):
+        return []
+    return [cell.strip() for cell in line[1:-1].split("|")]
+
+
+def _target_seconds(reading: str) -> bool:
+    """一个或多个带单位的正数，可加指标名，如「冷 12.31 s，热 9.52 s」。"""
+    for item in re.split("[,，]", reading):
+        match = re.fullmatch(r"(?:(.+?) +)?([0-9]+(?:\.[0-9]+)?) *(?:s|秒)", item.strip())
+        if not match or (match[1] and match[1] not in TARGET_METRICS) or not re.search("[1-9]", match[2]):
+            return False
+    return True
 
 
 def target_baseline_state() -> tuple[int, int]:
-    """读《目标机基准》那张表：返回（已跑条数, 总条数）。
+    """只统计目标机表的人工读数。后续的本机对照表与库内验证记录独立。"""
+    try:
+        lines = TARGET_BASELINE.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise SystemExit(f"无法读取目标机基准.md：{exc}") from exc
+    headers = [i for i, line in enumerate(lines)
+               if _table_cells(line) == ["#", "档位", "目标机读数", "状态"]]
+    if len(headers) != 1:
+        raise SystemExit("目标机基准.md 必须有且仅有一张「# / 档位 / 目标机读数 / 状态」表")
+    start = headers[0] + 1
+    rule = _table_cells(lines[start]) if start < len(lines) else []
+    if len(rule) != 4 or not all(re.fullmatch(":?-{3,}:?", c) for c in rule):
+        raise SystemExit("目标机基准.md 表头分隔行应有四列")
+    tracks = {str(i): name for i, name in enumerate(TARGET_TRACKS, 1)}
+    seen = set()
+    done = 0
+    for line in lines[start + 1:]:
+        if not line.lstrip().startswith("|"):
+            break
+        cells = _table_cells(line)
+        if len(cells) != 4:
+            raise SystemExit(f"目标机基准.md 数据行应有四列：{line}")
+        number, track, reading, status = cells
+        if number not in tracks or number in seen:
+            raise SystemExit(f"目标机基准.md 档位编号重复或超出范围：{number}")
+        seen.add(number)
+        if track != tracks[number]:
+            raise SystemExit(f"目标机基准.md 第 {number} 档名称不符：{track}")
+        if status == "已跑" and _target_seconds(reading):
+            done += 1
+        elif re.fullmatch(r"未跑(?:（.+）)?", status) and reading == "—":
+            continue
+        elif (re.fullmatch(r"(?:待验收|未验收|未通过)(?:（.+）)?", status)
+              and (reading == "—" or _target_seconds(reading))):
+            continue
+        else:
+            raise SystemExit(f"目标机基准.md 第 {number} 档读数或状态无效：{reading} / {status}")
+    if len(seen) != len(tracks):
+        raise SystemExit(f"目标机基准.md 须完整记录 {len(tracks)} 档，实际 {len(seen)} 档")
+    return done, len(seen)
 
-    已跑 = 读数不是「—」且状态里没有「未跑」。这张表是人工填的，
-    与 `model_validation.target_machine` 是两件事：后者是记录，前者是读数。
-    """
-    if not TARGET_BASELINE.exists():
-        return 0, 0
-    text = TARGET_BASELINE.read_text(encoding="utf-8")
-    rows = re.findall(r"^\|\s*\d+\s*\|[^|]*\|([^|]*)\|([^|]*)\|\s*$", text, re.M)
-    if not rows:
-        return 0, 0
-    done = sum(1 for reading, status in rows
-               if "未跑" not in status and reading.strip() not in ("—", "-", ""))
-    return done, len(rows)
+
 CAP_LABELS = {"text": "文本", "image": "图像", "video": "视频",
               "tts": "配音", "music": "音乐"}
 
@@ -412,6 +466,27 @@ def with_contents(markdown: str) -> str:
     return header + "\n\n## 目录\n\n" + "\n".join(links) + "\n\n" + body
 
 
+def _matrix_row(slot: dict) -> list[str]:
+    """发布与校验使用同一份槽位名称、型号和作业号，避免按供应商或近似名称关联。"""
+    parts = [CAP_LABELS.get(slot["capability"], slot["capability"]), slot["backend"]]
+    if slot["provider"]:
+        parts.append(slot["provider"])
+    track = " · ".join(parts)
+    if slot["model"]:
+        track += f" / {slot['model']}"
+    if not slot.get("configured", True):
+        track += "（历史）"
+    elif not slot.get("enabled", True):
+        track += "（已停用）"
+    cells = [" ".join(track.splitlines()).replace("|", "&#124;")]
+    for k in KIND_ORDER:
+        rec = slot["kinds"].get(k)
+        cells.append("—" if rec is None else
+                     f"{rec['state']}（#{rec['job_id']}）" if rec.get("job_id") else rec["state"])
+    cells.append("是" if slot["production_ready"] else "否")
+    return cells
+
+
 def build_md(facts: dict) -> str:
     today = date.today().isoformat()
     lines: list[str] = []
@@ -444,37 +519,23 @@ def build_md(facts: dict) -> str:
     a("")
     a("## 2. 模型验证矩阵（现役库只读）")
     a("")
-    a("| 槽位 | " + " | ".join(KIND_LABELS[k] for k in KIND_ORDER) + " | 生产可用 |")
-    a("|---|" + "---|" * (len(KIND_ORDER) + 1))
+    a("| " + " | ".join(MATRIX_HEADER) + " |")
+    a("|" + "---|" * len(MATRIX_HEADER))
     for slot in facts["matrix"]:
-        # provider 为空的行是"这一轨还没配 provider、但留过环境检查痕"，
-        # 拼出"文本 · local · "这种尾随分隔符会被读成表格坏了，直接不拼。
-        parts = [CAP_LABELS.get(slot['capability'], slot['capability']), slot['backend']]
-        if slot['provider']:
-            parts.append(slot['provider'])
-        track = " · ".join(parts)
-        if slot["model"]:
-            track += f" / {slot['model']}"
-        cells = []
-        for k in KIND_ORDER:
-            rec = slot["kinds"].get(k)
-            cells.append("—" if rec is None else
-                         f"{rec['state']}（#{rec['job_id']}）" if rec["job_id"] else rec["state"])
-        a(f"| {track} | " + " | ".join(cells) + f" | {'是' if slot['production_ready'] else '否'} |")
+        a("| " + " | ".join(_matrix_row(slot)) + " |")
     if not facts["matrix"]:
         a("| （现役库无验证记录） | " + " | ".join("—" for _ in KIND_ORDER) + " | 否 |")
     a("")
     a("> 生产可用＝环境检查 ok ＋ 真实调用 ok ＋ 产物验收 ok（与 `validations.summary_for` 同一口径）。环境检查通过只代表条件齐了。")
     a("")
-    a(f"> 槽位口径：`provider_config` 是固定十行（5 类能力 × 本地／云端），本表只列"
-      f"**填了 provider 或留过验证记录**的槽位（当前 {len(facts['matrix'])} 行；"
-      f"其中填了 provider 的 {facts['configured_slots']} / {facts['total_slots']} 行）。"
-      "没列出的槽位不是被这张表过滤，而是还没配置，在「模型中心 · 引擎管理」里显示「未配置」。")
+    a(f"> `provider_config` 中 {facts['configured_slots']} / {facts['total_slots']} 个槽位已填供应商。"
+      f"矩阵按能力、后端、供应商和模型分别列出配置与历史，共 {len(facts['matrix'])} 行。"
+      "每类验证取同一型号的最新记录。「历史」表示该型号当前未配置。")
     a("")
     a(f"> 目标机基准：**{facts['target_done']}/{facts['target_total']} 已跑**"
       f"（人工填写在 `文档/目标机基准.md`，本行由脚本现读）。"
-      "为 0 时 `--check` 打印告警；此列「目标机基准」有记录才算数，"
-      "本机的环境检查／真实调用绿灯不能替目标机签字。")
+      "读数与各型号的验证记录分别核对。尚无读数时 `--check` 告警并拦截生产可用声明。"
+      "即使其他档位已跑，本地模型声明生产可用仍须同一型号的目标机基准为 ok。")
     a("")
     a("## 3. 未验证能力与阻塞项")
     a("")
@@ -585,6 +646,60 @@ def check_routes(facts: dict) -> list[str]:
     return fails
 
 
+def check_target_evidence(facts: dict, base: str) -> list[str]:
+    """检查当前库和已写出的 §2。CI 没有现役库时也不能放过错误的生产声明。"""
+    done = facts["target_done"]
+    section = base.partition("## 2. 模型验证矩阵")[2].partition("\n## ")[0]
+    expected = f"{done}/{facts['target_total']}"
+    totals = re.findall(r"^> 目标机基准：\*\*([0-9]+/[0-9]+) 已跑\*\*", section, re.M)
+    fails = []
+    if totals != [expected]:
+        fails.append(f"发布基线.md §2 目标机基准应为 {expected} 已跑，请核对目标机基准.md 并重生成")
+
+    # production_ready 仍取服务端三项条件。发布核对另外要求本地同档有目标机证据。
+    live = {}
+    for slot in facts["matrix"]:
+        row = _matrix_row(slot)
+        if row[0] in live:
+            fails.append(f"现役库验证矩阵出现重名档位：{row[0]}")
+        live[row[0]] = row
+        if (slot["production_ready"] and slot["backend"] == "local"
+                and slot["kinds"].get("target_machine", {}).get("state") != "ok"):
+            fails.append(f"本地 {slot['capability']} / {slot['provider']} / {slot['model']} "
+                         "标为生产可用，但同一型号没有通过目标机基准")
+
+    rows = [_table_cells(line) for line in section.splitlines() if "|" in line]
+    if len(rows) < 3 or rows[0] != MATRIX_HEADER or rows[1] != ["---"] * len(MATRIX_HEADER):
+        return fails + ["发布基线.md §2 缺少完整的七列验证矩阵或表头、分隔行已改变"]
+    seen = set()
+    for cells in rows[2:]:
+        if len(cells) != len(MATRIX_HEADER) or not cells[0] or cells[-1] not in ("是", "否"):
+            fails.append("发布基线.md §2 验证行须有七列、首尾竖线及明确的是或否")
+            continue
+        name = cells[0]
+        if name in seen:
+            fails.append(f"发布基线.md §2 档位重复：{name}")
+        seen.add(name)
+        if any(not re.fullmatch(r"—|(?:ok|missing|unknown|unconfigured|unregistered|failed)(?:（#[0-9]+）)?", v)
+               for v in cells[1:-1]):
+            fails.append(f"发布基线.md §2 {name} 验证状态格式异常")
+        if cells[-1] == "否":
+            continue
+        # 有现役记录时，旧基线的肯定结论必须与同档最新状态、作业编号完全相符。
+        if live and cells != live.get(name):
+            fails.append(f"发布基线.md §2 {name} 生产可用声明与现役库同档最新记录不一致")
+        passed = {kind for kind, value in zip(KIND_ORDER, cells[1:-1])
+                  if re.fullmatch(r"ok(?:（#[0-9]+）)?", value)}
+        if not set(PRODUCTION_READY_KINDS) <= passed:
+            fails.append(f"发布基线.md §2 {name} 生产可用缺少同档验证记录")
+        backend = re.match(r"[^·]+·\s*(local|cloud|remote)\b", name)
+        if not backend:
+            fails.append(f"发布基线.md §2 {name} 无法识别生产可用记录的后端")
+        elif not done or (backend[1] == "local" and "target_machine" not in passed):
+            fails.append(f"发布基线.md §2 {name} 生产可用缺少目标机基准")
+    return fails
+
+
 def check_docs(facts: dict) -> int:
     """说明书关键数字对齐基线。谁声明的数字谁被查；不声明的只查残留。
 
@@ -634,6 +749,7 @@ def check_docs(facts: dict) -> int:
     # `design_version()` 取错行、印出「设计稿 v0.1」，而三道门禁全绿——
     # 因为没有任何一道把基线头部再算一遍。现算与 stamped 不一致，这里就该红。
     base = (DOCS / "发布基线.md").read_text(encoding="utf-8")
+    fails.extend(check_target_evidence(facts, base))
     stamped = re.search(r"^- Git：.*；设计稿 (v[\d.]+)", base, re.M)
     if not stamped:
         fails.append("发布基线.md: 头部找不到「；设计稿 vX.Y」那一段")
@@ -702,6 +818,7 @@ def main() -> None:
                          if n not in {int(p.name[:4]) for p in migrations}]
     probe = probe_app()
     passed, duration = passed_from_log(log) if log else run_tests()
+    target_done, target_total = target_baseline_state()
     facts = {"commit": commit, "branch": branch, "design": design_version(),
              "docs": doc_versions(), "migration": latest,
              "migration_count": migration_count,
@@ -711,8 +828,8 @@ def main() -> None:
              "business": probe["business"], "health": probe["health"],
              "auth": probe["auth"], "passed": passed, "duration": duration,
              "matrix": validation_matrix(),
-             "target_done": target_baseline_state()[0],
-             "target_total": target_baseline_state()[1],
+             "target_done": target_done,
+             "target_total": target_total,
              "configured_slots": provider_slot_counts()[0],
              "total_slots": provider_slot_counts()[1],
              "drill_job": preserve_baseline_line(r"Job 故障演练：(.+)$")[0],

@@ -1,4 +1,5 @@
 /** 只保存当前登录会话、当前项目的两栏选择。离开页面时丢弃产物、报价请求与媒体元素。 */
+import { setupLabel } from './model-files.js';
 import { api } from '../../api.js';
 import { store } from '../../store.js';
 import { gotoEntry } from '../../goto.js';
@@ -38,7 +39,7 @@ export function mountSelector(root, rows, signal) {
   const parent=grid.closest('.ml-desk');
   const alive=()=>!signal.aborted && grid.isConnected && pid===store.currentId && user===store.user;
   const lookup=new Map(rows.map(r=>[routeKey(r),r]));
-  let data={nodes:[],samples:[]}, options, request, painting;
+  let data={nodes:[],samples:[]}, options, request, painting, refreshing=false, ready=false;
   prompt.value=state.prompt;
   prompt.oninput=()=>{state.prompt=prompt.value;};
   const remember=(slot,extra={})=>({key:slot.key,nodeId:slot.nodeId,jobId:slot.jobId,
@@ -49,12 +50,14 @@ export function mountSelector(root, rows, signal) {
 
   function column(slot,i) {
     const {row}=slot, letter='AB'[i];
-    const reason=!pid?'请先选择项目':!store.can('job:submit')?'缺少提交权限':trialProblem(row,slot.node,options);
+    const reason=refreshing?'正在核对执行环境':!pid?'请先选择项目':!store.can('job:submit')?'缺少提交权限':trialProblem(row,slot.node,options);
     const pending=slot.pending && !slot.jobs.some(j=>j.id===slot.pending);
-    return `<section data-column="${i}">
+    return `<section data-column="${i}" data-model-target="${esc(routeKey(row))}">
       <div class="ml-choice"><b>${letter}</b><strong>${esc(modelName(row))}</strong>
         ${i?'<button class="btn sm" data-remove aria-label="移除对比 B">移除</button>':''}
         <small>${esc(row.provider)} · ${esc(row.model_code || '尚无规格')}</small></div>
+      <div class="repo-quick-links"><button type="button" class="btn sm" data-model-setup>${setupLabel(row)}</button>
+        <button type="button" class="btn sm" data-locate>回到列表</button></div>
       <h3>硬件与执行位置</h3>${deviceInfo(slot,data.host)}
       <h3>推理成本</h3><div class="ml-meter">${costOptions(slot)}</div>
       <button type="button" class="btn primary" data-try="${letter}" ${reason?'disabled':''}>试用 ${letter} →</button>
@@ -73,7 +76,8 @@ export function mountSelector(root, rows, signal) {
       const slot=candidate(lookup.get(p.key),data.nodes,data.samples,p);
       return {...p,...slot};
     });
-    state.picks=slots.map(s=>remember(s));
+    // 第一次读取实例列表时即使先点了模型，也不能把尚未获取的实例记成“主动不选”。
+    if (ready) state.picks=slots.map(s=>remember(s));
     if (!slots.length) {
       grid.textContent='从模型仓库选择需要对比的模型。';
       return;
@@ -93,6 +97,13 @@ export function mountSelector(root, rows, signal) {
         state.picks[i]=remember(slot,patch);
         paint();
       };
+      own('[data-locate]').onclick=()=>{
+        const tr=[...root.querySelectorAll('[data-model-key]')].find(r=>r.dataset.modelKey===slot.key);
+        if (!tr) return;
+        if (tr.style.display==='none') q('[data-reset-models]').click();
+        tr.querySelector(i?'[data-compare]':'[data-select]').focus({preventScroll:true});
+        tr.scrollIntoView({block:'nearest'});
+      };
       bindCost(col,slot);
       col.addEventListener('input',()=>{state.picks[i]=remember(slot);});
       col.addEventListener('change',()=>{if (col.isConnected) state.picks[i]=remember(slot);});
@@ -104,7 +115,8 @@ export function mountSelector(root, rows, signal) {
       if (own('[data-view]')) own('[data-view]').onclick=()=>view(slot.sample.id);
       if (own('[data-pending]')) own('[data-pending]').onclick=()=>view(slot.pending);
       own('[data-try]').onclick=()=>{
-        if (!alive() || trialProblem(slot.row,slot.node,options)) return;
+        if (!alive() || refreshing || current.aborted || !pid || !store.can('job:submit') ||
+            trialProblem(slot.row,slot.node,options)) return;
         const draft=trialDraft(slot.row,slot.node,pid,prompt.value,'AB'[i],id=>{
           const saved=state.picks[i];
           if (saved?.key===slot.key && saved.nodeId===slot.nodeId) {
@@ -148,11 +160,15 @@ export function mountSelector(root, rows, signal) {
     request?.abort();
     request=new AbortController();
     const token=request.signal;
+    refreshing=true;
+    grid.querySelectorAll('[data-try]').forEach(btn=>{btn.disabled=true;});
     msg.textContent='正在更新…';
     const [a,b]=await Promise.allSettled([api.modelWorkspace(canRead?pid:null,{signal:token}),
       api.providerOptions({signal:token})]);
     if (token.aborted || !alive()) return;
     const ok=a.status==='fulfilled' && a.value.project_id===(canRead?pid:null);
+    refreshing=false;
+    ready=ok;
     data=ok?a.value:{nodes:[],samples:[]};
     options=b.status==='fulfilled'?b.value:null;
     msg.textContent=[!ok?'实例与项目记录读取失败，请重试。':'',!options?'执行路线读取失败，暂停试用。':''].join('');

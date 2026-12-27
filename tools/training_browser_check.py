@@ -497,7 +497,7 @@ def main():
         }})()"""))
         check('训练页无脚本异常', not cdp.eval('window.__fvErrors'))
         A.go(cdp, A.BASE + '/#models/5')
-        check('存储零数据与分片入口', A.wait_css(cdp, '[data-op=scan]') and
+        check('存储零数据与分片入口', A.wait_css(cdp, '[data-storage-ready] [data-op=scan]') and
               cdp.eval("document.querySelector('#wb-panel').textContent.includes('0 项可隔离')"))
         check('存储页无脚本异常', not cdp.eval('window.__fvErrors'))
     finally:

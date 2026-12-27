@@ -109,6 +109,11 @@ def test_两条腿都没接线时那句才说未接入(client, monkeypatch):
     })
     note = production._audio_stage_note(production._audio_wired())
     assert "尚未接入" in note, note
+    assert "上传" in note and "只能" not in note
+    wired = production._audio_wired()
+    wired["music"].update(provider="local", runner_wired=True)
+    note = production._audio_stage_note(wired)
+    assert "音乐可提交" in note and "配音默认轨" in note
 
 
 def test_能力表不含项目内容任何登录用户都能读(as_role):

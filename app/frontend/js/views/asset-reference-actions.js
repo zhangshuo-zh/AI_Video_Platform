@@ -1,3 +1,4 @@
+import { frameUrl } from '../ui/media-url.js';
 import { openImageGallery } from '../ui/image-gallery.js';
 import { assetReadiness } from './asset-readiness.js';
 import { gotoEntry } from '../goto.js';
@@ -31,6 +32,28 @@ export function openReferenceImage(path, alt) {
   const encoded = escapeHtml(url);
   referenceDialog('参考原图', `<p><a download href="${encoded}">下载原图</a></p>
     <img class="asset-reference-preview" src="${encoded}" alt="${escapeHtml(alt)}">`);
+}
+
+// 从创作区补图时按同一组的登记用途预选缺项。详情原有入口继续沿用原预选。
+export function viewChoices(owner, specs, { variant, fillGaps, optional }) {
+  const known = new Set((owner?.ref_images || []).map(path => owner.image_purposes?.[path]?.trim()));
+  const attr = variant ? 'data-vv-key' : 'data-cc-purpose';
+  return specs.map(sp => {
+    const exists = known.has(sp.purpose);
+    const checked = sp.purpose !== optional && !(fillGaps && exists);
+    return `<label class="chk">
+      <input type="checkbox" ${attr}="${escapeHtml(variant ? sp.key : sp.purpose)}"${checked ? ' checked' : ''}>
+      <span>${escapeHtml(sp.label)}${exists ? '（已有图）' : ''}</span>
+    </label>`;
+  }).join('');
+}
+
+export function viewSource(path, label, hint) {
+  const image = frameUrl(path);
+  return `<section class="generation-steps"><div class="gs-source">
+    ${image ? `<img alt="本次参考底图" src="${escapeHtml(image)}">` : ''}
+    <div><strong>参考底图 · ${escapeHtml(label)}</strong><p class="hint">${escapeHtml(hint)}</p></div>
+  </div></section>`;
 }
 
 export function referenceDialog(title, body) {

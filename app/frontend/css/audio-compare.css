@@ -1,0 +1,29 @@
+/* 对比试听。各版本的原音信息与入混选择分列，隐藏的候选不占据侧栏空间。 */
+.au-compare { min-width:0;scroll-margin-block:84px 18px }
+.au-compare [hidden] { display:none!important }
+.au-desk .au-side .au-compare .au-listen { gap:7px; padding:0 12px 12px }
+.au-compare .au-listen .au-version {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  gap:2px 6px;padding:6px; border:1px solid var(--line); border-radius:9px;
+}
+.au-compare .au-listen .au-version.au-selected {
+  border-color:var(--accent);background:var(--accent-soft)
+}
+.au-compare .au-listen .au-version .ctl,.au-compare .au-version .fv-pick,.au-compare .au-version .fv-pick-btn {
+  width:100%; min-width:0; max-width:100%; font-size:13px; text-overflow:ellipsis
+}
+.au-compare .au-version [data-ab-meta] { grid-column:1/-1; font-size:12px; font-variant-numeric:tabular-nums; padding-inline:3px }
+.au-compare .au-version [data-hear] { min-height:34px; min-width:66px; white-space:nowrap }
+.au-compare .au-choice .btn { flex:1 1 0; min-width:0 }
+.au-compare [data-pair-note] { display:block; overflow-wrap:anywhere; font-size:12px }
+.au-compare .au-now b { flex:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px }
+.au-compare .au-now .btn { flex:none }
+.au-compare .au-check { cursor:pointer; min-height:24px }
+.au-desk .au-compare .au-listen [data-audio-message] { color:var(--warn); overflow-wrap:anywhere }
+.au-desk .au-compare .au-version [aria-pressed=true],.au-desk [data-solo][aria-pressed=true] {
+  color:var(--accent-fg); background:var(--accent); border-color:var(--accent)
+}
+@media(max-width:900px),(pointer:coarse) {
+  .au-compare :is(.au-choice .btn,.au-version [data-hear],.au-now .btn,.au-version select,.au-version .fv-pick-btn) { min-height:40px }
+  .au-compare .au-check { min-height:35px }
+}

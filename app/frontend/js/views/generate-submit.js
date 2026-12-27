@@ -1,13 +1,14 @@
+import { draftNotice } from '../studio/drafts.js';
+import { fieldError } from '../ui/form-feedback.js';
 import { trialMatch } from '../workspace/model-selection.js';
 import { precheckQuery } from '../workspace/generation-dispatch.js';
-import { formEstimate, modelSpec, paramError, takeCloudQuote } from '../model-submission.js';
+import { formEstimate, modelSpec, paramIssue, takeCloudQuote } from '../model-submission.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { HEALTH_LABEL } from '../validation.js';
 import { checkIssueTarget, writeReworkDraft } from '../episode-work.js';
-import { submissionIdentity } from '../submission.js';
+import { attemptFor } from '../studio/attempts.js';
 
-const jobSubmission = submissionIdentity();
 
 export function createJobSubmit({
   root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts,
@@ -31,7 +32,7 @@ export function createJobSubmit({
       if (plan?.blocked()) return;
       submitBusy = true;
       const submitBtn = root.querySelector('#jm-submit');
-      const form = (plan || context().rework?.issue) && root.querySelector('#job-modal .modal-body');
+      const form = root.querySelector('#job-modal .modal-body');
       if (submitBtn) submitBtn.disabled = true;
       try {
         const { linked, rework, draftState, requireReferenceImage, requireLastFrame, modelTrial } = context();
@@ -43,23 +44,24 @@ export function createJobSubmit({
         const capability = root.querySelector('#jm-capability').value;
         const mode = root.querySelector('#jm-mode').value;
         const prompt = root.querySelector('#jm-prompt').value.trim();
-        if (!projectId) { errEl.textContent = '先选一个项目。'; return; }
-        if (!prompt) { errEl.textContent = '提示词不能为空。'; return; }
+        const invalid = (selector, message) => fieldError(root.querySelector(selector), message, errEl);
+        const paramField = name => [...root.querySelectorAll('#jm-params [data-param]')]
+          .find(el => el.dataset.param === name) || root.querySelector('#jm-route');
+        if (!projectId) return invalid('#jm-project', '先选一个项目。');
+        if (!prompt) return invalid('#jm-prompt', '提示词不能为空。');
 
         const params = readParams();
         if (requireReferenceImage && (capability !== 'video'
             || !root.querySelector('#jm-params [data-param="image"][data-type="image"]')
             || !params.image)) {
-          errEl.textContent = '请选择支持首帧的图生视频模型，并填写首帧。';
-          return;
+          return fieldError(paramField('image'), '请选择支持首帧的图生视频模型，并填写首帧。', errEl);
         }
         if (requireLastFrame && (!root.querySelector('#jm-params [data-param="last_frame_image"][data-type="image"]')
             || !params.last_frame_image)) {
-          errEl.textContent = '请选择支持尾帧的模型，并填写尾帧。';
-          return;
+          return fieldError(paramField('last_frame_image'), '请选择支持尾帧的模型，并填写尾帧。', errEl);
         }
-        const problem = paramError(modelSpec(selectedOption?.()), params);
-        if (problem) { errEl.textContent = problem; return; }
+        const problem = paramIssue(modelSpec(selectedOption?.()), params);
+        if (problem) return fieldError(paramField(problem.name), problem.message, errEl);
         const body = {
           project_id: projectId, capability, prompt,
           params, input_refs: rework?.inputRefs || [],
@@ -102,15 +104,11 @@ export function createJobSubmit({
           return;
         }
         if (isCloud()) {
-          const estimate = formEstimate(root);
-          if (!estimate) {
-            errEl.textContent = '请核对云端数量、单价和价格来源。数量须为正且最多三位小数，单价最多六位小数。';
-            return;
-          }
+          const estimate = formEstimate(root, (key, message) => invalid('#jm-' + key, message));
+          if (!estimate) return;
           const accepted = takeCloudQuote(root.querySelector('#jm-confirm'), estimate);
           if (!accepted) {
-            errEl.textContent = '请先勾选确认按供应商计费。';
-            return;
+            return invalid('#jm-confirm', '请先勾选确认按供应商计费。');
           }
           Object.assign(body, accepted);
         }
@@ -164,7 +162,7 @@ export function createJobSubmit({
 
         // 按钮在这里**已经**灰了（入口处），不必再 disabled 一次。
         try {
-          if (plan && (!alive() || context().linked !== linked)) return;
+          if (!alive() || (plan && context().linked !== linked)) return;
           const submittingDraft = draftState;
           if (rework?.issue) {
             // 预检可能耗时，派发可在此期间被撤销。无法复查时保留草稿。
@@ -174,18 +172,25 @@ export function createJobSubmit({
             body.rework_issue_id = rework.issue.id;
             body.rework_issue_revision = rework.issue.revision;
           }
-          body.idempotency_key = submittingDraft?.data.attemptKey || jobSubmission.key(body);
-          if (modelTrial && (context().modelTrial!==modelTrial || !alive())) return;
+          const attempt = submittingDraft?.data.attemptKey
+            ? { key: submittingDraft.data.attemptKey } : await attemptFor(body);
+          body.idempotency_key = attempt.key;
+          if (!alive() || (modelTrial && context().modelTrial !== modelTrial)) return;
           const job = await api.submitJob(body);
+          if (!job?.id) throw Object.assign(new Error('未收到作业号'), { outcomeUnknown: true });
+          attempt.clear?.();
           modelTrial?.onSubmitted?.(job.id);
-          jobSubmission.clear();
           if (submittingDraft) writeReworkDraft(submittingDraft.key, null);
           if (!alive()) return;
-          closeJobModal();
           clearDraft();
+          closeJobModal();
           paintDrafts();
-          await refresh();
-          if (alive()) openDrawer(job.id);
+          try {
+            await refresh();
+            if (alive()) openDrawer(job.id);
+          } catch {
+            draftNotice(`作业 #${job.id} 已提交，列表刷新失败，请稍后刷新查看。`);
+          }
         } catch (err) {
           errEl.textContent = err.outcomeUnknown
             ? '提交结果尚未确认，服务端可能已创建作业。请先关闭弹窗，在作业列表核对本次任务，避免重复提交。'

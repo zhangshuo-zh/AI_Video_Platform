@@ -19,6 +19,7 @@ from services import model_workspace
 from services import cloud_models, model_configuration, model_operations, model_environment
 from deps import require_permission, require_user
 from repositories.engine_instances import engine_instances
+from repositories.settings_history import note
 from models import (CloudModelSyncOut, ComfyUICheckpointsOut, ComfyUIInstanceOut, ComfyUIPreflightIn,
                     ComfyUIPreflightOut, ConfigChangesOut,
                     EngineActionOut, EngineInstanceIn, EngineInstancePatch,
@@ -333,7 +334,9 @@ def _runtime_state(env_name: str, effective: str | None) -> tuple[str, str]:
 def save_runtime_path(env_name: str, payload: RuntimePathIn,
                       user=Depends(require_permission("system:config"))
                       ) -> RuntimePathsOut:
-    return _model_call(model_environment.save_runtime_path, env_name, payload, user)
+    saved = _model_call(model_environment.save_runtime_path, env_name, payload, user)
+    note(user["id"], "path_set" if payload.path.strip() else "path_clear", env_name)
+    return saved
 
 
 # ---------------------------------------------------------------- 密钥指纹与连通性（2026-11-11）
@@ -396,11 +399,15 @@ def list_secret_values(_=Depends(require_permission("system:config"))
 def save_secret_value(env_name: str, payload: SecretValueIn,
                       user=Depends(require_permission("system:config"))
                       ) -> SecretValueOut:
-    return _model_call(model_environment.save_secret_value, env_name, payload, user)
+    saved = _model_call(model_environment.save_secret_value, env_name, payload, user)
+    note(user["id"], "secret_set", env_name)
+    return saved
 
 
 @router.delete("/secret-values/{env_name}", response_model=SecretValueOut)
 def delete_secret_value(env_name: str,
-                        _=Depends(require_permission("system:config"))
+                        user=Depends(require_permission("system:config"))
                         ) -> SecretValueOut:
-    return _model_call(model_environment.delete_secret_value, env_name)
+    result = _model_call(model_environment.delete_secret_value, env_name)
+    note(user["id"], "secret_clear", env_name)
+    return result

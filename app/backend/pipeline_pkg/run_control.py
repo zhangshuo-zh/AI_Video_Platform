@@ -83,7 +83,7 @@ def cancel_run(run_id: int, reason: str = "") -> dict:
 
 
 
-def retry_node(node_id: int, user_id: int | None) -> dict:
+def retry_node(node_id: int, user_id: int | None, *, expected_retry_count: int | None = None) -> dict:
     """单独重试一个失败节点。旧 Job、旧产物、旧签字一个都不动。
 
     作业节点走现有 `jobs.retry()`：新建一行、`attempt+1`、原行记
@@ -109,6 +109,9 @@ def retry_node(node_id: int, user_id: int | None) -> dict:
         node = pipeline_repo.get_node(node_id)
         if node is None:
             raise PipelineMissing("节点不存在")
+        # 两个标签页可能同时停在相同失败的确认框。新一轮也失败时，仅判断状态不够。
+        if expected_retry_count is not None and expected_retry_count != int(node["retry_count"] or 0):
+            raise PipelineConflict("这个节点已经重试过，请刷新后核对最新结果。")
         run = _need_run(node["run_id"])
         job = job_repo.get(node["job_id"]) if node["job_id"] else None
         reason = retry_gate(node, run, job)
@@ -117,13 +120,17 @@ def retry_node(node_id: int, user_id: int | None) -> dict:
 
         new_job_id = None
         new_status = NODE_PENDING
-        if run["finished_at"]:
-            busy = pipeline_repo.unfinished_for_episode(run["project_id"], run["episode_id"])
-            if busy is not None:
-                raise PipelineConflict(f"这一集已有未结束的运行（#{busy['id']}），无法重开旧运行")
         if node["node_type"] in JOB_NODES and node["job_id"]:
             assert job is not None
-            new_job_id = job_repo.retry(job, user_id)["id"]
+            if node["node_type"] == "export_compose":
+                from composition.service import retry_composition
+                from repositories.jobs_parts.common import JobStateConflict
+                try:
+                    new_job_id = retry_composition(job, user_id, run=run)["id"]
+                except JobStateConflict as exc:
+                    raise PipelineConflict(str(exc)) from exc
+            else:
+                new_job_id = job_repo.retry(job, user_id)["id"]
             # 新作业已经排进队列了，节点直接跟着它走；回 pending 会让调度器再提交一条
             new_status = NODE_RUNNING
         pipeline_repo.reset_for_retry(node_id, job_id=new_job_id, status=new_status)

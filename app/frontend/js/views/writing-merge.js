@@ -1,11 +1,11 @@
 // 同屏的候选共享一个选择器。目标保存在各自按钮上，不把资产全集复制进每张卡。
 export function bindMergePicker(list, assets, kind) {
-  const choices = assets.filter((a) => a.kind === kind).map((a) => ({
+  const choices = () => assets.filter((a) => a.kind === kind).map((a) => ({
     id: a.id,
     label: a.name + (a.project_id === null ? ' · 全局' : '') + ' #' + a.id,
     search: [a.name, ...(Array.isArray(a.aliases) ? a.aliases : [])].join('\n').toLowerCase(),
   }));
-  let picker;
+  let picker, refresh;
   list.addEventListener('click', (event) => {
     const button = event.target.closest('[data-ex-target]');
     if (!button) return;
@@ -22,7 +22,7 @@ export function bindMergePicker(list, assets, kind) {
       <button type="button" class="btn xs">下一页</button>`;
     button.after(picker);
     const [input, select, prev, count, next] = picker.children;
-    let filtered = choices;
+    let options, filtered;
     let page = 0;
     const paint = () => {
       const start = page * 50;
@@ -32,12 +32,14 @@ export function bindMergePicker(list, assets, kind) {
       next.disabled = start + 50 >= filtered.length;
       count.textContent = (page + 1) + ' / ' + Math.max(1, Math.ceil(filtered.length / 50));
     };
-    input.oninput = () => {
+    const filter = () => {
       const query = input.value.trim().toLowerCase();
-      filtered = choices.filter((a) => a.search.includes(query));
-      page = 0;
+      filtered = options.filter((a) => a.search.includes(query));
+      page = Math.min(page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
       paint();
     };
+    input.oninput = () => { page = 0; filter(); };
+    refresh = () => { options = choices(); filter(); };
     prev.onclick = () => { page--; paint(); };
     next.onclick = () => { page++; paint(); };
     select.onchange = () => {
@@ -47,7 +49,9 @@ export function bindMergePicker(list, assets, kind) {
       picker.remove();
       button.focus();
     };
-    paint();
+    refresh();
     input.focus();
   });
+  // 另一张卡写回时保留当前查询、页码及其他候选已选的目标。
+  return () => { if (picker?.isConnected) refresh(); };
 }

@@ -1,0 +1,90 @@
+/* 工作台沿用分镜弹窗的密度。选资产与核对形态各自保留滚动位置。 */
+.swr-summary .actions, .swr-line, #sw-refs-modal .modal-head {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+}
+.swr-summary .actions { flex-wrap:wrap; font:var(--ui-dense); color:var(--ink-2) }
+.swr-line { overflow-wrap:anywhere; font:var(--ui-dense); color:var(--ink-2) }
+.swr-summary .swr-line { padding:10px 0; border-top:1px solid var(--line) }
+.swr-line strong { color:var(--ink); min-width:0; margin-right:auto }
+.swr-line .btn { flex:none }
+.swr-summary .hint { margin-top:4px }
+#sw-refs-modal > .modal-box.wide {
+  width:min(1090px,100%); height:min(710px,92vh); height:min(710px,92dvh);
+}
+#swr-count { color:var(--ink-2); font:var(--ui-dense); font-variant-numeric:tabular-nums }
+#sw-refs-modal .modal-body {
+  display:flex; flex-direction:column; gap:10px; flex:1; min-height:0; padding:0; overflow:hidden;
+}
+#sw-refs-modal .swr-grid {
+  display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  flex:1; min-height:0;
+}
+#sw-refs-modal :is(.swr-catalog,.swr-picked) {
+  display:flex; flex-direction:column; min-width:0; min-height:0; gap:12px; padding:16px;
+}
+#sw-refs-modal .swr-picked { border-inline-start:1px solid var(--line) }
+#sw-refs-modal :is(.swr-filters,.swr-switch,.swr-tabs) {
+  display:flex; gap:6px; flex:none;
+}
+#sw-refs-modal :is(.swr-filters,.swr-switch,.swr-tabs) .btn { flex:1; min-width:0; padding-inline:4px }
+#sw-refs-modal .swr-tabs { display:none }
+#sw-refs-modal .btn[aria-pressed=true] {
+  background:var(--accent-soft); color:var(--accent); border-color:var(--accent-line); font-weight:600;
+}
+#swr-q { flex:none; width:100%; min-width:0 }
+#swr-assets, #swr-variants, #swr-needs {
+  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:4px;
+  font:var(--ui-dense); color:var(--ink-2); overflow-wrap:anywhere;
+}
+#swr-assets .swr-list {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:8px;
+}
+.swr-card {
+  display:flex; align-items:stretch; min-width:0; padding:5px; gap:6px;
+  background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:10px;
+}
+.swr-card:has([aria-pressed=true]) { border-color:var(--accent-line); background:var(--accent-soft) }
+.swr-card button { font:var(--ui-dense); text-align:left; min-width:0; color:inherit; border:0; padding:0; background:none }
+.swr-card .swr-cover {
+  display:grid; place-items:center; flex:none; width:54px; min-height:54px; overflow:hidden; border-radius:6px;
+  background:var(--panel-2); color:var(--ink-2); font:var(--ui-meta); text-align:center;
+}
+.swr-cover img { width:54px; height:54px; object-fit:contain }
+.swr-cover:enabled { cursor:zoom-in }
+.swr-cover:enabled:hover { outline:2px solid var(--accent) }
+.swr-card [data-swr-asset] { position:relative; flex:1; padding:4px 24px 4px 2px; overflow-wrap:anywhere; cursor:pointer }
+.swr-card [data-swr-asset]:is(:hover,[aria-pressed=true]) { color:var(--accent) }
+.swr-card [data-swr-asset]::after {
+  content:'+'; position:absolute; right:2px; top:50%; transform:translateY(-50%); font-size:17px;
+}
+.swr-card [data-swr-asset][aria-pressed=true]::after { content:'✓' }
+.swr-card small, .swr-group small { font:var(--ui-meta); color:var(--ink-2) }
+.swr-card small { display:block; margin-top:2px }
+.swr-group { padding-block:14px; border-bottom:1px solid var(--line) }
+.swr-group:first-child { padding-top:0 }
+.swr-group .swr-line { margin-bottom:8px }
+.swr-group .swr-options, #swr-assets .prep-pager, .swr-retry { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+#swr-assets .prep-pager { justify-content:center; padding-block:10px }
+.swr-options .btn { height:auto; min-height:32px; max-width:100%; white-space:normal; overflow-wrap:anywhere }
+#sw-refs-modal .hint { color:var(--ink-2); font:var(--ui-meta); margin:0 }
+#swr-needs label { display:block; margin-block:10px; font:var(--ui-dense); color:var(--ink) }
+#swr-needs textarea.ctl { display:block; margin-top:5px; resize:vertical; line-height:1.6 }
+#swr-error:not(:empty) { margin:0; padding:8px 16px; max-height:15dvh; overflow:auto; overflow-wrap:anywhere }
+#swr-error:empty { display:none }
+@media (max-width:760px) {
+  #sw-refs-modal .swr-tabs { display:flex; padding:10px 12px 0 }
+  #sw-refs-modal .swr-grid { grid-template-columns:minmax(0,1fr) }
+  #sw-refs-modal :is(.swr-catalog,.swr-picked) { padding:0 12px 8px; border:0; gap:8px }
+  #sw-refs-modal .swr-switch,
+  #sw-refs-modal[data-pane="catalog"] .swr-picked,
+  #sw-refs-modal:not([data-pane="catalog"]) .swr-catalog { display:none }
+  #sw-refs-modal :is(.swr-tabs,.swr-grid) .btn { min-height:36px }
+  #sw-refs-modal .swr-line { flex-wrap:wrap }
+}
+@media (max-height:500px) {
+  #sw-refs-modal :is(.modal-actions,.modal-head) { padding-block:5px }
+  #sw-refs-modal :is(.swr-catalog,.swr-picked) { overflow-y:auto; gap:5px }
+  #swr-assets, #swr-variants, #swr-needs { flex:none; overflow:visible }
+  #sw-refs-modal .swr-tabs { padding-top:4px }
+  #sw-refs-modal .modal-body { gap:5px }
+}

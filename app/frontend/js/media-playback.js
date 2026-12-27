@@ -60,17 +60,21 @@ export function bindPlayback(players, signal, report) {
   const pool = players.filter(Boolean);
   let active = null;
   let frame = 0;
-  function clear() {
+  // 只有区间计时器和媒体自然结束可以报告完成。人工暂停、重新定位、换片、拒播均为中断。
+  function clear(completed = false) {
+    const notify = active?.onFinish;
     if (active) cancelRange.delete(active.player);
     active = null;
     cancelAnimationFrame(frame);
     frame = 0;
+    if (notify) queueMicrotask(() => notify(completed));
   }
   function check() {
     if (!active) return;
     const { player, end } = active;
     if (player.seeking || player.currentTime < end) return;
-    clear();
+    if (active.onFinish && player.paused && !player.ended) return clear();
+    clear(true);
     player.pause();
     seekMedia(player, end, signal);
   }
@@ -89,28 +93,36 @@ export function bindPlayback(players, signal, report) {
       if (active?.player !== player) clear();
       else if (!frame) frame = requestAnimationFrame(tick);
     }, { signal });
+    player.addEventListener('pause', () => {
+      // 上一区间的 pause 可能晚于下一段的 play() 到达。
+      if (active?.onFinish && active.player === player && player.paused && !player.ended) clear();
+    }, { signal });
     player.addEventListener('ended', () => {
-      if (active?.player === player) clear();
+      if (active?.player === player && player.ended) clear(player.currentTime >= active.end - .001);
     }, { signal });
   }
   signal.addEventListener('abort', () => {
     clear();
     for (const player of pool) player.pause();
   }, { once: true });
-  function play(player, start, end = null) {
+  function play(player, start, end = null, onFinish = null) {
     if (signal.aborted) return;
     if (!player || player.error || !Number.isFinite(start)) return report('当前没有可播放的视频');
     clear();
     for (const other of pool) if (other !== player) other.pause();
     seekMedia(player, start, signal);
     if (Number.isFinite(end) && end > start) {
-      active = { player, start, end };
+      active = { player, start, end, onFinish };
       cancelRange.set(player, clear);
       frame = requestAnimationFrame(tick);
     }
+    const range = active;
     player.play().catch(error => {
+      if (onFinish && active !== range) return;
+      if (onFinish) clear();
       if (error.name !== 'AbortError' && !signal.aborted && player.isConnected) report('无法自动播放，请点击视频播放器的播放按钮');
     });
+    if (onFinish) return () => { if (active === range) clear(); };
   }
   return { play, clear };
 }

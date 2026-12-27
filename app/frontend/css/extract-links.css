@@ -1,0 +1,18 @@
+.extract-return {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 12px;
+  margin:0 0 14px;
+  padding:8px 12px;
+  background:var(--take-tint);
+  border-radius:12px;
+  color:var(--ink-2);
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.extract-return .btn { color:var(--take-signal); background:var(--panel) }
+@media(max-width:860px) {
+  .extract-return { padding:6px 8px; gap:6px 8px }
+  .extract-return .btn { min-height:40px }
+}

@@ -1,20 +1,5 @@
-/* D0 语义色只作用于已进入桌面试点的页面，以及隔离控件样张。主题仍读根节点。 */
-body:has(.view.ws, .view.prep-page),.ws-sample {
-  --bg:#f4f5f3; --panel:#fff; --sheet:var(--panel); --field:var(--panel);
-  --ink:#182321; --ink-2:#536460; --ink-3:var(--ink-2);
-  --accent:#006b60; --accent-fg:#fff; --accent-soft:#e0f2eb;
-  --line:#d7e0dc; --line-strong:#778782; --hover:#eaf0ec;
-  --ok:#20683e; --warn:#854c09; --bad:#b12e39;
-  --media-bg:#090b0d; --ws-paper:#fff; --ws-black:#101614;
-  --frost:var(--panel); --pop:var(--panel); --page-art:none;
-  --accent-grad:linear-gradient(var(--accent),var(--accent)); --ring:var(--accent);
-}
-[data-theme="night"] :is(body:has(.view.ws, .view.prep-page),.ws-sample) {
-  --bg:#121619; --panel:#1c2227;
-  --ink:#f0f5f4; --ink-2:#a7b9b6; --line:#324044; --line-strong:#798d8a;
-  --accent:#60d9bd; --accent-fg:#062d28; --accent-soft:#183c36; --hover:#293337;
-  --ok:#82dcaa; --warn:#f4bd72; --bad:#ff989e;
-}
+/* 画面叠字使用固定的明暗色，其他表面跟随全站语义色。 */
+.ws,.ws-sample,.prep-page { --ws-paper:#fff; --ws-black:#101614 }
 body:has(.view.ws) .topbar-in { max-width:none; padding-inline:18px }
 body:has(.view.ws) #view-root { min-width:0 }
 .view.ws {
@@ -29,12 +14,12 @@ body:has(.view.ws) #view-root { min-width:0 }
   padding:6px 12px; min-height:var(--ui-hit);
 }
 .ws button { cursor:pointer; transition:background-color .14s,border-color .14s; white-space:nowrap }
-.ws button:hover { background:var(--hover); border-color:var(--line-strong) }
+.ws button:hover:not(:disabled) { background:var(--hover); border-color:var(--line-strong) }
 .ws button:disabled { opacity:.6; cursor:default }
 .ws button:is([aria-pressed="true"],[aria-current]) { background:var(--accent-soft); color:var(--accent); border-color:var(--accent) }
 .ws :focus-visible,.ws-sample :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 .ws button.ws-primary { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); font-weight:600 }
-.ws button.ws-primary:hover { filter:brightness(1.1) }
+.ws button.ws-primary:hover:not(:disabled) { filter:brightness(1.1) }
 .ws :is(h1,h2,p,figure,dl,dd) { margin:0 }
 .ws :is(h1,h2) { font:var(--ui-section) }
 .ws p { margin:10px 0; overflow-wrap:anywhere }
@@ -206,3 +191,20 @@ body:has(.ws-layout):has(.right-dock.open) .ws-right { visibility:hidden; width:
 .ws-layout[data-compact] .ws-rail { padding:6px; gap:6px }
 .ws-layout[data-compact] .ws-rail .ws-thumb { width:100%; min-height:46px }
 .ws-rail button[aria-current],.ws-film button[aria-current] { box-shadow:inset 0 0 0 1px var(--accent) }
+
+/* 试点保留可调侧栏，放映室与主工作台共享当前镜的琥珀色标识。 */
+.ws :is(.ws-film,.ws-rail) button{border-color:transparent;background:none}
+.ws :is(.ws-film,.ws-rail) button[aria-current]{background:var(--accent-soft);box-shadow:inset 0 0 0 2px var(--accent)}
+.ws .ws-film button[aria-current]>span:last-child{color:var(--accent-fg);background:var(--accent)}
+.ws .ws-source code{color:var(--ink-3);font-size:13px}
+.ws .ws-source{font-variant-numeric:tabular-nums}
+.ws .ws-inspect h2{font-weight:650}
+.ws .ws-screen{border-radius:var(--r-ctl)}
+.ws[data-focus-mode] .ws-screen{border-radius:0}
+.ws .ws-transport button{border-color:transparent;background:transparent}
+.ws .ws-transport button:hover{background:var(--hover)}
+.ws .ws-transport button[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
+.ws .ws-foot button{min-height:40px}
+@media(pointer:coarse){
+  .ws .ws-transport button,.ws .ws-toolbar button{min-height:40px}
+}

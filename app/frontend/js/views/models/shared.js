@@ -9,10 +9,9 @@
  * **这里不放任何子页的渲染函数**：谁的东西回谁那儿，shared 只当公共层。
  */
 import { api } from '../../api.js';
-import { store } from '../../store.js';
-import { escapeHtml, skeleton } from '../../util.js';
-import { HEALTH, VAL_BADGE, VAL_KIND_LABEL } from '../../validation.js';
-import { REG_SOURCES, unitLabel } from '../../enums.js';
+import { escapeHtml, skeleton, openModal } from '../../util.js';
+import { HEALTH, VAL_KIND_LABEL } from '../../validation.js';
+import { REG_SOURCES } from '../../enums.js';
 
 /** 归一化比较：provider 与 model_code 在清单里有大小写与空白的差异。 */
 /* 验证状态的中文与色调：四个子页的徽章共用这一份。
@@ -74,27 +73,13 @@ export let cache = { catalog: null, manifest: null, providers: null, policies: n
               // 空表示"从头开始"。存在模块变量里，翻页不重画整页。
               validationPage: { before: null, pages: 0 } };
 
-/**
- * 四个子页各要哪些数据。
- *
- * 为什么按子页取而不是一次全取：切一次标签页就打七个接口，其中三个只有别的
- * 子页会读（验证历史只给引擎页与监控页用、worker 状态只给监控页用）。
- * 目录与清单是公共底座，两页都要——它们已经合并成一条接口 + 一次 stats。
- *
- * `providers` 四页都要：页头那颗「检查引擎连接」在任何子页都可用，
- * 它要读十条能力轨的现状，缺了就只能弹出"没有可检查的对象"这种假话。
- */
+// 前四个子页共用目录、清单和能力轨。下面只列额外读取项。
+// 监控挂载后统一从 workerOverview 获取进程、心跳与守护状态。
 export const SUB_NEEDS = [
-  { providers: true },
-  // 子页 1（引擎管理）。
-  // **运行时路径与供应商密钥不在这里了**（2026-11-11 搬到「系统设置 · 参数管理」）：
-  // 它们的卡长在那两页自己的 `render()` 里，数据也由那一页自己取——还留在这个
-  // 数组里只会白拉两次接口（读到的东西没人用）。
-  // 这条曾经是真故障的来源：`runtimePaths` 一度加在子页 0，而卡片在
-  // `pageEngines`（子页 1）里渲染，于是"数据取了、卡片 0 行"，接口明明回 10 项。
-  { providers: true, validations: true, engines: true },
-  { providers: true, policies: true },
-  { providers: true, worker: true, validations: true, process: true },
+  {},
+  { validations: true, engines: true },
+  { policies: true },
+  { validations: true },
 ];
 
 export function stateChip(state) {
@@ -261,7 +246,7 @@ export const stTip = (enabled) => (enabled ? ' · 点这里只看这些行' : ''
  * 口径那一行不再摊开成一段说明，压成带子末尾的一句小字；
  * 每个数自己另带 title，鼠标停上去就是它自己的口径。
  */
-export function overviewCard(s) {
+export function overviewCard(s, links = '') {
   const cap = s.registered_by_capability || {};
   const capText = Object.entries(cap)
     .map(([k, v]) => `${cache.catalog.capabilities[k] || k} ${v}`).join(' · ');
@@ -269,36 +254,39 @@ export function overviewCard(s) {
   // 而视图 render 抛错的结果是整页停在上一屏（人只看到"点了没反应"）。
   // 这里退化成空串，让标题拦不到出处，也比白屏好。
   const cal = s.caliber || {};
-  const degraded = s.degraded
-    ? `<p class="note" style="margin:8px 0 0"><span class="chip amber">口径不全</span>
-        <span class="hint" title="切到别的页再回来会重试。">目录没读回来（${escapeHtml(String(s.degraded))}）——
-        下面的数不是 0，是空位。</span></p>`
-    : '';
   const queued = (s.running || 0) + (s.queued || 0);
   return `
   <div class="card mc-overview" style="margin-bottom:12px">
-    <div class="mc-strip">
+    <button type="button" class="mh-disclose" aria-expanded="false" aria-controls="mh-stats">
+      <span>模型概览</span><span>登记 ${s.registered_total} · 可用 ${s.available_total} · 任务 ${queued}</span>
+      <span data-mh-toggle>展开</span>
+    </button>
+    <div class="mc-strip" id="mh-stats">
       <!-- 四个数全部点得下去，但**分成两类动作**，因为它们回答的不是同一件事：
           已登记／可用／要看一眼的"行"就在这张表里 → 就地筛，筛出的行数等于那个数；
           引擎是 adapter 轴、任务是队列，本表没有对应的行，硬筛会筛出一张空表骗人
           → 跳到真能看见它们的那个子页。承诺"点得下去"，不承诺"一定是筛"。 -->
       <span class="st"${stLink('registered', (s.registered_total ?? 0) > 0)}
-        title="${escapeHtml(cal.registered_total || '')}${stTip((s.registered_total ?? 0) > 0)}">已登记
-        <b>${s.registered_total ?? 0}</b>
+        title="${escapeHtml(cal.registered_total || '')}${stTip((s.registered_total ?? 0) > 0)}">
+        ${s.registered_total > 0
+          ? `<button type="button" class="ops-stat">已登记 <b>${s.registered_total}</b></button>`
+          : '已登记 <b>0</b>'}
         <span class="hint">${escapeHtml(capText || '还没有登记')}</span></span>
       <span class="st"${stLink('available', (s.available_total ?? 0) > 0)}
-        title="${escapeHtml(cal.available_total || '')}${stTip((s.available_total ?? 0) > 0)}">可用
-        <b>${s.available_total ?? 0}</b>
+        title="${escapeHtml(cal.available_total || '')}${stTip((s.available_total ?? 0) > 0)}">
+        ${s.available_total > 0
+          ? `<button type="button" class="ops-stat">可用 <b>${s.available_total}</b></button>`
+          : '可用 <b>0</b>'}
         ${s.needs_attention
-          ? `<span class="chip amber mc-attention" data-stlink="attention" title="点这里只看这些行">${s.needs_attention} 个要看一眼</span>`
+          ? `<button type="button" class="chip amber mc-attention" data-stlink="attention" title="点这里只看这些行">${s.needs_attention} 个要看一眼</button>`
           : (s.registered_total
               ? '<span class="chip green">都齐了</span>'
               /* 空机器的 needs_attention 恒为 0（登记−可用），绿色「都齐了」
                  会把"什么都没配"念成"全部就绪"。0 登记时这不是结论，是起点。 */
               : '<span class="chip amber" title="先在模型仓库登记一档，再谈可用">还没有登记</span>')}</span>
       <span class="st" data-stlink="engines"
-        title="${escapeHtml(cal.engine_total || '')} · 点这里去引擎管理">引擎
-        <b>${s.engine_total ?? 0}</b>
+        title="${escapeHtml(cal.engine_total || '')} · 点这里去引擎管理">
+        <button type="button" class="ops-stat">引擎 <b>${s.engine_total ?? 0}</b></button>
         <span class="hint">${s.engine_params_known || 0} 个参数已核验 ·
           ${(s.unintegrated_engines || []).length} 个未接入</span></span>
       <!-- 「任务」这一格兼差原来的页头按钮「查看运行异常」：那颗按钮做的事
@@ -313,12 +301,14 @@ export function overviewCard(s) {
            收进一枚 ⓘ：默认不占版面，hover / 点开才读。内容一字未删。 -->
       <details class="mc-caliber">
         <summary title="这一行四个数各自怎么算">口径</summary>
+        <p class="ops-stats-detail">${escapeHtml(capText || '还没有登记')} · ${s.engine_params_known || 0} 个参数已核验 ·
+          ${(s.unintegrated_engines || []).length} 个引擎未接入 · 运行 ${s.running || 0} · 排队 ${s.queued || 0}</p>
         <p>可用＝已登记 ∧ 已启用 ∧ 健康就绪 ∧ 这一档自己有过真实调用或产物验收。
           引擎在线不代表模型可用，文件在也不代表依赖齐。</p>
         <p class="hint">每个数还有自己的口径：鼠标停在那一格上就能看到。</p>
       </details>
     </div>
-    ${degraded}
+    ${links}
   </div>`;
 }
 
@@ -347,14 +337,14 @@ export const MODALS = `
           <select id="mf-cap" class="ctl"></select>
           <label for="mf-be" class="top">运行位置</label>
           <select id="mf-be" class="ctl"></select>
-          <label for="mf-prov">Provider</label>
-          <select id="mf-prov" class="ctl"></select>
-          <label for="mf-model">模型标识</label>
+          <label for="mf-prov" class="field-required">Provider</label>
+          <select id="mf-prov" aria-required="true" class="ctl"></select>
+          <label for="mf-model" class="field-required">模型标识</label>
           <!-- 模型标识跟着 provider 走：清单枚举了档位就是下拉，
                只登记了名字的档没有可选项，退回手填并在下面写清为什么。 -->
           <div>
-            <select id="mf-model" class="ctl"></select>
-            <input id="mf-model-free" class="ctl" maxlength="80" hidden
+            <select id="mf-model" aria-required="true" class="ctl"></select>
+            <input id="mf-model-free" aria-required="true" class="ctl" maxlength="80" hidden
                    placeholder="供应商那边叫什么就填什么">
             <p class="hint" id="mf-model-note" hidden></p>
           </div>
@@ -434,21 +424,21 @@ export const MODALS = `
             <option value="real_call">真实调用</option>
             <option value="target_machine">目标机基准</option>
             <option value="artifact_review">产物验收（人工看片）</option>
-            <option value="mock">模拟（假适配器）</option>
+            <option value="mock">模拟（仅限模拟轨）</option>
           </select>
           <label for="val-passed" id="val-passed-label">验收结论</label>
           <select id="val-passed" class="ctl">
+            <option value="">请选择验收结论</option>
             <option value="pass">通过</option><option value="fail">不通过</option>
           </select>
           <label for="val-detail">说明</label>
           <input id="val-detail" class="ctl" maxlength="500"
                  placeholder="例如 在目标机上跑通 640×352×81，耗时与峰值显存见作业">
-          <span class="pf-label"></span>
-          <label class="pf-check"><input type="checkbox" id="val-paid"> 云端调用已确认计费</label>
+
         </div>
-        <p class="modal-meta">真实调用、目标机基准与产物验收都读一条已成功的作业；云端调用必须先有计费确认。
+        <p class="modal-meta">真实调用、目标机基准与产物验收都读一条已成功的作业；云端计费确认以原作业记录为准。
           产物验收记的是人看过文件后的结论，通过与否必须明说。环境检查请用列表里的「环境检查」按钮，不走这里。</p>
-        <p class="modal-err" id="val-error"></p>
+        <p class="modal-err" id="val-error" role="status"></p>
         <h3 class="drawer-h">最近记录</h3>
         <div id="val-list">${skeleton(3, 'card')}</div>
       </div>
@@ -555,94 +545,163 @@ function readyMeta(target) {
  * 返回 { keepOpen:false }（仓库页派 app:refresh）就关掉弹窗。
  * 三个常驻按钮用 onclick 赋值（重绑不叠加），与引擎页原来的纪律一致。
  */
+// 关闭并重开弹窗或切换子页不应绕开在途防重。完成后仍可明确重复验收。
+const pendingValidations = new Set();
+
 export function setupValidationModal(root, hooks) {
   const modal = root.querySelector('#val-modal');
   let current = null;
+  const alive = t => current===t && modal.isConnected && !modal.hidden && !modal.classList.contains('closing');
+  const passed = modal.querySelector('#val-passed');
+  const job = modal.querySelector('#val-job');
+  const submitBtn = modal.querySelector('#val-submit');
+  const fields = modal.querySelectorAll('input,select');
+  function lock(locked) {
+    fields.forEach(el=>el.disabled=locked);
+    submitBtn.disabled=locked;
+    submitBtn.textContent=locked ? '登记中…' : '登记';
+  }
 
   const syncPassedRow = () => {
     const isReview = root.querySelector('#val-kind').value === 'artifact_review';
     root.querySelector('#val-passed-label').hidden = !isReview;
-    root.querySelector('#val-passed').hidden = !isReview;
+    passed.hidden = !isReview;
+    passed.required = isReview;
+    passed.value = '';
   };
   // 按四元组筛：仓库页同一 provider 可能登记多档，必须连 model 一起对上，
   // 不然会把别的档的留痕摆到这一档名下。
   const filterRecords = (all, t) => all.filter((r) =>
     r.capability === t.capability && r.backend === t.backend
-    && r.provider === t.provider && (!t.model || r.model === t.model));
+    && (!t.provider || r.provider === t.provider) && (!t.model || r.model === t.model));
 
+  let historySeq=0;
   async function paintHistory(t) {
+    const seq=++historySeq;
     root.querySelector('#val-list').innerHTML = '<p class="hint">正在读验证历史……</p>';
     try {
-      const { items: all } = await api.providerValidations(100);
+      const { items: all, total } = await api.providerValidations(100,null,{
+        capability:t.capability, backend:t.backend, provider:t.provider, model:t.model || '',
+      });
+      if (seq!==historySeq || !alive(t)) return undefined;
       const records = filterRecords(all, t);
-      root.querySelector('#val-list').innerHTML = valListHtml(records);
+      t.hasEarlier=total>all.length;
+      const more=t.hasEarlier ? `<p class="hint">共 ${Number(total)} 条。此处展示最近 ${records.length} 条，完整历史可在运行监控查看。</p>` : '';
+      root.querySelector('#val-list').innerHTML = more + valListHtml(records);
       return records;
     } catch (err) {
+      if (seq!==historySeq || !alive(t)) return undefined;
       root.querySelector('#val-list').innerHTML =
         `<p class="t-bad">验证历史读不到：${escapeHtml(err.message)}</p>`;
       return null;
     }
   }
   function paintSummary(t, records) {
+    if (!alive(t)) return;
+    if (!t.validation && !records) {
+      root.querySelector('#val-summary').textContent='暂时无法确认这档模型的验证状态。';
+      return;
+    }
+    if (!t.validation && t.hasEarlier) {
+      root.querySelector('#val-summary').innerHTML=`<p class="modal-meta">${readyMeta(t)}</p>`;
+      return;
+    }
     const v = t.validation || summaryFromRecords(records);
     root.querySelector('#val-summary').innerHTML = summaryHtml(v, readyMeta(t));
   }
 
   async function open(t) {
-    current = t;
-    modal.hidden = false;
+    current = t = {...t};
+    const readOnly=!t.provider || t.backend==='remote';
+    lock(false);
+    if (readOnly) {
+      fields.forEach(el=>el.disabled=true);
+      submitBtn.disabled=true;
+    }
     root.querySelector('#val-title').textContent =
-      `验证记录 · ${t.capability_label} · ${t.backend_label}`;
+      `验证记录 · ${t.capability_label} · ${t.backend_label} · ${t.provider || '全部供应商'} / ${t.model || '全部型号'}`;
     root.querySelector('#val-job').value = '';
-    root.querySelector('#val-kind').value = 'real_call';
+    const mock=t.provider==='mock';
+    const kind=modal.querySelector('#val-kind');
+    for (const option of kind.options) option.disabled=(option.value==='mock')!==mock;
+    kind.value=mock ? 'mock' : 'real_call';
     root.querySelector('#val-detail').value = '';
-    root.querySelector('#val-paid').checked = false;
-    root.querySelector('#val-error').textContent = '';
+    openModal(modal,readOnly ? modal.querySelector('#val-close') : job);
+    modal.querySelector('#val-error').textContent=!readOnly ? '' : !t.provider
+      ? '当前轨未配置，以下仅展示该能力和位置的历史。请先配置并保存。'
+      : '远程自建没有独立的作业执行轨。请按作业的实际执行位置登记。';
     syncPassedRow();
     // 有后端摘要（引擎页）先摆上；没有（仓库页）等留痕回来再拼。
     if (t.validation) paintSummary(t, null);
     else root.querySelector('#val-summary').innerHTML = '<p class="hint">正在读这一档的验证摘要……</p>';
     const records = await paintHistory(t);
-    if (!t.validation) paintSummary(t, records);
-    root.querySelector('#val-job').focus();
+    if (!t.validation && records!==undefined) paintSummary(t, records);
+
   }
 
   async function submit() {
     const errEl = root.querySelector('#val-error');
     errEl.textContent = '';
-    if (!current) return;
+    const target=current;
+    if (!target || !alive(target) || submitBtn.disabled) return;
     const jobId = Number(root.querySelector('#val-job').value);
-    if (!jobId) { errEl.textContent = '填一条已成功的作业号。'; return; }
+    if (!Number.isSafeInteger(jobId) || jobId<1) {
+      errEl.textContent='请填写已成功的作业号，需为正整数。';
+      job.focus();
+      return;
+    }
     const kind = root.querySelector('#val-kind').value;
     const body = {
       capability: current.capability, backend: current.backend,
       provider: current.provider, model: current.model,
       kind, job_id: jobId,
-      paid_confirmed: root.querySelector('#val-paid').checked,
+      match_target: true,
       detail: root.querySelector('#val-detail').value.trim(),
     };
-    if (kind === 'artifact_review') body.passed = root.querySelector('#val-passed').value === 'pass';
-    const btn = root.querySelector('#val-submit');
-    btn.disabled = true;
+    if (kind === 'artifact_review') {
+      if (!passed.value) {
+        errEl.textContent='请查看产物后选择验收结论。';
+        passed.focus();
+        return;
+      }
+      body.passed = passed.value==='pass';
+    }
+    const key=JSON.stringify([jobId,kind]);
+    if (pendingValidations.has(key)) {
+      errEl.textContent='此作业的同类验证仍在登记中，请等待回执。';
+      return;
+    }
+    pendingValidations.add(key);
+    lock(true);
+    let saved=false;
     try {
       await api.validateJob(jobId, body);
-      const res = await hooks.afterSubmit(current);
-      if (res && res.keepOpen) {
-        current = { ...current, validation: res.validation, statusMeta: res.statusMeta };
-        const records = await paintHistory(current);
-        paintSummary(current, records);
-        root.querySelector('#val-job').value = '';
-        root.querySelector('#val-detail').value = '';
-      } else {
+      saved=true;
+      if (!alive(target)) return;
+      job.value='';
+      passed.value='';
+      modal.querySelector('#val-detail').value='';
+      const res = await hooks.afterSubmit(target);
+      if (!alive(target)) return;
+      if (!res?.keepOpen) {
         modal.hidden = true;
+        return;
       }
+      target.validation=res.validation;
+      target.statusMeta=res.statusMeta;
+      const records=await paintHistory(target);
+      if (!alive(target)) return;
+      paintSummary(target, records);
+      alertNotify(`已登记作业 #${jobId} 的验证记录。`,'ok');
     } catch (err) {
-      errEl.textContent = err.message || '登记失败';
+      if (alive(target)) errEl.textContent=saved ? '已登记，但摘要刷新失败，请刷新核对，无需重复登记。' : err.message || '登记失败';
     } finally {
-      btn.disabled = false;
+      pendingValidations.delete(key);
+      if (alive(target)) lock(false);
     }
   }
 
+  job.oninput = () => { passed.value=''; };
   root.querySelector('#val-close').onclick = () => { modal.hidden = true; };
   root.querySelector('#val-submit').onclick = submit;
   root.querySelector('#val-kind').onchange = syncPassedRow;

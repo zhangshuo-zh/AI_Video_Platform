@@ -1,0 +1,104 @@
+/* 单集编排。镜头范围、节点、估算和预检共用一个滚动区。 */
+.flow-dialog .modal-head strong { font-size:17px }
+.flow-dialog .flow-jumps { display:none }
+.flow-dialog .modal-body { scroll-padding-block:14px; scrollbar-gutter:stable; overflow-anchor:none }
+.flow-dialog [data-plan-part] { scroll-margin-top:8px; min-width:0 }
+.flow-dialog [data-plan-part]:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.flow-dialog .flow-edit { gap:9px; border-bottom:0; padding:0 }
+.flow-dialog .flow-edit header { min-width:0; gap:8px 14px; justify-content:flex-start }
+.flow-dialog .flow-edit header b,.flow-dialog .flow-budget header b { font-size:15px }
+.flow-dialog .flow-edit header>span { font-size:13px }
+.flow-dialog .flow-scope { display:flex; gap:6px }
+.flow-dialog .flow-edit input[data-find-shot] { flex:0 1 184px; min-width:0; margin-left:auto; font-size:13px; min-height:32px; padding:5px 9px }
+.flow-dialog .flow-edit .flow-rail { min-width:0; display:flex; flex-wrap:wrap; gap:6px; max-height:110px; padding:2px 3px }
+.flow-dialog .flow-edit .flow-shot[hidden],.flow-dialog .flow-edit [data-empty-rail][hidden] { display:none }
+.flow-dialog .flow-edit .flow-shot { flex-wrap:nowrap; gap:2px }
+.flow-dialog .flow-shot button { min-width:55px; font-variant-numeric:tabular-nums; padding:4px 6px }
+.flow-dialog .flow-shot button[aria-pressed=true] { box-shadow:inset 0 -2px 0 var(--accent); font-weight:600 }
+.flow-dialog .flow-shot input { cursor:pointer; accent-color:var(--accent) }
+.flow-dialog .flow-focus,.flow-dialog .flow-facts {
+  display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; font-size:13px; min-width:0;
+  padding:8px 12px; background:var(--panel-2); border-radius:8px; overflow-wrap:anywhere;
+}
+.flow-dialog .flow-focus b { color:var(--accent) }
+.flow-dialog .flow-focus>span { flex:1 1 180px }
+.flow-dialog .flow-modes { gap:6px }
+.flow-dialog .flow-modes span { flex:1 1 256px; padding-left:4px }
+.flow-dialog .flow-waits { min-width:0; font-size:13px }
+.flow-dialog .flow-waits summary,.flow-dialog .flow-budget summary { cursor:pointer; color:var(--ink-2); font-weight:550; padding-block:2px }
+.flow-dialog .flow-waits summary span { color:var(--accent); margin-left:12px }
+.flow-dialog .flow-waits[open] { padding-bottom:6px }
+.flow-dialog .flow-waits[open] small { display:block; margin:5px 0 }
+.flow-dialog .flow-waits .flow-rail { padding-block:3px }
+.flow-dialog [data-plan-part=nodes] { display:grid; gap:10px }
+.flow-dialog [data-node-facts] { margin-top:14px }
+.flow-dialog [data-node-facts]:empty { display:none }
+.flow-dialog .flow-facts { align-items:center; padding:10px 14px; border-left:3px solid var(--accent); gap:6px 12px }
+.flow-dialog .flow-facts>div { flex:1 1 235px; min-width:0 }
+.flow-dialog .flow-facts b { font-size:14px }
+.flow-dialog .flow-facts small { display:block; margin-top:2px }
+.flow-dialog .flow-map { margin:0; gap:10px }
+.flow-dialog .flow-line { padding:8px; margin-inline:-8px; border-radius:6px; gap:6px }
+.flow-dialog .flow-line[data-current-unit] { border-color:transparent; background:var(--accent-soft) }
+.flow-dialog .flow-line:focus-within { box-shadow:inset 0 0 0 1px var(--accent) }
+.flow-dialog .flow-budget { gap:8px }
+.flow-dialog .flow-budget details { font-size:13px }
+.flow-dialog .flow-budget input:invalid { box-shadow:inset 0 0 0 1px var(--bad); border-color:var(--bad) }
+.flow-dialog .pl-pre { max-height:260px }
+.flow-dialog[data-edit-stale] :is([data-budget-cost],.flow-line>b,.flow-rate>span,#pl-pre) { visibility:hidden }
+.flow-dialog[data-edit-stale] [data-plan-part=nodes] { opacity:.45 }
+.flow-dialog .flow-jumps button:disabled { opacity:.55; cursor:default }
+.flow-dialog .flow-budget input[aria-invalid=true] { border-color:var(--bad) }
+@media(max-width:1040px) {
+  .flow-dialog .flow-jumps {
+    display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); background:var(--panel-2);
+    border-bottom:1px solid var(--line); padding:0 8px; flex:none;
+  }
+  .flow-dialog .flow-jumps button {
+    border:0; font:inherit; color:var(--ink-2); font-size:13px; font-weight:550; cursor:pointer;
+    min-height:38px; background:transparent; border-radius:6px; padding:4px;
+  }
+  .flow-dialog .flow-jumps button:hover,.flow-dialog .flow-jumps button:focus-visible { color:var(--accent); background:var(--accent-soft) }
+  .flow-dialog .flow-jumps [data-level=warn] { color:var(--warn) }
+  .flow-dialog .flow-jumps [data-level=block] { color:var(--bad) }
+  .flow-dialog .pl-pre { max-height:none }
+  .flow-dialog .flow-edit .flow-rail { max-height:132px }
+  .flow-dialog .flow-shot input { width:20px; height:20px; margin-inline:5px }
+  .flow-dialog :is(.flow-shot button,.btn.sm,.flow-waits summary,.flow-budget summary) { min-height:38px }
+  .flow-dialog :is(.flow-waits summary,.flow-budget summary) { padding-block:8px }
+  .flow-dialog .flow-edit input[data-find-shot],.flow-dialog .flow-budget :is(.flow-rate,.flow-line) label input.ctl { font-size:16px; min-height:40px }
+}
+@media(max-width:750px) {
+  .flow-dialog.modal { padding:0 }
+  .flow-dialog .modal-box { max-height:100dvh; width:100%; height:100dvh; padding:0; border:0; border-radius:0 }
+  .flow-dialog .modal-head { padding:10px 14px }
+  .flow-dialog .modal-head strong { font-size:16px }
+  .flow-dialog .flow-edit header { gap:6px; justify-content:space-between }
+  .flow-dialog .flow-edit input[data-find-shot] { flex:1 1 160px; width:100% }
+  .flow-dialog .modal-body { padding:12px 14px; scrollbar-gutter:auto }
+  .flow-dialog .flow-modes button { flex:1; padding-inline:4px }
+  .flow-dialog .modal-actions { padding:10px 14px calc(10px + env(safe-area-inset-bottom)); gap:6px }
+  .flow-dialog .modal-actions .btn { flex:1; min-height:40px; padding-inline:4px }
+  .flow-dialog .modal-actions [data-pl-ok] { flex:1.25 }
+  .flow-dialog .flow-focus>span { flex-basis:140px }
+  .flow-dialog .flow-focus small { flex-basis:100% }
+}
+@media(max-height:530px) {
+  .flow-dialog .flow-jumps button { min-height:30px }
+  .flow-dialog .modal-head { padding:5px }
+  .flow-dialog .modal-actions { padding:5px }
+  .flow-dialog #pl-modal-err { max-height:44px }
+}
+
+/* 软键盘只改变视觉视口时，按弹窗实际高度收拢头尾。极短视口由平台统一整卡滚动。 */
+@media(max-width:750px) {
+  .flow-dialog .modal-box { container: flow-editor / size }
+}
+@container flow-editor (max-height:420px) {
+  .flow-dialog .modal-head { padding:5px 8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .flow-dialog .modal-head strong { display:none }
+  .flow-dialog .modal-head label { gap:4px }
+  .flow-dialog .flow-jumps button { min-height:32px }
+  .flow-dialog .modal-actions { padding:6px 8px; gap:4px }
+  .flow-dialog #pl-modal-err { max-height:24px }
+}

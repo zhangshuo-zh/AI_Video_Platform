@@ -72,6 +72,9 @@ def test_frozen_template_uses_original_cover_for_both_steps(
     batches.tick()
     assert [step["status"] for step in client.get(url).json()] == ["imported", "imported"]
     aid = int(url.split("/")[-2])
+    pid = assets.get(aid)["project_id"]
+    receipts = client.get(f"/api/assets/{aid}?source_project_id={pid}").json()["image_sources"]
+    assert len(receipts) == 2 and {r["job_id"] for r in receipts} == {step["job_id"] for step in steps}
     lineage = json.loads(assets.get(aid)["image_lineage_json"])
     assert len(lineage) == 2
     assert all(link["parent_path"] == quote["reference_path"] and link["parent_sha256"] == digest

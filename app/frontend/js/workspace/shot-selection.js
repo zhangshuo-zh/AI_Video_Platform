@@ -1,44 +1,85 @@
 import { observeSearch, retainVisible, scopeHint } from '../ui/collection.js';
-import { confirmDanger, escapeHtml as esc } from '../util.js';
+import { JOB_ACTIVE } from '../validation.js';
+import { escapeHtml as esc } from '../util.js';
 import { localPosition } from './preparation.js';
 
-export function shotSearch(grid, editable) {
+// 作业按该镜最近一条的状态归类，与镜头行中展示的徽标一致。
+function facets(jobs) {
+  return [
+    ['', '全部镜头', () => true],
+    ['prompt', '未填提示词', s => !s.prompt?.trim()],
+    ['asset', '未关联资产', s => !s.asset_ids?.length],
+    ['frame', '无首尾帧', s => !s.first_frame_image && !s.last_frame_image],
+    ...(jobs ? [
+      ['idle', '未提交', s => s.job_summary?.total === 0],
+      ['active', '排队或执行中', s => JOB_ACTIVE.includes(s.job_summary?.latest?.status)],
+      ['failed', '最近失败', s => s.job_summary?.latest?.status === 'failed'],
+      ['stale', '源已变', s => s.source_stale],
+    ] : []),
+  ];
+}
+
+export function shotSearch(grid, editable, shots, jobs) {
   const state = localPosition('editShots');
-  return `<div class="prep-line prep-shot-find">
-    <input id="prep-query" class="ctl sm" type="search" placeholder="镜号、画面、运镜或提示词"
+  const options = facets(jobs).map(([key, text, match]) =>
+    `<option value="${key}"${key === state.facet ? ' selected' : ''}>${text}${key ? ' · ' + shots.filter(match).length : ''}</option>`);
+  return `<div class="prep-line prep-shot-find" data-fluid-picks>
+    <input id="prep-query" class="ctl sm" type="search" placeholder="搜索分镜" title="镜号、画面、资产、运镜或提示词"
       aria-label="查找本集分镜" value="${esc(state.query || '')}">
-    <span id="prep-results" role="status"></span>
+    <select id="shot-filter" class="ctl sm" aria-label="筛选本集镜头">${options.join('')}</select>
     <button class="btn sm" type="button" data-query-clear>清除</button>
+    <span id="prep-results" role="status"></span>
     ${editable && grid ? '<label><input type="checkbox" id="shot-pick-all"> 全选可见镜头</label>' : ''}
-    ${editable ? '<span class="hint">' + scopeHint + '</span>' : ''}
+    ${editable ? `<span class="hint" title="${scopeHint}">${shots.length > 1 ? '点镜号调序 · ' : ''}筛选会取消隐藏项的勾选</span>` : ''}
   </div>`;
 }
 
-export function bindShotSearch(root, shots, selected, sync) {
+export function bindShotSearch(root, {shots, assets}, selected, sync) {
   const input = root.querySelector('#prep-query');
   if (!input) return;
   const state = localPosition('editShots');
-  const rows = [...root.querySelectorAll('[data-shot-list] [data-sid]')];
-  const terms = new Map(shots.map(s => [s.id, [String(s.seq).padStart(3, '0'), s.summary, s.shot_size, s.camera_move, s.prompt].join(' ').toLowerCase()]));
-  const filter = value => {
+  const category = root.querySelector('#shot-filter');
+  const clear = root.querySelector('[data-query-clear]');
+  const list = root.querySelector('[data-shot-list]');
+  const rows = [...list.querySelectorAll('[data-sid]')];
+  const byAsset = new Map(assets.map(a => [a.id, [a.name, ...(a.aliases || [])].join(' ')]));
+  const terms = shots.map(s => [String(s.seq).padStart(3, '0'), s.summary, s.shot_size,
+    s.camera_move, s.prompt, s.style, s.negative_prompt, ...Object.values(s.variant_labels || {}),
+    ...(s.asset_ids || []).map(id => byAsset.get(id))].join(' ').toLowerCase());
+  const matches = new Map(facets(true).map(([key,,match]) => [key, match]));
+  function filter(value) {
     state.query = value;
+    state.facet = category.value;
     const term = value.trim().toLowerCase();
+    const number = /^(?:#|第)?\s*(\d+)\s*镜?$/.exec(term);
+    const match = matches.get(state.facet);
+    const active = !!(term || state.facet);
     const ids = new Set();
-    for (const row of rows) {
-      const id = Number(row.dataset.sid);
-      row.hidden = !terms.get(id)?.includes(term);
-      if (!row.hidden) ids.add(id);
+    list.toggleAttribute('data-filtered', active);
+    rows.forEach((row, i) => {
+      const shot = shots[i];
+      row.hidden = !match(shot) || !(number ? shot.seq === Number(number[1]) : terms[i].includes(term));
+      if (!row.hidden) ids.add(shot.id);
       const grip = row.querySelector('[data-shot-grip]');
-      if (grip) grip.disabled = !!term;
-    }
+      if (grip) grip.disabled = active;
+    });
     const dropped = retainVisible(selected, ids);
-    root.querySelector('#prep-results').textContent = `${ids.size} / ${rows.length} 镜`
+    clear.hidden = !active && !!list.closest('.lib-shots');
+    if (!list.hasAttribute('aria-busy')) root.querySelector('#shot-order-status').textContent = '';
+    root.querySelector('#prep-results').textContent = (ids.size ? `${ids.size} / ${rows.length} 镜` : '没有匹配的镜头')
       + (dropped.length ? ` · 已取消 ${dropped.length} 镜` : '')
-      + (term ? ' · 清除筛选后可调序' : '');
+      + (active && rows[0]?.querySelector('[data-shot-grip]') ? ' · 清除筛选后可调序' : '');
+    list.dispatchEvent(new CustomEvent('shots:filter', { detail: ids }));
     sync();
-  };
+  }
   const update = observeSearch(input, filter);
-  root.querySelector('[data-query-clear]').onclick = () => { input.value = ''; update({}); input.focus(); };
+  category.onchange = () => filter(input.value);
+  clear.onclick = () => {
+    category.value = '';
+    if (input.value) { input.value = ''; update({}); }
+    else filter('');
+    input.focus();
+  };
   filter(input.value);
   const style = root.querySelector('#shot-batch-style');
   const asset = root.querySelector('#shot-batch-asset');
@@ -48,16 +89,4 @@ export function bindShotSearch(root, shots, selected, sync) {
     style.oninput = () => { state.style = style.value; };
     asset.onchange = () => { state.asset = asset.value; };
   }
-}
-
-export function batchPreview(label, plan) {
-  const change = plan.filter(p => p.fields);
-  const reason = label.includes('资产') ? '已经绑定' : label.includes('提示词') ? '提示词无新增内容' : '风格未改变';
-  return confirmDanger({
-    title: label + ' · 核对范围', danger: false, okText: change.length ? '应用到 ' + change.length + ' 镜' : '知道了',
-    body: `<p>选中 ${plan.length} 镜，更新 ${change.length} 镜，跳过 ${plan.length - change.length} 镜。</p>
-      <ol class="prep-impact" data-shot-plan>${plan.map(({ shot, fields }) => `<li>第 ${shot.seq} 镜 · ${esc(shot.summary)}
-        <strong>${fields ? esc(fields.style || (fields.asset_ids ? '追加绑定' : '更新提示词')) : '跳过 · ' + reason}</strong>
-        </li>`).join('')}</ol>`,
-  }).then(ok => ok && change.length > 0);
 }

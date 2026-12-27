@@ -128,9 +128,9 @@ def seed(token, tide=None):
 # 每项变异只改一次性副本，必须命中指定断言。
 MUTATIONS = {
     "contrast": (
-        "css/workspace.css",
-        "--ink-2:#536460;",
-        "--ink-2:#f4f5f3;",
+        "css/app.css",
+        "--ink-2:#425c60;",
+        "--ink-2:#eff2ef;",
         "辅助文字对比度",
     ),
     "version": (
@@ -152,11 +152,82 @@ SCRIPT = (
     + r"""
 localStorage.setItem('fv.theme','day');
 localStorage.setItem('fv.sidebar','dock');
-window.until=async predicate=>{
+window.until=async (predicate,onTimeout,media=false)=>{
   const end=performance.now()+6000;
   while(!predicate()){
-    if(performance.now()>end) throw Error(location.hash+' / '+predicate);
-    await new Promise(requestAnimationFrame);
+    if(performance.now()>end){
+      if(onTimeout) onTimeout();
+      throw Error(location.hash+' / '+predicate);
+    }
+    if(!media) {
+      await new Promise(requestAnimationFrame);
+      continue;
+    }
+    // 解码完毕和页面绘制不是同一个事件。高负载下两次绘制之间也应能检查就绪状态。
+    await new Promise(resolve=>{
+      const events=['loadedmetadata','loadeddata','progress','canplay','seeked','error'];
+      function wake(){
+        cancelAnimationFrame(frame);
+        clearTimeout(limit);
+        for(const name of events) document.removeEventListener(name,wake,true);
+        resolve();
+      }
+      const frame=requestAnimationFrame(wake);
+      const limit=setTimeout(wake,Math.min(80,Math.max(1,end-performance.now())));
+      for(const name of events) document.addEventListener(name,wake,true);
+    });
+  }
+};
+// 在同一个可见节点上等待可定位、写入一次、确认结束。保留 Safari 单独的元数据起点。
+window.mediaFailure=(reason,selector,v,at,start,events=[])=>{
+  const ranges=r=>r && Array.from({length:r.length},(_,i)=>[r.start(i),r.end(i)]);
+  const state={reason,selector,at,elapsed:performance.now()-start,route:location.hash,
+    same:!!v && v.isConnected && q(selector)===v,visible:visible(v),tab:document.visibilityState,
+    src:v?.currentSrc,selected:q(selector)?.src,ready:v?.readyState,network:v?.networkState,
+    current:v?.currentTime,duration:v?.duration,seeking:v?.seeking,paused:v?.paused,
+    error:v?.error?.code,seekable:ranges(v?.seekable),buffered:ranges(v?.buffered),events};
+  window.lapMediaFailure=state;
+  throw Error('视频定位 '+JSON.stringify(state));
+};
+window.readyVideo=async (selector,at,minReady)=>{
+  window.lapMediaFailure=null;
+  const start=performance.now();
+  let v;
+  const fail=reason=>mediaFailure(reason,selector,v,at,start);
+  await until(()=>{
+    v=q(selector);
+    if(v?.error) fail('媒体读取失败');
+    if(!visible(v) || !v.isConnected || v.readyState<minReady || v.seeking ||
+       !Number.isFinite(v.duration) || v.duration<=at) return false;
+    if(minReady===HTMLMediaElement.HAVE_METADATA) return true;
+    for(let i=0;i<v.seekable.length;i++)
+      if(v.seekable.start(i)<=at && at<=v.seekable.end(i)) return true;
+    return false;
+  },()=>fail('未就绪'),true);
+  if(performance.now()-start>6000) fail('就绪超时');
+  return v;
+};
+window.seekVideo=async (selector,v,at)=>{
+  const start=performance.now(),src=v.src,events=[],controller=new AbortController();
+  const fail=reason=>mediaFailure(reason,selector,v,at,start,events);
+  const check=()=>{
+    if(!v.isConnected || v!==q(selector) || v.src!==src || v.currentSrc!==src) fail('播放器或来源变化');
+    if(v.error) fail('媒体异常');
+    return !v.seeking && Math.abs(v.currentTime-at)<.042;
+  };
+  try {
+    check();
+    if(v.seeking) fail('定位前已有跳转');
+    for(const name of ['seeking','seeked','waiting','stalled','emptied','abort','error']){
+      v.addEventListener(name,()=>{
+        if(events.length<16) events.push([name,Math.round(performance.now()-start),v.currentTime,v.readyState]);
+      },{signal:controller.signal});
+    }
+    v.currentTime=at;
+    await until(check,()=>fail('定位超时'),true);
+    if(performance.now()-start>6000) fail('定位超时');
+  } finally {
+    controller.abort();
   }
 };
 window.geometry=selector=>{
@@ -185,26 +256,24 @@ LAP = r"""
   const old='[data-shot-wb="'+sid+'"]', item='.ws-board [data-shot="'+sid+'"]';
   const click=sel=>{const el=q(sel);if(!visible(el))throw Error('找不到控件 '+sel);el.click()};
   const open=(id,index)=>{
-    if(q('#sidebar').inert) click('#dock-edge');
     const item=q('.nav-item[data-v="'+id+'"]');
     item.focus();
     item.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
-    const btn=q('.dock-fly-sub[data-v="'+id+'"][data-sub-idx="'+index+'"]');
+    const btn=item.closest('.nav-group').querySelectorAll('#module-sheet .nav-sub .sub')[index];
     if(!visible(btn)) throw Error('无法选择'+id);
     btn.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
   };
   const start=performance.now();
   click(pilot?item:old);
   const desk=pilot?'[data-workspace=shot] video':'#sw-review-target video';
-  await until(()=>visible(q(desk)) && q(desk).readyState>=minReady);
+  const player=await readyVideo(desk,at,minReady);
   const deskMeta=performance.now();
   if(pilot)await until(()=>!q('.ws [data-play]').disabled);
   const a=performance.now();
-  const initialTime=q(desk).currentTime;
-  const src=q(desk).src;
+  const initialTime=player.currentTime;
+  const src=player.src;
   const shotSize=geometry(desk);
-  q(desk).currentTime=at;
-  await until(()=>!q(desk).seeking&&Math.abs(q(desk).currentTime-at)<.042);
+  await seekVideo(desk,player,at);
   const before=performance.now();
   const seekMs=Math.round(before-a);
   if(pilot) click('[data-review]');
@@ -326,11 +395,31 @@ def run(c, ids, output, mutation, devices=False):
         )
 
     def locate():
-        js(f"""setValue('[data-time]',{TIME})""")
-        wait(
-            "!q('.ws video').seeking && Math.abs(q('.ws video').currentTime-47/24)<.001",
-            "单镜第 47 帧",
-        )
+        # 时钟只显示百分秒。对同一播放器先监听再触发，保留原来的 6 秒和 1 ms 精度。
+        state = js("""(target => new Promise(resolve => {
+          const player = q('.ws-stage video'), field = q('.ws-stage [data-time]');
+          const started = performance.now(), controller = new AbortController();
+          const finish = event => {
+            const elapsed = performance.now() - started;
+            clearTimeout(limit);
+            controller.abort();
+            resolve({event, elapsed, same: player === q('.ws-stage video'),
+              current: player.currentTime, input: field.valueAsNumber, seeking: player.seeking,
+              ready: player.readyState, error: player.error?.code || null});
+          };
+          const limit = setTimeout(() => finish('timeout'), 6000);
+          for (const event of ['seeked', 'error', 'emptied']) {
+            player.addEventListener(event, () => finish(event), {signal: controller.signal});
+          }
+          setValue('.ws-stage [data-time]', target);
+          if (!player.seeking && Math.abs(player.currentTime-target)<.001) finish('already');
+        }))(""" + str(TIME) + ")")
+        assert (
+            state["event"] in ("already", "seeked") and state["same"] and not state["error"]
+            and not state["seeking"] and state["elapsed"] <= 6000
+            and abs(state["current"] - 47 / 24) < .001
+        ), ("单镜第 47 帧", state)
+        print("第 47 帧", state, flush=True)
 
     def review():
         click("[data-review]")
@@ -590,8 +679,15 @@ def run(c, ids, output, mutation, devices=False):
                 js("(async()=>{await route('writing',{sub:2});window.scrollTo(0,0)})()")
                 wait("visible(q('[data-desktop-start]'))", "旧版回分镜")
 
-            def lap(pilot):
-                return js(LAP + f"({json.dumps(pilot)},{sid},{jid},{TIME})")
+            def lap(pilot, stamp=stamp):
+                try:
+                    return js(LAP + f"({json.dumps(pilot)},{sid},{jid},{TIME})")
+                except RuntimeError as error:
+                    # CDP 的异常字符串只保留前 400 字符，单独取回定位事件和媒体范围。
+                    state = js("window.lapMediaFailure")
+                    if state:
+                        raise AssertionError(("视频定位", stamp, pilot, state)) from error
+                    raise
 
             record = {"width": width, "height": height, "theme": mode}
             if output:

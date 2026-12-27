@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from db import get_conn
+from db import get_conn, transaction
 
 _RUN_SELECT = """
     SELECT r.*, j.status AS job_status, j.error_code, j.error_message,
@@ -86,6 +86,26 @@ class ExtractionRepository:
 
     def counts(self, run_id: int) -> dict:
         return self.counts_many([run_id])[run_id]
+
+    def finish_pending(self, run_id: int, status: str, note: str,
+                       items: list[dict] | None = None) -> None:
+        """并行读取可以同时解析同一份产物，但只有第一个请求能提交整批候选。"""
+        with transaction() as conn:
+            pending = conn.execute(
+                "SELECT 1 FROM extraction_run WHERE id = ? AND status = 'pending'",
+                (run_id,)).fetchone()
+            if not pending:
+                return
+            if items is not None:
+                self.insert_items(run_id, items)
+            self.set_status(run_id, status, note, materialized=items is not None)
+
+    def visible_names(self, project_id: int, kind: str) -> list[sqlite3.Row]:
+        """批量确认时仅重查当前可见同类型资产的名称，避免反复统计关联镜头。"""
+        with get_conn() as conn:
+            return conn.execute(
+                "SELECT name, aliases FROM asset WHERE kind = ? AND (project_id = ? OR project_id IS NULL)",
+                (kind, project_id)).fetchall()
 
     def counts_many(self, run_ids: list[int]) -> dict[int, dict[str, int]]:
         counts = {rid: {"pending": 0, "accepted": 0, "merged": 0, "rejected": 0}

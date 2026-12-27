@@ -1,5 +1,6 @@
 """asset_studio variants 业务域。"""
 from __future__ import annotations
+from db import transaction
 from models import VARIANT_KINDS
 from repositories.content import assets as asset_repo
 from repositories.content import profiles as profile_repo
@@ -69,12 +70,27 @@ def create_variant(asset, payload):
 
 
 def update_variant(variant_id: int, payload):
+    # 校验和写入共用写锁，避免检查通过后被另一标签页插入更新。
+    with transaction():
+        return _update_variant(variant_id, payload)
+
+
+def _update_variant(variant_id: int, payload):
     row = variant_repo.get(variant_id)
     if row is None:
         raise VariantMissing("形态不存在")
     asset = asset_repo.get(row["asset_id"])
     if asset is None:
         raise VariantMissing("形态所属的资产已经不在了")
+    if hasattr(payload, "swap_with"):
+        moved = variant_repo.swap_adjacent(row["asset_id"], variant_id, payload.swap_with,
+                                           payload.expected_sort_order, payload.expected_other_sort_order)
+        if moved is None:
+            raise VariantConflict("形态清单已变化，请核对最新顺序后重试。")
+        return moved
+    expected = getattr(payload, "expected_text", None)
+    if expected and any(row[k] != getattr(expected, k) for k in ("name", "prompt", "variant_type")):
+        raise VariantConflict("形态内容已被修改，请刷新后核对草稿再保存。")
     variant_type = _checked_variant_type(asset["kind"], payload.variant_type)
     name = payload.name.strip()
     if not name:
@@ -82,7 +98,8 @@ def update_variant(variant_id: int, payload):
     if variant_repo.exists_name(row["asset_id"], variant_type, name, exclude_id=variant_id):
         raise VariantConflict(f"这条资产里已经有一个同名的「{name}」")
     out = variant_repo.update(variant_id, variant_type=variant_type, name=name,
-                              prompt=payload.prompt.strip(), sort_order=payload.sort_order,
+                              prompt=payload.prompt.strip(),
+                              sort_order=row["sort_order"] if expected else payload.sort_order,
                               change_dims=(_normalize_change_dims(payload.change_dims)
                                            if payload.change_dims is not None else None))
     if out is None:

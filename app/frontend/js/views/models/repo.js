@@ -1,3 +1,5 @@
+import { setupLabel, mountFiles } from './model-files.js';
+import { fieldError } from '../../ui/form-feedback.js';
 import { selectorHtml, mountSelector } from './selection.js';
 import { modelName, routeKey, serviceModel } from '../../workspace/model-selection.js';
 import { quoteMoney } from '../../model-submission.js';
@@ -7,22 +9,28 @@ import { quoteMoney } from '../../model-submission.js';
  * 本文件由 models.js（2277 行）按子页拆出。共享底座见 ./shared.js：
  * 缓存、常量、跨子页的纯函数都在那边，这里只管本子页的渲染与交互。
  */
+import { getParam } from '../../navstate.js';
 import { gotoEntry } from '../../goto.js';
 import { api, get } from '../../api.js';
 import { store } from '../../store.js';
+import { cancelModalClose, confirmDanger, escapeHtml, run, softFilter } from '../../util.js';
+import { HEALTH, VAL_KIND_LABEL } from '../../validation.js';
+import { unitLabel } from '../../enums.js';
 import {
-  agoText, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow, softFilter,
-} from '../../util.js';
-import { HEALTH, VAL_BADGE, VAL_KIND_LABEL, alertLabel } from '../../validation.js';
-import { REG_SOURCES, unitLabel } from '../../enums.js';
-import {
-  SUBS, cache, stateChip, healthChip, manifestAxis, adapterOf, manifestProviders,
-  sourceLabels, sourceLabel, licenseTypeLabel, overviewCard, fillPicks, pickedModel,
-  pendingFilter, setPendingFilter, setViewFilter, setupValidationModal,
+  cache, healthChip, sourceLabels, sourceLabel, licenseTypeLabel,
+  fillPicks, pickedModel, pendingFilter, setPendingFilter, setViewFilter,
+  setupValidationModal,
 } from './shared.js';
 
 /* ================= 工作区 0 · 模型仓库 ================= */
-const savedFilters = { q: '', cap: '', source: '', statusFilter: '' };
+const filters = new WeakMap();
+function currentFilters() {
+  const {user, currentId}=store;
+  if (!filters.has(user)) filters.set(user, new Map());
+  const projects=filters.get(user);
+  if (!projects.has(currentId)) projects.set(currentId, { q:'', cap:'', source:'', state:'', statusFilter:'' });
+  return projects.get(currentId);
+}
 export function tagChips(tags) {
   if (!tags || !tags.length) return '<span class="hint">没有能力标签</span>';
   return tags.map((t) => {
@@ -90,23 +98,26 @@ export function pageRepo() {
   // 筛选条件留在模块级：切走再切回来不该把人筛的东西重置（和 sub 同一个道理）
   const rows = items.map((it) => {
     const name = modelName(it);
+    const capability=cache.catalog.capabilities[it.capability] || it.capability;
+    const searchable=[name,it.model_code,it.provider,it.engine_label,it.provider_label,it.engine_code,it.version,
+      it.capability,capability,sourceLabel(it.source),...(it.tags||[]).map(t=>t.tag)].join(' ').toLowerCase();
     const isLocalReady = it.backend === 'local' && (it.health?.state === 'ok' || it.status === 'available');
     const sourceCls = it.backend === 'local' ? (isLocalReady ? 'local-ready' : 'plain') : 'blue';
     return `<tr class="repo-row" data-model-key="${escapeHtml(routeKey(it))}" data-key="${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}"
         data-cap="${escapeHtml(it.capability)}" data-source="${escapeHtml(it.source)}"
-        data-name="${escapeHtml([name,it.model_code,it.provider,it.engine_label,it.provider_label,...(it.tags||[]).map(t=>t.tag)].join(' ').toLowerCase())}"
+        data-name="${escapeHtml(searchable)}" data-state="${escapeHtml(it.status)}"
         data-rid="${it.registration_id || ''}"
         ${it.registered && it.status !== 'available' ? 'data-attention="1"' : ''}
         ${it.registered ? 'data-registered="1"' : ''}
         ${it.registered && it.status === 'available' ? 'data-avail="1"' : ''}>
       <td><button class="ml-name" data-select aria-pressed="false" title="查看模型并设为 A"><b>${escapeHtml(name)}</b></button>
-        <div class="hint mono">${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}</div></td>
-      <td>${escapeHtml(cache.catalog.capabilities[it.capability] || it.capability)}
+        <div class="hint mono">${escapeHtml(it.provider)}/${escapeHtml(it.model_code)}${it.version ? " · "+escapeHtml(it.version) : ""}</div></td>
+      <td>${escapeHtml(capability)}
         <div class="param-chips">${tagChips(it.tags)}${it.registered ? `<span class="chip ${it.license_review_status === 'approved' ? 'green' : (it.license_review_status === 'restricted' ? 'red' : 'amber')}" title="商用许可证：${escapeHtml(it.license_type || 'unknown')}">${escapeHtml(licenseTypeLabel(it.license_type))}</span>` : ''}</div></td>
       <td><span class="chip chip-backend ${sourceCls}">${escapeHtml(serviceModel(it) && it.source==='local'?'本地接口':sourceLabel(it.source))}</span></td>
       <td>${escapeHtml(it.engine_label || it.engine_code || '—')}</td>
       <td>${statusHealthChips(it)}</td>
-      <td data-label="${escapeHtml(it.prices?.length?quoteMoney(it.prices[0].amount_micros,it.prices[0].currency)+' / '+unitLabel(it.prices[0].unit)+(it.prices.length>1?' 等 '+it.prices.length+' 档':''):it.engine_label||it.engine_code||'')}"><button class="btn xs" data-compare aria-pressed="false" aria-label="对比 ${escapeHtml(name)}">对比</button> ${it.registration_id
+      <td data-label="${escapeHtml(it.prices?.length?quoteMoney(it.prices[0].amount_micros,it.prices[0].currency)+' / '+unitLabel(it.prices[0].unit)+(it.prices.length>1?' 等 '+it.prices.length+' 档':''):it.engine_label||it.engine_code||'')}"><button class="btn xs" data-model-setup>${setupLabel(it)}</button> <button class="btn xs" data-compare aria-pressed="false" aria-label="对比 ${escapeHtml(name)}">对比</button> ${it.registration_id
         // 一行只留一个入口。检查／编辑／撤登记收进详情面板底部：
         // 那里有完整上下文（状态、健康、验证出处都在），做决定比在一排小按钮里点靠谱，
         // 而撤登记这种破坏性操作多走一层本来就是对的。
@@ -142,23 +153,21 @@ export function pageRepo() {
           </span>
         </span>
       </div>
-      <span class="right"><span class="hint" id="repo-count"></span>
+      <span class="right"><span class="hint" id="repo-count" role="status" title="符合筛选的档数 / 全部档数（含预设）"></span>
+      <button type="button" class="btn sm" data-lora-studio aria-label="LoRA 训练中心">LoRA 训练<span>中心 →</span></button>
       <button class="btn sm" type="button" data-reset-models>重置</button></span>
     </div>
-    <div class="ml-trained"><button type="button" class="btn sm" data-lora-studio>LoRA 训练中心 →</button>
-      <button type="button" class="btn ghost sm" data-lora-list hidden></button>
-      <div data-lora-library hidden></div></div>
+    <div class="ml-trained">
+      <button type="button" class="btn ghost sm" data-lora-list aria-expanded="false" aria-controls="repo-lora" hidden></button>
+      <div data-lora-library id="repo-lora" hidden></div></div>
     <div class="ml-caps" aria-label="能力分类">
       ${[['','全部'], ...Object.entries(cache.catalog.capabilities)].map(([key,label])=>
         `<button type="button" class="btn sm" data-cap-filter="${escapeHtml(key)}" aria-pressed="false">${escapeHtml(label)} <b>${items.filter(r=>!key || r.capability===key).length}</b></button>`).join('')}
     </div>
     <div class="card-body" style="padding-bottom:0">
-      <div class="filters" style="display:flex;gap:8px;flex-wrap:wrap">
-        <input class="ctl" id="repo-search" placeholder="搜索模型、引擎、能力标签" aria-label="搜索模型">
-        <!-- 两个筛选下拉要显式给宽度：浏览器原生 <select> 会按**最短选项**算宽
-             （实测这四个字只给 92px），夜间主题换成自绘按钮后照抄了这个宽度，
-             「全部类型／全部来源」就折成两行。给足一行文字 + 箭头的最小宽度，
-             并禁止换行，白天与夜间就都不折了。 -->
+      <div class="filters">
+        <input class="ctl" id="repo-search" type="search" placeholder="搜模型、引擎、版本、标签" aria-label="搜索模型">
+        <!-- 保留 #repo-cap 作为能力按钮与旧筛选入口的共享选值。 -->
         <select class="ctl repo-filter" id="repo-cap" aria-label="能力分类">
           <option value="">全部类型</option>
           ${Object.entries(cache.catalog.capabilities)
@@ -169,7 +178,12 @@ export function pageRepo() {
           ${Object.entries(sourceLabels())
             .map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join('')}
         </select>
+        <select class="ctl repo-filter" id="repo-state" aria-label="模型状态">
+          <option value="">全部状态</option>
+          ${Object.entries(cache.catalog.status_labels).map(([k,v])=>`<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join('')}
+        </select>
       </div>
+      <button type="button" class="btn sm" data-repo-temporary hidden></button>
     </div>
     <div class="table-wrap ml-scroll">
       <p class="ml-none" hidden>没有匹配的模型。请更换筛选条件或重置。</p>
@@ -181,6 +195,7 @@ export function pageRepo() {
     </div>
   </div>
   ${selectorHtml()}
+  <section class="card ml-desk repo-setup" data-repo-setup hidden></section>
   </div>`;
 }
 
@@ -189,38 +204,75 @@ export function findItem(key) {
   return cache.catalog.items.find(i=>routeKey(i)===key);
 }
 
+/** 跳转带四元键，找不到原档不改筛选，也不回落到同名模型。 */
+export function focusRepository(root,target) {
+  const key=routeKey(target);
+  const tr=[...root.querySelectorAll('#repo-rows tr')].find(r=>r.dataset.modelKey===key);
+  if (!tr) return false;
+  if (tr.style.display==='none') root.querySelector('[data-reset-models]').click();
+  const select=tr.querySelector('[data-select]');
+  select.click();
+  select.focus({preventScroll:true});
+  tr.scrollIntoView({block:'nearest'});
+  return true;
+}
+
 export function mountRepo(root,signal) {
+  const savedFilters=currentFilters();
   const openTraining=param=>gotoEntry({module:'models',sub:4,param});
   root.querySelector('[data-lora-studio]').onclick=()=>openTraining();
   const project=store.currentId;
   const panel=root.querySelector('[data-lora-library]'), toggle=root.querySelector('[data-lora-list]');
-  if(project) get('/api/workbench/'+project+'/training?library=true',{signal}).then(({items})=>{
-    if(signal.aborted || project!==store.currentId || !items.length) return;
-    toggle.hidden=false;
-    toggle.textContent=`本项目 · ${items.filter(r=>r.tier==='release').length} 正式版 / ${items.filter(r=>r.tier==='trial').length} 试验版`;
-    toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));};
-    panel.innerHTML=items.map(r=>`<button type="button" class="btn sm" data-version="v${r.id}-${r.checkpoint_step}" title="${escapeHtml(r.file)}">${escapeHtml(r.name)} · ${r.steps||'末'} 步 · ${r.tier==='trial'?'试验版':'正式版'} →</button>`).join('');
-    panel.onclick=e=>{const v=e.target.closest('[data-version]');if(v) openTraining(v.dataset.version);};
-  }).catch(()=>{if(!signal.aborted) root.querySelector('[data-lora-studio]').title='项目版本读取失败，可进入训练中心重试';});
+  const requested=getParam('models')==='lora';
+  const current=()=>!signal.aborted && project===store.currentId && toggle.isConnected;
+  function locate(){
+    if(!requested || (root.contains(document.activeElement)&&document.activeElement!==toggle)) return;
+    toggle.focus({preventScroll:true});
+    toggle.scrollIntoView({block:'center'});
+  }
+  async function loadVersions(){
+    if(requested){
+      toggle.hidden=false;toggle.disabled=true;toggle.textContent='正在读取项目版本…';
+    }
+    try{
+      const {items}=await get('/api/workbench/'+project+'/training?library=true',{signal});
+      if(!current()||(!items.length&&!requested)) return;
+      toggle.hidden=false;
+      toggle.disabled=false;
+      toggle.textContent=`项目 LoRA · ${items.filter(r=>r.tier==='release').length} 正式版 / ${items.filter(r=>r.tier==='trial').length} 试验版`;
+      toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));};
+      panel.innerHTML=items.map(r=>`<button type="button" class="btn sm" data-version="v${r.id}-${r.checkpoint_step}" title="${escapeHtml(r.file)}">#${r.id} · ${escapeHtml(r.name)} · ${r.steps||'末'} 步 · ${r.tier==='trial'?'试验版':'正式版'} →</button>`).join('')||
+        '<span class="hint">本项目还没有已入库的权重。请在训练中心完成对照和人工复核。</span>';
+      panel.onclick=e=>{const v=e.target.closest('[data-version]');if(v) openTraining(v.dataset.version);};
+      if(requested)toggle.click();
+    }catch{
+      if(!current())return;
+      toggle.hidden=false;
+      toggle.disabled=false;
+      toggle.textContent='项目版本读取失败 · 重试';
+      toggle.onclick=()=>{toggle.disabled=true;loadVersions();};
+    }
+    locate();
+  }
+  if(project)loadVersions();
   mountSelector(root,preferred(),signal);
   const rows = [...root.querySelectorAll('#repo-rows tr')];
   const count = root.querySelector('#repo-count');
-  /* 状态筛选是**临时视图**：概览那枚「N 个要看一眼」点进来时置位，
-     人再动搜索或换筛选就清掉——它不是长期挂着的第四个下拉，
-     挂上去就要回答"为什么刷新后还在"。 */
-  // 切回这一屏时若有待筛意图（在别的子页点的数），消费一次就清掉——
-  // 它是一次性的"跳转带过去的筛选"，不该在刷新后还阴魂不散地筛着。
+  // 概览跳转是临时集合，手动筛选是具体状态。两者独立，编辑时解除临时限制。
   let statusFilter = pendingFilter || savedFilters.statusFilter;
   if (pendingFilter) {
     savedFilters.q = '';
     savedFilters.cap = '';
-    savedFilters.source = '';
+    savedFilters.source = savedFilters.state = '';
   }
   savedFilters.statusFilter = statusFilter;
   setPendingFilter('');
   const searchEl = root.querySelector('#repo-search');
   const capEl = root.querySelector('#repo-cap');
   const sourceEl = root.querySelector('#repo-source');
+  const stateEl = root.querySelector('#repo-state');
+  const temporary = root.querySelector('[data-repo-temporary]');
+  stateEl.value = savedFilters.state;
   if (searchEl) searchEl.value = savedFilters.q;
   if (capEl) capEl.value = savedFilters.cap;
   if (sourceEl) sourceEl.value = savedFilters.source;
@@ -231,13 +283,17 @@ export function mountRepo(root,signal) {
     : statusFilter === 'available' ? tr.dataset.avail === '1'
       : tr.dataset.registered === '1';
   const doApply = () => {
-    const q = (root.querySelector('#repo-search').value || '').trim().toLowerCase();
+    const terms = searchEl.value.trim().toLowerCase().split(/\s+/);
+    temporary.hidden = !statusFilter;
+    temporary.textContent = statusFilter ?
+      `概览筛选 · ${({attention:'需关注',available:'已登记可用',registered:'已登记'})[statusFilter]} ×` : '';
     const cap = root.querySelector('#repo-cap').value;
     const src = root.querySelector('#repo-source').value;
     root.querySelectorAll('[data-cap-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.capFilter===cap)));
     let n = 0;
     rows.forEach((tr) => {
-      const ok = (!q || tr.dataset.name.includes(q))
+      const ok = terms.every(term=>tr.dataset.name.includes(term))
+        && (!stateEl.value || tr.dataset.state===stateEl.value)
         && (!cap || tr.dataset.cap === cap) && (!src || tr.dataset.source === src)
         && (!statusFilter || matchFilter(tr));
       tr.style.display = ok ? '' : 'none';
@@ -245,13 +301,13 @@ export function mountRepo(root,signal) {
     });
     root.querySelector('.ml-none').hidden=!!n;
     root.querySelector('.ml-scroll').scrollTop=0;
-    count.textContent = `当前筛选 ${n} / ${rows.length} 档`;
+    count.textContent = `${n} / ${rows.length} 档`;
   };
 
   // 筛选走 softFilter：行原来瞬间显隐。它按输入节奏判断，
   // 连续打字直接切不播动画（这个搜索框没有 debounce）。
   const apply = () => softFilter(root, doApply, { tbody: root.querySelector('#repo-rows') });
-  ['repo-search', 'repo-cap', 'repo-source'].forEach((id) => {
+  ['repo-search', 'repo-cap', 'repo-source', 'repo-state'].forEach((id) => {
     root.querySelector('#' + id).addEventListener(
       id === 'repo-search' ? 'input' : 'change', () => {
         // 人一旦自己动筛选，概览点进来的那个临时视图就交还给搜索框。
@@ -260,6 +316,7 @@ export function mountRepo(root,signal) {
         savedFilters.q = searchEl?.value || '';
         savedFilters.cap = capEl?.value || '';
         savedFilters.source = sourceEl?.value || '';
+        savedFilters.state = stateEl.value;
         apply();
       });
   });
@@ -274,6 +331,7 @@ export function mountRepo(root,signal) {
     if (searchEl) searchEl.value = '';
     if (capEl) capEl.value = '';
     if (sourceEl) sourceEl.value = '';
+    savedFilters.state = stateEl.value = '';
     apply();
     root.querySelector('.ml-scroll').scrollTop=0;
   };
@@ -283,6 +341,7 @@ export function mountRepo(root,signal) {
     capEl.dispatchEvent(new Event('change',{bubbles:true}));
   });
   root.querySelector('[data-reset-models]').onclick=jumpFilter('');
+  temporary.onclick=jumpFilter('');
   setViewFilter(jumpFilter);
   apply();
 
@@ -295,6 +354,11 @@ export function mountRepo(root,signal) {
     },
   });
 
+  mountFiles(root,signal,{
+    lookup: data=>findItem(data?.modelKey || data?.modelTarget),
+    detail: row=>openDetail(root,row,val),
+    form: row=>openForm(row.registration_id,row),
+  });
   root.querySelectorAll('[data-toggle-enabled]').forEach((b) => b.addEventListener('click', async () => {
     const id = Number(b.dataset.toggleEnabled);
     const next = b.dataset.nextEnabled === '1';
@@ -319,9 +383,13 @@ export function openDetail(root, it, val) {
   root.querySelector('#mc-detail-title').textContent =
     `${it.display_name || it.model_label || it.model_code} · ${it.provider}/${it.model_code}`;
   const params = (it.params || []).map((p) => {
-    const bits = [];
-    if (p.default !== null && p.default !== undefined) bits.push(`默认 ${p.default}`);
+    const types={int:'整数',float:'小数',bool:'开关',str:'文本',image:'图片'};
+    const bits = [p.required===false?'选填':'必填',types[p.type] || p.type].filter(Boolean);
+    if (p.default != null) bits.push(`默认 ${p.default===''?'空字符串':p.default}`);
     if (p.min != null && p.max != null) bits.push(`${p.min}—${p.max}`);
+    else if (p.min != null) bits.push(`最小 ${p.min}`);
+    else if (p.max != null) bits.push(`最大 ${p.max}`);
+    if (p.choices?.length) bits.push('可选 '+p.choices.join(' / '));
     if (p.multiple_of) bits.push(`${p.multiple_of} 的倍数`);
     return `<div class="kv"><dt><code>${escapeHtml(p.name)}</code></dt><dd>${escapeHtml(bits.join(' · '))}
       ${p.note ? `<div class="t-desc">${escapeHtml(p.note)}</div>` : ''}</dd></div>`;
@@ -408,7 +476,9 @@ export function openDetail(root, it, val) {
     await run('撤登记', () => api.removeModel(it.registration_id));
     window.dispatchEvent(new CustomEvent('app:refresh'));
   });
-  root.querySelector('#mc-detail').hidden = false;
+  const dialog=root.querySelector('#mc-detail');
+  cancelModalClose(dialog);
+  dialog.hidden = false;
 }
 
 /** 登记弹窗：regId 给了就是编辑，不给就是新增；preset 用来从清单行直接带出键。 */
@@ -467,32 +537,32 @@ export function openForm(regId, preset) {
   if (lockNote) {
     lockNote.hidden = !regId;
     lockNote.textContent = regId
-      ? '编辑只改显示名、版本、权重路径、能力声明与备注；'
+      ? '可编辑显示名、版本、权重路径、远程 ID、能力声明、许可、启用状态与备注。'
         + '要换能力／运行位置／provider／模型标识，请先撤登记再重新登记（改键等于换一档）。'
       : '';
   }
+  for (const el of [capSel, beSel, provSel, modal.querySelector('#mf-model')]) el.removeAttribute('title');
   if (regId) {
     const why = '编辑登记时这一格锁住了：改键等于换一档，请先撤登记再重新登记。';
     for (const el of [capSel, beSel, provSel, modal.querySelector('#mf-model')]) {
       if (el) el.title = why;
     }
   }
+  cancelModalClose(modal);
   modal.hidden = false;
 
   const submit = modal.querySelector('#mf-submit');
-  submit.onclick = async () => {
+  const save = async () => {
+    if (submit.disabled) return;
     err.textContent = '';
     const provider = provSel.value.trim();
     const modelCode = pickedModel(modal);
     if (!provider || !modelCode) {
       // 两种空法说的话不一样：下拉压根没得选＝清单里没有这一档，
       // 只漏了模型 ID＝那一档的清单只登记了名字、要人手填。
-      err.textContent = provider
-        ? '模型标识不能空——provider 与模型标识这两个键决定登记的是哪一档。'
-        : `清单里没有「${cache.catalog.capabilities[capSel.value] || capSel.value}`
-          + ` × ${sourceLabels()[beSel.value] || beSel.value}」这一档，界面登记不了。`
-          + '要加 provider 得先把适配器写进 adapters.py（规格住代码）。';
-      return;
+      if (!provider) return fieldError(capSel, '当前组合没有可登记的模型。请更换能力或运行位置，如需新增支持，请联系维护者核对 adapters.py。', err, [beSel]);
+      return fieldError(modelFree.hidden ? modal.querySelector('#mf-model') : modelFree,
+        '请填写模型标识，与模型清单中的标识保持一致。', err, [capSel, beSel, provSel]);
     }
     const caps = modal.querySelector('#mf-caps').value.split(/[,，]/)
       .map((s) => s.trim()).filter(Boolean);
@@ -531,14 +601,17 @@ export function openForm(regId, preset) {
       // 关掉、人只看到"点了没反应"；而 422 的文案本来就是写给填表人看的
       // （例如「这一档已经登记过了，要改就编辑那一条」），原样贴进来最有用。
       // 401 不贴：那是"会话过期"，由统一闸门去弹登录，不该混进表单错误。
-      if (!(e && e.status === 401)) {
+      if (submit.onclick===save && !(e && e.status === 401)) {
         err.textContent = (e && e.message) ? e.message : String(e);
       }
       submit.disabled = false;
       return;
     }
     submit.disabled = false;
+    // 上一次请求结束时，用户可能已打开另一份登记，不能覆盖或关闭它。
+    if (submit.onclick!==save || !modal.isConnected) return;
     modal.hidden = true;
     window.dispatchEvent(new CustomEvent('app:refresh'));
   };
+  submit.onclick = save;
 }

@@ -119,3 +119,18 @@
 }
 
 .gen-desk :is(.cost-note,.modal-body p,.modal-body label,.modal-body small) { font-size:max(12px,1em) }
+
+/* ComfyUI 单图模板。预览框紧贴图片，框选按底图像素换算。 */
+#job-modal [data-image-edit] { min-width:0; color:var(--ink-2); font-size:12px }
+#job-modal [data-image-edit] summary { color:var(--accent); cursor:pointer; padding:6px 0 }
+#job-modal [data-image-edit] .edit-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr)); gap:8px }
+#job-modal [data-image-edit] label { display:grid; min-width:0; gap:4px }
+#job-modal [data-image-edit] .actions { display:flex; gap:6px; flex-wrap:wrap }
+#job-modal [data-edit-preview] { position:relative; display:block; width:fit-content; max-width:100%; padding:0; margin:auto; border:0; background:none; cursor:crosshair }
+#job-modal [data-edit-preview] img { display:block; width:auto; height:auto; max-width:100%; max-height:220px }
+#job-modal [data-edit-box] { position:absolute; box-sizing:border-box; pointer-events:none; border:2px solid white; box-shadow:0 0 0 1px #16202b, inset 0 0 0 1px #16202b; background:color-mix(in srgb,var(--accent) 8%,transparent) }
+@media (min-width:1200px) {
+  #job-modal .param:has(> [data-image-edit][open]) { grid-column:1/-1 }
+  #job-modal .param:has(#jm-comfy-instance) + .param:has(> [data-image-edit][open]) { grid-column:2/-1 }
+  #job-modal [data-edit-preview] img { max-height:clamp(220px,32dvh,360px) }
+}

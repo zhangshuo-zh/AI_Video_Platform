@@ -69,23 +69,32 @@ function taskRows(row) {
     <span class="chip ${t.candidate?.approved ? 'green' : 'plain'}">${progress(t)}</span>
     <div class="iw-actions">
       ${t.available ? iwButton(`open="${t.shot_id}"`, '镜头工作台') : ''}
-      ${t.candidate ? iwButton(`candidate="${t.shot_id}"`, '查看新版', !t.candidate.approved) : ''}
+      ${t.available && t.candidate ? iwButton(`candidate="${t.shot_id}"`, '查看新版', !t.candidate.approved) : ''}
     </div></div>`).join('')}</div>`;
+}
+
+export function issueWorkflow(state, composition) {
+  const stages = ['pending', 'dispatched', ...(composition ? ['compose'] : []), 'verify', 'resolved'];
+  if (!stages.includes(state)) return '';
+  const current = stages.indexOf(state);
+  return `<ol class="iw-steps" aria-label="返工阶段">${stages.map((key, i) =>
+    `<li ${current === i ? 'aria-current="step"' : ''}>${issueLabels[key]}</li>`).join('')}</ol>`;
 }
 
 export function issueCard(row, { writable, submit, expanded }) {
   const state = issueState(row), item = row.issue;
   const name = issueLabels[state], closed = state === 'resolved';
   const active = item.current && !closed;
-  const ready = row.targets.filter(t => t.candidate?.approved).length;
+  const ready = row.targets.filter(t => t.available && t.candidate?.approved).length;
   const count = active && row.dispatched ? ` · ${ready}/${row.targets.length} 镜已通过` : '';
   return `<details class="iw-card" data-iw-item="${item.id}" data-state="${state}" ${expanded ? 'open' : ''}>
     <summary>
-      <span class="chip ${closed ? 'green' : state === 'verify' ? 'blue' : 'amber'}">${name}</span>
+      <span class="chip ${closed ? 'green' : state === 'history' ? 'plain' : ['dispatched', 'verify'].includes(state) ? 'blue' : 'amber'}">${name}</span>
       <span class="iw-summary"><strong>${esc(item.note)}</strong>
         <span class="hint">问题 #${item.id} · ${originLabel(row)} · ${issueTime(row)} · ${esc(item.assignee || '待指派')}${count}</span></span>
     </summary>
     <div class="iw-content">
+      ${active ? issueWorkflow(state, row.composition_id) : ''}
       <div class="iw-actions">
         ${item.current ? iwButton('locate', '定位原问题') : ''}
         ${closed ? `<span class="hint">${esc(item.resolver || '已注销')} · ${esc(item.resolved_at)}</span>` : ''}

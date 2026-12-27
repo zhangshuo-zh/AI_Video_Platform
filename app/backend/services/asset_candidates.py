@@ -77,6 +77,7 @@ def import_asset_candidates(asset, payload: AssetImageBatchIn) -> dict:
                     raise ImportUnusable("请先恢复已淘汰的候选")
                 for index, item in prepared.items():
                     _register_generated_image(item)
+                    asset_images.record_import(item, index)
                     assets.record_candidate_import(asset_id, payload.job_id, variant_key, index, item["path"])
             rollback.pop_all()
         for item in prepared.values():

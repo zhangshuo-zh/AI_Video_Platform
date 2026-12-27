@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from asset_reference_data import clean_prop_dimensions, image_sha256
-from repositories.asset_images import record_lineage
+from repositories.asset_images import record_import, record_lineage
 
 from config import FILES_DIR
 from db import transaction
@@ -212,6 +212,7 @@ def import_generated_image_tx(asset, payload: AssetImageImportIn, *,
                         out, stale_paths = _register_slot_image(prepared, purpose, payload.artifact_index)
                     else:
                         out = _register_generated_image(prepared)
+                    record_import(prepared, payload.artifact_index)
                     complete_generation_step(conn, generation_step_id, out["path"])
             except Exception as exc:
                 # 任意登记失败都须撤销已复制的文件／恢复意图，再抛回原错误。

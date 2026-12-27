@@ -166,6 +166,17 @@ def test_上下文清空是合法操作(as_role, fresh_project):
 # ---------------------------------------------------------------- 九阶段
 
 
+def test_剧本阶段按中文文稿类型提示(as_role, fresh_project):
+    c = as_role("editor")
+    pid = fresh_project("editor")
+    eid = _episode(c, pid)
+    services.create_document(pid, eid, "script", "第一集", "渡口起雾。", "editor")
+    board = c.get(f"/api/projects/{pid}/production?episode_id={eid}").json()["board"]
+    script = next(s for s in board["stages"] if s["key"] == "script")
+    assert script["note"] == "剧本 1"
+    assert script["done"] == script["total"] == 1
+
+
 def test_生产总览九阶段与数字一致(as_role, fresh_project, clean_queue):
     c = as_role("editor")
     pid = fresh_project("editor")

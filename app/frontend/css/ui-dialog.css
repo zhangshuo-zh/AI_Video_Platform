@@ -1,14 +1,14 @@
 /* 公共字号与节奏。仅在已迁移的组件中使用，媒体预览和宽编辑器保留原布局。 */
 :root {
-  --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ui-font: var(--font-sans,system-ui,sans-serif);
   --ui-size-aux: .75rem;
   --ui-size-dense: .8125rem;
   --ui-size-body: .875rem;
   --ui-size-strong: 1rem;
   --ui-size-title: 1.5rem;
-  --ui-page: 600 var(--ui-size-title)/2rem var(--ui-font);
+  --ui-page: 700 var(--ui-size-title)/2rem var(--ui-font);
   --ui-dialog: 600 1.125rem/1.625rem var(--ui-font);
-  --ui-section: 600 var(--ui-size-strong)/1.5rem var(--ui-font);
+  --ui-section: 650 var(--ui-size-strong)/1.5rem var(--ui-font);
   --ui-reading: 400 var(--ui-size-strong)/1.75rem var(--ui-font);
   --ui-body: 400 var(--ui-size-body)/1.375rem var(--ui-font);
   --ui-control: 400 var(--ui-size-body)/1.25rem var(--ui-font);
@@ -19,12 +19,24 @@
   --ui-inset: 24px;
   --ui-hit: 36px;
 }
+/* 宽屏适当放大次级信息。沿用紧凑控件高度和表格行数。 */
+@media (min-width:1800px) and (min-height:960px) {
+  :root {
+    --ui-size-aux:.8125rem;
+    --ui-size-dense:.875rem;
+    --ui-size-body:.9375rem;
+    --ui-body:400 var(--ui-size-body)/1.5rem var(--ui-font);
+  }
+}
 @media (max-width:640px), (pointer:coarse) {
   :root { --ui-hit: 44px }
 }
 
-/* 遮罩外也会收到滚轮事件。只在公共弹窗打开期间锁定页面，正文仍可独立滚动。 */
-html:has(.modal:is(.ui-dialog,.ui-panel):not([hidden])) { overflow: hidden }
+/* 模态层覆盖页面时只让前景滚动，普通行菜单和页内对照栏仍可随页面滚动。 */
+html:has(.modal:not([hidden]),.drawer.ui-panel:not([hidden]),dialog:modal,.palette:not([hidden])) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
 
 .modal.ui-dialog {
   --edge: var(--ui-inset);
@@ -39,13 +51,14 @@ html:has(.modal:is(.ui-dialog,.ui-panel):not([hidden])) { overflow: hidden }
   letter-spacing: normal;
 }
 .modal.ui-form { --width: 640px }
+#season-modal.ui-form { --width:920px }
 .ui-dialog > .modal-box {
   display: flex;
   flex-direction: column;
   width: min(var(--width), 100%);
   max-width: 100%;
   max-height: calc(100vh - var(--top) - var(--bottom));
-  max-height: calc(100dvh - var(--top) - var(--bottom));
+  max-height: calc(var(--layer-height,100dvh) - var(--top) - var(--bottom));
   border-radius: 16px;
   overflow-wrap: anywhere;
   padding: 0;
@@ -147,6 +160,8 @@ html:has(.modal:is(.ui-dialog,.ui-panel):not([hidden])) { overflow: hidden }
   font: var(--ui-body);
   overflow-wrap: anywhere;
 }
+/* 作业与成本面板要先读取旧视口里的焦点位置，再由专用定位器计算高度。 */
+.ui-panel:not(#job-modal,.pcost-dialog) { --panel-height:calc(var(--layer-height,100dvh) - 2 * var(--panel-room)) }
 .modal.ui-panel { padding: var(--panel-room) }
 .modal.ui-panel > .modal-box.wide {
   max-width: 100%;
@@ -236,10 +251,14 @@ dialog.ui-panel.bd-dialog { max-height: var(--panel-height); overflow: hidden }
   .ui-panel .form-grid > * { grid-column: 1 / -1; min-width: 0 }
   .ui-panel :is(.form-grid,.ui-panel-body) :is(input.ctl,textarea.ctl,select.ctl,.fv-pick-btn) {
     min-width: 0;
-    font-size: 1rem;
   }
   .ui-panel .modal-body .form-grid > label { justify-self: start; padding: 0 }
   .ui-panel .ui-panel-head .btn { flex: none }
+}
+@media (max-width:640px), (pointer:coarse) {
+  .ui-panel :is(.form-grid,.ui-panel-body) :is(input.ctl,textarea.ctl,select.ctl,.fv-pick-btn) {
+    font-size: 1rem;
+  }
 }
 @media (max-height:480px) {
   .ui-panel { --panel-block: 6px }
@@ -247,3 +266,69 @@ dialog.ui-panel.bd-dialog { max-height: var(--panel-height); overflow: hidden }
 @media (prefers-reduced-motion:reduce) {
   .ui-panel,.ui-panel > :is(.modal-box,.drawer-panel) { animation: none }
 }
+
+/* 共用单列表单：下拉宽度由所在列决定，增强选择器切换主题、旋转后都跟随列宽。 */
+.ui-dialog .modal-body > :is(.ctl,.fv-pick),
+.ui-dialog .form-grid > :is(.ctl,.fv-pick) { width:100%; min-width:0; max-width:100% }
+.ui-dialog .form-grid > * { min-width:0 }
+.ui-dialog .mem-act > :is(select,.fv-pick) { flex:1 1 146px; min-width:0 }
+.ui-dialog .mem-act .btn { min-height:var(--ui-hit) }
+.ui-dialog .modal-head { overflow-wrap:anywhere; max-height:25dvh; overflow:auto }
+.ui-dialog .modal-actions { padding-bottom:max(var(--vertical),env(safe-area-inset-bottom,0px)) }
+.ui-dialog .modal-actions > :not(.btn) { min-width:0 }
+.ui-dialog .modal-body :is(select.ctl,.fv-pick-btn) { max-width:100% }
+@media(max-width:420px) {
+  .ui-dialog .mem-act > :is(.btn,select,.fv-pick) { flex-basis:100% }
+}
+@media(max-height:480px) {
+  .modal.ui-dialog { --edge:8px; --vertical:8px }
+  .ui-dialog .modal-body { padding-block:12px }
+}
+
+/* 共用文稿的紧凑编辑框和分集的宽编辑器共用一套滚动层。 */
+#nd-modal .modal-box:not(.wide) {
+  display:flex;flex-direction:column;max-height:100%;min-width:0;padding:0;
+}
+#nd-modal :is(#nd-head,#nd-mode-tabs) { flex:none }
+#nd-modal .modal-box:not(.wide) #nd-pane-manual {
+  display:flex;flex-direction:column;min-height:0
+}
+#nd-modal .modal-box:not(.wide) .modal-actions { flex:none }
+#nd-modal .modal-box:not(.wide) .modal-body { overflow:auto;min-height:0 }
+@media(max-width:640px),(max-height:480px){
+  #nd-modal { padding:10px }
+  #nd-modal .modal-box:not(.wide) .form-grid { grid-template-columns:minmax(0,1fr);gap:8px }
+  #nd-modal .modal-box:not(.wide) .form-grid > * { min-width:0;grid-column:1/-1 }
+  #nd-modal .modal-box:not(.wide) .form-grid > label { justify-self:start; padding:0 }
+}
+.modal .modal-body,.drawer .drawer-body,dialog:modal,.palette .pal-list,.row-menu,.fv-pick-list {
+  overscroll-behavior:contain
+}
+.drawer.ui-panel .drawer-panel { min-width:0; max-width:100% }
+.drawer.ui-panel .drawer-head {
+  align-items:center; padding-top:max(var(--panel-block),env(safe-area-inset-top));
+}
+.drawer.ui-panel .drawer-head > div { overflow-wrap:anywhere }
+.drawer.ui-panel .drawer-head .btn { min-width:var(--ui-hit) }
+.drawer.ui-panel .drawer-actions .btn { min-height:var(--ui-hit); white-space:normal }
+
+/* 地址栏或键盘仅改变可见区时，遮罩覆盖全屏，面板只占用仍可见的部分。 */
+.modal:not(#job-modal,.pcost-dialog), .drawer.ui-panel, #palette, dialog.bd-dialog.ui-panel {
+  inset-block:var(--layer-top,0px) var(--layer-bottom,0px)
+}
+.modal:not(#job-modal,.pcost-dialog) > .modal-box { max-height:100% }
+#palette { padding-block:clamp(8px,calc(var(--layer-height,100dvh) * .14),160px) 12px }
+#palette .pal-box { display:flex; flex-direction:column; max-height:100%; min-width:0 }
+#palette-input { flex:none; font-size:16px }
+#palette .pal-list { min-height:0 }
+#palette .pal-item { min-width:0; overflow-wrap:anywhere; min-height:var(--ui-hit) }
+:root[data-layer-tight] #palette { padding-block:6px }
+:root[data-layer-tight] #palette-input { padding-block:8px }
+/* 极短窗口容不下固定首尾时整张卡片滚动，避免把可编辑区域挤成零高。 */
+:root[data-layer-tight] .modal:not(#job-modal,.pcost-dialog) > .modal-box,
+:root[data-layer-tight] .ui-panel .bd-form {
+  overflow-y:auto; overscroll-behavior:contain; scroll-padding-block:8px
+}
+:root[data-layer-tight] .modal:not(#job-modal,.pcost-dialog) > .modal-box > .modal-body,
+:root[data-layer-tight] .ui-panel:not(#job-modal,.pcost-dialog) .ui-panel-body,
+:root[data-layer-tight] #nd-modal #nd-box > :is(#nd-pane-manual,#nd-pane-ai) { flex:none }

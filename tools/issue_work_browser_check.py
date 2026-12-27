@@ -13,6 +13,13 @@ window.fetch = (input, init) => {
   if (init?.method==='PATCH' && path.includes('/review-issues/')) {
     window.patches.push({path, body:JSON.parse(init.body)});
   }
+  if (window.changeRevision && path.endsWith('/issue-work')) {
+    return send(input,init).then(async response=>{
+      const data=await response.json();
+      for(const item of data.items) item.issue.revision++;
+      return Response.json(data);
+    });
+  }
   return send(input, init);
 };
 window.pixels = () => qa('.iw-compare video').map(video=>{
@@ -22,6 +29,7 @@ window.pixels = () => qa('.iw-compare video').map(video=>{
 });
 """
 MUTATIONS = {
+    "pinned": ("studio/replacement.js", "if (b.job_id !== c.job_id)", "if (false)", "识别已签候选与工作版冲突"),
     "scope": ("issue-work-view.js", "t.suggested ? 'checked' : ''", "t.available ? 'checked' : ''",
               "按问题时间推荐镜头"),
     "resolve": ("review-issues.js", "!item.dispatched || item.resolved_at ? `<button",
@@ -216,7 +224,40 @@ def check(c, token, out):
     assert progress(multi)["verification"] is None
     open_dialog(multi)
     assert c.eval(f"visible(q('{card} [data-iw-compose]')) && !q('{card} [data-iw-compare]')"), "待合成不可复核"
+    # 把第一镜锁回已签原片，另一个工作版仍正确。必须按镜区分冲突，不能笼统报已签。
+    def pin_original(active):
+        current = api(f"/api/shots/{shots[0]}/workbench?job_id={old[0]}")
+        clip = next(x for x in current["videos"]["jobs"] if x["job_id"] == old[0])
+        selection = {"job_id": old[0], "artifact_index": clip["media_index"],
+                     "artifact_version": clip["artifact_version"], "review_id": clip["review_id"]}
+        api(f"/api/shots/{shots[0]}/cut", "PUT",
+            {"expected_revision": current["setting"]["revision"], "selection": selection if active else None})
+
+    pin_original(True)
+    click(f"{card} [data-iw-compose]")
+    wait("qa('[data-cp-replacements] tbody tr').length===2", "原片与工作版、替换片关联")
+    cells = c.eval("qa('[data-cp-replacements] tbody tr').map(tr=>[...tr.cells].map(td=>td.innerText))")
+    print("换片读取", cells, flush=True)
+    assert cells[0][1:4] == [f"#{jid} · 第 1 件" for jid in (old[0],old[0],first)], cells
+    assert cells[1][1:4] == [f"#{jid} · 第 1 件" for jid in (old[1],second,second)], cells
+    assert "其他作业" in cells[0][-1] and "文件一致" in cells[1][-1], "识别已签候选与工作版冲突"
+    bc.capture(c,out,"换片冲突")
+    pin_original(False)
+    click("[data-check-files]")
+    wait("qa('[data-cp-replacements] tbody td:last-child').filter(el=>el.innerText.includes('文件一致')).length===2",
+         "重新读取两镜工作版")
+    c.eval("window.changeRevision=true")
+    click("[data-check-files]")
+    wait("!q('[data-check-files]').disabled", "重新核对清单修订")
+    assert c.eval("""!q('[data-cp-replacements] [data-fix-shot]') &&
+          q('[data-cp-replacements] [role=status]').textContent.includes('已变化') &&
+          !q('[data-cp-replacements]').innerText.includes('文件一致')"""), "修订已变不可沿用旧候选"
+    c.eval("window.changeRevision=false")
+    click("[data-cp-cancel]")
+    wait(f"visible(q('{card} [data-iw-compose]'))", "取消返回原问题")
+    assert progress(multi)["verification"] is None
     click(".iw-dialog [data-iw-close]")
+    open_review(original, multi)
     complete = compose([first, second, old[2]])
     assert len({original, partial, complete}) == 3
     ready = progress(multi)

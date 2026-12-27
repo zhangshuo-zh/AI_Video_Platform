@@ -31,7 +31,6 @@ from agents_pkg.executor import (
     _fail_run,
     _ingest_plan,
     _mark_plan_failed,
-    _parse_time,
     _record_error,
     _tick_run,
     _verify_and_succeed,
@@ -51,6 +50,9 @@ from agents_pkg.planner import (
 )
 from agents_pkg.views import (
     _approval_route,
+    _parse_time,
+    approval_expired,
+    pending_page,
     _event_view,
     _job_brief,
     _job_label,
@@ -134,6 +136,8 @@ __all__ = [
     "parse_plan",
     "pause",
     "pending_approvals",
+    "pending_page",
+    "approval_expired",
     "plan_estimate",
     "plan_prompt",
     "plan_route",

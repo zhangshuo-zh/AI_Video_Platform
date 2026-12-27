@@ -29,18 +29,6 @@ export function bindProjectArt(root, signal) {
   root.querySelectorAll('.prep-mark img').forEach(finish);
 }
 
-/** 上方已展示当前项目。沿用工作台返回的最近打开顺序，未打开过的项目排在末尾。 */
-export function recentProjects(projects, currentId) {
-  const recent = projects.filter(p => p.id !== currentId).slice(0, 4);
-  if (!recent.length) return '';
-  return `<section class="prep-recent"><div class="prep-line"><h2>最近项目</h2>
-    <button class="btn sm" data-go="projects">全部项目 →</button></div>
-    <div class="prep-strip">${recent.map(p => `<button type="button" data-recent="${p.id}" title="${esc(p.name)}">
-      ${projectMark(p)}<span><b>${esc(p.name)}</b>
-      <small>${p.episode_count ? '文稿定稿 ' + p.episode_done + ' / ' + p.episode_count + ' 集' : '暂无分集'} · ${p.shot_count} 镜</small></span>
-      <span aria-hidden="true">→</span></button>`).join('')}</div></section>`;
-}
-
 export function archiveImpact(rows, currentId) {
   return `<ul class="prep-impact">${rows.map(p => `<li>${esc(p.name)} · ${p.episode_count} 集 · ${p.shot_count} 镜 · ${p.asset_count} 项资产
     ${p.id === currentId ? ' · 当前项目将切换' : ''}${p.status === 'archived' ? ' · 已归档' : ''}</li>`).join('')}</ul>`;

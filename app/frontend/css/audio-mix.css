@@ -1,0 +1,91 @@
+/* 混音轨道按真实时长绘制。短音不扩大到相邻片段，由清单提供等效的大按钮。 */
+.au-desk .au-timeline { font-variant-numeric:tabular-nums; --mix-stroke:var(--accent) }
+.au-desk .au-timeline header { gap:8px 12px; align-items:center; padding-bottom:6px }
+.au-desk .au-timeline .mix-filters { display:flex; flex-wrap:wrap; gap:5px }
+.au-timeline .mix-filters button:enabled::after { content:""; display:inline-block; width:6px; height:6px;
+  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-1px) rotate(45deg) }
+.au-timeline .mix-filters button[aria-expanded=true]::after { transform:translateY(2px) rotate(225deg) }
+.au-timeline .mix-filters button[aria-expanded=true] { border-color:var(--accent); background:var(--accent-soft); color:var(--accent) }
+.au-timeline [data-mix-filter=issues]:enabled,.au-timeline .mix-warning,.au-modal .mix-warning { color:var(--warn) }
+.au-timeline .au-tools label { display:flex; gap:6px; align-items:center; white-space:nowrap }
+.au-desk .au-timeline .au-tools #au-start { width:102px }
+.au-desk .au-timeline .au-tools button:disabled { color:var(--ink-2); border-color:var(--line); background:var(--panel-2) }
+.au-timeline [data-mix-status]:empty { display:none }
+.au-timeline [data-mix-status]:not(:empty),.au-timeline>.mix-warning { padding:5px 0 10px; font-size:13px }
+.au-timeline .au-scale>div { margin:0 }
+.au-timeline .mix-ruler { margin-inline-start:var(--head); display:flex; align-items:center }
+.au-timeline .mix-ruler input { display:block; margin:0; height:24px; min-width:0; width:100%; accent-color:var(--mix-stroke); cursor:ew-resize }
+.au-timeline .au-stack[data-lane=narration] { --paint:var(--ink); --tray:var(--panel) }
+.au-timeline .au-stack button.mix-focus { border-color:var(--paint); border-width:2px }
+.au-timeline .au-stack button.mix-cut { border-right:4px dashed var(--warn) }
+.au-timeline .au-stack button.mix-cut:after { content:""; position:absolute; inset:0 0 0 auto; width:8px;
+  background:repeating-linear-gradient(-45deg,transparent 0 3px,var(--warn) 3px 5px) }
+.au-timeline .au-stack button:focus-visible { outline-offset:-2px; z-index:3 }
+.au-timeline .au-stack button.au-empty { inset-inline-start:0; max-width:100% }
+.au-timeline .au-stack button:is([data-cue],[data-level]) { container-type:inline-size }
+@container (max-width:96px) {
+  .au-timeline [data-level] .mix-unit { display:none }
+}
+@container (max-width:49px) {
+  .au-timeline [data-cue] span { display:none }
+}
+@container (max-width:23px) {
+  .au-timeline [data-level] span { display:none }
+}
+.au-timeline footer strong { display:inline-block; margin-right:1em; color:var(--ink); font-weight:600 }
+.au-timeline #mix-clips { margin-block:6px 10px; max-height:clamp(130px,25dvh,270px); overflow:auto; overscroll-behavior:contain;
+  background:var(--panel-2); border:1px solid var(--line); border-radius:8px }
+.au-timeline [data-mix-row] { display:grid; grid-template-columns:minmax(0,1fr) 200px auto auto; gap:6px 14px;
+  align-items:center; padding:7px 12px; font-size:13px }
+.au-timeline [data-mix-row] + [data-mix-row] { border-top:1px solid var(--line) }
+.au-timeline [data-mix-row] div { min-width:0 }
+.au-timeline [data-mix-row] strong { display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+.au-timeline [data-mix-row] small { display:block }
+.au-timeline [data-mix-row] button:last-child { grid-column:4 }
+.au-modal:has(.mix-text) #au-title { overflow-wrap:anywhere }
+.au-modal .mix-times { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:10px; gap:6px;
+  background:var(--panel-2); border-radius:8px; font-size:13px; color:var(--ink-2); text-align:center }
+.au-modal .mix-times b { display:block; color:var(--ink); font-variant-numeric:tabular-nums; font-weight:600 }
+.au-modal:has(.mix-text) .modal-body { grid-template-columns:minmax(0,1fr) }
+.au-modal :is(.mix-step,.mix-gain) { display:grid; gap:6px; grid-template-columns:minmax(0,1fr) repeat(3,auto); align-items:center }
+.au-modal .mix-gain { grid-template-columns:minmax(0,1fr) 96px auto }
+.au-modal :is(.mix-step,.mix-gain) :is(input,.ctl) { margin:0; width:100%; min-width:0; font-variant-numeric:tabular-nums; accent-color:var(--accent) }
+.au-modal .mix-gain input[type=range] { height:34px; cursor:ew-resize }
+.au-modal .mix-gain input[type=range]:disabled { cursor:default }
+.au-modal :is(.mix-step,.mix-gain) label { grid-column:1/-1; font-weight:600 }
+.au-modal #mix-fit { font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+@media (max-width:980px) {
+  .au-desk .au-timeline header .au-tools { margin-left:0 }
+  .au-desk .au-timeline :is(.btn.sm,.ctl) { min-height:40px }
+  .au-timeline .mix-ruler input { height:38px }
+  .au-timeline .au-stack>div { height:39px }
+}
+@media (max-width:680px) {
+  .au-desk .au-timeline header { gap:7px 10px }
+  .au-desk .au-timeline :is(.au-tools,.mix-filters) { width:100%; display:grid; gap:6px }
+  .au-desk .au-timeline .mix-filters { grid-template-columns:1fr 1fr 1.22fr }
+  .au-desk .au-timeline .mix-filters .btn { padding-inline:4px; min-width:0; white-space:normal }
+  .au-desk .au-timeline .au-tools { grid-template-columns:auto minmax(0,1fr) }
+  .au-desk .au-timeline .au-tools label { justify-content:end; min-width:0 }
+  .au-desk .au-timeline .au-tools #au-start { min-width:0; max-width:100%; width:112px }
+  .au-timeline .au-tools [data-mix-listen] { grid-column:1/-1 }
+  .au-timeline .au-scale>div { gap:3px; overflow-wrap:normal; font-size:12px }
+  .au-timeline [data-mix-row] { grid-template-columns:minmax(0,1fr) auto; gap:4px 6px; padding:9px }
+  .au-timeline [data-mix-row]>div { grid-column:1 }
+  .au-timeline [data-mix-row] button { grid-column:2; grid-row:1 }
+  .au-timeline [data-mix-row] button:last-child { grid-column:2; grid-row:2 }
+  .au-timeline [data-mix-row] button:only-of-type { grid-row:1/3 }
+  .au-timeline footer strong { display:block; margin:0 0 4px }
+  .au-modal :is(.mix-step,.mix-gain) :is(.ctl,.btn.sm,input) { min-height:42px }
+  .au-modal :is(.mix-step,.mix-gain) .btn { padding-inline:6px }
+  .au-modal .mix-times { font-size:12px; gap:4px; padding-inline:3px }
+}
+@media (max-width:375px) {
+  .au-modal .mix-step { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .au-modal .mix-step input { grid-column:1/-1 }
+  .au-desk .au-timeline .mix-filters .btn { gap:4px }
+}
+@media (max-height:650px) {
+  .au-modal:has(.mix-text) > .modal-box > .modal-body { padding-block:8px; gap:7px }
+  .au-modal .mix-times { padding-block:6px }
+}

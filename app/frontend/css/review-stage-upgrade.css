@@ -1,0 +1,76 @@
+/* 审核播放器由试点和经典入口共用。以播放器实际宽度排按钮，兼容左侧队列和右侧签字清单。 */
+#job-review-detail .rv-stage [hidden] { display:none!important }
+#job-review-detail .rv-stage.cr-layout { gap:var(--prep-gap,16px); grid-template-columns:minmax(0,1fr) clamp(286px,22vw,395px) }
+#job-review-detail .rv-viewer.cr-preview { position:static }
+#job-review-detail .rv-viewer.cr-preview [data-ri-add]:not([hidden]) { display:inline-flex }
+#job-review-detail .rv-viewer { container:rv-viewer / inline-size; min-width:0; overflow-wrap:anywhere; gap:9px }
+#job-review-detail .rv-check { min-width:0; overflow-wrap:anywhere }
+#job-review-detail .rv-check header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px }
+#job-review-detail .rv-check h2 { margin:0; font-size:16px }
+#job-review-detail .rv-check header span { color:var(--ink-2); font-size:13px }
+.rv-stage .rv-versions { scroll-margin-top:65px }
+.rv-stage .rv-versions strong, .rv-stage .rv-monitor strong { font-size:13px; font-variant-numeric:tabular-nums }
+.rv-stage .rv-versions .btn { flex-shrink:0 }
+.rv-stage .rv-versions :is(select,.fv-pick) { flex:1 1 138px; min-height:34px }
+.rv-stage :is(.rv-versions,.rv-frames) :is(.fv-pick-btn,select) { max-width:100%; min-width:0; font-size:13px }
+.rv-stage :is(.rv-versions,.rv-frames) .fv-pick-btn { display:block; text-overflow:ellipsis }
+.rv-stage .rv-versions [data-rv-quick] { border-color:var(--accent); color:var(--accent); background:var(--accent-soft) }
+.rv-stage .rv-monitor { gap:6px; padding:6px 8px }
+.rv-stage .rv-monitor [aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--accent-soft) }
+.rv-stage .rv-viewer [data-rv-screen] { gap:4px; overflow:hidden; border-radius:var(--r-ctl); isolation:isolate; background:var(--media-bg) }
+.rv-stage .rv-viewer [data-rv-screen]>div { border-radius:0; min-height:0 }
+.rv-stage .rv-viewer .rv-pair>[data-rv-other]::after { left:auto; right:8px }
+.rv-stage .rv-viewer .rv-wipe { grid-template-columns:minmax(0,1fr) }
+.rv-stage .rv-wipe>div { grid-area:1/1 }
+.rv-stage .rv-wipe>[data-rv-other] { pointer-events:none; clip-path:inset(0 0 0 var(--rv-divider)) }
+.rv-stage [data-rv-divider] { display:none }
+.rv-stage:not(.rv-editing) .rv-wipe:not(.rv-short) [data-rv-divider] { display:grid; place-items:center; position:absolute; inset:0 auto 0 var(--rv-divider); width:44px; transform:translateX(-50%); touch-action:none; cursor:ew-resize; user-select:none }
+.rv-stage [data-rv-divider]::before { content:""; background:white; width:2px; box-shadow:0 0 10px #000; position:absolute; inset:0 auto 0 21px }
+.rv-stage [data-rv-divider]::after { content:"↔"; position:relative; color:white; border:1px solid white; width:28px; height:28px; line-height:26px; text-align:center; font-size:17px; background:#101720c9; border-radius:50% }
+.rv-stage .rv-wipe.rv-short>[data-rv-other] { visibility:hidden }
+.rv-stage .rv-short>[data-rv-other] video { visibility:hidden }
+.rv-stage .rv-short>[data-rv-other]::before { content:"B 已结束"; position:absolute; inset:0; display:grid; place-items:center; color:#fff }
+.rv-stage .rv-frames, .rv-stage .rv-frame-step, .rv-stage .rv-strip, .rv-stage .rv-media-meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; min-width:0 }
+.rv-stage .rv-strip { color:var(--ink-2); font-weight:600; font-size:13px; margin:0 4px }
+.rv-stage .rv-strip input { flex:1; margin:0; min-width:0; cursor:ew-resize; accent-color:var(--accent) }
+.rv-stage .rv-media-meta { font-size:13px; color:var(--ink-2); justify-content:space-between; font-variant-numeric:tabular-nums }
+.rv-stage .rv-ended { color:var(--warn) }
+.rv-stage .rv-ended::after { content:" · 已结束" }
+.rv-stage .rv-frames { margin-top:8px; font-variant-numeric:tabular-nums; gap:6px }
+.rv-stage .rv-frames :is(.ctl,.fv-pick,.fv-pick-btn) { width:auto; min-width:0; min-height:32px }
+.rv-stage .rv-frames :is(.ctl,.fv-pick-btn) { padding-block:3px }
+.rv-stage .rv-frames output { font-size:13px; white-space:nowrap }
+.rv-stage .rv-frame-step { gap:4px }
+.rv-stage .rv-retry { color:var(--warn); padding:10px; border:1px solid currentColor; border-radius:var(--r-ctl) }
+.rv-stage [data-rv-message]:empty, .rv-stage [data-rv-b-meta]:empty, .rv-stage [data-rv-range]:empty { display:none }
+.rv-stage.rv-editing [data-rv-other], .rv-stage.rv-editing [data-rv-b-meta], .rv-stage.rv-editing [data-rv-wipe], .rv-stage.rv-editing .rv-wipe::after { display:none }
+.rv-stage.rv-editing .rv-viewer .rv-pair { grid-template-columns:minmax(0,1fr) }
+@media(max-width:1130px) {
+  #job-review-detail .rv-stage.cr-layout { grid-template-columns:minmax(0,1fr) }
+}
+@container rv-viewer (max-width:520px) {
+  .rv-stage .rv-frames { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,106px) minmax(0,77px) }
+  .rv-stage .rv-frame-step { grid-column:1/-1; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) }
+  .rv-stage .rv-frames output { white-space:normal }
+  .rv-stage .rv-frames :is(.fv-pick,.fv-pick-btn,.ctl) { width:100%; min-width:0 }
+  .rv-stage .rv-monitor { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .rv-stage .rv-monitor [data-rv-close] { grid-row:1; grid-column:3 }
+  .rv-stage .rv-monitor:has([data-rv-split][hidden]) strong { grid-column:span 2 }
+  .rv-stage .rv-versions { gap:6px }
+  .rv-stage .rv-versions :is(.fv-pick,.ctl) { width:100%; max-width:100%; min-width:0 }
+  .rv-stage .rv-versions:has([data-rv-quick]:not([hidden])) :is(.fv-pick,.ctl) { flex-basis:100% }
+  .rv-stage .rv-versions:has([data-rv-quick][hidden]) :is(.fv-pick,.ctl) { flex-basis:55% }
+  .rv-stage .rv-versions [data-rv-quick] { margin-left:auto }
+  .rv-stage .rv-versions .btn:not([data-rv-quick]) { flex:1 1 auto }
+}
+@container rv-viewer (max-width:440px) {
+  .rv-stage .rv-viewer .rv-pair:not(.rv-wipe) { grid-template-columns:minmax(0,1fr) }
+  .rv-stage .rv-frames .btn, .rv-stage .rv-monitor .btn { padding-inline:4px; min-height:40px }
+  .rv-stage .rv-frames .fv-pick-btn { padding-inline:6px 22px; min-height:40px }
+  .rv-stage .rv-frames :is(select,.fv-pick) { min-height:40px }
+  .rv-stage .rv-strip input { min-height:28px }
+}
+@container rv-viewer (max-width:320px) {
+  .rv-stage .rv-frames output { grid-column:1/-1; justify-self:center; margin:0 }
+  .rv-stage .rv-frames { grid-template-columns:1fr 1fr }
+}

@@ -6,6 +6,7 @@ export function storyboardShots(shots) {
     const preview = s.job_summary?.preview;
     return { id: s.id, seq: s.seq, summary: s.summary, assets: s.continuity_assets,
       startMs: s.trim_in_ms, endMs: s.trim_out_ms, transition: s.transition,
+      duration: s.duration, revision: s.revision, artifactVersion: preview?.artifact_version,
       stale: s.source_stale, jobId: preview?.job_id, mediaIndex: preview?.index,
       image: preview?.capability === 'image', missing: !preview };
   });
@@ -21,7 +22,7 @@ export function compositionShots(comp) {
     return { id: s.shot_id, seq: s.seq, summary: s.summary, assets: s.continuity_assets,
       startMs, endMs: i + 1 === blocks.length && !fade ? 0 : until,
       missing: !s.duration_ms || startMs >= until, transition: s.transition,
-      jobId: s.video?.job_id, still: s.video?.media_kind === 'image' };
+      jobId: s.video?.job_id, still: s.video?.media_kind === 'image', sourceMedia: s.video };
   });
 }
 

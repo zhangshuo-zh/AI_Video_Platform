@@ -35,7 +35,7 @@ MUTATIONS = (
     ("shot-desk.js", "shots[index + 1]", "shots[index + 2]", "逐镜定位"),
     ("shot-desk.js", "event.target.closest('input,select,textarea,video,audio,",
      "event.target.closest('input,select,video,audio,", "输入保护"),
-    ("views/shot-workbench.js", "checks.innerHTML = checklistHtml(next, { compact: true });",
+    ("views/shot-workbench.js", "checks.innerHTML = checklistHtml(next, { compact: true, meter: true });",
      "renderView('shot'); return;", "清单保留播放器"),
     ("views/shot-workbench.js", "versionPosition(reviewVideo, scope, target)", "null", "镜头换版保留播放位置"),
 )
@@ -144,10 +144,14 @@ def check(c, token, shots, out=None):
         c.eval("q('#sw-review-version').selectedIndex=1;q('#sw-review-version').dispatchEvent(new Event('change'))")
     wait("visible(q('#sw-review-note')) && q('#sw-review-target video').readyState>=2", "指定版本可播放")
     c.eval("""window.note=q('#sw-review-note'); note.value='镜头二草稿';note.dispatchEvent(new Event('input'));
-      note.focus();window.player=q('#sw-review-target video');player.currentTime=0.7""")
+      note.focus();window.player=q('#sw-review-target video');player.currentTime=0.7;
+      window.editRoute=location.hash;
+      window.arrowClicks=0;
+      q('[data-step=next]').addEventListener('click',()=>window.arrowClicks++,{once:true})""")
     press(c, "ArrowRight")
     c.eval("new Promise(r=>setTimeout(r,220))")
-    assert c.eval("note.isConnected && document.activeElement===note"), "输入保护"
+    assert c.eval(f"""note.isConnected && document.activeElement===note && editRoute===location.hash &&
+      !window.arrowClicks && q('[aria-current=step]')?.dataset.jump==='{shots[1][0]}'"""), "输入保护"
     click("[data-check][data-state=pass]")
     wait("visible(q('[data-check].primary')) && player.isConnected && player.currentTime>0.6"
          " && note.value==='镜头二草稿'", "清单保留播放器")
@@ -173,7 +177,7 @@ def check(c, token, shots, out=None):
     press(c, "Escape")
     wait("q('#sw-modal').hidden", "退出设定")
     c.eval("q('.sw-other-sections').open=false; q('#view-root').scrollTop=0; window.scrollTo(0,0)")
-    for width, height in [(1440, 900), (390, 844)]:
+    for width, height in [(1440, 900), (1280, 800), (320, 568), (390, 844)]:
         c.cmd("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=width < 500)
         for theme in ["day", "night"]:
             for _ in range(3):
@@ -193,12 +197,42 @@ def check(c, token, shots, out=None):
                   return (meta.left>=tab.right || meta.top>=tab.bottom)
                     && rect('#ep-pick').bottom<=rect('.topbar').bottom;
                 })()"""), (width, theme, panel, "标签或顶栏被遮挡")
+                if panel == "review":
+                    if width <= 390:
+                        assert c.eval("""parseFloat(getComputedStyle(q('.sd-version label')).fontSize)>0""")
+                        tree = c.cmd("Accessibility.getFullAXTree")["nodes"]
+                        assert any(not item.get("ignored") and item.get("role",{}).get("value") in ("combobox","button")
+                                   and item.get("name",{}).get("value")=="审核版本" for item in tree), (width,theme,"版本选择器无名称")
+                    assert c.eval("""(() => {
+                      const video=q('#sw-review-target video').getBoundingClientRect();
+                      if(video.top<q('.topbar').getBoundingClientRect().bottom || video.bottom>innerHeight ||
+                          video.width<200 || video.height<100 || !q('#sw-review-target .sd-rail')) return false;
+                      const checks=[...document.querySelectorAll('#sw-checks [data-state=pass]')];
+                      return checks.length && (innerWidth<960 || checks.every(b=>{
+                        const r=b.getBoundingClientRect();
+                        return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                      }));
+                    })()"""), (width, theme, "审核首屏与核对按钮")
                 if out:
                     if panel == "review":
                         assert bc.wait_for(c, "q('#sw-review-target video').readyState>=2")
                     (out / f"{width}-{theme}-{panel}.png").write_bytes(
                         base64.b64decode(c.cmd("Page.captureScreenshot", format="png")["data"]))
             print(f"通过 · {width} {theme} 两面板无横向溢出", flush=True)
+    # 保持同一版切到窄屏。让短摘要变成长摘要，检查箭头显隐没有使行宽反复变化。
+    c.eval("""window.originalSummary=q('.sd-summary span').textContent;
+      q('.sd-summary span').textContent='同镜长摘要'.repeat(20)""")
+    wait("visible(q('.sd-summary'))", "短摘要溢出后可展开")
+    click(".sd-summary")
+    assert c.eval("""q('.sd-summary').getAttribute('aria-expanded')==='true' &&
+      q('.sd-summary span').scrollHeight<=q('.sd-summary span').clientHeight+1""")
+    click(".sd-summary")
+    c.eval("q('.sd-summary span').textContent=originalSummary")
+    wait("q('.sd-summary').disabled", "短摘要恢复")
+    click("[aria-controls=sw-create]")
+    assert c.eval("document.activeElement.id==='sw-copy-video-prompt' && q('#sw-create').getBoundingClientRect().top<innerHeight")
+    c.eval("window.scrollTo(0,0)")
+    assert not c.eval("window.__errs"), c.eval("window.__errs")
     # 新增一条已审核视频。旧退回版本的意见不能串入新版，切回仍应在。
     from tests.test_m3_features import _make_approved_video
 

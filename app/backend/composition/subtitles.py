@@ -145,6 +145,13 @@ def project_srt(project_id: int, path: str, total_ms: int) -> str:
     return timed_text(project_cues(project_id, path), total_ms)
 
 
+def end_limit(metrics: dict) -> int:
+    """字幕不能超出画面或容器。旧质检可能只记录了容器时长。"""
+    container = metrics.get("duration_ms") or 0
+    picture = metrics.get("video_duration_ms") or container
+    return min(picture, container) if container else picture
+
+
 def timed_text(cues: list[dict], total_ms: int, *, vtt: bool = False) -> str:
     """工程字幕和交付版转换共用毫秒时间轴，保留正文中的标点。"""
     def stamp(ms):

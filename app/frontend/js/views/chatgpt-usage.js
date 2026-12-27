@@ -10,7 +10,7 @@ export function chatgptUsageHtml() {
     <div class="chatgpt-usage-body">
       <div class="chatgpt-usage-toolbar">
         <p class="hint">统计本人在本平台发起的 ChatGPT 请求（含计划草案与图片反推提示词），按北京时间汇总。</p>
-        <div class="chatgpt-usage-controls">
+        <div class="chatgpt-usage-controls" data-fluid-picks>
           <label>时间<select class="ctl" data-usage-days><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select></label>
           <label>范围<select class="ctl" data-usage-scope><option value="all">我的可见项目</option><option value="current">当前项目</option></select></label>
           <button class="btn sm" data-usage-refresh>刷新统计</button>

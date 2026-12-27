@@ -87,3 +87,12 @@
   .rv-stage .rv-pair { grid-template-columns:1fr }
   .rv-transport .btn,.rv-add .btn { min-height:34px }
 }
+@media(max-width:480px) {
+  .rv-desk .rv-transport .rv-tools .btn { min-height:40px; padding-inline:2px; white-space:normal }
+  .rv-transport .rv-tools:has([data-rv-play]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .rv-transport [data-rv-time] { grid-column:span 2 }
+  .rv-transport [data-rv-time]:last-child,.rv-transport [data-rv-range] { grid-column:1/-1 }
+  .rv-transport [data-rv-range]:empty { display:none }
+  .rv-transport .rv-add { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) }
+  .rv-transport .rv-add strong { grid-column:1/-1 }
+}

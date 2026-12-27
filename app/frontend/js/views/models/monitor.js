@@ -4,23 +4,18 @@
  * 本文件由 models.js（2277 行）按子页拆出。共享底座见 ./shared.js：
  * 缓存、常量、跨子页的纯函数都在那边，这里只管本子页的渲染与交互。
  */
-import { jobJumpHtml, valRow, validationPager } from './monitor-validation.js';
+import { fieldError, restoreFieldError } from '../../ui/form-feedback.js';
+import { openModelTarget } from '../../workspace/model-links.js';
+import { jobJumpHtml, valRow, validationPager, validationScope, showEvidence, validPage } from './monitor-validation.js';
 export { validationPager } from './monitor-validation.js';
 import { api } from '../../api.js';
 import { store } from '../../store.js';
-import {
-  agoText, announce, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow,
-} from '../../util.js';
+import { agoText, announce, confirmDanger, escapeHtml } from '../../util.js';
 import { workerAlerts, takeMonitorTarget, progressText } from '../../job-alerts.js';
 import { getSub } from '../../navstate.js';
 import { gotoEntry } from '../../goto.js';
-import { HEALTH, JOB_STATUS, VAL_BADGE, VAL_KIND_LABEL } from '../../validation.js';
-import { REG_SOURCES, unitLabel } from '../../enums.js';
-import {
-  SUBS, cache, healthChip, manifestAxis, adapterOf, manifestProviders,
-  sourceLabels, sourceLabel, overviewCard, alertNotify, HISTORY_PAGE,
-  showWorkerHistory, toggleWorkerHistory,
-} from './shared.js';
+import { JOB_STATUS, VAL_KIND_LABEL } from '../../validation.js';
+import { cache, alertNotify, HISTORY_PAGE, showWorkerHistory, toggleWorkerHistory } from './shared.js';
 
 /* ================= 工作区 3 · 运行监控 ================= */
 /**
@@ -114,7 +109,12 @@ let overviewReady = false;
 let overviewRows = [];
 let logFetched = false;
 let optionStates = new Map();
-let valExtra = { provider: '', model: '', dateFrom: '', dateTo: '' };
+function validationFields(filters = {}) {
+  return { capability: filters.capability || '', backend: filters.backend || '',
+    provider: filters.provider || '', model: filters.model || '',
+    dateFrom: filters.dateFrom || '', dateTo: filters.dateTo || '' };
+}
+let valExtra = validationFields();
 let appliedFilters = {};
 let logFollowing = true;
 let logSnapshot = null;
@@ -180,8 +180,8 @@ function liveCards() {
     return `<tr>
       <td class="mono">${escapeHtml(n.worker_id || `PID ${pid}`)}</td>
       <td>${stateBadge}</td>
-      <td>${n.current_job_id ? jobJumpHtml(n.current_job_id) : '<span class="hint">空闲</span>'}</td>
-      <td class="hint">${n.heartbeat_at ? `${escapeHtml(String(n.heartbeat_at).slice(0, 16))} ${agoText(n.age_seconds)}` : n.heartbeat_state === 'missing' ? '等待心跳' : '—'}</td>
+      <td data-field="当前作业">${n.current_job_id ? jobJumpHtml(n.current_job_id) : '<span class="hint">空闲</span>'}</td>
+      <td class="hint" data-field="最近心跳">${n.heartbeat_at ? `${escapeHtml(String(n.heartbeat_at).slice(0, 16))} ${agoText(n.age_seconds)}` : n.heartbeat_state === 'missing' ? '等待心跳' : '—'}</td>
       <td class="hint">${escapeHtml(resChips(n))}</td>
       <td class="wp-op">${op}</td>
     </tr>`;
@@ -191,6 +191,8 @@ function liveCards() {
   // 连续开发攒下的死行既不影响队列、也不该每天占着面板让人分辨哪条是真的在干活。
   const allNodes = overviewRows.length ? overviewRows : (w.workers || []);
   const liveNodes = allNodes.filter((n) => n.online || n.heartbeat_state === 'missing');
+  const onlineCount = w.live_count ?? allNodes.filter(n => n.online).length;
+  const statusUnknown = monitorFreshness.failed.includes('队列 / 心跳') || w.online == null;
   const historyCount = w.history_count != null ? Number(w.history_count) : allNodes.filter((n) => !n.online).length;
   const shownNodes = showWorkerHistory ? allNodes : liveNodes;
   const workers = shownNodes.map(nodeRow).join('');
@@ -276,14 +278,15 @@ function liveCards() {
       </div>
       <span class="right">
         ${monitorFreshness.error ? '' : '<span class="chip plain">5s 自动刷新</span>'}
-        <span class="chip ${alerts.length ? 'red' : 'green'}">${alerts.length ? `${alerts.length} 条告警` : '无异常告警'}</span>
-        <span class="chip ${w.online ? 'green' : 'gray'}">${w.online ? 'worker 在线' : 'worker 未接入'}</span>
+        <span class="chip ${alerts.length ? 'red' : 'plain'}">${alerts.length} 条告警</span>
+        <span class="chip ${statusUnknown ? 'gray' : w.online ? 'green' : 'amber'}">${statusUnknown ? '心跳待确认' : w.online ? 'worker 在线' : 'worker 未接入'}</span>
       </span>
     </div>
     <div class="card-body dash-grid mc-dash-grid">
       <div><span class="grp">全机排队</span><b>${q.queued ?? '—'}</b><span class="hint">最长等待 ${escapeHtml(ageLabel(w.oldest_queued_seconds))}</span></div>
       <div><span class="grp">全机执行中</span><b>${q.running ?? '—'}</b><span class="hint">租约过期 ${w.expired_leases ?? '—'}</span></div>
-      <div><span class="grp">在线 Worker</span><b>${w.live_count ?? liveNodes.length}</b></div>
+      <div><span class="grp">在线 Worker</span><b>${statusUnknown ? '—' : onlineCount}</b>
+        ${statusUnknown || w.online ? '' : '<span class="hint ops-offline">新作业将等待执行器接入</span>'}</div>
       <div><span class="grp">全机结果待核对</span><b>${w.needs_attention ?? '—'}</b></div>
     </div>
     <div class="card-body mc-resource-strip">
@@ -294,7 +297,7 @@ function liveCards() {
       </div>
     </div>
     ${activeJobs ? `<details id="mc-running-jobs" class="card-body mc-monitor-detail"><summary id="mc-running-summary">执行中作业 · ${w.running_jobs.length}</summary><ul>${activeJobs}</ul></details>` : ''}
-    <div class="table-wrap"><table class="mc-worker-table">
+    <div class="table-wrap"><table class="mc-worker-table" data-ops="compact" aria-label="Worker 状态">
       <thead><tr><th>Worker</th><th>状态</th><th>当前作业</th><th>最近心跳</th><th>机器实况</th><th class="wp-op">操作</th></tr></thead>
       <tbody>${workers || `<tr><td colspan="6" class="hint"><div class="mc-worker-empty"><span>${
         allNodes.length ? '当前没有在线 Worker——队列将暂停推进，可在下方「Worker 进程」启动'
@@ -346,12 +349,12 @@ async function loadValidationOptions(root, field, more = false) {
   }
 }
 
-export function pageMonitor() {
+export function pageMonitor(validationTarget = {}) {
   const s = cache.stats;
   monitorFreshness = { at: '', error: '', failed: [] };
   valFilterState = '';
   valFilterKind = '';
-  valExtra = { provider: '', model: '', dateFrom: '', dateTo: '' };
+  valExtra = validationFields(validationTarget);
   appliedFilters = { ...valFilterParams() };
   valSeq += 1;
   optionStates = new Map();
@@ -369,7 +372,7 @@ export function pageMonitor() {
   <div id="mc-live">${liveCards()}</div>
   <div id="mc-ops" class="mc-ops-grid">${opsCards()}</div>
 
-  <div class="card">
+  <div class="card" id="mc-validation" tabindex="-1" aria-label="验证记录">
     <div class="card-head">
       <div style="display:flex;align-items:center">
         <h2>最近验证留痕</h2>
@@ -377,7 +380,7 @@ export function pageMonitor() {
           <span class="help-icon">?</span>
           <span class="tip-pop tip-right">
             <span class="tip-title">验证记录与模型统计边界</span>
-            <div class="tip-desc">登记 ${s.registered_total} · 可用 ${s.available_total} · 需要看一眼 ${s.needs_attention}。仅支持真实调用或产物验收记录追加，只增不改。</div>
+            <div class="tip-desc">登记 ${s.registered_total} · 可用 ${s.available_total} · 需要看一眼 ${s.needs_attention}。各类验证记录只增不改。</div>
             <ul class="tip-list">
               <li><b>只增不改</b>：验证记录属于防篡改证据链，密钥不进记录，每页最多 ${HISTORY_PAGE} 条。</li>
               <li><b>按 provider/model 聚合成本：不支持</b>（cost_summary 按币种×能力×状态聚合）。</li>
@@ -391,7 +394,8 @@ export function pageMonitor() {
         <span class="mc-val-pager">${validationPager()}</span>
       </div>
     </div>
-    <div class="mc-val-tools mc-val-filterbar">
+    ${validationScope(appliedFilters)}
+    <div class="mc-val-tools mc-val-filterbar" data-fluid-picks>
       <select class="ctl sm" id="mc-val-filter-state" aria-label="按结果筛选">
         <option value="">全部结果</option>
         <option value="bad">仅异常 / 未通过</option>
@@ -406,18 +410,19 @@ export function pageMonitor() {
       <select class="ctl sm" id="mc-val-model" aria-label="模型筛选">${validationSelectOptions('model', '全部模型')}</select>
       <button type="button" class="btn xs" id="mc-val-more-model" hidden>更多模型</button>
       <span class="hint" id="mc-val-options-status"></span>
-      <span class="hint">日期（含起止日）</span>
-      <input class="ctl sm" type="date" id="mc-val-from" aria-label="开始日期">
-      <input class="ctl sm" type="date" id="mc-val-to" aria-label="结束日期">
-      <button class="btn xs" id="mc-val-apply">应用筛选</button>
+      <div class="mc-val-dates">
+        <span class="hint">日期（含起止日）</span>
+        <input class="ctl sm" type="date" id="mc-val-from" aria-label="开始日期">
+        <input class="ctl sm" type="date" id="mc-val-to" aria-label="结束日期">
+        <button class="btn xs" id="mc-val-apply">应用筛选</button>
+      </div>
       </div></details>
       <button class="btn xs" id="mc-val-reset">重置</button>
       <span class="mc-val-applied"></span>
     </div>
     <div class="table-wrap mc-val-scroll"><table>
       <thead><tr><th>出处</th><th>结果</th><th>槽位</th><th>作业</th><th>说明</th><th>时间</th></tr></thead>
-      <tbody id="mc-val-rows">${(cache.validations?.items || []).map(valRow).join('')
-        || '<tr><td colspan="6" class="hint">还没有验证记录</td></tr>'}</tbody>
+      <tbody id="mc-val-rows"></tbody>
     </table></div>
   </div>`;
 }
@@ -561,7 +566,7 @@ function workerProcessCard() {
         <div class="wp-inline wp-ctrl-group">
           <span class="wp-seg">
             <label for="mc-wp-count" class="wp-bar-label">新增</label>
-            <input class="inp" type="number" id="mc-wp-count" min="1" max="8" value="1">
+            <input class="inp" type="number" id="mc-wp-count" min="1" max="8" value="1" inputmode="numeric" step="1" required title="新增 1 至 8 个 Worker">
             <button class="btn primary" id="mc-wp-start">启动</button>
           </span>
           <button class="btn danger" id="mc-wp-stop">全部停止</button>
@@ -578,13 +583,14 @@ function workerProcessCard() {
             <span class="wp-bar-label">守护</span>
             ${staleLabel('守护')}
             <label class="switch-ui switch-green" title="worker 掉了自动补起">
-              <input type="checkbox" id="mc-daemon-on" ${daemonOn ? 'checked' : ''}>
+              <input type="checkbox" id="mc-daemon-on" aria-label="启用 Worker 守护" ${daemonOn ? 'checked' : ''}>
               <span class="switch-slider"></span>
             </label>
           </span>
           <span class="wp-seg">
             <span class="hint">补至</span>
-            <input class="inp" type="number" id="mc-daemon-desired" min="0" max="8"
+            <input class="inp" type="number" id="mc-daemon-desired" min="0" max="8" step="1" inputmode="numeric"
+                   title="0 到 8 的整数，停止输入后自动保存" aria-describedby="mc-daemon-msg"
                    value="${d.desired != null ? d.desired : 1}" aria-label="期望在线个数">
             <span class="hint">个</span>
             <button type="button" class="btn xs" id="mc-daemon-sync" title="将期望在线数同步为当前受管数量并保存">对齐当前</button>
@@ -619,6 +625,11 @@ function workerProcessCard() {
 
 async function refreshWorkerProcess(root, action, payload) {
   if (operationBusy || (!overviewReady && action !== 'start')) return;
+  const countInput = root.querySelector('#mc-wp-count');
+  const count = payload?.count ?? countInput?.valueAsNumber;
+  if (action === 'start' && (!Number.isInteger(count) || count < 1 || count > 8)) {
+    return fieldError(countInput, '新增数量请填 1 至 8 的整数。', root.querySelector('#mc-wp-msg'));
+  }
   operationBusy = true;
   mutationVersion += 1;
   syncOperationButtons(root);
@@ -659,8 +670,6 @@ async function refreshWorkerProcess(root, action, payload) {
         : action === 'clean' ? '正在复查并清理残留登记…' : '正在停止（可能中断当前作业）…');
     let out;
     if (action === 'start') {
-      const raw = payload?.count ?? root.querySelector('#mc-wp-count')?.value;
-      const count = Math.max(1, Math.min(8, Number(raw) || 1));
       out = await api.startWorkers({ count });
     } else if (action === 'restart') {
       const stopped = await api.stopWorker(false);
@@ -694,17 +703,23 @@ async function refreshWorkerProcess(root, action, payload) {
   }
 }
 
+const daemonHint = '期望在线数请填 0 至 8 的整数，当前修改尚未保存。';
+
 async function saveDaemon(root) {
   clearTimeout(daemonDebounceTimer);
   daemonDebounceTimer = null;
   if (operationBusy) return;
+  const input = root.querySelector('#mc-daemon-desired');
+  if (!input) return;
+  const desired = input.valueAsNumber;
+  if (!Number.isInteger(desired) || !input.validity.valid) {
+    return fieldError(input, daemonHint, root.querySelector('#mc-daemon-msg'));
+  }
   operationBusy = true;
   mutationVersion += 1;
   syncOperationButtons(root);
   const submitted = { ...(drafts.get(root) || {}) };
   const enabled = !!root.querySelector('#mc-daemon-on')?.checked;
-  const desired = Math.max(0, Math.min(8, Number(
-    root.querySelector('#mc-daemon-desired')?.value) || 0));
   setMsg(root, 'mc-daemon-msg', '正在保存…');
   try {
     cache.workerDaemon = await api.setWorkerDaemon({ enabled, desired });
@@ -795,12 +810,16 @@ function repaintLive(root) {
   if (ops && monitorMarkup.get(ops) !== html) {
     const focusedId = ops.contains(document.activeElement) ? document.activeElement.id : null;
     const details = [...ops.querySelectorAll('details[id]')].map((el) => [el.id, el.open]);
+    // type=number 的不完整输入（如单独的负号）读到的是空串，须保留原输入节点。
+    const incomplete = [...ops.querySelectorAll('input[type=number]')].filter(el => el.validity.badInput);
     ops.innerHTML = html;
     monitorMarkup.set(ops, html);
     details.forEach(([id, open]) => { const el = document.getElementById(id); if (el) el.open = open; });
     bindWorkerProcess(root);
     bindConcurrency(root);
     restoreDrafts(root);
+    for (const el of incomplete) ops.querySelector('#' + el.id)?.replaceWith(el);
+    restoreFieldError(ops);
     syncOperationButtons(root);
     const logList = root.querySelector('.wp-loglist');
     if (logList) logList.scrollTop = logFollowing ? logList.scrollHeight : logScroll;
@@ -842,16 +861,22 @@ function bindWorkerProcess(root) {
     saveDaemon(root);
   });
   const desiredEl = root.querySelector('#mc-daemon-desired');
+  const panelScope = root.querySelector('#mc-ops');
   desiredEl?.addEventListener('input', () => {
     clearTimeout(daemonDebounceTimer);
     daemonDebounceTimer = null;
     const raw = String(desiredEl.value || '').trim();
+    if (!desiredEl.validity.valid) {
+      setMsg(root, 'mc-daemon-msg', daemonHint);
+      return;
+    }
+    setMsg(root, 'mc-daemon-msg', '');
     if (raw === '') return;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0 || n > 8) return;
     daemonDebounceTimer = setTimeout(() => {
       daemonDebounceTimer = null;
-      if (root.isConnected) saveDaemon(root);
+      // 同页轮询可能重绘输入框。只允许原监控区内仍显示同一份草稿时保存。
+      const input = panelScope?.querySelector('#mc-daemon-desired');
+      if (input?.isConnected && input.value.trim() === raw) saveDaemon(root);
     }, 600);
   });
   desiredEl?.addEventListener('keydown', (e) => {
@@ -862,10 +887,12 @@ function bindWorkerProcess(root) {
   });
   desiredEl?.addEventListener('blur', () => {
     const raw = String(desiredEl.value || '').trim();
-    if (raw === '') {
+    if (raw === '' && !desiredEl.validity.badInput) {
       clearTimeout(daemonDebounceTimer);
       daemonDebounceTimer = null;
       desiredEl.value = String(cache.workerDaemon?.desired ?? 1);
+      desiredEl.dispatchEvent(new Event('change', { bubbles: true }));
+      setMsg(root, 'mc-daemon-msg', '留空已恢复为原值。');
       return;
     }
     if (daemonDebounceTimer) saveDaemon(root);
@@ -908,9 +935,9 @@ function concurrencyCard() {
   const effective = c.effective || {};
   const per = effective.per || {};
 
-  const num = (id, value) => `<input class="inp" type="number" min="0" max="64"
+  const num = (id, value, name) => `<input class="inp" aria-label="${escapeHtml(name)}并发上限" type="number" min="0" max="64"
       id="${id}" value="${value == null ? '' : escapeHtml(String(value))}"
-      ${value == null ? 'placeholder="默认"' : ''}>`;
+      step="1" inputmode="numeric" placeholder="默认" aria-describedby="mc-conc-help">`;
 
   const rows = classes.map((cls) => {
     const peak = (a.peak_by_class_mb || {})[cls];
@@ -920,8 +947,8 @@ function concurrencyCard() {
       <td class="hint">${peak == null
         ? '<span class="t-dim">没有样本</span>'
         : `实测峰值 ${peak} MB`}</td>
-      <td>${num(`mc-conc-per-${cls}`, slot)}</td>
-      <td><b>${escapeHtml(String(per[cls] ?? '—'))}</b></td>
+      <td data-field="设置上限">${num(`mc-conc-per-${cls}`, slot, labels[cls] || cls)}</td>
+      <td data-field="合并后"><b>${escapeHtml(String(per[cls] ?? '—'))}</b></td>
     </tr>`;
   }).join('');
 
@@ -964,18 +991,18 @@ function concurrencyCard() {
             ${Object.entries(w.limits?.per || {}).map(([key, value]) =>
               escapeHtml(` · ${RES_LABEL[key] || key} ${value}`)).join('')}</li>`).join('') || '<li>暂无在线 Worker</li>'}</ul>
       </details>
-      <div class="table-wrap mc-conc-wrap"><table class="mc-conc-table">
+      <div class="table-wrap mc-conc-wrap"><table class="mc-conc-table" data-ops="compact" aria-label="并发设置">
         <thead><tr><th>资源类</th><th>本机实测占用</th><th>设置上限</th><th>合并默认值后</th></tr></thead>
         <tbody>
           <tr><td>全局</td><td class="hint">这条作业总数上限</td>
-              <td>${num('mc-conc-global', c.global_max)}</td><td><b>${escapeHtml(String(effective.global ?? '—'))}</b></td></tr>
+              <td data-field="设置上限">${num('mc-conc-global', c.global_max, '全局')}</td><td data-field="合并后"><b>${escapeHtml(String(effective.global ?? '—'))}</b></td></tr>
           ${rows}
         </tbody>
       </table></div>
       <div class="mc-conc-foot">
         <div class="mc-conc-notes">
           ${basis}
-          <p class="hint" style="margin:4px 0 0">留空沿用进程默认值，填 0 暂停领取。命令行覆盖请查看在线 Worker 上报值。</p>
+          <p class="hint" id="mc-conc-help" style="margin:4px 0 0">请填 0 至 64 的整数。留空沿用进程默认值，填 0 暂停领取。命令行覆盖请查看在线 Worker 上报值。</p>
           ${a.without_class_caps_mb > a.estimated_need_mb
             ? `<p class="hint">若取消分类上限，按当前全局上限估算最多约 ${Number(a.without_class_caps_mb).toLocaleString()} MB。</p>`
             : ''}
@@ -995,8 +1022,7 @@ function readConcurrencyForm(root) {
     if (!el) return null;
     const raw = String(el.value || '').trim();
     if (raw === '') return null;
-    const n = Number(raw);
-    return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : null;
+    return Number(raw);
   };
   const per = {};
   for (const cls of ['text', 'image', 'video', 'audio', 'compose']) {
@@ -1034,17 +1060,30 @@ function setMsg(root, id, html) {
   return el;
 }
 
+// 风险确认只对同一次挂载、同一份并发配置有效。轮询替换表单时保留未改动的确认。
+function invalidateRisk(root) {
+  if (!cache.pendingConcurrency) return;
+  cache.pendingConcurrency = null;
+  setMsg(root, 'mc-conc-msg', '');
+}
+
+function matchesConcurrency(root, payload) {
+  return !root.querySelector('input[id^="mc-conc-"]:invalid')
+    && JSON.stringify(readConcurrencyForm(root)) === JSON.stringify(payload);
+}
+
 async function saveConcurrency(root, payload, acknowledgeRisk) {
   if (operationBusy) return;
   operationBusy = true;
   mutationVersion += 1;
   syncOperationButtons(root);
   const submitted = { ...(drafts.get(root) || {}) };
-  const btn = root.querySelector('#mc-conc-save');
-  if (btn) btn.disabled = true;
+  const generation = pollGeneration;
+  invalidateRisk(root);
   try {
     const body = { ...payload, acknowledge_risk: !!acknowledgeRisk };
     const out = await api.setWorkerConcurrency(body);
+    if (generation !== pollGeneration) return;
     if (out && cache.worker) cache.worker.concurrency = out;
     clearSubmittedDrafts(root, Object.fromEntries(Object.entries(submitted).filter(([id]) => id.startsWith('mc-conc-'))));
     repaintLive(root);
@@ -1053,6 +1092,7 @@ async function saveConcurrency(root, payload, acknowledgeRisk) {
       ? '已保存；worker 下一轮按新值领活。'
       : `已保存（${out?.assessment?.sentence || ''}）`);
   } catch (err) {
+    if (generation !== pollGeneration) return;
     const text = String(err?.message || err || '');
     // 后端把"会溢出，要确认"做成了 400 + 那句话。这里**不猜**该不该继续：
     // 判断这句话是不是那道闸，用 confirm 让人再决定一次，而不是静默重试。
@@ -1066,7 +1106,11 @@ async function saveConcurrency(root, payload, acknowledgeRisk) {
       // 于是"点了没反应、后端也没存"。改成把待确认的 payload 挂到 cache，
       // 由 `bindConcurrency` 里那条**委托监听**统一处理（它绑在容器上，
       // 重绘不影响）。
-      cache.pendingConcurrency = { payload, text };
+      if (!matchesConcurrency(root, payload)) {
+        setMsg(root, 'mc-conc-msg', '并发设置已变化，请重新保存以核对风险。');
+        return;
+      }
+      cache.pendingConcurrency = { payload };
       setMsg(root, 'mc-conc-msg',
         `${escapeHtml(text)} <button class="btn xs danger" `
         + `id="mc-conc-force">我知道风险，仍要保存</button>`);
@@ -1074,18 +1118,22 @@ async function saveConcurrency(root, payload, acknowledgeRisk) {
     }
     setMsg(root, 'mc-conc-msg', escapeHtml(text || '没保存成功。'));
   } finally {
-    // 按钮同理：重绘之后旧引用已脱离 DOM，`btn.disabled` 改的是死对象。
-    // 重新查一次，否则失败后按钮会一直停用（除非正好又重绘过）。
-    const live = root.querySelector('#mc-conc-save');
-    if (live) live.disabled = false;
     operationBusy = false;
     mutationVersion += 1;
     syncOperationButtons(root);
+    if (generation !== pollGeneration) root.__monitorTick?.();
   }
 }
 
 function bindConcurrency(root) {
   root.querySelector('#mc-conc-save')?.addEventListener('click', () => {
+    const invalid = root.querySelector('input[id^="mc-conc-"]:invalid');
+    if (invalid) {
+      invalidateRisk(root);
+      const label = invalid.getAttribute('aria-label');
+      return fieldError(invalid, `${label}请填 0 至 64 的整数，留空使用默认值。`,
+        root.querySelector('#mc-conc-msg'));
+    }
     saveConcurrency(root, readConcurrencyForm(root), false);
   });
   // **委托**处理"我知道风险，仍要保存"：这个按钮是 setMsg 动态生成的，
@@ -1099,7 +1147,10 @@ function bindConcurrency(root) {
     if (!e.target.closest('#mc-conc-force')) return;
     const pending = cache.pendingConcurrency;
     if (!pending) return;
-    cache.pendingConcurrency = null;
+    if (!matchesConcurrency(root, pending.payload)) {
+      invalidateRisk(root);
+      return;
+    }
     saveConcurrency(root, pending.payload, true);
   });
 }
@@ -1130,29 +1181,29 @@ function syncValidationSelectOptions(root) {
     : active.some((state) => state?.pending) ? '正在读取历史选项…' : '';
 }
 
-function renderValidationTable(root) {
+function renderValidationTable(root, fresh = null) {
+  const history = cache.validations;
+  const mismatch = !validPage(history, appliedFilters);
+  if (mismatch) cache.validations = { items: [], total: 0, unavailable: true };
   syncValidationSelectOptions(root);
   const tbody = root.querySelector('#mc-val-rows');
-  if (tbody) {
-    const rows = cache.validations?.items || [];
-    tbody.innerHTML = rows.map(valRow).join('')
-      || `<tr><td colspan="6" class="hint">${(valFilterState || valFilterKind || Object.values(valExtra).some(Boolean))
-        ? '当前筛选条件下没有验证记录' : '还没有验证记录'}</td></tr>`;
-  }
-  const pager = root.querySelector('.mc-val-pager');
-  if (pager) pager.innerHTML = validationPager();
-  const applied = root.querySelector('.mc-val-applied');
-  if (applied) {
-    const { provider, model, dateFrom, dateTo } = appliedFilters;
-    applied.textContent = [provider && `供应商 ${provider}`, model && `模型 ${model}`,
-      (dateFrom || dateTo) && `${dateFrom || '不限'} 至 ${dateTo || '不限'}`].filter(Boolean).join(' · ');
-  }
+  if (!tbody) return;
+  const unavailable = cache.validations.unavailable;
+  const empty = unavailable
+    ? (mismatch ? '记录与所选条件不符，已隐藏。' : '验证记录读取失败，无法判断有无记录。')
+    : Object.values(appliedFilters).some(Boolean) ? '当前筛选条件下没有验证记录' : '还没有验证记录';
+  if (fresh && !unavailable) tbody.insertAdjacentHTML('beforeend', fresh.map(valRow).join(''));
+  else tbody.innerHTML = cache.validations.items.map(valRow).join('')
+    || `<tr><td colspan="6" class="hint">${empty} ${unavailable ? '<button class="btn xs" data-val-retry>重试</button>' : ''}</td></tr>`;
+  root.querySelector('.mc-val-pager').innerHTML = validationPager();
+  root.querySelector('#mc-evidence').removeAttribute('aria-busy');
+  showEvidence(root, appliedFilters);
 }
 
 function restoreFilterControls(root, filters) {
   root.querySelector('#mc-val-filter-kind').value = filters.kind || '';
   root.querySelector('#mc-val-filter-state').value = filters.onlyBad ? 'bad' : '';
-  for (const [key, id] of Object.entries({ provider: 'provider', model: 'model', dateFrom: 'from', dateTo: 'to' })) {
+  for (const [key, id] of Object.entries({ capability: 'capability', backend: 'backend', provider: 'provider', model: 'model', dateFrom: 'from', dateTo: 'to' })) {
     const input = root.querySelector(`#mc-val-${id}`);
     const value = filters[key] || '';
     if (input.tagName === 'SELECT' && value && ![...input.options].some((option) => option.value === value)) {
@@ -1167,6 +1218,10 @@ async function reloadValidations(root) {
   const requested = { ...valFilterParams() };
   const tbody = root.querySelector('#mc-val-rows');
   const alive = () => tbody?.isConnected && wanted === valSeq && getSub('models') === 3;
+  root.querySelector('.mc-val-pager').textContent = '正在筛选…';
+  root.querySelector('#mc-evidence').setAttribute('aria-busy', 'true');
+  const route = root.querySelector('[data-evidence-route]');
+  if (route) route.disabled = true;
   if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="hint">正在筛选……</td></tr>';
   try {
     const out = await api.providerValidations(HISTORY_PAGE, null, requested);
@@ -1179,15 +1234,14 @@ async function reloadValidations(root) {
     if (!alive()) return;
     valFilterKind = appliedFilters.kind || '';
     valFilterState = appliedFilters.onlyBad ? 'bad' : '';
-    valExtra = { provider: appliedFilters.provider || '', model: appliedFilters.model || '',
-      dateFrom: appliedFilters.dateFrom || '', dateTo: appliedFilters.dateTo || '' };
+    valExtra = validationFields(appliedFilters);
     restoreFilterControls(root, appliedFilters);
     alertNotify(`验证记录筛选失败：${err.message}`, 'err');
     renderValidationTable(root);
   }
 }
 
-export function mountMonitor(root) {
+export function mountMonitor(root, signal, validationTarget = {}) {
   const target = takeMonitorTarget(store.user?.id);
   if (target && store.can('job:read')) {
     root.querySelector('#mc-queue-origin').hidden = false;
@@ -1202,6 +1256,7 @@ export function mountMonitor(root) {
     const remember = (e) => {
       const el = e.target;
       if (!el.closest('#mc-ops') || !el.matches('input[id], select[id]')) return;
+      if (el.id.startsWith('mc-conc-')) invalidateRisk(root);
       const current = drafts.get(root) || {};
       current[el.id] = { value: el.type === 'checkbox' ? el.checked : el.value };
       drafts.set(root, current);
@@ -1225,12 +1280,52 @@ export function mountMonitor(root) {
   });
 
   const applyFilters = () => {
-    valExtra = { provider: root.querySelector('#mc-val-provider').value,
+    valExtra = { capability: root.querySelector('#mc-val-capability').value,
+      backend: root.querySelector('#mc-val-backend').value,
+      provider: root.querySelector('#mc-val-provider').value,
       model: root.querySelector('#mc-val-model').value,
       dateFrom: root.querySelector('#mc-val-from').value,
       dateTo: root.querySelector('#mc-val-to').value };
     reloadValidations(root);
   };
+  const section = root.querySelector('#mc-validation');
+  restoreFilterControls(root, valFilterParams());
+  renderValidationTable(root);
+  if (Object.values(validationFields(validationTarget)).some(Boolean)) {
+    requestAnimationFrame(() => {
+      if (signal?.aborted || !section.isConnected) return;
+      section.focus({ preventScroll: true });
+      section.scrollIntoView({ block: 'start' });
+    });
+  }
+  for (const key of ['capability', 'backend']) {
+    section.querySelector(`#mc-val-${key}`).addEventListener('change', applyFilters);
+  }
+  section.querySelector('#mc-val-track').addEventListener('change', e => {
+    const track = cache.providers.find(r => String(r.id) === e.target.value);
+    valFilterKind = ''; valFilterState = '';
+    valExtra = validationFields(track);
+    restoreFilterControls(root, valFilterParams());
+    reloadValidations(root);
+  });
+  section.addEventListener('click', e => {
+    const kind = e.target.closest('[data-evidence-kind]')?.dataset.evidenceKind;
+    if (kind) {
+      valFilterKind = kind === valFilterKind ? '' : kind;
+      section.querySelector('#mc-val-filter-kind').value = valFilterKind;
+      applyFilters();
+    }
+    if (e.target.closest('[data-evidence-route]')) {
+      openModelTarget({ sub: 1, capability: appliedFilters.capability, backend: appliedFilters.backend });
+    }
+    if (e.target.closest('[data-val-retry]')) reloadValidations(root);
+    const expander = e.target.closest('[data-val-expand]');
+    if (expander) {
+      const open = expander.parentElement.classList.toggle('is-open');
+      expander.setAttribute('aria-expanded', String(open));
+      expander.textContent = open ? '收起说明' : '展开说明';
+    }
+  });
   root.querySelector('#mc-val-apply')?.addEventListener('click', applyFilters);
   const extras = root.querySelector('#mc-val-extra');
   extras?.addEventListener('toggle', () => {
@@ -1256,7 +1351,7 @@ export function mountMonitor(root) {
   }
   root.querySelector('#mc-val-reset')?.addEventListener('click', () => {
     valFilterKind = ''; valFilterState = '';
-    valExtra = { provider: '', model: '', dateFrom: '', dateTo: '' };
+    valExtra = validationFields();
     restoreFilterControls(root, valFilterParams());
     if (extras?.open) loadValidationOptions(root, 'model');
     reloadValidations(root);
@@ -1279,7 +1374,8 @@ export function mountMonitor(root) {
       }
       const jobBtn = e.target.closest('[data-goto-job]');
       if (jobBtn) {
-        gotoEntry({ module: 'generate', job_id: Number(jobBtn.dataset.gotoJob) });
+        gotoEntry({ module: 'generate', job_id: Number(jobBtn.dataset.gotoJob),
+          fromMonitor:true, showLog:jobBtn.hasAttribute('data-show-log') });
         return;
       }
       if (e.target.closest('[data-quick-start-worker]')) {
@@ -1409,11 +1505,20 @@ export function mountMonitor(root) {
     tick();
   };
   document.addEventListener('visibilitychange', visHandler);
-  return stopPoll;
+  return () => {
+    if (root.__monitorTick === tick) delete root.__monitorTick;
+    if (generation === pollGeneration) {
+      invalidateRisk(root);
+      stopPoll();
+    }
+  };
 }
 
 /** 计时器与 document 监听一起收。只清计时器会留下一个拿着旧 alive 闭包的监听。 */
 function stopPoll() {
+  // #view-root 跨页复用，离开后再读它会把空表单误存成关闭、0 个进程。
+  clearTimeout(daemonDebounceTimer);
+  daemonDebounceTimer = null;
   pollController?.abort();
   pollController = undefined;
   pollGeneration += 1;
@@ -1432,14 +1537,17 @@ async function loadOlderValidations(root, btn) {
   try {
     const page = await api.providerValidations(HISTORY_PAGE, last.id, appliedFilters);
     if (wanted !== valSeq || !tbodyAnchor?.isConnected || getSub('models') !== 3) return;
-    const fresh = page.items.filter((v) => !items.some((old) => old.id === v.id));
+    if (!validPage(page, appliedFilters)) throw new Error('返回的记录与当前筛选不一致');
+    const known = new Set(items.map(row => row.id));
+    const fresh = page.items.filter(row => !known.has(row.id));
     cache.validations = { items: items.concat(fresh),
                           total: page.total ?? cache.validations.total };
-    cache.validationPage = { before: last.id, pages: (cache.validationPage?.pages || 0) + 1, exhausted: !page.items.length };
+    cache.validationPage = { before: last.id, pages: (cache.validationPage?.pages || 0) + 1, exhausted: !fresh.length };
     const tbody = root.querySelector('#mc-val-rows');
     if (!tbody) { window.dispatchEvent(new CustomEvent('app:refresh')); return; }
-    renderValidationTable(root);
+    renderValidationTable(root, fresh);
   } catch (err) {
+    if (wanted !== valSeq || !tbodyAnchor?.isConnected || getSub('models') !== 3) return;
     btn.disabled = false;
     alertNotify(`更早的验证记录读不到：${err.message}`, 'err');
   }

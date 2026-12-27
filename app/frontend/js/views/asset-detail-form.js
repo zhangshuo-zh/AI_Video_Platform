@@ -1,8 +1,9 @@
+import { tabDraft, draftNotice, offerDraft } from '../studio/drafts.js';
+import { fieldError } from '../ui/form-feedback.js';
 import { englishPromptState } from './asset-view-plan.js';
 import { setEditSession } from '../edit-session.js';
 import { confirmDanger, escapeHtml } from '../util.js';
 
-let basicDraft = null;
 
 const BASIC_FIELDS = '#ad-kind, #ad-name, #ad-tags, #ad-aliases, #ad-summary, #ad-global, [data-attr-key], #ad-prompt, #ad-prompt-en, #ad-prompt-en-source, #ad-prop-length, #ad-prop-width, #ad-prop-thickness, #ad-prop-estimated';
 
@@ -96,22 +97,36 @@ export function bindAssetForm({
   cache, activeTab, renderTvPreview, hasPendingImages,
 }) {
   let savedAssetId = id;
-  const draftKey = (assetId) => `${projectId}:${assetId}`;
+  const boxFor = assetId => tabDraft('asset-fields', projectId, assetId);
+  let box = boxFor(id);
   const fieldKey = (el) => el.dataset.attrKey || el.id;
   const basicFields = saveBtn ? [...root.querySelectorAll(BASIC_FIELDS)] : [];
   const readBasicFields = () => new Map(basicFields.map((el) => [fieldKey(el),
     el.type === 'checkbox' ? el.checked : el.value]));
   let savedFields = readBasicFields();
-  if (basicDraft?.key === draftKey(id)) {
+  const savedDraft = saveBtn && box.read();
+  const keys = basicFields.map(fieldKey).filter(k => savedDraft?.values && Object.hasOwn(savedDraft.values, k)
+    && typeof savedDraft.values[k] === typeof savedFields.get(k));
+  let offer;
+  const restore = () => {
     for (const el of basicFields) {
       const key = fieldKey(el);
-      if (!basicDraft.values.has(key)) continue;
-      if (el.type === 'checkbox') el.checked = basicDraft.values.get(key);
-      else el.value = basicDraft.values.get(key);
+      if (!keys.includes(key)) continue;
+      if (el.type === 'checkbox') el.checked = savedDraft.values[key];
+      else el.value = savedDraft.values[key];
     }
-    if (kindSel) {
-      const attrsCard = root.querySelector('#ad-attrs-card');
-      if (attrsCard) attrsCard.hidden = false;
+    const attrsCard = root.querySelector('#ad-attrs-card');
+    if (kindSel && attrsCard) attrsCard.hidden = false;
+  };
+  if (keys.some(key => savedFields.get(key) !== savedDraft.values[key])) {
+    if (keys.every(key => savedFields.get(key) === savedDraft.base?.[key] || savedFields.get(key) === savedDraft.values[key])) {
+      restore();
+      draftNotice('已恢复资产文字草稿。待上传的图片请重新核对。', 'ok');
+    } else {
+      offer = offerDraft(root.querySelector('[data-ad-panel="basic"]'), () => {
+        restore();
+        onBasicFieldsChanged();
+      }, () => { box.write(null); }, '资产已更新。恢复会替换表单中相应字段，请先核对。');
     }
   }
   let dirty = false;
@@ -132,17 +147,20 @@ export function bindAssetForm({
       window.removeEventListener('beforeunload', onBeforeUnload);
     }
   };
-  const syncBasicDirty = (assetId = id) => {
+  const syncBasicDirty = () => {
     if (!saveBtn?.isConnected) return;
     const values = readBasicFields();
     for (const [key, value] of values) {
       if (value === savedFields.get(key)) values.delete(key);
     }
-    basicDraft = values.size ? { key: draftKey(assetId), values } : null;
+    if (values.size) offer?.remove();
+    if (!offer?.isConnected || values.size) box.write(values.size ? {
+      values: Object.fromEntries(values), base: Object.fromEntries([...values.keys()].map(k => [k, savedFields.get(k)])),
+    } : null);
     setDirty(values.size > 0 || Boolean(hasPendingImages?.()));
   };
   const discardBasicDraft = () => {
-    basicDraft = null;
+    box.write(null);
     setDirty(false);
   };
   const promptHistoryDetails = root.querySelector('#ad-prompt-history');
@@ -216,7 +234,9 @@ export function bindAssetForm({
   const finishAssetSave = (assetId, payload, submittedFields) => {
     savedAssetId = assetId;
     savedFields = submittedFields || readBasicFields();
-    syncBasicDirty(assetId);
+    box.write(null);
+    box = boxFor(assetId);
+    syncBasicDirty();
     const history = savePromptSnapshot(assetId, payload?.consistency_prompt || '', {
       attrs: payload?.appearance_attrs || collectAppearanceAttrs(),
       summary: payload?.summary ?? (root.querySelector('#ad-summary')?.value.trim() || ''),
@@ -226,10 +246,10 @@ export function bindAssetForm({
   };
   if (saveBtn) {
     setEditSession({
-      dirty: () => dirty,
+      dirty: () => dirty || savingAsset,
       matches: (target) => target.project === projectId
         && (!target.view || (target.view === 'assets' && (target.asset === id || target.asset === savedAssetId))),
-      confirmDiscard: () => confirmDanger({
+      confirmDiscard: () => savingAsset ? Promise.resolve(false) : confirmDanger({
         title: '基本信息尚未保存',
         body: '离开此页会丢失尚未保存的变更。',
         okText: '放弃变更并离开',
@@ -282,7 +302,7 @@ export function bindAssetForm({
   const buildAssetPayload = ({ validate = true } = {}) => {
     const nameEl = root.querySelector('#ad-name');
     const name = nameEl.value.trim();
-    if (!name && validate) { nameEl.focus(); return null; }
+    if (!name && validate) { fieldError(nameEl, '请填写资产名称。'); return null; }
     const globalEl = root.querySelector('#ad-global');
     const kind = root.querySelector('#ad-kind').value;
     const readDim = (sel) => {

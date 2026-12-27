@@ -1,4 +1,6 @@
 /** 小工具：转义、接口错误的统一出口、错误态卡片、危险确认弹窗、弹窗 Escape。 */
+import { clearFieldError } from './ui/form-feedback.js';
+
 export function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (ch) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -8,7 +10,7 @@ export function escapeHtml(text) {
 /**
  * 调接口的统一出口：失败弹一句人话并返回 false，成功返回 true。
  *
- * 后端给的 detail 本来就是给人看的，所以直接拼进去，不另编一套文案。
+ * API 层统一提取可读的消息。写入结果待确认时保留原提示，避免诱导重复提交。
  * 刷新不包进来——有的流程要先 store.load() 再刷新，硬塞进来反而别扭。
  * 需要把错误显示在页面里的地方（例如弹窗内联提示）不要用这个，继续自己 catch。
  */
@@ -36,14 +38,14 @@ async function runInner(label, fn) {
     // 而且在真浏览器验收里是唯一会卡住脚本的调用——一条"写回失败"的提示
     // 不值得让人先点一下确定才能继续。
     // `app:toast` 是既有约定（`store.js:129`、`shot-workbench.js:336` 都在派），
-    // 由 `app.js:641` 接住渲染成右下角那条。`util.js` 不 import `app.js`——
+    // 由 `app.js` 接住并渲染提示。`util.js` 不 import `app.js`——
     // 那是壳，反向依赖会把工具模块和应用壳绑死。
     // whyHint 补那句「为什么」：403 是权限、404 是看不见，光一个状态码
     // 让人对着「失败：（403）」猜。errorBox／errorLine 早就用了它，
     // 只有这条 toast 路一直只说 err.message —— 而全站绝大多数操作的失败
     // 提示正是从这条路出去的，等于最常用的那条路一直缺这半句。
     window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { text: `${label}失败：${err.message}${whyHint(err)}`, kind: 'err' } }));
+      detail: { text: `${label}${err?.outcomeUnknown || err?.verifyResult ? '结果待确认' : '失败'}：${err?.message || '请检查连接后重试。'}${whyHint(err)}`, kind: 'err' } }));
     return false;
   }
 }
@@ -92,8 +94,8 @@ export function safeOpenUrl(raw) {
 /** 403/404 补一句"为什么"，不让人对着一个状态码猜。 */
 function whyHint(err) {
   if (!err || !err.status) return '';
-  if (err.status === 403) return ' —— 你的角色没有这项权限，找管理员加。';
-  if (err.status === 404) return ' —— 这个项目或对象不在你的可见范围内。';
+  if (err.status === 403) return ' 请联系管理员确认当前账号的权限。';
+  if (err.status === 404) return ' 请确认项目和记录是否仍可访问。';
   return '';
 }
 
@@ -103,20 +105,20 @@ function whyHint(err) {
  * 人第一反应是数据丢了，而不是"这一页没读到"。
  */
 export function errorBox(what, err, retry = true) {
-  const msg = err && err.message ? err.message : '未知错误';
-  const code = err && err.status ? `（${err.status}）` : '';
-  return `<div class="empty err" style="padding:26px 20px">
-    <div class="empty-t">读不到${escapeHtml(what)}</div>
-    <p>${escapeHtml(msg)}${escapeHtml(code)}${escapeHtml(whyHint(err))}</p>
-    <p><button class="btn"${retry ? ' data-retry' : ' disabled'}>重试</button></p>
+  const title = retry ? `暂时读不到${what}` : what;
+  const code = err?.status ? `<span class="error-code">HTTP ${escapeHtml(err.status)}</span>` : '';
+  return `<div class="empty err" role="status">
+    <div class="empty-t">${escapeHtml(title)}${code}</div>
+    <p>${escapeHtml(err?.message || '请检查网络连接或稍后再试。')}${escapeHtml(whyHint(err))}</p>
+    ${retry ? '<button type="button" class="btn" data-retry>重试</button>' : ''}
   </div>`;
 }
 
 /** 页面里"这一栏读不到"的一行版（列表内嵌用，不占一整屏） */
 export function errorLine(what, err) {
-  return `<p class="t-bad" style="margin:0 0 8px">${escapeHtml(what)}读不到：
+  return `<p class="t-bad read-error" role="status">${escapeHtml(what)}读不到：
     ${escapeHtml(err && err.message ? err.message : '未知错误')}${escapeHtml(whyHint(err))}
-    <button class="btn xs" data-retry>重试</button></p>`;
+    <button type="button" class="btn xs" data-retry>重试</button></p>`;
 }
 
 let dangerHost = null;
@@ -273,11 +275,10 @@ export function alertInfo({ title = '提示', body = '', okText = '我知道了'
  * 所以凡是有 subs 的模块都该在抬头摆一排：侧栏和这里读的是同一个 navstate 下标。
  */
 export function subChipRow(labels, current) {
-  // sub-chip 这个类只管宽窄屏的显隐（见 app.css 里的 .sub-chip）：
-  // 861px 起侧栏二级导航是展开的，页内再摆一排就是同一份状态的两个控件。
+  // 停靠或自动隐藏的侧栏由页头继续提供二级入口，固定侧栏沿用单一入口。
   return labels.map((l, i) => `
     <button type="button" class="chip sub-chip ${i === current ? 'blue' : 'plain'}"
-            data-sub="${i}">${escapeHtml(l)}</button>`).join('');
+            data-sub="${i}" ${i === current ? 'aria-current="page"' : ''}>${escapeHtml(l)}</button>`).join('');
 }
 
 export function bindSubChips(root, onPick) {
@@ -324,6 +325,16 @@ function focusables(modal) {
 const inertOwners = new WeakMap();
 const modalLocks = new Set();
 let hasOpenModal = false;
+let activeDrawer = null;
+
+// 抽屉保留自己的装载、关闭和回焦逻辑。关闭后立即解锁，原列表按钮才能同步接回焦点。
+export function setDrawerOpen(drawer, open) {
+  drawer.hidden = !open;
+  if (open) activeDrawer = drawer;
+  else if (activeDrawer === drawer) activeDrawer = null;
+  syncModalInert();
+  if (open) drawer.focus({ preventScroll: true });
+}
 
 export function setInert(el, owner, locked) {
   if (!el) return;
@@ -352,7 +363,9 @@ function syncModalInert() {
     if (!messageActive(host)) closers.get(host)?.();
   }
   const open = [...document.querySelectorAll('.modal')].filter((m) => !m.hidden);
-  hasOpenModal = open.length > 0;
+  if (activeDrawer && (!activeDrawer.isConnected || activeDrawer.hidden)) activeDrawer = null;
+  const surfaces = !open.length && activeDrawer ? [activeDrawer] : open;
+  hasOpenModal = surfaces.length > 0;
   const app = document.querySelector('.app');
   if (!app) return;
   // 不能简单锁 `.app`：有些弹窗就写在视图模板里（#mc-form 在 .app 内部），
@@ -362,13 +375,15 @@ function syncModalInert() {
   // 正确的做法是逐层走：从 body 往下，凡是**不在弹窗祖先链上**的兄弟都锁上。
   // inert 作用于整棵子树，所以锁住兄弟就足够了，弹窗那条链一个不动。
   const keep = new Set();
-  for (const m of open) {
+  for (const m of surfaces) {
     for (let el = m; el && el !== document.body; el = el.parentElement) keep.add(el);
   }
   // 这几样必须留在 inert 外面：toast 与读屏播报区是说给人听的通道，
   // 弹窗开着的时候它们照样要有声音——把播报一起锁掉，等于让读屏用户
   // 在弹窗期间彻底失去反馈。
-  const KEEP_ALIVE = '.toast-host, #live-polite, .sr-only, .fv-pick-list';
+  // 图库通过 showModal() 挂在 body 顶层。父编辑器不能给它再加 inert，
+  // 否则图片虽可见，对照、翻页和关闭按钮却都收不到触摸与键盘事件。
+  const KEEP_ALIVE = '.toast-host, #live-polite, .sr-only, .fv-pick-list, dialog.image-gallery[open]';
   const nextLocks = new Set();
   const lockThese = (el) => {
     for (const child of el.children) {
@@ -376,13 +391,13 @@ function syncModalInert() {
       // 焦点进不去、按钮点不动），也不能再往它子层走——里面全是弹窗自己的
       // 东西。之前这里只判了 keep.has 就继续递归，结果 .modal-box 被当成了
       // 兄弟锁住，弹窗看着开着却整个失灵。
-      if (child.classList.contains('modal')) continue;
+      if (child.classList.contains('modal') || (!open.length && child === activeDrawer)) continue;
       if (keep.has(child)) { lockThese(child); continue; }
       if (child.matches(KEEP_ALIVE)) continue;
       nextLocks.add(child);
     }
   };
-  if (open.length) lockThese(document.body);
+  if (surfaces.length) lockThese(document.body);
   for (const el of modalLocks) {
     if (nextLocks.has(el)) continue;
     setInert(el, 'modal', false);
@@ -427,7 +442,7 @@ function trapTab(modal, back) {
   const last = list[list.length - 1];
   const active = document.activeElement;
   // 焦点还在弹窗外（刚打开、或人在外面点过一下）：先收进来
-  if (!modal.contains(active) || active === (back ? first : last)) {
+  if (!modal.contains(active) || active === modal || active === (back ? first : last)) {
     (back ? last : first).focus();
     return true;
   }
@@ -540,6 +555,7 @@ export function bindModalDismiss(modal, close) {
     modal.dataset.focusBound = '1';
     const observer = new MutationObserver(() => {
       if (modal.hidden) {
+        clearFieldError(modal);
         settling.delete(modal);
         restoreModalFocus(modal);
       } else if (!lastFocus.has(modal)) {
@@ -581,7 +597,12 @@ export function bindModalDismiss(modal, close) {
   document.addEventListener('keydown', (e) => {
     if (!['Escape', 'Tab', 'Enter'].includes(e.key)) return;
     const open = [...document.querySelectorAll('.modal:not([hidden])')];
-    if (!open.length) return;
+    if (!open.length) {
+      if (e.key === 'Tab' && activeDrawer?.contains(e.target) && trapTab(activeDrawer, e.shiftKey)) {
+        e.preventDefault();
+      }
+      return;
+    }
     const top = open[open.length - 1];
     if (composingKey(e)) {
       if (e.key === 'Enter' && e.target.closest?.('.ui-dialog button')) e.preventDefault();
@@ -906,7 +927,7 @@ export function skeleton(rows = 3, kind = 'card') {
       `<div class="sk-card">${bar(38)}${bar(100, 10)}${bar(84, 10)}</div>`).join('');
   }
   return `<div class="sk" aria-busy="true" role="status">
-    <span class="sr-only">正在读取</span>
+    <span class="sk-caption">正在读取…</span>
     <div aria-hidden="true">${body}</div>
   </div>`;
 }
@@ -925,34 +946,35 @@ export function skeleton(rows = 3, kind = 'card') {
  *
  * 也可以单独用 `withBusy(btn, '保存中…', () => ...)` 包任意异步动作。
  *
- * 三个细节：
- *  1. 用 `dataset.busy` 记原文案，不用变量——同一个按钮可能被两条路径先后点，
- *     记在 DOM 上才不会互相覆盖；
- *  2. `finally` 里无条件还原：抛错时按钮必须回到可点状态，否则一次网络抖动
- *     就把这个按钮永久废掉了；
- *  3. 只改 textContent、不改 innerHTML：按钮里可能有图标（`.i-sun` 之类），
- *     整块重写会把它们弄丢。所以先量一下：**有子元素的按钮不动文案**，
- *     只做 disabled + aria-busy，免得把图标吃了。
+ * 同一控件可能同时等待不同请求。只在首个请求时保存现场，
+ * 最后一个请求结束再恢复，且不重建图标、计数器或它们的监听器。
  */
+const busyButtons = new WeakMap();
+
 export async function withBusy(btn, doing, fn) {
   if (!btn) return fn();
-  // 有子元素（图标、计数器）的按钮不改文案，只标记忙碌态
-  const textOnly = btn.children.length === 0;
-  if (textOnly) {
-    btn.dataset.busyText = btn.textContent;
-    btn.textContent = doing;
+  let state = busyButtons.get(btn);
+  if (!state) {
+    const textOnly = btn.children.length === 0;
+    state = {
+      count: 0, disabled: btn.disabled, busy: btn.getAttribute('aria-busy'),
+      text: textOnly ? btn.textContent : null,
+    };
+    busyButtons.set(btn, state);
+    if (textOnly) btn.textContent = doing;
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
   }
-  btn.disabled = true;
-  // aria-busy 让读屏知道这个控件正忙——光变灰对屏幕阅读器没有区别
-  btn.setAttribute('aria-busy', 'true');
+  state.count++;
   try {
     return await fn();
   } finally {
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
-    if (textOnly && btn.dataset.busyText !== undefined) {
-      btn.textContent = btn.dataset.busyText;
-      delete btn.dataset.busyText;
+    if (--state.count === 0) {
+      busyButtons.delete(btn);
+      btn.disabled = state.disabled;
+      if (state.busy === null) btn.removeAttribute('aria-busy');
+      else btn.setAttribute('aria-busy', state.busy);
+      if (state.text !== null && !btn.children.length) btn.textContent = state.text;
     }
   }
 }
@@ -966,6 +988,15 @@ export function fmtBytes(bytes) {
   let i = 0;
   while (i < units.length - 1 && n >= 1024 ** (i + 1)) i++;
   return (n / 1024 ** i).toFixed(i ? 1 : 0) + ' ' + units[i];
+}
+
+// 等待及机时展示保留两个时间单位，时间点的新旧仍由 agoText 处理。
+export function elapsed(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  if (seconds < 60) return Math.floor(seconds) + ' 秒';
+  if (seconds < 3600) return duration(Math.floor(seconds) * 1000);
+  const mins = Math.floor(seconds / 60);
+  return `${Math.floor(mins / 60)} 时 ${mins % 60} 分`;
 }
 
 export function duration(ms) {

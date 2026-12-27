@@ -28,6 +28,7 @@ from schemas.assets import (
     AssetRerollAttrOut,
     AssetTranslatePromptIn,
     AssetTranslatePromptOut,
+    VariantSwapIn,
 )
 
 import asset_studio
@@ -389,9 +390,14 @@ def inspect_project_characters_route(project_id: int,
 
 
 @router.get("/assets/{asset_id}", response_model=AssetOut)
-def get_asset(asset_id: int, user=Depends(require_permission("asset:read"))) -> AssetOut:
+def get_asset(asset_id: int, request: Request, source_project_id: int | None = None,
+              user=Depends(require_permission("asset:read"))) -> AssetOut:
     ensure_asset(asset_id, user, "read")
-    return _content_call(content_units.get_asset, asset_id)
+    if source_project_id is not None:
+        if "job:read" not in request.state.permissions:
+            raise HTTPException(status_code=403, detail="缺少权限：job:read")
+        ensure(user, source_project_id, "read")
+    return _content_call(content_units.get_asset, asset_id, source_project_id)
 
 
 @router.put("/assets/{asset_id}", response_model=AssetOut)
@@ -648,7 +654,7 @@ def create_variant(asset_id: int, payload: VariantIn,
 
 @router.put("/asset-variants/{variant_id}", response_model=VariantOut)
 @studio_errors
-def update_variant(variant_id: int, payload: VariantUpdateIn,
+def update_variant(variant_id: int, payload: VariantUpdateIn | VariantSwapIn,
                    user=Depends(require_permission("asset:write"))) -> VariantOut:
     row = variant_repo.get(variant_id)
     if row is None:

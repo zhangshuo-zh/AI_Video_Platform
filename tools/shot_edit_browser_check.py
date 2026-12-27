@@ -8,12 +8,16 @@ from pathlib import Path
 import production_browser_check as bc
 
 mc = bc.mc
-# 只记录写请求，不修改请求或响应。通过接口回读独立判断实际保存结果。
+# 记录写请求和整集分镜查询，不修改请求或响应。通过接口回读独立判断实际保存结果。
 RECORDER = r"""
 window.q = s => document.querySelector(s);
 window.writes = [];
+window.episodeReads = [];
 const send = window.fetch;
 window.fetch = async (url, opts) => {
+  const target = new URL(url.url || url, location.href);
+  if ((opts?.method || url.method || 'GET') === 'GET' && /^\/api\/episodes\/\d+\/shots$/.test(target.pathname))
+    episodeReads.push(target.pathname + target.search);
   const res = await send(url, opts);
   if (/\/api\/shots\/\d+(\/extract-frame)?$/.test(url) && ['PUT','PATCH','POST'].includes(opts?.method))
     writes.push({url:String(url), method:opts.method, body:JSON.parse(opts.body), status:res.status});
@@ -147,7 +151,8 @@ def check_edits(c, token, data):
     c.eval("q('#sw-edit').click()")
     assert c.eval("q('#sw-prompt').value") == rows_before_conflict["prompt"]
     assert not c.eval("window.__errs")
-    print("通过 · 工作台拒绝旧版本，保留本地草稿", flush=True)
+    assert c.eval("episodeReads") == [], ("工作台挂载、编辑或清槽回读整集", c.eval("episodeReads"))
+    print("通过 · 工作台拒绝旧版本，保留本地草稿，整集查询 0 次", flush=True)
 
 
 def check_frames(c, token, data):
@@ -186,6 +191,14 @@ def check_frames(c, token, data):
           old.click();q('[data-d-ok]').click()""")
         wait("!old.isConnected && !!q('#sw-extract-tail')")
         after = target()
+        # 截帧改写下一镜后，选镜条必须展示新文件，旧图、错位和仅有 URL 均不算通过。
+        selector = f'.sd-track [data-jump="{second}"] img[alt="首帧参考"]'
+        wait(f"""(() => {{
+          const img = q('{selector}');
+          return !!img && img.complete && img.naturalWidth > 0;
+        }})()""")
+        assert c.eval(f"q('{selector}').getAttribute('src')") == f"/files/{after['first_frame_image']}?thumb=true"
+        assert c.eval("episodeReads") == [], ("截帧交接回读整集", c.eval("episodeReads"))
         color = rgb(after["first_frame_image"])
         assert color[channel] > 100 and sum(color) - color[channel] < 10, (point, color)
         body = c.eval("writes.at(-1).body")

@@ -1,8 +1,8 @@
 /* 模块地图。首屏保留两个独立焦点，项目进度始终覆盖全项目。 */
 .map-lead {
-  display:grid; grid-template-columns:minmax(0,1.55fr) minmax(370px,1fr); gap:var(--prep-gap); margin-bottom:var(--prep-gap) }
+  display:grid; grid-template-columns:minmax(0,1.23fr) minmax(410px,1fr); gap:var(--prep-gap); margin-bottom:var(--prep-gap) }
 .map-lead > .card {
-  display:flex; flex-direction:column; min-width:0; gap:14px; margin:0;
+  display:flex; flex-direction:column; min-width:0; gap:12px; margin:0;
   padding:clamp(14px,1.3vw,24px); font-size:14px; color:var(--ink); background:var(--panel) }
 .map-lead :is(small,p,.map-progress span) { color:var(--ink-2); font-size:13px; margin:0 }
 .map-lead button:not(.btn) { appearance:none; cursor:pointer; color:inherit; border:0; background:transparent; font:inherit }
@@ -29,11 +29,11 @@
 .map-tasks [role="group"] { display:flex; gap:3px; border-radius:8px; padding:3px; background:var(--bg) }
 .map-tasks button[data-map-filter] { font-size:12px; font-weight:550; padding:6px 10px; border-radius:6px; color:var(--ink-2) }
 .map-tasks button[aria-pressed=true] { color:var(--accent); background:var(--panel); box-shadow:0 1px 4px #0001 }
-.map-list { flex:1; max-height:196px; min-height:120px; overflow:auto; overscroll-behavior:contain }
+.map-list { flex:1; max-height:164px; min-height:112px; overflow:auto; overscroll-behavior:contain }
 .map-list button {
   display:grid; grid-template-columns:auto minmax(0,1fr) auto 16px; text-align:left; gap:12px;
-  align-items:center; width:100%; min-height:46px; padding:7px 6px }
-.map-list button + button { border-top:1px solid var(--line) }
+  align-items:center; width:100%; min-height:41px; padding:6px }
+.map-list button { box-shadow:inset 0 -1px var(--line) }
 .map-list button span:first-child { font-weight:600 }
 .map-list button span:first-child::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin:0 8px 2px 0; background:var(--accent) }
 .map-list button:is([data-map-task=attention],[data-map-task=unverified]) span:first-child::before { background:var(--warn) }
@@ -48,23 +48,6 @@
 .map-tasks > small { display:flex; flex-wrap:wrap; gap:3px 10px; padding-top:8px; border-top:1px solid var(--line) }
 .map-tasks [data-map-count] { margin-right:auto; font-weight:600 }
 .map-tasks [data-map-count]:empty { display:none }
-.prep-page .prep-recent .prep-strip { grid-template-columns:repeat(4,minmax(0,1fr)) }
-.prep-page .prep-recent .prep-strip button { padding:12px 14px; gap:10px; min-width:0 }
-.prep-recent .prep-mark { width:36px; font-size:18px }
-.prep-recent .prep-strip b { font-size:15px }
-@media (min-width:1241px) {
-  .prep-page .prep-recent .prep-strip:has(> :nth-child(3):last-child) { grid-template-columns:repeat(3,minmax(0,1fr)) }
-  .prep-page .prep-recent .prep-strip:has(> :nth-child(2):last-child) { grid-template-columns:repeat(2,minmax(0,1fr)) }
-}
-@media (min-width:741px) {
-  .prep-page .prep-recent:has(.prep-strip > :only-child) { display:flex; align-items:center; gap:var(--prep-gap) }
-  .prep-page .prep-recent:has(.prep-strip > :only-child) .prep-line { display:contents }
-  .prep-page .prep-recent:has(.prep-strip > :only-child) .prep-line h2 { margin:0 }
-  .prep-page .prep-recent:has(.prep-strip > :only-child) .prep-line button { order:1 }
-  .prep-page .prep-recent .prep-strip:has(> :only-child) { flex:1; min-width:0; margin:0; grid-template-columns:minmax(0,1fr) }
-  .prep-strip > :only-child > span:nth-child(2) { display:flex; align-items:baseline; gap:16px }
-  .prep-strip > :only-child small { flex:none }
-}
 .prep-page .mod-board {
   grid-template-columns:repeat(5,minmax(0,1fr)); gap:var(--prep-gap);
   padding:16px 0; border-top:1px solid var(--line); align-items:start }
@@ -88,21 +71,179 @@
 @media (max-width:1240px) {
   .map-progress { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .map-list { max-height:250px }
-  .prep-page .prep-recent .prep-strip { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .prep-page .mod-board { grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr)) }
 }
 @media (max-width:1049px) {
   .map-lead { grid-template-columns:minmax(0,1fr) }
-  .map-list { max-height:196px }
+  .map-list { max-height:205px }
 }
 @media (max-width:740px) {
   .map-next { flex-direction:column; align-items:stretch }
   .map-actions { flex-direction:row; flex-wrap:wrap }
   .prep-page .mod-board { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .prep-page .prep-recent .prep-strip { grid-template-columns:minmax(0,1fr) }
 }
 @media (max-width:390px) {
   .map-project-head .prep-mark { display:none }
   .map-list button { gap:6px }
   .prep-page .mod-board { grid-template-columns:minmax(0,1fr) }
+}
+
+/* 首页概览和屏内定位。首行只汇总在产交付和未结作业，全机数据另列。 */
+.studio-map.prep-page { --map-pad:clamp(14px,1.3vw,24px); --map-row:46px }
+.studio-map.prep-page .page-head { margin-bottom:12px }
+.studio-map.prep-page .page-head .right { margin-left:0 }
+.map-clock,.map-lower small,.map-empty { font-size:13px; color:var(--ink-2) }
+.map-jumps { display:flex; margin-left:auto; align-items:center; gap:4px }
+:is(.map-jumps,.map-pulse,.map-lower) button:not(.btn) {
+  appearance:none; cursor:pointer; border:0; background:none; font:inherit; color:inherit; border-radius:7px; min-width:0 }
+.map-jumps button:not(.btn) { font-size:13px; font-weight:550; color:var(--ink-2); padding:7px 10px }
+.map-pulse { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); padding:8px;
+  border-radius:12px; background:var(--panel); border:1px solid var(--line); margin-bottom:var(--prep-gap) }
+.map-pulse > :is(button,.map-queue) { position:relative; display:flex; align-items:center; gap:14px;
+  padding:6px clamp(10px,1.35vw,28px); text-align:left; color:var(--ink) }
+.map-pulse > * + *::before { content:""; position:absolute; inset:10px auto 10px 0; width:1px; background:var(--line) }
+.map-pulse svg { width:36px; height:36px; border-radius:10px; padding:8px; flex:none;
+  color:var(--take-signal); background:var(--take-tint) }
+.map-pulse [data-hot=true] svg { background:var(--bad-soft); color:var(--bad) }
+.map-pulse button[data-hot=true] b { color:var(--bad) }
+.map-pulse small,.map-pulse b { display:block }
+.map-pulse small { font-size:13px; color:var(--ink-2) }
+.map-pulse b,.map-queue > div > div { font-size:clamp(16px,1.25vw,22px); line-height:1.4; margin-top:2px; font-weight:650 }
+.map-pulse > button::after { content:"↗"; color:var(--ink-3); margin-left:auto; font-size:14px }
+.map-queue > div > div { display:flex; align-items:center; gap:3px; margin-inline:-4px; flex-wrap:wrap }
+.map-queue button[data-map-queue] { padding:3px 4px; margin-block:-3px; white-space:nowrap }
+.map-queue span { color:var(--ink-3) }
+.map-pulse [data-map-jump]::after { content:"↓" }
+.prep-page.studio-map .gen-alerts { grid-template-columns:repeat(auto-fit,minmax(min(100%,530px),1fr)); gap:10px;
+  max-height:154px; overflow:auto; margin-bottom:var(--prep-gap) }
+.prep-page.studio-map .gen-alert { min-width:0; padding:7px 10px; gap:8px }
+.prep-page.studio-map .gen-alert > span:nth-child(2) { flex-basis:180px }
+.studio-map.prep-page :is(.map-lead,.map-lower,.mod-board,.map-tasks,.map-portfolio,.map-history) { scroll-margin-top:78px }
+.map-lead .map-project { background:linear-gradient(125deg,var(--take-tint),transparent 50%),var(--panel) }
+.map-lead .map-tasks { gap:6px }
+.map-tools { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap }
+.map-tools button[data-map-urgent] { font-size:13px; padding:4px 8px; border-radius:6px; color:var(--ink-2) }
+.map-tools button[data-map-urgent][aria-pressed=true] { background:var(--bad-soft); color:var(--bad); font-weight:600 }
+.map-tools button[data-map-urgent]::before { display:inline-block; content:""; border:1px solid currentColor;
+  width:12px; height:12px; margin-right:6px; border-radius:3px; vertical-align:-1px }
+.map-tools button[data-map-urgent][aria-pressed=true]::before { background:currentColor; box-shadow:inset 0 0 0 2px var(--panel) }
+.map-unread { color:var(--bad); font-size:13px }
+.map-list [data-map-task=failed] b { color:var(--bad) }
+.map-list [data-map-task=attention] b { color:var(--warn) }
+
+/* 当前与最近打开的项目按交付目标横向比较。历史记录是另一张独立的时间表。 */
+.map-lower { display:grid; grid-template-columns:minmax(0,1.23fr) minmax(410px,1fr);
+  gap:var(--prep-gap); margin-bottom:var(--prep-gap); align-items:start }
+.map-lower:empty { display:none }
+.map-lower:has(> :only-child) { grid-template-columns:minmax(0,1fr) }
+.map-lower > .card { display:grid; min-width:0; gap:8px; color:var(--ink); background:var(--panel);
+  margin:0; padding:14px var(--map-pad); font-size:14px }
+.map-lower .prep-line .btn[aria-pressed=true] { background:var(--take-tint); color:var(--take-signal); border-color:var(--take-signal) }
+.map-lower .map-empty { margin:0; padding:20px; text-align:center }
+.map-slate,.map-records { min-width:0; max-height:calc(4 * var(--map-row)); overflow:auto; overscroll-behavior:contain }
+.map-records:not(:has(.map-empty)) { min-height:calc(4 * var(--map-row)) }
+.map-slate > div,.map-records [data-map-job] { display:grid; align-items:center; gap:6px;
+  min-height:var(--map-row); box-shadow:inset 0 -1px var(--line); width:100% }
+.map-slate > div { grid-template-columns:minmax(0,1.2fr) minmax(255px,1.48fr) }
+.map-slate .map-cell { display:grid; grid-template-columns:minmax(130px,1.36fr) minmax(0,1fr); gap:10px; min-width:0 }
+.map-slate .map-cell > small { grid-column:1/-1 }
+.map-slate .map-name,.map-slate .map-focus { align-items:center; display:flex; gap:9px; text-align:left; padding:4px; min-height:40px }
+.map-name .prep-mark { width:28px; height:32px; border-radius:6px; font-size:14px }
+.map-name small { font-size:12px; color:var(--take-signal); background:var(--take-tint); padding:2px 5px; border-radius:4px; flex:none }
+.map-name b,.map-focus span,.map-record-project,.map-record-id { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.map-slate .map-delivered { display:grid; align-content:center; gap:5px; min-height:40px; padding:4px }
+.map-slate .map-delivered span:first-child { display:flex; justify-content:space-between; flex-wrap:wrap; gap:2px; font-size:13px; color:var(--ink-2) }
+.map-slate .map-delivered b { color:var(--ink) }
+.map-slate .pc-bar i { background:var(--take-signal) }
+.map-slate button.map-focus { display:grid; grid-template-columns:minmax(0,1fr); text-align:right; gap:0;
+  align-content:center; line-height:1.3; padding:2px 4px; color:var(--take-signal); font-weight:550; font-size:13px }
+.map-focus small { font-size:12px; font-weight:450; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.map-slate .map-focus.has-issue { color:var(--bad) }
+.map-records button[data-map-job] { grid-template-columns:44px minmax(0,1fr) minmax(86px,auto) 75px;
+  padding:3px; text-align:left; color:var(--ink-2); font-size:13px }
+.map-record-project b { color:var(--ink); font-size:14px }
+.map-records .chip { justify-self:end }
+.map-lower button:not(.btn):focus-visible { outline-offset:-2px }
+.studio-map.prep-page :is(.map-lower,.map-tools,.map-jumps,.map-pulse) button:not(.btn):hover { background:var(--take-tint); color:var(--take-signal) }
+.studio-map.prep-page .mod-board .mod-group { display:block; min-width:0; margin:0 }
+.studio-map.prep-page .mod-board .mod-group-t { margin:0 8px 6px; padding:0 }
+.studio-map.prep-page .mod-board .mods { grid-template-columns:minmax(0,1fr); gap:4px }
+.studio-map.prep-page .mod-board button.mod { height:auto; align-items:center; text-align:left }
+.studio-map.prep-page .mod-board .mod-title { line-height:1.45; font-size:15px }
+@media (min-width:1800px) {
+  .studio-map.prep-page { --map-row:56px }
+  .map-lower > .card { padding-block:18px }
+  .map-list { max-height:208px }
+  .map-list button { min-height:50px }
+  .map-lower > .card,.map-record-project b,.studio-map.prep-page .mod-board .mod-title { font-size:16px }
+  .map-slate button.map-focus,.map-records button[data-map-job],.map-slate .map-delivered span:first-child { font-size:15px }
+  .map-records button[data-map-job] { grid-template-columns:70px minmax(0,1fr) minmax(120px,auto) 86px }
+}
+@media (max-width:1240px) {
+  .map-pulse > button::after { display:none }
+  .map-pulse > :is(button,.map-queue) { gap:8px; padding-inline:10px }
+  .map-clock { display:none }
+}
+@media (max-width:1049px) {
+  .map-lower { grid-template-columns:minmax(0,1fr) }
+  .map-pulse svg { width:28px; height:28px; padding:5px }
+  .map-pulse b,.map-queue > div > div { font-size:15px }
+  .map-progress { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  .map-slate .map-cell { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+}
+@media (max-width:860px) {
+  .studio-map.prep-page .page-head { gap:6px; align-items:center; flex-direction:row; flex-wrap:wrap }
+  .studio-map.prep-page .page-head .right { margin-left:auto; width:auto; gap:6px }
+  .map-jumps { order:3; flex:1 0 100%; justify-content:space-between; border-top:1px solid var(--line) }
+  .map-jumps button:not(.btn) { min-height:38px; flex:1; padding:6px }
+  .map-tools button[data-map-urgent],.map-tasks button[data-map-filter] { min-height:36px }
+  .map-queue button[data-map-queue] { min-height:36px; margin-block:-5px }
+  .map-lead .map-list { max-height:calc(5 * 46px); overscroll-behavior:auto }
+  .map-list button { min-height:46px }
+  .map-slate,.map-records { overscroll-behavior:auto }
+  .map-pulse svg { display:none }
+  .map-pulse > :is(button,.map-queue) { padding:5px 9px }
+  .prep-page.studio-map .gen-alerts { max-height:196px }
+}
+@media (max-width:670px) {
+  .map-pulse { grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-flow:row; padding:4px; gap:4px }
+  .map-pulse > :nth-child(odd)::before { display:none }
+  .map-pulse > :nth-child(n+3) { border-top:1px solid var(--line) }
+  .map-pulse button:only-child { grid-column:1/-1 }
+  .map-progress { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .prep-page.studio-map .gen-alert { display:grid; grid-template-columns:minmax(0,1fr) auto; justify-items:start; gap:5px; padding:8px 10px }
+  .prep-page.studio-map .gen-alert > span:nth-child(2) { grid-column:1/-1; grid-row:2 }
+  .map-lower > .card { padding-inline:12px }
+  .map-slate > div { grid-template-columns:minmax(0,1fr) minmax(134px,0.9fr); gap:4px; min-height:78px }
+  .map-slate { max-height:312px }
+  .map-slate .map-cell { display:flex; flex-direction:column; gap:0 }
+  .map-slate button.map-focus { text-align:left; min-height:38px }
+  .map-name .prep-mark { display:none }
+  .map-slate .map-name { gap:4px; flex-wrap:wrap; align-content:center; min-height:68px }
+  .map-records,.map-records:not(:has(.map-empty)) { min-height:0; max-height:280px }
+  .map-records button[data-map-job] { grid-template-columns:minmax(0,1fr) auto;
+    padding:6px 4px; min-height:70px; gap:4px; align-content:center }
+  .map-records time { grid-column:2; grid-row:2; justify-self:end }
+  .map-records .chip { grid-column:2; grid-row:1 }
+  .map-record-id { grid-column:1; grid-row:2 }
+  .map-list button { gap:7px }
+}
+@media (max-width:380px) {
+  .map-slate > div { grid-template-columns:minmax(0,1fr) 127px }
+  .map-tasks button[data-map-filter] { padding-inline:6px }
+  .map-pulse small,.map-tasks small { font-size:12px }
+  .map-pulse b,.map-queue > div > div { font-size:14px }
+  .map-pulse > :is(button,.map-queue) { padding:5px }
+  .map-slate .map-delivered span:first-child { font-size:12px }
+  .map-tools button[data-map-urgent] { padding-inline:4px; font-size:12px }
+  .map-lower .prep-line .btn.sm { padding-inline:6px }
+}
+@media (min-width:1050px) and (max-height:820px) {
+  .studio-map.prep-page { --prep-gap:10px; --map-row:42px; padding-top:10px }
+  .studio-map.prep-page .page-head { margin-bottom:8px }
+  .map-lead > .card,.map-lower > .card { padding-block:10px }
+  .map-lead .map-project { gap:8px }
+  .map-next { min-height:84px; padding-block:8px }
+  .map-list { max-height:132px }
+  .map-pulse { padding-block:2px }
 }

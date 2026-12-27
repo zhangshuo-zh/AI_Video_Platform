@@ -1,0 +1,78 @@
+/* 剧本与小说共用编辑、查找与版本工具；按剩余栏宽安放原文。 */
+.sp-view #sp-paper[hidden], .sp-view #doc-text[hidden], .sp-view [data-script-shots][hidden] { display:none }
+.sp-view .np-tools .np-reading [data-sp-read],
+.sp-view .np-tools .np-actions #doc-extract {
+  font-weight:650; color:var(--np-accent); background:var(--np-tint); border-color:var(--line);
+}
+.sp-view .np-tools #doc-ref-toggle[aria-expanded=true] { background:var(--np-tint); color:var(--np-accent); border-color:currentColor }
+.sp-view .sp-scenes { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px }
+.sp-view #np-notes .sp-scenes h3 { display:flex; align-items:baseline; gap:7px; margin:0 }
+.sp-view #np-notes .sp-scenes button { padding-inline:10px }
+.sp-view [data-np-index] button[aria-current] {
+  color:var(--np-accent); background:var(--np-tint); border-color:currentColor; font-weight:650;
+}
+.sp-view [data-script-shots] { width:100%; margin-bottom:6px; white-space:normal }
+.sp-view #sp-paper {
+  min-width:0; flex:1; overflow:auto; height:0; min-height:max(325px,44dvh,100%);
+  color:var(--ink-2); background:var(--panel); letter-spacing:.02em;
+  font-size:var(--np-font,clamp(16px,1.12vw,20px)); line-height:var(--np-leading,1.95);
+  padding:clamp(15px,1.8vw,32px) max(24px,calc((100% - 43em) / 2)); overflow-wrap:anywhere;
+}
+.sp-view #doc-split.np-focus #sp-paper { min-height:70dvh }
+.sp-view .np-canvas:has(#np-notes:not([hidden])):not(.np-stack) > #sp-paper {
+  padding-inline:max(24px,calc((100% - var(--notes-width) - 43em) / 2));
+}
+.sp-view #sp-paper :is(h3,p) { margin:0; white-space:pre-wrap; cursor:pointer; border-radius:4px }
+.sp-view #sp-paper :is(h3,p):hover { background:var(--np-tint) }
+.sp-view #sp-paper h3 {
+  margin:1.65em 0 .8em; padding:.48em .8em; font:inherit; font-weight:680; color:var(--np-accent);
+  border-inline-start:3px solid; background:color-mix(in srgb,var(--np-tint) 62%,var(--panel));
+}
+.sp-view #sp-paper h3:first-child { margin-top:0 }
+.sp-view #sp-paper .sp-dialogue { margin:.7em 10%; color:var(--ink) }
+.sp-view #sp-paper .sp-dialogue strong { color:var(--np-accent); font-weight:640 }
+[data-sp-change] { color:var(--np-accent,var(--accent)); font-weight:600; overflow-wrap:anywhere }
+.sp-view #doc-work-wrap.has-ref:has(.np-shared) > .np-shared { grid-column:1/-1 }
+@media(min-width:921px) {
+  .sp-view.lib-docs #doc-work-wrap.has-ref { grid-template-columns:minmax(0,1.45fr) minmax(316px,1fr) }
+}
+@media(min-width:921px) and (max-width:1460px) {
+  .sp-view.lib-docs #doc-split:has(.has-ref) { grid-template-columns:minmax(0,1fr) }
+  .sp-view.lib-docs #doc-split:has(.has-ref) :is(#doc-directory,#doc-tree-toggle) { display:none }
+}
+@media(max-width:920px) {
+  .sp-view.lib-docs #doc-work-wrap.has-ref { grid-template-columns:minmax(0,1fr) }
+  .sp-view #sp-paper { padding:16px; min-height:max(330px,56dvh) }
+  .sp-view #sp-paper .sp-dialogue { margin-inline:4% }
+}
+@media(max-width:390px) {
+  .sp-view .np-tools .np-reading svg { display:none }
+  .sp-view #doc-work-wrap .np-tools .btn { min-width:0; padding-inline:2px }
+}
+
+@media(min-width:768px) and (max-width:980px) {
+  .sp-view #doc-work-wrap.has-ref:has(.wr-comparison:not([hidden])) {
+    grid-template-columns:minmax(0,1.2fr) minmax(302px,1fr)
+  }
+  .sp-view #doc-work-wrap.has-ref .script-source:has(.wr-comparison:not([hidden])) {
+    grid-column:2; grid-row:auto; align-self:stretch; max-height:max(392px,calc(100dvh - 236px))
+  }
+  .sp-view #doc-work-wrap.has-ref .script-source .wr-comparison { flex:1 }
+  .sp-view #doc-work-wrap.has-ref .card-head .right { width:100%; justify-content:space-between }
+  .sp-view #doc-work-wrap.has-ref .script-source .card-head .right { width:auto }
+  .sp-view #doc-work-wrap.has-ref :is(.np-reading,.np-actions) { width:100% }
+  .sp-view #doc-work-wrap.has-ref .np-tools .btn { padding-inline:5px; flex:auto }
+}
+@media(max-width:767px) {
+  .sp-view #doc-work-wrap.has-ref > .script-source { grid-row:1 }
+  .sp-view #doc-work-wrap.has-ref:has(.np-shared) { grid-template-rows:auto auto minmax(0,1fr) }
+}
+
+.nv-panel .nv-actions [data-sp-changes] {
+  flex:1 1 220px; min-width:0; min-height:var(--ui-hit); max-width:100%;
+  overflow:hidden; text-overflow:ellipsis; color:var(--ink-2)
+}
+.nv-panel .nv-label:has([data-sp-change]) { flex-wrap:wrap; gap:5px 10px }
+@media(max-width:660px) {
+  .nv-panel .nv-actions [data-sp-changes] { order:1; flex-basis:100%; font-size:16px }
+}

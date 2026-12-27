@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 import access
 import jobfiles
+from composition.aac import AAC_ENCODER
 from composition import validators
 from config import FFMPEG_BIN, JOBS_DIR
 from file_state import file_sha256
@@ -79,7 +80,7 @@ def _render(sources, output: Path, fps: int):
     filters.append("".join(inputs) + f"concat=n=3:v=1:a={int(audio)}[v]" + ("[a]" if audio else ""))
     args.extend(["-filter_complex", ";".join(filters), "-map", "[v]"])
     if audio:
-        args.extend(["-map", "[a]", "-c:a", "aac"])
+        args.extend(["-map", "[a]", *AAC_ENCODER])
     args.extend(["-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-r", str(fps),
                  "-movflags", "+faststart", str(output)])
     subprocess.run(args, check=True, timeout=90, capture_output=True)

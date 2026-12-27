@@ -80,7 +80,7 @@ def check_project(c, token, db, project, screenshots):
         assert {row["currency"]: row[field] for row in rows} == micros, (pid, field)
     assert ledger["unpriced_jobs"] == unpriced
     episodes = bc.api(base + "/episodes", token)
-    stage_counts = {}
+    stages = {}
     for suffix in [
         "",
         *[f"?episode_id={ep['id']}&include_shot_tasks=true" for ep in episodes],
@@ -94,7 +94,7 @@ def check_project(c, token, db, project, screenshots):
         assert stats["money"]["by_currency_micros"] == micros, (pid, "币种微单位")
         assert stats["money"]["by_currency"] == amounts, (pid, "币种金额")
         assert "stages" in data["board"] and "next_tasks" in data["board"]
-        stage_counts[data["board"]["episode_id"]] = len(data["board"]["stages"])
+        stages[data["board"]["episode_id"]] = data["board"]["stages"]
     eid = episodes[0]["id"] if episodes else None
     projects.mark_opened(pid)
     bc.api("/api/context", token, "PUT", {"project_id": pid, "episode_id": eid})
@@ -116,15 +116,26 @@ def check_project(c, token, db, project, screenshots):
         == project["name"] + " · 生产进度"
     )
     assert c.eval("qa('.view.on h2').some(h=>h.textContent==='各集进度')")
-    if eid:
-        assert (
-            c.eval("""qa('.view.on .card').find(node=>node.querySelector('h2')?.textContent==='这一集的生产阶段')
-            ?.querySelectorAll('tbody tr').length""")
-            == stage_counts[eid]
-        ), (
-            pid,
-            "生产阶段",
-        )
+    # 绑定当前分集进度卡，逐行对照接口，不能把等行数的其它表格当作阶段。
+    assert c.eval("""qa('.view.on .card').filter(node =>
+        node.querySelector('.card-head h2')?.textContent === '本集制作进度').length""") == 1, "分集进度标题"
+    stage_rows = c.eval("""(() => {
+      const card = qa('.view.on .card').find(node =>
+        node.querySelector('.card-head h2')?.textContent === '本集制作进度');
+      return [...card.querySelectorAll('table[data-records=stages] tbody tr')].map(row => {
+        const button = row.querySelector('[data-plan-stage]');
+        return [[...row.cells].slice(0,7).map(td => td.textContent),button.dataset.planStage,
+                JSON.parse(button.dataset.goto)];
+      });
+    })()""")
+    assert len(stage_rows) == len(stages[eid]), (pid, "生产阶段数量")
+    expected_rows = [
+        [[f"{i:02}{stage['label']}", stage["status"], f"{stage['done']}／{stage['total']}",
+          *(str(stage[key] or "—") for key in ("pending", "failed", "blocked")), stage.get("note") or ""],
+         stage["key"], stage["entry"]]
+        for i, stage in enumerate(stages[eid], start=1)
+    ]
+    assert stage_rows == expected_rows, "生产阶段内容"
     if count:
         line = c.eval("q('[data-project-costs]')?.textContent.replace(/\\s+/g,' ')")
         text = " ｜ ".join(
@@ -178,8 +189,9 @@ def run(snapshot=None, screenshots=None, frontend=None, theme=None):
 
 
 MUTATIONS = {
-    "amount": ("${value / 1e6} ${cur}", "${value / 1e4} ${cur}", "工作台币种与金额"),
-    "unpriced": ("countText(money)", "countText({ ...money, unpriced_cloud: 0 })", "未定价笔数"),
+    "amount": ("js/job-money.js", "micros / 1e6", "micros / 1e4", "工作台币种与金额"),
+    "unpriced": ("js/views/production.js", "countText(money)", "countText({ ...money, unpriced_cloud: 0 })", "未定价笔数"),
+    "stage": ("js/views/production.js", "escapeHtml(s.label)}</", "escapeHtml('错位')}</", "生产阶段内容"),
 }
 
 
@@ -191,8 +203,8 @@ if __name__ == "__main__":
     parser.add_argument("--theme", choices=["day", "night"])
     args = parser.parse_args()
     if args.mutation:
-        old, new, expected_error = MUTATIONS[args.mutation]
-        with bc.mutated_frontend("js/views/production.js", old, new) as copy:
+        target, old, new, expected_error = MUTATIONS[args.mutation]
+        with bc.mutated_frontend(target, old, new) as copy:
             try:
                 run(frontend=copy)
             except AssertionError as error:

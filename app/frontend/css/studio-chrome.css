@@ -1,0 +1,238 @@
+/* 标题和浮层共享视觉层级。表单、表格沿用紧凑尺寸和触屏断点。 */
+.view.take[data-studio-density=compact] {
+  --r-card:11px;
+  --r-ctl:7px;
+}
+.view.take[data-studio-density=compact] .card {box-shadow:0 1px 2px #071e200a}
+.view.take table:is([data-records],.table) {font-variant-numeric:tabular-nums}
+.gate {background:radial-gradient(ellipse 78% 65% at 50% 15%,var(--cut-glow),transparent),var(--bg)}
+.gate-card {border-color:var(--take-border);background:var(--panel)}
+.gate-brand .brand-mark {color:var(--take-signal)}
+.gate-card .btn.primary:not(:disabled) {background:var(--accent-grad);color:var(--accent-fg)}
+.gate-brand span {font-size:12px}
+.gate .gate-theme {width:40px;height:40px;border-radius:50%}
+:is(.proj-menu,.gate-card,.modal,.palette) :is(button,input,textarea,select):focus-visible {
+  outline:2px solid var(--take-signal);
+  outline-offset:1px;
+}
+@media (max-width:860px) {
+  .gate-card :is(input.ctl,.btn.primary) {min-height:44px;font-size:16px}
+}
+
+/* 制作地图按工作顺序纵向阅读。区分来源与当前待办，不额外读取项目。 */
+.take.studio-map .mod-board {counter-reset:stage}
+.take.studio-map .mod-group {counter-increment:stage; min-width:0}
+.take.studio-map .mod-group-t::before {
+  content:counter(stage,decimal-leading-zero);
+  color:var(--take-signal);
+  font:550 13px var(--mono);
+}
+.take.studio-map .mod-board .mod-group-t {gap:9px;color:var(--ink);font-weight:610}
+.take.studio-map .mod-board .mod-group-t::after {background:var(--take-border)}
+.take.studio-map .mod-board button.mod {
+  border-radius:var(--r-card);background:var(--panel);
+  box-shadow:var(--cut-shadow);transition:background var(--fast),border-color var(--fast);
+}
+.take.studio-map .mod-board button.mod:is(:hover,:focus-visible) {
+  background:var(--panel-2);border-color:var(--take-signal);transform:none;
+}
+.take.studio-map .mod-board button.mod:hover .mod-title {color:var(--take-signal)}
+.take.studio-map .mod-icon {background:var(--take-tint);color:var(--take-signal)}
+.take.studio-map .mod-board .mod-dot.live {background:var(--accent)}
+.take.studio-map .mod:has(.live) .mod-icon {color:var(--accent);background:var(--accent-soft)}
+.take.studio-map .mod-title {font-size:16px}
+.take.studio-map .wb-card:not(.clear) {border-top-width:1px;box-shadow:inset 3px 0 var(--wb-tone,var(--accent))}
+.take.studio-map .wb-card b {font-variant-numeric:tabular-nums}
+.take.studio-map .mod-stack {color:var(--ink-3)}
+@media (min-width:1150px) {
+  .take.studio-map .mod-group {grid-template-columns:126px minmax(0,1fr)}
+  .take.studio-map .mod-group .mods {grid-template-columns:repeat(auto-fit,minmax(min(212px,100%),1fr))}
+}
+@media (min-width:1600px) and (min-height:900px) {
+  .take.studio-map .mod-board button.mod {padding:20px;grid-template-columns:44px minmax(0,1fr);gap:6px 16px}
+  .take.studio-map .mod-icon {width:44px;height:44px;border-radius:14px}
+  .take.studio-map .mod-icon svg {width:24px;height:24px}
+  .take.studio-map .mod-board .mod-desc {font-size:14px}
+}
+@media (max-width:740px) {
+  .take.studio-map .mod-board {gap:16px}
+  .take.studio-map .mod-board button.mod {min-height:0;gap:2px 10px}
+  .take.studio-map .wb-card {gap:3px;padding:10px 12px}
+  .take.studio-map .wb-card b {font-size:20px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .sidebar .nav button,.view.take :is(.btn,button.chip),.take.studio-map .mod-board button.mod {transition:none}
+}
+@media (max-width:740px) {
+  .take.studio-map .wb-grid .wb-card {display:grid;grid-template-columns:1fr auto;align-content:start;gap:5px}
+  .take.studio-map .wb-grid .wb-card span {padding:0}
+  .take.studio-map .wb-grid .wb-card em {grid-column:1/-1}
+}
+.take .page-head button.chip.sub-chip,
+.take .audio-tabs button.chip.sub-chip {
+  cursor:pointer;border-radius:8px;justify-content:center;
+}
+.take :is(.page-head,.audio-tabs) button.chip.sub-chip[aria-current] {
+  color:var(--take-signal);background:var(--take-tint);border-color:transparent;font-weight:650;
+  box-shadow:inset 0 -2px currentColor;
+}
+@media (hover:hover) {
+  .take :is(.page-head,.audio-tabs) button.chip.sub-chip:not([aria-current],:disabled):hover {
+    background:var(--hover);color:var(--ink);border-color:var(--take-border)
+  }
+}
+@media(min-width:861px) {
+  .take .page-head button.chip.sub-chip {min-height:32px;padding-inline:clamp(9px,.84vw,16px);font-size:13px}
+  .take .page-head .sub-chip.plain:not(:hover) {border-color:var(--take-border);background:var(--panel)}
+}
+
+/* 工作区共用页首基线。首行留足一个控件的高度，换行不牵动标题。
+   单镜返回栏、素材面包屑和独立桌面工作区仍沿用各自的层级。 */
+.take.view:not(.shot-desk) > .page-head:not(.ad-page-head) {
+  --heading-height:36px;
+  margin-bottom:var(--heading-gap,16px);
+  column-gap:12px;
+}
+.take.view:not(.shot-desk) > .page-head:not(.ad-page-head) > :is(h1,.page-title-wrap),
+.take.view > .page-head > .page-title-wrap h1 {
+  align-self:flex-start;
+  min-height:var(--heading-height);
+}
+.take.view > .page-head > :is(span,p) {min-width:0;overflow-wrap:anywhere}
+.take.view > .page-head > .page-title-wrap {align-items:center}
+.take.view > .page-head > span:not(.chip) {color:var(--ink-2)}
+@media(min-width:1600px) {
+  .view.on.take.ops-settings:is([data-section="0"],[data-section="1"]) {
+    row-gap:var(--heading-gap,16px);
+  }
+  .view.on.take.ops-settings:is([data-section="0"],[data-section="1"]) > .page-head {margin-bottom:0}
+}
+@media(min-width:1800px) {
+  .view.take {--heading-gap:22px}
+}
+@media(min-width:1100px) and (max-height:850px) and (pointer:fine) {
+  .view.take {--heading-gap:10px}
+}
+@media(max-width:860px) {
+  .take.view:not(.shot-desk) > .page-head:not(.ad-page-head) {--heading-height:32px;column-gap:10px}
+}
+@media(max-width:740px) {
+  .view.take {--heading-gap:10px}
+}
+@media(min-width:560px) and (max-width:960px) and (max-height:480px) {
+  .view.take {--heading-gap:8px}
+  .view.take > .episode-head {row-gap:5px}
+  .view.take:not(.shot-desk) > .page-head:not(.ad-page-head) {--heading-height:28px}
+}
+
+/* 保留完整集号，空间足够时在同一个按钮显示集名。 */
+#cur-episode-title {display:none}
+@media(min-width:1200px), (min-width:600px) and (max-width:860px) {
+  #cur-episode-title:not(:empty) {
+    display:block;max-width:min(15vw,18em);overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;color:var(--ink-2);font-weight:500;
+  }
+  #cur-episode {flex:none}
+}
+
+/* 原生与增强后的选集器随窗口变化，文字省略在箭头前。 */
+.take.view > .page-head :is(select[data-fluid-picks],.fv-pick:has(> select[data-fluid-picks])) {
+  min-width:0;max-width:100%;width:clamp(168px,16vw,304px);
+}
+.take.view > .page-head .fv-pick-btn {display:block;text-overflow:ellipsis}
+@media(max-width:860px), (max-width:960px) and (max-height:480px) {
+  .take.view > .page-head :is(select[data-fluid-picks],.fv-pick:has(> select[data-fluid-picks])) {width:100%}
+  .take.ship-desk > .page-head .right {margin:0;width:100%}
+  .take.ship-desk > .page-head .right > .btn {flex:auto;justify-content:center}
+}
+
+/* 工作台与交付共用选集起点，右端保留给各自的操作。 */
+.take.view > .episode-head {row-gap:8px}
+.take.view > .episode-head > p {
+  display:flex;align-items:center;gap:4px;white-space:nowrap;
+}
+.take.view > .episode-head > p span {
+  min-width:0;overflow:hidden;text-overflow:ellipsis;
+}
+.take.view > .episode-head select[data-fluid-picks] {text-overflow:ellipsis}
+@media(min-width:961px), (min-width:861px) and (min-height:481px) {
+  .take.view > .episode-head > h1 {min-width:6.6em}
+  .take.view > .episode-head > p {flex:1 0 9em}
+  .take.view > .episode-head > .right {
+    flex:1 0 calc(100% - clamp(350px,27vw,460px));
+    min-width:min(100%,630px);margin:0;
+  }
+  .take.view > .episode-head > .right > .btn:first-of-type {margin-left:auto}
+}
+@media(min-width:1201px) and (pointer:fine) {
+  .view.take.ops-settings #mc-runtime-paths {margin-top:0}
+}
+
+/* 动作图标走站内符号表。命中区域永远属于按钮，文字和图标共用前景色。 */
+.action-icon {
+  width:16px;height:16px;flex:none;vertical-align:middle;
+  color:inherit;pointer-events:none;
+}
+.action-icon use,.sidebar .nav svg,.theme-btn svg {pointer-events:none}
+button:is([data-more],[data-shot-more],.doc-icon-btn,.doc-group-add,.ls-zoom,[data-play]) {
+  display:inline-flex;align-items:center;justify-content:center;padding-inline:0;
+}
+button:is([data-more],[data-shot-more],.doc-icon-btn,.doc-group-add,.ls-zoom,[data-play]) .action-icon {
+  width:18px;height:18px
+}
+.view.take button:is([data-more],[data-shot-more],.doc-icon-btn,.doc-group-add) {
+  padding-inline:0;min-width:30px;
+}
+.ls-studio .ls-zoom {cursor:pointer;padding:0}
+.modal-head .action-icon {width:18px;height:18px}
+@media (max-width:640px), (pointer:coarse) {
+  .view.take button:is([data-more],[data-shot-more],.doc-icon-btn,.doc-group-add,.ls-zoom) {
+    min-width:38px;min-height:38px
+  }
+}
+@media (hover:hover) {
+  .take.view button.chip:not(:disabled,[aria-pressed=true],[aria-current],.sub-chip):hover,
+  .take.lib-assets .asset-filters .chip[aria-pressed=false]:hover,
+  .ls-studio .ls-zoom:enabled:hover {
+    background:var(--hover);color:var(--ink);border-color:var(--take-border)
+  }
+  .take.view button.btn:is([data-more],[data-shot-more],.doc-group-add):enabled:hover {
+    background:var(--hover);color:var(--take-signal);border-color:var(--take-signal)
+  }
+}
+.take.view button.btn:is([data-more],[data-shot-more])[aria-expanded=true],
+.topbar button.bell-btn[aria-expanded=true] {
+  color:var(--take-signal);background:var(--take-tint);border-color:currentColor
+}
+.take.view button.chip[aria-pressed=true],
+.take.view .sb-view-toggle button[aria-pressed=true],
+.shot-desk .sc-deck button[aria-pressed=true] {box-shadow:inset 0 -2px currentColor}
+.sidebar .nav button:active,.topbar .proj-pick:enabled:active,
+.view.take button.chip:enabled:active,.ls-studio .ls-zoom:enabled:active {
+  box-shadow:inset 0 0 0 2px currentColor
+}
+:is(.sidebar .nav,.topbar,.ws-transport) button:focus-visible,
+.view.take button:is(.chip,.ls-zoom):focus-visible {
+  outline:2px solid var(--take-signal);outline-offset:2px
+}
+/* 进度条只画在按钮底边，不改变图标节点、按钮宽度或点击热区。 */
+button[aria-busy=true]:disabled,
+button.btn[aria-busy=true]:disabled:not(.danger-solid),
+button.btn[aria-busy=true]:disabled:not(.danger-solid):hover {
+  cursor:progress;opacity:1;color:var(--take-signal);border-color:var(--take-signal);
+  background:linear-gradient(currentColor,currentColor) left bottom/38% 2px no-repeat var(--take-tint);
+  animation:busy-sweep 1s ease-in-out infinite alternate
+}
+@keyframes busy-sweep {to {background-position:right bottom}}
+@media (prefers-reduced-motion:reduce) {
+  .rotating-spin {animation:none}
+  .view.take .btn:enabled:is(:hover,:active),.topbar .theme-btn:is(:hover,:active) {transform:none}
+  button[aria-busy=true]:disabled,
+  button.btn[aria-busy=true]:disabled:not(.danger-solid),
+  button.btn[aria-busy=true]:disabled:not(.danger-solid):hover {
+    animation:none;background-position:center bottom
+  }
+  .take.view button.btn,.topbar button,.view.take button.chip,.sidebar .nav button,.ws-transport button {
+    transition:none;transform:none
+  }
+}

@@ -109,6 +109,7 @@ jobs:
         run: |
           python tools/test_isolated_checks.py
           python tools/test_navigation_contract.py
+          python tools/test_stage4_trial.py
           python tools/make_release_baseline.py --check --pytest-log /tmp/pytest.log
 
       # 第三道门：前端 JS 能不能加载。无构建链的项目改完 JS 没有任何本地
@@ -164,6 +165,10 @@ jobs:
         working-directory: .
         run: python tools/agents_browser_check.py
 
+      - name: 编排路线、授权和草案恢复回归
+        working-directory: .
+        run: python tools/agent_editor_browser_check.py --mutations
+
       - name: 运行监控交互回归
         working-directory: .
         run: python tools/monitor_interaction_browser_check.py
@@ -172,9 +177,33 @@ jobs:
         working-directory: .
         run: python tools/model_center_browser_check.py
 
+      - name: 模型目录、实例、建议轨与跨工作区验证
+        working-directory: .
+        run: |
+          python tools/model_repository_browser_check.py --mutations
+          python tools/model_engines_browser_check.py --mutations
+          python tools/model_routes_browser_check.py --mutations
+          python tools/model_hub_browser_check.py --mutations
+
       - name: 模型选型、实例与试用对比（双主题）
         working-directory: .
         run: python tools/desktop_models_browser_check.py
+
+      - name: 训练工作区选图、进度、版本和跨中心往返（含故障注入）
+        working-directory: .
+        run: python tools/training_workbench_browser_check.py --mutations
+
+      - name: 存储管理、恢复与清理边界（隔离样本与故障注入）
+        working-directory: .
+        run: python tools/storage_center_browser_check.py --mutations
+
+      - name: 智能体工作台与审批跟进（隔离样本与故障注入）
+        working-directory: .
+        run: python tools/agent_center_browser_check.py --mutations
+
+      - name: 系统设置权限、备份、日志与跨页联动
+        working-directory: .
+        run: python tools/settings_center_browser_check.py --mutations
 
       - name: 训练集、分步审核和生成草稿（双主题）
         working-directory: .
@@ -184,11 +213,32 @@ jobs:
         working-directory: .
         run: python tools/production_browser_check.py
 
+      - name: 智能体跨中心往返、审批定位与签字版本核对
+        working-directory: .
+        run: |
+          python tools/agent_links_browser_check.py --mutations
+          python tools/agent_links_browser_check.py --classic
+
       - name: 分镜写入、真实截帧与音频定位（空库）
         working-directory: .
         run: |
           python tools/shot_edit_browser_check.py
           python tools/audio_target_browser_check.py
+          python tools/audio_workspace_browser_check.py --mutations
+          python tools/audio_workspace_browser_check.py --classic
+          python tools/audio_cast_browser_check.py --mutations
+          python tools/audio_compare_browser_check.py --mutations
+          python tools/audio_mix_browser_check.py --mutations
+
+      - name: 产线编排、异常恢复、整季排产与跨页联动（空库）
+        working-directory: .
+        run: |
+          python tools/pipeline_progress_browser_check.py --mutations
+          python tools/pipeline_progress_browser_check.py --classic
+          python tools/pipeline_editor_browser_check.py --mutations
+          python tools/pipeline_links_browser_check.py --mutations
+          python tools/pipeline_links_browser_check.py --classic
+          python tools/pipeline_season_browser_check.py --mutations
 
       - name: 工作台签字、预演交付、作业清单与跨集导航（空库）
         working-directory: .
@@ -202,6 +252,50 @@ jobs:
           python tools/ui_panels_browser_check.py
           python tools/view_density_browser_check.py --desktop --extra-widths --subpages
           python tools/desktop_workspace_browser_check.py
+          python tools/board_desktop_browser_check.py
+          python tools/asset_desktop_browser_check.py
+          python tools/asset_management_browser_check.py --mutations
+          python tools/asset_creation_browser_check.py --mutations
+          python tools/asset_creation_handoff_check.py
+          node --test tools/test_extract_review.mjs
+          python tools/asset_extraction_browser_check.py --mutations
+          python tools/extraction_source_browser_check.py
+          python tools/novel_workspace_browser_check.py --mutations
+          python tools/novel_versions_browser_check.py --mutations
+          python tools/novel_versions_browser_check.py --pilot
+          python tools/novel_ai_browser_check.py --mutations
+          python tools/novel_script_browser_check.py --mutations
+          python tools/script_workspace_browser_check.py --mutations
+          python tools/script_source_browser_check.py --mutations
+          python tools/script_ai_browser_check.py --mutations
+          python tools/script_shots_browser_check.py --mutations
+          python tools/storyboard_workspace_browser_check.py --mutations
+          python tools/storyboard_source_browser_check.py --mutations
+          python tools/storyboard_editor_browser_check.py --mutations
+          python tools/storyboard_batch_browser_check.py --mutations
+          python tools/workbench_workspace_browser_check.py --mutations
+          python tools/workbench_settings_browser_check.py --mutations
+          python tools/workbench_references_browser_check.py --mutations
+          python tools/workbench_compare_browser_check.py --mutations
+          python tools/review_queue_browser_check.py --mutations
+          python tools/review_stage_browser_check.py --mutations
+          python tools/review_wall_browser_check.py --mutations
+          python tools/review_annotation_browser_check.py --mutations
+          python tools/film_editing_browser_check.py --mutations
+          python tools/film_sync_browser_check.py --mutations
+          python tools/film_sync_browser_check.py --classic
+          python tools/film_preview_browser_check.py --mutations
+          python tools/film_preview_browser_check.py --classic
+          python tools/composition_workspace_browser_check.py --mutations
+          python tools/shot_desktop_browser_check.py
+          python tools/generation_desktop_browser_check.py
+          python tools/generation_desktop_browser_check.py --plan
+          python tools/generation_desktop_browser_check.py --navigation direct
+          python tools/generation_desktop_browser_check.py --navigation direct --plan
+          python tools/generation_desktop_browser_check.py --navigation reload
+          python tools/generation_desktop_browser_check.py --navigation reload --plan --invert-theme
+          python tools/generation_desktop_browser_check.py --mutation release
+          python tools/generation_desktop_browser_check.py --mutation resume
           python tools/desktop_preparation_browser_check.py
           python tools/desktop_preparation_browser_check.py --mutation selection
           python tools/desktop_preparation_browser_check.py --mutation stage
@@ -218,11 +312,48 @@ jobs:
           python tools/desktop_preparation_browser_check.py --composition-only
           python tools/desktop_delivery_browser_check.py
           python tools/desktop_delivery_browser_check.py --mutation
+          python tools/delivery_workspace_browser_check.py --mutations
+          python tools/delivery_workspace_browser_check.py --pilot
+          python tools/delivery_inspection_browser_check.py --mutations
+          python tools/delivery_specs_browser_check.py --mutations
+          python tools/delivery_history_browser_check.py --mutations
           python tools/desktop_first_frame_browser_check.py --count 2
+          python tools/test_desktop_first_frame.py
           python tools/ui_sample_browser_check.py
           python tools/production_consistency_browser_check.py
           python tools/shot_context_browser_check.py
           python tools/navigation_context_browser_check.py
+          python tools/studio_navigation_browser_check.py
+          python tools/studio_navigation_browser_check.py --mutation episode
+          python tools/studio_navigation_browser_check.py --mutation doc
+          python tools/topbar_keyboard_browser_check.py
+          python tools/gate_viewport_browser_check.py
+          python tools/gate_viewport_browser_check.py --mutation no-wrap
+          python tools/studio_responsive_browser_check.py
+          python tools/studio_responsive_browser_check.py --mutation
+          python tools/studio_rollout_browser_check.py
+          python tools/studio_rollout_browser_check.py --mutation plan
+          python tools/studio_rollout_browser_check.py --mutation stage
+          python tools/studio_rollout_browser_check.py --mutation sub
+          python tools/studio_rollout_browser_check.py --mutation filter
+          python tools/generation_batch_scope_browser_check.py
+          python tools/studio_components_browser_check.py
+          python tools/studio_components_browser_check.py --mutation
+          python tools/library_touch_browser_check.py
+          python tools/library_touch_browser_check.py --mutation players
+          python tools/parameter_touch_browser_check.py
+          python tools/generation_touch_browser_check.py
+          python tools/generation_touch_browser_check.py --plan
+          python tools/selection_touch_browser_check.py
+          python tools/review_touch_browser_check.py
+          python tools/visual_area_browser_check.py
+          python tools/pick_viewport_browser_check.py
+          python tools/selection_viewport_browser_check.py
+          python tools/selection_viewport_browser_check.py --theme night
+          python tools/generation_viewport_browser_check.py
+          python tools/generation_viewport_browser_check.py --plan
+          python tools/operations_browser_check.py --mutations
+          python tools/review_permission_browser_check.py --mutations
           python tools/shot_job_summary_browser_check.py
 
       - name: 镜头工作区、分镜调序与资产按需加载（空库）
@@ -245,9 +376,14 @@ jobs:
         run: |
           python tools/manuscript_browser_check.py
           python tools/shot_media_browser_check.py
+          node tools/shot_reel_check.mjs
           node tools/shot_filename_check.mjs
           python tools/shot_batch_media_browser_check.py
           python tools/continuity_browser_check.py
+          python tools/stage4_browser_check.py
+          python tools/stage4_director_browser_check.py
+          python tools/stage4_screen_browser_check.py
+          python tools/stage4_item_route_browser_check.py
           python tools/issue_work_browser_check.py
           python tools/issue_rework_draft_browser_check.py
           python tools/keyframe_board_browser_check.py
@@ -257,17 +393,21 @@ jobs:
           python tools/audio_edit_browser_check.py
           python tools/subtitle_browser_check.py
           python tools/final_review_browser_check.py
+          python tools/final_review_browser_check.py --mutation seek
           python tools/delivery_quality_browser_check.py
           python tools/visual_quality_browser_check.py
           python tools/artifact_binding_browser_check.py
           python tools/episode_cut_browser_check.py
           python tools/change_impact_browser_check.py
 
-      # 壳的键盘可达性：一级／二级导航与右侧监工浮窗都住在 app.js／right-dock.js，
-      # 不用真键盘事件（CDP 输入管线）就验不出"Enter 到底能不能按开"。
-      - name: 导航与右侧浮窗键盘可达
+      # 键盘输入经 CDP 触发，宽度切换、监控权限与草稿回跳使用隔离库。
+      - name: 模块导航、队列与运行监控
         working-directory: .
-        run: python tools/nav_keyboard_browser_check.py
+        run: |
+          python tools/nav_keyboard_browser_check.py
+          python tools/workspace_navigation_browser_check.py
+          python tools/run_monitor_browser_check.py
+          python tools/generation_tasks_browser_check.py
 
       # 第五道门：文档自己的结构。目录、锚点、修订速览、跨册引用、历史不丢、图有没有孤儿，
       # 全是"写完没人回头对"的那类账——规矩只有挂在 CI 上才算立住（《写作与引用规范》§11）。

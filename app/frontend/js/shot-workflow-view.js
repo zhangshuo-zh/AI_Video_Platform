@@ -10,7 +10,7 @@ const options = (entries, selected) => entries.map(([key, label]) =>
 const btn = (action, text, disabled = false, cls = '') =>
   `<button type="button" class="btn sm ${cls}" data-wf="${action}" ${disabled ? 'disabled' : ''}>${text}</button>`;
 
-export const workflowCard = () => `<details class="card wf-card u-mb-12" id="sw-workflows">
+export const workflowCard = () => `<details class="card wf-card u-mb-12" id="sw-workflows" data-fluid-picks>
   <summary>组合工作流 <span>关键帧与视频 · 画风预设 · 单镜返工</span></summary>
   <div class="card-body"><div data-wf-editor></div><p role="status" class="hint" data-wf-status></p></div>
 </details>`;

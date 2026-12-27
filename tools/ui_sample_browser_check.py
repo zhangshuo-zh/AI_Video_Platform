@@ -170,7 +170,7 @@ def run(screens=None, mutation=None):
             bc.mc.go(c, bc.BASE + "/#projects")
             wait(c, "!!q('#btn-new-project') && firstThemes.length===6", "首帧可测")
             frames = c.eval("firstThemes")
-            sheet = "#fff" if expected == "day" else "#0f1116"
+            sheet = "#fff" if expected == "day" else "#111b20"
             assert all(pair == [expected, sheet] for pair in frames), ("首帧主题", frames)
             c.cmd("Page.removeScriptToEvaluateOnNewDocument", identifier=boot["identifier"])
             if mode == "auto":

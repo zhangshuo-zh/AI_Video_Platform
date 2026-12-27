@@ -16,8 +16,8 @@ export function newDocModal(projectId) {
             <div class="modal-body">
               <div class="form-grid">
                 <div id="nd-target" hidden></div>
-                <label for="nd-title">标题</label>
-                <input id="nd-title" class="ctl" maxlength="80" autocomplete="off"
+                <label for="nd-title" class="field-required">标题</label>
+                <input id="nd-title" aria-required="true" class="ctl" maxlength="80" autocomplete="off"
                        placeholder="例如 第一章 取火">
                 <div id="nd-title-presets" class="nd-title-presets" hidden></div>
 
@@ -54,18 +54,19 @@ export function newDocModal(projectId) {
       </div>`;
 }
 
-export function editDocMetaModal() {
+export function editDocMetaModal(novel = false) {
   if (!store.can('doc:write')) return '';
   return `
       <div class="modal ui-dialog" id="dm-modal" hidden>
         <div class="modal-box">
-          <div class="modal-head neutral">修改文档标题</div>
+          <div class="modal-head neutral">${novel ? '编辑章节信息' : '修改文档标题'}</div>
           <div class="modal-body">
             <div class="form-grid">
-              <label for="dm-title">标题</label>
-              <input id="dm-title" class="ctl" maxlength="80" autocomplete="off">
+              <label for="dm-title" class="field-required">标题</label>
+              <input id="dm-title" aria-required="true" class="ctl" maxlength="80" autocomplete="off">
+              ${novel ? '<label for="dm-episode">所属分集</label><select id="dm-episode" class="ctl"></select>' : ''}
             </div>
-            <p class="modal-meta pf-hint">只改标题，保留文件原路径与未保存正文草稿（如需换集可在左侧目录拖动）。</p>
+            <p class="modal-meta pf-hint">${novel ? '更改所属分集会移动这份原文。文件路径、版本和正文不变。' : '只改标题，保留文件原路径与未保存正文草稿（如需换集可在文稿目录拖动）。'}</p>
           </div>
           <div class="modal-actions">
             <button class="btn" id="dm-cancel">取消</button>
@@ -104,11 +105,11 @@ export function newEpisodeModal() {
           <div class="modal-head neutral">新建一集</div>
           <div class="modal-body">
             <div class="form-grid">
-              <label for="en-title">集标题</label>
-              <input id="en-title" class="ctl" maxlength="60" autocomplete="off"
+              <label for="en-title" class="field-required">集标题</label>
+              <input id="en-title" aria-required="true" class="ctl" maxlength="60" autocomplete="off"
                      placeholder="例如 第 1 集 · 雨夜来信">
             </div>
-            <p class="modal-meta pf-hint">新建后会在左侧目录树里立刻多出一集空分集；再点分集行右侧的「+」往里面加文档。</p>
+            <p class="modal-meta pf-hint">新建后会在文稿目录里立刻多出一集空分集；再点分集行右侧的「+」往里面加文档。</p>
           </div>
           <div class="modal-actions">
             <button class="btn" id="en-cancel">取消</button>

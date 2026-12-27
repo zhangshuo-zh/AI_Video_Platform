@@ -425,18 +425,19 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
 
       <div class="ui-panel-body">
       <p class="t-dim">随机生成设定并建档。系统会检查角色形象是否重复，图片在后台队列生成。</p>
+      <p class="hint" id="bd-counts">每项填 0 或正整数，合计至少 1 个。不需要的类别填 0。</p>
       <div class="bd-top-grid">
         <label class="bd-field">
-          <span>角色数量</span>
-          <input type="number" id="bd-cnt-char" class="ctl sm" min="0" value="2">
+          <span class="field-required">角色数量</span>
+          <input type="number" aria-required="true" inputmode="numeric" aria-describedby="bd-counts" id="bd-cnt-char" class="ctl sm" min="0" value="2">
         </label>
         <label class="bd-field">
-          <span>场景数量</span>
-          <input type="number" id="bd-cnt-scene" class="ctl sm" min="0" value="1">
+          <span class="field-required">场景数量</span>
+          <input type="number" aria-required="true" inputmode="numeric" aria-describedby="bd-counts" id="bd-cnt-scene" class="ctl sm" min="0" value="1">
         </label>
         <label class="bd-field">
-          <span>道具数量</span>
-          <input type="number" id="bd-cnt-prop" class="ctl sm" min="0" value="1">
+          <span class="field-required">道具数量</span>
+          <input type="number" aria-required="true" inputmode="numeric" aria-describedby="bd-counts" id="bd-cnt-prop" class="ctl sm" min="0" value="1">
         </label>
         <label class="bd-field bd-span-3">
           <span>统一主题 / 灵感词 <small class="t-dim">选填，留空则全随机抽卡</small></span>
@@ -447,7 +448,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
       <div class="bd-engines">
         <div class="bd-box">
           <div class="bd-title">文本设定模型</div>
-          <select id="bd-text-model" class="ctl sm"></select>
+          <select id="bd-text-model" aria-label="文本设定模型" class="ctl sm"></select>
         </div>
         <div class="bd-box">
           <label for="bd-mode" class="bd-title">出图范围</label>
@@ -462,7 +463,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
       <div class="bd-engines">
         <div class="bd-box">
           <div class="bd-title">主力生图模型 <small class="t-dim">负责单图或接力其余视角</small></div>
-          <select id="bd-main-model" class="ctl sm"></select>
+          <select id="bd-main-model" aria-label="主力生图模型" class="ctl sm"></select>
           <div id="bd-main-comfy" class="bd-comfy-grid">
             <label class="bd-field bd-field-wide">
               <span>ComfyUI 实例 <small class="t-dim" id="bd-main-comfy-hint"></small></span>
@@ -481,7 +482,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
 
         <div class="bd-box">
           <div class="bd-title">首卡生图模型 <small class="t-dim">可选 · 留空则与主力一致</small></div>
-          <select id="bd-lead-model" class="ctl sm"></select>
+          <select id="bd-lead-model" aria-label="首卡生图模型（可选）" class="ctl sm"></select>
           <div id="bd-lead-comfy" class="bd-comfy-grid">
             <label class="bd-field bd-field-wide">
               <span>首卡实例 <small class="t-dim" id="bd-lead-comfy-hint"></small></span>
@@ -674,6 +675,11 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
   }
 
   const updateSummary = () => {
+    for (const el of [cntChar, cntScene, cntProp]) {
+      const invalid = !Number.isSafeInteger(el.valueAsNumber) || el.valueAsNumber < 0;
+      if (invalid) el.setAttribute('aria-invalid', 'true');
+      else el.removeAttribute('aria-invalid');
+    }
     const { error, counts, totalAssets, totalImages, charges } = readPlan();
     if (error) {
       summaryEl.textContent = error;

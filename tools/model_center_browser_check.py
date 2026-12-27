@@ -306,7 +306,14 @@ def main():
 
         chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
-        cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)
+        cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS + """
+          window.routeLoadErrors=[];
+          const originalError=console.error;
+          console.error=(...args)=>{
+            if(String(args[0]).includes('[router]')) routeLoadErrors.push(args.map(String).join(' '));
+            originalError(...args);
+          };
+        """)
         cdp.cmd("Network.enable")
         cdp.cmd("Network.setCookie", name="fv_session", value=token,
                 url=BASE, path="/", httpOnly=True)
@@ -1252,17 +1259,19 @@ def main():
         # 夜间：原生 select 的弹层是系统菜单（color-scheme 管不到），
         # 换成了自绘浮层。显式切一次夜间再验，避免以后又退回浅色系统菜单。
         cdp.eval("localStorage.setItem('fv.theme','night')")
-        cdp.cmd("Page.reload", ignoreCache=True)
-        time.sleep(1.6)
-        P.click(cdp, "#mc-add")
+        # 上一项在生成中心。必须回到模型页，再操作登记弹窗的能力下拉。
+        go(cdp, f"{BASE}/#models/0")
+        assert P.click(cdp, "#mc-add") == "clicked"
         time.sleep(0.6)
-        P.eval_js(cdp, "document.querySelectorAll('.fv-pick-btn')[0].click()")
+        assert P.click(cdp, "#mc-form:not([hidden]) #mf-cap + .fv-pick-btn") == "clicked"
         time.sleep(0.4)
         pick = P.eval_js(
-            cdp, "(() => { const l = document.querySelector('.fv-pick-list:not([hidden])');"
-                 " if (!l) return 'NONE'; const s = getComputedStyle(l);"
-                 " return [s.backgroundColor, s.color,"
-                 " document.querySelectorAll('.fv-pick-opt').length].join(' / '); })()")
+            cdp, "(() => { const b = document.querySelector('#mf-cap + .fv-pick-btn');"
+                 " const l = document.getElementById(b.getAttribute('aria-controls'));"
+                 " if (!l || l.hidden || !l.getClientRects().length || b.ariaExpanded!=='true') return 'NONE';"
+                 " const n = l.querySelectorAll('.fv-pick-opt').length;"
+                 " if (!n || n!==document.querySelector('#mf-cap').options.length) return 'MISMATCH';"
+                 " const s = getComputedStyle(l);return [s.backgroundColor,s.color,n].join(' / '); })()")
         check("夜间下拉是自绘深色浮层（不是系统浅色菜单）",
               str(pick).startswith('rgb(36, 31, 27)'), f"底色/文字/选项 {pick}")
 
@@ -1464,10 +1473,41 @@ def go(cdp, url):
     上一轮"引擎管理 0 行"就是这么来的假故障。
     重载同时把任务书 §三.2 要求的"直接访问、刷新"这条路真走一遍。
     """
+    fragment = url.partition("#")[2]
+    # 强制重载时旧 DOM 可能仍在。只接受新文档中目标子页的就绪标志。
+    ready = {"models/0": "#repo-rows tr", "models/1": "#save-providers",
+             "models/2": "#save-policies", "models/3": "#mc-val-rows",
+             "generate": "#job-modal", "pipeline/2": ".page-head",
+             "system-config": ".page-head", "system-config/1": ".page-head",
+             "system-config/2": ".page-head"}.get(fragment, "#view-root .page-head")
+    # 首次冷启动也要独立验收。若在首轮模块尚未完成时就强刷，会漏掉直接访问失败。
+    first = cdp.eval("location.protocol==='about:'")
     cdp.cmd("Page.navigate", url=url)
-    time.sleep(0.5)
+    if first:
+        wait_document(cdp, fragment, ready, 0)
+    previous = cdp.eval("performance.timeOrigin")
     cdp.cmd("Page.reload", ignoreCache=True)
-    time.sleep(1.6)
+    wait_document(cdp, fragment, ready, previous)
+
+
+def wait_document(cdp, fragment, ready, previous):
+    deadline = time.monotonic()+8
+    probe = f"""performance.timeOrigin!=={previous} && document.readyState==='complete'
+                && !!document.querySelector({json.dumps(ready)})"""
+    while time.monotonic() < deadline:
+        try:
+            loaded = cdp.eval(probe)
+        except RuntimeError as exc:
+            # 强刷切换文档时，旧文档的 Runtime.evaluate 可能被 Chromium 中止。
+            # 只重试这一种导航中断，沿用原截止时间，仍须新文档完整通过同一检查。
+            if str(exc) != ("Runtime.evaluate: {'code': -32000, "
+                            "'message': 'Inspected target navigated or closed'}"):
+                raise
+            loaded = False
+        if loaded is True:
+            return
+        time.sleep(0.08)
+    raise AssertionError((fragment, ready, cdp.eval("[location.hash,window.__errs,window.routeLoadErrors,document.body.innerText.slice(0,200)]")))
 
 
 # 2026-11-12 弹窗语义断言的变异取证（在临时前端副本执行，不改工作区）：

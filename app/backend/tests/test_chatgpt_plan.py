@@ -41,7 +41,11 @@ def test_draft_confirmation_scope_and_paused_accept(as_role, seeded, monkeypatch
         result = c.post('/api/agent/chatgpt/drafts', json=body)
         assert result.status_code == 200, result.text
         assert result.json()['state'] == 'ready'
-        url = '/api/agent/chatgpt/drafts/' + body['request_id'] + '/accept'
+        draft_url = '/api/agent/chatgpt/drafts/' + body['request_id']
+        restored = c.get(draft_url).json()
+        for field in ('project_id', 'episode_id'):
+            assert restored[field] == result.json()[field] == body[field]
+        url = draft_url + '/accept'
         first = c.post(url, json={})
         assert first.status_code == 200, first.text
         rid = first.json()['run_id']

@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fastapi import HTTPException, UploadFile
+from composition.aac import AAC_ENCODER
 from composition.media_response import TemporaryMediaResponse
 from starlette.responses import FileResponse
 
@@ -29,7 +30,7 @@ def mux(video: UploadFile, audio: UploadFile) -> FileResponse:
                 ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file",
                 "-f", "mov", "-i", str(picture), "-protocol_whitelist", "file",
                 "-f", "wav", "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0",
-                "-t", "120", "-shortest", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
+                "-t", "120", "-shortest", "-c:v", "copy", *AAC_ENCODER, "-b:a", "256k",
                 "-movflags", "+faststart", str(result),
             ], capture_output=True, check=True, timeout=30)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:

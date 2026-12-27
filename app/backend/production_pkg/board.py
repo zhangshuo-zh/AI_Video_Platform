@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from repositories.content import episodes
 from repositories.production import production
+from schemas.enums import DOC_KINDS
 
 from .state import DOING, DONE, FAILED, NEEDS, PENDING, STAGES, _stage
 from .audio import _audio_wired, audio_stage
@@ -87,7 +88,7 @@ def _build_board(episode, docs: dict, runs: dict, progress: EpisodeProgress, che
     script_done = 1 if doc_total else 0
     stages = [_stage("script", status=DONE if script_done else PENDING,
                      done=script_done, total=1,
-                     note=("、".join(f"{k} {v}" for k, v in sorted(docs.items()))
+                     note=("、".join(f"{DOC_KINDS.get(k, k)} {v}" for k, v in sorted(docs.items()))
                            if doc_total else "这一集还没有文档"))]
 
     # 2) 内容解析：区分待处理 / 排队或运行中 / 解析失败 / 成功无候选 / 待处置 / 已处置

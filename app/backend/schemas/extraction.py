@@ -78,6 +78,8 @@ class ExtractItemOut(BaseModel):
 
 class ExtractAcceptIn(BaseModel):
     """确认入库时的覆盖值。只开放资产编辑面上真有意义的几项。"""
+    skip_existing: bool = False
+    seen_version: str = Field(default="", max_length=32)
     variant_asset_id: int | None = Field(default=None, gt=0)
     variant_name: str | None = Field(default=None, min_length=1, max_length=60)
     name: str | None = Field(default=None, max_length=60)
@@ -91,6 +93,7 @@ class ExtractAcceptIn(BaseModel):
 
 class ExtractMergeIn(BaseModel):
     asset_id: int
+    seen_version: str = Field(default="", max_length=32)
 
 
 
@@ -121,6 +124,7 @@ class ExtractionOptionsOut(BaseModel):
 class ExtractionDecisionOut(BaseModel):
     model_config = ConfigDict(extra="allow")
     item: dict[str, Any]
+    variant_id: int | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class MatchBinding(BaseModel):

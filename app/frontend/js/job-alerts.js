@@ -1,4 +1,4 @@
-/** 两个入口只解释服务端已经判定的告警，不推算阈值，也不执行任务。 */
+/** 各入口只解释服务端已经判定的告警，不推算阈值，也不执行任务。 */
 import { escapeHtml } from './util.js';
 import { alertLabel } from './validation.js';
 
@@ -9,7 +9,7 @@ const statuses = new Map([
   ['needs_attention', ['needs_attention', '核对原单']],
 ]);
 
-function actionFor(a, { readJobs, monitor, inMonitor }) {
+function actionFor(a, { readJobs, monitor, inMonitor, jobDetail }) {
   if (a.code === 'worker_offline' || a.code?.startsWith('concurrency_')) {
     if (!monitor) return '';
     const process = a.code === 'worker_offline';
@@ -21,6 +21,7 @@ function actionFor(a, { readJobs, monitor, inMonitor }) {
   if (['log_silent', 'run_timeout', 'progress_stalled', 'engine_queue_impact'].includes(a.code)) {
     const id = Number(a.job_id);
     if (!Number.isSafeInteger(id) || id <= 0) return '';
+    if (jobDetail && a.code === 'engine_queue_impact') return `<button type="button" class="btn xs" data-goto-job="${id}">查看作业 #${id}</button>`;
     const log = a.code !== 'engine_queue_impact';
     return `<button type="button" class="btn xs" data-goto-job="${id}"${log ? ' data-show-log' : ''}>${log ? `查看 #${id} 日志` : `查看等待作业 #${id}`}</button>`;
   }

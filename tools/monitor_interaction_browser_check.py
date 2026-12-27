@@ -92,8 +92,30 @@ def main() -> int:
             return result.get('result', {}).get('value')
 
         def fresh():
-            M.go(cdp, M.BASE + '/#models/3')
-            assert ev("!!document.querySelector('#mc-wp-start')"), '页面未挂载'
+            # 仅在夹具副本中延迟一次启动，验证监控页晚于固定重载等待时仍能完成。
+            app = front / "js/app.js"
+            slow = "--slow-mount" in sys.argv and not getattr(fresh, "delayed", False)
+            if slow:
+                boot = app.read_text()
+                assert boot.count("async function boot() {") == 1
+                app.write_text(boot.replace("async function boot() {",
+                               "async function boot() { await new Promise(r=>setTimeout(r,2100));"))
+                fresh.delayed = True
+            try:
+                M.go(cdp, M.BASE + '/#models/3')
+                ready = """(async()=>!!document.querySelector('#mc-wp-start')
+                    && typeof document.querySelector('#view-root').__monitorTick==='function'
+                    && !!document.querySelector('#mc-freshness.mc-fresh-ok[data-rendered]')
+                    && !!(await import('/js/views/models/shared.js')).cache.worker)()"""
+                deadline = time.monotonic() + 8
+                if slow:
+                    print("旧固定等待结束时有启动按钮", ev("!!document.querySelector('#mc-wp-start')"))
+                while not ev(ready) and time.monotonic() < deadline:
+                    time.sleep(.05)
+                assert ev(ready), '页面未挂载或监控首份快照未返回'
+            finally:
+                if slow:
+                    app.write_text(boot)
             ev("""(async()=>{window.api=(await import('/js/api.js')).api;window.cache=(await import('/js/views/models/shared.js')).cache;window.base=structuredClone(cache.worker);window.processBase=structuredClone(cache.workerProcess);window.daemonBase=structuredClone(cache.workerDaemon);})()""")
             # Preserve the existing UI scenarios with controllable snapshots.
             # Separate assertions below exercise the actual new HTTP routes.

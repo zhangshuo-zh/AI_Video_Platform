@@ -2,7 +2,7 @@
  * 不推断签字、费用或工作版有效性，不把阶段数字再算成一组待办。
  */
 import { gotoEntry } from './goto.js';
-import { SHOT_TASK_GROUPS, shotTasks, openShotTask } from './episode-work.js';
+import { SHOT_TASK_GROUPS, shotTasks, openShotTask, episodeDrafts } from './episode-work.js';
 import { activeIssue, issueLabels, issueState, originLabel } from './issue-work-view.js';
 
 /** 项目阶段入口和制作待办使用同一份读取权限。文本提取还需要读原文。 */
@@ -119,6 +119,14 @@ export function productionPlan(board, { issues, changes, drafts, can, userId }) 
 /** 待办与首页共用推荐顺序。交付后，可选补图不挤掉交付版。 */
 export function recommendedStep(selected, delivered) {
   return selected.find(row => row.lane !== 'optional') || delivered || selected[0];
+}
+
+/** 地图和全项目总览只用这次读取的分集快照。问题指派、变更等由本集待办另行核实。 */
+export function boardLead(board, projectId, can) {
+  if (!board?.episode_id || board.error) return;
+  const rows = productionPlan(board, { can, issues: [], changes: [],
+    drafts: can('job:submit') ? episodeDrafts(projectId, board.episode_id).length : 0 });
+  return recommendedStep(rows.filter(r => r.lane !== 'done'), rows.find(r => r.lane === 'done'));
 }
 
 export function openPlanStep(row, projectId, episodeId, filter = 'all') {

@@ -191,3 +191,41 @@ def test_reuse_does_not_bypass_withdrawn_signature(stage):  # noqa: F811
     assert worker.run_once(WID) == queued["job_id"]
     assert service.view(queued["id"])["status"] == "failed"
     assert service.view(base["id"])["sha256"] == base["sha256"]
+
+
+def test_incremental_copy_legacy_aac_tail(stage, monkeypatch):  # noqa: F811
+    """原版短末包的 AAC 必须原样复用，不能因重封装改变时长而退回整片重算。"""
+    import subprocess
+
+    from composition import ffmpeg_runner
+    from config import FFMPEG_BIN
+    from repositories.audio import clips
+    from test_segment_rework import _audio_packets
+
+    _signed(stage)
+    target = jobfiles.ensure_dirs(stage["jobs"][0]["id"])[1] / "legacy.wav"
+    subprocess.run([FFMPEG_BIN, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=700:r=48000:d=2",
+                    str(target)], check=True, timeout=8)
+    clip = clips.create(project_id=stage["project_id"], episode_id=stage["episode_id"],
+                        shot_id=stage["shot_ids"][0], kind="dialogue", speaker="", text="原轨",
+                        created_by=stage["user_id"])
+    clips.finish(clip["id"], status="ready", path=jobfiles.relative(target), duration_ms=2000)
+    # 只在构造历史版本时模拟旧封装。新版本通过未替换的实际 Worker、分段和验收。
+    original_args = ffmpeg_runner.audio_args
+
+    def legacy_args(*args, **kwargs):
+        inputs, maps, ducked = original_args(*args, **kwargs)
+        maps.extend(["-bsf:a", r"side_data=remove=skip_samples,setts=duration=if(eq(NEXT_PTS\,NOPTS)\,768\,DURATION)"])
+        return inputs, maps, ducked
+
+    with monkeypatch.context() as setup:
+        if b"side_data" in subprocess.check_output([FFMPEG_BIN, "-v", "error", "-bsfs"], timeout=8).split():
+            setup.setattr(ffmpeg_runner, "audio_args", legacy_args)
+        base = render(stage)
+    before = _audio_packets(jobfiles.resolve_artifact(base["output_path"]))
+    assert before["packets"][-1]["duration"] == 768
+    replace_last(stage)
+    current = render(stage)
+    assert current["render"]["mode"] == "incremental", current["render"]
+    assert current["render"]["audio"] == "copy" and current["render"]["encoded"] == [2]
+    assert _audio_packets(jobfiles.resolve_artifact(current["output_path"])) == before

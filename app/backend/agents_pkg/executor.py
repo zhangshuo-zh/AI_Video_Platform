@@ -27,7 +27,7 @@ from agents_pkg.constants import (
     STEP_SUCCEEDED,
 )
 from agents_pkg.planner import parse_plan
-from agents_pkg.views import run_row_view, run_status
+from agents_pkg.views import approval_expired, run_row_view, run_status
 from repositories.agents import STEP_FINAL, agent_runs, loads
 from repositories.jobs import jobs as job_repo
 from repositories.reviews import reviews
@@ -44,7 +44,8 @@ def tick() -> dict:
     for run in agent_runs.active():
         stats["runs"] += 1
         try:
-            stats.update(_tick_run(run))
+            for key, value in _tick_run(run).items():
+                stats[key] += value
         except Exception as exc:                 # 单运行顶层，不能阻断其他运行推进
             stats["errors"] += 1
             _record_error(run, exc)
@@ -53,46 +54,39 @@ def tick() -> dict:
 
 def _tick_run(run) -> dict:
     out = {"advanced": 0, "awaiting": 0, "completed": 0, "failed": 0}
+    run = agent_runs.get(run["id"])
+    if run is None or run["cancelled"] or run["finished_at"]:
+        return out
     steps = agent_runs.steps(run["id"])
 
     if not steps:
+        if run["paused"]:
+            return out
         job = job_repo.get(run["plan_job_id"]) if run["plan_job_id"] else None
-        if job is None:
-            _fail_run(run, "plan_missing", "算计划的那条作业已经不在了"
-                                           "（可能随项目删除）；这一步无法继续")
-            out["failed"] += 1
+        if job is None or job["project_id"] != run["project_id"]:
+            out["failed"] += int(_fail_run(
+                run, "plan_missing", "算计划的那条作业已经不在了（可能随项目删除）；这一步无法继续"))
             return out
         if job["status"] in JOB_TERMINAL_FAILED:
-            _fail_run(run, job["error_code"] or "plan_failed",
-                      job["error_message"] or "算计划失败")
-            out["failed"] += 1
+            out["failed"] += int(_fail_run(run, job["error_code"] or "plan_failed",
+                                           job["error_message"] or "算计划失败"))
             return out
         if job["status"] != "succeeded":
             return out
         _ingest_plan(run, job)
         steps = agent_runs.steps(run["id"])
         if not steps:
+            latest = agent_runs.get(run["id"])
+            if latest and latest["plan_status"] == "failed":
+                out["failed"] += 1
             return out
 
-    now = datetime.now()
+    # 暂停只拦住执行，审批时钟仍然走。
     for step in steps:
-        if step["status"] != STEP_AWAITING or not step["approval_expires_at"]:
-            continue
-        if _parse_time(step["approval_expires_at"]) > now:
-            continue
-        if agent_runs.update_step(step["id"], {
-            "status": STEP_EXPIRED,
-            "error_code": "approval_expired",
-            "error_message": "审批有效期到了，这一步没有批出去",
-        }, expected=STEP_AWAITING) is None:
-            continue
-        agent_runs.add_event(
-            "step_expired",
-            run_id=run["id"],
-            step_id=step["id"],
-            payload={"seq": step["seq"], "expires_at": step["approval_expires_at"]},
-        )
-        out["advanced"] += 1
+        if step["status"] in (STEP_AWAITING, STEP_APPROVED) and approval_expired(step):
+            with transaction():
+                if _expire_step(step):
+                    out["advanced"] += 1
 
     if run["paused"] or run["cancelled"]:
         return out
@@ -101,32 +95,49 @@ def _tick_run(run) -> dict:
         steps = agent_runs.steps(run["id"])
         current = next((s for s in steps if s["status"] not in STEP_FINAL), None)
         if current is None:
-            status = run_status(run, steps)
-            if status in (RUN_COMPLETED, RUN_FAILED):
-                agent_runs.finish(run["id"])
-                agent_runs.add_event(
-                    "run_completed" if status == RUN_COMPLETED else "run_failed",
-                    run_id=run["id"],
-                    payload={"status": status},
-                )
-                out["completed" if status == RUN_COMPLETED else "failed"] += 1
+            with transaction():
+                active = _active_run(run["id"])
+                if active is None:
+                    return out
+                status = run_status(active, steps)
+                if status in (RUN_COMPLETED, RUN_FAILED):
+                    agent_runs.finish(run["id"])
+                    agent_runs.add_event(
+                        "run_completed" if status == RUN_COMPLETED else "run_failed",
+                        run_id=run["id"], payload={"status": status})
+                    out["completed" if status == RUN_COMPLETED else "failed"] += 1
             return out
         moved = _advance(run, current)
         if not moved:
-            if current["status"] == STEP_AWAITING:
-                out["awaiting"] += 1
+            if current["status"] in (STEP_PENDING, STEP_AWAITING):
+                latest = agent_runs.step(current["id"])
+                if latest and latest["status"] == STEP_AWAITING:
+                    out["awaiting"] += 1
             return out
         out["advanced"] += 1
     return out
 
 
-def _advance(run, step) -> bool:
-    """推进一步。返回 True 表示这一步的状态确实变了（可以继续往后看）。"""
-    status = step["status"]
+def _active_run(run_id: int):
+    run = agent_runs.get(run_id)
+    return run if run and not (run["paused"] or run["cancelled"] or run["finished_at"]) else None
 
+
+def _expire_step(step) -> bool:
+    if agent_runs.update_step(step["id"], {
+        "status": STEP_EXPIRED, "error_code": "approval_expired",
+        "error_message": "审批有效期已过，这一步未执行，请核对后重新发起运行",
+    }, expected=step["status"]) is None:
+        return False
+    agent_runs.add_event("step_expired", run_id=step["run_id"], step_id=step["id"],
+                         payload={"seq": step["seq"], "expires_at": step["approval_expires_at"]})
+    return True
+
+
+def _advance_approval(run, step) -> bool:
+    """在同一写事务中核对当前参数、截止时间、签字结论并记录状态变化。"""
+    status = step["status"]
     if status == STEP_PENDING:
-        if step["risk"] == "read":
-            return _execute(run, step)
         expires = (datetime.now() + timedelta(seconds=run["approval_valid_seconds"])
                    ).strftime("%Y-%m-%d %H:%M:%S")
         if agent_runs.update_step(step["id"], {
@@ -182,8 +193,27 @@ def _advance(run, step) -> bool:
             payload={"seq": step["seq"], "decision": decision},
         )
         return True
+    return False
 
-    if status == STEP_APPROVED:
+
+def _advance(run, step) -> bool:
+    """推进一步。返回 True 表示这一步的状态确实变了（可以继续往后看）。"""
+    status = step["status"]
+
+    if status == STEP_AWAITING or (status == STEP_PENDING and step["risk"] != "read"):
+        # 绝大多数待批项无新签字，避免每一拍都抢写锁。
+        if status == STEP_AWAITING and "decision" in step.keys() and not step["decision"]:
+            return False
+        with transaction():
+            active = _active_run(run["id"])
+            current = agent_runs.step(step["id"])
+            if active is None or not current or current["status"] != status:
+                return False
+            if approval_expired(current):
+                return _expire_step(current)
+            return _advance_approval(active, current)
+
+    if status in (STEP_PENDING, STEP_APPROVED):
         return _execute(run, step)
 
     if status == STEP_RUNNING:
@@ -198,34 +228,14 @@ def _advance(run, step) -> bool:
             )
             return True
         job = job_repo.get(step["job_id"])
-        if job is None:
-            agent_runs.update_step(step["id"], {
-                "status": STEP_FAILED,
-                "error_code": "job_missing",
-                "error_message": "关联的作业行已经不在了",
-            })
-            return True
+        if job is None or job["project_id"] != run["project_id"]:
+            return _finish_job_step(run, step, "job_missing", "关联的作业已不在当前项目中")
         if job["status"] in JOB_TERMINAL_FAILED:
-            agent_runs.update_step(step["id"], {
-                "status": STEP_FAILED,
-                "error_code": job["error_code"] or "job_failed",
-                "error_message": job["error_message"] or "作业失败",
-            })
-            agent_runs.add_event(
-                "step_failed",
-                run_id=run["id"],
-                step_id=step["id"],
-                payload={
-                    "seq": step["seq"],
-                    "job_id": job["id"],
-                    "code": job["error_code"],
-                },
-            )
-            return True
+            return _finish_job_step(run, step, job["error_code"] or "job_failed",
+                                    job["error_message"] or "作业失败")
         if job["status"] != "succeeded":
             return False
-        _verify_and_succeed(run, step, job)
-        return True
+        return _verify_and_succeed(run, step, job)
     return False
 
 
@@ -253,6 +263,9 @@ def _execute(run, step) -> bool:
     token = uuid4().hex
     step_id = step["id"]
     with transaction():
+        # 批准与实际领取可能分属不同节拍，暂停恢复后也要遵守原截止时间。
+        if authorized and step["approval_expires_at"] and approval_expired(step):
+            return _expire_step(step)
         if not agent_runs.claim_step(step_id, step["status"], token, WORKER_LEASE_SECONDS):
             return False
         agent_runs.add_event("step_started", run_id=run["id"], step_id=step_id,
@@ -297,39 +310,41 @@ def _execute(run, step) -> bool:
     return True
 
 
-def _verify_and_succeed(run, step, job) -> None:
+def _finish_job_step(run, step, code: str = "", message: str = "", *,
+                     result: dict | None = None) -> bool:
+    """多 worker 可能同时读到作业终态，只由实际更新步骤的 worker 写入事件。"""
+    payload = {"seq": step["seq"], "job_id": step["job_id"]}
+    if result is None:
+        event = "step_failed"
+        patch: dict = {"status": STEP_FAILED, "error_code": code, "error_message": message}
+        payload["code"] = code
+    else:
+        event = "step_succeeded"
+        patch = {"status": STEP_SUCCEEDED, "result_json": result}
+        payload["bytes"] = result["bytes"]
+    with transaction():
+        if _active_run(run["id"]) is None:
+            return False
+        if agent_runs.update_step(step["id"], patch, expected=step["status"]) is None:
+            return False
+        agent_runs.add_event(event, run_id=run["id"], step_id=step["id"], payload=payload)
+    return True
+
+
+def _verify_and_succeed(run, step, job) -> bool:
     """以真实业务状态与产物为准，不以 Agent 自述为准。"""
     path = jobfiles.artifact_at(job["result_paths_json"], 0)
     if path is None:
-        agent_runs.update_step(step["id"], {
-            "status": STEP_FAILED,
-            "error_code": "artifact_missing",
-            "error_message": "作业显示成功，但产物清单里读不到文件；"
-                             "按失败处理，不拿一个空结果往下走",
-        })
-        agent_runs.add_event(
-            "step_failed",
-            run_id=run["id"],
-            step_id=step["id"],
-            payload={"seq": step["seq"], "code": "artifact_missing"},
-        )
-        return
+        return _finish_job_step(run, step, "artifact_missing",
+                                "作业显示成功，但产物清单里读不到文件；"
+                                "按失败处理，不拿一个空结果往下走")
     result = loads(step["result_json"], {})
     result.update({
         "verified": True,
         "artifact": jobfiles.relative(path),
         "bytes": path.stat().st_size,
     })
-    agent_runs.update_step(step["id"], {
-        "status": STEP_SUCCEEDED,
-        "result_json": result,
-    })
-    agent_runs.add_event(
-        "step_succeeded",
-        run_id=run["id"],
-        step_id=step["id"],
-        payload={"seq": step["seq"], "job_id": job["id"], "bytes": result["bytes"]},
-    )
+    return _finish_job_step(run, step, result=result)
 
 
 def _ingest_plan(run, job) -> None:
@@ -348,44 +363,52 @@ def _ingest_plan(run, job) -> None:
     except AgentInvalid as exc:
         _fail_run(run, "plan_unparsable", str(exc))
         return
-    agent_runs.set_plan(run["id"], steps)
-    agent_runs.set_plan_status(run["id"], "ready")
-    snapshot = loads(run["model_snapshot_json"], {})
-    for item in steps:
-        agent_runs.add_step(
-            run["id"],
-            item["seq"],
-            tool_code=item["tool"],
-            args=item["args"],
-            args_hash=item["args_hash"],
-            risk=item["risk"],
-            status=STEP_PENDING,
+    # 解析文件在锁外。计划、所有步骤和事件同时可见，取消或另一 worker 抢先则放弃。
+    with transaction():
+        if _active_run(run["id"]) is None or agent_runs.steps(run["id"]):
+            return
+        agent_runs.set_plan(run["id"], steps)
+        agent_runs.set_plan_status(run["id"], "ready")
+        snapshot = loads(run["model_snapshot_json"], {})
+        for item in steps:
+            agent_runs.add_step(
+                run["id"],
+                item["seq"],
+                tool_code=item["tool"],
+                args=item["args"],
+                args_hash=item["args_hash"],
+                risk=item["risk"],
+                status=STEP_PENDING,
+            )
+        agent_runs.add_event(
+            "plan_ready",
+            run_id=run["id"],
+            payload={
+                "steps": len(steps),
+                "tools": [s["tool"] for s in steps],
+                "route": f"{snapshot.get('backend')}/{snapshot.get('provider')}/"
+                         f"{snapshot.get('model')}",
+            },
         )
-    agent_runs.add_event(
-        "plan_ready",
-        run_id=run["id"],
-        payload={
-            "steps": len(steps),
-            "tools": [s["tool"] for s in steps],
-            "route": f"{snapshot.get('backend')}/{snapshot.get('provider')}/"
-                     f"{snapshot.get('model')}",
-        },
-    )
 
 
 def _mark_plan_failed(run) -> None:
     agent_runs.set_plan_status(run["id"], "failed")
 
 
-def _fail_run(run, code: str, message: str) -> None:
-    _mark_plan_failed(run)
-    agent_runs.cancel_open_steps(run["id"])
-    agent_runs.finish(run["id"])
-    agent_runs.add_event(
-        "run_failed",
-        run_id=run["id"],
-        payload={"code": code, "message": message[:300]},
-    )
+def _fail_run(run, code: str, message: str) -> bool:
+    with transaction():
+        if _active_run(run["id"]) is None or agent_runs.steps(run["id"]):
+            return False
+        _mark_plan_failed(run)
+        agent_runs.cancel_open_steps(run["id"])
+        agent_runs.finish(run["id"])
+        agent_runs.add_event(
+            "run_failed",
+            run_id=run["id"],
+            payload={"code": code, "message": message[:300]},
+        )
+        return True
 
 
 def _record_error(run, exc: Exception) -> None:
@@ -398,13 +421,6 @@ def _record_error(run, exc: Exception) -> None:
         )
     except Exception as record_exc:             # 最后一道错误记录边界
         _logger.error("agent_error_record_failed error=%s", type(record_exc).__name__)
-
-
-def _parse_time(text: str) -> datetime:
-    try:
-        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
-    except (TypeError, ValueError):
-        return datetime.now()
 
 
 def pause(run_id: int, user) -> dict:
@@ -424,21 +440,25 @@ def _will(run_id: int, user, *, paused: bool | None = None,
     """外生意愿的三合一入口。"""
     import access
 
-    run = agent_runs.get(run_id)
-    if run is None:
-        raise AgentNotFound(f"没有这条运行：#{run_id}")
-    access.ensure(user, int(run["project_id"]), "read")
-    if cancelled is None and run["cancelled"]:
-        raise AgentConflict("这条运行已经取消，不能恢复：待审的步骤已经作废")
-    if paused and run["cancelled"]:
-        raise AgentConflict("这条运行已经取消，暂停没有意义")
-    updated = agent_runs.set_will(run_id, paused=paused, cancelled=cancelled,
-                                  reason=reason)
-    if not cancelled:
-        agent_runs.add_event(event, run_id=run_id, actor_id=user["id"],
-                             payload={"reason": reason})
-    if cancelled:
-        n = agent_runs.cancel_open_steps(run_id)
-        agent_runs.add_event("run_cancelled", run_id=run_id, actor_id=user["id"],
-                             payload={"reason": reason, "voided_steps": n})
-    return {"run": run_row_view(updated, agent_runs.steps(run_id))}
+    with transaction():
+        run = agent_runs.get(run_id)
+        if run is None:
+            raise AgentNotFound(f"没有这条运行：#{run_id}")
+        access.ensure(user, int(run["project_id"]), "write")
+        steps = agent_runs.steps(run_id)
+        if run["cancelled"] and cancelled:
+            return {"run": run_row_view(run, steps)}
+        if run["cancelled"]:
+            raise AgentConflict("这条运行已经取消，不能再暂停或恢复")
+        if run["finished_at"] or run_status(run, steps) in (RUN_COMPLETED, RUN_FAILED):
+            raise AgentConflict("这条运行已结束，请刷新后查看结果")
+        if paused is not None and bool(run["paused"]) == paused:
+            return {"run": run_row_view(run, steps)}
+        updated = agent_runs.set_will(run_id, paused=paused, cancelled=cancelled,
+                                      reason=reason)
+        payload: dict = {"reason": reason}
+        if cancelled:
+            payload["voided_steps"] = agent_runs.cancel_open_steps(run_id)
+            steps = agent_runs.steps(run_id)
+        agent_runs.add_event(event, run_id=run_id, actor_id=user["id"], payload=payload)
+        return {"run": run_row_view(updated, steps)}

@@ -1,0 +1,266 @@
+/* 工具页沿用原有表单与表格。按容器宽度重排记录，缩放与侧栏变化都保留同一行的选择。 */
+:is(.ops-settings,.ops-agents,.ml-center,.ops-studio,.ops-action-list) {
+  font-variant-numeric:tabular-nums;
+  --ops-gap:clamp(10px,1vw,18px);
+  --ops-field-size:34px;
+}
+:is(.ops-settings,.ops-agents,.ml-center) .card-head > div:first-child {flex-wrap:wrap}
+:is(.ops-settings,.ops-agents,.ml-center) .card-head h2 {flex-shrink:0}
+:is(.ops-settings,.ops-agents) :is(.card,.table-wrap) {min-width:0}
+:is(.ops-settings,.ops-agents) :is(code,.note,.hint,.t-desc,.mono) {overflow-wrap:anywhere}
+.ops-settings .page-head p {color:var(--ink-2)}
+.ops-settings .table-wrap > table {font-variant-numeric:tabular-nums}
+.ops-settings .table-wrap:has(> .perm-matrix) {max-height:min(70dvh,920px);scroll-padding-top:95px}
+.ops-settings .perm-matrix {table-layout:fixed;width:100%;min-width:0}
+.ops-settings .perm-matrix thead th {position:sticky;top:0;z-index:1;background:var(--panel-2);box-shadow:0 1px var(--line)}
+.ops-settings .perm-matrix :is(th,td):not(:first-child) {width:20%;text-align:center}
+.ops-settings .perm-matrix .perm-toggle {display:grid;place-items:center;cursor:pointer;min-height:34px}
+.ops-settings .perm-matrix .perm-toggle:has(:disabled) {cursor:default}
+.ops-settings .perm-matrix input {width:18px;height:18px;accent-color:var(--accent)}
+.ops-settings .perm-matrix :is(th,td) {white-space:normal;overflow-wrap:anywhere;padding-block:5px}
+.ops-settings .perm-matrix :is(th,td):first-child span {white-space:normal}
+.ops-settings .perm-matrix tr:focus-within {background:var(--accent-tint)}
+.ops-settings .perm-matrix th .btn {margin:3px}
+.ops-settings #mc-runtime-paths :is(code,.t-desc) {white-space:normal;overflow-wrap:anywhere}
+.ops-settings #mc-runtime-paths [data-rp-input] {width:min(100%,28em);margin:3px 0}
+@media (min-width:1201px) and (pointer:fine) {
+  .ops-settings #mc-runtime-paths [data-rp-input] {
+    line-height:1.25rem; padding-block:3px; min-height:var(--ui-compact)
+  }
+}
+.ops-settings #mc-runtime-paths tr[data-rp] > td:last-child {min-width:200px}
+.ops-settings #mc-secret-values .card-body code {white-space:normal;overflow-wrap:anywhere}
+@media (min-width:1600px) {
+  .view.on.ops-settings:is([data-section="0"],[data-section="1"]) {
+    display:grid;align-items:start;align-content:start;gap:var(--ops-gap);
+    grid-template-columns:minmax(0,1.45fr) minmax(395px,1fr);
+  }
+  .ops-settings:is([data-section="0"],[data-section="1"]) > .page-head {grid-column:1/-1;margin:0}
+  .ops-settings:is([data-section="0"],[data-section="1"]) > .card {margin:0}
+  .view.on.ops-settings[data-section="1"] {grid-template-columns:minmax(0,1fr) minmax(0,1.04fr)}
+  .ops-settings #perm-matrix-card {grid-area:2/2/4/3}
+}
+@media (max-width:660px) {
+  .ops-settings .perm-matrix :is(th,td) {padding-inline:4px}
+  .ops-settings .perm-matrix th span,.ops-settings .perm-matrix td span {display:block}
+  .ops-settings .perm-matrix th .btn {margin:4px 0 0;min-width:0;max-width:100%;padding-inline:4px}
+  .ops-settings .perm-matrix .perm-toggle {min-height:42px}
+  .ops-settings .form-grid {grid-template-columns:minmax(0,1fr)}
+  .ops-settings .form-grid > * {grid-column:1;margin:0;min-width:0}
+  .ops-settings .form-grid > label {justify-self:start;text-align:left}
+  .ops-settings .form-grid > input {width:100%}
+}
+
+/* 分开设置两种阈值。能力轨保留较宽的参数区，常规清单在桌面仍可横向比较。 */
+.table-wrap:has(> [data-ops="wide"]) {container:ops-wide / inline-size}
+.table-wrap:has(> [data-ops="compact"]) {container:ops-compact / inline-size}
+@container ops-wide (max-width:1184px), ops-compact (max-width:850px) {
+  .view table[data-ops] {display:block;min-width:0;width:100%;table-layout:auto}
+  .view table[data-ops] > colgroup {display:none}
+  .view table[data-ops] > thead {
+    position:absolute;clip-path:inset(50%);overflow:hidden;white-space:nowrap;width:1px;height:1px;
+  }
+  /* 能力轨的两个表头含帮助按钮，窄屏也保留可见的键盘入口。 */
+  .view table.mc-slot-table[data-ops] > thead {
+    display:block;position:static;clip-path:none;overflow:visible;width:auto;height:auto;
+  }
+  .view table.mc-slot-table[data-ops] > thead tr {display:flex;width:100%;flex-wrap:wrap;gap:4px 10px;padding:6px 10px}
+  .view table.mc-slot-table[data-ops] > thead th {
+    display:flex;flex:1 1 145px;width:auto;min-width:0;align-items:center;height:auto;white-space:normal;max-width:100%;padding:0;
+  }
+  .view table.mc-slot-table[data-ops] > thead th:not(:has(.help-tip)) {
+    position:absolute;clip-path:inset(50%);max-width:1px;height:1px;overflow:hidden;
+  }
+  .view table[data-ops] > tbody {display:block;width:100%}
+  .view table[data-ops] > tbody > tr:not([hidden]) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:8px 12px;
+    height:auto;min-height:0;padding:var(--ops-gap);border-bottom:1px solid var(--line);
+  }
+  .view table[data-ops] > tbody > tr > td {
+    display:block;height:auto;width:auto;min-width:0;max-width:none;padding:0!important;
+    border:0;text-align:left;line-height:1.55;white-space:normal;overflow-wrap:anywhere;
+  }
+  .view table[data-ops] > tbody > tr > td:is(:first-child,[colspan]) {grid-column:1/-1}
+  .view table[data-ops] td[data-field]::before {
+    content:attr(data-field);display:block;position:static;background:none;
+    color:var(--ink-2);font:var(--ui-meta);margin-bottom:2px;
+  }
+  .view table[data-ops] :is(.row-actions,.sv-acts-cell) {justify-content:flex-start;flex-wrap:wrap}
+  .view table[data-ops] :is(.t-desc,.hint,code,.ag-cred) {
+    white-space:normal;overflow-wrap:anywhere;max-width:100%;text-overflow:clip;overflow:visible;
+  }
+  .view .ops-accounts tr > td:last-child,.view .ops-recent tr > td:last-child,
+  .view .ops-action-list tr > td:nth-child(4),
+  .view #mc-runtime-paths tr[data-rp] > td:nth-child(n+2),
+  .view .ag-tools-table tr > td:nth-child(n+4),.view .ag-legs-table tr > td:nth-child(n+4),
+  .view .ag-runs-table tr > td:is(:nth-child(2),:nth-child(5)) {grid-column:1/-1}
+  .view table.ops-roles[data-ops] > tbody > tr > td:first-child,
+  .view table.mc-conc-table[data-ops] > tbody > tr > td:first-child {grid-column:1}
+  .view .ops-roles tr > td:nth-child(5) {grid-area:1/2}
+  .view .ops-roles tr > td:nth-child(6) {grid-area:3/2}
+  .view .ops-roles tr > td[data-field]::before {display:inline;margin-right:6px}
+  .view .ops-accounts tr > td:last-child .btn {margin:2px}
+  .view #mc-runtime-paths .table-wrap .table tr[data-rp] > td:last-child {min-width:0}
+  .view #mc-runtime-paths [data-rp-input] {display:block;width:100%;margin-bottom:6px}
+  /* 密钥表转为卡片后，桌面列宽百分比不能再按半格计算。 */
+  .view #mc-secret-values table[data-ops] tr[data-sv] > td {width:auto}
+  .view #mc-secret-values tr[data-sv] > td:last-child {grid-column:1/-1}
+  .view .mc-slot-table[data-ops] > tbody > tr.mc-collapsed {
+    grid-template-columns:max-content max-content minmax(0,1fr);gap:8px;
+  }
+  .view .mc-slot-table[data-ops] > tbody > tr.mc-collapsed > td {grid-column:auto}
+  .view .mc-slot-table[data-ops] > tbody > tr.mc-collapsed > td:last-child {text-align:right}
+  .view :is(.mc-slot-table,.policy-table)[data-ops] > tbody > tr > td:first-child {grid-column:1}
+  .view :is(.mc-slot-table,.policy-table)[data-ops] > tbody > tr:not(.mc-collapsed) > td:is(:nth-child(3),:nth-child(4)) {grid-column:1/-1}
+  .view .mc-slot-table[data-ops] > tbody > tr.mc-detail > td {grid-column:1/-1}
+  .view .mc-slot-table .mc-picks {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));overflow:visible}
+  .view .mc-slot-table .mc-picks > :is(select,.fv-pick,input,.mc-manual-provider) {
+    min-width:0!important;width:100%!important;max-width:100%!important;
+  }
+  .view .mc-slot-table .mc-picks .mc-pick-extra {grid-column:1/-1}
+  .view .mc-slot-table .mc-detail .form-grid {grid-template-columns:minmax(0,1fr)}
+  .view .mc-slot-table .mc-detail .form-grid > * {min-width:0;grid-column:1}
+  .view.ml-center :is(.mc-status,.mc-health,.mc-validation,.mc-acts,.mc-req-group,.policy-status-wrap) {
+    flex-wrap:wrap;white-space:normal;min-width:0;max-width:100%;
+  }
+  .view.ml-center :is(.mc-status,.mc-req-group) {gap:8px}
+  .view.ml-center :is(.policy-slot-pick,.policy-slot-col .fv-pick) {width:100%;min-width:0;max-width:100%}
+  .view.ml-center .policy-status-wrap {justify-content:flex-start}
+  .view.ml-center .mc-slot-table [data-field] input {width:20px;height:20px}
+  .view.ml-center .mc-adapter-table tr td:nth-last-child(2) {grid-column:1/-1}
+}
+
+/* 运行状态和常用操作先于长清单。保留费用、证据口径和全部开关。 */
+.ml-center .mc-strip .ops-stat {
+  color:inherit;display:inline-flex;align-items:center;gap:8px;
+  border:0;background:transparent;font:inherit;cursor:pointer;padding:0;
+}
+.ml-center .mc-strip :is(.mc-attention,.ops-stat,.mc-inline-link),.ml-center .mc-slot-table .mc-open {min-height:32px}
+.ml-center .mc-strip .ops-stat:hover {color:var(--accent)}
+.ml-center .mc-strip .mc-caliber {overflow-wrap:anywhere}
+.ml-center .ml-library .ml-name {min-height:32px}
+.ops-agents .ag-tpl-item .t-desc {white-space:normal;display:block;overflow-wrap:anywhere;max-width:none}
+.ops-agents .ag-stats {gap:8px;padding:12px var(--ops-gap)}
+.ops-agents .ag-stats .stat {box-shadow:none}
+.ops-agents .ag-tpl-head {align-items:center}
+.ops-agents .ag-tpl-item:not(:disabled):focus-visible {outline-offset:2px}
+@media (min-width:1800px) {
+  .ops-agents .ag-tpl-grid {grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}
+}
+@media (max-width:860px) {
+  .ops-agents .ag-stats .stat {padding:8px;justify-content:center;flex-direction:column;gap:4px}
+  .ops-agents .ag-stats .stat > * {text-align:center}
+  .ops-agents .ag-tpl-item {gap:4px;padding:10px 12px}
+  .ops-agents .ag-tpl-grid {gap:8px}
+  .ml-center .mc-strip {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:12px;gap:8px}
+  .ml-center .mc-strip .st {gap:4px 8px;align-content:start}
+  .ml-center .mc-strip .mc-caliber {grid-column:1/-1;margin:0}
+  .ml-center .mc-strip .mc-caliber summary {min-height:32px}
+  .ml-center .page-head .right {gap:6px}
+  .ml-center .page-head .right .btn {padding-inline:8px}
+  .ml-center .page-head .right,.ops-studio .page-head .right {
+    width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
+  }
+  :is(.ml-center,.ops-studio) .page-head .right :is(.btn,.sub-chip) {
+    min-width:0;max-width:100%;padding-inline:3px;justify-content:center;white-space:normal;
+  }
+  .ml-center :is(.ml-trained,.ml-caps) {padding:8px 12px 0}
+  .ml-center .ml-caps {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  .ml-center .ml-caps .btn {padding-inline:4px;justify-content:center}
+  .ml-center .ml-library .card-body {padding:8px 12px 0}
+  .ml-center .ml-library .filters {gap:6px}
+  .ops-studio #wb-panel .card {padding:14px}
+  .ops-studio #wb-panel .ls-toolbar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .ops-studio #wb-panel .ls-toolbar strong {grid-column:1/-1;min-width:0;overflow-wrap:anywhere}
+  .ops-studio #wb-panel .ls-toolbar .btn {order:0;min-width:0;white-space:normal;padding:4px;font-size:13px;height:auto}
+  .ops-studio #wb-panel .ls-toolbar #wb-note {grid-column:1/-1}
+  .ops-studio #wb-panel .ls-toolbar #wb-note:empty {display:none}
+  .ops-studio #wb-panel.ls-studio .ls-library .ls-tools {display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:6px}
+  .ops-studio #wb-panel .ls-tools [data-owner-filter] {grid-column:1/-1;width:100%}
+  .ops-studio #wb-panel .ls-tools [data-find-sample] {width:100%}
+  .ops-studio #wb-panel .wb-images > p:only-child {grid-column:1/-1}
+  .ops-studio #wb-panel .ls-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  .ops-studio #wb-panel .ls-tabs button {padding-inline:2px}
+  .ops-studio #wb-panel .ls-tabs :is([data-next],[data-stage-tip]) {grid-column:1/-1;margin:auto;text-align:center}
+  .ops-studio #wb-panel .ls-head {gap:6px}
+  .ops-studio #wb-panel .ls-head [data-saved] {flex:1 0 60%}
+  .ops-studio #wb-panel .wb-list .wb-line {display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ops-studio #wb-panel .wb-list .wb-line > span {grid-column:1/-1;min-width:0}
+}
+@media (pointer:coarse),(max-width:760px) {
+  :is(.ops-agents,.ml-center,.ops-studio) {--ops-field-size:40px}
+  .ml-center :is(.wp-inline,.mc-conc-table) .inp {min-height:var(--ops-field-size)}
+  .view .ops-action-list .btn,.view #action-detail .btn,
+  .view:is(.ml-center,.ops-agents,.ops-settings,.ops-studio) :is(.btn,.sm.btn,.sub-chip,.ad-sec-tab),
+  .ml-center .mc-strip :is(.ops-stat,.mc-inline-link),.ml-center .ml-library .ml-name,
+  .ml-center .mc-slot-table .mc-open,.ops-studio #wb-panel .ls-toolbar .btn,
+  .ops-studio #wb-panel .ls-tabs button {min-height:40px}
+}
+.ops-action-list [role="status"],#action-detail :is(code,.chip,.kv,.sub) {white-space:normal;overflow-wrap:anywhere}
+.ops-action-list [data-agent-anchor] {height:auto;flex-wrap:wrap}
+#action-detail[tabindex],.ops-action-list [role="status"] {scroll-margin-block:76px 30px}
+#gen-drawer [data-back-agent] {margin-top:5px}
+.studio-production .page-head [data-back-agent] {justify-self:start}
+@media (pointer:coarse),(max-width:860px) {
+  .view .btn[data-back-agent] {min-height:40px}
+}
+#action-detail .modal-actions {flex-wrap:wrap}
+#action-detail .chip {height:auto;max-width:100%}
+
+@media (min-width:721px) and (max-width:860px) {
+  :is(.ml-center,.ops-studio) .page-head .right {grid-template-columns:repeat(6,minmax(0,1fr))}
+  .ml-center .page-head .right .btn {grid-column:span 2}
+}
+.view:is(.ml-center,.ops-agents) .help-tip {width:24px;height:24px;font-size:13px}
+@media (pointer:coarse) {
+  .view:is(.ml-center,.ops-agents) .help-tip {width:36px;height:36px}
+}
+
+/* 筛选行的按钮与输入同高。表格内的行操作仍然用紧凑尺寸。 */
+.ml-center :is(.ml-library .filters,.mc-val-tools) :is(.ctl,.fv-pick-btn,.btn),
+.ops-studio #wb-panel .ls-tools :is(select,input,.btn),
+.ops-agents .chatgpt-usage-controls :is(.ctl,.fv-pick-btn,.btn) {min-height:var(--ops-field-size)}
+.ml-center .mc-val-filterbar > :is(select.ctl,.fv-pick) {width:146px;min-width:0}
+.ml-center .mc-val-extra > summary {line-height:var(--ops-field-size)}
+.ml-center .mc-val-extra:not([open]) .mc-val-extra-fields {display:none}
+.ml-center .mc-val-extra-fields :is(select.ctl,.fv-pick) {width:min(190px,100%);min-width:0}
+.ml-center .mc-val-extra-fields .hint:empty {display:none}
+.ml-center .mc-val-dates {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ml-center .mc-offline-bar .btn {white-space:normal;text-wrap:balance;max-width:100%;height:auto;min-height:28px}
+.ops-agents .chatgpt-usage-controls {
+  display:grid;grid-template-columns:minmax(0,136px) minmax(0,185px) auto;
+}
+.ops-agents .chatgpt-usage-controls label {width:auto;min-width:0;display:grid;gap:4px}
+.ops-agents .chatgpt-usage-controls :is(.fv-pick,select) {min-width:0;width:100%}
+.ops-agents [data-usage-content] {display:grid;min-width:0;gap:12px}
+@media (max-width:760px) {
+  .ml-center .mc-val-filterbar {padding-inline:12px}
+  /* 多行留痕切成卡片后，解除桌面为单行表格设置的固定高度。 */
+  .ml-center #mc-val-rows :is(tr,td) {height:auto}
+  .ml-center #mc-val-rows tr:has(.mc-val-slot) {padding-inline:12px}
+  .ml-center #mc-val-rows tr:has(> td[colspan]:only-child) {display:block;padding:12px}
+  .ops-agents .chatgpt-usage-summary {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;
+  }
+  .ops-agents .chatgpt-usage-summary::after {grid-area:1/2;white-space:nowrap}
+  .ops-agents .usage-summary-hint {grid-column:1/-1;margin:0}
+}
+@media (max-width:560px) {
+  .ops-agents .chatgpt-usage-controls {
+    width:100%;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:8px;
+  }
+  .ops-agents .chatgpt-usage-controls .btn {grid-column:1/-1;justify-content:center}
+  .ml-center .mc-val-filterbar > :is(select.ctl,.fv-pick) {flex:1 1 120px}
+  .ml-center .mc-val-extra-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ml-center .mc-val-extra-fields :is(.hint,.btn) {grid-column:1/-1}
+  .ml-center .mc-val-dates {display:contents}
+  .ml-center .mc-val-extra-fields :is(select.ctl,input.ctl.sm[type=date],.fv-pick) {width:100%;max-width:none}
+}
+@media (max-width:379px) {
+  .ml-center .ml-library .filters :is(#repo-source,.fv-pick:has(#repo-source)) {width:100%;flex:1 1 100%}
+  .ml-center .mc-val-extra[open] + .btn {flex-basis:100%;justify-content:center}
+  .ml-center .mc-val-extra-fields,.ops-agents :is(.chatgpt-usage-controls,.usage-summary) {
+    grid-template-columns:minmax(0,1fr);
+  }
+  .ops-agents .usage-summary > div {display:flex;flex-direction:row-reverse;align-items:center;justify-content:space-between}
+}

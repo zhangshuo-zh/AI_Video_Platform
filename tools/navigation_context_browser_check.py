@@ -134,6 +134,10 @@ def run(c, token):
         && !!q('[data-open-shot="{one}"]') && q('#cur-episode').textContent==='第 1 集'""") and saved(pid, first))
 
     # 先落到第一集分镜，再让第二集的清单卡在半途。旧表的编辑器仍须按第一集读资产搭配。
+    asset = bc.api(f"/api/projects/{pid}/assets", token, "POST", {"kind": "prop", "name": "蓝灯"})
+    for episode, name in ((first, "原集搭配甲"), (second, "新集搭配乙")):
+        bc.api(f"/api/episodes/{episode}/asset-presets", token, "POST",
+               {"name": name, "asset_ids": [asset["id"]], "variant_ids": []})
     c.eval(f"""(async()=>{{
         const {{gotoEntry}}=await import('/js/goto.js');
         return gotoEntry({{module:'writing', sub:2, episode_id:{first}}});
@@ -148,11 +152,22 @@ def run(c, token):
     wait("!!window.finishShots")
     c.eval("q('#shot-new').click()")
     wait("!!window.requestedEpisode")
+    wait("q('#sm-preset').options.length===2")
+    check("切集在途只供核对原集搭配，不开放即将卸载的输入和保存",
+          c.eval("""!q('#shot-modal').hidden && q('#shot-modal .modal-body').inert && q('#sm-save').disabled
+              && q('#sm-error').textContent.includes('只读') && q('#sm-context').textContent.includes('原集搭配甲')
+              && q('#sm-preset').options[1].textContent.includes('原集搭配甲')"""))
     c.eval("finishShots()")
     wait(f"""!!q('[data-pick="{second}"].on')""")
     check("分镜加载期间旧页仍读取原集搭配，完成后切入新集",
           c.eval(f"""requestedEpisode==={first} && store.currentEpisodeId==={second}
               && q('#cur-episode').textContent==='第 2 集' && !!q('[data-edit-shot="{two}"]')""") and saved(pid, second))
+    c.eval("q('#shot-new').click()")
+    wait("q('#sm-preset').options.length===2")
+    check("新集开放编辑且只显示新集搭配",
+          c.eval(f"""requestedEpisode==={second} && !q('#shot-modal').hidden && !q('#shot-modal .modal-body').inert
+              && !q('#sm-save').disabled && q('#sm-preset').options[1].textContent.includes('新集搭配乙')"""))
+    c.eval("q('#sm-cancel').click()")
 
     show("projects")
     c.eval("""nav.setParam('assets',88);nav.setShotEntry({shotId:99});nav.setJobPrefill({jobId:1});
@@ -328,8 +343,16 @@ def check_frontend(frontend=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mutate", choices=("prefill",))
-    if parser.parse_args().mutate:
+    parser.add_argument("--mutate", choices=("prefill", "snapshot"))
+    mutation = parser.parse_args().mutate
+    if mutation == "snapshot":
+        with bc.mutated_frontend("js/views/writing-shot-editor.js",
+                                 "const readOnly = store.currentEpisodeId !== shotCache.episodeId;",
+                                 "const readOnly = false;") as frontend:
+            failed = check_frontend(frontend)
+            assert failed == ["切集在途只供核对原集搭配，不开放即将卸载的输入和保存"], failed
+            print("变异已验红 · 切集在途可编辑旧表")
+    elif mutation == "prefill":
         before = "  if (hasView(id) && !canVisit(id)) return false;"
         with bc.mutated_frontend("js/router.js", before,
                                  before + "\n  if (options.jobPrefill) setJobPrefill(options.jobPrefill);") as frontend:

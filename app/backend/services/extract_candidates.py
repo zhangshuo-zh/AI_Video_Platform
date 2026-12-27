@@ -8,6 +8,7 @@ import extraction
 import jobfiles
 import json
 import hashlib
+import unicodedata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from collections import defaultdict
@@ -17,6 +18,7 @@ from db import transaction
 from dialogue import dialogue_line
 from repositories.audio import clips
 from models import ExtractAcceptIn, ExtractFileIn
+from schemas.tokens import asset_version
 from .jobs_pkg.local_results import register_local_result
 from repositories.content import assets, episodes, shots, variants
 from repositories.documents import documents as docs
@@ -50,10 +52,10 @@ def _extract_run_materialize(run, source: dict | Exception | None = None) -> boo
         # （0017 的 CHECK），"待核对"没有自己的格子，那就落成 failed 并把真实原因
         # 写进去——失败的原因原话比一个猜出来的状态有用。
         if run["job_status"] in ("failed", "cancelled"):
-            extraction_runs.set_status(run["id"], "failed",
-                                       run["error_message"] or "作业没有成功结束")
+            extraction_runs.finish_pending(run["id"], "failed",
+                                           run["error_message"] or "作业没有成功结束")
         elif run["job_status"] == "needs_attention":
-            extraction_runs.set_status(
+            extraction_runs.finish_pending(
                 run["id"], "failed",
                 "作业停在「待核对」：产物在，但还没人签。抽取候选只在作业成功结束时落，"
                 "先去那一格核对完，再重新发起一次抽取。")
@@ -62,7 +64,7 @@ def _extract_run_materialize(run, source: dict | Exception | None = None) -> boo
         return True
     job = job_repo.get(run["job_id"])
     if job is None:
-        extraction_runs.set_status(run["id"], "failed", "找不到对应的作业")
+        extraction_runs.finish_pending(run["id"], "failed", "找不到对应的作业")
         return True
     try:
         path = jobfiles.artifact_at(job["result_paths_json"], 0)
@@ -71,10 +73,9 @@ def _extract_run_materialize(run, source: dict | Exception | None = None) -> boo
         raw = path.read_text(encoding="utf-8")
         items, note = extraction.parse_output(_extraction_content(run, source), raw)
     except (OSError, UnicodeError, PathError, extraction.ExtractInvalid) as exc:
-        extraction_runs.set_status(run["id"], "parse_failed", str(exc)[:500])
+        extraction_runs.finish_pending(run["id"], "parse_failed", str(exc)[:500])
         return True
-    extraction_runs.insert_items(run["id"], items)
-    extraction_runs.set_status(run["id"], "done", note, materialized=True)
+    extraction_runs.finish_pending(run["id"], "done", note, items)
     return True
 
 
@@ -326,18 +327,15 @@ def _candidate_fields(item, overrides) -> tuple[str, str, str, list[str], list[s
     if item["kind"] == "character":
         summary = "；".join(x for x in (payload.get("role"), payload.get("appearance"),
                                        payload.get("personality")) if x)
-        prompt = payload.get("suggested_prompt", "")
     elif item["kind"] == "scene":
         summary = "；".join(x for x in (payload.get("time_of_day"), payload.get("weather"),
                                        payload.get("description")) if x)
-        prompt = payload.get("suggested_prompt", "")
     else:
         summary = payload.get("description", "")
-        prompt = payload.get("suggested_prompt", "")
+    summary = summary or payload.get("summary") or ""
+    prompt = payload.get("suggested_prompt") or payload.get("consistency_prompt") or ""
     aliases = payload.get("aliases") or []
-    name = (overrides.name or payload.get("name") or "").strip()
-    if overrides.name is not None:
-        name = overrides.name.strip()
+    name = (overrides.name if overrides.name is not None else payload.get("name") or "").strip()
     if overrides.summary is not None:
         summary = overrides.summary.strip()
     if overrides.consistency_prompt is not None:
@@ -349,6 +347,23 @@ def _candidate_fields(item, overrides) -> tuple[str, str, str, list[str], list[s
 
 
 
+def _check_target_version(target, seen_version: str) -> None:
+    if seen_version and asset_version(target) != seen_version:
+        raise ExtractConflict("目标资产已有变化，请刷新后重新核对")
+
+
+def _check_quote(row, content: str) -> None:
+    """旧候选也必须有可逐字核对的原文，不能仅靠版本相同就确认。"""
+    try:
+        evidence = json.loads(row["evidence"] or "{}")
+    except ValueError:
+        evidence = {}
+    quote = evidence.get("quote") if isinstance(evidence, dict) else None
+    if not isinstance(quote, str) or not quote.strip() or quote not in content:
+        raise ExtractConflict("这条候选缺少可核对的原文证据，请重新提取")
+
+
+@transaction()
 def extraction_accept(item_id: int, overrides, user) -> dict:
     """确认一条候选：从暂存表落成 asset。镜头候选走导出，不在这里入库。"""
     row, run = _load_extract_item(item_id, user, "write")
@@ -363,38 +378,53 @@ def extraction_accept(item_id: int, overrides, user) -> dict:
         variant_name = (overrides.variant_name or "").strip()
         if row["kind"] != "character" or target_id is None or not variant_name:
             raise extraction.ExtractInvalid("请为角色候选选择目标角色并填写形态名称")
-        with transaction():
-            target = access.ensure_asset(target_id, user, "write")
-            if target["project_id"] not in (None, run["project_id"]):
-                raise ExtractMissing("目标资产不存在")
-            full_target = assets.get(target_id)
-            if full_target is None or full_target["kind"] != "character":
-                raise extraction.ExtractInvalid("请选择角色资产")
-            evidence = json.loads(row["evidence"] or "{}")
-            quote = evidence.get("quote")
-            if not isinstance(quote, str) or not quote or quote not in original["content"]:
-                raise ExtractConflict("这条候选缺少可核对的原文证据")
-            if variants.exists_name(target_id, "outfit", variant_name):
-                raise ExtractConflict("已存在同名服饰形态")
-            payload = json.loads(row["payload"] or "{}")
-            prompt = overrides.consistency_prompt
-            if prompt is None:
-                prompt = payload.get("suggested_prompt") or payload.get("appearance") or ""
-            variants.create(asset_id=target_id, variant_type="outfit", name=variant_name, prompt=prompt.strip())
-            if not extraction_runs.decide(item_id, "accepted", user["id"], target_id):
-                raise ExtractConflict("这条候选已经处理过了，刷新后再看")
-        return {"item": extraction_runs.get_item(item_id), "asset": full_target}
+        target = access.ensure_asset(target_id, user, "write")
+        if target["project_id"] not in (None, run["project_id"]):
+            raise ExtractMissing("目标资产不存在")
+        full_target = assets.get(target_id)
+        if full_target is None or full_target["kind"] != "character":
+            raise extraction.ExtractInvalid("请选择角色资产")
+        _check_target_version(full_target, overrides.seen_version)
+        _check_quote(row, original["content"])
+        if variants.exists_name(target_id, "outfit", variant_name):
+            raise ExtractConflict("已存在同名服饰形态")
+        payload = json.loads(row["payload"] or "{}")
+        prompt = overrides.consistency_prompt
+        if prompt is None:
+            prompt = (payload.get("suggested_prompt") or payload.get("consistency_prompt")
+                      or payload.get("appearance") or "")
+        variant = variants.create(asset_id=target_id, variant_type="outfit",
+                                  name=variant_name, prompt=prompt.strip())
+        if not extraction_runs.decide(item_id, "accepted", user["id"], target_id):
+            raise ExtractConflict("这条候选已经处理过了，刷新后再看")
+        return {"item": extraction_runs.get_item(item_id), "asset": assets.get(target_id),
+                "variant_id": variant["id"]}
 
-    return _create_asset_candidate(row, run, overrides, user)
+    return _create_asset_candidate(row, run, overrides, user, original["content"])
 
 
-def _create_asset_candidate(row, run, overrides, user) -> dict:
+def _check_visible_names(row, project_id: int, name: str, aliases: list[str]) -> None:
+    def key(word):
+        return "".join(unicodedata.normalize("NFKC", word).split()).casefold() if isinstance(word, str) else ""
+
+    payload = json.loads(row["payload"] or "{}")
+    terms = {key(word) for word in [name, *aliases, payload.get("identity_name")]}
+    terms.discard("")
+    for target in extraction_runs.visible_names(project_id, row["kind"]):
+        if any(key(word) in terms for word in [target["name"], *json.loads(target["aliases"] or "[]")]):
+            raise ExtractConflict("项目或全局库已有同名或别名相符的资产，请单独核对后处理")
+
+
+def _create_asset_candidate(row, run, overrides, user, content: str) -> dict:
+    _check_quote(row, content)
     name, summary, prompt, aliases, tags = _candidate_fields(row, overrides)
     if not name:
         raise extraction.ExtractInvalid("资产名不能为空")
     if len(name) > 60:
         raise extraction.ExtractInvalid("资产名最多 60 字")
     with transaction():
+        if overrides.skip_existing:
+            _check_visible_names(row, run["project_id"], name, aliases)
         if assets.exists_name(run["project_id"], row["kind"], name):
             raise ExtractConflict(f"同一范围、同一类型里已经有这个名字「{name}」，请用合并")
         asset = assets.create(run["project_id"], row["kind"], name, summary, prompt,
@@ -407,19 +437,22 @@ def _create_asset_candidate(row, run, overrides, user) -> dict:
 
 
 @transaction()
-def extraction_merge(item_id: int, asset_id: int, user) -> dict:
+def extraction_merge(item_id: int, asset_id: int, user, *, seen_version: str = "") -> dict:
     """把候选并进已有资产：别名、简介与提示词只补空，不覆盖人已经写的。"""
+    access.ensure_asset(asset_id, user, "write")
     row, run = _load_extract_item(item_id, user, "write")
     if row["kind"] == "shot":
         raise extraction.ExtractInvalid("镜头候选只导出 Markdown，不入资产库")
     if row["status"] != "pending":
         raise ExtractConflict("这条候选已经处理过了，刷新后再看")
-    _current_source(docs.get(run["doc_id"]) if run["doc_id"] else None, run["base_version"])
+    original = _current_source(docs.get(run["doc_id"]) if run["doc_id"] else None, run["base_version"])
     target = assets.get(asset_id)
     if target is None or (target["project_id"] not in (None, run["project_id"])):
         raise ExtractMissing("目标资产不存在")
     if target["kind"] != row["kind"]:
         raise extraction.ExtractInvalid("候选类型与目标资产类型不一致")
+    _check_target_version(target, seen_version)
+    _check_quote(row, original["content"])
     try:
         payload = json.loads(row["payload"] or "{}")
     except ValueError:
@@ -433,8 +466,9 @@ def extraction_merge(item_id: int, asset_id: int, user) -> dict:
                                      payload.get("personality")) if x)
     else:
         extra = payload.get("description", "")
-    summary = target["summary"] or extra
-    prompt = target["consistency_prompt"] or payload.get("suggested_prompt", "")
+    summary = target["summary"] or extra or payload.get("summary") or ""
+    prompt = (target["consistency_prompt"] or payload.get("suggested_prompt")
+              or payload.get("consistency_prompt") or "")
     tags = json.loads(target["tags"] or "[]") if "tags" in target.keys() else []
     assets.update(target["id"], kind=target["kind"], name=target["name"],
                   summary=summary, consistency_prompt=prompt, aliases=aliases,
@@ -446,6 +480,7 @@ def extraction_merge(item_id: int, asset_id: int, user) -> dict:
 
 
 
+@transaction()
 def extraction_reject(item_id: int, reason: str, user) -> dict:
     row, _run = _load_extract_item(item_id, user, "write")
     if row["status"] != "pending":
@@ -469,9 +504,10 @@ def extraction_import_shots(run_id: int, payload, user: dict) -> dict:
         if not fresh or fresh["project_id"] != project_id:
             raise ExtractMissing("抽取任务不存在")
         doc = docs.get(fresh["doc_id"]) if fresh["doc_id"] else None
+        content = None
         # 早期离线候选无文档及 sha256 版本。按正文生成的候选在删稿后仍须阻断。
         if fresh["doc_id"] or fresh["base_version"].startswith("sha256:"):
-            _current_source(doc, fresh["base_version"])
+            content = _current_source(doc, fresh["base_version"])["content"]
             if fresh["status"] != "done":
                 raise ExtractConflict("这次抽取还没有可用的候选")
         episode_id = _target_episode(project_id, doc, payload.episode_id)
@@ -482,18 +518,18 @@ def extraction_import_shots(run_id: int, payload, user: dict) -> dict:
         if payload.asset_item_ids:
             entries = {r["id"]: r for r in extraction_runs.items(run_id)}
             request_ids = list(dict.fromkeys(payload.asset_item_ids))
-            if not doc or not any(r["kind"] == "shot" and r["status"] == "pending"
+            if content is None or not any(r["kind"] == "shot" and r["status"] == "pending"
                                   and (selected is None or r["id"] in selected) for r in entries.values()):
                 raise ExtractConflict("请至少选一条本批待导入镜头，并核对最新状态")
             for item_id in request_ids:
                 row = entries.get(item_id)
                 if not row or row["kind"] == "shot" or row["status"] != "pending":
                     raise ExtractConflict("所选资产不属于本批待处理候选，请刷新后重选")
-                result = _create_asset_candidate(row, fresh, ExtractAcceptIn(), user)
+                result = _create_asset_candidate(row, fresh, ExtractAcceptIn(), user, content)
                 created.append(result["asset"]["id"])
                 new_ids[-item_id] = result["asset"]["id"]
         result = _import_shot_candidates(run_id, project_id, episode_id, selected, int(user["id"]),
-                                         include_dialogue=payload.include_dialogue,
+                                         content=content, include_dialogue=payload.include_dialogue,
                                          matched=matched, new_ids=new_ids, speaker_ids=speaker_ids)
         if created and not result["created_shot_ids"]:
             raise ExtractConflict("所选镜头均已存在，资产也未写入，请核对分镜表")
@@ -521,7 +557,7 @@ def _target_episode(project_id: int, doc, requested: int | None) -> int:
 
 def _import_shot_candidates(run_id: int, project_id: int, episode_id: int,
                             selected_ids: set[int] | None, user_id: int, *, include_dialogue: bool,
-                            matched: dict, new_ids: dict, speaker_ids: dict) -> dict:
+                            content: str | None, matched: dict, new_ids: dict, speaker_ids: dict) -> dict:
     visible_assets = assets.list_visible(project_id)
     characters = {a["id"]: a["name"] for a in visible_assets if a["kind"] == "character"}
     characters_index = AssetIndex(a for a in visible_assets if a["kind"] == "character")
@@ -577,6 +613,8 @@ def _import_shot_candidates(run_id: int, project_id: int, episode_id: int,
             skipped_item_ids.append(item_id)
             continue
 
+        if content is not None:
+            _check_quote(row, content)
         matched_ids = [new_ids.get(i, i) for i in matched.get(item_id, [])]
 
         try:

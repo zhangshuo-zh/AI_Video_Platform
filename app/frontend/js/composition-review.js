@@ -2,11 +2,14 @@
 import { bindDeliveryQuality } from './delivery-quality.js';
 import { bindContinuity, continuityButton } from './continuity.js';
 import { api } from './api.js';
+import { exportPosition, positionMatches } from './film-library.js';
+import { localPosition } from './workspace/preparation.js';
+import { seekMedia } from './media-playback.js';
 import { gotoEntry } from './goto.js';
 import { store } from './store.js';
 import { escapeHtml } from './util.js';
 
-function sameVersion(comp, review) {
+export function sameVersion(comp, review) {
   return comp.project_id === review.project_id && comp.episode_id === review.episode_id
     && comp.job_id === review.job_id;
 }
@@ -38,7 +41,7 @@ export function signatureBadge(review) {
   return `<span class="chip gray">${review.signatures.length ? '整条待签' : '待审核'}</span>`;
 }
 
-export function compositionActions(comp, review, { reviewing = false } = {}) {
+export function compositionActions(comp, review, { reviewing = false, badgeInHeader = false } = {}) {
   if (review && !sameVersion(comp, review)) return '';
   const approved = review?.whole_approved ?? (wholeSignature(review)?.decision === 'approved');
   const done = comp.status === 'succeeded';
@@ -57,7 +60,7 @@ export function compositionActions(comp, review, { reviewing = false } = {}) {
       : `<a class="btn sm ${approved ? 'primary' : ''}" href="${escapeHtml(api.compositionExportBundleUrl(comp.id))}"
           data-export-composition="${comp.id}" download>导出工程包 (.zip)</a>`}` : '';
   return `<div class="cr-actions" data-composition-actions="${comp.id}">
-      ${done && !reviewing && store.can('review:read') ? signatureBadge(review) : ''}
+      ${done && !reviewing && !badgeInHeader && store.can('review:read') ? signatureBadge(review) : ''}
       ${done && store.can('job:read') ? '<button class="btn sm" data-quality-open aria-haspopup="dialog">交付质检</button>' : ''}
       ${done && comp.shot_count > 1 && store.can('job:read') ? continuityButton : ''}
       ${link}${downloads}
@@ -70,10 +73,33 @@ export function bindCompositionActions(host, comp, options = {}) {
   bindContinuity(host, { projectId: comp.project_id, episodeId: comp.episode_id, episodeSeq: comp.episode_seq,
     comp, ...options });
   const scope = { project_id: comp.project_id, episode_id: comp.episode_id };
+  // 成片中心与审核页都播放该版导出文件，只在版本凭据完全一致时交接播放头。
+  const { player, review, signal, resume } = options;
+  const verified = review?.base_version && sameVersion(comp, review);
+  if (player && verified && positionMatches(comp,resume)) {
+    seekMedia(player,resume.time,signal);
+    const back=host.querySelector('[data-go-delivery]');
+    if (back) back.textContent='返回交付中心 →';
+  }
+  if (resume?.origin === 'cut-handoff' && player) {
+    if (verified && resume.compositionId === comp.id && resume.projectId === comp.project_id &&
+        resume.jobId === comp.job_id && resume.episode === comp.episode_id && resume.version === review.base_version) {
+      seekMedia(player, resume.time, signal);
+    } else {
+      host.querySelector('[data-composition-actions]')?.insertAdjacentHTML('afterend',
+        '<p class="bar warn" role="status">无法核对原成片版本，未恢复播放位置。</p>');
+    }
+  }
+  const handoff = () => {
+    if (!verified || !player || !player.readyState) return undefined;
+    return { origin:'cut-handoff', projectId:comp.project_id, episode:comp.episode_id,
+      compositionId:comp.id, jobId:comp.job_id, version:review.base_version, time:player.currentTime };
+  };
   host.querySelector('[data-go-delivery]')?.addEventListener('click', () =>
-    gotoEntry({ ...scope, module:'delivery', param:comp.id }));
+    gotoEntry({ ...scope, module:'delivery', param:comp.id,
+      onEnter:()=>{ localPosition('film-transfer').from=exportPosition(comp,player); } }));
   host.querySelector('[data-review-composition]')?.addEventListener('click', () =>
-    gotoEntry({ ...scope, module: 'review', sub: 1, job_id: comp.job_id }));
+    gotoEntry({ ...scope, module: 'review', sub: 1, job_id: comp.job_id, reviewReturn: handoff() }));
   host.querySelector('[data-return-composition]')?.addEventListener('click', () =>
-    gotoEntry({ ...scope, module: 'composition', sub: 0, param: comp.id }));
+    gotoEntry({ ...scope, module: 'composition', sub: 0, param: comp.id, reviewReturn: handoff() }));
 }

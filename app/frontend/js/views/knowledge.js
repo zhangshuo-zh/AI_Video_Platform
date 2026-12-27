@@ -3,6 +3,8 @@
  * 1) 项目级全局画风词缀库（正/负向提示词模板，供生成中心作业弹窗一键勾选注入）
  * 2) 剧本/分镜/资产设定矛盾检查与审阅面板（支持全库扫描与逐条采纳/忽略/重开）
  */
+import { tabDraft, textDraft } from '../studio/drafts.js';
+import { fieldError } from '../ui/form-feedback.js';
 import { issueContext, mountStory, reviewQueue, storyLayout } from '../workspace/story-center.js';
 import { storyData } from '../workspace/story-data.js';
 import { sectionTabs } from '../ui/section-tabs.js';
@@ -156,7 +158,7 @@ export default {
     if (tab === 0 && editingAffix && !editing && !err) editingAffix = affixDraft = null;
     const openCount = issues.filter((i) => i.status === 'open').length;
 
-    return `<section class="view on">
+    return `<section class="view on${preparation() ? '' : ' lib-knowledge'}">
       <div class="page-head">
         <h1>设定中心</h1>
         ${preparation() ? sectionTabs('设定分类',TABS,tab,[2,3,4,1,0])
@@ -165,33 +167,34 @@ export default {
           ${err || tab > 1 ? '' : tab === 0 ? `<span class="chip blue">词缀 ${affixes.length}</span>`
             : `<span class="chip ${openCount ? 'yellow' : 'green'}">扫描记录 ${issues.length} 条</span>`}
           <a class="btn sm" href="${api.knowledgeNotebooklmBundleUrl(project.id)}" download title="导出项目全部角色、档案、画风词缀、分集分镜与剧本文档为单个 Markdown，直接拖入 NotebookLM Pro 做防吃书检索">导出设定包</a>
-          ${tab === 1 && store.can('job:submit') ? '<button class="btn bridge sm" id="kn-agent-audit" title="前往智能体中心发起全项目设定与资产矛盾扫描">智能体扫描矛盾 <span class="bridge-arrow" aria-hidden="true">→</span></button>' : ''}
+          ${tab === 1 && store.can('job:submit') ? '<button class="btn bridge sm" id="kn-agent-audit" title="前往智能体中心发起全项目设定与资产矛盾扫描">前往智能体扫描 <span class="bridge-arrow" aria-hidden="true">→</span></button>' : ''}
         </div>
       </div>
       ${err ? `<div class="card">${errorBox(TABS[tab], err)}</div>` : tab > 1 ? storyLayout(story,tab) : tab === 0 ? `<section class="kn-panel">
           <div class="kn-panel-head">
             <h2>全局画风词缀库</h2>
-            <span class="hint">勾选“默认注入”将在新建生成作业时自动高亮推荐</span>
           </div>
           ${canAssetWrite ? `<form class="kn-form" id="kn-affix-form">
             <div class="kn-form-row">
-              <input type="text" id="kn-affix-name" maxlength="60" required
+              <input type="text" id="kn-affix-name" aria-label="词缀名称" maxlength="60" required
                      placeholder="词缀名称（如：新海诚透亮光影、日系赛璐璐）"
                      value="${escapeHtml(editing?.name || '')}">
-              <select id="kn-affix-cat">
+              <select id="kn-affix-cat" aria-label="词缀分类">
                 ${Object.entries(AFFIX_CATS).map(([k, lbl]) => `
                   <option value="${k}" ${(editing?.category || 'general') === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>
                 `).join('')}
               </select>
             </div>
-            <textarea id="kn-affix-pos" rows="2" maxlength="1500"
-                      placeholder="正向提示词前缀/后缀（例如：cel shading, vibrant sky, crisp lineart）">${escapeHtml(editing?.positive || '')}</textarea>
-            <textarea id="kn-affix-neg" rows="2" maxlength="1500"
-                      placeholder="负向提示词追加（可选，例如：3d render, photorealistic, blurry）">${escapeHtml(editing?.negative || '')}</textarea>
+            <label class="kn-prompt-label" for="kn-affix-pos">正向提示词（正向、负向至少填写一项）</label>
+            <textarea id="kn-affix-pos" aria-label="正向提示词" rows="2" maxlength="1500"
+                      placeholder="例如 cel shading, vibrant sky, crisp lineart">${escapeHtml(editing?.positive || '')}</textarea>
+            <label class="kn-prompt-label" for="kn-affix-neg">负向提示词</label>
+            <textarea id="kn-affix-neg" aria-label="负向提示词（可选）" rows="2" maxlength="1500"
+                      placeholder="例如 3d render, photorealistic, blurry">${escapeHtml(editing?.negative || '')}</textarea>
             <div class="kn-card-top">
               <label class="hint kn-check">
                 <input type="checkbox" id="kn-affix-default" ${editing?.is_default ? 'checked' : ''}>
-                新作业默认推荐勾选
+                新建生成作业时高亮推荐
               </label>
               <div class="actions">
                 ${editing ? '<button class="btn sm" type="button" id="kn-affix-cancel">取消编辑</button>' : ''}
@@ -214,7 +217,7 @@ export default {
           <div class="kn-panel-head">
             <h2>设定矛盾检查与审阅</h2>
             ${canDocWrite
-              ? '<button class="btn sm primary" type="button" id="kn-scan-btn">扫描设定矛盾</button>'
+              ? '<button class="btn sm primary" type="button" id="kn-scan-btn">在本页扫描矛盾</button>'
               : ''}
           </div>
           ${reviewQueue(story)}
@@ -226,7 +229,7 @@ export default {
               ['all', '全部'],
             ].map(([key, label]) => `
               <button class="btn sm ${statusFilter === key ? 'primary' : ''}"
-                      type="button" data-kn-filter="${key}">${label}</button>
+                      type="button" data-kn-filter="${key}" aria-pressed="${statusFilter === key}">${label}</button>
             `).join('')}
           </div>
           ${preparation() && issues.length ? '<div class="prep-pair">' : ''}
@@ -235,7 +238,7 @@ export default {
               ? issues.map((item) => issueCard(item, canDocWrite)).join('')
               : emptyBox(
                 statusFilter === 'open' ? '当前没有待处理的扫描记录' : '该筛选下暂无记录',
-                canDocWrite ? '点击上方「扫描设定矛盾」，检查剧本说话人、分镜资产绑定与参考图缺口。'
+                canDocWrite ? '点击上方「在本页扫描矛盾」，检查剧本说话人、分镜资产绑定与参考图缺口。'
                   : '具备文档编辑权限的成员可发起扫描。',
               )}
           </div>
@@ -283,6 +286,7 @@ export default {
     },refresh);
 
     const form = root.querySelector('#kn-affix-form');
+    let text, submitting = false;
     if (form) {
       const fields = [...form.querySelectorAll('input,select,textarea')];
       const key = field => field.type === 'checkbox' ? 'checked' : 'value';
@@ -292,26 +296,34 @@ export default {
       const remember = () => {
         if (alive()) affixDraft = Object.fromEntries(fields.map(field => [field.id, field[key(field)]]));
       };
+      const original = affixes.find(item => item.id === editingAffix);
+      text = textDraft({
+        box: tabDraft('affix', pid, editingAffix, original?.updated_at),
+        fields: fields.filter(field => ['kn-affix-name','kn-affix-pos','kn-affix-neg'].includes(field.id)),
+        host: form, signal, restored: remember,
+      });
       form.addEventListener('input', remember);
       form.addEventListener('change', remember);
     }
     root.querySelector('#kn-affix-cancel')?.addEventListener('click', () => {
+      if (submitting) return;
+      text?.close();
       editingAffix = affixDraft = null;
       refresh();
     });
 
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (submitting || !alive()) return;
       const name = root.querySelector('#kn-affix-name')?.value.trim() || '';
       const category = root.querySelector('#kn-affix-cat')?.value || 'general';
       const positive = root.querySelector('#kn-affix-pos')?.value.trim() || '';
       const negative = root.querySelector('#kn-affix-neg')?.value.trim() || '';
       const isDefault = Boolean(root.querySelector('#kn-affix-default')?.checked);
-      if (!name) { root.querySelector('#kn-affix-name')?.focus(); return; }
+      if (!name) return fieldError(root.querySelector('#kn-affix-name'), '请填写词缀名称。');
       if (!positive && !negative) {
-        toast('正向词缀与负向词缀至少填写一项', 'err');
-        root.querySelector('#kn-affix-pos')?.focus();
-        return;
+        return fieldError(root.querySelector('#kn-affix-pos'), '正向词缀与负向词缀至少填写一项。',
+          null, [root.querySelector('#kn-affix-neg')]);
       }
       const payload = {
         name,
@@ -323,12 +335,16 @@ export default {
       };
       const editingId = editingAffix;
       const submitted = affixDraft;
+      submitting = true;
       const ok = await run(editingId ? '保存词缀' : '新增词缀', async () => {
         if (editingId) await api.updateKnowledgeAffix(pid, editingId, payload);
         else await api.createKnowledgeAffix(pid, payload);
-      }, { btn: root.querySelector('#kn-affix-save') });
+      }, { btn: root.querySelector('#kn-affix-save') }).finally(() => { submitting = false; });
       if (!ok || !alive()) return;
-      if (submitted === affixDraft) editingAffix = affixDraft = null;
+      if (submitted === affixDraft) {
+        text?.clear();
+        editingAffix = affixDraft = null;
+      }
       toast(editingId ? '词缀已更新' : '词缀已创建');
       refresh();
     });
@@ -385,7 +401,7 @@ export default {
     root.querySelector('#kn-scan-btn')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       let res = null;
-      const ok = await run('扫描设定矛盾', async () => {
+      const ok = await run('在本页扫描矛盾', async () => {
         res = await api.scanKnowledgeConsistency(pid);
       }, { btn });
       if (!ok || !alive() || !res) return;

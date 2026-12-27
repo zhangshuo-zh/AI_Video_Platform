@@ -12,7 +12,7 @@ from models import (AudioBatchTtsIn, AudioBatchTtsOut, AudioCapabilitiesOut,
                     AudioClipIn, AudioClipOut, AudioClipUpdateIn,
                     AudioLipSyncIn, AudioLipSyncOut)
 from models import AudioAuditionIn, AudioDeskOut, AudioMixIn
-from repositories.audio import clips
+from repositories.audio import clips, draft_version
 from repositories.content import episodes, shots
 
 router = APIRouter(prefix="/api", tags=["audio"])
@@ -81,6 +81,8 @@ def update_clip(clip_id: int, payload: AudioClipUpdateIn,
     row = _clip(clip_id, user, "write")
     if row["status"] in ("queued", "ready"):
         raise HTTPException(status_code=409, detail="作业进行中或已就绪；要改就新建一条")
+    if payload.seen_version is not None and payload.seen_version != draft_version(row):
+        raise HTTPException(status_code=409, detail="音频草稿已在别处修改，请保留本次输入，刷新后核对")
     updated = clips.update(clip_id, kind=payload.kind, speaker=payload.speaker.strip(),
                            text=payload.text.strip(), notes=payload.notes.strip(), expected=row)
     if updated is None:

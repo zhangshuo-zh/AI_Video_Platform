@@ -1,0 +1,70 @@
+/* 单独显示本次规划所用通道与授权，提交和取消固定在可见区域。 */
+#ag-modal { --width: 740px }
+#ag-modal :is(.modal-head,.ae-label) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+#ag-modal .modal-head span {
+  color: var(--ink-2);
+  font: var(--ui-dense);
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#ag-modal .ae-grid {
+  display: grid;
+  grid-template-columns: minmax(0,3fr) minmax(0,3fr) minmax(132px,1.7fr);
+  gap: 12px;
+  margin: 14px 0;
+}
+#ag-modal .modal-label { display: block; margin: 0 0 6px }
+#ag-modal :is(.ae-grid > *, .ctl, .fv-pick) { width: 100%; min-width: 0 }
+#ag-modal #ag-goal { display: block; resize: vertical; min-height: 86px; line-height: 1.6 }
+#ag-modal .ae-preview {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: var(--hover-soft);
+  border-radius: 12px;
+}
+#ag-modal #ag-route { margin: 6px 0 0; overflow-wrap: anywhere }
+#ag-modal #ag-route span { display: block; font: var(--ui-dense); color: var(--ink-2) }
+#ag-modal #ag-cloud-line:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+  min-height: var(--ui-hit);
+}
+#ag-modal #ag-cloud { flex: none; width: 16px; height: 16px; accent-color: var(--accent) }
+#ag-modal .ae-note { margin: 12px 0 0; color: var(--ink-2); font: var(--ui-dense) }
+#ag-modal-slot .ae-wait { font: var(--ui-body); margin: 12px 0; overflow-wrap: anywhere }
+[data-chatgpt-plan] :is(.chatgpt-plan-body, .chatgpt-plan-composer, .chatgpt-draft-box) {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+[data-chatgpt-plan] .ae-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+[data-chatgpt-plan] .ae-goal { white-space: pre-wrap; margin: 8px 0; font: var(--ui-body) }
+[data-chatgpt-plan] .chatgpt-plan-fields label { grid-template-columns: minmax(0, 1fr) }
+[data-chatgpt-plan] .chatgpt-plan-fields :is(.fv-pick,.fv-pick-btn,select) {
+  min-width: 0;
+  width: 100%;
+  min-height: var(--ui-hit);
+}
+[data-chatgpt-plan] .chatgpt-plan-fields .fv-pick-btn { white-space: normal; overflow-wrap: anywhere }
+@media (max-width: 680px) {
+  #ag-modal .ae-grid { grid-template-columns: minmax(0,1fr) minmax(120px,.65fr); gap: 10px }
+  #ag-modal .ae-grid > :first-child { grid-column: 1/-1 }
+  #ag-modal .ae-preview { padding: 10px }
+  [data-chatgpt-plan] .chatgpt-plan-composer { padding: 10px }
+}
+@media (max-width: 370px) {
+  #ag-modal .ae-grid { grid-template-columns: minmax(0,1fr) }
+  #ag-modal .modal-head span { max-width: 46% }
+}

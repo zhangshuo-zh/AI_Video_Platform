@@ -12,7 +12,7 @@ from db import transaction
 from dialogue import dialogue_line
 from media_upload import MediaCopy
 from paths import resolve_uploaded_audio
-from repositories.audio import clips
+from repositories.audio import clips, draft_version
 from repositories.content import assets, episodes, profiles, shots
 from repositories.jobs import jobs as job_repo
 from types import SimpleNamespace
@@ -60,6 +60,7 @@ def audio_clip_view(row) -> dict:
         "episode_title": row["episode_title"], "shot_id": row["shot_id"],
         "shot_seq": row["shot_seq"], "kind": row["kind"],
         "kind_label": AUDIO_KINDS.get(row["kind"], row["kind"]),
+        "draft_version": draft_version(row),
         "speaker": row["speaker"], "text": row["text"],
         "status": row["status"],
         "status_label": AUDIO_STATUS.get(row["status"], row["status"]),

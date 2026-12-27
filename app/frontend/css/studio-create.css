@@ -1,0 +1,123 @@
+/* 项目与创作。当前项沿用薄荷色，提交和保存沿用主操作色。 */
+.take.projects-view .proj-stats { gap:clamp(14px,3vw,52px); flex-wrap:wrap }
+.take.projects-view .proj-stats .stat:not(.warn) .stat-n { color:var(--take-signal) }
+.take.projects-view .proj-main .t-strong { font-weight:680; overflow-wrap:anywhere }
+.take.projects-view table[data-records=projects] tbody > tr.sel {
+  background:var(--take-tint); box-shadow:inset 3px 0 var(--take-signal)
+}
+.take.projects-view .proj-main .now {
+  color:var(--take-signal); background:var(--panel); border:1px solid var(--take-border)
+}
+.take.projects-view .proj-prog .prog { height:5px; width:min(44%,130px); background:var(--line-strong) }
+.take.projects-view .proj-prog i { background:var(--take-signal) }
+.take.projects-view .prog-t { font-size:12px }
+@media(max-width:860px) {
+  .take.projects-view .proj-stats { gap:8px 16px }
+  .take.projects-view table[data-records=projects] tr .proj-main { grid-row:1 }
+  .take.projects-view table[data-records=projects] tr:has(.row-pick) td:is(:has(.row-pick),.proj-actions) { grid-row:2 }
+  .take.projects-view table[data-records=projects] tr td:has(.row-pick) {
+    display:flex; gap:9px; align-items:center; color:var(--ink-2)
+  }
+  .take.projects-view table[data-records=projects] td:has(.row-pick)::after { content:"批量选择"; font-size:12px }
+  .take.projects-view .row-pick { width:21px; height:21px; accent-color:var(--take-signal) }
+  .take.projects-view .proj-activity { padding-block-start:8px; border-top:1px solid var(--line) }
+}
+
+/* 草稿和目标保留真实表单节点，步骤之间共享同一条状态。 */
+.as-chapter,.as-context { display:flex; gap:10px; align-items:center; min-width:0 }
+.as-chapter { flex-wrap:wrap; justify-content:space-between; margin:10px 0 }
+.as-context strong { font-size:16px; line-height:1.5; overflow-wrap:anywhere }
+.as-context [role=status] {
+  font-size:12px; border-radius:6px; padding:4px 8px; white-space:nowrap;
+  background:var(--take-tint,var(--panel-2)); color:var(--take-signal,var(--ink-2))
+}
+.as-context [data-dirty=true] { color:var(--accent); background:var(--accent-soft) }
+.as-chapter .ad-sec-tabs { margin:0 }
+.as-manuscript { margin-block:12px; padding-bottom:14px; border-bottom:1px solid var(--line) }
+.as-target-card .card-body { display:grid; gap:10px }
+.as-target-card .form-grid { margin:0; min-width:0 }
+.as-kind-label { color:var(--ink-2); font-size:13px; font-weight:560 }
+.take .as-target-card .as-actions { gap:5px }
+.take .as-target-card [data-kind] { border-radius:8px; min-height:var(--ui-hit); padding-inline:14px }
+.take .as-target-card [aria-pressed=true],.take .as-chapter .ad-sec-tab.on,
+.take .as-chapter .ad-sec-tab.on .ad-sec-cnt,.take.as-triage .tree .t.on,
+.take .st-index [aria-pressed=true],.take.lib-knowledge .kn-filter-row [data-kn-filter][aria-pressed=true],
+.take.projects-view .proj-filter-group .chip.blue {
+  background:var(--take-tint); color:var(--take-signal); border-color:var(--take-border)
+}
+.take .as-chapter .ad-sec-tab { font-size:14px }
+.take [data-as-panel] .card-head { background:var(--take-muted) }
+.take .as-target-card .form-grid { grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:8px 12px }
+@media(min-width:1180px) and (hover:hover) and (pointer:fine) {
+  .take.lib-studio > .as-target-card > .card-body { grid-template-columns:auto minmax(0,1fr) }
+  .take.lib-studio .as-target-card .form-grid:has(#as-draft-name) { grid-template-columns:repeat(2,max-content minmax(0,1fr)) }
+}
+@media(max-width:860px) {
+  .take .as-target-card [data-kind],.take .as-chapter .ad-sec-tab { min-height:max(40px,var(--ui-hit)); flex:auto; justify-content:center }
+  .take .as-target-card .card-body,.take.lib-studio [data-as-panel] :is(.card-body,.card-head) { padding:10px 12px }
+  .take .as-chapter { gap:7px }
+  .take .as-chapter .ad-sec-tabs { flex:1 0 min(100%,360px); gap:2px; padding:3px }
+  .take .as-chapter .ad-sec-tab { padding:6px 3px; font-size:13px; gap:4px }
+  .take .as-chapter .ad-sec-cnt { padding-inline:4px }
+}
+
+/* 稿件行长与目录折叠继续使用原书写区，文件信息移入可展开页脚。 */
+.doc-file-info { font-size:13px; overflow-wrap:anywhere; min-width:0; max-width:100% }
+.doc-file-info summary { cursor:pointer; color:var(--ink-2); padding:7px 0 }
+.doc-file-info code { user-select:text; white-space:normal }
+.take.lib-docs .doc-tree-row.on { background:var(--take-tint); box-shadow:inset 3px 0 var(--take-signal) }
+.take.lib-docs #doc-editor-title { font-family:"Songti SC","Noto Serif CJK SC",serif; font-size:clamp(19px,1.45vw,26px); line-height:1.45 }
+.take.lib-docs #doc-text { letter-spacing:.02em; caret-color:var(--take-signal) }
+.take.lib-docs #doc-text:focus { box-shadow:inset 3px 0 var(--take-signal) }
+.take.lib-docs #doc-work-wrap > .card > .card-head { border-bottom-color:var(--take-border) }
+.take.lib-docs #doc-work-wrap > .card > .empty,.take.as-triage > #as-items > .empty {
+  background:radial-gradient(ellipse 70% 145% at 50% 135%,var(--cut-glow),transparent);
+  padding:clamp(26px,6vh,80px) 18px
+}
+.take.lib-docs .empty .btn,.take.as-triage .empty .btn { margin-top:12px }
+.take.lib-docs .empty-t,.take.as-triage .empty-t { font-size:18px; letter-spacing:.02em }
+@media(max-width:860px) {
+  .take.lib-docs #doc-work-wrap > .card > .card-head { padding:10px 12px; gap:8px }
+  .take.lib-docs #doc-work-wrap .card-head .right { gap:6px; min-width:0; flex-wrap:wrap }
+  .take.lib-docs #doc-work-wrap .card-head .btn { padding-inline:9px }
+  .take.lib-docs .doc-save-group { margin-inline-start:auto }
+}
+
+/* 设定：正文保持阅读宽度，索引、筛选和词缀保持紧凑。 */
+.kn-prompt-label { font-weight:600; font-size:13px; color:var(--ink-2); margin-bottom:-4px }
+.take.lib-knowledge .kn-form { background:var(--take-muted) }
+.take.lib-knowledge .kn-form :is(input[type=text],select,textarea) { background:var(--panel) }
+.take.lib-knowledge .kn-form .kn-check { gap:8px; color:var(--ink-2) }
+.take.lib-knowledge .kn-form [type=checkbox] { accent-color:var(--take-signal) }
+.take.lib-knowledge :is(.st-index,.st-detail,.st-images,.kn-panel) { box-shadow:var(--cut-shadow) }
+.take.lib-knowledge .st-head h2 span,.take.lib-knowledge [data-st-count] { color:var(--take-signal); font-variant-numeric:tabular-nums }
+.take.lib-knowledge .st-detail { background:linear-gradient(125deg,var(--cut-glow),transparent 48%),var(--panel) }
+.take.lib-knowledge .st-detail h2 { font-size:clamp(19px,1.4vw,26px); line-height:1.5 }
+.take.lib-knowledge .st-detail .st-body { color:var(--ink-2); max-width:42em }
+.take.lib-knowledge .st-detail h3 { font-size:14px; margin:20px 0 8px; color:var(--take-signal) }
+.take.lib-knowledge .st-detail [data-st-create] { color:var(--accent); border-color:currentColor }
+.take.lib-knowledge [data-st-list] > .hint { text-align:start; margin:5px 0; line-height:1.65 }
+.take.lib-knowledge .st-desk .prep-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+.take.lib-knowledge .st-tile { padding:8px 10px; margin-bottom:4px }
+@media(max-width:760px) {
+  .take.lib-knowledge .st-desk { gap:10px }
+  .take.lib-knowledge :is(.st-index,.st-detail,.st-images) { padding:13px; gap:8px }
+  .take.lib-knowledge .st-detail { scroll-margin-top:76px }
+  .take.lib-knowledge .st-detail .st-body { line-height:1.8 }
+}
+@media(min-width:320px) and (max-width:860px) {
+  .take.view.lib-knowledge > .page-head > .row:has(.sub-chip) {
+    width:100%; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px
+  }
+  .take.view.lib-knowledge > .page-head .row .sub-chip {
+    padding-inline:1px; min-height:40px; justify-content:center; font-size:clamp(12px,3.5vw,13px)
+  }
+}
+@media(min-width:320px) and (max-width:385px) {
+  .take.view.lib-docs > .page-head .right {
+    width:100%; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:4px
+  }
+  .take.view.lib-docs > .page-head .right :is(.sub-chip,#doc-import) {
+    min-height:40px; padding-inline:2px; justify-content:center; font-size:13px
+  }
+}

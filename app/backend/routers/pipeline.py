@@ -13,7 +13,7 @@
 他今天已经能逐条提交作业，所以这不是新授权；而云端作业仍被 `submit_job`
 逐条拦着要确认单，产线不会替人花钱。
 """
-from fastapi import APIRouter, Depends, HTTPException, status as http_status
+from fastapi import APIRouter, Body, Depends, HTTPException, status as http_status
 
 import access
 import pipeline
@@ -168,7 +168,9 @@ def cancel_run(run_id: int, payload: PipelineCancelIn,
 
 @router.post("/pipeline/nodes/{node_id}/retry", response_model=PipelineRunOut)
 def retry_node(node_id: int,
+               expected_retry_count: int | None = Body(None, embed=True, ge=0, strict=True),
                user=Depends(require_permission("job:submit"))) -> PipelineRunOut:
     """只重试这一格。旧 Job、旧产物、旧签字都留着，新作业另起一行。"""
     _node(node_id, user, "write")
-    return PipelineRunOut(**_wrap(pipeline.retry_node, node_id, user["id"]))
+    return PipelineRunOut(**_wrap(pipeline.retry_node, node_id, user["id"],
+                                  expected_retry_count=expected_retry_count))

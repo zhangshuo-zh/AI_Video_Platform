@@ -43,6 +43,25 @@ def _make_clip(client, pid, ep, shot, kind="dialogue", text="你迟了三年。"
         "speaker": "掌灯人", "text": text, "notes": ""})
 
 
+def test_audio_edit_rejects_stale_text_with_same_timestamp(as_role, seeded):
+    client = as_role("editor")
+    clip = _make_clip(client, seeded["project_id"], seeded["episode_id"], seeded["shot_id"]).json()
+    url = f"/api/audio-clips/{clip['id']}"
+    old = dict(kind="dialogue", text=clip["text"], speaker="新名字", seen_version=clip["draft_version"])
+    assert old["seen_version"]
+    # 旧客户端可正常编辑。模拟同一秒内另一标签页先改了正文。
+    changed = client.patch(url, json={"kind": "dialogue", "text": "岸边有雾。", "speaker": "掌灯人"})
+    assert changed.status_code == 200
+    current = changed.json()
+    assert current["draft_version"] != old["seen_version"]
+    with get_conn() as conn:
+        conn.execute("UPDATE audio_clip SET updated_at=? WHERE id=?", (clip["updated_at"], clip["id"]))
+    assert client.patch(url, json=old).status_code == 409
+    saved = client.patch(url, json={**old, "text": current["text"], "seen_version": current["draft_version"]})
+    assert saved.status_code == 200
+    assert (saved.json()["text"], saved.json()["speaker"]) == ("岸边有雾。", "新名字")
+
+
 def test_建素材_提交同队列_产物回抄(as_role, seeded, audio_route, clean_queue):
     c = as_role("editor")
     pid, ep, sid = seeded["project_id"], seeded["episode_id"], seeded["shot_id"]

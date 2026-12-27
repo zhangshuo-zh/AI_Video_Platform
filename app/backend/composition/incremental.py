@@ -12,7 +12,7 @@ import jobfiles
 from config import COMPOSE_INCREMENTAL
 from repositories.compositions import compositions
 
-from composition import interpolate, validators
+from composition import aac, interpolate, validators
 from composition.encoding import audio_args, concat_line, snapshot_digest, video_codec, video_filters
 from composition.packets import Execute, PacketIndex, UnsafeCut, probe
 
@@ -182,6 +182,8 @@ def _render(spec, row, temp: Path, execute: Execute) -> dict:
         if changed:
             argv += ["-i", str(source)]
         audio = ["-map", "1:a:0" if changed else "0:a:0", "-c:a", "copy"]
+        if expected.short_aac_tail:
+            audio += aac.copy_filters([0], ffmpeg, lambda cmd: execute(cmd, "检查原音轨封装能力"))
     else:
         inputs, audio, _ = audio_args(
             timeline, video_inputs_count=1, bgm_ducking=params.get("bgm_ducking", True),

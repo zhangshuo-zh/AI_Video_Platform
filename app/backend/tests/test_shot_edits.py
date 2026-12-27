@@ -200,3 +200,40 @@ def test_extract_rolls_back_first_write_when_second_fails(frame_scene, monkeypat
     assert shots.get(second)["first_frame_image"] == ""
     assert shots.get(second)["revision"] == 1
     assert not list((FILES_DIR / "shots" / str(pid)).glob("*.png"))
+
+
+def test_workbench_rail_frames_scoped_to_episode_and_doc_read(as_role, fresh_project, monkeypatch):
+    import deps
+    from repositories.content import episodes
+
+    pid, eid = _episode(fresh_project)
+    editor = as_role("editor")
+    first = _shot(editor, eid)["id"]
+    path = f"/api/shots/{first}/workbench"
+    assert editor.get(path).json()["shot_frame_refs"] == {}
+    _shot(editor, eid)
+    third = _shot(editor, eid, first_frame_image="/files/shots/13/thumb.png", summary="长" * 65)["id"]
+    fourth = _shot(editor, eid, first_frame_image="24/candidate.png")["id"]
+    _shot(editor, eid, first_frame_image="https://example.invalid/outside.png")
+    _shot(editor, eid, first_frame_image="shots/2/../unsafe.png")
+    other = episodes.create(pid, "另一集")["id"]
+    _shot(editor, other, first_frame_image="shots/91/other.png")
+    workbench = editor.get(path).json()
+    assert workbench["shot_frame_refs"] == {str(third): "shots/13/thumb.png", str(fourth): "24/candidate.png"}
+    assert all(set(item) == {"id", "seq", "summary"} for item in workbench["shot_index"])
+    assert workbench["shot_index"][2]["summary"] == "长" * 48
+    assert as_role("outsider").get(path).status_code == 404
+    original = deps.users.permissions_for
+    monkeypatch.setattr(deps.users, "permissions_for", lambda user: original(user) - {"doc:read"})
+    restricted = editor.get(path)
+    assert restricted.status_code == 200
+    assert restricted.json()["shot_frame_refs"] == {}
+    assert "thumb.png" not in restricted.text and "candidate.png" not in restricted.text
+
+
+def test_workbench_rail_frames_only_for_short_episodes():
+    from production_pkg.workbench import _rail_frames
+
+    rows = [{"id": i, "first_frame_image": f"shots/{i}/thumb.png"} for i in range(1, 98)]
+    assert len(_rail_frames(rows[:96])) == 96
+    assert _rail_frames(rows) == {}

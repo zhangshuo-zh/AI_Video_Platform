@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { clipSeconds } from './cut-player.js';
 import { store } from './store.js';
 import { escapeHtml } from './util.js';
+import { filmCompare } from './film-compare.js';
 import { gotoEntry } from './goto.js';
 
 const trans = { cut: '直切', crossfade: '叠化', fade_black: '淡黑' };
@@ -10,7 +11,7 @@ function clipText(s) {
   return s ? `#${s.job_id ?? '静帧'}${s.index == null ? '' : ' · 第 ' + (s.index + 1) + ' 件'}，${clipSeconds(s.in_ms)} 至 ${s.out_ms ? clipSeconds(s.out_ms) : '片尾'}，${trans[s.transition] || '直切'}` : '无';
 }
 
-function differences(data, label, jump) {
+function differences(data, label, jump, locate = false) {
   if (data.blocking.length) return `<div class="bar warn">${escapeHtml(label)}暂不可合成 · ${escapeHtml(data.blocking.join('，'))}</div>`;
   const ms = data.duration_delta_ms;
   const timing = ms ? (ms < 0 ? '缩短 ' : '延长 ') + clipSeconds(Math.abs(ms)) : '时长不变';
@@ -21,6 +22,7 @@ function differences(data, label, jump) {
     ${data.cuts.length ? `<div class="hint">建议复核切点　${data.cuts.map(([a,b]) => `${a} → ${b}`).join('　')}</div>` : ''}
     <ul class="cut-diffs">${data.shots.map(row => `<li data-diff-shot="${row.shot_id}">
       <div class="cut-row"><b>第 ${(row.after || row.before).seq} 镜 · ${escapeHtml(row.reasons.join('、'))}</b>
+      ${locate && row.before ? `<button class="btn xs" data-fp-locate="${row.shot_id}">定位本版</button>` : ''}
       ${jump && row.after ? `<button class="btn xs" data-diff-go="${row.shot_id}" data-work-job="${row.after.job_id || ''}">看相邻镜</button>` : ''}</div>
       <div class="hint">${escapeHtml(clipText(row.before))} → ${escapeHtml(clipText(row.after))}</div>
     </li>`).join('')}</ul>`;
@@ -33,36 +35,45 @@ export function mountVersions(root, d, signal, onCopy) {
     Number(row.dataset.cutEpisode) === d.episode_id && Number(row.dataset.cutId) !== d.id);
   panel.innerHTML = `<div class="cut-row">
       <strong data-cut-origin>第 ${d.version} 版</strong>
-      <label>对照 <select class="ctl sm" data-cut-other>
+      <label>对照 <select class="ctl sm" aria-label="选择对照版本" data-cut-other>
         <option value="">当前工作版</option>
-        ${list.map(row => `<option value="${row.dataset.cutId}">第 ${row.dataset.cutVersion} 版</option>`).join('')}
+        ${list.map(row => `<option value="${row.dataset.cutId}" data-version="${row.dataset.cutVersion}" data-job="${row.dataset.fcJob || ''}" data-playable="${row.dataset.fcStatus === 'succeeded'}">第 ${row.dataset.cutVersion} 版</option>`).join('')}
       </select></label>
       <button type="button" class="btn xs" data-cut-reload>刷新</button>
+      <button type="button" class="btn sm" data-fp-compare hidden>画面对比</button>
       ${store.can('job:submit') ? '<button class="btn sm primary" data-cut-copy hidden>复制为工作版</button>' : ''}
-    </div><div data-cut-results role="status"></div>`;
+    </div><p class="hint" data-fp-info role="status"></p><div data-cut-results role="status"></div>`;
   const other = panel.querySelector('[data-cut-other]');
   const copy = panel.querySelector('[data-cut-copy]');
   const out = panel.querySelector('[data-cut-results]');
+  if (d.timeline?.shots?.length) filmCompare(panel,d,signal);
   let epoch = 0;
   async function refresh() {
     const run = ++epoch;
     const id = Number(other.value);
-    if (copy) copy.hidden = true;
+    if (copy) {
+      copy.hidden = true;
+      copy.onclick = null;
+    }
     out.textContent = '核对选片、切点与声音…';
     try {
       const result = await api.compareComposition(d.id, id ? { other_id: id } : {}, { signal });
-      if (signal.aborted || epoch !== run || !panel.isConnected) return;
+      if (signal.aborted || epoch !== run || !panel.isConnected || store.currentId!==d.project_id) return;
+      if (result.version!==d.version) throw new Error('当前版本已变化，请重新打开成片。');
       panel.querySelector('[data-cut-origin]').textContent = `第 ${d.version} 版 · ${result.signed ? '已签' : '未签'}`;
-      out.innerHTML = differences(result, id ? other.selectedOptions[0].textContent : '工作版', !id);
+      out.innerHTML = differences(result, id ? other.selectedOptions[0].textContent : '工作版', !id, true);
       if (!id && !result.blocking.length && (result.mix_changed || result.output_changed)) {
         out.insertAdjacentHTML('beforeend', '<div class="hint">工作版按普通新建的默认参数对照。复制时沿用本版输出设置和混音。</div>');
       }
       if (copy && result.signed && d.timeline.schema === 2) {
         copy.hidden = false;
-        copy.onclick = () => onCopy(d, id ? [] : result.shots || []);
+        copy.onclick = () => {
+          if (run === epoch && !signal.aborted && panel.isConnected && store.currentId===d.project_id && store.can('job:submit'))
+            onCopy(d, id ? [] : result.shots || []);
+        };
       }
     } catch (err) {
-      if (run === epoch && !signal.aborted) out.textContent = err.message;
+      if (run === epoch && !signal.aborted) out.textContent = `${err.message} 可点刷新重新核对。`;
     }
   }
   panel.querySelector('[data-cut-reload]').onclick = other.onchange = refresh;

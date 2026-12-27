@@ -1,14 +1,17 @@
+import { replacementPanel } from './studio/replacement.js';
 import { api } from './api.js';
 import { loadIssueWork } from './episode-work.js';
 import { issueState } from './issue-work-view.js';
 import { useOutputSettings } from './composition-settings.js';
 
 /** 退回版不能当作已签工程复制。按当前工作版取片，继承原版输出和混音。 */
-export function repeatEditor(modal) {
+export function repeatEditor(modal, signal, leave) {
   const info = modal.querySelector('[data-cp-repeat]');
   const cancel = modal.querySelector('[data-cp-cancel]');
   const title = modal.querySelector('#cp-modal-title');
-  let settings, rework;
+  let settings, rework, reader;
+  const clear = () => reader?.abort();
+  signal.addEventListener('abort',clear,{once:true});
   function configure(source, row = null) {
     settings = useOutputSettings(modal, source);
     rework = null;
@@ -16,6 +19,9 @@ export function repeatEditor(modal) {
     title.textContent = `从 v${source.version} 重新发起一版`;
     if (row) {
       cancel.textContent = '返回原问题';
+      clear();
+      reader = new AbortController();
+      replacementPanel(modal, source, row, reader.signal, leave);
       rework = {
         issue_id: row.issue.id, revision: row.issue.revision, source_id: source.id,
         picks: row.targets.map(t => ({
@@ -37,6 +43,10 @@ export function repeatEditor(modal) {
     },
     close() {
       if (!settings) return;
+      clear();
+      const panel = modal.querySelector('[data-cp-replacements]');
+      panel.hidden = true;
+      panel.replaceChildren();
       settings.restore();
       settings = rework = null;
       info.hidden = true;

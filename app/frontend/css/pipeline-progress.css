@@ -1,0 +1,107 @@
+/* 运行进度和处置入口。两种视图共用，窄屏仍可按节点定位。 */
+#pl-detail { min-width:0; scroll-margin-top:76px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+#pl-detail :is(.card-head,.card-head .right,.pl-context,.pl-next>div,.pl-node-tools) {
+  display:flex; flex-wrap:wrap; gap:7px; align-items:center; min-width:0;
+}
+#pl-detail .card-head :is(h2,.sub) { white-space:normal; min-width:0; overflow-wrap:anywhere }
+#pl-detail .card-head .right { margin-left:auto }
+.pl-checkpoint {
+  --cue:var(--accent);
+  display:grid; grid-template-columns:minmax(140px,20%) minmax(0,1fr); gap:clamp(14px,2vw,34px);
+  align-items:center; background:linear-gradient(104deg,color-mix(in srgb,var(--cue) 9%,var(--panel)),var(--panel-2));
+  border:1px solid var(--line); padding:16px 20px; border-radius:12px; line-height:1.55;
+}
+.pl-checkpoint[data-condition=failed] { --cue:var(--bad) }
+.pl-checkpoint:is([data-condition=attention],[data-condition=waiting_review],[data-condition=paused]) { --cue:var(--warn) }
+.pl-checkpoint[data-condition=completed] { --cue:var(--ok) }
+.pl-checkpoint[data-condition=cancelled] { --cue:var(--ink-2) }
+.pl-fraction { display:grid; gap:4px; color:var(--ink-2); font-size:13px }
+.pl-fraction strong { font-size:clamp(26px,2.5vw,40px); font-weight:620; color:var(--ink); line-height:1.1; letter-spacing:-.03em }
+.pl-fraction strong small { color:var(--ink-2); margin-left:3px; font-size:16px }
+.pl-fraction [role=progressbar] { height:6px; margin-top:4px; border-radius:6px; background:var(--line); overflow:hidden }
+.pl-fraction i { display:block; height:100%; background:var(--cue); border-radius:inherit }
+.pl-next>div { font-size:15px; color:var(--cue) }
+.pl-next button {
+  cursor:pointer; min-height:32px; min-width:0; padding:2px 10px; font:inherit; color:var(--ink);
+  font-weight:600; border-radius:8px; background:var(--panel); border:1px solid var(--line); overflow-wrap:anywhere;
+}
+.pl-next button span { padding-left:6px; color:var(--cue) }
+.pl-next button:hover { border-color:var(--cue) }
+.pl-next p { margin:3px 0; color:var(--ink-2); font-size:14px }
+#pl-detail .pl-next .pl-breakdown { gap:5px 14px; font-size:13px; color:var(--ink-2) }
+.pl-breakdown b { color:var(--tone,var(--ink)) }
+#pl-detail .pl-context { justify-content:space-between; color:var(--ink-2); padding-top:4px }
+#pl-detail .pl-context .t-desc { font-size:13px }
+#pl-detail .pl-node-tools { margin:12px 0 6px }
+.pl-node-tools input.ctl { flex:1 1 180px; width:auto; min-width:0; max-width:340px }
+.pl-node-tools [role=status],.pl-sync-error { font-size:13px; color:var(--ink-2) }
+.pl-sync-error { color:var(--bad) }
+#pl-detail :is([data-event-issues],[data-node-filter])[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent) }
+#pl-detail [data-event-issues] { margin:10px 0 }
+[data-event-issues][aria-pressed=true] ~ .pl-events [data-event-kind=normal] { display:none }
+#pl-detail .pl-events li { align-items:center; padding:7px 0; font-size:13px; border-bottom:1px solid var(--line) }
+#pl-detail .pl-events [data-event-kind=issue] time { color:var(--warn) }
+#pl-detail .pl-events li span { flex:1 1 215px }
+#pl-detail [data-live-fold]>summary { cursor:pointer; padding-block:6px }
+#pl-detail [data-pl-key]:focus { outline:2px solid var(--accent); outline-offset:2px }
+#pl-detail .pl-diag .chip { max-width:100%; white-space:normal; height:auto; line-height:1.6 }
+#pl-detail .pl-meta { gap:6px 9px }
+#pl-detail .pl-title b { font-size:15px }
+#pl-detail .pl-node :is(.pl-err,.t-desc) { white-space:normal; max-width:none; font-size:13px; line-height:1.6 }
+#pl-detail .pl-main .row { flex-wrap:wrap }
+#pl-detail .pl-main .row .t-desc { flex:1 1 160px }
+.flow-runs [data-run-query] { margin:0 14px 10px; width:calc(100% - 28px); min-width:0 }
+.flow-runs [data-flow-outside],.flow-runs .pl-limit { padding:4px 12px 10px; margin:0; font-size:13px }
+.flow-desk .flow-runs .flow-list { grid-template-columns:minmax(0,1fr) }
+.flow-runs:has([data-run-query]) .flow-list { max-height:max(215px,calc(100dvh - 415px)) }
+.flow-desk .flow-list button[aria-pressed=true] { box-shadow:inset 3px 0 var(--accent) }
+.flow-desk .flow-map .flow-step::after { content:none }
+.flow-desk .flow-stages>div>div { gap:6px }
+.flow-desk .flow-stages .flow-step { padding:8px 6px }
+.flow-desk .flow-step[data-state] { box-shadow:inset 0 -2px 0 var(--tone,transparent) }
+.flow-desk .flow-idx { min-width:2ch }
+.flow-desk .flow-runs { min-width:0; grid-template-columns:minmax(0,1fr); top:12px }
+.flow-desk .flow-list .t-desc { white-space:normal }
+.flow-desk .flow-map { margin-top:6px }
+.flow-desk [data-current-detail] { grid-template-columns:minmax(0,1fr) }
+.flow-desk .flow-list button>span { min-width:0 }
+@media(min-width:1650px){
+  .flow-desk [data-flow=live] .flow-map { grid-template-columns:minmax(0,1fr) minmax(400px,.9fr); align-items:center }
+  .flow-desk [data-flow=live] :is(.flow-peers,.flow-alerts,.flow-foot) { grid-column:1/-1 }
+  .flow-desk [data-flow=live] .dep-lens { grid-column:2; grid-row:1 }
+  .flow-desk [data-flow=live] .flow-map:has(.flow-alerts button:nth-child(2)) .dep-lens { grid-row:2 }
+}
+@media(max-width:1040px) {
+  .flow-runs:has([data-run-query]) .flow-list { max-height:none; scroll-snap-type:x proximity }
+  .flow-list [data-open-run] { scroll-snap-align:center }
+  .flow-desk .flow-list button { padding:9px; gap:2px }
+  .flow-desk .flow-filters { padding-bottom:8px }
+  .flow-desk .flow-runs header { padding-block:9px }
+}
+@media(max-width:860px) {
+  #pl-detail .btn,.flow-runs .btn,.flow-runs [data-run-query],.pl-next button,#pl-detail .flow-peers .btn,
+  #pl-detail [data-live-fold]>summary { min-height:40px }
+  #pl-detail .pl-checkpoint { padding:12px }
+  #pl-detail .card-head .right { margin-left:0 }
+  #pl-detail .pl-node { gap:6px; padding:10px }
+  #pl-detail .pl-idx { width:auto; min-width:20px; padding:2px; font-size:12px }
+}
+@media(max-width:620px) {
+  .pl-checkpoint { grid-template-columns:minmax(0,1fr); gap:9px }
+  .pl-fraction { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:6px 12px }
+  .pl-fraction [role=progressbar] { grid-column:1/-1; margin:0 }
+  #pl-detail .pl-context,.flow-desk .page-head .right { flex-wrap:wrap; gap:3px }
+  #pl-detail .pl-context .t-desc { padding-top:6px }
+  #pl-detail .pl-events { max-height:50dvh }
+  #pl-detail .pl-node .pl-main { min-width:0 }
+  .flow-desk .pl-nodes { grid-template-columns:minmax(0,1fr) }
+  .flow-desk .flow-list .pl-bar { margin-block:2px }
+}
+.pl-next .pl-why { font-size:14px; color:var(--cue); font-weight:600; display:block; margin-top:4px }
+@media(min-width:1041px) {
+  .flow-desk .flow-runs:has([data-run-query]) .flow-list { max-height:max(210px,calc(100dvh - 354px)) }
+  .flow-desk .flow-list [data-open-run] { padding:9px 11px; gap:2px }
+  .flow-desk .flow-list .pl-bar { margin-block:3px }
+  .flow-desk .flow-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .flow-desk .flow-filters button { padding:4px; white-space:normal; line-height:1.35 }
+}

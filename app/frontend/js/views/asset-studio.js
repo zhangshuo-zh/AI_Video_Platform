@@ -1,9 +1,15 @@
-import { candidateReviewFor, candidatesHtml } from './asset-candidates.js';
-import { deleteNamedVariant } from './asset-variant-delete.js';
+import { mountLooks, openStudioJob } from './asset-looks.js';
+import { watchUnload } from '../edit-session.js';
+import { tabDraft } from '../studio/drafts.js';
+import { fieldError } from '../ui/form-feedback.js';
+import { parameterLabel } from '../ui/generation-jumps.js';
+import { candidatesHtml } from './asset-candidates.js';
+import { mountPicks } from './asset-picks.js';
+import { mountStudioVariants } from './asset-studio-variants.js';
 import { preparation } from '../workspace/preparation.js';
 import { studioReferences, mountStudioReferences } from '../workspace/asset-inspector.js';
 import { canChangeAsset } from './asset-readiness.js';
-import { openAssetGallery, openReferenceImage, referenceActions, bindReferenceActions, referenceDialog } from './asset-reference-actions.js';
+import { openAssetGallery, openReferenceImage, referenceActions, bindReferenceActions } from './asset-reference-actions.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
 import {
@@ -13,7 +19,7 @@ import {
   resolveComfyAutoLora,
 } from '../comfyui.js';
 import { bindRetryButtons, bindSubChips, confirmDanger, escapeHtml, run, subChipRow } from '../util.js';
-import { catalogQuote, estimateMicros, modelSpec, paramError, paramValue, quoteMoney, takeCloudQuote } from '../model-submission.js';
+import { catalogQuote, estimateMicros, modelSpec, paramHint, paramIssue, paramValue, quoteMoney, takeCloudQuote } from '../model-submission.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
 import { JOB_ACTIVE, jobTone, publicStatus, validationText } from '../validation.js';
 import { ASSET_KIND_LABELS, unitLabel } from '../enums.js';
@@ -96,6 +102,31 @@ const FIELD_LABEL = {
    换项目就作废——旧项目里的资产 id 到新项目里是另一条东西。 */
 let draft = null;
 let draftProjectId = null;
+let draftUser = null;
+const textKeys = ['assetName','consistency','textPrompt','textInstruction','sourceExcerpt',
+  'imagePrompt','ttsVoice','ttsRate','ttsMood'];
+function studioSnapshot(d) {
+  return { fields: { ...d.fields }, kind: d.kind, ...Object.fromEntries(textKeys.map(k => [k, d[k]])) };
+}
+function restoreStudio(d, pid) {
+  if (d.dirty || d.recovered || (d.targetId && d.loadedAsset !== d.targetId)) return;
+  const saved = tabDraft('studio', pid, d.targetId).read();
+  if (!saved || !Object.hasOwn(TEXT_FIELDS, saved.kind) || (d.targetId && saved.kind !== d.kind)
+      || !saved.fields || typeof saved.baseVersion !== 'string' || typeof saved.baseProfileVersion !== 'string') return;
+  d.recovered = true;
+  const changed = d.baseVersion !== saved.baseVersion || d.baseProfileVersion !== saved.baseProfileVersion;
+  d.kind = saved.kind;
+  for (const key of textKeys) {
+    if (typeof saved[key] === 'string' || (key === 'ttsRate' && Number.isFinite(saved[key]))) d[key] = saved[key];
+  }
+  for (const [key] of TEXT_FIELDS[d.kind]) {
+    if (typeof saved.fields[key] === 'string') d.fields[key] = saved.fields[key];
+  }
+  d.baseVersion = saved.baseVersion;
+  d.baseProfileVersion = saved.baseProfileVersion;
+  d.dirty = true;
+  d.notice = changed ? '已恢复草稿，库内版本有变化，请先对照再保存。' : '已恢复本标签页的文字草稿，尚未保存到库里。';
+}
 let reqSeq = 0;          // 渲染与轮询的序号：迟到的响应不许盖新页面
 let pollTimer = null;
 let pollController;
@@ -116,7 +147,7 @@ function newDraft(kind = 'character') {
     imageTrack: 'local', imageProvider: '', imageModel: '',
     imagePrompt: '', imageVariantId: 0, imageParams: {}, imageProfileId: null,
     textJob: null, imageJob: null,
-    preview: null, candidates: null, jobMeta: null, candidateReview: null, imageHistory: null, variants: [],
+    preview: null, candidates: null, jobMeta: null, imageHistory: null, variants: [],
     sections: [], reused: false, editing: null,
     notice: '', conflict: '', error: '', dirty: false,
     // 两把弱版本令牌：一把对资产、一把对人物档案（服务端各算各的，
@@ -126,7 +157,8 @@ function newDraft(kind = 'character') {
 }
 
 function ensureDraft() {
-  if (draftProjectId !== store.currentId || !draft) {
+  if (draftUser !== store.user?.id || draftProjectId !== store.currentId || !draft) {
+    draftUser = store.user?.id;
     draft = newDraft();
     draftProjectId = store.currentId;
   }
@@ -206,18 +238,21 @@ const inflight = (job) => Boolean(job && JOB_ACTIVE.includes(job.status));
  * 那句话是内部载荷规则，不是人能照着做的下一步；而轨道面板明明写着
  * "配好之前提交钮是灰的"。现在这颗钮真的会灰，理由由面板那句"还没选槽位"给。
  */
-const slotMissing = (d, which) => !d[`${which}Provider`] || !d[`${which}Model`];
+const invalidImageTarget = d => d.variantsUnavailable ||
+  (d.imageVariantId && !d.variants.some(v => v.id === d.imageVariantId));
+const slotMissing = (d, which) => !d[`${which}Provider`] || !d[`${which}Model`]
+  || (which === 'image' && invalidImageTarget(d));
 
 /* ---------- 片段 ---------- */
 
 function jobChip(label, job) {
-  if (!job) return '';
+  if (!job || !store.can('job:read')) return '';
   // 配色走 validation.js 的唯一那份（原来这里第五份，还多认了一个
   // 不存在的 pending、少认了 cancel_requested）
   // 对外只显示五档（§12.3）；细粒度原词留在 title 里，不用换页也能看见
-  return `<span class="chip ${jobTone(job.status)}" title="作业 #${job.job_id}｜${escapeHtml(
+  return `<button type="button" data-studio-job="${job.job_id}" class="chip ${jobTone(job.status)}"  title="作业 #${job.job_id}｜${escapeHtml(
     job.status_label || job.status)}｜状态与成本在生成中心">
-    ${escapeHtml(label)}·${escapeHtml(publicStatus(job.status))}</span>`;
+    ${escapeHtml(label)}·${escapeHtml(publicStatus(job.status))} · #${job.job_id} ↗</button>`;
 }
 
 /** 顶部那条"这一页现在能不能干活"。数据全是接口回的，一个数字都不写死。 */
@@ -281,7 +316,7 @@ function trackPanel(d, which) {
         <select class="ctl emp-engine" data-engine-slot="${which}" aria-label="${title}引擎" ${engines.length ? '' : 'disabled'}>
           ${engines.length ? engineOpts : '<option value="">无可用引擎</option>'}
         </select>
-        <select class="ctl" data-slot="${which}" ${filteredList.length ? '' : 'disabled'}>
+        <select class="ctl" aria-label="${which === 'text' ? '文本模型' : '生图模型'}" data-slot="${which}" ${filteredList.length ? '' : 'disabled'}>
           <option value="">${filteredList.length ? '选择模型' : '这一轨没有槽位'}</option>${opts}
         </select>
       </div>
@@ -366,8 +401,8 @@ function textPanel(d) {
           <input id="as-tts-voice" class="ctl sm" data-k="ttsVoice" maxlength="80"
                  placeholder="如：清冷少女音／zh-CN-Xiaoxiao" value="${escapeHtml(d.ttsVoice || '')}">
         </label>
-        <label class="as-voice-field">语速倍率 (0.5-2.0)
-          <input id="as-tts-rate" class="ctl sm" type="number" min="0.5" max="2.0" step="0.1"
+        <label class="as-voice-field">语速倍率（0.5 至 2，留空为 1）
+          <input id="as-tts-rate" class="ctl sm" type="number" min="0.5" max="2.0" step="any" inputmode="decimal" placeholder="1"
                  data-k="ttsRate" value="${escapeHtml(String(d.ttsRate ?? 1.0))}">
         </label>
         <label class="as-voice-field">情绪／造声描述
@@ -382,7 +417,7 @@ function textPanel(d) {
   return `
     <div class="card">
       <div class="card-head"><h2>文字设定</h2>
-        <span class="sub">先生成，改完再保存；模型不会自己写库</span>
+        <span class="sub">手写或采用模型回稿，保存后写入资产库</span>
         <span id="as-jobchip-text">${jobChip('文字', d.textJob)}</span></div>
       <div class="card-body">
         <div class="form-grid">
@@ -396,6 +431,10 @@ function textPanel(d) {
           <input id="as-instruction" class="ctl" data-k="textInstruction"
                  placeholder="例如：写得克制一点，别加超能力" value="${escapeHtml(d.textInstruction)}">
         </div>
+        <div class="as-actions as-manuscript">
+          <button type="button" class="btn primary" data-save-text>保存这份设定</button>
+          <button type="button" class="btn ghost" data-clear-draft>清空草稿</button>
+        </div>
         ${modePanel(d)}
         ${trackPanel(d, 'text')}
         ${paramRows(d, 'text')}
@@ -406,8 +445,6 @@ function textPanel(d) {
           <button class="btn" id="as-again-text" data-gen-text
                   ${blocked ? 'disabled' : ''}
                   title="同样输入再跑一批：带一个新的幂等键，所以是真的第二条作业">换一批</button>
-          <button class="btn" data-save-text>保存这份设定</button>
-          <button class="btn ghost" data-clear-draft>清空草稿</button>
         </div>
       </div>
     </div>`;
@@ -427,34 +464,41 @@ function paramRows(d, which) {
   const store_ = d[`${which}Params`] || {};
   const cells = params.map((p) => {
     const val = store_[p.name] ?? p.default ?? '';
-    const id = `as-p-${which}-${p.name}`;
+    const id = escapeHtml(`as-p-${which}-${p.name}`);
+    const label = escapeHtml(parameterLabel(p.name));
     const key = `${which}|${p.name}`;
     if (p.choices && p.choices.length) {
-      return `<label for="${id}">${escapeHtml(p.name)}</label>
+      return `<label for="${id}">${label}</label>
         <select id="${id}" class="ctl" data-param="${escapeHtml(key)}">
           ${p.choices.map((c) => `<option value="${escapeHtml(String(c))}"
             ${String(c) === String(val) ? 'selected' : ''}>${escapeHtml(String(c))}</option>`).join('')}
         </select>`;
     }
     if (p.type === 'bool') {
-      return `<span class="pf-label">${escapeHtml(p.name)}</span>
-        <label class="chk"><input type="checkbox" data-param="${escapeHtml(key)}"
-          ${val ? 'checked' : ''}><span>${escapeHtml(p.note || '')}</span></label>`;
+      return `<span class="pf-label">${label}</span>
+        <label class="chk"><input type="checkbox" aria-label="${label}" data-param="${escapeHtml(key)}"
+          ${val ? 'checked' : ''}><span>${escapeHtml([paramHint(p), p.note].filter(Boolean).join('。'))}</span></label>`;
     }
-    const range = p.min != null || p.max != null
-      ? `（${p.min ?? '不限'}—${p.max ?? '不限'}）` : '';
+    const required = p.type === 'image' && p.required !== false;
+    const numeric = p.type === 'int' || p.type === 'float';
+    const hint = paramHint(p);
+    const limits = ['min', 'max'].filter(k => p[k] != null)
+      .map(k => `${k}="${escapeHtml(String(p[k]))}"`).join(' ');
     if (p.type === 'str') {
       // 字符串参数给 textarea：单行 input 装不下换行，而"写进结果文件的文本"
       // 这类参数靠的正是一行一个标记的换行。数字与布尔仍按原样给控件。
-      return `<label for="${id}">${escapeHtml(p.name)}${range}</label>
+      return `<label for="${id}">${label}</label>
         <textarea id="${id}" class="ctl" rows="3" data-param="${escapeHtml(key)}"
                   placeholder="${escapeHtml(p.note || '')}">${escapeHtml(String(val))}</textarea>`;
     }
-    return `<label for="${id}">${escapeHtml(p.name)}${range}</label>
-      <input id="${id}" class="ctl"
-             type="${p.type === 'int' || p.type === 'float' ? 'number' : 'text'}"
+    return `<label for="${id}"${required ? ' class="field-required"' : ''}>${label}</label>
+      <div><input id="${id}" class="ctl"
+             type="${numeric ? 'number' : 'text'}" ${required ? 'aria-required="true"' : ''}
+             ${numeric ? `step="${p.type === 'int' ? 1 : 'any'}" ${limits}` : ''}
+             ${hint ? `aria-describedby="${id}-hint"` : ''}
              data-param="${escapeHtml(key)}" value="${escapeHtml(String(val))}"
-             placeholder="${escapeHtml(p.note || '')}">`;
+             placeholder="${escapeHtml(p.note || '')}">
+        ${hint ? `<small id="${id}-hint" class="field-guidance">${escapeHtml(hint)}</small>` : ''}</div>`;
   }).join('');
   return `<details class="as-advanced">
     <summary>高级参数（这一档登记的 ${params.length} 项）</summary>
@@ -472,29 +516,29 @@ function imagePanel(d) {
       : '<p class="t-desc">这一档的清单里没有参考图输入参数，所以人物基础图不会被当作条件图喂进去；'
         + '一致性只能靠下面这段文字。平台不会把"选了一张图"说成"已经应用了参考图"。</p>');
   const busy = inflight(d.imageJob) || d.busyImage;
-  const variantOpts = d.variants.length ? `
+  const variantOpts = d.variants.length || invalidImageTarget(d) ? `
     <div class="form-grid" style="margin-top:8px">
       <label for="as-img-variant">为哪个形态生成</label>
-      <select id="as-img-variant" class="ctl" data-img-variant>
-        <option value="0"${d.imageVariantId === 0 ? ' selected' : ''}>人物／场景本体（不是形态）</option>
+      <select id="as-img-variant" class="ctl" data-img-variant ${d.variantsUnavailable ? 'disabled' : ''}>
+        ${invalidImageTarget(d) ? '<option value="" selected disabled>请重新确认生成目标</option>' : ''}
+        <option value="0"${!d.variantsUnavailable && d.imageVariantId === 0 ? ' selected' : ''}>基础设定</option>
         ${d.variants.map((v) => `<option value="${v.id}"
           ${v.id === d.imageVariantId ? 'selected' : ''}>${escapeHtml(v.name)}（${escapeHtml(v.variant_type_label)}）</option>`).join('')}
       </select>
       ${d.imageVariantId ? `
         <span class="pf-label"></span>
-        <p class="pf-hint">作业会记住"这是给哪个形态跑的"，产物也才存得进那个形态。
-          形态的图永远不进基础参考图——两边混在一组，下游图生视频会把互相矛盾的服装
-          当成同一个人的同一套衣服。</p>` : ''}
+        <p class="pf-hint">生成记录会标注目标形态。挑选时请核对存入位置，避免把不同服饰的图混在一起。</p>` : ''}
     </div>` : '';
   return `
     <div class="card">
-      <div class="card-head"><h2>图像候选</h2>
-        <span class="sub">人物／场景／道具都走这一条；每张都要预览后再存</span>
+      <div class="card-head"><h2>生成设置</h2>
+        <button type="button" class="btn sm" data-open-picks>查看候选</button>
         <span id="as-jobchip-image">${jobChip('图像', d.imageJob)}</span></div>
       <div class="card-body">
+        ${variantOpts}
         <div class="form-grid">
-          <label class="top" for="as-img-prompt">图像提示词</label>
-          <textarea id="as-img-prompt" class="ctl" rows="4" data-k="imagePrompt"
+          <label class="top field-required" for="as-img-prompt">图像提示词</label>
+          <textarea id="as-img-prompt" aria-required="true" class="ctl" rows="4" data-k="imagePrompt"
                     placeholder="默认继承一致性提示词，可以单独改">${escapeHtml(d.imagePrompt)}</textarea>
         </div>
         <div class="as-actions" style="margin-top:6px">
@@ -519,7 +563,6 @@ function imagePanel(d) {
             <select id="as-comfy-lora" class="ctl">${loraOptionsMarkup(null, d.imageParams?.lora ?? (rememberedLora() || 'auto'))}</select>
           </div>` : ''}
         ${paramRows(d, 'image')}
-        ${variantOpts}
         <div class="as-actions" style="margin-top:10px">
           <button class="btn primary" id="as-gen-image" data-gen-image
                   ${busy || slotMissing(d, 'image') ? 'disabled' : ''}>
@@ -527,48 +570,41 @@ function imagePanel(d) {
           <button class="btn" id="as-again-image" data-gen-image
                   ${busy || slotMissing(d, 'image') ? 'disabled' : ''}
                   title="同样输入再跑一批：带一个新的幂等键">换一批</button>
-          <button class="btn ghost" data-drop-cands>收起这一屏候选</button>
         </div>
-        <div id="as-cands">${candidatesHtml(d)}</div>
       </div>
     </div>`;
 }
 
 function variantPanel(d) {
+  if (d.variantsUnavailable) return '<div class="card empty">档案读取失败，请重试后再编辑形态。<button class="btn" data-read-forms>重新读取</button></div>';
   const canEdit = !!d.baseReference && canChangeAsset(d.baseReference);
   const canUse = Boolean(store.currentEpisodeId && store.can('job:submit'));
+  const [example, variations] = {
+    outfit: ['雨夜外套', '服装、时期或状态'],
+    scene_view: ['庭院俯瞰', '机位或光照'],
+    prop_form: ['展开形态', '外观或使用状态'],
+  }[VARIANT_TYPE[d.kind]];
   const rows = d.variants.map((v, idx) => {
-    const editing = d.editing === v.id;
     return `
     <div class="as-variant" data-variant="${v.id}">
       <div class="as-variant-head">
         <b>${escapeHtml(v.name)}</b>
         <span class="chip plain">${escapeHtml(v.variant_type_label)}</span>
-        <span class="t-dim">${v.image_count} 图${v.source_job_id ? ` · 来源作业 #${v.source_job_id}` : ''}</span>
-        <label class="btn xs">上传图<input type="file" accept="image/png,image/jpeg,image/webp" data-upload-variant="${v.id}" hidden></label>
-        <button class="btn xs" data-edit-variant="${v.id}">${editing ? '收起' : '改名与提示词'}</button>
+        <span class="t-dim">${v.image_count} 图${v.source_job_id ? ` · 关联作业 #${v.source_job_id}` : ''}<span data-variant-draft role="status" hidden></span></span>
+        <button type="button" class="btn xs" data-show-form="${v.id}">查看视角</button>
+        ${canEdit ? `<label class="btn xs">上传图<input type="file" accept="image/png,image/jpeg,image/webp" data-upload-variant="${v.id}" hidden></label>
+        <button class="btn xs" data-edit-variant="${v.id}" aria-expanded="false" aria-controls="as-variant-editor-${v.id}">改名与提示词</button>
         <button class="btn xs ghost" data-move-variant="${v.id}" data-dir="-1"
-                ${idx === 0 ? 'disabled' : ''} title="往前排">↑</button>
+                ${idx === 0 ? 'disabled' : ''} aria-label="${escapeHtml(v.name)} 往前排" title="往前排">↑</button>
         <button class="btn xs ghost" data-move-variant="${v.id}" data-dir="1"
-                ${idx === d.variants.length - 1 ? 'disabled' : ''} title="往后排">↓</button>
-        <button class="btn xs danger" data-del-variant="${v.id}">删除</button>
+                ${idx === d.variants.length - 1 ? 'disabled' : ''} aria-label="${escapeHtml(v.name)} 往后排" title="往后排">↓</button>
+        <button class="btn xs danger" data-del-variant="${v.id}">删除</button>` : ''}
       </div>
-      ${editing ? `
-        <div class="form-grid" style="margin-top:8px">
-          <label for="as-vn-${v.id}">名称</label>
-          <input id="as-vn-${v.id}" class="ctl" data-v="name" value="${escapeHtml(v.name)}">
-          <label class="top" for="as-vp-${v.id}">这个形态的图像提示词</label>
-          <textarea id="as-vp-${v.id}" class="ctl" rows="2" data-v="prompt"
-                    placeholder="这套衣服／视角特有的细节">${escapeHtml(v.prompt)}</textarea>
-          <span class="pf-label"></span>
-          <div class="as-actions">
-            <button class="btn sm primary" data-save-variant="${v.id}">保存形态</button>
-          </div>
-        </div>` : ''}
+      ${canEdit ? `<div id="as-variant-editor-${v.id}" data-variant-editor hidden></div>` : ''}
       ${v.ref_images.length ? `<div class="ad-imgs">${v.ref_images.map((p) => `
-        <figure class="ad-img"><img src="${escapeHtml(`/files/${p}`)}" alt="${escapeHtml(v.name)} 的图"
+        <figure class="ad-img"><img loading="lazy" decoding="async" src="${escapeHtml(`/files/${p}?thumb=true`)}" alt="${escapeHtml(v.name)} 的图"
           data-preview-img="${escapeHtml(`/files/${p}`)}">
-          <figcaption><button class="btn xs danger" data-vid="${escapeHtml(v.id)}" data-path="${escapeHtml(p)}">删这张</button></figcaption>
+          ${canEdit ? `<figcaption><button class="btn xs danger" data-vid="${escapeHtml(v.id)}" data-path="${escapeHtml(p)}">删这张</button></figcaption>` : ''}
           ${referenceActions(p, v.image_purposes?.[p], canEdit, canUse)}
         </figure>`).join('')}</div>`
         : '<p class="t-desc">这个形态还没有图。生成候选后在图下面选「形态：这个名字」再存入。</p>'}
@@ -579,48 +615,49 @@ function variantPanel(d) {
       <div class="card-head"><h2>${escapeHtml(VARIANT_LABEL[VARIANT_TYPE[d.kind]] || '形态')}列表</h2>
         <span class="sub">服饰／视角／形态的图跟着形态走，不混进基础参考图</span></div>
       <div class="card-body">
-        <p class="note" title="日常服、正式服、战斗服、年轻时期、受伤状态都算同一个人，不该各建一条人物资产。但图必须分开存：把互相矛盾的服装塞进同一组参考图，下游图生视频会把它们当成同一套衣服去生。">
-          同一个人的不同形态（服装／时期／状态）不算新资产，但<b>图要分开存</b>——
-          混在一组参考图里，下游会当成同一套衣服去生。</p>
+        <p class="note">同一${escapeHtml(KIND_LABEL[d.kind])}的不同${variations}可分别建形态。只写差异，参考图分开存。</p>
         ${d.targetId > 0 ? `
-          <div class="as-actions">
-            <input id="as-new-variant" class="ctl" placeholder="新形态名称，例如 雨夜外套"
+          ${canEdit ? `<div class="as-actions">
+            <input id="as-new-variant" aria-label="新形态名称" aria-required="true" class="ctl" maxlength="60" placeholder="新形态名称（必填），如${example}"
                    style="max-width:220px">
-            <select id="as-new-variant-type" class="ctl" style="max-width:150px">
+            <select id="as-new-variant-type" aria-label="形态类型" class="ctl" style="max-width:150px">
               ${VARIANT_CHOICES[d.kind].map((t) => `<option value="${t}"
                 ${t === VARIANT_TYPE[d.kind] ? 'selected' : ''}>${escapeHtml(VARIANT_LABEL[t])}</option>`).join('')}
             </select>
             <button class="btn" data-add-variant>新建形态</button>
-          </div>` : '<p class="t-desc">先保存成资产，才能给它建形态。</p>'}
+            <span class="t-dim" data-variant-draft role="status" hidden></span>
+          </div>` : '<p class="t-desc">当前资产只可查看。</p>'}` : '<p class="t-desc">先保存成资产，才能给它建形态。</p>'}
         ${rows || '<p class="t-dim">还没有形态。</p>'}
       </div>
     </div>`;
+}
+
+function draftStatus(d) {
+  return d.dirty ? '有未保存修改' : d.targetId ? '库内资产' : '新草稿';
 }
 
 function targetPanel(d, list) {
   const opts = list.map((a) => `<option value="${a.id}"
     ${a.id === d.targetId ? 'selected' : ''}>${escapeHtml(a.name)}（${escapeHtml(a.kind_label)}）</option>`).join('');
   return `
-    <div class="card">
-      <div class="card-head"><h2>这次做谁</h2>
-        <span class="sub">选一条已有资产，或先做草稿再保存</span></div>
+    <div class="card as-target-card">
       <div class="card-body">
-        <div class="as-actions" style="gap:6px">
+        <div class="as-actions" role="group" aria-label="新草稿类型">
+          <span class="as-kind-label">新建草稿</span>
           ${Object.entries(KIND_LABEL).map(([k, label]) => `
             <button type="button" class="chip ${d.kind === k ? 'blue' : 'plain'}"
-                    data-kind="${k}">${label}</button>`).join('')}
-          <span class="t-dim">类型只决定新草稿长成什么样；下面那串下拉是全项目的资产</span>
+                    aria-pressed="${d.kind === k}" data-kind="${k}">${label}</button>`).join('')}
         </div>
-        <div class="form-grid" style="margin-top:10px">
+        <div class="form-grid">
           <label for="as-target">目标资产</label>
           <select id="as-target" class="ctl" data-target>
-            <option value="0"${d.targetId === 0 ? ' selected' : ''}>还没保存的新${
+            <option value="0"${d.targetId === 0 ? ' selected' : ''}>新${
               escapeHtml(KIND_LABEL[d.kind])}（草稿）</option>
             ${opts}
           </select>
           ${d.targetId === 0 ? `
-            <label for="as-draft-name">名称</label>
-            <input id="as-draft-name" class="ctl" data-k="assetName"
+            <label for="as-draft-name">名称（保存时必填）</label>
+            <input id="as-draft-name" aria-required="true" class="ctl" data-k="assetName"
                    placeholder="例如 掌灯人" value="${escapeHtml(d.assetName)}">` : ''}
         </div>
       </div>
@@ -653,7 +690,7 @@ function patchStatus(root, d) {
   put('#as-jobchip-text', jobChip('文字', d.textJob));
   put('#as-jobchip-image', jobChip('图像', d.imageJob));
   put('#as-preview-slot', d.preview ? previewPanel(d) : '');
-  put('#as-cands', candidatesHtml(d));
+  root.querySelector('#as-cands')?.updatePicks?.();
   // 每一项是 [钮, 哪一轨, 作业, 忙]：判"能不能点"要同时看**这一轨选到档没有**——
   // 只 busy 会把"没选槽位"这种情况放开，点下去吃的是服务端那句载荷规则 422（见 slotMissing）
   for (const [id, which, job, busy] of [
@@ -671,6 +708,7 @@ function patchStatus(root, d) {
 /* ---------- 视图 ---------- */
 
 let activeStudioTab = 'text';
+const escShort = t => escapeHtml(({text:'设定',looks:t.label.slice(0,2),image:'生图',picks:'挑选'})[t.key] || t.label);
 
 export default {
   async render() {
@@ -690,7 +728,18 @@ export default {
       next.targetId = handed.assetId;
       draft = d = next;
     }
-    d.focusVariant = handed?.variantId;
+    if (handed && Object.hasOwn(handed, 'lookForm')) {
+      d.lookForm = handed.lookForm;
+      d.lookPath = null;
+      d.nextFocus = null;
+    }
+    if (handed?.variantId && d.editing !== handed.variantId) d.editing = null;
+    d.focusVariant = handed?.variantId || d.nextFocus;
+    d.nextFocus = null;
+    if (d.focusVariant) activeStudioTab = 'variants';
+    else if (['looks','picks','text','image','variants'].includes(handed?.tab)) activeStudioTab = handed.tab;
+    else if (handed || !d.targetId && !d.loaded && !d.dirty) activeStudioTab = 'text';
+    d.loaded = true;
     const wanted = ++reqSeq;
     let list = [];
     let err = '';
@@ -707,12 +756,12 @@ export default {
     }
     if (wanted !== reqSeq) return '<section class="view on"></section>';
     if (err) {
-      return `<section class="view on">
+      return `<section class="view on" data-studio-requested="${Number(d.targetId)}">
         <div class="page-head"><h1>资产创作</h1>
           <div class="right">${subChipRow(WS_LABELS, wsIndex())}</div></div>
         ${statusBar()}
-        <div class="card"><div class="empty err" style="padding:26px 20px">
-          <div class="empty-t">读不到这一页</div><p>${escapeHtml(err)}</p>
+        <div class="card"><div class="empty err" role="status">
+          <div class="empty-t">暂时读不到资产创作数据</div><p>${escapeHtml(err)}</p>
           <p><button class="btn" data-retry>重试</button></p></div></div></section>`;
     }
 
@@ -721,11 +770,11 @@ export default {
       d.kind = asset.kind;
       d.assetName = asset.name;
       d.baseReference = asset;
-      d.baseVersion = asset.version || '';
+      if (!d.dirty) d.baseVersion = asset.version || '';
       // 表单里的字只在这一条资产"第一次被读进来"时从服务端灌一次。
       // 每次刷新都重灌＝把人刚敲进去、还没保存的内容擦掉（上一轮验收里
       // 「填进表单」之后一格都不剩就是这个原因）。
-      const hydrate = d.loadedAsset !== asset.id;
+      const hydrate = d.loadedAsset !== asset.id && !d.dirty;
       if (hydrate) {
         d.consistency = asset.consistency_prompt || '';
         d.fields.summary = asset.summary || '';
@@ -736,7 +785,7 @@ export default {
           d.kind === 'character' ? api.assetProfile(asset.id) : Promise.resolve(null),
           api.assetVariants(asset.id)]);
         if (wanted !== reqSeq) return '<section class="view on"></section>';
-        d.baseProfileVersion = (profile && profile.version) || '';
+        if (!d.dirty) d.baseProfileVersion = (profile && profile.version) || '';
         if (hydrate && profile) {
           d.fields.biography = profile.biography;
           d.fields.personality = profile.personality;
@@ -748,29 +797,36 @@ export default {
         }
         // 形态是服务端的清单，不是人正在敲的文字——它跟着刷新才对
         d.variants = variants;
+        if (d.variantsUnavailable) d.notice = '';
+        d.variantsUnavailable = false;
+        if (invalidImageTarget(d)) d.notice = '此前的目标形态已移除，请在生成设置中重新确认目标。';
         if (handed?.variantId && !d.imageJob && variants.some((v) => v.id === handed.variantId)) {
           d.imageVariantId = handed.variantId;
         }
         d.loadedAsset = asset.id;
       } catch (e) {
+        if (wanted !== reqSeq) return '<section class="view on"></section>';
+        d.variants = [];
+        d.variantsUnavailable = true;
         d.notice = `这条资产的档案读不出来：${e.message || e}`;
       }
       // 刷新或切走再回来，"我刚生成的那批"不该消失：状态一律从作业表读，
       // 页面只挑出属于这条资产、每种能力最新的那一条。
-      if (!d.textJob || !d.imageJob || !d.imageHistory) {
+      if (store.can('job:read')) {
         try {
           const recent = await api.assetGenerations(project.id, asset.id);
           if (wanted !== reqSeq) return '<section class="view on"></section>';
           const mine = recent.filter((j) => j.target_asset_id === asset.id);
           if (!d.textJob) d.textJob = mine.find((j) => j.operation !== 'asset_image') || null;
           d.imageHistory = mine.filter((j) => j.operation === 'asset_image');
-          if (!d.imageJob) d.imageJob = d.imageHistory[0] || null;
+          // 保留正在轮询的作业与正在审选的批次；返回时也能看到其他入口刚完成的新批次。
+          if (!inflight(d.imageJob) && d.imageHistory.length) d.imageJob = d.imageHistory[0];
         } catch (e) {
           d.notice = `最近的生成记录读不到：${e.message || e}`;
         }
       }
       for (const [which, job] of [['text', d.textJob], ['image', d.imageJob]]) {
-        if (!job || job.status !== 'succeeded') continue;
+        if (!store.can('job:read') || !job || job.status !== 'succeeded') continue;
         try {
           if (which === 'text') {
             if (!d.preview) d.preview = await api.assetGeneration(project.id, job.job_id);
@@ -788,49 +844,87 @@ export default {
       }
     }
 
+    if (d.targetId && !asset) {
+      return `<section class="view on"><div class="card empty"><h2>目标资产已不可用</h2>
+        <p>请确认项目与查看权限，或回到资产总览重新选择。</p><button class="btn" data-studio-reset>返回资产总览</button></div></section>`;
+    }
+    restoreStudio(d, project.id);
     const studioTabs = [
       { key: 'text', label: '文字设定' },
-      { key: 'image', label: '图像候选', count: (d.candidates?.items || []).length },
+      { key: 'looks', label: d.kind === 'character' ? '定妆视角' : '参考视角' },
+      { key: 'image', label: '生成设置' },
+      { key: 'picks', label: '挑选候选', count: store.can('job:read') ? (d.candidates?.items || []).length : null },
       { key: 'variants', label: VARIANT_LABEL[VARIANT_TYPE[d.kind]] || '形态列表', count: (d.variants || []).length },
     ];
 
     return `
-    <section class="view on">
+    <section class="view on creation-room${preparation() ? '' : ' lib-studio'}">
       <div class="page-head">
         <h1>资产创作</h1>
         <div class="right">${subChipRow(WS_LABELS, wsIndex())}</div>
-        <p>${escapeHtml(project.name)} · 文字与图像都排进生成中心那一个队列，成本与日志不在这里</p>
+        <p>${escapeHtml(project.name)} · 设定、定妆与选图</p>
       </div>
       ${statusBar()}
       <div id="as-notice">${noticeHtml(d)}</div>
       ${targetPanel(d, list)}
       ${preparation() ? studioReferences(asset) : ''}
-      <div class="ad-sec-tabs" role="tablist" aria-label="资产创作板块切换">
-        ${studioTabs.map((t) => `<button type="button" class="ad-sec-tab${activeStudioTab === t.key ? ' on' : ''}" role="tab" aria-selected="${activeStudioTab === t.key ? 'true' : 'false'}" data-as-tab="${t.key}">${escapeHtml(t.label)}${typeof t.count === 'number' ? ` <span class="ad-sec-cnt">${t.count}</span>` : ''}</button>`).join('')}
+      <div class="as-chapter">
+        <div class="as-context"><strong data-as-name>${escapeHtml(d.assetName.trim() || '未命名' + KIND_LABEL[d.kind])}</strong>
+          <span role="status" data-as-state data-dirty="${d.dirty}">${draftStatus(d)}</span></div>
+        <div class="ad-sec-tabs" role="tablist" aria-label="资产创作板块切换">
+          ${studioTabs.map((t) => `<button type="button" class="ad-sec-tab${activeStudioTab === t.key ? ' on' : ''}" role="tab" aria-selected="${activeStudioTab === t.key ? 'true' : 'false'}" data-as-tab="${t.key}" aria-label="${escapeHtml(t.label)}"><span class="as-full">${escapeHtml(t.label)}</span><span class="as-short">${escShort(t)}</span>${typeof t.count === 'number' ? ` <span class="ad-sec-cnt">${t.count}</span>` : ''}</button>`).join('')}
+        </div>
       </div>
       <div data-as-panel="text"${activeStudioTab === 'text' ? '' : ' hidden'}>${textPanel(d)}</div>
       <div data-as-panel="image"${activeStudioTab === 'image' ? '' : ' hidden'}>${imagePanel(d)}</div>
+      <div data-as-panel="looks"${activeStudioTab === 'looks' ? '' : ' hidden'}><div class="card" data-look-wall></div></div>
+      <div data-as-panel="picks"${activeStudioTab === 'picks' ? '' : ' hidden'}>
+        <div id="as-cands">${candidatesHtml(d)}</div>
+        <div class="as-actions"><button class="btn" data-new-batch>调整生成设置</button>
+        <button class="btn ghost" data-drop-cands>收起这一屏候选</button></div>
+      </div>
       <div data-as-panel="variants"${activeStudioTab === 'variants' ? '' : ' hidden'}>${variantPanel(d)}</div>
     </section>`;
   },
 
   mount(root, signal) {
+    const reset = root.querySelector('[data-studio-reset]');
+    if (reset) {
+      reset.onclick = () => { draft = null; setWsIndex(0); };
+      return;
+    }
     mountStudioReferences(root, signal);
     const project = store.current;
     if (!project) return;
     const d = ensureDraft();
+    let box = tabDraft('studio', project.id, d.targetId);
+    const remember = () => {
+      if (d.dirty && draft === d) box.write({ ...studioSnapshot(d),
+        baseVersion: d.baseVersion, baseProfileVersion: d.baseProfileVersion });
+    };
+    signal?.addEventListener('abort', remember, { once: true });
+    watchUnload(() => d.dirty || d.saving, signal);
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     const clearImageProfile = () => {
       d.imageProfileId = null;
     };
     // 判活问的是"本视图自己渲染出来的那一格还在不在"，不是 body 里有没有 root
-    const alive = (sel) => Boolean(root.querySelector(sel));
+    const alive = (sel) => !signal.aborted && draft === d && Boolean(root.querySelector(sel));
 
     stopPoll();
-    root.querySelectorAll('[data-as-tab]').forEach((btn) => {
+    const studioSteps = [...root.querySelectorAll('[data-as-tab]')];
+    studioSteps.forEach((btn, index) => {
+      btn.addEventListener('keydown', event => {
+        const next = { ArrowLeft:index - 1, ArrowRight:index + 1, Home:0, End:studioSteps.length - 1 }[event.key];
+        if (!Number.isInteger(next) || event.altKey || event.metaKey || event.ctrlKey) return;
+        event.preventDefault();
+        const target = studioSteps[(next + studioSteps.length) % studioSteps.length];
+        target.focus();
+        target.click();
+      });
       btn.addEventListener('click', () => {
         activeStudioTab = btn.dataset.asTab || 'text';
-        root.querySelectorAll('[data-as-tab]').forEach((b) => {
+        studioSteps.forEach((b) => {
           const on = b.dataset.asTab === activeStudioTab;
           b.classList.toggle('on', on);
           b.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -838,7 +932,33 @@ export default {
         root.querySelectorAll('[data-as-panel]').forEach((panel) => {
           panel.hidden = panel.dataset.asPanel !== activeStudioTab;
         });
+        if (activeStudioTab === 'looks') root.querySelector('[data-look-wall]')?.show?.();
+        const chapter = root.querySelector('.as-chapter');
+        if (chapter.getBoundingClientRect().bottom > innerHeight * .5) chapter.scrollIntoView({block:'start'});
       });
+    });
+    const switchTab = name => {
+      const tab = studioSteps.find(b => b.dataset.asTab === name);
+      if (!tab) return;
+      tab.click();
+      tab.focus({preventScroll:true});
+      tab.scrollIntoView({block:'nearest'});
+    };
+    mountLooks(root, d, signal, switchTab);
+    root.querySelector('.creation-room')?.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn || signal.aborted || store.switchingProject) return;
+      if (btn.hasAttribute('data-open-picks')) switchTab('picks');
+      if (btn.hasAttribute('data-new-batch')) switchTab('image');
+      if (btn.dataset.studioJob) {
+        d.returnTab = activeStudioTab;
+        openStudioJob(d, Number(btn.dataset.studioJob));
+      }
+      if (btn.dataset.showForm) {
+        d.lookForm = Number(btn.dataset.showForm);
+        d.lookPath = null;
+        switchTab('looks');
+      }
     });
     bindRetryButtons(root, refresh);
     // 页头那一排工作区 chip 必须在这里绑：≤860px 时侧栏二级导航整块隐藏，
@@ -849,7 +969,18 @@ export default {
     // 绑在 mount 就等于"作业在飞时关不掉"。它住在 bindLive() 里（见那个函数末尾）。
 
     root.querySelectorAll('[data-kind]').forEach((el) => {
-      el.addEventListener('click', () => { reKind(el.dataset.kind); refresh(); });
+      el.addEventListener('click', async () => {
+        const next = el.dataset.kind;
+        if (!d.targetId && next === d.kind) return;
+        if (d.dirty && !await confirmDanger({
+          title:'新建' + KIND_LABEL[next] + '草稿', okText:'继续新建',
+          body:'切换草稿会清除当前未保存的专属字段。需要保留时，请先保存这份设定。',
+        })) return;
+        if (!el.isConnected || draft !== d) return;
+        box.write(null);
+        reKind(next);
+        refresh();
+      });
     });
     root.querySelectorAll('[data-track]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -885,7 +1016,9 @@ export default {
       next.imageTrack = d.imageTrack;
       next.textMode = d.textMode;
       next.targetId = id;
+      box.write(null);
       draft = next;
+      activeStudioTab = id ? 'looks' : 'text';
       refresh();
     });
     root.querySelectorAll('[data-engine-slot]').forEach((el) => {
@@ -915,14 +1048,24 @@ export default {
         refresh();
       });
     });
+    const markDirty = () => {
+      const already = d.dirty;
+      d.dirty = true;
+      remember();
+      if (already) return;
+      const status = root.querySelector('[data-as-state]');
+      status.dataset.dirty = 'true';
+      status.textContent = draftStatus(d);
+    };
     root.querySelectorAll('[data-field]').forEach((el) => {
-      el.addEventListener('input', () => { d.fields[el.dataset.field] = el.value; d.dirty = true; });
+      el.addEventListener('input', () => { d.fields[el.dataset.field] = el.value; markDirty(); });
     });
     root.querySelectorAll('[data-k]').forEach((el) => {
       const key = el.dataset.k;
       const write = () => {
         d[key] = el.value;
-        if (key !== 'assetName') d.dirty = true;
+        markDirty();
+        if (key === 'assetName') root.querySelector('[data-as-name]').textContent = d.assetName.trim() || '未命名' + KIND_LABEL[d.kind];
         // 形态提示词与一致性提示词都会进"按形态拼好"那句话；改了就把上一次的
         // 幂等键作废由服务端重算（键派生自最终提示词，不在这里拼）。
       };
@@ -1074,7 +1217,11 @@ export default {
       d.dirty = true;
       refresh();
     });
-    root.querySelector('[data-clear-draft]')?.addEventListener('click', () => {
+    root.querySelector('[data-clear-draft]')?.addEventListener('click', async () => {
+      if (d.saving || (d.dirty && !(await confirmDanger({
+        title: '清空草稿？', body: '尚未保存的文字会被删除，库内资产保持不变。', okText: '清空草稿',
+      }))) || draft !== d || signal?.aborted) return;
+      box.write(null);
       draft = newDraft(d.kind);
       refresh();
     });
@@ -1082,15 +1229,26 @@ export default {
       // 只是这一屏不显示。产物在生成中心、那条作业还在，不删任何东西。
       d.candidates = null;
       d.jobMeta = null;
-      refresh();
+      patchStatus(root,d);
     });
 
     /* ---------- 提交生成 ---------- */
     const submit = async (which, body) => {
-      if (d[which === 'text' ? 'busyText' : 'busyImage']) return;
+      if (signal.aborted || draft !== d || d[which === 'text' ? 'busyText' : 'busyImage']) return;
+      if (which === 'image' && invalidImageTarget(d)) {
+        d.notice = '请先确认生成目标，或到形态页重新读取档案。';
+        return patchStatus(root, d);
+      }
       const spec = modelSpec(chosenOption(which, d));
-      const problem = paramError(spec, body.params);
-      if (problem) { d.notice = problem; patchStatus(root, d); return; }
+      const problem = paramIssue(spec, body.params);
+      if (problem) {
+        const input = [...root.querySelectorAll('[data-param]')]
+          .find(el => el.dataset.param === `${which}|${problem.name}`);
+        if (input) return fieldError(input, problem.message);
+        d.notice = problem.message;
+        patchStatus(root, d);
+        return;
+      }
       if (body.execution_mode === 'cloud') {
         const quote = catalogQuote(spec, body.params, which === 'image' ? 'image' : null);
         const check = root.querySelector(`[data-cloud-confirm="${which}"]`);
@@ -1108,9 +1266,10 @@ export default {
       const ok = await run(which === 'text' ? '生成文字设定' : '生成图像候选',
         () => api.assetGenerationSubmit(project.id, body).then((row) => { out = row; }));
       d[which === 'text' ? 'busyText' : 'busyImage'] = false;
+      if (signal.aborted || draft !== d || store.currentId !== project.id) return;
       if (!ok || !out) { patchStatus(root, d); return; }
-      const job = { job_id: out.job_id, status: out.status, status_label: out.status_label,
-                    operation: out.operation, kind: which };
+      const job = { job_id: out.job_id, target_variant_id:body.target_variant_id, status: out.status, status_label: out.status_label,
+                    operation: out.operation };
       if (which === 'text') {
         d.textJob = job; d.preview = null;
         d.sections = out.sections || []; d.reused = !!out.reused;
@@ -1168,135 +1327,104 @@ export default {
     root.querySelectorAll('[data-gen-image]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (!d.imagePrompt.trim()) {
-          d.notice = '图像提示词是空的；可以先从一致性提示词同步过来再改。';
-          refresh();
-          return;
+          return fieldError(root.querySelector('#as-img-prompt'), '请填写图像提示词，也可以先同步一致性提示词再修改。');
         }
         submit('image', imageBody(btn.id === 'as-again-image' ? againKey('i') : null));
       });
     });
 
     /* ---------- 保存：显式两步，模型不写库 ---------- */
-    root.querySelector('[data-save-text]')?.addEventListener('click', async () => {
-      const id = await ensureAsset(d, project.id, refresh);
-      if (!id) return;
-      const body = { kind: d.kind, name: d.assetName || '未命名',
-                     summary: d.fields.summary || '',
-                     consistency_prompt: d.consistency, aliases: [], tags: [],
-                     scope: 'project', seen_version: d.baseVersion };
-      // 409 是"别人也改了"，不是"操作失败"：用页面里的一条横条说清哪一份没保存，
-      // 而不是弹一句就完事（任务书 §12 要的那种回答）。
-      const stale = (err) => {
-        if (!err || err.status !== 409) return false;
-        d.conflict = err.message;
-        refresh();
-        return true;
-      };
-      let saved;
-      try {
-        saved = await api.updateAsset(id, body);
-      } catch (err) {
-        if (stale(err)) return;
-        // 不弹 alert：这个仓库里"话要说在页面上"是一条硬纪律（test_infra 钉着），
-        // 而且 alert 一响，人正敲的那一格的焦点就没了。
-        d.error = `基本信息没存上：${err.message}`;
-        refresh();
-        return;
+    root.querySelector('[data-save-text]')?.addEventListener('click', async event => {
+      if (d.saving || draft !== d) return;
+      if (!d.targetId && !d.assetName.trim()) {
+        return fieldError(root.querySelector('#as-draft-name'), '请先填写草稿名称，再保存设定。');
       }
-      d.baseVersion = saved.version || '';
-      if (d.kind === 'character') {
-        // 基本信息与档案是两次写：一次失败不会把另一次半路留下，
-        // 但界面必须说清"哪一步成了哪一步没成"，不能只报一句"保存失败"。
-        // 两把令牌各管各的：档案的令牌不含资产时间，所以前面那次 PUT 资产
-        // 不会把这次 PUT 档案判成冲突（服务端 `profile_version` 写了这条理由）。
-        let profile = null;
+      const rate = root.querySelector('#as-tts-rate');
+      const ttsRate = rate?.value ? rate.valueAsNumber : 1;
+      if (d.kind === 'character' && (rate?.validity.badInput || !(ttsRate >= 0.5 && ttsRate <= 2))) {
+        return fieldError(rate, '语速倍率请填 0.5 至 2 的数值，留空使用 1。');
+      }
+      const button = event.currentTarget;
+      const submitted = studioSnapshot(d);
+      d.saving = true;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      try {
+        const id = await ensureAsset(d, project.id);
+        if (!id || draft !== d) return;
+        if (!d.loadedAsset) {
+          d.loadedAsset = id;
+          box.write(null);
+          box = tabDraft('studio', project.id, id);
+          remember();
+        }
+        const body = { kind: submitted.kind, name: submitted.assetName || '未命名',
+                       summary: submitted.fields.summary || '',
+                       consistency_prompt: submitted.consistency, aliases: [], tags: [],
+                       scope: 'project', seen_version: d.baseVersion };
+        // 409 是"别人也改了"，不是"操作失败"：用页面里的一条横条说清哪一份没保存，
+        // 而不是弹一句就完事（任务书 §12 要的那种回答）。
+        const stale = (err) => {
+          if (!err || err.status !== 409) return false;
+          d.conflict = err.message;
+          refresh();
+          return true;
+        };
+        let saved;
         try {
-          profile = await api.saveAssetProfile(id, {
-            biography: d.fields.biography || '', personality: d.fields.personality || '',
-            growth_arc: d.fields.growth_arc || '', text_prompt: d.textPrompt || '',
-            tts_voice: d.ttsVoice || '',
-            tts_rate: Math.max(0.5, Math.min(2.0, Number(d.ttsRate) || 1.0)),
-            tts_mood: d.ttsMood || '',
-            seen_version: d.baseProfileVersion });
+          saved = await api.updateAsset(id, body);
         } catch (err) {
           if (stale(err)) return;
-          d.notice = `基本信息已存好，人物档案没存上：${err.message}`;
+          // 不弹 alert：这个仓库里"话要说在页面上"是一条硬纪律（test_infra 钉着），
+          // 而且 alert 一响，人正敲的那一格的焦点就没了。
+          d.error = `基本信息没存上：${err.message}`;
           refresh();
           return;
         }
-        if (profile) d.baseProfileVersion = profile.version || '';
+        d.baseVersion = saved.version || '';
+        if (submitted.kind === 'character') {
+          // 基本信息与档案是两次写：一次失败不会把另一次半路留下，
+          // 但界面必须说清"哪一步成了哪一步没成"，不能只报一句"保存失败"。
+          // 两把令牌各管各的：档案的令牌不含资产时间，所以前面那次 PUT 资产
+          // 不会把这次 PUT 档案判成冲突（服务端 `profile_version` 写了这条理由）。
+          let profile = null;
+          try {
+            profile = await api.saveAssetProfile(id, {
+              biography: submitted.fields.biography || '', personality: submitted.fields.personality || '',
+              growth_arc: submitted.fields.growth_arc || '', text_prompt: submitted.textPrompt || '',
+              tts_voice: submitted.ttsVoice || '',
+              tts_rate: ttsRate,
+              tts_mood: submitted.ttsMood || '',
+              seen_version: d.baseProfileVersion });
+          } catch (err) {
+            if (stale(err)) return;
+            d.notice = `基本信息已存好，人物档案没存上：${err.message}`;
+            refresh();
+            return;
+          }
+          if (profile) d.baseProfileVersion = profile.version || '';
+        }
+        d.dirty = JSON.stringify(studioSnapshot(d)) !== JSON.stringify(submitted);
+        if (!d.dirty) box.write(null);
+        d.notice = d.dirty ? '已保存提交时的内容，后续修改尚未保存。' : '已保存到库里。';
+        refresh();
+      } finally {
+        d.saving = false;
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        remember();
       }
-      d.dirty = false;
-      d.notice = '已保存到库里。';
-      refresh();
     });
 
     /* ---------- 形态 ---------- */
-    root.querySelector('[data-add-variant]')?.addEventListener('click', async () => {
-      const name = (root.querySelector('#as-new-variant')?.value || '').trim();
-      const type = root.querySelector('#as-new-variant-type')?.value || VARIANT_TYPE[d.kind] || 'other';
-      if (!name) { d.notice = '先给这个形态起个名字。'; refresh(); return; }
-      const ok = await run('新建形态', () => api.createAssetVariant(d.targetId, {
-        variant_type: type, name }));
-      if (ok) refresh();
-    });
-    root.querySelectorAll('[data-edit-variant]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = Number(btn.dataset.editVariant);
-        d.editing = d.editing === id ? null : id;
-        refresh();
-      });
-    });
-    root.querySelectorAll('[data-save-variant]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const v = d.variants.find((x) => x.id === Number(btn.dataset.saveVariant));
-        if (!v) return;
-        const host = root.querySelector(`[data-variant="${v.id}"]`);
-        const name = (host?.querySelector('[data-v="name"]')?.value || '').trim() || v.name;
-        const prompt = host?.querySelector('[data-v="prompt"]')?.value || '';
-        const ok = await run('改形态', () => api.updateAssetVariant(v.id, {
-          variant_type: v.variant_type, name, prompt, sort_order: v.sort_order }));
-        if (ok) { d.editing = null; refresh(); }
-      });
-    });
-    // 排序：与相邻的形态换 sort_order。两个都整体 PUT，服务端在同一事务里各写各的；
-    // 不做"前端先排好再整批提交"，那等于在这里再造一份形态清单的真相。
-    root.querySelectorAll('[data-move-variant]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = Number(btn.dataset.moveVariant);
-        const dir = Number(btn.dataset.dir);
-        const idx = d.variants.findIndex((x) => x.id === id);
-        const other = d.variants[idx + dir];
-        if (!other || idx < 0) return;
-        const here = d.variants[idx];
-        const a = run('换位', () => api.updateAssetVariant(here.id, {
-          variant_type: here.variant_type, name: here.name, prompt: here.prompt,
-          sort_order: other.sort_order }));
-        const b = run('换位', () => api.updateAssetVariant(other.id, {
-          variant_type: other.variant_type, name: other.name, prompt: other.prompt,
-          sort_order: here.sort_order }));
-        const ok = (await a) && (await b);
-        if (ok) refresh();
-      });
-    });
-    root.querySelectorAll('[data-del-variant]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const v = d.variants.find((x) => x.id === Number(btn.dataset.delVariant));
-        if (!v) return;
-        const ok = await deleteNamedVariant(v, d.variants, btn);
-        if (ok) {
-          if (d.imageVariantId === v.id) d.imageVariantId = 0;
-          refresh();
-        }
-      });
-    });
-
+    root.querySelector('[data-read-forms]')?.addEventListener('click', refresh);
+    if (!d.variantsUnavailable) mountStudioVariants(root, d, { signal, refresh, current: () => draft === d });
     root.querySelectorAll('.as-variant[data-variant]').forEach((panel) => {
       const variantId = Number(panel.dataset.variant);
       const variant = d.variants.find((item) => item.id === variantId);
       if (d.baseReference && variant) {
         bindReferenceActions(panel, d.baseReference, variant);
-        if (preparation()) panel.querySelectorAll('[data-preview-img]').forEach(img => {
+        panel.querySelectorAll('[data-preview-img]').forEach(img => {
           img.dataset.bound = '1';
           img.addEventListener('click', () => openAssetGallery(d.baseReference, d.variants,
             variantId, img.dataset.previewImg, signal) || openReferenceImage(img.dataset.previewImg, img.alt));
@@ -1308,132 +1436,7 @@ export default {
         panel.scrollIntoView({ block: 'center' });
       }
     });
-    bindLive(root, d);
-    startPoll(d, project.id, () => patchStatus(root, d), alive);
-    return stopPoll;
-  },
-};
-
-/**
- * 绑定"会随候选/回稿重绘而出现的那些控件"。
- * mount 与 patchStatus 都调它，所以候选网格与回稿面板换过一次 HTML 之后
- * 按钮不会变哑——上一轮就是漏了这一层：回稿是轮询写进 `#as-preview-slot` 的，
- * 而「填进表单」的监听只在 mount 里绑过一次，于是**结果落地那一刻冒出来的一颗
- * 新按钮根本没人听**，人点它什么也不会发生（不报错过、也不填表）。
- * 凡是"会被 patch 重画出来的交互控件"，绑定必须住在 bindLive 里。
- */
-function bindCandidateReview(root, d) {
-  const host = root.querySelector('#as-cands');
-  if (!host || host.dataset.reviewBound) return;
-  // patchStatus 重画候选节点，事件委托保留在宿主上。
-  host.dataset.reviewBound = '1';
-  const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
-  function paint() {
-    if (!host.isConnected) return;
-    const scrollY = window.scrollY;
-    const active = host.contains(document.activeElement) ? document.activeElement : null;
-    const focusSelector = active?.dataset?.candidateHistory !== undefined ? '[data-candidate-history]'
-      : active?.dataset?.candidateFilter !== undefined ? '[data-candidate-filter]'
-      : active?.dataset?.candidateTarget !== undefined ? '[data-candidate-target]'
-      : active?.dataset?.candidateTick !== undefined ? `[data-candidate-tick="${active.dataset.candidateTick}"]`
-      : active?.dataset?.candidateMark !== undefined ? `[data-candidate-mark="${active.dataset.candidateMark}"]`
-      : null;
-    host.innerHTML = candidatesHtml(d);
-    bindLive(root, d);
-    sync();
-    if (focusSelector) host.querySelector(focusSelector)?.focus({ preventScroll: true });
-    window.scrollTo({ top: scrollY });
-  }
-  function sync() {
-    const review = candidateReviewFor(d);
-    const count = host.querySelector('[data-candidate-count]');
-    if (count) {
-      count.textContent = `已选 ${review.selected.size} 张`;
-      count.className = `chip ${review.selected.size ? 'blue' : 'plain'}`;
-    }
-    const scopeEl = host.querySelector('[data-candidate-scope]');
-    if (scopeEl) scopeEl.textContent = review.selected.size && d.candidates ? `范围：#${d.candidates.job_id}` : '';
-    const toolbar = host.querySelector('.as-cand-toolbar');
-    if (toolbar) toolbar.classList.toggle('has-selection', review.selected.size > 0);
-    const target = host.querySelector('[data-candidate-target]');
-    if (target) target.value = review.target;
-    const importBtn = host.querySelector('[data-candidate-import]');
-    if (importBtn) {
-      const targetLabel = review.target === 'base' ? '基础参考图'
-        : (d.variants.find((v) => String(v.id) === String(review.target))?.name || '');
-      importBtn.textContent = review.busy ? `存入 ${review.selected.size} 张中…`
-        : (review.selected.size && targetLabel ? `存入 ${review.selected.size} 张到${targetLabel}` : '批量存入');
-    }
-    const statusEl = host.querySelector('[data-candidate-status]');
-    if (statusEl) statusEl.textContent = review.statusText || '';
-    host.querySelectorAll('[data-candidate-mark], [data-candidate-import]').forEach((button) => {
-      button.disabled = review.busy || !review.selected.size;
-    });
-  }
-  async function load() {
-    if (!d.candidates || !d.targetId || !host.querySelector('[data-candidate-filter]')) return;
-    const review = candidateReviewFor(d);
-    if (review.state !== 'idle') return;
-    review.state = 'loading';
-    paint();
-    try {
-      review.marks = await api.assetCandidateReview(d.targetId, d.candidates.job_id);
-      review.state = 'ready';
-    } catch {
-      review.state = 'error';
-    }
-    if (review === d.candidateReview) paint();
-  }
-  host.addEventListener('change', async (event) => {
-    const input = event.target;
-    if (input.matches('[data-candidate-history]')) {
-      const job = d.imageHistory?.find((item) => item.job_id === Number(input.value));
-      if (!job) return;
-      const request = (host.historyRequest || 0) + 1;
-      host.historyRequest = request;
-      const statusEl = host.querySelector('[data-candidate-status]');
-      if (statusEl) statusEl.textContent = `正在读取批次 #${job.job_id}…`;
-      host.querySelector('.as-cands')?.classList.add('is-loading');
-      const ok = await run('读取候选批次', async () => {
-        const [items, meta] = await Promise.all([api.jobArtifacts(job.job_id), api.job(job.job_id)]);
-        if (!host.isConnected || request !== host.historyRequest) return;
-        d.candidates = { job_id: job.job_id, variant_id: job.target_variant_id, items };
-        d.jobMeta = meta;
-        paint();
-      });
-      if (!ok && host.isConnected && request === host.historyRequest) {
-        host.querySelector('.as-cands')?.classList.remove('is-loading');
-        if (statusEl) statusEl.textContent = `读取批次 #${job.job_id} 失败，请重试。`;
-      }
-      return;
-    }
-    const review = candidateReviewFor(d);
-    if (input.matches('[data-candidate-filter]')) {
-      review.filter = input.value;
-      review.selected.clear();
-      review.statusText = '';
-      paint();
-    } else if (input.matches('[data-candidate-target]')) {
-      review.target = input.value;
-      sync();
-    } else if (input.matches('[data-candidate-tick]')) {
-      const index = Number(input.dataset.candidateTick);
-      if (input.checked) review.selected.add(index);
-      else review.selected.delete(index);
-      input.closest('.as-cand')?.classList.toggle('is-selected', input.checked);
-      sync();
-    }
-  });
-  host.addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-reload-candidates], [data-candidate-mark], [data-candidate-import], [data-candidate-continue]');
-    if (!button || !d.candidates) return;
-    const review = candidateReviewFor(d);
-    if (button.matches('[data-reload-candidates]')) {
-      review.state = 'idle';
-      await load();
-      return;
-    }
-    if (button.matches('[data-candidate-continue]')) {
+    mountPicks(root, d, signal, () => {
       const job = d.jobMeta;
       if (!job || inflight(d.imageJob) || d.busyImage) return;
       const slot = optionsFor('image', job.execution_mode).find((option) =>
@@ -1451,130 +1454,20 @@ function bindCandidateReview(root, d) {
         d.imageParams = { ...job.params };
         d.imageProfileId = null;
         d.dirty = true;
+        activeStudioTab = 'image';
         d.notice = '已填回该候选所属作业的参数和提示词，可调整后点「换一批」。';
       }
       refresh();
-      return;
-    }
-    if (review.busy || !review.selected.size) return;
-    const indexes = [...review.selected];
-    const jobId = d.candidates.job_id;
-    const state = button.dataset.candidateMark;
-    if (!state && (!review.target || indexes.length > 32)) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { text: '请选择存入位置，每次最多存入 32 张。', kind: 'warn' },
-      }));
-      return;
-    }
-    review.busy = true;
-    review.statusText = state ? `正在更新 #${jobId} 中 ${indexes.length} 张状态…` : `正在存入 ${indexes.length} 张…`;
-    sync();
-    let result;
-    const ok = await run(state ? '更新候选标记' : '批量存入', async () => {
-      result = state
-        ? await api.setAssetCandidateReview(d.targetId, jobId, { indexes, state })
-        : await api.batchImportAssetCandidates(d.targetId, {
-            job_id: jobId, indexes, variant_id: review.target === 'base' ? null : Number(review.target),
-          });
     });
-    review.busy = false;
-    if (!ok) {
-      review.statusText = state ? '更新标记失败，已保留勾选，可直接重试。' : '批量存入失败，已保留勾选和存入目标，可直接重试。';
-      sync();
-      return;
-    }
-    review.selected.clear();
-    if (state) {
-      review.marks = result;
-      const stateLabel = state === 'favorite' ? '收藏' : state === 'archived' ? '淘汰' : '待选';
-      review.statusText = `已将 ${indexes.length} 张标记为「${stateLabel}」。`;
-      paint();
-    } else {
-      if (!host.isConnected) return;
-      const msg = `已存入 ${result.imported} 张${result.reused ? `，另有 ${result.reused} 张已在目标图库` : ''}。`;
-      review.statusText = msg;
-      d.notice = msg;
-      paint();
-      Promise.all([api.asset(d.targetId), api.assetVariants(d.targetId)])
-        .then(([assetRow, variantRows]) => {
-          if (!host.isConnected || d.targetId !== assetRow.id) return;
-          d.baseReference = assetRow;
-          d.variants = variantRows;
-        }).catch(() => {});
-    }
-  });
-  host.loadCandidateReview = load;
-  host.syncCandidateReview = sync;
-}
+    bindLive(root, d);
+    if (store.can('job:read')) startPoll(d, project.id, () => patchStatus(root, d), alive);
+    return stopPoll;
+  },
+};
 
+// 轮询只替换回稿面板；形态动作对同一节点只绑定一次。候选事件由 mountPicks 委托。
 function bindLive(root, d) {
-  bindCandidateReview(root, d);
-  const candidateHost = root.querySelector('#as-cands');
-  candidateHost?.syncCandidateReview?.();
-  void candidateHost?.loadCandidateReview?.();
   const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
-  root.querySelectorAll('[data-compare-candidate]:not([data-bound])').forEach((button) => {
-    button.dataset.bound = '1';
-    button.addEventListener('click', () => {
-      const groups = [d.baseReference, ...d.variants].filter(Boolean);
-      const references = groups.flatMap((group) => (group.ref_images || []).map((path, index) => ({
-        path, groupId: group === d.baseReference ? 0 : group.id,
-        label: `${group === d.baseReference ? '基础参考图' : group.name} · ${group.image_purposes?.[path] || '第 ' + (index + 1) + ' 张'}`,
-      })));
-      if (!references.length) {
-        referenceDialog('对比参考图', '<p>这条资产还没有已存的参考图。</p>');
-        return;
-      }
-      const first = references.findIndex((ref) => ref.groupId === Number(button.dataset.compareVariant));
-      const dialog = referenceDialog('参考图与候选对比', `
-        <label>已存参考图 <select class="ctl" name="reference">
-          ${references.map((ref, i) => `<option value="${i}" ${i === first ? 'selected' : ''}>${escapeHtml(ref.label)}</option>`).join('')}
-        </select></label>
-        <div class="asset-reference-compare">
-          <figure><img class="asset-reference-preview" data-reference-original alt="已存参考图"><figcaption>已存参考图</figcaption></figure>
-          <figure><img class="asset-reference-preview" src="/api/jobs/${button.dataset.compareJob}/artifacts/${button.dataset.compareCandidate}" alt="候选图"><figcaption>候选图</figcaption></figure>
-        </div>`);
-      const select = dialog.querySelector('select');
-      const update = () => {
-        dialog.querySelector('[data-reference-original]').src = `/files/${references[Number(select.value)].path}`;
-      };
-      select.addEventListener('change', update);
-      update();
-    });
-  });
-  root.querySelectorAll('[data-confirm-img]').forEach((btn) => {
-    // bindLive 每 tick 都跑一遍，所以这里必须问一句"这颗绑过没有"。
-    // 被 patch 重画出来的节点是新对象，加了守卫照样会绑；**没被重画的那几格
-    // 是同一批节点**，不守卫就会按轮询次数累加——跑一条 60 秒的图像作业≈20 个
-    // tick，之后点一次「删这张」会连发 20 次 DELETE（后十几次 404 变成报错风暴）。
-    // 这一条与下面 dropBtn／fillBtn 用的是同一个写法，本轮补齐漏掉的两处。
-    if (btn.dataset.bound) return;
-    btn.dataset.bound = '1';
-    btn.addEventListener('click', async () => {
-      const i = Number(btn.dataset.confirmImg);
-      const sel = root.querySelector(`[data-save-target="${i}"]`);
-      if (!sel || !sel.value) {
-        d.notice = '先选存进哪儿：基础参考图，还是某一个形态。';
-        refresh();
-        return;
-      }
-      const variantId = sel.value === 'base' ? null : Number(sel.value);
-      const v = variantId ? d.variants.find((x) => x.id === variantId) : null;
-      btn.disabled = true;
-      let out = null;
-      const ok = await run('存入资产', () => api.assetImportImage(d.targetId, {
-        job_id: d.candidates.job_id, artifact_index: i, variant_id: variantId,
-      }).then((row) => { out = row; }));
-      btn.disabled = false;
-      if (!ok) return;
-      d.notice = variantId
-        ? `第 ${i + 1} 张已存进形态「${v ? v.name : `#${variantId}`}」，`
-            + `现在它名下 ${out.image_count} 张图。基础参考图没动。`
-        : `第 ${i + 1} 张已追加进基础参考图（第 ${out.image_count} 张），`
-            + '封面没有变；原产物还在生成中心。';
-      refresh();
-    });
-  });
   root.querySelectorAll('[data-vid][data-path]').forEach((btn) => {
     if (btn.dataset.bound) return;          // 同上：形态卡不在 patch 的槽里，节点不换
     btn.dataset.bound = '1';
@@ -1630,11 +1523,6 @@ function bindLive(root, d) {
       refresh();
     });
   }
-  root.querySelectorAll('[data-preview-img]').forEach((img) => {
-    if (img.dataset.bound) return;          // 候选区会被重画（新节点照绑），形态区不会（防累加）
-    img.dataset.bound = '1';
-    img.addEventListener('click', () => openReferenceImage(img.dataset.previewImg, img.alt));
-  });
   // 冲突横条住在 #as-notice 里，每 tick 被 put() 重画一次——所以它的关闭钮也只能
   // 在这里绑。绑在 mount() 里等于"有作业在飞时冲突条关不掉"（本轮修的第二条）。
   const dismissBtn = root.querySelector('[data-dismiss-conflict]');
@@ -1710,15 +1598,20 @@ function startPoll(d, projectId, patch, alive) {
       j.status_label = next.status_label;
       if (next.status === 'succeeded') {
         if (String(d.notice || '').startsWith('已排进队列')) d.notice = '';
-        if (j.kind === 'text') d.preview = next;
+        // 历史作业与本页新提交的作业共用两条轨道，按轮询来源分派回执。
+        if (j === d.textJob) d.preview = next;
         else {
           try {
             const [items, meta] = await Promise.all([
               api.jobArtifacts(j.job_id, options), api.job(j.job_id, options).catch(() => null)]);
             if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;
-            d.candidates = { job_id: j.job_id, variant_id: next.target_variant_id, items };
-            d.imageHistory = [j, ...(d.imageHistory || []).filter((job) => job.job_id !== j.job_id)];
-            d.jobMeta = meta;
+            d.imageHistory = [{...j,...next}, ...(d.imageHistory || []).filter((job) => job.job_id !== j.job_id)];
+            if (d.candidates && d.candidates.job_id !== j.job_id) {
+              d.notice = `批次 #${j.job_id} 已完成。正在查看的批次不变，可在「挑选候选」切换。`;
+            } else {
+              d.candidates = { job_id: j.job_id, variant_id: next.target_variant_id, items };
+              d.jobMeta = meta;
+            }
             d.error = '';
           } catch (e) {
             if (options.signal.aborted || wanted !== reqSeq || !alive('#as-cands')) return;
@@ -1783,14 +1676,9 @@ function startPoll(d, projectId, patch, alive) {
  * 名称查重由服务端判（同范围同类型唯一），这里不自动改名——
  * 悄悄改完再回一句"已保存"，人拿到的就不是他打的那个名字。
  */
-async function ensureAsset(d, projectId, refresh) {
+async function ensureAsset(d, projectId) {
   if (d.targetId > 0) return d.targetId;
-  const name = (d.assetName || '').trim();
-  if (!name) {
-    d.notice = '草稿还没有名字；先填名称再保存。';
-    refresh();
-    return 0;
-  }
+  const name = d.assetName.trim();
   let created = null;
   const ok = await run('登记资产', () => api.createAsset(projectId, {
     kind: d.kind, name, summary: d.fields.summary || '',

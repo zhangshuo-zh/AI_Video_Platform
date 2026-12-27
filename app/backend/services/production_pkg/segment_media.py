@@ -12,10 +12,12 @@ import subprocess
 
 from fastapi import HTTPException
 
+from composition import aac
 from config import FFMPEG_BIN, FFPROBE_BIN
 from schemas.segment_rework import MAX_FRAMES
 
 MAX_TRIM = 4
+_MAX_AUDIO_PACKETS = 100_000
 _MAX_OUTPUT = 1024 ** 3
 _COLOR_TAGS = {"color_primaries": "color_primaries", "color_transfer": "color_trc",
                "color_space": "colorspace", "color_range": "range"}
@@ -90,7 +92,7 @@ def inspect(path: Path) -> Video:
                          + ",".join(_COLOR_TAGS) + ":stream_side_data=rotation")["streams"]
         videos = [s for s in streams if s["codec_type"] == "video"]
         audio = [s for s in streams if s["codec_type"] == "audio"]
-        if len(videos) != 1 or len(audio) > 8 or sum(int(a["nb_frames"]) for a in audio) > 100_000:
+        if len(videos) != 1 or len(audio) > 8 or sum(int(a["nb_frames"]) for a in audio) > _MAX_AUDIO_PACKETS:
             raise HTTPException(422, "仅支持单画面、最多 8 条音轨的短视频")
         video = videos[0]
         width, height = int(video["width"]), int(video["height"])
@@ -154,6 +156,24 @@ def _hashes(path: Path) -> tuple[list[str], str]:
     return frames, audio.hexdigest()
 
 
+def _audio_copy_filters(source: Path) -> list[str]:
+    # 音轨可能比画面短，且同一文件允许混用新旧 AAC。按 -map 0:a? 的轨序逐条判定。
+    report = _run([FFPROBE_BIN, "-v", "error", "-select_streams", "a",
+                   "-read_intervals", f"%+#{_MAX_AUDIO_PACKETS + 1}", *_input(source),
+                   "-show_entries", "stream=index,codec_name,time_base,sample_rate:"
+                   "packet=stream_index,duration:packet_side_data=discard_padding", "-of", "compact"])
+    last = {}
+    streams = []
+    for line in report.splitlines():
+        if line.startswith("packet|stream_index="):
+            index = line.removeprefix("packet|stream_index=").partition("|")[0]
+            last[index] = line
+        elif line.startswith("stream|"):
+            streams.append(dict(field.split("=", 1) for field in line.split("|") if "=" in field))
+    tracks = [i for i, stream in enumerate(streams) if aac.short_tail(last.get(stream["index"], ""), stream)]
+    return aac.copy_filters(tracks, FFMPEG_BIN, _run)
+
+
 def _encode(source: Path, clip: Path, target: Path, video: Video, start: int, end: int) -> list[str]:
     """先按解码帧序裁切，再统一按原帧率重建 PTS。音轨只取原片，逐包复制。"""
     w, h, fps = video.width, video.height, video.fps
@@ -172,10 +192,11 @@ def _encode(source: Path, clip: Path, target: Path, video: Video, start: int, en
     filters.append(f"{''.join(labels)}concat=n={len(labels)}:v=1:a=0,setparams={video.color},"
                    f"settb=1/{fps.numerator},setpts=N*{fps.denominator}[out]")
     # 使用全帧内无损编码。部分 H.264 组合在帧间预测时即使 CRF=0，解码仍会有个别亮度值偏差。
+    copy_filters = _audio_copy_filters(source) if video.has_audio else []
     report = _ffmpeg(source, "-threads", "2", *_input(clip), "-filter_complex", ";".join(filters),
                      "-map", "[out]", "-map", "0:a?", "-c:v", "libx264", "-threads:v", "2",
                      "-crf", "0", "-g", "1", "-preset", "veryfast", "-fps_mode", "cfr", "-r", str(fps),
-                     "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
+                     "-pix_fmt", "yuv420p", "-c:a", "copy", *copy_filters, "-movflags", "+faststart",
                      "-fs", str(_MAX_OUTPUT), str(target), "-map", "[expected]",
                      "-fps_mode", "passthrough", "-f", "framehash", "-hash", "sha256", "-")
     if target.stat().st_size >= _MAX_OUTPUT:

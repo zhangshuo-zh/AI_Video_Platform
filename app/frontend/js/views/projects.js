@@ -1,7 +1,13 @@
-import { preparation, preparationScope, localPosition } from '../workspace/preparation.js';
+import { tabDraft, textDraft } from '../studio/drafts.js';
+import { fieldError } from '../ui/form-feedback.js';
+import { bindRowMenu } from '../row-menu.js';
+import { bindProjectCreate } from '../workspace/project-create.js';
+import { bindProjectMembers } from './project-members.js';
+import { preparation, preparationScope } from '../workspace/preparation.js';
 import { projectMark, archiveImpact } from '../workspace/project-strip.js';
 import { projectArt, coverDialog } from '../workspace/project-cover.js';
-import { issueFilter, bindProjectCards } from '../workspace/project-center.js';
+import { continueProject, directoryTools, projectIndex, rowActions } from '../workspace/project-directory.js';
+import { bindProjectCards } from '../workspace/project-center.js';
 import { modeSwitch, bindModes, retainVisible, scopeHint } from '../ui/collection.js';
 import { projectCostText } from '../job-money.js';
 import { gotoEntry } from '../goto.js';
@@ -20,24 +26,50 @@ import { stamp, openModal, composingKey, bindModalDismiss, bindOverlayDismiss, c
 // 排序、状态筛选与搜索词各存一份到 localStorage（键名前缀与主题那条一致）：
 // 这一页是天天开的，每次刷新都回到"在产＋最近打开＋空搜索"，等于逼人每天重设一遍。
 // 浏览器禁用本地存储时读写都静默失败，功能照常，只是不记事。
+let account;
+let listMode = false;
+let progressFilters;
+let focusResult = null;
+const pendingStatus = new Set();
 const PREF = 'fv.projects.';
 const pref = (k, fallback) => {
-  try { return localStorage.getItem(PREF + k) || fallback; } catch { return fallback; }
+  try {
+    const value = localStorage.getItem(PREF + account + '.' + k);
+    // 旧版的公共搜索词可能属于另一位使用者，只沿用非敏感的排序和状态。
+    return value ?? (['status', 'sort'].includes(k) ? localStorage.getItem(PREF + k) : null) ?? fallback;
+  } catch { return fallback; }
 };
-const savePref = (k, v) => { try { localStorage.setItem(PREF + k, v); } catch { /* 不记事而已 */ } };
+const savePref = (k, v) => { try { localStorage.setItem(PREF + account + '.' + k, v); } catch { /* 不记事而已 */ } };
 
 let activeTag = '';
 // 状态筛选默认"在产"——归档的意思就是不挡在眼前。三档：active / archived / all
 const STATUSES = ['active', 'archived', 'all'];
-let activeStatus = STATUSES.includes(pref('status', 'active')) ? pref('status', 'active') : 'active';
+let activeStatus = 'active';
 // 搜索词放模块级：批量操作完、切项目后视图都会重画，词丢了人只会以为"筛坏了"
-let keyword = pref('q', '');
+let keyword = '';
 // 勾选的项目 id。批量操作完要留着，所以放模块级；每次 render 按现存项目剪掉一次
 const picked = new Set();
 let selectionScope;
 // 排序方式。默认"最近打开"就是服务端给的顺序；另两种在本地重排行，不动筛选状态
 const SORTS = ['opened', 'updated', 'name'];
-let sortMode = SORTS.includes(pref('sort', 'opened')) ? pref('sort', 'opened') : 'opened';
+let sortMode = 'opened';
+
+// 登录账号变更时，清掉上一人的筛选文字、批选、焦点和单次提示。
+function loadPreferences() {
+  const id = store.user?.id;
+  if (account === id) return;
+  account = id;
+  activeStatus = STATUSES.includes(pref('status')) ? pref('status') : 'active';
+  sortMode = SORTS.includes(pref('sort')) ? pref('sort') : 'opened';
+  keyword = pref('q', '');
+  listMode = pref('mode') === 'list';
+  activeTag = flash = '';
+  progressFilters = null;
+  focusResult = refocusRow = null;
+  keepOrder = false;
+  lastOrder = [];
+  picked.clear();
+}
 // 选中一行之后别让列表立刻重排：点最后一行它跳到第一行，鼠标底下换了内容，
 // 容易误点到下一行。keepOrder 为真时下一次渲染沿用刚才那份行序；
 // 改排序／筛选／搜索，或做完一次本来就该改变顺序的操作，就把它清掉。
@@ -54,40 +86,14 @@ let refocusRow = null;
 // 让下一次 render 带出来——直接写进当前 DOM 的话，紧接着的 refresh 就把它冲掉了。
 let flash = '';
 
-// ⋯ 菜单是 fixed 浮层：页面一滚、表格一横滚、窗口一缩放，它就不再指着原来那一行。
-// 与其让它跟着跳（横滚时一路抖），不如收起并把焦点还给触发它的 ⋯。
-// 监听挂在 window 上，而视图每次 render 都会重建闭包，所以这里只留"当前该叫谁"
-// 一个槽位：触发即摘监听，切页留下的旧闭包不会攒成一堆孤儿监听。
-let onViewportMove = null;
-
-function dismissRowMenu() {
-  const close = onViewportMove;
-  disarmRowMenu();
-  if (close) close();
-}
-
-function armRowMenu(close) {
-  onViewportMove = close;
-  window.addEventListener('scroll', dismissRowMenu, true);   // 捕获：表格内部横滚也算
-  window.addEventListener('resize', dismissRowMenu);
-}
-
-function disarmRowMenu() {
-  onViewportMove = null;
-  window.removeEventListener('scroll', dismissRowMenu, true);
-  window.removeEventListener('resize', dismissRowMenu);
-}
-
-// 菜单与视口之间留的缝：贴边不留零，不然看着像被裁了一半
-const MENU_EDGE = 8;
-const MENU_GAP = 4;
-
 const STATUS_LABELS = { active: '在产', archived: '已归档', all: '全部' };
 const BATCH_DELETE_WORD = '批量删除';
 function statusChips(current) {
+  const counts = { active: store.activeProjects.length, all: store.projects.length };
+  counts.archived = counts.all - counts.active;
   return Object.entries(STATUS_LABELS).map(([key, label]) => `
     <button type="button" class="chip ${key === current ? 'blue' : 'plain'}"
-            aria-pressed="${key === current}" data-status="${key}">${label}</button>`).join('');
+            aria-pressed="${key === current}" data-status="${key}">${label}${preparation() ? ` <b>${counts[key]}</b>` : ''}</button>`).join('');
 }
 
 /** 筛选条整段。点 chip 后只重画这一段——不重建表格，搜索框里的词也就不会被洗掉 */
@@ -114,7 +120,8 @@ function rowsFor(projects) {
     // 删项目与管协作人只归所有人（与管理员），协作人只能改和看
     const canOwn = (row) => store.isManager || row.owner_id === store.user?.id;
     const archived = p.status === 'archived';
-    const card = preparation() && p.cover;
+    const card = preparation();
+    const manage = canWrite && canOwn(p);
     // 成本账的明细在生成中心，这里只摆按币种的只读累计。不在这里做加总，
     // 也不给编辑入口——两处各算一遍，迟早对不上（设计稿 §3.2）。
     const costHtml = (p.costs || []).length
@@ -135,32 +142,27 @@ function rowsFor(projects) {
       ? `<td class="c"><input type="checkbox" class="row-pick" data-pick="${p.id}"
               aria-label="选择 ${escapeHtml(p.name)}"${picked.has(p.id) ? ' checked' : ''}></td>`
       : '';
-    // 行内只有一个动作：⋯（修改／成员／归档／删除）。
-    // "用哪个项目"由选中这件事本身表达——点一行（或 Tab 到行上按 Enter）就是切当前，
-    // 再去创作中心用页头那颗钮。原来那颗「打开」把两件事捆在一起，反而多一个入口。
+    // 管理动作仍可从 ⋯ 打开，快捷入口不触发整行切换。
     const menuItems = [
       canWrite ? '<button type="button" role="menuitem" data-act="edit">修改项目</button>' : '',
-      canOwn(p) ? '<button type="button" role="menuitem" data-act="members">成员与所有权</button>' : '',
+      manage ? '<button type="button" role="menuitem" data-act="members">成员与所有权</button>' : '',
       // 归档／恢复 v0.84 起是 own 级（服务端同样拦）：它改变别人眼前看到的是哪部剧
-      canOwn(p) ? `<button type="button" role="menuitem" data-act="${archived ? 'restore' : 'archive'}">
+      manage ? `<button type="button" role="menuitem" data-act="${archived ? 'restore' : 'archive'}">
         ${archived ? '恢复到在产' : '归档（数据保留）'}</button>` : '',
       canDelete && canOwn(p) ? '<button type="button" role="menuitem" class="danger" data-act="delete">永久删除…</button>' : '',
     ].filter(Boolean).join('');
     return `
       <tr data-id="${p.id}" data-name="${escapeHtml(p.name)}" data-status="${p.status}"
-          data-tags="${escapeHtml(JSON.stringify(p.tags))}"
           data-opened="${escapeHtml(p.last_opened_at || '')}"
           data-updated="${escapeHtml(p.updated_at)}"
           data-created="${escapeHtml(p.created_at)}"
-          data-owner="${escapeHtml(p.owner_name || '')}"
-          data-desc="${escapeHtml(p.description || '')}"
           tabindex="${p.id === store.currentId ? 0 : -1}"
           ${p.id === store.currentId ? 'aria-current="true"' : ''}
           class="${p.id === store.currentId ? 'sel ' : ''}${archived ? 'arch' : ''}">
         ${pickCell}
         <td class="proj-main">
-          ${card ? projectArt(p, canWrite && !archived) : preparation() ? projectMark(p) : ''}
-          <span class="t-strong">${escapeHtml(p.name)}</span>
+          ${card ? (p.cover ? projectArt(p, canWrite && !archived) : `<div class="pc-art">${projectMark(p)}</div>`) : ''}
+          <span class="t-strong" title="${escapeHtml(p.name)} · #${p.id}">${escapeHtml(p.name)}</span>
           ${nameCount.get(p.name) > 1 ? `<span class="chip gray mono" title="有同名项目，用编号区分">#${p.id}</span>` : ''}
           ${p.id === store.currentId ? '<span class="chip blue now">当前</span>' : ''}
           ${archived ? '<span class="chip gray">已归档</span>' : ''}
@@ -179,14 +181,15 @@ function rowsFor(projects) {
         <!-- 最近活动：只有时间是真的（列表按最后打开排，最后修改是内容真动过）。
              没有可靠的活动对象数据，就不编"最近改了哪份文档" -->
         <td class="proj-activity" title="创建于 ${stamp(p.created_at)}">
-          <span>${p.last_opened_at ? '最后打开 ' + stamp(p.last_opened_at) : '还没打开过'}</span>
+          ${card ? rowActions(p, manage) : ''}
+          <span class="pc-opened">${p.last_opened_at ? '最后打开 ' + stamp(p.last_opened_at) : '还没打开过'}</span>
           <span class="t-dim">最后修改 ${stamp(p.updated_at)}</span>
         </td>
         <td class="r proj-actions">
           ${menuItems ? `<span class="more-wrap">
             <button type="button" class="btn sm more" data-more="${p.id}"
                     aria-haspopup="menu" aria-expanded="false"
-                    aria-label="更多操作：${escapeHtml(p.name)}">⋯</button>
+                    aria-label="更多操作：${escapeHtml(p.name)}"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-more"/></svg></button>
             <!-- 菜单内容跟行一起渲染、藏在这里，点开时整块搬进浮层。
                  直接放在单元格里会被 .table-wrap 的 overflow 裁掉 -->
             <span class="row-menu-src" hidden>${menuItems}</span>
@@ -214,11 +217,14 @@ export default {
       loadError = err.message || '连接失败';
     }
     const projects = store.projects;
-    const cards = preparation() && projects.some(p => p.cover);
+    loadPreferences();
+    const cards = preparation();
     const owner = preparationScope();
     if (owner !== selectionScope) picked.clear();
     selectionScope = owner;
     const cur = store.current;
+    const writing = cur && store.can('doc:read')
+      ? '<button class="btn" id="btn-goto-writing">去创作中心</button>' : '';
     const flashText = flash;   // 只带出一次：下一轮渲染就清掉
     flash = '';
     const canWrite = store.can('project:write');
@@ -241,49 +247,48 @@ export default {
     <section class="view on projects-view${cards ? ' pc-page' : ''}">
       <div class="page-head">
         <h1>项目中心</h1>
-        <p>${cards ? '点项目切换，点阶段或交付查看工作台统计。' : '管理项目、查看进展、继续制作。集与分镜在创作中心，花费在生成中心'}</p>
+        ${cards ? '<button class="btn sm" data-pc-map>模块地图 ↗</button>' : '<p>点项目切换，去创作中心继续制作。</p>'}
         <div class="right">
           ${canWrite ? '<button class="btn primary" id="btn-new-project">新建项目</button>' : ''}
-          <button class="btn" id="btn-goto-writing" ${cur ? '' : 'hidden'}>去创作中心</button>
+          ${cards ? '' : writing}
         </div>
       </div>
 
       ${loadError ? `<div class="project-load-error" role="status">
-        <span><b>项目列表刷新失败</b> · ${escapeHtml(loadError)}${projects.length ? '。当前显示上次读取的项目。' : ''}</span>
+        <span><b>项目列表刷新失败</b> · ${escapeHtml(loadError.replace(/[。！？]$/, ''))}${projects.length ? '。当前显示上次读取的项目。' : ''}</span>
         <button class="btn xs" id="proj-reload">重试</button>
       </div>` : ''}
-      <div class="proj-stats" ${loadError && !projects.length ? 'hidden' : ''}>
+      ${cards ? continueProject(cur, writing) : `<div class="proj-stats" ${loadError && !projects.length ? 'hidden' : ''}>
         <div class="stat"><span class="stat-n">${activeCount}</span><span class="stat-l">在产项目</span></div>
         <div class="stat"><span class="stat-n">${archivedCount}</span><span class="stat-l">已归档</span></div>
-        <div class="stat ${pendingProjects ? 'warn' : ''}"><span class="stat-n">${pendingProjects}</span><span class="stat-l">${cards ? '费用待对账项目' : '有已计价费用待对账的项目'}</span></div>
-        ${cards ? issueFilter : ''}
-      </div>
+        <div class="stat ${pendingProjects ? 'warn' : ''}"><span class="stat-n">${pendingProjects}</span><span class="stat-l">费用待对账项目</span></div>
+      </div>`}
 
-      <div class="card" ${loadError && !projects.length ? 'hidden' : ''}>
+      <div class="card pc-directory" ${loadError && !projects.length ? 'hidden' : ''}>
         <div class="card-head">
-          <h2>项目</h2><span class="sub" id="proj-count">共 ${projects.length} 个</span>
+          <h2>${cards ? '项目库' : '项目'}</h2><span class="sub" id="proj-count" role="status">共 ${projects.length} 个</span>
           <div class="right">
-            ${preparation() ? modeSwitch(!!localPosition('projects').list, '项目') : ''}
+            ${preparation() ? modeSwitch(listMode, '项目') : ''}
             <select id="proj-sort" class="ctl sm proj-sort" aria-label="排序方式">
               ${SORTS.map((k) => `<option value="${k}"${k === sortMode ? ' selected' : ''}>${
                 { opened: '最近打开', updated: '最近修改', name: '项目名称' }[k]}</option>`).join('')}
             </select>
-            <input id="proj-search" class="ctl sm" aria-label="搜索项目" placeholder="搜索项目、标签或所有人" value="${escapeHtml(keyword)}">
+            <input id="proj-search" type="search" class="ctl sm" aria-label="搜索项目" placeholder="搜索项目或 #编号" title="项目名、标签、所有人、介绍或 #编号，多个关键词用空格分开" value="${escapeHtml(keyword)}">
           </div>
         </div>
         <div class="proj-filter-bar">
-          ${preparation() && pickable ? '<small class="hint">' + scopeHint + '</small>' : ''}
+          ${cards ? directoryTools(pendingProjects) : ''}
           <div id="proj-filters">
             ${filtersHtml(allTags)}
           </div>
         </div>
-        <p class="proj-msg" id="proj-msg" ${flashText ? '' : 'hidden'}>${escapeHtml(flashText)}</p>
+        <p class="proj-msg" id="proj-msg" role="status" ${flashText ? '' : 'hidden'}>${escapeHtml(flashText)}</p>
         ${pickable ? '<div class="batch-bar" id="batch-bar" hidden></div>' : ''}
         ${projects.length ? `
         <div class="table-wrap">
-          <table>
+          <table${cards ? '' : ' data-records="projects"'}>
           <thead><tr>${pickable ? `<th class="c"><input type="checkbox" class="row-pick" id="pick-all"
-          aria-label="全选当前筛选结果"></th>` : ''}<th>项目</th><th>标签</th><th>${cards ? '制作与交付' : '内容'}</th><th>最近活动</th><th class="r">操作</th></tr></thead>
+          aria-label="全选当前筛选结果" title="${scopeHint}"></th>` : ''}<th>项目</th><th>标签</th><th>${cards ? '制作与交付' : '内容'}</th><th>${cards ? '快捷操作与活动' : '最近活动'}</th><th class="r">操作</th></tr></thead>
           <tbody id="proj-rows">${rowsFor(projects)}</tbody>
           </table>
         </div>
@@ -308,13 +313,38 @@ export default {
           <div class="modal-head neutral">新建项目</div>
           <div class="modal-body">
             <p class="form-err" id="np-err" role="alert" hidden></p>
+            <div class="pc-create">
             <div class="form-grid">
+              <h3>项目资料</h3>
               <label for="np-name" class="top">项目名 <span class="req">必填</span></label>
               <div class="pf-ctl">
-                <input id="np-name" aria-required="true" aria-describedby="np-err np-name-hint" placeholder="例如 梦华录" autocomplete="off" maxlength="60">
+                <input id="np-name" aria-required="true" aria-describedby="np-err np-name-hint np-duplicate" placeholder="例如 梦华录" autocomplete="off" maxlength="60">
                 <span class="pf-hint-inline" id="np-name-hint">1—60 字，前后空格会自动去掉</span>
+                <span id="np-duplicate" role="status" hidden></span>
               </div>
 
+              <label for="np-tags" class="top">标签</label>
+              <div class="pf-ctl">
+                <input id="np-tags" placeholder="逗号分隔，例如 神话,短剧">
+                <span class="pf-hint-inline" id="np-tag-hint">最多 10 个，每个 20 字</span>
+              </div>
+
+              <label for="np-desc" class="top">项目介绍</label>
+              <div class="pf-ctl">
+                <textarea id="np-desc" maxlength="500" rows="3"
+                          placeholder="一两句话说清做什么、给谁看（可留空）"></textarea>
+                <span class="pf-hint-inline">可留空，最多 500 字</span>
+              </div>
+
+              <span class="pf-label top">协作人</span>
+              <div class="pf-ctl pc-invite">
+                <input type="search" id="np-find" aria-label="查找协作人" autocomplete="off" placeholder="搜索姓名或账号" hidden>
+                <div id="np-members" class="role-pick"></div>
+                <span class="pf-hint-inline"><b id="np-count" role="status"></b> · 创建后也可以在「成员」中邀请</span>
+              </div>
+            </div>
+            <div class="form-grid">
+              <h3>制作设定</h3>
               <label for="np-delivery" class="top">交付目标</label>
               <div class="pf-ctl">${deliverySelect('np')}</div>
 
@@ -352,28 +382,8 @@ export default {
               <span class="pf-label">商业合规</span>
               <label class="pf-check"><input type="checkbox" id="np-commercial-mode"> 开启商业发行模式（提交作业时拦截研究/非商用权重）</label>
 
-              <label for="np-tags" class="top">标签</label>
-              <div class="pf-ctl">
-                <input id="np-tags" placeholder="逗号分隔，例如 神话,短剧">
-                <span class="pf-hint-inline">用来检索；最多 10 个、每个 20 字，超出的会截掉</span>
-              </div>
-
-              <label for="np-desc" class="top">项目介绍</label>
-              <div class="pf-ctl">
-                <textarea id="np-desc" maxlength="500" rows="3"
-                          placeholder="一两句话说清做什么、给谁看（可留空）"></textarea>
-                <span class="pf-hint-inline">可留空，最多 500 字</span>
-              </div>
-
-              <!-- 协作人那行不给 .top：下面摆的是一行勾选框（或一句空态），不是文本域，
-                   贴顶的 9px 内边距会把字段名压得比自己的内容还低 -->
-              <span class="pf-label">协作人</span>
-              <div id="np-members" class="role-pick" style="gap:12px 18px"></div>
-
-              <!-- 提示挪进控件列：原来它挂在表单外面，左边界跑到字段名那一栏，
-                   跟上面「协作人」的内容对不齐，看着像两列没对齐 -->
-              <p class="modal-meta pf-hint">只能邀请与你同级或更低的账号；建完也能在「成员」里加减。</p>
-              <p class="modal-meta pf-hint">创建后会设为当前项目，可以直接去创作中心。</p>
+              <p class="modal-meta pf-hint">创建后将切换到新项目。</p>
+            </div>
             </div>
           </div>
           <div class="modal-actions">
@@ -436,8 +446,8 @@ export default {
         <div class="modal-box">
           <div class="modal-head neutral">修改项目</div>
           <div class="modal-body">
-            <label class="modal-label" for="ed-name">项目名</label>
-            <input id="ed-name" class="ctl" maxlength="60" autocomplete="off">
+            <label class="field-required modal-label" for="ed-name">项目名</label>
+            <input id="ed-name" aria-required="true" class="ctl" maxlength="60" autocomplete="off">
             <label class="modal-label" for="ed-desc">项目介绍</label>
             <textarea id="ed-desc" class="ctl" rows="4" maxlength="500"
                       placeholder="一两句话说清这个项目做什么、给谁看"></textarea>
@@ -475,7 +485,7 @@ export default {
           </div>
         </div>
       </div>
-      <div class="modal" id="mem-modal" hidden>
+      <div class="modal ui-dialog ui-form" id="mem-modal" hidden>
         <div class="modal-box">
           <div class="modal-head neutral">协作人 · <span id="mem-proj"></span></div>
           <div class="modal-body">
@@ -491,7 +501,12 @@ export default {
 
               <span class="pf-label top">协作人</span>
               <div class="pf-ctl">
+                <div class="pc-people">
+                  <input id="mem-find" type="search" placeholder="按姓名或账号查找" autocomplete="off" aria-label="搜索协作人和可邀请账号">
+                  <span id="mem-count"></span>
+                </div>
                 <div class="mem-list" id="mem-list"></div>
+                <span role="status" id="mem-note"></span>
                 <div class="mem-act">
                   <select id="mem-add" class="ctl" aria-label="要邀请的账号"></select>
                   <button class="btn" id="mem-add-btn">加为协作人</button>
@@ -525,6 +540,7 @@ export default {
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     root.querySelector('#proj-reload')?.addEventListener('click', refresh);
     const goWriting = () => gotoEntry({ module: 'writing' });
+    root.querySelector('[data-pc-map]')?.addEventListener('click', () => gotoEntry({ module: 'overview' }));
     // 页面级提示（新建成功、归档／恢复完成）：说一句话就够，不打断操作
     const noteEl = root.querySelector('#proj-msg');
     const setNote = (text) => {
@@ -542,9 +558,9 @@ export default {
     const allTags = [...new Set(store.projects.flatMap((p) => p.tags))].sort();
     const tbody = root.querySelector('#proj-rows');
     if (preparation() && tbody) {
-      const state = localPosition('projects');
-      bindModes(root, !!state.list, list => {
-        state.list = list;
+      bindModes(root, listMode, list => {
+        listMode = list;
+        savePref('mode', list ? 'list' : 'grid');
         tbody.closest('table').classList.toggle('prep-projects-grid', !list);
       });
     }
@@ -609,33 +625,56 @@ export default {
     };
     applySort();
 
-
     const issueOnly = root.querySelector('#pc-filter');
+    const phase = root.querySelector('#pc-phase');
+    const pendingCosts = root.querySelector('#pc-pending');
+    const reset = root.querySelector('[data-pc-reset]');
+    const expand = root.querySelector('[data-pc-expand]');
+    expand?.addEventListener('click', () => {
+      expand.setAttribute('aria-expanded', String(expand.getAttribute('aria-expanded') !== 'true'));
+    });
+    // 当前会话内保留组合筛选。归档不读进度，不沿用在产项目的异常条件。
+    if (progressFilters && phase) {
+      if (activeStatus !== 'archived') {
+        phase.value = progressFilters.phase;
+        issueOnly.setAttribute('aria-pressed', String(progressFilters.issues));
+      }
+      if (!pendingCosts.disabled) pendingCosts.setAttribute('aria-pressed', String(progressFilters.pending));
+    }
+    const matchProjects = projectIndex(store.projects);
+    const snapshot = () => ({ status: activeStatus, keyword, tag: activeTag, phase: phase?.value || '',
+      issues: issueOnly?.getAttribute('aria-pressed') === 'true',
+      pending: pendingCosts?.getAttribute('aria-pressed') === 'true' });
     const doFilter = () => {
-      if (issueOnly) issueOnly.hidden = activeStatus === 'archived';
+      if (issueOnly) {
+        issueOnly.hidden = activeStatus === 'archived';
+        root.querySelector('[data-pc-stage]').hidden = issueOnly.hidden;
+      }
       const flagged = issueOnly?.getAttribute('aria-pressed') === 'true';
       const rows = allRows();
-      const kw = (searchEl?.value || '').trim().toLowerCase();
+      const kw = (searchEl?.value || '').trim();
+      const due = pendingCosts?.getAttribute('aria-pressed') === 'true';
+      const matches = matchProjects(kw, activeTag, due);
+      const waiting = phase?.disabled && (flagged || phase?.value);
+      if (phase) progressFilters = { phase: phase.value, issues: flagged, pending: due };
+      if (reset) reset.disabled = !kw && !activeTag && !due && !flagged && !phase.value && activeStatus === 'all';
+      if (expand) {
+        const extra = [activeTag, phase.value, due].filter(Boolean).length;
+        expand.textContent = extra ? `筛选 ${extra}` : '筛选';
+      }
       let shown = 0;
       const visibleIds = new Set();
       rows.forEach((tr) => {
-        const name = tr.dataset.name.toLowerCase();
-        const tags = JSON.parse(tr.dataset.tags || '[]');
-        // 搜的是"这一行摆出来的东西"：名字、标签、所有人、介绍。
-        // 只搜前两样时，"搜不到我同事名下的项目"看着像数据丢了
-        const hay = [name, tr.dataset.owner || '', tr.dataset.desc || ''];
-        const hitKeyword = !kw || hay.some((t) => t.includes(kw))
-          || tags.some((t) => t.toLowerCase().includes(kw));
-        const hitTag = !activeTag || tags.includes(activeTag);
         const hitStatus = activeStatus === 'all' || tr.dataset.status === activeStatus;
-        tr.hidden = !(hitKeyword && hitTag && hitStatus && (!flagged || tr.dataset.alert === 'true'));
+        const hitPhase = !phase?.value || tr.dataset.phase === phase.value;
+        tr.hidden = !hitStatus || !hitPhase || !matches(Number(tr.dataset.id)) || (flagged && tr.dataset.alert !== 'true');
         if (!tr.hidden) {
           shown += 1;
           if (tr.dataset.id) visibleIds.add(Number(tr.dataset.id));
         }
       });
       if (countEl) {
-        countEl.textContent = shown === rows.length
+        countEl.textContent = waiting ? '读取进度中…' : shown === rows.length
           ? `共 ${rows.length} 个`
           : `显示 ${shown} / 共 ${rows.length} 个`;
       }
@@ -648,16 +687,16 @@ export default {
       });
       const empty = root.querySelector('#no-match');
       if (empty) {
-        empty.hidden = shown > 0;
+        empty.hidden = !!waiting || shown > 0;
         // 归档的东西"不见了"最容易被当成丢了，空结果里主动说一句去哪找
         const hint = root.querySelector('#no-match-hint');
         if (hint && !shown) {
-          hint.textContent = !flagged && !kw && !activeTag && activeStatus === 'active' && archivedCount
+          hint.textContent = !flagged && !kw && !activeTag && !due && !phase?.value && !store.activeProjects.length && activeStatus === 'active' && archivedCount
             ? `目前只有已归档项目，共 ${archivedCount} 个。` : '试试其他关键词，或清除筛选查看全部项目。';
         }
       }
       // 筛完再定一次焦点锚点：锚点那行可能被筛掉了，得换一条可见的
-      focusAnchor(rows);
+      if (!waiting) focusAnchor(rows);
       renderBar();
     };
 
@@ -665,6 +704,49 @@ export default {
     // 它按输入节奏判断——连续打字（间隔 <300ms）直接切、不播动画，
     // 免得每敲一个字都闪一下。
     const applyFilter = () => softFilter(root, doFilter, { tbody });
+
+    function restoreFilters({ status = 'all', keyword: text = '', tag = '', phase: step = '', issues = false, pending: costs = false } = {}) {
+      activeStatus = status;
+      activeTag = allTags.includes(tag) ? tag : '';
+      searchEl.value = keyword = text;
+      savePref('q', keyword);
+      savePref('status', activeStatus);
+      if (phase) phase.value = step;
+      issueOnly?.setAttribute('aria-pressed', String(issues));
+      pendingCosts?.setAttribute('aria-pressed', String(costs));
+      filters.innerHTML = filtersHtml(allTags);
+      keepOrder = false;
+      applyFilter();
+    }
+    function locate(id) {
+      const row = tbody?.querySelector(`tr[data-id="${id}"]`);
+      if (!row) return;
+      if (row.hidden) {
+        const previous = snapshot();
+        restoreFilters({ status: row.dataset.status });
+        const back = document.createElement('button');
+        back.className = 'btn sm';
+        back.dataset.pcBack = '';
+        back.textContent = '返回原筛选';
+        back.onclick = () => {
+          restoreFilters(previous);
+          back.remove();
+          if (!noteEl.textContent.trim()) noteEl.hidden = true;
+          searchEl.focus();
+        };
+        noteEl.querySelector('[data-pc-back]')?.remove();
+        noteEl.hidden = false;
+        noteEl.append(back);
+      }
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'nearest' });
+    }
+    root.querySelector('[data-pc-locate]')?.addEventListener('click', () => locate(store.currentId));
+    phase?.addEventListener('change', applyFilter);
+    pendingCosts?.addEventListener('click', () => {
+      pendingCosts.setAttribute('aria-pressed', String(pendingCosts.getAttribute('aria-pressed') !== 'true'));
+      applyFilter();
+    });
 
     if (sortEl) {
       sortEl.value = sortMode;
@@ -687,6 +769,10 @@ export default {
     const visibleRows = () => [...root.querySelectorAll('#proj-rows tr[data-id]')]
       .filter((tr) => !tr.hidden);
 
+    const ownerId = store.user?.id;
+    const eligible = (p, action) => store.can('project:write') && (store.isManager || p.owner_id === ownerId)
+      && (action === 'archive' ? p.status !== 'archived' : p.status === 'archived');
+
     function renderBar() {
       if (!bar) return;
       const ids = [...picked];
@@ -699,18 +785,14 @@ export default {
         const canWrite = store.can('project:write');
         // 只给当前选择"用得上"的动作：全是归档项目时"归档"没有意义，
         // 摆着只会让人点一下发现什么都没变
-        const archivable = (p) => (store.isManager || p.owner_id === store.user?.id)
-          && p.status !== 'archived';
-        const restorable = (p) => (store.isManager || p.owner_id === store.user?.id)
-          && p.status === 'archived';
-        const anyActive = selected.some(archivable);
-        const anyArchived = selected.some(restorable);
+        const active = selected.filter(p => eligible(p, 'archive')).length;
+        const archived = selected.filter(p => eligible(p, 'restore')).length;
         bar.innerHTML = `
           <span>已选 <b>${ids.length}</b> 个</span>
           <span class="bd-names">${escapeHtml(names.join('、'))}</span>
           <span class="right">
-            ${anyActive ? '<button class="btn sm" data-batch="archive">归档</button>' : ''}
-            ${anyArchived ? '<button class="btn sm" data-batch="restore">恢复在产</button>' : ''}
+            ${active ? `<button class="btn sm" data-batch="archive">归档 ${active}</button>` : ''}
+            ${archived ? `<button class="btn sm" data-batch="restore">恢复在产 ${archived}</button>` : ''}
             ${canWrite ? '<button class="btn sm" data-batch="tag">加标签</button>' : ''}
             ${store.can('project:delete') ? '<button class="btn sm danger" data-batch="delete">删除</button>' : ''}
             <button class="btn sm ghost" data-batch="clear">取消选择</button>
@@ -728,27 +810,37 @@ export default {
 
     /** 批量动作。被跳过的项目不该让整批失败，所以结果要说清楚，不能只报"成功" */
     async function doBatch(action, extra = {}) {
-      const ids = [...picked];
-      if (!ids.length) return false;
+      const changing = action === 'archive' || action === 'restore';
+      const targets = store.projects.filter(p => picked.has(p.id) && (!changing || eligible(p, action)));
+      const ids = targets.map(p => p.id);
+      const excluded = picked.size - ids.length;
+      if (!ids.length || ids.some(id => pendingStatus.has(id))) return false;
+      if (ids.length > 200) {
+        setNote('每次最多处理 200 个项目，请缩小筛选范围或减少勾选。');
+        return false;
+      }
       if (action === 'archive' && preparation()) {
         const ok = await confirmDanger({ title: '归档所选项目', okText: '确认归档',
           body: '以下项目将从在产列表隐藏。数据会保留，可从已归档列表恢复。'
-            + archiveImpact(store.projects.filter(p => picked.has(p.id)), store.currentId) });
+            + archiveImpact(targets, store.currentId) });
         if (!ok || !bar?.isConnected || selectionScope !== preparationScope()) return false;
       }
       let res = null;
-      const ok = await run(action === 'delete' ? '批量删除' : '批量操作', async () => {
+      const ok = await writeProjects(ids, action === 'delete' ? '批量删除' : '批量操作', async () => {
         res = action === 'delete'
           ? await api.batchDeleteProjects(ids, extra.confirm)
           : await api.batchProjects({ ids, action, tags: extra.tags || [] });
-        await store.load();
-        picked.clear();
-      });
+        return res?.done;
+      }, changing ? (action === 'archive' ? 'archived' : 'active') : null);
       if (!ok || !res) return false;
+      if (signal.aborted) return true;
+      picked.clear();
+      if (action === 'restore' && res.done.length) focusResult = res.done[0];
       const label = { archive: '已归档', restore: '已恢复在产',
                       tag: '已加标签', delete: '已删除' }[action];
       // 成功与跳过分开报数：跳过 0 个时不提，避免"跳过 0 个"这种凑字数的句子
       let text = `${label} ${res.done.length} 个项目`;
+      if (excluded) text += `，${excluded} 个不适用，未操作`;
       if (res.skipped.length) {
         text += `；跳过 ${res.skipped.length} 个：` + res.skipped.map((s) => s.reason).join('；');
       }
@@ -766,14 +858,23 @@ export default {
       return true;
     }
 
+    if (phase) phase.disabled = true;
     if (searchEl) {
-      searchEl.addEventListener('input', () => {
+      const search = event => {
+        if (event.isComposing) return;
         keyword = searchEl.value;
         savePref('q', keyword);
         keepOrder = false;
         applyFilter();
-      });
+      };
+      searchEl.addEventListener('input', search);
+      searchEl.addEventListener('compositionend', search);
       applyFilter();
+    }
+    if (focusResult != null) {
+      const id = focusResult;
+      focusResult = null;
+      locate(id);
     }
     if (issueOnly) bindProjectCards(root, store.projects, signal, refresh, applyFilter);
     if (filters) {
@@ -785,10 +886,13 @@ export default {
         const isStatus = chip.hasAttribute('data-status');
         if (isStatus) {
           activeStatus = chip.dataset.status;
-          if (activeStatus === 'archived') issueOnly?.setAttribute('aria-pressed', 'false');
+          if (activeStatus === 'archived' && issueOnly) {
+            issueOnly.setAttribute('aria-pressed', 'false');
+            phase.value = '';
+          }
           savePref('status', activeStatus);
         } else {
-          activeTag = chip.dataset.tag;
+          activeTag = activeTag === chip.dataset.tag ? '' : chip.dataset.tag;
         }
         keepOrder = false;
         filters.innerHTML = filtersHtml(allTags);
@@ -796,18 +900,9 @@ export default {
         (selected.find((el) => el.hasAttribute(isStatus ? 'data-status' : 'data-tag')) || searchEl)?.focus();
         applyFilter();
       });
-      root.querySelector('#proj-clear')?.addEventListener('click', () => {
-        activeStatus = 'all';
-        issueOnly?.setAttribute('aria-pressed', 'false');
-        activeTag = '';
-        searchEl.value = keyword = '';
-        savePref('q', '');
-        savePref('status', activeStatus);
-        keepOrder = false;
-        filters.innerHTML = filtersHtml(allTags);
-        applyFilter();
-        searchEl.focus();
-      });
+      const clear = () => { restoreFilters(); searchEl.focus(); };
+      root.querySelector('#proj-clear')?.addEventListener('click', clear);
+      reset?.addEventListener('click', clear);
     }
 
     if (pickAll) {
@@ -850,114 +945,60 @@ export default {
        选中一行就是"打开它"：设为当前项目，不跳页。
        点复选框、⋯ 与行内按钮都不触发选中——几件事各管各的。 */
     const rowMenu = root.querySelector('#row-menu');
-    let menuOwner = null;
-
-    const closeRowMenu = (returnFocus = false) => {
-      disarmRowMenu();
-      if (!rowMenu || rowMenu.hidden) return;
-      rowMenu.hidden = true;
-      rowMenu.innerHTML = '';
-      root.querySelectorAll('.more[aria-expanded="true"]')
-        .forEach((b) => b.setAttribute('aria-expanded', 'false'));
-      if (returnFocus && menuOwner) menuOwner.focus();
-      menuOwner = null;
-    };
-
-    function openRowMenu(btn, id) {
-      const row = btn.closest('tr');
-      const src = row?.querySelector('.row-menu-src');
-      if (!rowMenu || !src) return;
-      if (menuOwner === btn) { closeRowMenu(true); return; }
-      rowMenu.innerHTML = src.innerHTML;
-      rowMenu.dataset.project = String(id);
-      rowMenu.hidden = false;
-      placeRowMenu(btn);
-      menuOwner = btn;
-      btn.setAttribute('aria-expanded', 'true');
-      rowMenu.querySelector('[role="menuitem"]')?.focus();
-      // 焦点落定前不挂收起：菜单贴着视口下缘时，focus() 自己可能小滚一下
-      armRowMenu(() => closeRowMenu(true));
-    }
-
-    /** 把菜单摆进视口：优先朝下，下面放不下就朝上，两头都放不下就贴进来自己滚。 */
-    function placeRowMenu(btn) {
-      const r = btn.getBoundingClientRect();
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      // 必须先 hidden=false 再量：隐藏元素量出来全是 0。
-      // 上限要先落到样式上再量高度，否则"两头都放不下"时会按未截断的高度算出负 top
-      rowMenu.style.maxHeight = `${Math.max(120, vh - MENU_EDGE * 2)}px`;
-      const w = rowMenu.offsetWidth || 186;
-      const h = rowMenu.offsetHeight || 160;
-      const roomBelow = vh - r.bottom - MENU_GAP - MENU_EDGE;
-      const roomAbove = r.top - MENU_GAP - MENU_EDGE;
-      rowMenu.style.top = Math.round(
-        h + MENU_GAP <= roomBelow ? r.bottom + MENU_GAP
-          : (h + MENU_GAP <= roomAbove ? r.top - MENU_GAP - h
-            : (roomBelow >= roomAbove ? vh - MENU_EDGE - h : MENU_EDGE))) + 'px';
-      // 横向靠按钮右缘，但整块必须留在视口里
-      rowMenu.style.left = Math.round(
-        Math.min(Math.max(r.right - w, MENU_EDGE), vw - w - MENU_EDGE)) + 'px';
-    }
-
-    if (rowMenu) {
-      rowMenu.addEventListener('click', (e) => {
-        const item = e.target.closest('[data-act]');
-        if (!item) return;
-        const id = Number(rowMenu.dataset.project);
+    const list = root.querySelector('#proj-rows');
+    if (rowMenu && list) bindRowMenu(list, rowMenu, {
+      trigger: '[data-more]', signal,
+      items: button => button.closest('tr')?.querySelector('.row-menu-src')?.innerHTML,
+      choose(item, button) {
+        const id = Number(button.closest('tr').dataset.id);
         const act = item.dataset.act;
         const name = store.projects.find((p) => p.id === id)?.name || '';
-        closeRowMenu(true);
         if (act === 'edit') openEdit(id);
         else if (act === 'members') openMembers(id, name);
         else if (act === 'delete') openDelete(id, name);
         else if (act === 'archive') archiveOne(id, name);
         else if (act === 'restore') restoreOne(id, name);
-      });
-      // 点别处、按 Esc 都收起。**不能挂在 root（#view-root）上**：路由只换它的
-      // innerHTML，这个元素从开机活到关机，每进一次项目中心就往上叠一对监听，
-      // 而旧闭包里的 rowMenu 已经离开文档、`hidden` 却是 false——
-      // 结果是切到别的页之后，前一次留下的监听还在抢 Esc 与方向键。
-      // 挂在本视图自己渲染出来的 <section> 上：换页时它跟着 innerHTML 一起消失，
-      // 监听也就自然没有了，不需要谁去记得摘。
-      const viewEl = root.querySelector('section.view') || root;
-      viewEl.addEventListener('click', (e) => {
-        if (!e.target.closest('#row-menu') && !e.target.closest('[data-more]')) closeRowMenu();
-      });
-      viewEl.addEventListener('keydown', (e) => {
-        if (rowMenu.hidden) return;
-        if (e.key === 'Escape') { e.preventDefault(); closeRowMenu(true); return; }
-        const items = [...rowMenu.querySelectorAll('[role="menuitem"]')];
-        const idx = items.indexOf(document.activeElement);
-        if (e.key === 'ArrowDown') { e.preventDefault(); items[(idx + 1) % items.length]?.focus(); }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          items[(idx - 1 + items.length) % items.length]?.focus();
-        }
-      });
-    }
+      },
+    });
 
     /* 选中一行就是"打开它"：设为当前项目，不跳页（去干活用页头那颗钮）。
        归档项目不能当当前项目（顶栏只列在产的），所以点它必须给一句话——
        以前是静默退回在产第一个，看着像点了没反应。 */
-    const selectRow = (tr) => {
+    const selectRow = async (tr) => {
       const id = Number(tr.dataset.id);
       const p = store.projects.find((x) => x.id === id);
       if (p && p.status === 'archived') {
-        setNote(`《${p.name}》已归档 —— 先在 ⋯ 里「恢复到在产」，才能把它设为当前项目。`);
+        setNote(`《${p.name}》已归档。恢复在产后才能设为当前项目。`);
         return;
       }
-      keepOrder = true;   // 它刚被打开，不该在眼前跳到列表第一行
-      refocusRow = id;
-      store.select(id);
+      if (!p || signal.aborted || pendingStatus.has(id) || tr.hasAttribute('aria-busy')) return;
+      if (id === store.currentId && !store.switchingProject) {
+        tr.focus({ preventScroll:true });
+        return;
+      }
+      tr.setAttribute('aria-busy', 'true');
+      try {
+        if (!await store.select(id, { refresh: false })) return;
+        if (!signal.aborted) {
+          keepOrder = true;
+          refocusRow = id;
+          setNote(`已切换到《${p.name}》`);
+          refresh();
+        } else {
+          window.dispatchEvent(new CustomEvent('app:context'));
+        }
+      } finally {
+        tr.removeAttribute('aria-busy');
+      }
     };
 
     root.querySelectorAll('#proj-rows tr[data-id]').forEach((tr) => {
       tr.addEventListener('click', (e) => {
         const id = Number(tr.dataset.id);
+        if (e.target.closest('[data-pc-members]')) return openMembers(id, tr.dataset.name);
+        if (e.target.closest('[data-pc-restore]')) return restoreOne(id, tr.dataset.name);
         // 复选框那一下是"选不选"，不是"切不切当前项目"，两件事不能同时发生
         if (e.target.closest('.row-pick')) return;
-        if (e.target.closest('[data-more]')) { openRowMenu(e.target.closest('[data-more]'), id); return; }
         if (e.target.closest('button')) return;
         selectRow(tr);
       });
@@ -1000,13 +1041,19 @@ export default {
     const npCreate = root.querySelector('#np-create');
     const newBtn = root.querySelector('#btn-new-project');
 
-    let newSession = 0;
-    const closeNew = () => { newSession++; newModal.hidden = true; };
+    const invite = bindProjectCreate(newModal, signal);
+    let projectDraft;
+    const closeNew = (saved = false) => {
+      if (npCreate.disabled && saved !== true) return;
+      projectDraft?.close();
+      projectDraft = null;
+      invite.cancel();
+      newModal.hidden = true;
+    };
 
     if (newBtn) {
       newBtn.addEventListener('click', async () => {
         if (npCreate.disabled || !newModal.hidden) return;
-        const session = ++newSession;
         npName.value = ''; npTags.value = ''; npDesc.value = '';
         npName.removeAttribute('aria-invalid');
         root.querySelector('#np-style-notes').value = '';
@@ -1017,22 +1064,12 @@ export default {
         npCreate.disabled = false;
         const err = root.querySelector('#np-err');
         if (err) { err.hidden = true; err.textContent = ''; }
-        npMembers.innerHTML = '<span class="t-dim">读取中…</span>';
+        projectDraft = textDraft({
+          restored: invite.preview, box: tabDraft('new-project'), host: newModal.querySelector('.modal-body'), signal,
+          fields: [npName, npTags, npDesc, root.querySelector('#np-style-notes')],
+        });
         openModal(newModal, npName, newBtn);
-        try {
-          // 候选由后端按层级过滤：只有 project:write 的人也能拿到这份名单
-          const list = await api.memberCandidates();
-          if (session !== newSession || !npMembers.isConnected) return;
-          npMembers.innerHTML = list.length
-            ? list.map((c) => `<label class="chk">
-                 <input type="checkbox" data-np-member="${c.user_id}">
-                 <span>${escapeHtml(c.display_name || c.username)}</span>
-               </label>`).join('')
-            : '<span class="t-dim">没有可邀请的人</span>';
-        } catch (err) {
-          if (session !== newSession || !npMembers.isConnected) return;
-          npMembers.innerHTML = `<span class="t-bad">${escapeHtml(err.message)}</span>`;
-        }
+        invite.load();
       });
 
       // 失败要写在弹窗里、已填的内容一个字不丢：新建一次要填四样，
@@ -1048,14 +1085,15 @@ export default {
         if (npCreate.disabled || newModal.hidden) return;
         showErr('');
         const name = npName.value.trim();
-        npName.setAttribute('aria-invalid', String(!name));
-        if (!name) { showErr('项目名不能为空'); npName.focus(); return; }
+        if (!name) return fieldError(npName, '项目名不能为空', npErr);
         // 标签先按与服务端同一条口径归一：超出的截掉并在成功提示里说明，
         // 不做静默——界面显示的和库里存的不一样，事后没人解释得清
         const { tags, cut } = normTags(npTags.value);
         const memberIds = [...npMembers.querySelectorAll('input:checked')]
           .map((el) => Number(el.dataset.npMember));
         npCreate.disabled = true;
+        const form = newModal.querySelector('.modal-body');
+        form.inert = true;
         try {
           const created = await api.createProject({
             name, description: npDesc.value.trim(),
@@ -1066,10 +1104,14 @@ export default {
             commercial_mode: root.querySelector('#np-commercial-mode')?.checked ? 1 : 0,
             tags, member_ids: memberIds,
           });
+          if (!created?.id) throw new Error('没有收到项目编号，请先核对项目列表。');
+          projectDraft?.clear();
+          projectDraft = null;
           if (!npCreate.isConnected || newModal.hidden) return;
-          const selected = await store.select(created.id, { created });
+          const selected = await store.select(created.id, { created, refresh: false }).catch(() => false);
           if (!npCreate.isConnected || newModal.hidden) return;
-          closeNew();
+          closeNew(true);
+          focusResult = created.id;
           keepOrder = false;
           setNote(`已创建《${created.name}》` + (selected ? '，并设为当前项目' : '，请在项目列表中选择')
             + `${cut ? '；标签超出上限的部分已截掉' : ''}`);
@@ -1078,6 +1120,7 @@ export default {
           showErr(err.message || '创建失败');
         } finally {
           npCreate.disabled = false;
+          form.inert = false;
         }
       });
 
@@ -1141,10 +1184,7 @@ export default {
       edErr.hidden = true;
       const name = edName.value.trim();
       if (!name) {
-        edErr.textContent = '项目名不能为空';
-        edErr.hidden = false;
-        edName.focus();
-        return;
+        return fieldError(edName, '请填写项目名。', edErr);
       }
       const { tags } = normTags(edTags.value);
       edSave.disabled = true;
@@ -1176,130 +1216,7 @@ export default {
       el.addEventListener('keydown', (e) => { if (!composingKey(e) && !e.repeat && e.key === 'Enter') edSave.click(); });
     });
 
-    /* ---------- 协作人 ----------
-       名单和"可加的人"一起由后端给：候选项要按当前调用者能看见谁过滤，
-       前端自己拉用户列表等于绕开那层过滤。 */
-    const memModal = root.querySelector('#mem-modal');
-    const memList = root.querySelector('#mem-list');
-    const memAdd = root.querySelector('#mem-add');
-    const memAddBtn = root.querySelector('#mem-add-btn');
-    let memId = null;
-    let memData = null;   // 弹窗当前这份名单，确认框要说"对方还没加入"时用
-
-    const renderMembers = (data) => {
-      const ownerName = store.projects.find((x) => x.id === memId)?.owner_name || '—';
-      root.querySelector('#mem-owner').textContent =
-        `${ownerName}${data.owner_id === store.user?.id ? '（你自己）' : ''}`;
-      memList.innerHTML = data.members.length
-        ? data.members.map((m) => `
-            <div class="mem-row">
-              <span>${escapeHtml(m.display_name || m.username)}</span>
-              <span class="t-dim mono">${escapeHtml(m.username)}</span>
-              <button class="btn sm" data-rm-member="${m.user_id}">移除</button>
-            </div>`).join('')
-        : '<div class="mem-empty">还没有协作人</div>';
-      memAdd.innerHTML = data.candidates.length
-        ? data.candidates.map((c) => `<option value="${c.user_id}">${
-            escapeHtml(c.display_name || c.username)}（${escapeHtml(c.username)}）</option>`).join('')
-        : '<option value="">没有可加的人</option>';
-      memAdd.disabled = !data.candidates.length;
-      memAddBtn.disabled = !data.candidates.length;
-      // 转移这一行只对"所有人或管理员"出现。前端只是不摆按钮，
-      // 真拦在后面：ensure(..., "manage")
-      memData = data;
-      const canManage = store.isManager || data.owner_id === store.user?.id;
-      const transferRow = root.querySelector('#mem-transfer-row');
-      const transferLabel = root.querySelector('#mem-transfer-label');
-      const transferSel = root.querySelector('#mem-transfer');
-      const transferBtn = root.querySelector('#mem-transfer-btn');
-      const transferHint = root.querySelector('#mem-transfer-hint');
-      // 交接对象＝协作人 ＋ 还能邀请进来的人。两份名单都由后端按"启用中、
-      // 层级够得着、不是所有人自己"筛过，前端不再自己拼一份用户列表。
-      const targets = [...data.members.filter((m) => m.user_id !== data.owner_id),
-                       ...data.candidates];
-      transferRow.hidden = transferLabel.hidden = !canManage;
-      if (canManage) {
-        transferSel.innerHTML = targets.length
-          ? targets.map((m) => `<option value="${m.user_id}">${
-              escapeHtml(m.display_name || m.username)}（${escapeHtml(m.username)}）</option>`).join('')
-          : '<option value="">没有可交接的账号</option>';
-        transferSel.disabled = !targets.length;
-        transferBtn.disabled = !targets.length;
-        transferHint.textContent = targets.length
-          ? '可以交给任何你够得着的启用账号，含还没加入的——交接会直接把他变成所有人。'
-            + '交出去后你变成协作人：仍能看和改，删项目与管人归对方。'
-          : '没有可交接的账号：只能交给启用中、且层级不高于你的账号。';
-      }
-    };
-
-    async function openMembers(id, name) {
-      memId = id;
-      const wanted = id;            // 连开两个项目的成员弹窗时，旧响应不能盖掉新的
-      root.querySelector('#mem-proj').textContent = name || '';
-      memList.innerHTML = '<p class="t-dim">读取中…</p>';
-      memModal.hidden = false;
-      try {
-        const rows = await api.projectMembers(wanted);
-        if (memId !== wanted) return;          // 已经切到别的项目／弹窗已关，丢掉这份
-        renderMembers(rows);
-      } catch (err) {
-        if (memId !== wanted) return;
-        memList.innerHTML = `<p class="t-bad">${escapeHtml(err.message)}</p>`;
-      }
-    }
-
-    memAddBtn.addEventListener('click', async () => {
-      const uid = Number(memAdd.value);
-      if (!uid || memId === null) return;
-      const ok = await run('添加', async () => {
-        renderMembers(await api.addProjectMember(memId, uid));
-      });
-      if (!ok) return;
-    });
-
-    memList.addEventListener('click', async (e) => {
-      const btn = e.target.closest('[data-rm-member]');
-      if (!btn || memId === null) return;
-      await run('移除', async () => {
-        renderMembers(await api.removeProjectMember(memId, Number(btn.dataset.rmMember)));
-      });
-    });
-
-    /* ---------- 转移所有权 ----------
-       这一步会让人"从所有人变成协作人"，所以确认语要把后果说完：
-       仍然看得见、改得动，但删项目和管人归对方了。成功后关掉弹窗并刷新列表，
-       因为列表里的"所有人"三个字跟着变了，留着弹窗只会显示一份旧身份。 */
-    root.querySelector('#mem-transfer-btn')?.addEventListener('click', async () => {
-      const uid = Number(root.querySelector('#mem-transfer').value);
-      if (!uid || memId === null) return;
-      const sel = root.querySelector('#mem-transfer');
-      const who = sel.selectedOptions[0]?.textContent?.trim() || '对方';
-      const btn = root.querySelector('#mem-transfer-btn');
-      const joined = (memData?.members || []).some((m) => m.user_id === uid);
-      if (!(await confirmDanger({
-        title: '转移所有权', okText: '确认转移',
-        body: `把这个项目交给 <b>${escapeHtml(who)}</b>？<br>`
-            + (joined ? '' : '对方还没加入这个项目，交接会直接把他变成所有人。<br>')
-            + '你会变成协作人：仍然能看和改，但删项目、管协作人归对方。',
-      }))) return;
-      const ok = await run('转移', async () => {
-        await api.transferProject(memId, uid, { btn: btn });
-        await store.load();
-      });
-      if (!ok) {
-        // 失败要留在原地让人换个人：弹窗已经被 run() 的一句话说明白，
-        // 但名单可能刚变过，重取一次再让他挑
-        try { renderMembers(await api.projectMembers(memId)); } catch { /* 闸门会接手 */ }
-        return;
-      }
-      memModal.hidden = true;
-      refresh();
-    });
-
-    root.querySelector('#mem-close').addEventListener('click', () => { memModal.hidden = true; });
-    bindOverlayDismiss(memModal, () => { memModal.hidden = true; });
-    // 成员弹窗原来只能点外面或"关闭"钮，键盘撤不回来——四个缺 Escape 的弹窗之一
-    bindModalDismiss(memModal, () => { memModal.hidden = true; });
+    const openMembers = bindProjectMembers(root, signal, refresh);
 
     /* ---------- 删除项目 ---------- */
     const modal = root.querySelector('#del-modal');
@@ -1343,7 +1260,39 @@ export default {
     /* ---------- 单项目归档／恢复 ----------
        归档是低风险（数据全留、随时能恢复），所以不弹输入框，只把后果说清；
        删除才是不可逆的，那一步仍旧要手打项目名。 */
+    // 归档和恢复的互斥范围覆盖上下文写回。批量提交只应用服务端确认完成的编号。
+    async function writeProjects(ids, label, commit, status) {
+      if (signal.aborted || ids.some(id => pendingStatus.has(id))) return false;
+      if (store.switchingProject) {
+        setNote('正在切换项目，请等切换完成再操作。');
+        return false;
+      }
+      const rows = ids.map(id => tbody?.querySelector(`tr[data-id="${id}"]`));
+      ids.forEach(id => pendingStatus.add(id));
+      rows.forEach(row => row?.setAttribute('aria-busy', 'true'));
+      try {
+        let done;
+        const ok = await run(label, async () => { done = await commit(); });
+        if (!ok || ownerId !== store.user?.id) return false;
+        if (status && done) await store.applyProjectStatus(done, status);
+        return ownerId === store.user?.id;
+      } finally {
+        ids.forEach(id => pendingStatus.delete(id));
+        rows.forEach(row => row?.removeAttribute('aria-busy'));
+      }
+    }
+
+    function changeStatus(id, status, label) {
+      const project = store.projects.find(p => p.id === id);
+      if (!project || project.status === status) return false;
+      return writeProjects([id], label, async () => {
+        await api.setProjectStatus(id, status);
+        return [id];
+      }, status);
+    }
+
     async function archiveOne(id, name) {
+      if (pendingStatus.has(id)) return;
       const ok = await confirmDanger({
         title: '归档项目', okText: '归档',
         body: `把《${escapeHtml(name)}》归档？<br>它会从「在产」列表和顶栏项目菜单里隐藏，`
@@ -1351,24 +1300,16 @@ export default {
           + (preparation() ? archiveImpact(store.projects.filter(p => p.id === id), store.currentId) : ''),
       });
       if (!ok) return;
-      const done = await run('归档', async () => {
-        await api.setProjectStatus(id, 'archived', { btn: okBtn });
-        // 当前项目正是它时，store 会退到第一个在产项目——顶栏不会指着一个归档项目
-        await store.load();
-      });
-      if (!done) return;
+      if (!await changeStatus(id, 'archived', '归档') || signal.aborted) return;
       keepOrder = false;
-      setNote(`已归档《${name}》。切到上面「已归档」可以找回`);
+      setNote(`已归档《${name}》。在「已归档」里可恢复在产。`);
       refresh();
     }
 
     async function restoreOne(id, name) {
-      const done = await run('恢复', async () => {
-        await api.setProjectStatus(id, 'active');
-        await store.load();
-      });
-      if (!done) return;
+      if (!await changeStatus(id, 'active', '恢复') || signal.aborted) return;
       keepOrder = false;
+      focusResult = id;
       setNote(`已恢复《${name}》到在产`);
       refresh();
     }
@@ -1488,6 +1429,5 @@ export default {
     if (gotoWriting) {
       gotoWriting.addEventListener('click', goWriting);
     }
-    return disarmRowMenu;
   },
 };

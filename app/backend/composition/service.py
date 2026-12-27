@@ -18,9 +18,11 @@ import jobfiles
 from artifact_fingerprint import original_matches
 from config import (COMPOSE_FPS, COMPOSE_HEIGHT, COMPOSE_WIDTH)
 from db import transaction
+from job_media import is_composition
 from repositories.compositions import compositions
 from repositories.content import episodes, shots
-from repositories.jobs import jobs as job_repo
+from repositories.jobs import jobs as job_repo, retry_reason
+from repositories.jobs_parts.common import JobStateConflict
 
 from composition import timeline as timeline_mod
 from composition import validators
@@ -235,6 +237,80 @@ def create(project_id: int, episode_id: int, created_by: int | None, *,
     return view(row["id"])
 
 
+def _publication_version(episode, timeline: dict) -> tuple[int, str]:
+    """首次发布和重试用同一个写事务内检查，防止用已改动的剪点或返工范围建新版本。"""
+    project_id, episode_id = episode["project_id"], episode["id"]
+    expected = [(s["shot_id"], s["seq"], s.get("revision")) for s in timeline["shots"]]
+    current = [(s["id"], s["seq"], s["revision"]) for s in shots.workbench_index(episode_id)]
+    if expected != current:
+        raise CompositionConflict("预检期间镜头或剪点已修改，请刷新后重新提交")
+    if timeline.get("rework"):
+        from services.issue_work import validate_rework_cut
+
+        try:
+            validate_rework_cut(project_id, episode_id, timeline["rework"], timeline)
+        except ValueError as exc:
+            raise CompositionConflict(str(exc)) from exc
+    version = compositions.next_version(episode_id)
+    return version, f"第 {episode['seq']} 集成片 v{version}：{len(timeline['shots'])} 镜"
+
+
+def retry_composition(original, created_by: int | None, *, run=None) -> sqlite3.Row:
+    """按原时间线重试，绝不重新选片，也不让新作业覆盖原成片的输出和审核。"""
+    with transaction():
+        current = job_repo.get(original["id"])
+        source = compositions.by_job(original["id"])
+        if (current is None or not source or not is_composition(current) or current["shot_id"] is not None
+                or any(source[k] != current[k] or source[k] != original[k] for k in ("project_id", "episode_id"))):
+            raise JobStateConflict("原合成作业与成片记录不匹配，请回成片中心核对")
+        if run is not None and (source["pipeline_run_id"] != run["id"]
+                                or any(source[k] != run[k] for k in ("project_id", "episode_id"))):
+            raise JobStateConflict("原成片与当前产线运行不匹配，请核对分集")
+        if reason := retry_reason(current):
+            raise JobStateConflict(reason)
+        if current["superseded_by_job_id"] is not None:
+            # 生成中心可能先完成重试。只复用它自己的版本，旧版软件遗留的孤立作业不可接管。
+            existing = job_repo.retry(current, created_by)
+            bound = compositions.by_job(existing["id"])
+            try:
+                binding = json.loads(existing["params_json"])
+            except (TypeError, ValueError):
+                binding = None
+            if (not bound or not is_composition(existing) or existing["id"] != current["superseded_by_job_id"]
+                    or existing["episode_id"] != source["episode_id"] or not isinstance(binding, dict)
+                    or binding.get("composition_id") != bound["id"]
+                    or any(bound[k] != source[k] for k in ("project_id", "episode_id", "pipeline_run_id",
+                                                           "timeline_json", "params_json"))):
+                raise JobStateConflict("重试作业没有匹配的成片版本，请回成片中心核对")
+            return existing
+        try:
+            timeline = json.loads(source["timeline_json"])
+            frozen = json.loads(source["params_json"])
+            params = json.loads(current["params_json"])
+            if (not isinstance(params, dict) or params.get("composition_id") != source["id"]
+                    or not isinstance(frozen, dict) or not isinstance(timeline, dict) or not timeline.get("shots")
+                    or {k: v for k, v in params.items() if k not in ("composition_id", "composition_request_sha256")} != frozen):
+                raise ValueError
+            episode = episodes.get(source["episode_id"])
+            if not episode or episode["project_id"] != source["project_id"]:
+                raise ValueError
+            version, prompt = _publication_version(episode, timeline)
+        except CompositionConflict as exc:
+            raise JobStateConflict(str(exc)) from exc
+        except (ValueError, KeyError, TypeError) as exc:
+            raise JobStateConflict("原合成快照不完整，请回成片中心核对") from exc
+        job = job_repo.retry(current, created_by, composition_prompt=prompt)
+        row = compositions.create(
+            project_id=source["project_id"], episode_id=source["episode_id"],
+            pipeline_run_id=source["pipeline_run_id"], version=version,
+            timeline=timeline, params=frozen, job_id=job["id"], created_by=created_by)
+        compositions.bind_job(job["id"], {**params, "composition_id": row["id"]})
+        saved = job_repo.get(job["id"])
+        if saved is None:
+            raise CompositionMissing("重试作业未写入")
+        return saved
+
+
 def publish_composition(prepared, created_by: int | None, pipeline_run_id: int | None,
                         key: str | None, *, request_digest: str | None = None) -> sqlite3.Row:
     """把已验证的时间线与 Job 一起写入，供产线在同一事务内关联节点。"""
@@ -243,18 +319,7 @@ def publish_composition(prepared, created_by: int | None, pipeline_run_id: int |
     key = key or f"compose-{uuid.uuid4().hex}"
     try:
         with transaction():
-            expected = [(s["shot_id"], s["seq"], s.get("revision")) for s in timeline["shots"]]
-            current = [(s["id"], s["seq"], s["revision"]) for s in shots.workbench_index(episode_id)]
-            if expected != current:
-                raise CompositionConflict("预检期间镜头或剪点已修改，请刷新后重新提交")
-            if timeline.get("rework"):
-                from services.issue_work import validate_rework_cut
-
-                try:
-                    validate_rework_cut(project_id, episode_id, timeline["rework"], timeline)
-                except ValueError as exc:
-                    raise CompositionConflict(str(exc)) from exc
-            version = compositions.next_version(episode_id)
+            version, prompt = _publication_version(episode, timeline)
             job = job_repo.create({
                 "project_id": project_id,
                 "episode_id": episode_id,
@@ -265,8 +330,7 @@ def publish_composition(prepared, created_by: int | None, pipeline_run_id: int |
                 "provider_code": "ffmpeg",
                 "model_code": "ffmpeg-compose-1",
                 "adapter_version": "ffmpeg",
-                "prompt_snapshot": (f"第 {episode['seq']} 集成片 v{version}："
-                                    f"{len(timeline['shots'])} 镜"),
+                "prompt_snapshot": prompt,
                 "params": {"composition_id": 0, **frozen},
                 "input_refs": [s["video"]["path"] for s in timeline["shots"]],
                 "priority": 0,

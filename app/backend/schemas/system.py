@@ -34,6 +34,8 @@ class GcItemOut(BaseModel):
     created_at: str
     bytes: int
     files: list[str] = []
+    file_count: int
+    proof: str
     reason: str
 
 
@@ -48,6 +50,7 @@ class GcPreviewOut(BaseModel):
 class GcExecuteIn(BaseModel):
     project_id: int | None = None
     job_ids: list[int] | None = None
+    proofs: dict[str, str] | None = None
 
 
 class GcExecuteOut(BaseModel):

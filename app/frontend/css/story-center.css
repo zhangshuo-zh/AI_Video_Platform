@@ -7,7 +7,13 @@
 .st-index,.st-detail,.st-images { background:var(--panel); border:1px solid var(--line); border-radius:13px; min-width:0; overflow-wrap:anywhere }
 .st-index,.st-images { display:flex; flex-direction:column; max-height:max(420px,var(--desk-height)); padding:16px; gap:12px }
 .st-index .prep-line { gap:5px }
-.st-index > .ctl { width:100% }
+.st-index > .ctl,.st-images [data-lib-filters] input.ctl {
+  width:100%; max-width:none; min-height:var(--ui-hit); padding:6px 10px; font:var(--ui-control);
+}
+.st-images .st-head { min-height:var(--ui-compact) }
+/* 图库滚动区已有 2px 焦点留白，搜索框与左侧目录保持同一基线。 */
+.st-images { gap:10px }
+.st-images [data-lib-filters] input.ctl { margin-bottom:12px }
 .st-index [aria-pressed="true"] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
 .st-head { display:flex; gap:8px; justify-content:space-between; align-items:center; flex-wrap:wrap }
 .st-head span,.st-detail footer,.st-tile small { font-size:13px; color:var(--ink-2); font-weight:500 }

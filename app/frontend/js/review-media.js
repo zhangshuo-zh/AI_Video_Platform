@@ -24,11 +24,32 @@ export function videoArtifactIndex(job) {
   return job?.capability === 'video' ? reviewMediaIndex(job) : -1;
 }
 
+// 只定位快照使用的文件。历史快照缺少版本或件号时，用原路径和字节数
+// 唯一匹配，不能拿今天的签字决定旧成片当时用了哪一件。
+export function snapshotChoice(job, media) {
+  if (!job?.artifact_version || job.job_id !== media.job_id ||
+      (media.media_kind && media.media_kind !== job.capability) ||
+      (media.artifact_version != null && media.artifact_version !== job.artifact_version)) return null;
+  const index = media.artifact_index;
+  if (index != null && (!Number.isInteger(index) || index < 0)) return null;
+  if ((!media.artifact_version || index == null) && (!media.path || !(media.bytes > 0))) return null;
+  const files = mediaFiles(job).filter(f => {
+    const file = job.artifacts[f.index];
+    return f.available && (index == null || f.index === index) &&
+      (media.path == null || file.path === media.path) && (media.bytes == null || file.size === media.bytes);
+  });
+  return files.length === 1 ? { jobId:job.job_id, version:job.artifact_version, index:files[0].index } : null;
+}
+
 // 审核、工作台和只读交接均校验同一份清单，不接受自动回退到其他件。
 export function matchesVideoChoice(target, choice) {
+  return target?.capability === 'video' && matchesMediaChoice(target, choice);
+}
+
+export function matchesMediaChoice(target, choice) {
   return !!choice?.version && choice.jobId === target?.job_id
     && choice.version === (target.base_version || target.artifact_version)
-    && choice.index >= 0 && videoArtifactIndex(target) === choice.index;
+    && choice.index >= 0 && reviewMediaIndex(target) === choice.index;
 }
 
 export function mediaLabel(job) {
@@ -70,8 +91,8 @@ export function mediaPicker(target) {
     return `<option value="${index}" ${index === target.itemIndex ? 'selected' : ''} ${available ? '' : 'disabled'}>
       第 ${index + 1} 件 · ${escapeHtml(name)} · ${status}</option>`;
   });
-  return `<label class="review-file-picker">审核文件
-    <select class="ctl" data-review-file>
+  return `<label class="review-file-picker"><span class="review-field-label">审核文件</span>
+    <select class="ctl" data-review-file aria-label="审核文件">
       <option value="" disabled ${target.itemIndex == null ? 'selected' : ''}>请选择要核对的文件</option>
       ${choices.join('')}
     </select></label>`;

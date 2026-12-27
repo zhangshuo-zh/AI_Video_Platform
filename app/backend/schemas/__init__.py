@@ -37,6 +37,7 @@
 
 from .assets import (
     AssetProfileIn, AssetProfileOut, VariantIn, VariantUpdateIn, VariantOut, AssetGenIn,
+    VariantSwapIn, VariantTextSnapshot,
     AssetGenOut, AssetGenPreviewOut, AssetImageImportIn, AssetImageImportOut, AssetImagePurposeIn,
     AssetGenerationBatchIn, AssetGenerationStepIn, AssetGenerationStepOut, AssetStepTemplateIn, AssetStepPreviewOut,
     AssetImageBatchIn, AssetCandidateReviewIn, AssetReversePromptIn, AssetReversePromptOut,
@@ -64,7 +65,7 @@ from .content import (
     EpisodeAssetPresetIn, ShotReferenceChangeIn, AssetReferenceReplacementIn, ShotReferenceRequirement,
     EpisodeIn, EpisodeStatusIn, EpisodeOut, ShotIn, ShotUpdateIn, ShotPatchIn, ShotCutIn, AdoptedVideoIn, ShotReorderIn, ContextIn, ShotOut, AssetIn,
     ShotJobLatest, ShotJobPreview, ShotCapabilitySummary, ShotJobSummary, ContinuityAsset, ContinuityVariant,
-    AssetFormSummary, AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
+    AssetFormSummary, AssetImageSource, AssetOut, AssetCoverIn, AssetShotOut, AssetImpactOut,
     ShotExtractFrameIn, ShotExtractFrameOut, APPEARANCE_ATTR_KEYS, AppearanceAttrKey,
     ATTR_KEYS_BY_KIND, AssetAttrKey, PropAttrKey, SceneAttrKey, clean_appearance_attrs
 )
@@ -272,6 +273,7 @@ __all__ = [
     "AssetIn",
     "AssetKind",
     "AssetFormSummary",
+    "AssetImageSource",
     "AssetOut",
     "AssetProfileIn",
     "AssetProfileOut",
@@ -507,6 +509,8 @@ __all__ = [
     "VariantOut",
     "VariantType",
     "VariantUpdateIn",
+    "VariantSwapIn",
+    "VariantTextSnapshot",
     "WorkbenchCounts",
     "WorkbenchOut",
     "WorkbenchProject",

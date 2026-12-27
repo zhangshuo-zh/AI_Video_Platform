@@ -10,6 +10,7 @@ import agents as agents_mod           # 智能体的动作审批读它，不读�
 import pilots
 import reviewgate
 import services
+from db import transaction
 from deps import require_permission
 from models import (AgentActionQueueOut, AgentStepReviewOut, JobChecklistOut,
                     JobReviewBatchOut, JobReviewOut, ReviewBatchIn,
@@ -184,11 +185,12 @@ def job_review_sign(job_id: int, payload: ReviewSignIn,
 # 与"正文改一个字旧签字作废"是同一条道理。
 
 @router.get("/projects/{project_id}/agent-action-reviews", response_model=AgentActionQueueOut)
-def agent_action_queue(project_id: int,
+def agent_action_queue(project_id: int, limit: int = Query(50, ge=1),
+                       before_id: int | None = Query(None, gt=0, le=2**53 - 1),
                        user=Depends(require_permission("review:read"))) -> dict:
     """这一集里正在等人批的步骤。只读——要签就走下面那条。"""
     access.ensure(user, project_id, "read")
-    return {"items": agents_mod.pending_approvals([project_id]),
+    return {**agents_mod.pending_page([project_id], limit, before_id),
             "target_kind": reviews.AGENT_ACTION,
             "anchor": reviews.AGENT_ACTION_ANCHOR,
             "note": "批准的是上面那组参数；参数一改指纹就变，旧批准自动作废"}
@@ -218,6 +220,12 @@ def agent_step_review_sign(step_id: int, payload: ReviewSignIn,
     （`agents._advance`）。所以"批了没生效"永远是"还没到下一拍"，
     而不是"点了没反应"。
     """
+    # 与 worker 读取结论、推进步骤互斥，避免状态已变仍写入一张过时的签字。
+    with transaction():
+        return _sign_agent_action(step_id, payload, user)
+
+
+def _sign_agent_action(step_id: int, payload: ReviewSignIn, user) -> dict:
     step = agent_runs.step(step_id)
     if step is None:
         raise HTTPException(status_code=404, detail=f"没有这一步：#{step_id}")
@@ -230,6 +238,12 @@ def agent_step_review_sign(step_id: int, payload: ReviewSignIn,
             status_code=422,
             detail=f"这一档的锚点只能是「{reviews.AGENT_ACTION_ANCHOR}」："
                    "一次动作不可拆，没有逐件签")
+    if run["cancelled"] or run["finished_at"]:
+        raise HTTPException(status_code=409, detail="运行已结束，不能再签字，请刷新队列")
+    if payload.base_version and payload.base_version != step["args_hash"]:
+        raise HTTPException(status_code=409, detail="步骤参数已改变，请重新核对后再签字")
+    if agents_mod.approval_expired(step):
+        raise HTTPException(status_code=409, detail="审批已过期，请重新发起运行")
     if step["status"] != agents_mod.STEP_AWAITING:
         raise HTTPException(
             status_code=409,
@@ -241,12 +255,18 @@ def agent_step_review_sign(step_id: int, payload: ReviewSignIn,
         # base_version 绑参数指纹：这是"审批与参数绑定"的落库处
         base_version=step["args_hash"], anchor=payload.anchor,
         decision=payload.decision, note=payload.note, user_id=user["id"])
+    label = {"approved": "批准", "rejected": "驳回", "returned": "退回"}[row["decision"]]
+    if run["paused"]:
+        follow = "运行已暂停，恢复后且审批仍有效时才会处理。"
+    elif row["decision"] == "approved":
+        follow = "审批仍有效时，这一步会在 worker 的下一拍推进。"
+    else:
+        follow = "这一步不会执行，等待 worker 更新状态。"
     return {"signed": {"id": row["id"], "decision": row["decision"],
                        "base_version": row["base_version"],
                        "signed_at": row["signed_at"]},
             "step_status": step["status"],
-            "note": ("批准已记下。这一步会在 worker 的下一拍被执行，"
-                     "页面刷新即可看到进度——审批不自己动手，这是设计不是延迟"),
+            "note": f"{label}已记下。{follow}",
             "binding": "指纹变了（有人改了参数）这条签字就不算数，平台会重新等一次审批"}
 
 

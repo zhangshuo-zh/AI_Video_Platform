@@ -31,6 +31,7 @@ MEASURE = r"""(() => {
   }).slice(0,4);
   const tag=el=>el.tagName.toLowerCase()+(el.id?'#'+el.id:'.'+[...el.classList].slice(0,2).join('.'));
   return {
+   selected:[...document.querySelectorAll('#nav .nav-item[aria-current]')].map(el=>el.dataset.v),
    route:document.body.dataset.view,theme:document.documentElement.dataset.theme,
    width:document.documentElement.clientWidth,height:document.documentElement.clientHeight,heading:final?getComputedStyle(final).fontSize:'—',
    spill:Math.max(0,document.documentElement.scrollWidth-innerWidth,root.scrollWidth-root.clientWidth),
@@ -128,6 +129,7 @@ def measure(output, frontend=None, widths=False, desktop=False, subpages=False):
                     mod,
                     str(row)[:480],
                 )
+                assert row["selected"] == ["writing" if name == "shot" else name], (name, row["selected"])
                 suffix = ""
                 if "sub" in mod:
                     sub = c.eval(
@@ -169,7 +171,7 @@ def measure(output, frontend=None, widths=False, desktop=False, subpages=False):
     header = [
         "# 字号与布局采样",
         "",
-        "临时项目含 1 集、5 镜和 1 个角色，未调用模型。每组视口打开 15 个默认入口。小字为采到的标题、表头、说明和操作等直接文本中小于 12px 的元素数，包含部分非关键元数据。可见行只统计表体与带有明确行标记的元素，卡片类页面可能为 0。外溢取页面及内容根节点超出可用宽度的最大值，内层横滚与浮层需结合截图复核。本表用于同条件比较，不作为完整业务或无障碍验收。",
+        f"临时项目含 1 集、5 镜和 1 个角色，未调用模型。每组视口打开 {len(modules)} 个默认入口。小字为采到的标题、表头、说明和操作等直接文本中小于 12px 的元素数，包含部分非关键元数据。可见行只统计表体与带有明确行标记的元素，卡片类页面可能为 0。外溢取页面及内容根节点超出可用宽度的最大值，内层横滚与浮层需结合截图复核。本表用于同条件比较，不作为完整业务或无障碍验收。",
         "",
         "| 入口 | 主题 | 首个标题 | 可见行 / 总行 | 小字 / 文本 | 外溢像素 |",
         "|---|---|---|---|---|---|",

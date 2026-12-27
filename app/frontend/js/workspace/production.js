@@ -2,11 +2,12 @@
 import { productionAmounts, countText } from '../job-money.js';
 import { escapeHtml as esc } from '../util.js';
 import { getParam, setParam, syncAddress } from '../navstate.js';
-import { canOpenProductionEntry } from '../production-plan.js';
+import { boardLead, openPlanStep } from '../production-plan.js';
+import { bindEpisodeList } from './production-episodes.js';
 import { gotoEntry } from '../goto.js';
 import { canVisit } from '../router.js';
 import { store } from '../store.js';
-import { labels, fraction, projectStages } from './stage-progress.js';
+import { labels, fraction, projectStages, progressTrack } from './stage-progress.js';
 
 export function productionTab(tab) {
   return tab === 'tasks' || Object.hasOwn(labels, tab) ? tab : undefined;
@@ -27,57 +28,44 @@ function summary(stage, ov, stages) {
     + metric('已完成分集', stage.completed_episodes + ' / ' + ov.episodes + ' 集')
     + metric('需处理分集', stage.attention_episodes + ' 集', stage.attention_episodes)
     + (pending ? metric('待处理', pending + ' ' + unit, true) : '')
-    + (failed ? metric('失败', failed + ' ' + unit, true) : '')
+    + (failed ? metric(key === 'video' ? '视频异常' : '失败', failed + ' ' + unit, true) : '')
     + (blocked ? metric(key === 'review' ? '结果或费用待核对' : '受阻镜头',
       blocked + (key === 'review' ? ' 项' : ' 镜'), true) : '');
 }
 
-function entryButton(row, { key, entry }) {
-  // 有候选时直接到提取结果。没有解析记录时从原文发起。
-  const target = key === 'deliver' ? {module:'delivery'} :
-    key === 'parse' && row.total ? { module: 'assets', sub: 2 } : entry;
-  if (!target || !canVisit(target.module) || (key === 'review' && !row.total)
-      || !canOpenProductionEntry(target, code => store.can(code))) return '';
-  const action = key === 'parse' && !row.total ? '查看原文' : labels[key][3];
-  return `<button class="btn sm" type="button" data-stage-action="${key}"
-    data-entry="${esc(JSON.stringify(target))}">${action} →</button>`;
+function spotlight(board, lead) {
+  if (!board?.episode_id || board.error) return '';
+  const status = { wait: '进行中', optional: '可选', done: '已交付' }[lead?.lane] || '建议先做';
+  const episode = `第 ${board.episode_seq} 集${board.episode_title ? ' · ' + esc(board.episode_title) : ''}`;
+  return `<section class="desk-lead" aria-label="分集制作建议">
+    <div class="desk-focus">
+      <span>${episode}</span>
+      <h2>${lead ? `${status} · ${esc(lead.category)}　${esc(lead.title)}` : '查看分集待办'}</h2>
+      <p>${lead?.note ? esc(lead.note) : '打开待办，核对本集变更与指派。'}</p>
+    </div>
+    <div class="desk-steps">
+      ${lead ? `<button class="btn primary" type="button" data-desk-lead="${esc(lead.group)}">${esc(lead.action)} →</button>` : ''}
+      <button class="btn sm" type="button" data-current-tasks="${board.episode_id}">本集待办</button>
+      <button class="btn sm" type="button" data-desk-list>分集清单 ↓</button>
+    </div></section>`;
 }
 
-function panel(tab, active, ov, stages, videoByEpisode, chip) {
+function panel(tab, active, ov, stages) {
   const { key, label } = tab;
   const stage = stages[key];
-  const byId = new Map(stage?.per_episode.map(s => [s.episode_id, s]));
-  const empty = '<li class="project-empty"><span>还没有分集</span>' +
-    (canVisit('writing') && store.can('doc:read') ? '<button type="button" class="btn sm" data-add-episode>打开分镜表</button>' : '') + '</li>';
-  const episodes = ov.per_episode.map(e => {
-    const row = byId.get(e.episode_id);
-    const video = videoByEpisode.get(e.episode_id);
-    const status = e.delivered ? '已交付' : e.preview_confirmed ? '预演已确认' : '未交付';
-    const name = `第 ${e.seq} 集${e.title ? ' · ' + esc(e.title) : ''}`;
-    return `<li data-project-episode="${e.episode_id}">
-      <div class="project-episode"><strong>${name}</strong>
-        ${row ? chip(row.status) : `<span class="chip ${e.delivered ? 'green' : 'gray'}">${status}</span>`}</div>
-      <div class="project-detail">${row
-        ? `<b>${fraction(row, key)}</b><span>${esc(row.note)}</span>`
-        : `<b>${video?.total ? '可用视频 ' + fraction(video, 'video') : '暂无分镜'}</b>
-          <span>${e.composition_versions ? '合成记录 ' + e.composition_versions + ' 版' : '尚未合成'}</span>`}</div>
-      <div class="project-actions">
-        <button type="button" class="btn sm${row ? '' : ' bridge'}" data-open-tasks="${e.episode_id}"
-          aria-label="查看第 ${e.seq} 集待办">查看待办</button>
-        ${row ? entryButton(row, tab) : ''}
-      </div></li>`;
-  }).join('');
+  const empty = '<ul><li class="project-empty"><span>还没有分集</span>' +
+    (canVisit('writing') && store.can('doc:read') ? '<button type="button" class="btn sm" data-add-episode>打开分镜表</button>' : '') + '</li></ul>';
   const note = key === 'deliver' ? '此处按项目目标的最新整片签字统计。进入交付中心核对质检、打包与历史清单。'
     : key === 'assets' ? '同一资产跨集只计一次，任一集缺少所需参考图即列为待补。'
     : key === 'review' ? '按当版可用视频统计。核对项仅含关联分集的作业，可在各集待办处理。'
-    : key === 'video' ? '各镜只看当前版本，旧版成功记录不计入可用视频。' : '';
+    : key === 'video' ? '按每镜当前版本统计。视频异常含失败、取消、待核对或产物不可读，与项目作业的当前失败数可能不同。' : '';
   return `<section class="card project-panel" role="tabpanel" data-project-panel="${key}"
       id="panel-${key}" aria-labelledby="tab-${key}" tabindex="0" ${active === key ? '' : 'hidden'}>
     ${ov.episodes ? '<div class="project-metrics">' + summary(stage, ov, stages) + '</div>' : ''}
     <div class="project-line"><h2>${key !== 'all' ? esc(label) + ' · 各集明细' : '各集进度'}</h2>
       <span>共 ${ov.episodes} 集 · ${ov.delivered_episodes} 集已交付</span></div>
     ${note ? `<p class="project-note">${note}</p>` : ''}
-    <ul>${episodes || empty}</ul>
+    ${ov.episodes ? '' : empty}
   </section>`;
 }
 
@@ -95,35 +83,47 @@ function costAside(stats) {
   </aside>`;
 }
 
-export function projectDesk(project, data, { chip, recovery, statistics }) {
-  const ov = data.overview;
-  const stages = projectStages(data);
-  const videoByEpisode = new Map(stages.video?.per_episode.map(s => [s.episode_id, s]));
-  const tabs = [{ key: 'all', label: '项目总览' }, ...data.stages.filter(s => labels[s.key])];
+export function deskModel(data) {
+  const tabs = [{ key: 'all', label: '项目总览' }, ...data.stages.filter(s => Object.hasOwn(labels, s.key))];
+  const lead = boardLead(data.board, data.overview.project_id, code => store.can(code));
+  return { tabs, stages: projectStages(data), ov: data.overview, board: data.board, lead };
+}
+
+export function projectDesk(project, data, { recovery, statistics, model = deskModel(data) }) {
+  const { tabs, stages, ov, board, lead } = model;
   const active = tabs.find(t => t.key === getParam('production'))?.key || 'all';
   const read = store.can('job:read');
   return `<section class="view on" data-project-desk="${project.id}">
     <div class="page-head"><h1>项目工作台</h1><p>${esc(project.name)} · 全项目</p>
-      <div class="right"><button type="button" class="btn" id="pb-reload">刷新进度</button></div></div>
+      <div class="right">
+        ${canVisit('projects') ? '<button type="button" class="btn sm" data-desk-to="projects">项目中心</button>' : ''}
+        <button type="button" class="btn sm" data-desk-to="overview">模块地图</button>
+        <button type="button" class="btn" id="pb-reload">刷新进度</button>
+      </div></div>
+    ${ov.episodes ? `<div class="desk-top">${spotlight(board, lead)}
+      ${recovery || (read ? `<section class="card job-recovery"><div class="recovery-line"><b>项目作业</b>
+        <span>${data.stats?.recovery ? '当前无失败或结果待核对' : '暂无作业异常统计'}</span></div></section>` : '')}
+    </div>` : recovery}
     <div class="project-tabs" role="tablist" aria-label="全项目生产阶段">
       ${tabs.map(({key, label}) => `<a id="tab-${key}" role="tab"
         href="#production${key === 'all' ? '' : '/' + key}" data-project-tab="${key}"
         ${key === 'all' ? '' : `data-stage-link="${key}"`}
         aria-controls="panel-${key}" aria-selected="${active === key}" tabindex="${active === key ? 0 : -1}">
         <strong>${esc(label)}</strong>
-        <span>${key === 'all' ? ov.episodes + ' 集' : fraction(stages[key], key)}</span></a>`).join('')}
+        <span>${key === 'all' ? ov.episodes + ' 集' : fraction(stages[key], key)}</span>
+        ${progressTrack(key === 'all' ? { done:ov.delivered_episodes, total:ov.episodes } : stages[key] || {})}</a>`).join('')}
     </div>
     <div class="prep-dashboard"${read ? '' : ' data-no-cost'}>
-      <div>${tabs.map(tab => panel(tab, active, ov, stages, videoByEpisode, chip)).join('')}${recovery}</div>
+      <div>${tabs.map(tab => panel(tab, active, ov, stages)).join('')}</div>
       ${read ? costAside(data.stats) : ''}
     </div>
     ${read ? `<details class="prep-summary card" id="project-stats"><summary>项目统计与费用明细</summary>${statistics}</details>` : ''}
   </section>`;
 }
 
-export function bindProjectDesk(root) {
+export function bindProjectDesk(root, model, chip) {
   const desk = root.querySelector('[data-project-desk]');
-  if (!desk) return;
+  if (!desk || !model) return;
   const tabs = [...desk.querySelectorAll('[data-project-tab]')];
   // 窄屏深链也应看得见当前标签，只移动标签栏自身。
   function reveal(tab) {
@@ -136,8 +136,21 @@ export function bindProjectDesk(root) {
     }
   }
   reveal(tabs.find(t => t.tabIndex === 0));
+  const user = store.user?.id;
+  const current = store.currentEpisodeId;
   const valid = () => desk.isConnected && Number(desk.dataset.projectDesk) === store.currentId
-    && !store.switchingProject && !store.pendingEpisodeWrite;
+    && user === store.user?.id && current === store.currentEpisodeId && !store.switchingProject && !store.pendingEpisodeWrite;
+  const jobs = desk.querySelector('.desk-top .recovery-line > b');
+  if (jobs && store.can('job:read')) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn xs';
+    button.textContent = '生成中心 →';
+    button.dataset.deskTo = 'generate';
+    jobs.after(button);
+  }
+  const showList = bindEpisodeList(desk, model.ov, model.stages, model.tabs, chip, valid);
+  showList(tabs.find(t => t.tabIndex === 0).dataset.projectTab);
   function select(tab) {
     if (!valid()) return;
     for (const item of tabs) {
@@ -148,6 +161,7 @@ export function bindProjectDesk(root) {
     }
     reveal(tab);
     const key = tab.dataset.projectTab;
+    showList(key);
     setParam('production', key === 'all' ? undefined : key);
     syncAddress('production', null, true);
   }
@@ -177,11 +191,16 @@ export function bindProjectDesk(root) {
       stats.querySelector('summary').focus({ preventScroll: true });
       stats.scrollIntoView({ block: 'start' });
     }
-    const li = btn.closest('[data-project-episode]');
-    if (!li || li.closest('[hidden]')) return;
-    const scope = { project_id: store.currentId, episode_id: Number(li.dataset.projectEpisode) };
-    if (btn.dataset.openTasks) gotoEntry({ module: 'production', param: 'tasks', ...scope });
-    if (btn.dataset.stageAction) gotoEntry({ ...JSON.parse(btn.dataset.entry), ...scope,
-      taskOrigin: desk.querySelector('[aria-selected="true"] strong').textContent });
+    if (btn.hasAttribute('data-desk-list')) {
+      const list = desk.querySelector('.desk-list');
+      list.querySelector('[aria-pressed=true]').focus({ preventScroll:true });
+      list.scrollIntoView({block:'start'});
+    }
+    if (btn.dataset.deskTo) gotoEntry({ module: btn.dataset.deskTo, project_id: store.currentId, projectJobs:true,
+      ...(btn.dataset.deskTo === 'generate' && current ? {
+        episode_id:current, taskOrigin:'项目作业', productionTab:getParam('production') || 'all',
+      } : {}) });
+
+    if (btn.dataset.deskLead && model.lead) openPlanStep(model.lead, store.currentId, model.board.episode_id);
   });
 }

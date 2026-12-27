@@ -127,7 +127,7 @@ def build(work, manifest, source, timeline, params, metrics):
         cues, _ = captions(timeline)
         for ext in options["subtitles"]:
             try:
-                text = subtitles.timed_text(cues, duration, vtt=ext == "vtt")
+                text = subtitles.timed_text(cues, subtitles.end_limit(metrics), vtt=ext == "vtt")
             except subtitles.SubtitleInvalid as exc:
                 raise CompositionInvalid(exc.message) from exc
             files.append(_write(archive, "subtitles/master." + ext, text, cues=len(cues)))

@@ -114,7 +114,6 @@
   .ml-center .mc-strip .mc-caliber{margin-left:0}
   .ml-scroll #repo-rows tr{grid-template-columns:minmax(0,1fr);gap:6px}
   .ml-scroll #repo-rows tr td:nth-child(n){grid-area:auto;text-align:left;justify-self:stretch}
-  .ml-scroll #repo-rows tr td:nth-child(4){display:none}
   .ml-scroll #repo-rows tr td:nth-child(3),.ml-scroll #repo-rows tr td:nth-child(5){display:inline-flex;gap:4px;flex-wrap:wrap}
   .ml-desk [data-lab-grid]{grid-template-columns:minmax(0,1fr)}
   .ml-desk [data-column]+[data-column]{border-left:0}

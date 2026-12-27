@@ -18,6 +18,7 @@ window.click = s => q(s).click();
 window.change = (s,value) => { q(s).value=value; q(s).dispatchEvent(new Event('change')); };
 """
 MUTATIONS = {
+    "seek": ("composition-review.js", "time:player.currentTime", "time:0", "成片送审保留播放位置"),
     "episode": ("views/composition.js", "e.id === store.currentEpisodeId", "false", "默认跟随当前集"),
     "version": ("views/review.js", "base_version: rev.base_version", "base_version: ''", "签字绑定预览版本"),
     "return": ("composition-review.js", "param: comp.id", "param: comp.id + 1", "回到原成片版本"),
@@ -44,7 +45,7 @@ def check(c, token, out=None):
     import worker
 
     def wait(condition, description, timeout=7):
-        assert bc.wait_for(c, condition, timeout), (description, c.eval("""[location.hash,
+        assert bc.wait_for(c, f"Boolean({condition})", timeout) is True, (description, c.eval("""[location.hash,
             q('#cp-modal-err')?.innerText,q('#cp-detail-host')?.innerText.slice(0,120),
             q('#job-review-detail')?.innerText.slice(0,120),window.__errs]"""))
         print("通过 ·", description, flush=True)
@@ -102,10 +103,25 @@ def check(c, token, out=None):
     assert worker.run_once("final-review") == jid
     wait(f"""!!q('[data-review-composition="{jid}"]') && q('.cp-video')?.readyState>=2
         && !q('[data-go-foley-review]')""", "普通成片无需刷新直接送审", timeout=12)
+    c.eval("q('.cp-video').currentTime=0.6")
+    wait("!q('.cp-video').seeking && Math.abs(q('.cp-video').currentTime-0.6)<0.04", "成片定位")
     screen("preview")
+    c.eval("""(() => {
+        const fetchOk=window.fetch;
+        window.fetch=(input,init)=>{
+            if(new URL(input.url||input, location.href).pathname.endsWith('/compositions') && (init?.method||'GET')==='GET'){
+                window.fetch=fetchOk;
+                return Promise.resolve(new Response('{}',{status:503}));
+            }
+            return fetchOk(input,init);
+        };
+    })()""")
     click(f'[data-review-composition="{jid}"]')
+    wait("visible(q('[data-rq-retry]')) && !q('[data-return-composition]')", "成片来源异常可重试")
+    click('[data-rq-retry]')
     wait(f"""location.hash==='#review/1/a{jid}' && q('#job-review-detail video')?.readyState>=2
         && !!q('[data-return-composition="{cid}"]')""", "成片对应的审核播放器就绪")
+    wait("Math.abs(q('#job-review-detail video').currentTime-0.6)<0.04", "成片送审保留播放位置")
     assert c.eval("q('#job-review-detail .cr-head').innerText.includes('待审核') && !q('[data-export-composition]')")
     wait("q('#job-review-detail .cr-head').getBoundingClientRect().top >= q('.topbar').getBoundingClientRect().bottom",
          "页头不遮挡成片版本和审核状态")
@@ -145,9 +161,13 @@ def check(c, token, out=None):
     # 签字后他人再排一版。当前按钮应定位刚才核对的旧版。
     newer = bc.api(uri, token, "POST", {"episode_id": eid})
     assert newer["id"] != cid
+    wait("q('#job-review-detail video')?.readyState>=1", "签字后原版就绪")
+    c.eval("q('#job-review-detail video').currentTime=1.2")
+    wait("!q('#job-review-detail video').seeking", "签字后定位")
     click('[data-return-composition]')
     wait(f"""location.hash==='#composition/0/a{cid}' && !!q('[data-composition-id="{cid}"] [data-export-composition="{cid}"]')
          && !!q('tr.sel [data-open-comp="{cid}"]')""", "回到原成片版本")
+    wait("Math.abs(q('.cp-video')?.currentTime-1.2)<0.04", "回到原版恢复复核位置")
     data = bc.api(f"/api/compositions/{cid}", token)
     with tempfile.TemporaryDirectory(prefix="fv-final-download-") as folder:
         c.cmd("Browser.setDownloadBehavior", behavior="allow", downloadPath=folder)

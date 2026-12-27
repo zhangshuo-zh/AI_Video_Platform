@@ -118,9 +118,7 @@ export async function loadSample(panel, slot, pid, signal) {
         out.textContent='读取文本…';
         if (item.size>262144) {out.textContent='长文本请查看作业详情';return;}
         try {
-          const res=await fetch(src,{signal});
-          if (!res.ok) throw new Error();
-          const text=await res.text();
+          const text=await api.artifactText(src,signal);
           if (n===request) out.textContent=text;
         } catch { if (n===request) out.textContent='文本已失效，请核对作业'; }
       } else {

@@ -82,7 +82,7 @@ export function bindComparison(host, pid, info, signal) {
     }
   }
   select.onchange = () => { current = key(routes[select.selectedIndex]); render(); };
-  host.querySelector('button').onclick = refresh;
+  controls.querySelector('button').onclick = refresh;
   refresh();
   return n => { if (count !== n) { count = n; render(); } };
 }

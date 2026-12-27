@@ -1,0 +1,96 @@
+/* 场景策略和验证记录共用同一组路由维度，面板内自适应。 */
+#mc-policies, #mc-validation {container-type:inline-size}
+#mc-policies .card-head, #mc-validation .card-head {flex-wrap:wrap;gap:10px;height:auto;min-height:52px}
+#mc-policies .mc-route-heading, #mc-policies .right, .mc-save-foot, .mc-route-guide-text, .mc-cand-tags, .mc-cand-actions, .mc-evidence-head {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0
+}
+.mc-route-heading .chip {white-space:normal}
+.mc-route-guide {padding:14px 18px;background:var(--panel-2);border-bottom:1px solid var(--line)}
+.mc-route-guide-text {font-size:13px;color:var(--ink-2)}
+.mc-route-guide-text b {color:var(--ink)}
+.mc-routes, .mc-evidence-kinds {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:10px 0}
+.mc-routes .mc-route, .mc-evidence-kinds button {
+  min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:4px;
+  padding:10px 12px;border-radius:10px;color:var(--ink);background:var(--panel);border:1px solid var(--line);
+  font:inherit;font-size:13px;cursor:pointer;text-align:left
+}
+.mc-routes button.mc-route:hover, .mc-evidence-kinds button:is(:hover,[aria-pressed="true"]) {
+  border-color:var(--accent);background:var(--accent-soft)
+}
+.mc-routes div.mc-route {cursor:default}
+.mc-route > span, .mc-evidence-kinds button {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px}
+.mc-route > span {color:var(--ink-2);font-size:12px}
+.mc-route small {font-size:12px;color:var(--ink-3)}
+.mc-route b {display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#mc-policies :is(.mc-policy-edits, #policy-error) {font-size:13px;overflow-wrap:anywhere}
+#mc-policies .mc-policy-edits {color:var(--accent)}
+#mc-policies #policy-error:not(:empty) {margin:12px 18px}
+#mc-policies #policy-error:empty, .mc-save-foot[hidden] {display:none}
+#mc-policies .is-edited .policy-scene-cell {color:var(--accent)}
+.mc-save-foot {justify-content:flex-end;background:var(--panel);padding:12px 16px;border-top:1px solid var(--line)}
+#mc-resolve-body {overflow-wrap:anywhere}
+.mc-cand-summary {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;margin:0;background:var(--panel-2);border-radius:12px;padding:12px;font-size:13px}
+.mc-cand-summary dt {color:var(--ink-3)}
+.mc-cand-summary dd {margin:0}
+.mc-cand-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px;margin:12px 0;padding:0;list-style:none}
+.mc-cand-list > li {min-width:0;display:flex;flex-direction:column;gap:7px;padding:12px;border:1px solid var(--line);border-radius:12px}
+.mc-cand-actions {margin-top:auto}
+.mc-route-warning {color:var(--warn);background:var(--warn-soft);padding:10px;border-radius:8px}
+.mc-cand-blockers {font-size:13px;color:var(--ink-2);line-height:1.65}
+.mc-cand-blockers summary {cursor:pointer;color:var(--ink);font-weight:600}
+.mc-cand-blockers ul {padding-inline-start:18px}
+.mc-cand-blockers li + li {margin-top:5px}
+#mc-validation {scroll-margin-top:12px}
+.mc-val-scope {display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));gap:8px;padding:14px 18px 10px}
+#mc-validation .mc-val-scope :is(.ctl,.fv-pick,.fv-pick-btn) {min-width:0;max-width:100%;width:100%;height:var(--ops-field-size,34px)}
+#mc-evidence {padding:4px 18px 0}
+.mc-evidence-head {font-size:13px}
+.mc-evidence-head .btn {margin-inline-start:auto}
+#mc-evidence p.hint {margin:6px 0}
+.mc-evidence-kinds button {flex-direction:row;align-items:center;background:var(--panel-2)}
+.mc-evidence-kinds button .chip {margin:0}
+#mc-val-rows .mc-val-detail-cell.is-open .t-desc {display:block;white-space:pre-wrap;max-height:none;overflow:visible}
+#mc-val-rows [data-val-expand] {font-size:12px;margin-top:4px}
+@container (max-width:760px) {
+  .mc-routes, .mc-evidence-kinds {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .mc-val-scope {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mc-val-scope > :first-child {grid-column:1/-1}
+  .mc-route-guide, .mc-val-scope, #mc-evidence {padding-inline:12px}
+}
+@container (max-width:460px) {
+  .mc-routes, .mc-evidence-kinds {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mc-routes button:last-child:nth-child(odd), .mc-evidence-kinds button:last-child:nth-child(odd) {grid-column:1/-1}
+  .mc-routes .mc-route, .mc-evidence-kinds button {padding:8px}
+  #mc-policies .right, #mc-validation .right {margin-inline-start:0}
+}
+
+/* 缺来源的旧要求可能比当前清单多，不能挤入相邻的建议轨选择器。 */
+#mc-policies .mc-req-group {display:flex;flex-wrap:wrap;white-space:normal;min-width:0;max-width:100%}
+#mc-policies .mc-req-tag, #mc-policies .mc-req-pill {max-width:100%;overflow-wrap:anywhere}
+#mc-policies .impossible .mc-req-pill {opacity:1;cursor:pointer;text-decoration:none;color:var(--warn);background:var(--warn-soft)}
+#mc-policies .policy-status-wrap {flex-wrap:wrap}
+#mc-val-rows .mc-val-detail-cell:not(:has([data-val-expand])) .t-desc {display:block;overflow:visible}
+@container (max-width:460px) {
+  #mc-validation .mc-val-filterbar > :is(select.ctl,.fv-pick) {flex-basis:calc(50% - 8px)}
+  #mc-validation .mc-val-filterbar > #mc-val-reset {margin-inline-start:auto}
+}
+
+#mc-evidence[aria-busy=true] {opacity:.68}
+#mc-policies .mc-route-defaults button {display:none}
+@container (min-width:335px) {
+  :is(#mc-policies, #mc-validation) .card-head .right {width:auto;margin-inline-start:auto}
+}
+@container (max-width:535px) {
+  #mc-policies .mc-route-defaults button {display:inline-flex;margin-inline-start:auto}
+  #mc-policies .mc-route-defaults:has([aria-expanded=false]) + .mc-routes {display:none}
+  #mc-policies .mc-route-defaults {margin-bottom:8px}
+  #mc-policies .mc-route-heading {display:contents}
+  #mc-policies .card-head .right {width:auto;margin-inline-start:auto}
+  #mc-policies .mc-route-heading .chip {order:3}
+  .mc-route-guide {padding-block:10px}
+}
+
+/* 平板上最长的“目标机基准”也与相邻状态一起换行。 */
+@container (min-width:461px) and (max-width:980px) {
+  .mc-evidence-kinds button {flex-direction:column;align-items:flex-start;justify-content:center}
+}

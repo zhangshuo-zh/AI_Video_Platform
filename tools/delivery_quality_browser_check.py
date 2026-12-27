@@ -37,6 +37,18 @@ def check(c, token, out):
     url = f"/api/compositions/{comp['id']}/quality"
     bc.api("/api/context", token, "PUT", {"project_id": pid, "episode_id": eid})
     bc.viewport(c, 1440, 930)
+    # 首次加载时版本列表先出现，质检与审核必须等本版来源校验完成。
+    bc.mc.go(c, bc.BASE + "/#delivery")
+    wait("!!window.releaseDesk && !!q('[data-quality-open]')")
+    assert c.eval("q('[data-quality-open]').disabled && q('[data-ship-review]').disabled"), "未就绪的交付入口"
+    c.eval("window.releaseDesk()")
+    wait("visible(q('[data-ship-review]'))")
+    click("[data-quality-open]")
+    wait("visible(q('.dq-intro'))")
+    assert c.eval("window.qcPosts") == 0
+    click("[data-dq-close]")
+    wait("q('.dq-dialog').hidden")
+    print("通过 · 交付台慢响应期间禁用入口，就绪后首次点击打开质检且不提交")
     bc.mc.go(c, bc.BASE + "/#composition")
     click("[data-quality-cut]")
     wait("q('.cp-video')?.readyState>=2")
@@ -115,6 +127,7 @@ def check(c, token, out):
 
 
 MUTATIONS = {
+    "ready": ('data-quality-open aria-haspopup="dialog" disabled', 'data-quality-open aria-haspopup="dialog"', "未就绪的交付入口"),
     "time": ("seekMedia(player, startMs / 1000, signal)", "seekMedia(player, 0, signal)", "黑场定位毫秒"),
     "draft": ("`交付质检 · ${f.title} · ${f.detail} `", "'丢失'", "质检问题草稿"),
 }
@@ -125,12 +138,17 @@ if __name__ == "__main__":
     parser.add_argument("--mutation", choices=MUTATIONS)
     args = parser.parse_args()
     change = MUTATIONS.get(args.mutation)
-    patch = bc.mutated_frontend("js/delivery-quality.js", *change[:2]) if change else nullcontext()
+    target = "js/views/delivery.js" if args.mutation == "ready" else "js/delivery-quality.js"
+    patch = bc.mutated_frontend(target, *change[:2]) if change else nullcontext()
     recorder = bc.FORM_RECORDER + """
     window.qcPosts=0;
     const send=window.fetch;
     window.fetch=(u,i)=>{
       if (i?.method==='POST' && String(u).endsWith('/quality')) window.qcPosts++;
+      if (location.hash.startsWith('#delivery') && !window.releaseDesk &&
+          String(u).endsWith('/delivery')) {
+        return new Promise(resolve=>{ window.releaseDesk=resolve; }).then(()=>send(u,i));
+      }
       return send(u,i);
     };"""
     with patch as frontend, bc.isolated_browser(recorder, frontend=frontend) as (browser, session):

@@ -4,6 +4,8 @@ import { setEditSession } from '../edit-session.js';
 import { issuePanelHtml, bindReviewIssues } from '../review-issues.js';
 import { artifactPreview, mediaPicker, reviewMediaIndex } from '../review-media.js';
 import { bindPlayback, seekMedia } from '../media-playback.js';
+import { frameTools, bindFrameTools } from '../review-transport.js';
+import { preparation } from './preparation.js';
 import { trackLayout } from '../ui/track-layout.js';
 import { subjects, cueTime, cueLabel } from '../ui/review-cues.js';
 import { sourceTools, bindReviewSources } from './review-sources.js';
@@ -19,6 +21,7 @@ function transport(editable) {
       <output data-rv-time></output>
       ${editable ? `<button class="btn xs" data-rv-in>区间起点</button><span data-rv-range></span>` : ''}
     </div>
+    ${frameTools()}
     ${editable ? `<div class="rv-tools rv-add"><strong>添加批注</strong>
       ${Object.entries(subjects).map(([k,v])=>`<button class="btn sm" disabled data-rv-note="${k}">${v}</button>`).join('')}
     </div>` : ''}
@@ -27,14 +30,22 @@ function transport(editable) {
 
 export function reviewStage(target,queue,{signPanel,findings,canSign}) {
   const good = reviewMediaIndex(target)>=0;
-  const panel = issuePanelHtml(target,{expanded:true});
-  return `<div class="rv-stage">
-    <section class="rv-viewer">
+  const classic = !preparation();
+  const panel = issuePanelHtml(target,{expanded:!classic});
+  return `<div class="rv-stage${classic ? ' cr-layout' : ''}">
+    <section class="rv-viewer${classic ? ' cr-preview' : ''}">
       ${mediaPicker(target)}
       ${good ? `${sourceTools(target,queue)}
         <div data-rv-screen>
           <div data-issue-screen>${artifactPreview(target,true)}</div><div hidden data-rv-other></div>
+          <span data-rv-divider aria-hidden="true" title="左右拖动分界线"></span>
         </div>
+        <div class="rv-strip" hidden data-rv-wipe>
+          <span>A</span><input type="range" min="0" max="100" value="50" aria-label="滑动分界线，对照 A 和 B"><span>B</span>
+        </div>
+        <div class="rv-media-meta"><span data-rv-a-meta></span><span data-rv-b-meta></span></div>
+        <div class="rv-retry" hidden role="alert">审核文件加载失败，请核对文件和浏览器支持的格式。
+          <button type="button" class="btn sm" data-rv-retry>重新加载</button></div>
         ${target.capability==='video' ? transport(panel && canSign) : ''}
         <div class="hint" role="status" data-rv-message></div>
         ${panel}` : '<p class="hint">请选择可用的审核文件。</p>'}
@@ -83,15 +94,17 @@ export function bindReviewStage(host,target,queue,{signal,initialId,updateQueue,
     }
     if (play) play.textContent='播放';
   }
+  const frames=player && bindFrameTools(host,player,signal);
   const sources=bindReviewSources(host,target,queue,{signal,message,reset,progress:()=>{if (player) progress();}});
   function updateControls(){
     for (const btn of all('[data-rv-note],[data-rv-in]')) btn.disabled=!editable || editing || !duration;
     for (const btn of all('[data-rv-cue],[data-rv-play],[data-rv-step],[data-rv-seek]')) btn.disabled=editing || !duration;
-    for (const box of [host.closest('.rv-desk')?.querySelector('.rv-rail'),...all('.rv-versions,.rv-monitor,.rv-check,.rv-details,.review-file-picker')]) {
+    for (const box of [host.closest('.rv-desk')?.querySelector('.rv-rail'),...all('.rv-versions,.rv-monitor,.rv-check,.rv-details,.review-file-picker,.rv-retry')]) {
       if (box) box.inert=editing;
     }
     const desk=host.closest('.rv-desk');
     desk?.classList.toggle('rv-editing',editing);
+    q('.rv-stage').classList.toggle('rv-editing',editing);
     const work=desk?.querySelector('#review-issue-work');
     if (work) work.disabled=editing;
   }
@@ -123,17 +136,17 @@ export function bindReviewStage(host,target,queue,{signal,initialId,updateQueue,
     scrub.value=String(now());
     q('[data-rv-time]').textContent=cueTime(now())+' / '+cueTime(duration);
     play.textContent=player.paused ? (sources.linked()?'联播':'播放') : '暂停';
+    frames();
   }
   function metadata(){
-    duration=Number.isFinite(player.duration) ? Math.floor(player.duration*1000) : 0;
+    duration=!player.error && Number.isFinite(player.duration) ? Math.floor(player.duration*1000) : 0;
     scrub.max=String(duration);
     marks(rail,rows,duration);
     progress();
     updateControls();
   }
-  for (const event of ['durationchange','loadedmetadata']) player.addEventListener(event,metadata,{signal});
+  for (const event of ['durationchange','loadedmetadata','emptied','error']) player.addEventListener(event,metadata,{signal});
   for (const event of ['play','pause','seeked','timeupdate']) player.addEventListener(event,progress,{signal});
-  player.addEventListener('error',()=>message('视频加载失败，请核对文件和浏览器支持的编码。'),{signal});
   const seek=ms=>{player.pause();seekMedia(player,ms/1000,signal);progress();};
   scrub.oninput=()=>seek(Number(scrub.value));
   for (const b of all('[data-rv-step]')) b.onclick=()=>seek(now()+Number(b.dataset.rvStep));

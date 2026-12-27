@@ -8,7 +8,7 @@
      否则测试文档会被 git 提交进真正的稿子目录（conftest 里就写了这条教训）。
 
 一次真付费调用都不发：
-  发起弹窗那几条只测**提交前**的读与拒（云端没勾确认 ⇒ 422，钱一分没花）；
+  发起弹窗那几条只测**提交前**的读与拒（云端没勾确认 ⇒ 前端拦截，钱一分没花）；
   步骤与签字用一个**直接造好的运行**走真队列之外的路径——
   `agents.tick()` 在本脚本进程里调，与 worker 调的是同一个函数。
   "真模型算出的计划"不靠这条浏览器验收冒充，它记在交付报告里。
@@ -97,8 +97,8 @@ def prepare_env():
     os.environ["FASTVIDEO_FILES"] = str(TMP / "files")
     os.environ["FASTVIDEO_JOBS"] = str(TMP / "jobs")
     os.environ["FASTVIDEO_WORKSPACE"] = str(TMP / "workspace")
-    # 有现役库就复制副本；没有（CI 的干净 runner）就从迁移起一个并建 admin。
-    H.prepare_backend_db(TMP / "platform.db")
+    # 总是从迁移起空库并建 admin，避免依赖本机数据与密钥。
+    H.prepare_backend_db(TMP / "platform.db", copy_live=False)
 
 
 def mint_admin_session():
@@ -202,12 +202,34 @@ def wait_server():
     H.wait_http(f"{BASE}/api/health")
 
 
+def wait_ready(cdp, condition, timeout=10):
+    """只等本次操作产生的节点。超时直接报错，避免在空页或上一屏上继续签字。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cdp.eval(f"Boolean({condition})") is True:
+            return
+        time.sleep(.05)
+    state = cdp.eval("[location.hash, document.readyState, "
+                     "document.querySelector('.view.on h1')?.innerText, window.__agErrors]")
+    raise AssertionError(f"待测页面未就绪 {condition}，当前 {state}")
+
+
 def go(cdp, url):
-    """换页必须整页重载：应用只在启动时读一次 location.hash（同模型中心那条教训）。"""
+    """从空白文档进入目标深链，避免同页 hash 切换和强制重载同时请求。"""
+    errors = cdp.eval("window.__agErrors || []")
+    if errors:
+        raise AssertionError(f"切页前有未处理的页面异常 {errors}")
+    route = url.split('#', 1)[1]
+    anchor = {
+        'agents': '[data-open-run]', 'agents/0': '[data-open-run]',
+        'agents/1': '.ag-tools-table', 'review/2': '[data-open-action]',
+        'production': '#pb-agent-audit',
+    }[route]
+    cdp.cmd("Page.navigate", url="about:blank")
+    wait_ready(cdp, "location.href === 'about:blank' && document.readyState === 'complete'")
     cdp.cmd("Page.navigate", url=url)
-    time.sleep(0.5)
-    cdp.cmd("Page.reload", ignoreCache=True)
-    time.sleep(1.6)
+    wait_ready(cdp, "document.readyState === 'complete' && "
+               f"document.querySelector({json.dumps('.view.on ' + anchor)})")
 
 
 def main():
@@ -233,6 +255,7 @@ def main():
         cdp.cmd("Page.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)
         cdp.cmd("Network.enable")
+        cdp.cmd("Network.setCacheDisabled", cacheDisabled=True)
         cdp.cmd("Network.setCookie", name="fv_session", value=token,
                 url=BASE, path="/", httpOnly=True)
         cdp.cmd("Runtime.enable")
@@ -288,19 +311,19 @@ def main():
         tpl_count = P.eval_js(cdp, "document.querySelectorAll('.view.on [data-ag-tpl]').length")
         check("总览渲染六张快捷制片任务模板卡", tpl_count == 6, f"{tpl_count} 张")
         P.eval_js(cdp, "document.querySelector('.view.on [data-ag-tpl]')?.click()")
-        time.sleep(1.8)
+        wait_ready(cdp, "document.querySelector('#ag-modal:not([hidden]) #ag-goal')?.value")
         tpl_goal = P.eval_js(cdp, "document.querySelector('#ag-modal:not([hidden]) #ag-goal')?.value || ''")
         check("点击快捷任务模板直接弹窗并预填任务目标",
               len(tpl_goal or "") >= 10, (tpl_goal or "")[:36])
         cdp.cmd("Input.dispatchKeyEvent", type="keyDown", key="Escape",
                 code="Escape", windowsVirtualKeyCode=27)
-        time.sleep(0.5)
+        wait_ready(cdp, "!document.querySelector('#ag-modal:not([hidden])')")
         run_rows = P.eval_js(cdp, "[...document.querySelectorAll('[data-open-run]')].length")
         check("造出来的运行出现在列表里", isinstance(run_rows, int) and run_rows >= 1,
               f"{run_rows} 行")
         # 工作台直接行内展开该条运行，无需跨页跳
         P.eval_js(cdp, "document.querySelector('[data-open-run]').click()")
-        time.sleep(2.0)
+        wait_ready(cdp, "document.querySelector('tr.ag-detail-row #ag-run-detail table')")
         active_chip = P.eval_js(cdp, "document.querySelector('.view.on .sub-chip.blue')?.textContent?.trim() || ''")
         jumped_detail = P.eval_js(cdp, "document.querySelector('tr.ag-detail-row #ag-run-detail')?.innerText || ''")
         check("工作台点详情直接在行内展开",
@@ -332,7 +355,7 @@ def main():
         check("有「去模型中心」的跳转而不是第二个配置表单",
               P.has(cdp, "[data-goto-models]") and "新建智能体" not in body)
         P.click(cdp, "[data-goto-models='policy']")
-        time.sleep(0.8)
+        wait_ready(cdp, "document.querySelector('.view.on .policy-table')")
         hash_after = P.eval_js(cdp, "location.hash")
         check("点「场景调用策略 →」真的落到模型中心·调用策略页",
               hash_after == "#models/2", str(hash_after))
@@ -348,7 +371,7 @@ def main():
         check("运行列表有详情按钮", isinstance(detail_btns, list) and detail_btns,
               f"{len(detail_btns or [])} 条")
         P.eval_js(cdp, "document.querySelector('[data-open-run]').click()")
-        time.sleep(2.0)
+        wait_ready(cdp, "document.querySelector('tr.ag-detail-row #ag-run-detail table')")
         detail = P.eval_js(cdp, "document.querySelector('tr.ag-detail-row #ag-run-detail')?.innerText || ''")
         check("详情里第一步显示成功、第二步显示等你审批",
               "成功" in detail and "等你审批" in detail, detail[:60].replace("\n", " "))
@@ -374,22 +397,76 @@ def main():
         action_rows = P.eval_js(cdp, "document.querySelectorAll('[data-open-action]').length")
         check("待批动作列出了那一步", isinstance(action_rows, int) and action_rows >= 1,
               f"{action_rows} 行")
+        # 在隔离账号的浏览器里暂时撤掉展示权限，签字接口仍保持真实鉴权。
+        cdp.eval("""(async () => {
+          const {store}=await import('/js/store.js');
+          window.appStore=store; window.initialPermissions=store.permissions;
+          store.permissions=store.permissions.filter(p=>p!=='review:sign');
+        })()""")
+        P.click(cdp, '[data-open-action]')
+        wait_ready(cdp, "document.querySelector('#action-detail .kv')")
+        check("只读状态保留审批证据，不能输入批注或签字",
+              not P.has(cdp, '#action-detail [data-sign],#action-note')
+              and '参数指纹' in P.text_of(cdp, '#action-detail'))
+        cdp.eval("appStore.permissions=initialPermissions")
+        P.click(cdp, '[data-open-action]')
+        wait_ready(cdp, "!document.querySelector('#action-detail')")
         P.eval_js(cdp, "document.querySelector('[data-open-action]').click()")
-        time.sleep(2.0)
+        wait_ready(cdp, "document.querySelector('#action-detail [data-sign=approved]')")
         card = P.eval_js(cdp, "document.querySelector('#action-detail')?.innerText || ''")
         check("审批卡把参数、送出去什么、怎么验收、有效期四样摊开",
               all(k in card for k in ("往外送什么", "怎么验收", "参数指纹")),
               card[:70].replace("\n", " "))
         check("审批卡明写批准绑的是参数指纹",
               "指纹" in card and ("作废" in card or "失效" in card))
-        P.eval_js(cdp, "[...document.querySelectorAll('#action-detail [data-sign]')]"
-                       ".find(b => b.dataset.sign === 'approved')?.click()")
-        time.sleep(2.2)
+        for width in [320, 390, 834]:
+            cdp.cmd("Emulation.setDeviceMetricsOverride", width=width, height=844,
+                    deviceScaleFactor=1, mobile=width < 500)
+            fits = cdp.eval("""(() => {
+              const els=[...document.querySelectorAll(
+                '.ops-action-list .table-wrap,#action-detail,#action-detail code,#action-detail [data-sign]')];
+              return els.length>=6 && els.every(el=>{
+                const rect=el.getBoundingClientRect();
+                return rect.left>=-1 && rect.right<=innerWidth+1 && rect.width>0 &&
+                  el.scrollWidth<=el.clientWidth+1;
+              });
+            })()""")
+            check(f"审批表、指纹和三个决策按钮在 {width}px 内完整显示", fits)
+        cdp.cmd("Emulation.clearDeviceMetricsOverride")
+        # 只拦第一条模拟故障。之后所有签字都走真实的本机隔离库。
+        cdp.eval("""(() => {
+          const send=window.fetch;
+          window.signPosts=[];
+          window.fetch=(url,init)=>{
+            if (new URL(url.url||url,location.href).pathname.endsWith('/review-sign')){
+              signPosts.push(JSON.parse(init.body).decision);
+              if(signPosts.length===1)return Promise.resolve(new Response(JSON.stringify({detail:'模拟签字失败'}),{status:422}));
+            }
+            return send(url,init);
+          };
+          const note=document.querySelector('#action-note');
+          note.value='隔离测试批注';note.dispatchEvent(new Event('input'));
+          document.querySelector('[data-sign=approved]').click();
+        })()""")
+        wait_ready(cdp, "document.querySelector('#action-err:not([hidden])')")
+        check("签字失败保留批注，恢复三种操作并且不展示成功回执",
+              cdp.eval("""document.querySelector('#action-note').value==='隔离测试批注'
+                  && document.querySelectorAll('#action-detail [data-sign]:enabled').length===3
+                  && !document.querySelector('#view-root .bar.ok')"""))
+        locked = cdp.eval("""(() => {
+          const approve=document.querySelector('#action-detail [data-sign=approved]');
+          approve.click(); approve.click();
+          document.querySelector('#action-detail [data-sign=rejected]').click();
+          return Array.from(document.querySelectorAll('#action-detail [data-sign],#action-note,[data-open-action]')).every(x=>x.disabled);
+        })()""")
+        wait_ready(cdp, "document.querySelector('#view-root .bar.ok:not([hidden])') && "
+                   "!document.querySelector('#action-detail [data-sign]')")
+        check("同一次操作连按批准和驳回只发送一次签字", locked and
+              cdp.eval("signPosts") == ['approved','approved'])
         # 签字回执必须显示出来（2026-11-07 修的那处「界面没做到它说的那句话」）。
         # 原来服务端回的 note 一个字都没被显示：`run()` 只在失败时说话，
         # 人签完只看到列表刷新，不知道成没成、接下来等什么。
-        # 回执画在**这一栏顶部**（签完那一步就离开待批队列，详情卡整块消失，
-        # 写进卡片等于"签成了，但你看不到它说的话"）。
+        # 下一拍前仍可重开同一步，签字成功先收起详情，回执放在列表上方。
         receipt = P.eval_js(cdp, "(() => { const e = document.querySelector('#view-root .bar.ok');"
           "return e && !e.hidden ? e.className + '|' + e.textContent.trim() : ''; })()") or ""
         check("签完把服务端的回执显示出来了（成功样式，不是错误条）",
@@ -398,16 +475,36 @@ def main():
         check("回执里说清了接下来会发生什么（下一拍执行，不是立刻）",
               "下一拍" in str(receipt) or "执行" in str(receipt), f"回执「{receipt}」")
         signed = P.eval_js(cdp, "document.querySelector('#action-detail')?.innerText || ''")
-        check("签完这一卡收掉了（步骤不再出现在等人批那一列）",
-              "等你审批" not in signed or "没有" in signed or signed == "",
+        check("签完这一卡收掉了（下一拍前仍可重开）",
+              ("等你审批" not in signed or "没有" in signed or signed == "")
+              and not P.has(cdp, '#action-detail') and P.has(cdp, '[data-open-action]'),
               signed[:60].replace("\n", " "))
+        step_id = int(cdp.eval("document.querySelector('[data-open-action]').dataset.openAction"))
+        for previous, key, label in [('批准','rejected','驳回'),('驳回','returned','退回'),('退回','approved','批准')]:
+            P.click(cdp,'[data-open-action]')
+            wait_ready(cdp, "document.querySelector('#action-detail [data-sign=approved]')")
+            detail = P.text_of(cdp, '#action-detail')
+            check(f"重新打开能看到本人的上一次结论 · {previous}",
+                  f'本人 · {previous}' in detail and '更新本次参数' in detail)
+            P.click(cdp, f'#action-detail [data-sign={key}]')
+            wait_ready(cdp, "document.querySelector('#view-root .bar.ok:not([hidden])') && "
+                       "!document.querySelector('#action-detail')")
+            flash = P.text_of(cdp,'#view-root .bar.ok')
+            record = api_get(f"/api/agent-steps/{step_id}/review",token)
+            check(f"允许主动改判 · {label}，相同指纹仅保留一个有效结论、尚未执行",
+                  f'本人{label}' in flash and (key=='approved' or '批准已记下' not in flash)
+                  and record['step']['status']=='awaiting_approval'
+                  and len(record['signed'])==1 and record['signed'][0]['decision']==key
+                  and record['signed'][0]['signed_by']==admin['id'], flash)
+        check("整段操作只有一次模拟失败和四次主动落笔",
+              cdp.eval("signPosts")==['approved','approved','rejected','returned','approved'])
 
         # 由脚本进程调一次 tick（与 worker 调的是同一个函数），再看页面
         import agents
         agents.tick()
         go(cdp, f"{BASE}/#agents")
         P.eval_js(cdp, "document.querySelector('[data-open-run]').click()")
-        time.sleep(2.0)
+        wait_ready(cdp, "document.querySelector('#ag-run-detail table')")
         after = P.eval_js(cdp, "document.querySelector('#ag-run-detail')?.innerText || ''")
         check("批准后由推进节拍执行，页面第二步变成成功",
               "等你审批" not in after and after.count("成功") >= 2,
@@ -421,7 +518,8 @@ def main():
         # ---------- 发起弹窗：只测提交前的读与拒 ----------
         go(cdp, f"{BASE}/#agents")
         P.eval_js(cdp, "document.querySelector('[data-ag-new]')?.click()")
-        time.sleep(1.6)
+        wait_ready(cdp, "document.querySelector('#ag-modal:not([hidden]) #ag-valid option') && "
+                   "document.querySelector('#ag-route')?.innerText.includes('写清楚')")
         check("发起弹窗能打开", P.has(cdp, "#ag-modal:not([hidden])"))
         # 审批有效期四档都得在，默认那一档要和服务端说的一致（2026-11-07 修）。
         # 原来弹窗只摆一档写死的「24 小时」，而接口明明给了四档。
@@ -445,7 +543,7 @@ def main():
         P.eval_js(cdp, "(() => { const g = document.querySelector('#ag-goal');"
                        "g.value = '盘点这一集缺哪些资产';"
                        "g.dispatchEvent(new Event('input')); return 1; })()")
-        time.sleep(2.0)
+        wait_ready(cdp, "document.querySelector('#ag-route')?.innerText.includes('算这次计划会走')")
         route_line2 = P.eval_js(cdp, "document.querySelector('#ag-route')?.innerText || ''")
         check("填了目标就念出会走哪条轨、往外送什么、按什么计价",
               "算这次计划会走" in route_line2 and "不外发" in route_line2
@@ -455,7 +553,7 @@ def main():
             check("云端那一档必须勾确认才放行",
                   P.eval_js(cdp, "!document.querySelector('#ag-cloud').checked"))
             P.eval_js(cdp, "document.querySelector('[data-ag-submit]').click()")
-            time.sleep(1.8)
+            wait_ready(cdp, "document.querySelector('#ag-modal-err:not([hidden])')?.innerText")
             err = P.eval_js(cdp, "document.querySelector('#ag-modal-err')?.innerText || ''")
             check("没勾确认时发起被拒且原话可见（一分钱没花）",
                   "确认" in err, err[:70])
@@ -464,14 +562,14 @@ def main():
         # Escape 关掉弹窗（与前几轮同一套危险确认标准）
         cdp.cmd("Input.dispatchKeyEvent", type="keyDown", key="Escape",
                 code="Escape", windowsVirtualKeyCode=27)
-        time.sleep(0.6)
+        wait_ready(cdp, "!document.querySelector('#ag-modal:not([hidden])')")
         check("Escape 能关发起弹窗",
               P.eval_js(cdp, "document.querySelector('#ag-modal')?.hidden !== false"))
 
         # ---------- P3：从项目工作台一键唤起智能体巡检并预填上下文 ----------
         go(cdp, f"{BASE}/#production")
         P.eval_js(cdp, "document.querySelector('#pb-agent-audit')?.click()")
-        time.sleep(2.2)
+        wait_ready(cdp, "document.querySelector('#ag-modal:not([hidden]) #ag-goal')?.value")
         p3_hash = P.eval_js(cdp, "location.hash")
         p3_goal = P.eval_js(cdp, "document.querySelector('#ag-modal:not([hidden]) #ag-goal')?.value || ''")
         check("项目工作台点「智能体巡检」直达智能体中心工作台并自动弹出预填弹窗",
@@ -479,7 +577,7 @@ def main():
               f"hash={p3_hash}｜goal={(p3_goal or '')[:26]}")
         cdp.cmd("Input.dispatchKeyEvent", type="keyDown", key="Escape",
                 code="Escape", windowsVirtualKeyCode=27)
-        time.sleep(0.4)
+        wait_ready(cdp, "!document.querySelector('#ag-modal:not([hidden])')")
 
         # ---------- 窄屏与整页无异常 ----------
         go(cdp, f"{BASE}/#agents/0")

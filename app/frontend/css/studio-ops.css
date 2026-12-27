@@ -1,0 +1,65 @@
+/* 管理工作区按列和行组织。薄荷标记当前上下文，杏金只给有待保存的改动。 */
+.take.ops-settings [data-jump-user]{margin-inline-start:auto}
+.take.ops-settings .table-wrap:has(> .perm-matrix){scroll-padding-top:118px}
+.take.ops-settings .perm-matrix th small{display:block;font-size:12px;line-height:1.5;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.take.ops-settings .perm-matrix th:has(.primary),
+.take.ops-settings .perm-matrix tbody tr td.ops-modified{background:var(--accent-soft);color:var(--accent)}
+.take.ops-settings .perm-matrix th:has(.primary) small{color:inherit;font-weight:650}
+.take.ops-settings .perm-matrix td.ops-modified{box-shadow:inset 3px 0 var(--accent)}
+.take.ops-settings .perm-matrix input{accent-color:var(--take-signal)}
+.take.ops-settings #mc-runtime-paths tr[data-locked=false]{box-shadow:inset 3px 0 var(--take-signal)}
+.take.ops-settings .ops-write-path{display:block;flex-basis:100%;color:var(--take-signal);font-size:12px}
+.take.ops-settings #mc-runtime-paths code{font-variant-ligatures:none;color:var(--ink-2)}
+
+/* 统计入口保持可见、可聚焦。小屏将拆分数字放入现有口径详情。 */
+.take.ml-center .mc-strip .st b{font-size:18px;font-variant-numeric:tabular-nums}
+.take.ml-center .mc-strip .st[data-stlink] b{color:var(--take-signal)}
+.take.ml-center .ops-stats-detail{display:none}
+.take.ml-center :is(tr.slot,tr.policy):focus-within{background:var(--take-tint);box-shadow:inset 3px 0 var(--take-signal)}
+.take.ml-center .mc-slot-table tr.slot:has([data-f=default]:checked) .t-strong,
+.take.ml-center .mc-slot-table tr.slot [data-f=provider],
+.take.ml-center .policy-scene-cell b{color:var(--take-signal);font-weight:650}
+.take.ml-center .ops-offline{display:block;white-space:normal;color:var(--accent);line-height:1.5}
+.take.ml-center .ad-sec-tab.on{background:var(--take-tint);color:var(--take-signal);border-color:transparent}
+.take.ml-center #repo-count{color:var(--ink-2);font-variant-numeric:tabular-nums}
+@media(max-width:860px){
+  .take.ml-center .mc-strip{align-items:center;gap:2px 8px;padding:6px 10px}
+  .take.ml-center .mc-strip .st{padding:0;align-items:center;gap:2px 6px;flex-wrap:wrap}
+  .take.ml-center .mc-strip .st + .st::before,.take.ml-center .mc-strip .st > :is(.hint,span.chip){display:none}
+  .take.ml-center .mc-strip .mc-caliber summary{display:flex;align-items:center;justify-content:center}
+  .take.ml-center .ops-stats-detail{display:block}
+  .take.ml-center .ml-library .card-head{padding:6px 12px;gap:4px 8px}
+  .take.ml-center .ml-library .card-head .right{gap:6px;width:auto}
+  .take.ml-center .card-head:has(#save-policies) .chip{order:1}
+  .take.ml-center .ad-sec-tabs{gap:4px;margin-bottom:10px}
+  .take.ml-center .ad-sec-tab{padding-inline:6px;gap:4px}
+}
+@media(min-width:560px) and (max-width:860px){
+  .take.ml-center .mc-strip{grid-template-columns:repeat(3,1fr) auto auto}
+  .take.ml-center .mc-strip .mc-caliber:not([open]){grid-column:auto}
+}
+
+/* 任务入口沿用审批语义色。模板说明与通道要求各占一行。 */
+.take.ops-agents .ag-tpl-item{grid-template-rows:auto 1fr auto;background:var(--panel-2);border-color:var(--line)}
+.take.ops-agents .ag-tpl-item:is(:focus-visible,:hover):enabled{border-color:var(--take-signal);background:var(--take-tint)}
+.take.ops-agents .ops-route{color:var(--ink-2);font-size:12px;line-height:1.5}
+.take.ops-agents .ag-tpl-item:has(.chip.green) .ops-route{color:var(--take-signal)}
+.take.ops-agents .ag-legs-table tr:focus-within{background:var(--take-tint)}
+
+.take.ops-studio .ls-head [data-guidance]{color:var(--take-signal);line-height:1.5}
+.take.ops-studio #wb-panel .ops-saved[hidden]{display:none}
+.take.ops-studio #wb-panel .ops-saved:not([hidden]){display:flex;gap:6px;margin-bottom:10px}
+.take.ops-studio .ops-saved select{flex:1 1 120px;min-width:0;max-width:100%}
+.take.ops-studio .ops-files{border-top:1px solid var(--line);overflow-wrap:anywhere}
+.take.ops-studio .ops-files summary{padding:12px 8px;cursor:pointer;color:var(--ink-2);font-weight:580}
+.take.ops-studio .ops-files[open] summary{background:var(--take-tint);color:var(--take-signal)}
+.take.ops-studio .ops-files .wb-line>span:first-child{flex:1;min-width:0}
+/* 保存与输入留在同一行。触屏布局由 parameter-touch.css 处理。 */
+@media (min-width:1201px) and (pointer:fine) {
+  @container ops-compact (width > 850px) {
+    .take.ops-settings[data-section="2"] #mc-runtime-paths tr[data-rp] > td {padding-block:5px}
+    .take.ops-settings[data-section="2"] #mc-runtime-paths tr[data-rp] > td:last-child {min-width:235px}
+    .take.ops-settings[data-section="2"] #mc-runtime-paths [data-rp-input] {width:calc(100% - 56px)}
+    .take.ops-settings[data-section="2"] #mc-runtime-paths tr:has([data-rp-clear]) [data-rp-input] {width:calc(100% - 108px)}
+  }
+}

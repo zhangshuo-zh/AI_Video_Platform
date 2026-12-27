@@ -2,13 +2,6 @@
 .prep-mark { position:relative; overflow:hidden; isolation:isolate }
 .prep-mark img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
   object-position:50% 18%; background:var(--panel) }
-.pc-page .proj-stats { display:flex; align-items:center; gap:8px 18px; margin-bottom:12px }
-.pc-page .stat { flex-direction:row; align-items:center; gap:7px; padding:0; background:none; border:0; box-shadow:none }
-.pc-page .stat-n { font-size:18px }
-.pc-page .stat-l,.pc-page .hint { color:var(--ink-2); font-size:13px }
-.pc-page #pc-filter[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft) }
-.pc-page .proj-filter-bar { display:flex; flex-wrap:wrap-reverse; align-items:center; justify-content:space-between; gap:6px 14px }
-.pc-page #proj-filters { order:-1 }
 .pc-page .proj-main .prep-mark { float:none; display:grid; margin:0; width:100% }
 .pc-page .pc-art { float:left; display:grid; gap:4px; width:65px; margin-right:12px }
 .pc-page .pc-art .btn { padding:3px 5px; background:var(--panel); color:var(--ink); border-color:var(--line) }
@@ -72,10 +65,180 @@ button.pc-alert:hover { border-color:currentColor }
 .pc-options img,.pc-auto { width:100%; height:106px; object-fit:contain; background:var(--bg); border-radius:5px }
 .pc-auto { display:grid; place-items:center; color:var(--accent); font-size:18px; font-weight:600 }
 @media (max-width:680px) {
-  .pc-page .proj-stats { gap:6px 10px }
-  .pc-page .stat-n { font-size:15px }
-  .pc-page .stat-l { font-size:12px }
   .pc-page .prep-projects-grid tbody { padding-inline:9px }
-  .pc-page .card-head .right { width:100% }
-  .pc-page #proj-search { flex:1 1 156px; min-width:0 }
+}
+
+/* 当前项目与列表筛选独立，任何结果下都能继续制作。 */
+.pc-page .pc-current {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px 16px; margin-bottom:12px;
+  background:linear-gradient(105deg,var(--accent-soft),var(--panel) 80%);
+  border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));
+  border-radius:12px; padding:8px 14px;
+}
+.pc-current [data-pc-locate] {
+  flex:1 1 250px; display:flex; align-items:center; gap:9px; color:var(--ink-2);
+  font:inherit; font-size:13px; min-width:0; padding:4px 0; white-space:nowrap;
+  cursor:pointer; background:transparent; border:0; text-align:left;
+}
+.pc-current svg {width:18px; height:18px; flex:none; color:var(--accent); fill:none; stroke:currentColor}
+.pc-current b {color:var(--ink); font-size:16px; overflow:hidden; text-overflow:ellipsis}
+.pc-current .pc-locate-label {color:var(--accent)}
+.pc-current [data-pc-locate]:hover b {text-decoration:underline; text-underline-offset:4px}
+.pc-routes {display:flex; gap:5px; flex-wrap:wrap; align-items:center}
+.pc-routes button {
+  padding:5px 9px; min-height:32px; border-radius:7px; font:inherit; font-size:13px; line-height:1.25;
+  color:var(--ink); border:1px solid var(--line); background:var(--panel); white-space:nowrap; cursor:pointer;
+}
+.pc-routes button:first-child {color:var(--accent); font-weight:600}
+.pc-routes button:hover {background:var(--accent-soft); border-color:var(--accent)}
+.pc-routes button:active {transform:translateY(1px)}
+.pc-page #proj-search {width:clamp(245px,21vw,380px)}
+.pc-page .proj-filter-bar {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; padding:10px 16px}
+.pc-page #proj-filters {display:contents}
+.pc-page .proj-filter-group:first-child {order:-1}
+.pc-page .proj-filter-group + .proj-filter-group {flex-basis:100%; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:thin}
+.pc-page .proj-filter-group :is(.note,.chip) {flex:none}
+.pc-page .proj-filter-group button b {margin-inline-start:4px; font-variant-numeric:tabular-nums}
+.pc-page .pc-narrow {display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0}
+.pc-page .pc-narrow [aria-pressed=true] {background:var(--accent-soft); color:var(--accent); border-color:var(--accent)}
+.pc-page #proj-msg button {margin-inline-start:8px}
+.pc-page .proj-activity .pc-routes {margin-bottom:5px}
+.pc-page .proj-activity .pc-routes button {padding-inline:7px}
+.pc-page .prep-projects-grid .proj-activity .pc-routes button {flex:auto}
+.pc-page .prep-projects-grid .pc-art .prep-mark:not(:has(img)) {height:78px; aspect-ratio:auto; font-size:34px}
+.pc-page .prep-projects-grid .pc-art .btn {bottom:7px}
+.pc-page .prep-projects-grid .pc-art:not(:has(img)) .btn {inset:10px 58px auto auto}
+.pc-page .prep-projects-grid .pc-art:not(:has(img)) .btn,
+.pc-page .prep-projects-grid .proj-actions .btn {min-height:30px}
+.pc-page .pc-current .pc-routes .btn {font-weight:400; height:32px}
+.pc-page #proj-rows .pc-routes:empty {display:none}
+.pc-page .prep-projects-grid .pc-summary {gap:3px; margin-bottom:5px}
+.pc-page #proj-rows tr[aria-busy=true] {cursor:progress; opacity:.7}
+.pc-page #proj-rows tr {scroll-margin-block:90px 24px}
+.pc-page .pc-directory .table-wrap:has(#proj-rows:not(:has(tr:not([hidden])))) {display:none}
+
+/* 建项可并排核对资料与制作设定。窄屏沿用统一的弹窗滚动与操作栏。 */
+.projects-view #new-modal .modal-box {width:min(960px,94vw); max-width:94vw}
+.projects-view #mem-modal .modal-box {width:min(640px,94vw)}
+.projects-view .pc-create {display:grid; gap:22px}
+.projects-view .pc-create .form-grid {align-content:start; min-width:0; margin:0}
+.projects-view .pc-create h3 {grid-column:1/-1; font-size:15px; margin:0; padding-bottom:9px; border-bottom:1px solid var(--line)}
+.projects-view .pc-create .pf-ctl {min-width:0}
+.projects-view #np-members {display:grid; gap:2px; max-height:120px; overflow:auto}
+.projects-view #np-members label {min-height:32px; padding:3px 6px; overflow-wrap:anywhere; margin:0}
+.projects-view #np-members label:has(:checked) {background:var(--accent-soft); border-radius:6px}
+.projects-view #np-members small {font-size:12px; color:var(--ink-2)}
+.projects-view :is(#np-count,#np-duplicate,#mem-note) {color:var(--accent); font-size:13px; overflow-wrap:anywhere}
+.projects-view #mem-note:empty {display:none}
+.projects-view .pc-people {display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px}
+.projects-view #mem-count {font-size:13px; color:var(--ink-2)}
+.projects-view #mem-find {flex:1 1 160px; min-width:0}
+.projects-view #mem-proj {overflow-wrap:anywhere}
+.projects-view .mem-row span {min-width:0; overflow-wrap:anywhere}
+@media(min-width:880px) {
+  .projects-view .pc-create {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .projects-view .pc-create .form-grid {grid-template-columns:72px minmax(0,1fr); gap:13px 10px}
+}
+/* 长标题、连续字符和整行标签不能反向撑宽表格。权限不同会增减首列。 */
+.pc-page #proj-rows .tagcell .chip {white-space:normal; max-width:100%; overflow-wrap:anywhere}
+.pc-page #proj-rows .proj-main .t-strong {white-space:normal; overflow-wrap:anywhere}
+.pc-page #proj-rows .proj-main .t-desc {max-width:100%}
+@media(min-width:1041px) {
+  .pc-page table:not(.prep-projects-grid) {table-layout:fixed}
+  .pc-page table:not(.prep-projects-grid) th.c {width:46px}
+  .pc-page table:not(.prep-projects-grid) th.r {width:70px}
+  .pc-page table:not(.prep-projects-grid) th:nth-last-child(5) {width:29%}
+  .pc-page table:not(.prep-projects-grid) th:nth-last-child(4) {width:14%}
+  .pc-page table:not(.prep-projects-grid) th:nth-last-child(2) {width:21%}
+  .pc-page table:not(.prep-projects-grid) #proj-rows .proj-activity {white-space:normal}
+  .pc-page table:not(.prep-projects-grid) #proj-rows :is(.proj-content,.tagcell,.proj-main,.proj-activity) {min-width:0}
+}
+@media(min-width:1041px) and (max-width:1290px) {
+  .pc-page table:not(.prep-projects-grid) :is(td,th) {padding-inline:9px}
+}
+.pc-page [data-pc-expand] {display:none}
+@media(min-width:681px) and (max-height:840px) {
+  .pc-page .pc-current {margin-bottom:9px; padding-block:6px}
+  .pc-page .proj-filter-bar {padding-block:7px; row-gap:6px}
+  .pc-page .prep-projects-grid thead th:has(#pick-all) {padding-block:5px}
+}
+@media(max-width:1040px) {
+  .pc-page .page-head {display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:10px}
+  .pc-page .page-head .right {margin-left:auto; flex:0 0 auto; width:auto}
+  .pc-page .pc-directory .card-head {flex-wrap:wrap; gap:7px}
+  .pc-page .pc-directory .card-head .right {min-width:0; flex-wrap:wrap; gap:6px}
+  .pc-page .proj-activity .pc-routes {white-space:normal}
+  .pc-page .pc-routes button {min-height:38px}
+  .pc-page .pc-directory #proj-search {flex:1; width:180px; min-width:0}
+  .pc-page table:not(.prep-projects-grid),
+  .pc-page table:not(.prep-projects-grid) :is(thead,thead tr,tbody) {display:block; min-width:0; width:100%}
+  .pc-page table:not(.prep-projects-grid) th:not(:has(#pick-all)) {display:none}
+  .pc-page table:not(.prep-projects-grid) th:has(#pick-all) {display:flex; align-items:center; width:auto; gap:6px}
+  .pc-page table:not(.prep-projects-grid) th:has(#pick-all)::after {content:"选择当前筛选结果"}
+  .pc-page table:not(.prep-projects-grid) #proj-rows tr {
+    display:grid; position:relative; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px 14px;
+    padding:14px 12px 14px 42px; border-bottom:1px solid var(--line); height:auto;
+  }
+  .pc-page table:not(.prep-projects-grid) #proj-rows tr > td {
+    min-width:0; width:auto; display:block; height:auto; padding:0; border:none; white-space:normal; overflow-wrap:anywhere;
+  }
+  .pc-page table:not(.prep-projects-grid) #proj-rows tr td:has(.row-pick) {position:absolute; left:12px; top:18px}
+  .pc-page table:not(.prep-projects-grid) #proj-rows tr .proj-actions {position:absolute; right:10px; top:9px}
+  .pc-page table:not(.prep-projects-grid) #proj-rows tr .proj-main {grid-column:1; padding-right:48px}
+  .pc-page table:not(.prep-projects-grid) .tagcell {grid-column:1}
+  .pc-page table:not(.prep-projects-grid) .pc-art {width:42px}
+  .pc-page table:not(.prep-projects-grid) .pc-art .prep-mark {height:48px}
+  .pc-page table:not(.prep-projects-grid) .proj-content {grid-column:2; grid-row:1/3; margin-right:50px}
+  .pc-page table:not(.prep-projects-grid) .proj-activity {grid-column:1/-1; display:flex; align-items:center; gap:6px}
+}
+@media(max-width:680px) {
+  .pc-page .pc-current {padding:7px 10px; margin-bottom:8px}
+  .pc-current [data-pc-locate] {gap:6px; font-size:12px}
+  .pc-current .pc-routes {width:100%}
+  .pc-current .pc-routes button {flex:auto}
+  .pc-page .pc-routes button {min-height:38px}
+  .pc-page .proj-filter-bar {gap:6px; padding:7px 10px}
+  .pc-page .page-head {margin-bottom:8px}
+  .pc-page .page-head .btn {padding-inline:9px}
+  .pc-page .pc-narrow {display:contents}
+  .pc-page .proj-filter-bar {justify-content:flex-start; gap:5px}
+  .pc-page .proj-filter-group:first-child {gap:3px}
+  .pc-page .proj-filter-group:first-child :is(.note,b) {display:none}
+  .pc-page .proj-filter-group:first-child .chip {padding-inline:7px; min-height:36px}
+  .pc-page .proj-filter-bar .btn {min-height:36px; padding-inline:7px}
+  .pc-page .proj-filter-bar [data-pc-expand] {display:block; margin-left:auto; order:1}
+  .pc-page .proj-filter-bar :is([data-pc-stage],#pc-pending,[data-pc-reset],#pc-retry) {order:2}
+  .pc-page .proj-filter-bar .proj-filter-group + .proj-filter-group {order:3}
+  .pc-page .proj-filter-bar:has([aria-expanded=false][data-pc-expand])
+    :is([data-pc-stage],#pc-pending,[data-pc-reset],.proj-filter-group + .proj-filter-group) {display:none}
+  .pc-page [data-pc-expand][aria-expanded=true] {background:var(--accent-soft); color:var(--accent)}
+  .pc-page .pc-directory .card-head {display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr) auto; gap:5px 6px}
+  .pc-page .pc-directory .card-head .right {display:contents}
+  .pc-page .pc-directory .card-head #proj-count {font-size:12px; margin:0; white-space:normal}
+  .pc-page .pc-directory #proj-search {grid-column:1/3; grid-row:2; width:100%}
+  .pc-page .pc-directory .prep-modes {justify-self:end}
+  .pc-page .pc-directory .card-head .right > :is(.ui-select,.fv-pick,#proj-sort) {grid-column:3; grid-row:2}
+  .pc-page .pc-current .pc-routes button {font-size:13px; padding-inline:5px; min-height:38px; height:auto}
+  .pc-page .pc-directory .table-wrap thead th:has(#pick-all) {padding:5px 12px}
+  .pc-page table:not(.prep-projects-grid) #proj-rows tr {display:flex; flex-direction:column; padding-left:12px}
+  .pc-page table:not(.prep-projects-grid) #proj-rows tr .proj-main {padding-left:28px}
+  .pc-page table:not(.prep-projects-grid) .proj-content {margin-right:0}
+  .pc-page table:not(.prep-projects-grid) .proj-activity .t-dim {display:none}
+  .pc-page .pc-directory #proj-search {font-size:15px}
+  .pc-page .pc-directory table:not(.prep-projects-grid) .proj-activity .pc-routes button {flex:auto}
+  .pc-page .prep-projects-grid .pc-art:not(:has(img)) .btn {inset-inline-end:60px; min-height:36px}
+  .pc-page .proj-filter-bar:has([data-status=archived][aria-pressed=true]) #pc-pending {flex:auto}
+  .pc-page .proj-filter-bar:has([data-status=archived][aria-pressed=true]) [data-pc-reset] {flex:auto}
+  .pc-page .proj-filter-bar:has([data-status=archived][aria-pressed=true]) [data-pc-expand] {order:0}
+  .pc-page .proj-filter-bar:has([data-status=archived][aria-pressed=true]):has([data-pc-expand][aria-expanded=true])::after {content:""; order:1; flex-basis:100%; margin-block:-3px}
+  .pc-page .pc-directory #proj-rows .proj-actions .btn {min-height:36px}
+  .pc-page .prep-projects-grid .pc-art .prep-mark:not(:has(img)) {height:62px}
+  .projects-view #np-members label {min-height:40px}
+}
+@media(max-width:359px) {
+  .pc-page .proj-filter-bar .btn {padding-inline:5px; font-size:12px}
+  .pc-page .proj-filter-group:first-child .chip {font-size:12px; padding-inline:5px}
+  .pc-page .proj-filter-bar {gap:3px; padding-inline:7px}
+  .pc-page .pc-directory .card-head #proj-count {font-size:12px}
+  .pc-page .pc-current .pc-routes button {padding-inline:4px; font-size:12px}
 }

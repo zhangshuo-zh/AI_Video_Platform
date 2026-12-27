@@ -51,7 +51,10 @@ window.probePreparation = async (args,name,mode) => {
       click('[data-batch="'+d1+'"] [data-ship-version="'+first+'"]');
       await wait(first);
       check(q(build).disabled && !!q('[name=older]'),'历史版本必须先确认');
+      check(q('[data-ship-next]').textContent.includes('需在交付设置中确认') &&
+        !q('[data-ship-next]').textContent.includes('可打包'),'历史版不得提前宣称可打包');
       click('[name=older]');
+      check(q('[data-ship-next]').textContent.includes('本版可打包'),'明确确认后更新打包提示');
       check(!q(build).disabled && q('[data-ship-download]').dataset.shipDownload==d1,'确认历史版本后可打包');
       break;
     case 'review':

@@ -6,10 +6,15 @@ import { modelGridHtml, syncModelGrid } from './writing-model-picker.js';
 import { AI_OPS, AI_PRESETS, renderPresetRowHtml, loadCustomPresets, bindPresetRow } from './writing-presets.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
-import { charCount, isAiTerminal } from './writing-shared.js';
+import { isAiTerminal } from './writing-shared.js';
 import { paintAssetPicker, paintReferencePicker } from './writing-context-picker.js';
 import { documentPriceHtml } from './writing-pricing.js';
+import { rememberAdaptation } from './novel-script.js';
 import { publicStatus } from '../validation.js';
+import {
+  scriptContext, rewriteScope, chooseScope, writeMode, writeLabel, scriptPresets,
+  showScriptScope, markScriptReference, scriptReceipt, checkScriptReference,
+} from './script-ai.js';
 
 /**
  * AI 操作（W11）。一次操作只活在一个 `ai` 对象里：
@@ -24,48 +29,56 @@ let ai = null;
 let aiOptionsSeq = 0;
 const AI_POLL_MS = 1500;
 
-/**
- * AI 弹窗的外壳。里面的内容分两幕：先填要求与确认计价，提交后原地换成
- * 预览（diff + 应用）。为什么不另开一个弹窗：换窗会让人以为"刚才那一步
- * 已经写进去了"，而实际上正文此刻一个字都没动。
- */
+// textarea 按 UTF-16 定位，后端按 Unicode 码点。重复语句不能靠正文检索兜底。
+const points = (text) => Array.from(text).length;
+const sameView = (owner) => owner && !owner.signal?.aborted && owner.modal.isConnected
+  && owner.ta.isConnected && editor.draftFor === owner.docId && owner.project === store.currentId
+  && owner.user === store.user?.id && !store.switchingProject;
+const active = (owner) => owner === ai && sameView(owner);
+const unchanged = (owner) => !editor.dirty && editor.draftVersion === owner.version
+  && owner.ta.value === owner.source;
 
-function bindRewrite(root, ta, docId) {
-  /* ---------- AI 改写（W11） ---------- */
-  const aiModal = root.querySelector('#ai-modal');
-  if (aiModal) {
-    const openAi = async () => {
-      if (!String(ta.value || '').trim()) {
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: {
-            text: '当前正文还是空的：请点左侧分集右侧的「+」，用「AI 起草」生成本集初稿',
-            kind: 'info',
-          },
-        }));
-        return;
+function bindRewrite(root, ta, docId, save, signal) {
+  const modal = root.querySelector('#ai-modal');
+  if (!modal) return;
+  const view = { docId, ta, modal, signal, project: store.currentId, user: store.user?.id };
+  let opening = false;
+  const openAi = async (event) => {
+    if (opening || ai?.busy || !sameView(view)) return;
+    const source = ta.value;
+    if (!source.trim()) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: '请先写一点正文，或从分集旁的「+」进入 AI 起草。', kind: 'info' },
+      }));
+      return;
+    }
+    const offset = ta.selectionStart;
+    const selected = source.slice(offset, ta.selectionEnd);
+    opening = true;
+    try {
+      if (editor.dirty) {
+        const ok = await confirmDanger({
+          title: '保存正文后继续？',
+          body: 'AI 将读取保存后的内容。保存会提交当前修改，回稿仍需你确认后才能写入。',
+          okText: '保存并继续', danger: false, scope: ta, returnFocus: event.currentTarget,
+        });
+        if (!ok || !sameView(view) || ta.value !== source || !(await save())) return;
       }
-      // 有没保存的改动先问一句：AI 以**盘上**正文为基准，
-      // 直接提交再应用，编辑器里那些字会被覆盖，而后端从来没收到过它们。
-      if (editor.dirty && !(await confirmDanger({
-        title: '先保存再做 AI',
-        body: '这一份还有<b>没保存的改动</b>。AI 读的是工作区里那一份；'
-            + '直接开始的话，应用结果时这些改动会被覆盖。',
-        okText: '丢掉改动，继续',
-      }))) return;
-      const start = ta.selectionStart ?? 0;
-      const end = ta.selectionEnd ?? 0;
-      const selected = ta.value.slice(start, end);
-      const docTitle = root.querySelector('.card-head h2')?.textContent?.trim() || '未命名';
-      const epAttr = root.querySelector('#doc-editor-title')?.dataset.docEp;
-      const currentEpId = epAttr ? Number(epAttr) : null;
+      if (!sameView(view) || editor.dirty || ta.value !== source) return;
+      const start = points(source.slice(0, offset));
+      const selection = { start, end: start + points(selected), text: selected };
+      const script = ta.closest('.sp-view') ? scriptContext(root, source, offset, selection) : null;
+      const scope = selected.trim() ? 'selection' : 'document';
+      const heading = root.querySelector('#doc-editor-title');
+      const docTitle = heading?.textContent?.trim() || '未命名';
       closeAi();
       ai = {
-        docId,
-        docTitle,
-        scriptTitle: `${docTitle}（剧本）`.slice(0, 80),
+        ...view, source, version: editor.draftVersion,
+        docTitle, episode: Number(heading?.dataset.docEp) || null,
+        scriptTitle: `${docTitle}${script ? '（改编稿）' : '（剧本）'}`.slice(0, 80),
         operation: 'polish',
-        scope: selected.trim() ? 'selection' : 'document',
-        start, end, text: selected,
+        scope, preferredScope: scope,
+        ...selection, script,
         instruction: '',
         assetIds: [],
         availableAssets: [],
@@ -80,28 +93,41 @@ function bindRewrite(root, ta, docId) {
         refDocs: [],
         refDocsLoaded: false,
         refDocsTouched: false,
-        currentEpId,
         options: null,
         error: '',
         jobId: null, preview: null, timer: null, busy: false,
       };
-      aiModal.hidden = false;
+      modal.hidden = false;
       paintAiForm(root);
       loadAiRefDocs(root);
-    };
-    root.querySelector('#doc-ai')?.addEventListener('click', openAi);
-    aiModal.addEventListener('click', (e) => {
-      if (e.target === aiModal) closeAi();
-    });
-    bindModalDismiss(aiModal, closeAi);
-  }
+    } finally {
+      opening = false;
+    }
+  };
+  root.querySelector('#doc-ai')?.addEventListener('click', openAi, { signal });
+  const dismiss = () => { if (ai?.modal === modal && !ai.busy) closeAi(); };
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) dismiss();
+  }, { signal });
+  bindModalDismiss(modal, dismiss);
+  signal?.addEventListener('abort', () => {
+    if (ai?.modal === modal) closeAi();
+  }, { once: true });
 }
 
 function closeAi() {
-  if (ai?.timer) clearTimeout(ai.timer);
+  if (!ai) return;
+  clearTimeout(ai.timer);
+  ai.modal.hidden = true;
+  ai.modal.querySelector('#ai-body').replaceChildren();
+  ai.modal.querySelector('#ai-actions').replaceChildren();
   ai = null;
-  const modal = document.getElementById('ai-modal');
-  if (modal) modal.hidden = true;
+}
+
+function aiScope(state) {
+  return state.scope === 'selection'
+    ? { scope: state.scope, start: state.start, end: state.end, selection_text: state.text }
+    : { scope: state.scope, start: 0, end: 0, selection_text: '' };
 }
 
 function aiModelGridHtml() {
@@ -121,18 +147,28 @@ function syncAiModelView(root, { repaintModels = false } = {}) {
   if (priceLabel) priceLabel.textContent = ai.options?.execution_mode === 'local' ? '运行方式与健康' : '费用预估';
   const confirmWrap = root.querySelector('#ai-confirm-wrap');
   if (confirmWrap) confirmWrap.hidden = ai.options?.execution_mode === 'local';
+  const estimate = root.querySelector('#script-ai-estimate');
+  if (estimate) {
+    // 手机端报价和确认可能分处两屏，沿用报价栏已格式化的金额，更新中不沿用旧价。
+    const cost = !ai.loadingModel && ai.options?.execution_mode !== 'local'
+      && priceBox?.querySelector('.ai-price-cost b')?.textContent;
+    estimate.textContent = cost ? '预计 ' + cost : '';
+  }
   const btn = root.querySelector('#ai-submit');
-  if (btn) btn.disabled = ai.loadingModel || !ai.options || ai.options.health_state !== 'ok';
+  const waitingRefs = ai.operation === 'continue' && !ai.refDocsLoaded && !ai.refDocsError;
+  const ready = !waitingRefs && !ai.loadingModel && !ai.busy && ai.options?.health_state === 'ok';
+  const consent = root.querySelector('#ai-confirm');
+  if (consent) consent.disabled = !ready;
+  if (btn) btn.disabled = !ready || (ai.options.execution_mode !== 'local' && !consent?.checked);
+  const refresh = root.querySelector('#ai-refresh');
+  if (refresh) refresh.disabled = ai.busy || ai.loadingModel;
 }
 
 function selectAiModel(root, provider, model) {
-  if (!ai || ai.loadingModel) return;
+  if (!ai || ai.busy || ai.loadingModel) return;
   if (ai.options && provider === ai.provider && model === ai.model) return;
   ai.provider = provider;
   ai.model = model;
-  ai.loadingModel = true;
-  ai.error = '';
-  syncAiModelView(root);
   loadAiOptions(root);
 }
 
@@ -141,9 +177,15 @@ function paintAiForm(root) {
   const body = root.querySelector('#ai-body');
   const actions = root.querySelector('#ai-actions');
   if (!body || !actions || !ai) return;
+  root.querySelector('#ai-head').textContent = ai.script ? 'AI 改编' : 'AI 改写';
+  body.inert = false;
+  body.scrollTop = 0;
   body.innerHTML = `
-    <p class="modal-meta u-m-0">提交后先预览 diff，<b>确认前正文不变</b>；应用后写入工作区并生成 Git 提交。</p>
-
+    <div class="rewrite-grid">
+    <section class="rewrite-main">
+    <div class="rewrite-caption">
+      <strong>${escapeHtml(ai.docTitle)}</strong><span>先预览，确认后才写入</span>
+    </div>
     <div class="ai-form-row">
       <span class="modal-label">操作</span>
       <div class="ai-ops" id="ai-ops">
@@ -156,21 +198,31 @@ function paintAiForm(root) {
     <div class="ai-form-row">
       <span class="modal-label">处理范围</span>
       <div class="ai-ops" id="ai-scopes">
-        <button type="button" class="chip plain" data-ai-scope="document">整篇</button>
+        <button type="button" class="chip plain" data-ai-scope="document">${ai.script ? '整篇剧本' : '整篇'}</button>
+        ${ai.script?.scene ? '<button type="button" class="chip plain" data-ai-scope="scene">光标所在场</button>' : ''}
         <button type="button" class="chip plain" data-ai-scope="selection"
                 ${ai.text.trim() ? '' : 'disabled title="先在正文里选中一段"'}>选中段落</button>
       </div>
     </div>
-    <p class="modal-meta ai-scope-note" id="ai-scope-note"></p>
+    <div class="rewrite-source">
+      ${ai.script ? '<strong id="script-ai-write" role="status"></strong>' : ''}
+      <details id="ai-source-detail" ${ai.scope === 'selection' ? 'open' : ''}>
+        <summary id="ai-source-label"></summary>
+        <div id="ai-source" tabindex="0"></div>
+      </details>
+      <p class="modal-meta ai-scope-note" id="ai-scope-note"></p>
+    </div>
 
     <label class="modal-label" for="ai-instruction">附加要求（可选，最多 2000 字）</label>
     <div id="ai-presets-wrap"></div>
     <textarea id="ai-instruction" class="ctl" rows="2" maxlength="2000"
-              placeholder="例如：保留第一人称；对白更口语；不要新增人物">${escapeHtml(ai.instruction)}</textarea>
+              placeholder="${ai.script ? '例如，保留场号和人物称呼，用一个动作代替最后的旁白。' : '例如：保留第一人称；对白更口语；不要新增人物'}">${escapeHtml(ai.instruction)}</textarea>
 
+    </section>
+    <section class="rewrite-side">
     <div class="ai-ctx-box" id="ai-ctx-box">
       <div class="ai-ctx-head">
-        <span>上下文注入</span>
+        <strong>创作参考</strong>
         <span class="t-dim" id="ai-ctx-summary">未附加</span>
       </div>
       <div class="ai-ctx-row">
@@ -200,14 +252,18 @@ function paintAiForm(root) {
          aria-busy="false">${aiModelGridHtml()}</div>
     <div class="ai-price-head">
       <span class="modal-label" id="ai-price-label">费用预估</span>
+      <button type="button" class="ai-ctx-link-btn" id="ai-refresh">重新获取</button>
     </div>
     <div id="ai-price" class="ai-price-compact"><span class="t-dim">正在取计价…</span></div>
-    <p class="modal-err" id="ai-error">${escapeHtml(ai.error)}</p>`;
+    </section>
+    </div>`;
   actions.innerHTML = `
+    <div class="modal-err" id="ai-error" role="alert"></div>
     <div class="ai-actions-bar">
       <label class="ai-confirm-inline" id="ai-confirm-wrap">
         <input type="checkbox" id="ai-confirm">
-        <span>我确认这次按供应商计费（云端调用）</span>
+        ${ai.script ? '<span>确认云端按供应商计费 <strong id="script-ai-estimate"></strong></span>'
+          : '<span>我确认本次云端调用按供应商计费</span>'}
       </label>
       <div class="ai-actions-btns">
         <button class="btn" id="ai-cancel">取消</button>
@@ -217,8 +273,12 @@ function paintAiForm(root) {
 
   body.querySelectorAll('[data-ai-op]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (ai.operation === btn.dataset.aiOp) return;
       ai.operation = btn.dataset.aiOp;
-      if (AI_OPS[ai.operation].scope === 'document') ai.scope = 'document';
+      const before = ai.scope;
+      ai.scope = AI_OPS[ai.operation].scope === 'document' ? 'document' : ai.preferredScope;
+      if (ai.script && before !== ai.scope) body.querySelector('#ai-source-detail').open = ai.scope === 'selection';
+      if (syncAutoReference()) paintAiRefDocs(root);
       ai.options = null;
       syncAiForm(root);
       paintAiAssets(root);
@@ -227,8 +287,9 @@ function paintAiForm(root) {
   });
   body.querySelectorAll('[data-ai-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (btn.disabled) return;
-      ai.scope = btn.dataset.aiScope;
+      if (btn.disabled || btn.dataset.aiScope === rewriteScope(ai)) return;
+      chooseScope(ai, btn.dataset.aiScope);
+      if (ai.script) body.querySelector('#ai-source-detail').open = ai.scope === 'selection';
       ai.options = null;
       syncAiForm(root);
       loadAiOptions(root);
@@ -240,7 +301,7 @@ function paintAiForm(root) {
     selectAiModel(root, btn.dataset.aiProvider, btn.dataset.aiModel);
   });
   body.querySelector('#ai-instruction')?.addEventListener('input', (e) => {
-    ai.instruction = e.target.value;
+    setInstruction(root, e.target.value);
   });
   body.querySelector('#ai-inc-default-affixes')?.addEventListener('change', (e) => {
     if (!ai) return;
@@ -248,6 +309,8 @@ function paintAiForm(root) {
     updateAiCtxSummary(root);
     loadAiOptions(root);
   });
+  body.querySelector('#ai-refresh').addEventListener('click', () => loadAiOptions(root));
+  actions.querySelector('#ai-confirm').addEventListener('change', () => syncAiModelView(root));
   actions.querySelector('#ai-cancel')?.addEventListener('click', closeAi);
   actions.querySelector('#ai-submit')?.addEventListener('click', () => submitAi(root));
   syncAiForm(root);
@@ -257,15 +320,30 @@ function paintAiForm(root) {
   loadAiOptions(root);
 }
 
+// 目录回包和点击续写先后顺序不固定。已手选过的参考不再自动改动。
+function syncAutoReference() {
+  if (ai.script || ai.refDocsTouched || !ai.refDocsLoaded) return false;
+  const shared = ai.operation === 'continue' && ai.refDocs.find((d) => d.episode_id == null);
+  if (shared?.id === ai.refDocIds[0]) return false;
+  ai.refDocIds = shared ? [shared.id] : [];
+  return true;
+}
+
 async function loadAiRefDocs(root) {
   if (!ai || !store.currentId) return;
+  const owner = ai;
   const activeDocId = ai.docId;
+  ai.refDocsError = false;
+  paintAiRefDocs(root);
+  syncAiModelView(root);
   try {
     const docs = await api.documents(store.currentId);
-    if (!ai || ai.docId !== activeDocId) return;
+    if (!active(owner) || ai.jobId) return;
     const curDoc = docs.find((d) => d.id === activeDocId);
     const curEpSeq = curDoc?.episode_seq ?? null;
     const rankDoc = (d) => {
+      if (ai.script?.reference?.id === d.id) return [-2, 0, d.id];
+      if (ai.script && d.kind === 'novel' && d.episode_id === ai.episode) return [-1, 0, d.id];
       if (d.episode_id == null) return [0, 0, d.id];
       if (curEpSeq != null && d.episode_seq != null && d.episode_seq < curEpSeq) {
         return [1, -(d.episode_seq || 0), d.id];
@@ -280,26 +358,29 @@ async function loadAiRefDocs(root) {
         return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
       });
     ai.refDocsLoaded = true;
-    const shouldAutoPick = !ai.refDocsTouched
-      && (!ai.refDocIds || ai.refDocIds.length === 0)
-      && (ai.operation === 'continue' || charCount(editor.draft ?? '') === 0);
-    const sharedDoc = shouldAutoPick ? ai.refDocs.find((d) => d.episode_id == null) : null;
-    if (sharedDoc) {
-      // 空白稿、起草与续写先带一份全项目总纲；人一旦手动改过，就不再替人选择。
-      ai.refDocIds = [sharedDoc.id];
-      ai.options = null;
-      paintAiRefDocs(root);
-      updateAiCtxSummary(root);
-      loadAiOptions(root);
-      return;
-    }
+    const changed = !ai.busy && syncAutoReference();
     paintAiRefDocs(root);
+    if (changed) loadAiOptions(root);
+    else syncAiModelView(root);
   } catch {
-    if (!ai || ai.docId !== activeDocId) return;
-    ai.refDocs = [];
-    ai.refDocsLoaded = true;
+    if (!active(owner) || ai.jobId) return;
+    ai.refDocsError = true;
     paintAiRefDocs(root);
+    syncAiModelView(root);
   }
+}
+
+// 公共选择器会重绘列表。勾选后和新报价到达时都留在原位置。
+function keepPickerPosition(wrap) {
+  const scroll = wrap.querySelector('.ai-ref-list')?.scrollTop;
+  const selected = wrap.contains(document.activeElement) ? document.activeElement : null;
+  const attr = selected?.hasAttribute('data-ai-asset') ? 'data-ai-asset' : 'data-ai-ref-doc';
+  const id = Number(selected?.getAttribute(attr));
+  return () => {
+    const list = wrap.querySelector('.ai-ref-list');
+    if (list && scroll) list.scrollTop = scroll;
+    if (id) list?.querySelector(`[${attr}="${id}"]`)?.focus({ preventScroll: true });
+  };
 }
 
 function paintAiAssets(root) {
@@ -316,19 +397,50 @@ function paintAiAssets(root) {
     const label = affixWrap.querySelector('#ai-ctx-affix-label');
     if (label) label.textContent = `带入项目默认画风词缀（${defaultAffixCount} 项）`;
   }
+  const restore = keepPickerPosition(wrap);
   paintAssetPicker(root, 'ai', ai, () => {
     paintAiAssets(root);
     updateAiCtxSummary(root);
     loadAiOptions(root);
   });
+  const all = root.querySelector('[data-ai-assets-all]');
+  if (all && ai.availableAssets.length > 50) {
+    all.textContent = '最多 50 项';
+    all.disabled = true;
+    if (ai.assetIds.length >= 50) {
+      wrap.querySelectorAll('[data-ai-asset]:not(:checked)').forEach((item) => {
+        item.disabled = true;
+        item.closest('label').classList.add('disabled');
+      });
+    }
+  }
+  restore();
 }
 
 function paintAiRefDocs(root) {
+  if (ai.refDocsError) {
+    const wrap = root.querySelector('#ai-ref-docs');
+    wrap.innerHTML = '<button type="button" class="ai-ctx-link-btn">参考文档加载失败，点击重试</button>';
+    wrap.querySelector('button').addEventListener('click', () => loadAiRefDocs(root));
+    return;
+  }
+  const restore = keepPickerPosition(root.querySelector('#ai-ref-docs'));
   paintReferencePicker(root, 'ai', ai, () => {
     paintAiRefDocs(root);
     updateAiCtxSummary(root);
     loadAiOptions(root);
   });
+  if (ai.script) markScriptReference(root, ai);
+  restore();
+}
+
+function setInstruction(root, value) {
+  if (!ai || ai.instruction === value) return;
+  ai.instruction = value;
+  if (ai.script && root.querySelector('#ai-confirm')?.checked) {
+    root.querySelector('#ai-confirm').checked = false;
+    syncAiModelView(root);
+  }
 }
 
 function updateAiCtxSummary(root, optionsData = null) {
@@ -356,31 +468,37 @@ function syncAiForm(root) {
   const info = AI_OPS[ai.operation];
   const locked = info.scope === 'document';
   root.querySelectorAll('[data-ai-op]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', btn.dataset.aiOp === ai.operation);
     btn.className = `chip ${btn.dataset.aiOp === ai.operation ? 'blue' : 'plain'}`;
   });
   root.querySelectorAll('[data-ai-scope]').forEach((btn) => {
-    const on = btn.dataset.aiScope === ai.scope;
+    const on = btn.dataset.aiScope === rewriteScope(ai);
+    btn.setAttribute('aria-pressed', on);
     btn.className = `chip ${on ? 'blue' : 'plain'}`;
-    if (btn.dataset.aiScope === 'selection') btn.disabled = locked || !ai.text.trim();
+    if (btn.dataset.aiScope === 'scene') btn.disabled = locked;
+    if (btn.dataset.aiScope === 'selection') btn.disabled = locked || !(ai.script?.selection.text ?? ai.text).trim();
   });
-  const note = root.querySelector('#ai-scope-note');
-  if (note) {
-    const docChars = charCount(editor.draft ?? '');
-    note.classList.remove('is-warn');
-    note.textContent = locked
-      ? `${info.label}固定处理整篇：${info.hint}`
-      : (ai.scope === 'selection'
-          ? `只处理选中的 ${charCount(ai.text)} 字：${info.hint}`
-          : `处理整篇 ${docChars} 字：${info.hint}`);
+  const selected = ai.scope === 'selection';
+  const source = selected ? ai.text : ai.source;
+  root.querySelector('#ai-source').textContent = source;
+  if (ai.script) {
+    showScriptScope(root, ai);
+  } else {
+    const range = selected ? `选段 · 第 ${ai.start + 1}–${ai.end} 字` : '整篇';
+    root.querySelector('#ai-source-label').textContent = `查看原文 · ${range}（${points(source)} 字）`;
+    root.querySelector('#ai-scope-note').textContent = locked ? `续写使用全文，${info.hint}`
+      : (!ai.text.trim() ? '可先在正文里选中一段。' : '') + info.hint;
   }
   const presetWrap = root.querySelector('#ai-presets-wrap');
   const instTa = root.querySelector('#ai-instruction');
   if (presetWrap && instTa) {
     const presets = AI_PRESETS[ai.operation] || [];
-    presetWrap.innerHTML = renderPresetRowHtml(presets, loadCustomPresets('ai'), instTa.value);
+    const priority = ai.script && scriptPresets[ai.operation];
+    presetWrap.innerHTML = renderPresetRowHtml(priority || presets, loadCustomPresets('ai'),
+      instTa.value, priority ? presets : []);
     bindPresetRow(presetWrap, instTa, {
       scopeKey: 'ai',
-      onUpdate: (v) => { if (ai) ai.instruction = v; },
+      onUpdate: (v) => setInstruction(root, v),
       rerender: () => syncAiForm(root),
     });
   }
@@ -393,6 +511,8 @@ async function loadAiOptions(root) {
   const targetAi = ai;
   const seq = ++aiOptionsSeq;
   targetAi.loadingModel = true;
+  root.querySelector('#ai-confirm').checked = false;
+  root.querySelector('#ai-error').textContent = '';
   syncAiModelView(root);
   // 已有报价时原地保持占位，避免清空成一行「正在取计价…」导致弹窗先塌陷再撑开闪烁
   if (!box.querySelector('.ai-price-summary')) {
@@ -400,8 +520,7 @@ async function loadAiOptions(root) {
   }
   try {
     const data = await api.docAiOptions(targetAi.docId, {
-      operation: targetAi.operation, scope: targetAi.scope,
-      start: targetAi.start, end: targetAi.end, selection_text: targetAi.text,
+      operation: targetAi.operation, ...aiScope(targetAi),
       asset_filter: true,
       asset_ids: [...(targetAi.assetIds || [])],
       include_assets: targetAi.operation === 'prompt' && Boolean(targetAi.includeDefaultAffixes),
@@ -410,7 +529,7 @@ async function loadAiOptions(root) {
       model: targetAi.model,
     });
     // 期间切了文档或换了操作/上下文：旧请求的成功响应不能污染新弹窗或新报价
-    if (ai !== targetAi || aiOptionsSeq !== seq || !box.isConnected) return;
+    if (!active(targetAi) || aiOptionsSeq !== seq || !box.isConnected) return;
     targetAi.options = data;
     targetAi.provider = data.provider;
     targetAi.model = data.model;
@@ -422,7 +541,7 @@ async function loadAiOptions(root) {
       targetAi.assetsLoaded = true;
       if (!targetAi.assetsTouched && targetAi.availableAssets.length > 0) {
         const matched = targetAi.availableAssets.filter(
-          (a) => a.is_linked || (a.name && (editor.draft || '').includes(a.name)),
+          (a) => a.is_linked || (a.name && targetAi.source.includes(a.name)),
         );
         if (matched.length >= 1) {
           targetAi.assetIds = matched.slice(0, 50).map((a) => a.id);
@@ -440,15 +559,14 @@ async function loadAiOptions(root) {
     syncAiModelView(root, { repaintModels: true });
     if (shouldReloadForAssets) loadAiOptions(root);
   } catch (err) {
-    if (ai !== targetAi || aiOptionsSeq !== seq || !box.isConnected) return;
+    if (!active(targetAi) || aiOptionsSeq !== seq || !box.isConnected) return;
     targetAi.options = null;
     targetAi.loadingModel = false;
     if (!targetAi.assetsLoaded) {
-      targetAi.availableAssets = [];
-      targetAi.assetsLoaded = true;
-      paintAiAssets(root);
+      root.querySelector('#ai-ctx-assets').textContent = '暂时无法读取资产，请重新获取报价。';
     }
-    box.innerHTML = `<span class="t-bad">${escapeHtml('取不到计价：' + err.message)}</span>`;
+    box.innerHTML = `<span class="t-bad">${escapeHtml('暂时无法获取报价。' + err.message)}</span>`;
+    root.querySelector('#ai-error').textContent = '报价不可用，请在费用栏重新获取。';
     updateAiCtxSummary(root);
     syncAiModelView(root);
   }
@@ -458,8 +576,28 @@ function aiPriceHtml(o, detailsOpen) {
   return documentPriceHtml(o, 'ai', detailsOpen);
 }
 
+function lockActions(root, busy) {
+  root.querySelector('#ai-body').inert = busy;
+  root.querySelectorAll('#ai-actions button, #ai-confirm').forEach((button) => {
+    button.disabled = busy || button.hasAttribute('data-write-blocked');
+  });
+}
+
+async function verifyManuscripts(owner) {
+  const [current, doc] = await Promise.all([
+    api.docContent(owner.docId),
+    owner.script || owner.operation === 'scriptify' ? api.document(owner.docId) : null,
+    checkScriptReference(owner),
+  ]);
+  if (doc && (doc.project_id !== owner.project || doc.episode_id !== owner.episode || doc.id !== owner.docId
+      || (owner.script && doc.kind !== 'script'))) {
+    throw new Error('原稿归属已变化，请重新打开文稿。');
+  }
+  return { current, doc };
+}
+
 async function submitAi(root) {
-  if (!ai || ai.busy || ai.loadingModel) return;
+  if (!active(ai) || ai.busy || ai.loadingModel || ai.jobId) return;
   const errEl = root.querySelector('#ai-error');
   const setErr = (text) => { if (errEl) errEl.textContent = text; };
   if (!ai.options) { setErr('计价还没取到，稍等一下再提交'); return; }
@@ -474,23 +612,29 @@ async function submitAi(root) {
     return;
   }
   const owner = ai;
-  ai.busy = true;
   const btn = root.querySelector('#ai-submit');
-  if (btn) btn.disabled = true;
+  ai.busy = true;
+  lockActions(root, true);
+  btn.textContent = '正在核对正文…';
   setErr('');
   try {
+    // 报价只包含字数，不携带版本。发起付费调用前再次核对编辑器与服务端。
+    const { current, doc } = await verifyManuscripts(owner);
+    if (!active(owner)) return;
+    if (!unchanged(owner) || current.version !== owner.version) {
+      setErr('正文已变化，本次没有提交。请关闭窗口，核对最新版本后重新选择。');
+      return;
+    }
+    btn.textContent = '正在提交…';
     const job = await submitTextJob(owner, api.docAiSubmit, owner.docId, {
-      operation: ai.operation,
-      instruction: ai.instruction,
-      scope: ai.scope,
-      start: ai.start,
-      end: ai.end,
-      selection_text: ai.text,
-      asset_ids: [...(ai.assetIds || [])],
-      include_assets: ai.operation === 'prompt' && Boolean(ai.includeDefaultAffixes)
-        && (ai.options?.default_affix_count || 0) > 0,
-      ref_doc_ids: [...(ai.refDocIds || [])],
-      ...(ai.provider && ai.model ? { provider: ai.provider, model: ai.model } : {}),
+      operation: owner.operation,
+      instruction: owner.instruction,
+      ...aiScope(owner),
+      asset_ids: [...owner.assetIds],
+      include_assets: owner.operation === 'prompt' && Boolean(owner.includeDefaultAffixes)
+        && (o.default_affix_count || 0) > 0,
+      ref_doc_ids: [...owner.refDocIds],
+      ...(owner.provider && owner.model ? { provider: owner.provider, model: owner.model } : {}),
       // 云端：数量与单价来自服务端刚才那份报价；本地：不计费
       estimate: isLocal ? null : {
         quantity: o.estimated_quantity, unit: o.unit,
@@ -499,168 +643,246 @@ async function submitAi(root) {
       },
       user_confirmed_cloud: !isLocal,
     });
-    if (owner !== ai || !root.isConnected) return;
+    if (!active(owner)) return;
     ai.jobId = job.job_id;
+    ai.adaptation = doc?.kind === 'novel' && doc.episode_id && job.base_version === owner.version ? {
+      id: doc.id, project: doc.project_id, episode: doc.episode_id, target: doc.episode_id,
+      version: owner.version, title: doc.title,
+    } : null;
+    ai.rangeConflict = (owner.scope === 'selection'
+      && (job.selection_start !== owner.start || job.selection_end !== owner.end))
+      || (owner.script && job.apply_mode !== writeMode(owner));
     ai.preview = { ...job, can_apply: false, conflict: false, diff: '', content: '',
-                   note: '作业已排队，原文现在一个字都没变。' };
+      note: '已收到任务编号，查看进度不会重复提交。' };
     paintAiPreview(root);
-    pollAi(root, ai.docId, job.job_id);
+    pollAi(root, owner);
   } catch (err) {
-    if (owner === ai) setErr(err.message);
+    if (active(owner)) setErr(err.message);
   } finally {
     owner.busy = false;
-    if (owner === ai && btn) btn.disabled = false;
+    if (active(owner)) {
+      lockActions(root, false);
+      if (!owner.jobId) {
+        btn.textContent = '提交并预览';
+        root.querySelector('#ai-confirm').checked = false;
+        syncAiModelView(root);
+      }
+    }
   }
 }
 
-/** 第二幕：作业状态与 diff。轮询期间每一拍都重画这一块。 */
+// 回稿只显示生成片段。最终写回范围与逐行差异均以后端返回为准。
+function resultHtml(state, p) {
+  const selected = state.scope === 'selection';
+  const before = selected ? state.text : state.source;
+  const appended = p.apply_mode === 'append';
+  return `
+    <div id="ai-compare" class="rewrite-grid">
+      <section>
+        <h3>${state.script ? '改编前' : selected ? '原选段' : '原文'} · ${points(before)} 字</h3>
+        <div class="rewrite-copy" tabindex="0">${escapeHtml(before)}</div>
+      </section>
+      <section>
+        <h3>${appended ? '新增段落' : 'AI 回稿'} · ${points(p.content)} 字</h3>
+        <div class="rewrite-copy" tabindex="0">${escapeHtml(p.content)}</div>
+      </section>
+    </div>
+    ${p.diff ? `<details class="rewrite-diff">
+      <summary>逐行对照 · 写入后共 ${Number(p.applied_chars)} 字</summary>
+      <pre class="diff ai" id="ai-diff" tabindex="0">${escapeHtml(p.diff)}</pre>
+    </details>` : ''}`;
+}
+
 function paintAiPreview(root) {
   const body = root.querySelector('#ai-body');
   const actions = root.querySelector('#ai-actions');
   const head = root.querySelector('#ai-head');
   if (!body || !actions || !ai) return;
-  const p = ai.preview || {};
+  const owner = ai;
+  const p = ai.preview;
   const done = p.status === 'succeeded';
   const terminal = isAiTerminal(p.status);
-  const op = p.operation || ai.operation;
-  const canSaveScript = done && op === 'scriptify' && Boolean(p.content);
-  const isPromptOp = done && op === 'prompt' && Boolean(p.content);
   const canCopy = done && Boolean(p.content);
+  const canSaveScript = canCopy && ai.operation === 'scriptify' && !(ai.script && p.conflict);
+  const isPromptOp = canCopy && ai.operation === 'prompt';
   const preferCopy = canSaveScript || isPromptOp;
-  if (head) head.textContent = `AI ${p.operation_label || AI_OPS[ai.operation]?.label || '改写'} · 作业 #${ai.jobId}`;
-
-  const tone = p.status === 'succeeded' ? 'green'
-    : p.status === 'failed' || p.status === 'cancelled' ? 'red' : 'blue';
+  const action = ai.script ? writeLabel(ai) : p.apply_mode === 'append' ? '追加到文末'
+    : p.apply_mode === 'replace_selection' ? '替换选段' : '替换全文';
+  const advice = canSaveScript ? '另存为新剧本可保留原稿。'
+    : isPromptOp ? '建议复制提示词，保留原稿。' : '确认写入会生成一次版本提交。';
+  head.textContent = `AI ${AI_OPS[ai.operation].label} · 任务 #${ai.jobId}`;
+  const tone = done ? 'green' : terminal ? 'red' : 'blue';
   body.innerHTML = `
-    <p class="modal-meta">结果先放在这里对照，<b>还没有写进正文</b>。
-      ${canSaveScript
-        ? '剧本化推荐点击「另存为新剧本」，保留小说原稿不覆盖。'
-        : (isPromptOp
-            ? '提炼出的镜头提示词建议点击「复制结果」使用，避免误覆盖原文。'
-            : '应用后写工作区并生成一次 Git 提交；失败时原文保持不动。')}</p>
-    <div class="ai-status">
-      <span class="chip ${tone}" title="${escapeHtml(p.status_label || p.status || '')}">${escapeHtml(publicStatus(p.status || 'queued'))}</span>
-      ${p.base_version ? `<span class="t-dim">基线 ${escapeHtml(String(p.base_version).slice(0, 18))}…</span>` : ''}
-      ${!terminal ? '<span class="t-dim">worker 正在跑，界面每 1.5 秒问一次</span>' : ''}
+    <div class="ai-status" role="status">
+      <span class="chip ${tone}">${escapeHtml(publicStatus(p.status || 'queued'))}</span>
+      <strong>${escapeHtml(ai.docTitle)}</strong>
+      <span>${terminal ? '尚未写入' : ai.error ? '进度查询已暂停' : '自动更新进度，关闭不会取消任务'}</span>
     </div>
-    ${p.note ? `<p class="modal-meta">${escapeHtml(p.note)}</p>` : ''}
     ${p.error_message ? `<p class="modal-err">${escapeHtml(p.error_message)}</p>` : ''}
-    ${ai.error ? `<p class="modal-err">${escapeHtml(ai.error)}</p>` : ''}
-    ${p.diff ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.diff)}</pre>`
-      : (canSaveScript || isPromptOp ? `<pre class="diff ai" id="ai-diff">${escapeHtml(p.content)}</pre>` : '')}
-    ${done && p.can_apply ? `<p class="modal-meta">应用后约 ${p.applied_chars} 字
-      （AI 结果 ${p.result_chars} 字，盘上原文 ${p.base_chars} 字）。</p>` : ''}
+    ${ai.script && canCopy && p.can_apply && !p.conflict ? scriptReceipt(ai) : ''}
+    ${p.note && (!p.can_apply || !done) ? `<p class="modal-meta">${escapeHtml(p.note)}</p>` : ''}
+    ${canCopy && !(ai.script && p.conflict) ? `<p class="modal-meta">${advice}</p>` : ''}
+    ${canCopy ? resultHtml(ai, p) : ''}
     ${canSaveScript ? `
-      <label class="modal-label" for="ai-script-title">新剧本标题（自动继承当前分集）</label>
-      <input id="ai-script-title" class="ctl" maxlength="80" value="${escapeHtml(ai.scriptTitle || '')}"
+      <label class="modal-label" for="ai-script-title">新剧本标题（沿用原文所属分集）</label>
+      <input id="ai-script-title" class="ctl" maxlength="80" value="${escapeHtml(ai.scriptTitle)}"
              placeholder="例如 第一章（剧本）">` : ''}`;
-
+  body.scrollTop = 0;
+  if (p.apply_mode === 'append') {
+    const before = body.querySelector('.rewrite-copy');
+    if (before) before.scrollTop = before.scrollHeight;
+  }
   actions.innerHTML = `
+    <div class="modal-err" id="ai-error" role="alert">${escapeHtml(ai.error)}</div>
     <button class="btn" id="ai-close">关闭</button>
-    ${terminal ? '<button class="btn" id="ai-again">改一下再试</button>' : ''}
+    ${terminal ? '<button class="btn" id="ai-again">调整要求</button>' : ''}
+    ${!terminal && ai.error ? '<button class="btn primary" id="ai-poll-retry">重新查询进度</button>' : ''}
     ${canCopy ? `<button class="btn ${isPromptOp ? 'primary' : ''}" id="ai-copy-result">复制结果</button>` : ''}
-    ${canSaveScript ? '<button class="btn primary" id="ai-save-script">另存为新剧本</button>' : ''}
-    ${done && p.can_apply ? `<button class="btn ${preferCopy ? '' : 'primary'}" id="ai-apply">${preferCopy ? '覆盖原文档' : '应用并提交'}</button>` : ''}`;
+    ${done && p.can_apply && !p.conflict ? `<button class="btn ${preferCopy ? '' : 'primary'}" id="ai-apply">${action}并提交</button>` : ''}
+    ${canSaveScript ? '<button class="btn primary" id="ai-save-script">另存为新剧本</button>' : ''}`;
   body.querySelector('#ai-script-title')?.addEventListener('input', (e) => {
-    if (ai) ai.scriptTitle = e.target.value;
+    owner.scriptTitle = e.target.value;
   });
-  actions.querySelector('#ai-close')?.addEventListener('click', closeAi);
+  actions.querySelector('#ai-close').addEventListener('click', closeAi);
+  actions.querySelector('#ai-poll-retry')?.addEventListener('click', (e) => {
+    e.currentTarget.disabled = true;
+    e.currentTarget.textContent = '正在查询…';
+    pollAi(root, owner);
+  });
   actions.querySelector('#ai-copy-result')?.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(p.content);
-      window.dispatchEvent(new CustomEvent('app:toast', {
+      if (active(owner)) window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: '已将 AI 结果复制到剪贴板', kind: 'ok' },
       }));
     } catch {
-      ai.error = '浏览器禁止访问剪贴板，请手动在预览区复制';
-      paintAiPreview(root);
+      if (active(owner) && owner.preview === p) {
+        actions.querySelector('#ai-error').textContent = '浏览器禁止访问剪贴板，请手动在预览区复制。';
+      }
     }
   });
   actions.querySelector('#ai-again')?.addEventListener('click', () => {
-    if (!ai) return;
+    if (!active(owner)) return;
     ai.jobId = null; ai.preview = null; ai.error = '';
-    if (root.querySelector('#ai-head')) root.querySelector('#ai-head').textContent = 'AI 改写';
     paintAiForm(root);
+    if (!ai.refDocsLoaded) loadAiRefDocs(root);
   });
-  actions.querySelector('#ai-save-script')?.addEventListener('click', () => saveAiAsScript(root));
-  actions.querySelector('#ai-apply')?.addEventListener('click', () => applyAi(root));
+  actions.querySelector('#ai-save-script')?.addEventListener('click', () => applyAi(root, true));
+  actions.querySelector('#ai-apply')?.addEventListener('click', () => applyAi(root, false));
 }
 
-async function pollAi(root, docId, jobId) {
-  if (!ai || ai.jobId !== jobId) return;
-  // 人已经切到别的页：这一块 DOM 不在页面上了，继续轮询只会白打接口。
-  // 判活要问弹窗自己还挂不挂着——`root` 是共用的 `#view-root`，换页时它一直
-  // 待在 `document.body` 里，原来那句 `contains(root)` 永远为真，等于没判。
-  const modal = root.querySelector('#ai-modal');
-  if (!modal || !modal.isConnected) { closeAi(); return; }
+async function pollAi(root, owner) {
+  if (!active(owner) || !owner.jobId) return;
+  const { docId, jobId } = owner;
   try {
     const data = await api.docAiJob(docId, jobId);
-    if (!ai || ai.jobId !== jobId) return;
-    ai.preview = data;
-    paintAiPreview(root);
-    if (!isAiTerminal(data.status)) {
-      ai.timer = setTimeout(() => pollAi(root, docId, jobId), AI_POLL_MS);
+    if (!active(owner) || owner.jobId !== jobId) return;
+    if (data.job_id !== jobId || data.operation !== owner.operation
+      || data.apply_mode !== owner.preview.apply_mode) {
+      throw new Error('任务编号或操作不符，请重新查询。');
     }
+    if (data.status === 'succeeded' && (owner.rangeConflict || !unchanged(owner)
+      || data.base_version !== owner.version || data.current_version !== owner.version)) {
+      data.conflict = true;
+      data.can_apply = false;
+      data.diff = '';
+      data.note = owner.script ? '剧本版本、选段或写入方式不符。请先复制回稿，再核对剧本。'
+        : '原文版本或选段已变化，已停用写回。请关闭窗口核对原稿。';
+    }
+    const terminal = isAiTerminal(data.status);
+    const repaint = terminal || owner.error || owner.preview.status !== data.status;
+    owner.error = '';
+    owner.preview = data;
+    if (repaint) paintAiPreview(root);
+    if (!terminal) owner.timer = setTimeout(() => pollAi(root, owner), AI_POLL_MS);
   } catch (err) {
-    if (!ai || ai.jobId !== jobId) return;
-    ai.error = `查不到作业状态：${err.message}`;
+    if (!active(owner) || owner.jobId !== jobId) return;
+    owner.error = `暂时查不到任务状态。${err.message} 重新查询不会再次提交。`;
     paintAiPreview(root);
   }
 }
 
-async function saveAiAsScript(root) {
-  if (!ai || ai.busy || !ai.jobId) return;
-  ai.busy = true;
-  ai.error = '';
-  const target = ai;
-  const btn = root.querySelector('#ai-save-script');
-  if (btn) { btn.disabled = true; btn.textContent = '正在创建剧本…'; }
-  try {
-    const out = await api.docAiApply(ai.docId, ai.jobId, {
-      mode: 'save_as_script',
-      title: (ai.scriptTitle || '').trim(),
-    });
-    if (ai !== target || !btn?.isConnected) return;
-    const newId = out.created_doc_id || out.id;
-    const newTitle = out.created_doc_title || ai.scriptTitle || '新剧本';
-    closeAi();
-    gotoEntry({ module: 'writing', sub: 1, param: newId, onEnter: () => {
-      clearEditor();
-      editor.notice = `AI 剧本化已另存为新剧本《${newTitle}》，原文档保持不变`;
-    } });
-  } catch (err) {
-    if (ai !== target) return;
-    ai.busy = false;
-    ai.error = err.message;
-    paintAiPreview(root);
+async function applyAi(root, asScript) {
+  if (!active(ai) || ai.busy || !ai.jobId || ai.preview?.status !== 'succeeded') return;
+  if (asScript ? ai.operation !== 'scriptify' || (ai.script && ai.preview.conflict)
+    : !ai.preview.can_apply || ai.preview.conflict) return;
+  const owner = ai;
+  const btn = root.querySelector(asScript ? '#ai-save-script' : '#ai-apply');
+  const error = root.querySelector('#ai-error');
+  const label = btn.textContent;
+  if (!unchanged(owner)) {
+    error.textContent = '正在编辑的正文已变化，请先核对当前稿件。';
+    return;
   }
-}
-
-async function applyAi(root) {
-  if (!ai || ai.busy || !ai.jobId) return;
-  ai.busy = true;
-  ai.error = '';
-  const btn = root.querySelector('#ai-apply');
-  if (btn) { btn.disabled = true; btn.textContent = '正在写回…'; }
+  owner.busy = true;
+  error.textContent = '';
+  lockActions(root, true);
+  btn.textContent = asScript ? '正在创建剧本…' : '正在写入…';
+  let disable = false;
   try {
-    const out = await api.docAiApply(ai.docId, ai.jobId);
-    const label = out.operation_label || '改写';
-    // 不自己拼"应用后的正文"：让下一次 render 重新读盘。
-    // 把三件缓存清空就够了——服务端那份才是唯一的真相。
+    if (owner.script) {
+      try {
+        const { current: content } = await verifyManuscripts(owner);
+        if (!active(owner)) return;
+        if (!unchanged(owner) || content.version !== owner.version) {
+          error.textContent = '剧本正文已变化，未写入。请先复制回稿，再核对最新剧本。';
+          return;
+        }
+      } catch (err) {
+        if (active(owner)) error.textContent = '核对版本失败，未写入。' + err.message;
+        return;
+      }
+    }
+    const out = await api.docAiApply(owner.docId, owner.jobId, asScript ? {
+      mode: 'save_as_script', title: owner.scriptTitle.trim(),
+    } : undefined);
+    // 旧窗口的写入完成后，不能清空另一个章节（或仍在修改的本章）草稿。
+    if (!active(owner)) return;
+    if (!unchanged(owner)) {
+      disable = true;
+      error.textContent = '服务端已保存，当前编辑内容另有变化。请先保留草稿，再核对最新版本。';
+      return;
+    }
+    if (asScript) {
+      const newId = out.created_doc_id || out.id;
+      const newTitle = out.created_doc_title || owner.scriptTitle || '新剧本';
+      closeAi();
+      gotoEntry({ module: 'writing', sub: 1, param: newId, project_id: owner.project, onEnter: () => {
+        clearEditor();
+        if (owner.adaptation && !owner.rangeConflict) rememberAdaptation(owner.adaptation, newId);
+        editor.notice = `AI 剧本化已另存为新剧本《${newTitle}》，原文档保持不变`;
+      } });
+      return;
+    }
     editor.draft = null; editor.draftFor = null; editor.draftVersion = null;
     editor.serverCopy = null; editor.dirty = false; editor.lockWarn = '';
     const short = (out.git_commit || '').slice(0, 8);
-    editor.notice = `AI ${label}已应用并提交${short ? `（${short}）` : ''}`;
+    editor.notice = `AI ${out.operation_label || '改写'}已应用并提交${short ? `（${short}）` : ''}`;
     closeAi();
     window.dispatchEvent(new CustomEvent('app:refresh'));
   } catch (err) {
-    ai.busy = false;
-    ai.error = err.status === 423
-      ? `${err.message}。等对方保存或锁过期，再点一次应用。`
-      : err.status === 409
-        ? `${err.message}。原文没有动，重新跑一次更稳。`
-        : err.message;
-    paintAiPreview(root);
+    if (!active(owner)) return;
+    if (err.status === 423) {
+      error.textContent = `${err.message}。等对方保存或锁过期，再试一次。`;
+    } else if (!asScript && err.status === 409) {
+      disable = true;
+      error.textContent = `${err.message}。请关闭窗口核对最新原文。`;
+    } else if (!err.status || err.status >= 500) {
+      disable = true;
+      error.textContent = '尚未确认写入结果。请先复制回稿，再查看最新稿件，避免重复写入。';
+    } else {
+      error.textContent = err.message;
+    }
+  } finally {
+    owner.busy = false;
+    if (active(owner)) {
+      lockActions(root, false);
+      btn.textContent = label;
+      if (disable) {
+        btn.dataset.writeBlocked = '1';
+        btn.disabled = true;
+      }
+    }
   }
 }
 

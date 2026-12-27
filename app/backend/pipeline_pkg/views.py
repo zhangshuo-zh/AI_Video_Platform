@@ -6,7 +6,7 @@ from repositories.jobs import jobs as job_repo
 from repositories.pipeline import NODE_ATTENTION, NODE_DONE, NODE_FAILED, NODE_PENDING, NODE_REVIEW, NODE_RUNNING, NODE_SKIPPED, pipeline_repo
 
 from .constants import EVENT_LABELS, NODE_STATUS_LABELS, NODE_TYPE_LABELS, PipelineMissing, REVIEW_NODES, RUN_STATUS_LABELS
-from .gates import retry_gate
+from .gates import reopen_conflict, retry_gate
 from .graph import _node_map, _snapshot_of
 from .templates import _definition_of
 
@@ -66,7 +66,7 @@ def _display_status(node: dict, by_key: dict) -> str:
 
 
 
-def node_view(row, by_key: dict, run=None, job=None) -> dict:
+def node_view(row, by_key: dict, run=None, job=None, *, conflict=None) -> dict:
     """一格的对外视图。`job` 由 `run_view` 批量取好后传进来，不在这里逐格回库。
 
     `retryable`／`retry_hint` 不是"给前端的便利字段"：能不能重试是业务规则，
@@ -91,7 +91,8 @@ def node_view(row, by_key: dict, run=None, job=None) -> dict:
         review_job_id = scope.get("job_id")
     # 没有 run 就没有判定依据（取消位挂在 run 上）——这时宁可不摆钮，
     # 也不给界面一个"看着能点、点了被接口拒"的字段。
-    hint = retry_gate(node, run, job) if run is not None else "读不到这条运行，先刷新页面"
+    hint = (retry_gate(node, run, job, conflict=conflict, nodes=by_key.values()) if run is not None
+            else "读不到这条运行，先刷新页面")
     return {
         "id": node["id"], "run_id": node["run_id"], "node_key": node["node_key"],
         "label": node["label"], "node_type": node["node_type"],
@@ -131,6 +132,7 @@ def run_view(run_id: int, *, with_events: bool = True) -> dict:
     by_key = _node_map(rows)
     counts = pipeline_repo.counts_for_run(run_id)
     status = run_status(run, counts)
+    conflict = reopen_conflict(run) if counts[NODE_FAILED] else ""
     total = len(rows)
     done = counts[NODE_DONE] + counts[NODE_SKIPPED]
     snapshot = _snapshot_of(run)
@@ -157,7 +159,8 @@ def run_view(run_id: int, *, with_events: bool = True) -> dict:
         # 一格一条 Job 是这条详情页最主要的浪费：16 节就是 16 趟回库，
         # 而这一页是人盯着推进、会反复刷的那一页。一次按 id 批量取完再分发。
         "nodes": [node_view(row, by_key, run,
-                            jobs_by_id.get(int(row["job_id"])) if row["job_id"] else None)
+                            jobs_by_id.get(int(row["job_id"])) if row["job_id"] else None,
+                            conflict=conflict)
                   for row in rows],
         "events": ([_event_view(e) for e in pipeline_repo.events_for_run(run_id)]
                    if with_events else []),

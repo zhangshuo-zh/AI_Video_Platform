@@ -70,7 +70,8 @@ def model_list(user=Depends(require_permission('job:submit'))):
 
 
 def _view(draft):
-    out = {k: draft[k] for k in ('request_id', 'state', 'goal', 'model', 'error', 'run_id') if k in draft}
+    out = {k: draft[k] for k in ('request_id', 'state', 'goal', 'model', 'error', 'run_id',
+                                'project_id', 'episode_id') if k in draft}
     if 'steps' in draft:
         labels = agent_tools.labels()
         out['steps'] = [{**step, 'tool_label': labels[step['tool']]['label'],

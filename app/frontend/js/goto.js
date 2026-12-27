@@ -59,6 +59,12 @@ export function gotoEntry(entry) {
     target.shotEntry = { shotId: shot, jobId: Number(entry.job_id) || null,
       focus: entry.focus || (entry.job_id ? 'review' : ''), pendingFocus: Boolean(entry.pendingFocus || entry.focus || entry.job_id),
       reviewReturn: entry.reviewReturn, work: entry.work };
+    if (entry.strictChoice) target.shotEntry.strictChoice = true;
+    if (entry.sourceMedia) target.shotEntry.sourceMedia = entry.sourceMedia;
+    if (entry.seat?.id === shot) {
+      target.shotEntry.seat = entry.seat;
+      if (entry.focus === 'review' && entry.seat.choice) target.shotEntry.artifactChoice = entry.seat.choice;
+    }
     if (entry.segmentReturn) target.shotEntry.segmentReturn = entry.segmentReturn;
   } else if (id === 'assets' && entry.studioTarget) {
     target.sub = 1;
@@ -69,10 +75,17 @@ export function gotoEntry(entry) {
   } else if (['generate', 'review'].includes(id) && entry.job_id) {
     if (id === 'review') target.sub ??= 1;
     target.param = Number(entry.job_id);
+    if (id === 'generate' && entry.projectJobs && valid(project)) target.jobStatus = { projectId: project };
   } else if (id === 'generate' && entry.job_recovery) {
     target.jobStatus = { recovery: entry.job_recovery, projectId: project };
+  } else if (id === 'generate' && entry.projectJobs && valid(project)) {
+    target.jobStatus = { projectId: project };
   } else if (id === 'generate' && entry.job_status) {
     target.jobStatus = entry.job_status;
+  }
+  if (id === 'generate' && (entry.fromMonitor || entry.showLog)) {
+    target.jobStatus = { monitor:!!entry.fromMonitor, status:entry.job_status,
+      logId:entry.showLog && valid(target.param) ? target.param : null };
   }
   if (id === 'review' || id === 'composition') target.reviewReturn = entry.reviewReturn;
   if (prefill) target.jobPrefill = prefill;
@@ -84,4 +97,16 @@ export function gotoEntry(entry) {
 /** 把服务端 locate 原样接过来用（少一处字段名对不上的可能）。 */
 export function gotoLocate(locate) {
   return gotoEntry(locate);
+}
+
+/** 预检清单的跨页定位。只有有效的入口才关闭填写中的弹窗。 */
+export function bindPreflightLinks(modal, closeModal) {
+  modal.addEventListener('click', e => {
+    const btn = e.target.closest('[data-goto]');
+    if (!btn) return;
+    let entry;
+    try { entry = JSON.parse(btn.dataset.goto); } catch { return; }
+    closeModal();
+    gotoEntry(entry);
+  });
 }

@@ -1,6 +1,8 @@
 """智能体中心：状态现算、详情视图、配置卡片与审批视图。"""
 from __future__ import annotations
 
+from datetime import datetime
+
 import adapters
 import agent_tools
 import engines
@@ -18,6 +20,7 @@ from agents_pkg.constants import (
     RUN_STATUS_LABEL,
     STEP_APPROVED,
     STEP_AWAITING,
+    STEP_EXPIRED,
     STEP_FAILED,
     STEP_PENDING,
     STEP_RUNNING,
@@ -35,6 +38,8 @@ def run_status(run, steps: list) -> str:
     """运行状态一律现算（库里只有 paused／cancelled 两位）。"""
     if run["cancelled"]:
         return RUN_CANCELLED
+    if run["paused"] and not run["finished_at"]:
+        return RUN_PAUSED
     if not steps:
         if run["plan_status"] == "failed":
             return RUN_FAILED
@@ -43,18 +48,30 @@ def run_status(run, steps: list) -> str:
         return RUN_PLANNING
     if any(s["status"] == STEP_AWAITING for s in steps):
         return RUN_AWAITING
-    if run["paused"]:
-        return RUN_PAUSED
     if any(s["status"] in (STEP_RUNNING, STEP_APPROVED) for s in steps):
         return RUN_RUNNING
     pending = [s for s in steps if s["status"] == STEP_PENDING]
     if pending:
         return RUN_RUNNING
-    if any(s["status"] == STEP_FAILED for s in steps):
+    if any(s["status"] in (STEP_FAILED, STEP_EXPIRED) for s in steps):
         return RUN_FAILED
     if all(s["status"] in STEP_FINAL for s in steps):
         return RUN_COMPLETED
     return RUN_RUNNING
+
+
+def _parse_time(text: str) -> datetime:
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return datetime.min
+
+
+def approval_expired(step) -> bool:
+    """与签字和 worker 共用同一到期边界；兼容旧记录未设置期限。"""
+    return (step["status"] == STEP_EXPIRED or
+            (step["status"] in (STEP_AWAITING, STEP_APPROVED) and bool(step["approval_expires_at"])
+             and _parse_time(step["approval_expires_at"]) <= datetime.now()))
 
 
 def step_view(step, job=None) -> dict:
@@ -63,6 +80,9 @@ def step_view(step, job=None) -> dict:
     preview = args.get("prompt") or args.get("name") or ""
     return {
         "id": step["id"],
+        "run_id": step["run_id"],
+        "decision": step["decision"] if "decision" in step.keys() else None,
+        "approval_expired": approval_expired(step),
         "seq": step["seq"],
         "tool_code": step["tool_code"],
         "tool_label": (agent_tools.TOOLS.get(step["tool_code"]) or {}).get(
@@ -77,6 +97,7 @@ def step_view(step, job=None) -> dict:
         "args_hash": step["args_hash"],
         "approval_expires_at": step["approval_expires_at"] or "",
         "job_id": step["job_id"],
+        "job_progress": job["progress"] if job is not None else None,
         "job_status": job["status"] if job is not None else "",
         "job_status_label": _job_label(job["status"]) if job is not None else "",
         "job_cost_micros": (job["cost_micros"] or 0) if job is not None else 0,
@@ -91,13 +112,25 @@ def step_view(step, job=None) -> dict:
 
 def run_row_view(run, steps: list, jobs: dict | None = None) -> dict:
     jobs = jobs or {}
-    views = [step_view(s, jobs.get(s["job_id"])) for s in steps]
+
+    def related(job_id):
+        job = jobs.get(job_id)
+        return job if job is not None and job["project_id"] == run["project_id"] else None
+
+    views = [step_view(s, related(s["job_id"])) for s in steps]
     status = run_status(run, steps)
     counts: dict[str, int] = {}
     for s in views:
         counts[s["status"]] = counts.get(s["status"], 0) + 1
+    current = next((v for v in views if v["status"] not in STEP_FINAL), None)
+    summary_keys = ("id", "run_id", "seq", "tool_code", "tool_label", "status",
+                    "status_label", "risk", "job_id", "job_status", "job_status_label",
+                    "job_progress", "decision", "approval_expires_at", "approval_expired")
     return {
         "id": run["id"],
+        "current_step": ({k: current[k] for k in summary_keys}
+                         if current and not run["cancelled"] else None),
+        "plan_job": _job_brief(related(run["plan_job_id"])),
         "project_id": run["project_id"],
         "episode_id": run["episode_id"],
         "goal": run["goal"],
@@ -132,6 +165,7 @@ def _job_brief(job) -> dict | None:
         return None
     return {
         "id": job["id"],
+        "progress": job["progress"],
         "status": job["status"],
         "status_label": _job_label(job["status"]),
         "execution_mode": job["execution_mode"],
@@ -173,17 +207,17 @@ def detail(run_id: int, user) -> dict:
         if any(s["job_id"] for s in steps) else {}
     plan_job = job_repo.get(run["plan_job_id"]) if run["plan_job_id"] else None
     out = run_row_view(run, steps, _job_map(jobs, plan_job))
-    out["plan_job"] = _job_brief(plan_job)
     out["events"] = [_event_view(e) for e in agent_runs.events(run_id)]
     out["event_labels"] = EVENT_LABEL
-    if plan_job is not None and plan_job["status"] in JOB_TERMINAL_FAILED:
+    if (plan_job is not None and plan_job["project_id"] == run["project_id"]
+            and plan_job["status"] in JOB_TERMINAL_FAILED):
         out["failure"] = {
             "where": "算计划",
             "code": plan_job["error_code"],
             "message": plan_job["error_message"],
         }
     else:
-        blocked = next((s for s in steps if s["status"] == STEP_FAILED), None)
+        blocked = next((s for s in steps if s["status"] in (STEP_FAILED, STEP_EXPIRED)), None)
         out["failure"] = ({
             "where": f"第 {blocked['seq']} 步",
             "code": blocked["error_code"],
@@ -285,20 +319,28 @@ def _approval_route(run) -> dict:
     return snapshot
 
 
-def pending_approvals(project_ids: list[int], limit: int = 50) -> list[dict]:
+def pending_page(project_ids: list[int], limit: int = 50,
+                 before_id: int | None = None) -> dict:
+    limit = min(limit, 200)
+    rows = pending_approvals(project_ids, limit + 1, before_id=before_id)
+    total, needs_signature = agent_runs.awaiting_counts(project_ids)
+    return {"items": rows[:limit], "count": min(len(rows), limit),
+            "total": total, "needs_signature": needs_signature,
+            "next_before_id": rows[limit - 1]["id"] if len(rows) > limit else None}
+
+
+def pending_approvals(project_ids: list[int], limit: int = 50, *,
+                      before_id: int | None = None) -> list[dict]:
     """正在等人选的步骤。审核中心那一页从这里取，签字仍写进 `review_item`。"""
     out = []
-    for step in agent_runs.awaiting_steps(project_ids, limit):
-        run = agent_runs.get(step["run_id"])
-        if run is None:
-            continue
-        args = loads(step["args_json"], {})
-        snapshot = _approval_route(run)
+    for step in agent_runs.awaiting_steps(project_ids, limit, before_id=before_id):
+        snapshot = _approval_route(step)
         view = step_view(step)
         view.update({
-            "goal": run["goal"],
-            "project_id": run["project_id"],
-            "episode_id": run["episode_id"],
+            "paused": bool(step["paused"]),
+            "goal": step["goal"],
+            "project_id": step["project_id"],
+            "episode_id": step["episode_id"],
             "backend": snapshot.get("backend", ""),
             "provider": snapshot.get("provider", ""),
             "model": snapshot.get("model", ""),
@@ -309,7 +351,7 @@ def pending_approvals(project_ids: list[int], limit: int = 50) -> list[dict]:
                 snapshot.get("provider", ""),
                 snapshot.get("model", ""),
                 snapshot.get("backend", "")),
-            "full_args": args,
+            "full_args": view["args"],
         })
         out.append(view)
     return out
@@ -329,8 +371,15 @@ def approval_view(step_id: int, user) -> dict:
     snapshot = _approval_route(run)
     tool = agent_tools.TOOLS.get(step["tool_code"]) or {}
     signs = reviews.signs(reviews.AGENT_ACTION, int(step["id"]), step["args_hash"])
+    view = step_view(step)
+    view["decision"] = next((s["decision"] for s in signs
+                             if s["anchor"] == reviews.AGENT_ACTION_ANCHOR), None)
     return {
-        "step": step_view(step),
+        "step": view,
+        "run_id": run["id"],
+        "paused": bool(run["paused"]),
+        "approval_expired": view["approval_expired"],
+        "decision": view["decision"],
         "goal": run["goal"],
         "project_id": run["project_id"],
         "episode_id": run["episode_id"],
@@ -357,24 +406,22 @@ def approval_view(step_id: int, user) -> dict:
     }
 
 
-def overview(project_ids: list[int]) -> dict:
+def overview(project_ids: list[int], *, summary: bool = False) -> dict:
     """顶部四数＋工具表＋最近事件。"""
     runs = agent_runs.recent(project_ids, limit=200)
     steps_by_run = agent_runs.steps_for_runs([r["id"] for r in runs])
-    job_ids = [s["job_id"] for steps in steps_by_run.values()
-               for s in steps if s["job_id"]]
-    jobs_by_id = job_repo.get_many(job_ids, with_derived=False) if job_ids else {}
     counts = {key: 0 for key in RUN_STATUS_LABEL}
     for run in runs:
         counts[run_status(run, steps_by_run.get(run["id"], []))] += 1
     cards = config_cards()
     usable = sum(1 for c in cards["cards"] if c["health_state"] == "ok")
-    pending = len(agent_runs.awaiting_steps(project_ids, limit=200))
-    return {
+    pending, needs_signature = agent_runs.awaiting_counts(project_ids)
+    result = {
         "counts": {
             "runs": len(runs),
             "active": counts[RUN_RUNNING] + counts[RUN_PLANNING],
             "awaiting_approval": pending,
+            "needs_signature": needs_signature,
             "completed": counts[RUN_COMPLETED],
             "failed": counts[RUN_FAILED],
             "usable_configs": usable,
@@ -382,11 +429,20 @@ def overview(project_ids: list[int]) -> dict:
         },
         "status_labels": RUN_STATUS_LABEL,
         "caliber": ("运行数＝看得见的项目里最近 200 条；进行中＝在算计划＋执行中；"
-                    "待审批＝正在等人签的步骤条数（不是运行条数）；"
+                    "审批队列含已签或过期待处理的步骤，待签只计当前版本未签且未过期的步骤；"
                     "可用配置＝健康现查为 ok 的文本轨条数（本地＋云端两档）"),
+    }
+    if summary:
+        return result
+    job_ids = [s["job_id"] for r in runs[:20] for s in steps_by_run.get(r["id"], [])
+               if s["job_id"]]
+    job_ids.extend(r["plan_job_id"] for r in runs[:20] if r["plan_job_id"])
+    jobs_by_id = job_repo.get_many(job_ids, with_derived=False) if job_ids else {}
+    return {
+        **result,
         "runs": [run_row_view(r, steps_by_run.get(r["id"], []), jobs_by_id)
                  for r in runs[:20]],
         "tools": agent_tools.labels(),
-        "events": [_event_view(e) for e in agent_runs.recent_events(20)],
+        "events": [_event_view(e) for e in agent_runs.recent_events(project_ids, 20)],
         "configs": cards,
     }

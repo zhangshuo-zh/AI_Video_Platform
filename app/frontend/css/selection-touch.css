@@ -1,0 +1,94 @@
+/* 只在分镜与产物列表中出现。桌面保留展开的原工具，窄窗按需展开。 */
+.selection-jump.btn, .selection-toggle.btn { display:none }
+.selection-fields { display:contents }
+.shot-batch-bar .selection-fields > .fv-pick { max-width:180px }
+.selection-fields .t-desc { order:1 }
+.selection-fields > [data-selection-error] { flex-basis:100%; grid-column:1/-1 }
+.selection-tools [data-batch=clear] { gap:0 }
+.selection-receipt.bar {
+  display:flex; align-items:baseline; gap:8px; justify-content:space-between;
+  max-height:48dvh; overflow:auto; overflow-wrap:anywhere
+}
+.selection-receipt details { min-width:0; flex:1 }
+.selection-receipt summary { user-select:none; font-weight:600; cursor:pointer; padding-block:8px }
+.selection-receipt ul { margin:6px 0; padding-left:16px }
+.selection-receipt li + li { margin-top:6px }
+@media (max-width:1199px), (max-width:1366px) and (any-pointer:coarse) {
+  .view .card:has(> :is(.selection-tools:not([hidden]),.selection-receipt)) { overflow:clip }
+  .view .card > :is(.selection-tools:not([hidden]),.selection-receipt) {
+    position:sticky; top:52px; z-index:calc(var(--z-sticky) - 1);
+    margin:0; padding:5px 8px; box-shadow:var(--sh-1);
+  }
+  .view .selection-receipt { background:var(--panel-2); font-size:13px }
+  .view .selection-receipt.bad { color:var(--bad) }
+  .view .card > .selection-tools:not([hidden]) {
+    display:flex; align-items:center; flex-wrap:wrap; gap:4px;
+    top:var(--selection-top,52px); max-height:var(--selection-space,none); overflow:auto;
+    background:var(--panel-2); border-block:1px solid var(--line); container:selection / inline-size
+  }
+  .selection-tools .chip { font-size:13px; font-variant-numeric:tabular-nums; padding:4px 6px }
+  .card > :is(.selection-tools,.selection-receipt) .btn { min-height:40px; padding-inline:8px; font-size:13px }
+  .card > .selection-tools :is(.selection-jump,.selection-toggle) { display:inline-flex }
+  .selection-tools .selection-jump { color:var(--accent); background:transparent; border-color:transparent }
+  .selection-tools :is([data-batch=clear],#shot-batch-clear) { margin-left:auto }
+  .selection-tools .selection-toggle {
+    order:1; background:var(--accent-soft); border-color:var(--accent-line); color:var(--accent)
+  }
+  .selection-toggle::after {
+    content:""; width:6px; height:6px; margin:-3px 2px 0 4px;
+    border-right:1.5px solid; border-bottom:1.5px solid; transform:rotate(45deg)
+  }
+  .selection-toggle[aria-expanded=true]::after { transform:rotate(225deg); margin-top:3px }
+  .card > .selection-tools .selection-fields {
+    display:none; order:2; flex:1 1 100%; min-width:0; padding:6px 2px;
+    /* 留出按钮行和间距。极短横屏整栏共用一层滚动。 */
+    max-height:calc(var(--selection-space,100dvh) - 56px); overflow:auto; overscroll-behavior:contain;
+    grid-template-columns:minmax(0,1fr) auto; gap:8px;
+  }
+  .card > .selection-tools.selection-short .selection-fields { max-height:none; overflow:visible }
+  .card > .selection-tools .selection-toggle[aria-expanded=true] ~ .selection-fields { display:grid }
+  .card > .selection-tools .selection-fields :is(.ctl,.fv-pick,.fv-pick-btn) {
+    min-width:0; width:100%; max-width:100%; min-height:40px; font-size:16px
+  }
+  .card > .review-batch-actions .selection-fields { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .selection-fields .t-desc { font:var(--ui-meta); max-width:none; margin:0; grid-column:1/-1 }
+  @container selection (max-width:320px) {
+    .card > .selection-tools > .btn { padding-inline:5px }
+    .selection-tools [data-batch=clear] span { display:none }
+  }
+  @container selection (width < 620px) {
+    .selection-fields > :is(#shot-batch-merge-spec,#batch-review-note) { grid-column:1/-1 }
+  }
+  @container selection (min-width:620px) {
+    .card > .review-batch-actions .selection-fields { grid-template-columns:minmax(0,1fr) auto auto }
+    .card > .shot-batch-bar .selection-fields { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto auto }
+  }
+  .selection-tools:not([hidden]) ~ :is([data-shot-list],.table-wrap) :is(button,input,a,select) { scroll-margin-top:56px }
+  .view :is([data-shot-list],[data-records=jobs]) input[type=checkbox] { min-width:24px; min-height:24px }
+  .view [data-records=jobs] tr:has([data-pick]:checked) { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent) }
+}
+
+/* 队列仍按原表头顺序读。手机并排看结论、数量和勾选，平板再省一行。 */
+@media (max-width:860px) {
+  .view table[data-records=jobs] > tbody > tr:not([hidden]) {
+    grid-template-columns:repeat(6,minmax(0,1fr)); gap:6px; padding:12px;
+  }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(-n+2),
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(5),
+  .view table[data-records=jobs] > tbody > tr > td:last-child { grid-column:span 3 }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(3),
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(4) { grid-column:span 2 }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(6) { grid-row:2; grid-column:5/-1; justify-self:end }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(5)::before { display:none }
+  .view table[data-records=jobs] > tbody > tr > td .chip { max-width:100%; white-space:normal }
+}
+@media (min-width:660px) and (max-width:860px) {
+  .view table[data-records=jobs] > tbody > tr:not([hidden]) {
+    grid-template-columns:minmax(0,1.6fr) minmax(0,1.6fr) 50px minmax(110px,1fr) 72px;
+    gap:4px 12px;
+  }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(-n+4) { grid-column:auto }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(6) { grid-row:1; grid-column:5 }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(5) { grid-column:1/3 }
+  .view table[data-records=jobs] > tbody > tr > td:nth-child(5)::before { display:inline; margin-right:8px }
+}

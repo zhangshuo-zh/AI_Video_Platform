@@ -48,3 +48,9 @@ def thumbnail_response(path: Path, request: Request) -> Response:
         return Response(_webp(path, version), media_type="image/webp", headers=headers)
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise HTTPException(404, "缩略图不可用，可查看原图") from exc
+
+def preview_cache(*, clear=False):
+    if clear:
+        _webp.cache_clear()
+    info = _webp.cache_info()
+    return dict(count=info.currsize, limit=info.maxsize)

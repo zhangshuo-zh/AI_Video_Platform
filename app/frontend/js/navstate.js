@@ -61,6 +61,12 @@ export function syncAddress(id, desktop = null, push = false) {
   }
 }
 
+/** 同页展开、收起编排任务，保留当前筛选与草稿。跨页定位仍走 gotoEntry。 */
+export function syncAgentRun(runId) {
+  setParam('agents', runId || undefined);
+  syncAddress('agents', null, true);
+}
+
 export function audioShotFor(project, episode) {
   if (audioScope && (audioScope.project !== project || audioScope.episode !== episode)) return undefined;
   return getParam('audio');

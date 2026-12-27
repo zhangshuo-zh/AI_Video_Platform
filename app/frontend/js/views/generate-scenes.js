@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { escapeHtml } from '../util.js';
 
 export function bindJobScenes({
-  root, state, modeChoices, refreshRouteSelect, optionsFor, renderParams, renderCostSection,
+  root, state, modeChoices, refreshRouteSelect, optionsFor, renderParams, renderCostSection, readParams,
 }) {
   /* ---------- 任务场景：候选、挡路原因，以及"按场景预填" ---------- */
   /**
@@ -27,6 +27,7 @@ export function bindJobScenes({
   let sceneSeq = 0;
   /** 最近一次预填的撤销信息；人手动改过任一相关下拉就作废（他接管了）。 */
   let scenePrefill = null;
+  let manualRevision = 0;
   /** 当前面板上这批候选（「用它」按钮按行号回查它）。 */
   let sceneCandidates = [];
 
@@ -47,6 +48,7 @@ export function bindJobScenes({
 
   /** 撤销/接管时收起预填留痕那一行。 */
   function clearScenePrefillTrace() {
+    manualRevision++;
     scenePrefill = null;
     const el = root.querySelector('#jm-scene-prefill');
     if (el) { el.hidden = true; el.innerHTML = ''; }
@@ -68,18 +70,16 @@ export function bindJobScenes({
     // 已有留痕时保留**最初**的 before：连续换场景预填两次，撤销要回到
     // 人打开弹窗时的那一格，而不是上一次的预填结果。
     const before = scenePrefill ? scenePrefill.before
-      : { mode: modeSel.value, route: routeSel.value };
+      : { mode: modeSel.value, provider:root.querySelector('#jm-engine')?.value,
+          route:routeSel.value, params:readParams?.({rawValues:true}) };
+    if (modeSel.disabled || routeSel.disabled) return false;
     if (!modeChoices(cap).some((c) => c.value === cand.backend)) return false;
-    modeSel.value = cand.backend;
-    refreshRouteSelect(cand.provider);
     const opts = optionsFor(cap, cand.backend);
     const idx = opts.findIndex((o) => o.provider === cand.provider
       && o.model === cand.model_code);
-    if (idx < 0) {
-      modeSel.value = before.mode;
-      refreshRouteSelect();
-      return false;
-    }
+    if (idx < 0) return false;
+    modeSel.value = cand.backend;
+    refreshRouteSelect(cand.provider);
     routeSel.value = String(idx);
     renderParams();
     renderCostSection();
@@ -117,10 +117,10 @@ export function bindJobScenes({
     // 否则 mode 回到默认轨、route 还停在预填那一档（断言由
     // `tools/generate_scene_check.py` 的"一键撤销"那条钉住，
     // 去掉这一句它当场红）。
-    refreshRouteSelect();
+    refreshRouteSelect(scenePrefill.before.provider);
     if ([...routeSel.options].some((o) => o.value === scenePrefill.before.route)) {
       routeSel.value = scenePrefill.before.route;
-      renderParams();
+      renderParams(scenePrefill.before.params);
       renderCostSection();
     }
     clearScenePrefillTrace();
@@ -131,7 +131,12 @@ export function bindJobScenes({
     const panel = root.querySelector('#jm-scene-panel');
     if (!panel) return;
     const key = root.querySelector('#jm-scene')?.value || '';
+    // 切场景时只还原仍由预填控制的值，手动编辑过的参数或模板保持不动。
+    if (scenePrefill) undoScenePrefill();
+    const revision = manualRevision;
     const wanted = ++sceneSeq;
+    const current = () => wanted===sceneSeq && panel.isConnected
+      && !panel.closest('#job-modal[hidden], #job-modal.closing');
     if (!key) { panel.hidden = true; panel.innerHTML = ''; sceneCandidates = []; clearScenePrefillTrace(); return; }
     const scene = state.scenes.find((s) => s.scene_key === key);
     panel.hidden = false;
@@ -141,28 +146,36 @@ export function bindJobScenes({
     try {
       out = await api.resolveScene(key);
     } catch (err) {
-      if (wanted !== sceneSeq || !panel.isConnected) return;
+      if (!current()) return;
       // 读不到不拦人：这一段只是提示，提交路径上还有同一套服务端判据兜底。
       panel.innerHTML = `<p class="hint">候选读不到（${escapeHtml(err.message || '未知错误')}）；
         仍可直接在下两格显式选执行路线与槽位。</p>`;
       return;
     }
-    if (wanted !== sceneSeq || !panel.isConnected) return;
+    if (!current()) return;
     sceneCandidates = out.candidates || [];
-    const recProv = out.slot_provider || scene?.slot_provider || '';
-    const recModel = out.slot_model || scene?.slot_model || '';
+    const recProv = out.slot_provider ?? scene?.slot_provider ?? '';
+    const recModel = out.slot_model ?? scene?.slot_model ?? '';
+    const mode = out.suggested_mode ?? scene?.suggested_mode ?? '';
     const policyEnabled = out.enabled ?? Boolean(scene?.enabled);
+    const configured = Boolean(policyEnabled && (recProv || recModel));
+    const matches = sceneCandidates.filter(c=>c.provider===recProv && c.model_code===recModel
+      && (!mode || c.backend===mode));
+    const preferred = configured && matches.length===1
+      && matches[0].backend!=='remote' && matches[0].role!=='fallback' ? matches[0] : null;
     const cand = sceneCandidates.map((c, i) => {
-      const isRec = Boolean(recProv && c.provider === recProv && c.model_code === recModel);
+      const isRec = c===preferred;
       return `<tr>
       <td><b>${escapeHtml(c.label)}</b>${isRec ? ' <span class="chip blue">建议轨</span>' : ''}
+        ${c.role==='fallback' ? '<span class="chip">备用 · 仅手选</span>' : ''}
         <div class="hint mono">${escapeHtml(c.provider)}/${escapeHtml(c.model_code)}</div></td>
       <td><span class="chip ${c.status === 'available' ? 'green' : 'amber'}">${
         escapeHtml(c.status_label || c.status)}</span></td>
       <td>${c.needs_cloud_confirm
         ? '<span class="chip amber">要逐次确认计费</span>'
-        : '<span class="hint">本地</span>'}</td>
-      <td><button type="button" class="btn ghost sm" data-scene-use="${i}">用它</button></td>
+        : c.backend==='remote' ? '<span class="hint">远程自建</span>' : '<span class="hint">本地</span>'}</td>
+      <td>${c.backend==='remote' ? '<span class="hint">无独立提交轨</span>'
+        : `<button type="button" class="btn ghost sm" data-scene-use="${i}">用它</button>`}</td>
     </tr>`;
     }).join('');
     const blockers = (out.blockers || [])
@@ -172,8 +185,8 @@ export function bindJobScenes({
       <p class="hint gen-scene-lede">
         场景「${escapeHtml(scene?.scene_label || key)}」要的能力：
         ${(out.required || []).map(escapeHtml).join('、') || '（没写）'}。
-        已在调用策略配置「默认预选」且开启「启用」并满足能力要求（或仅有一档候选）时会自动预填到「执行路线／槽位」并留痕可撤销；
-        多档且未指定建议轨时点那一行的「用它」——云端仍须人工勾计费确认。
+        优先预填已启用的建议轨。未指定时，只有一档候选且可直接提交、未设为备用才会预填。预填可撤销，云端仍须确认计费。
+        ${configured && !preferred ? '建议轨已失效或存在同名候选，请手动选择。' : ''}
       </p>
       ${impossible.length
         ? `<p class="t-bad gen-scene-warn">这几项必需能力在清单里没有任何来源：
@@ -190,13 +203,13 @@ export function bindJobScenes({
         ? `<details class="gen-scene-more"><summary>为什么别的不行（${
             (out.blockers || []).length}）</summary><ul class="hint">${blockers}</ul></details>`
         : ''}`;
-    // 方案 B：仅当策略已「启用」且设好「建议轨」并在合格候选里时，优先自动预填（仍保留撤销与云端手动勾计费）；
-    // 若未启用或未指定建议轨，则仅在恰好一档候选时自动预填，多档时不替人瞎挑。
-    const preferred = (policyEnabled && recProv && recModel)
-      ? sceneCandidates.find((c) => c.provider === recProv && c.model_code === recModel)
-      : null;
-    if (allowAuto && (preferred || sceneCandidates.length === 1)) {
-      scenePrefillTo(preferred || sceneCandidates[0], scene?.scene_label || key);
+    // 历史建议缺少位置时必须唯一。手动接管后，迟到的候选只更新列表。
+    const single = !configured && sceneCandidates.length===1 && sceneCandidates[0].role!=='fallback'
+      ? sceneCandidates[0] : null;
+    if (allowAuto && revision===manualRevision && (preferred || single)) {
+      if (!scenePrefillTo(preferred || single, scene?.scene_label || key)) {
+        panel.insertAdjacentHTML('beforeend','<p class="hint">候选无法在当前任务中预填，请手动核对执行路线与槽位。</p>');
+      }
     }
   }
 
@@ -215,6 +228,12 @@ export function bindJobScenes({
   // 挂到 .modal-box 上：它在每次 render 里都是新节点，监听器随它一起回收。
   // （#jm-scene-panel 与 #jm-scene-prefill 都在这个 .modal-box 内。）
   const sceneHost = root.querySelector('#job-modal .modal-box') || root;
+  // 慢请求完成时，用户可能早已选择模板、切换项目或编辑模型参数。
+  const manualEdit = event => {
+    if (event.target.closest('#jm-params, #jm-template, #jm-project')) clearScenePrefillTrace();
+  };
+  sceneHost.addEventListener('input', manualEdit);
+  sceneHost.addEventListener('change', manualEdit);
   sceneHost.addEventListener('click', (e) => {
     const use = e.target.closest('[data-scene-use]');
     if (use) {

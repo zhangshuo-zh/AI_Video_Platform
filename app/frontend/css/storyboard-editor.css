@@ -1,0 +1,117 @@
+/* 镜头、提示词和引用属于同一次编辑。统一滚动区，短屏保留定位及保存操作。 */
+#shot-modal > .modal-box.wide { width:min(1220px,100%) }
+#shot-modal .modal-head, #shot-modal .sm-heading {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+}
+#shot-modal-title { flex:none }
+#sm-context {
+  min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  font:var(--ui-dense); color:var(--ink-2);
+}
+#shot-modal .sm-layout {
+  padding:0; overflow:visible; align-items:start;
+  grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); gap:var(--panel-side);
+}
+#shot-modal .sm-left, #sm-composition, #sm-wording, #sm-links, #sm-picker {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
+}
+#shot-modal .sm-left { gap:18px }
+#shot-modal .sm-shortcuts { display:none }
+#shot-modal .sm-heading :is(label,strong) { font:var(--ui-section); color:var(--ink) }
+#shot-modal .sm-heading span { font:var(--ui-dense); color:var(--ink-2); font-variant-numeric:tabular-nums }
+#shot-modal .sm-heading .sm-over { color:var(--bad); font-weight:600 }
+#shot-modal .sm-layout :is(.ctl,.fv-pick,.fv-pick-btn) { width:100%; min-width:0; max-width:100% }
+#shot-modal .sm-layout textarea.ctl { display:block; line-height:1.65; resize:vertical }
+#sm-composition label { font:var(--ui-dense); color:var(--ink-2) }
+#sm-duration-hint { margin:0 0 4px; font:var(--ui-meta) }
+#shot-modal .sm-specs {
+  margin-top:6px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px;
+}
+#shot-modal .sm-specs label { display:block; margin-bottom:4px }
+#sm-wording { padding-top:14px; border-top:1px solid var(--line) }
+#shot-modal .sm-tools { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+#shot-modal .sm-layout .hint { font:var(--ui-meta); margin:0; color:var(--ink-2) }
+#sm-links { padding-left:var(--panel-side); border-left:1px solid var(--line) }
+#sm-picker .sm-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px }
+#sm-picker .sm-filters [aria-pressed=true] {
+  background:var(--accent-soft); color:var(--accent); border-color:var(--accent-line); font-weight:600;
+}
+#sm-assets { max-height:none; overflow:visible; min-width:0 }
+#sm-assets .pick-list { max-height:clamp(148px,21dvh,245px); overflow:auto; padding:3px }
+#sm-assets .pick-block, #sm-variants .pick-block { display:flex; gap:10px; align-items:center }
+#sm-assets .pick-grp, #sm-assets .pick-picked .grp { margin:0; color:var(--ink-2); font:var(--ui-meta); flex:none }
+#sm-assets .pick-picked { max-height:135px; overflow:auto; padding:3px 3px 8px; margin-bottom:4px }
+#sm-picker :is(.chip,.btn) {
+  min-height:30px; height:auto; max-width:100%; white-space:normal;
+  overflow-wrap:anywhere; font-size:var(--ui-size-dense);
+}
+#sm-picker .pick-row { flex:1; min-width:0; align-items:center }
+#sm-variants { margin:0; padding:0; border:0 }
+#sm-variants [data-sm-inspect] { max-width:45%; font-weight:500; color:var(--accent) }
+#sm-variants .sm-tools { margin-top:8px }
+#sm-picker > details { margin:0; min-width:0; padding:0; border:0; border-top:1px solid var(--line) }
+#sm-picker > details > summary {
+  cursor:pointer; padding:7px 0; color:var(--ink); font:var(--ui-dense); font-weight:600;
+}
+#sm-picker :is(.prep-line,.prep-pager) { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+#sm-picker .prep-pager { justify-content:center; margin-top:6px }
+#sm-picker .ref-library .hint { margin-block:6px }
+#sm-picker .shot-asset-presets label {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; margin-block:6px;
+}
+#sm-picker .shot-asset-presets .hint { margin-top:8px }
+#sm-reference-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:6px }
+#sm-reference-fields label { display:grid; align-content:start; min-width:0; gap:4px; font:var(--ui-dense) }
+#shot-modal #sm-reference-fields textarea {
+  min-height:var(--ui-hit); height:auto; max-height:10em; line-height:1.35; field-sizing:content;
+}
+#sm-reference-fields .field-issue { grid-column:1/-1 }
+#shot-modal #sm-error {
+  flex:none; max-height:15dvh; overflow:auto; color:var(--bad);
+  margin:0; padding:6px var(--panel-side); font:var(--ui-dense);
+}
+#sm-error:empty { display:none }
+#shot-modal .modal-actions .hint { margin:0 auto 0 0; font:var(--ui-meta) }
+
+@media(min-width:1800px) and (min-height:960px) {
+  #shot-modal > .modal-box.wide { width:min(1480px,100%) }
+  #sm-summary { min-height:125px }
+  #sm-prompt { min-height:200px }
+  #sm-picker, #sm-composition, #sm-wording { gap:12px }
+}
+@media(min-width:768px) and (max-width:1023px) {
+  #shot-modal { --panel-room:10px; --panel-side:14px; --panel-block:10px }
+  #shot-modal .sm-layout { grid-template-columns:minmax(0,1fr) minmax(0,1.05fr) }
+  #sm-reference-fields { grid-template-columns:minmax(0,1fr) }
+}
+@media(max-width:767px) {
+  #shot-modal .sm-layout { grid-template-columns:minmax(0,1fr) }
+  #sm-links { padding:14px 0 0; border:0; border-top:1px solid var(--line) }
+}
+@media(max-width:930px) {
+  #shot-modal .sm-shortcuts {
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); flex:none; gap:6px;
+    padding:6px var(--panel-side); border-bottom:1px solid var(--line);
+  }
+  #shot-modal .sm-shortcuts .btn { min-height:var(--ui-hit) }
+}
+@media(max-width:640px), (pointer:coarse) {
+  #sm-picker :is(.chip,.btn), #shot-modal .sm-tools .btn { min-height:44px }
+  #sm-picker > details > summary { padding:12px 0 }
+}
+@media(max-width:640px) {
+  #shot-modal { --panel-room:6px; --panel-side:12px; --panel-block:9px }
+  #shot-modal .modal-actions .hint { display:none }
+  #shot-modal .modal-actions .btn { flex:1 }
+  #shot-modal .sm-specs { gap:6px }
+  #sm-reference-fields { grid-template-columns:minmax(0,1fr) }
+}
+@media(max-width:365px) {
+  #shot-modal .sm-specs { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #shot-modal .sm-specs > div:first-child { grid-column:1/-1 }
+  #shot-modal .sm-tools .btn { flex:1 1 auto }
+}
+@media(max-height:480px) {
+  #shot-modal { --panel-room:4px; --panel-block:4px }
+  #shot-modal .sm-shortcuts { padding-block:2px }
+}

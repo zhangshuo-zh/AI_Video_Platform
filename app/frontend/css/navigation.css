@@ -1,0 +1,98 @@
+/* 常驻栏和顶栏共用 52px 的起点。宽度变化只分配网格，不重挂工作页。 */
+.sidebar {background:var(--panel);min-width:0}
+.sidebar .brand {height:52px;padding:0 10px;gap:7px}
+.sidebar .brand-mark {height:31px;width:31px}
+.sidebar .brand b {font-size:15px}
+.sidebar-toggle {width:36px;height:36px}
+.sidebar .nav {padding:6px 9px 12px;overscroll-behavior:contain;scroll-padding-block:10px}
+.sidebar .nav-section {margin-bottom:4px}
+.sidebar .nav-section-t {font:var(--ui-meta);font-weight:550;letter-spacing:.06em;padding:10px 11px 4px}
+.sidebar .nav-group {margin:0}
+.sidebar .nav-item {position:relative;min-height:38px;gap:10px;font-size:14px}
+.sidebar .nav-item.on {color:var(--take-signal);background:var(--take-tint);box-shadow:none}
+.sidebar .nav-item.on .nav-ico {color:inherit;background:transparent;box-shadow:none}
+.sidebar .nav-item.on::after {content:"";position:absolute;left:0;top:24%;height:52%;width:3px;border-radius:4px;background:currentColor}
+.sidebar .nav-item:active {box-shadow:inset 0 0 0 2px currentColor}
+.sidebar .nav-sub .sub.on {background:var(--take-muted);color:var(--take-signal)}
+.sidebar .nav-sub-in {gap:2px}
+.sidebar .nav-item.on + .nav-sub .nav-sub-in {padding-left:27px}
+@media (min-width:861px) {
+  .app {grid-template-columns:clamp(196px,12vw,216px) minmax(0,1fr)}
+  html[data-sidebar=compact] .app {grid-template-columns:76px minmax(0,1fr)}
+  [data-sidebar=compact] .sidebar :is(.brand-text,.brand-mark,.nav-section-t,.nav-lbl,.nav-sub) {display:none}
+  [data-sidebar=compact] .sidebar .brand {justify-content:center}
+  [data-sidebar=compact] .sidebar-toggle {background:var(--take-tint);color:var(--take-signal)}
+  [data-sidebar=compact] .sidebar-toggle svg {transform:rotate(180deg)}
+  [data-sidebar=compact] .sidebar .nav {padding:5px;overflow-x:hidden}
+  [data-sidebar=compact] .sidebar .nav-section + .nav-section {padding-top:4px;border-top:1px solid var(--line)}
+  [data-sidebar=compact] .sidebar .nav-item {justify-content:center;gap:1px;padding:4px 0;font-size:12px;line-height:16px;flex-direction:column}
+  [data-sidebar=compact] .sidebar .nav-item::before {content:attr(data-short);order:1}
+  .topbar-in {max-width:2430px}
+  .topbar .ep-crumb {min-width:86px;flex-shrink:0}
+  .topbar .crumb:not(.ep-crumb) {min-width:88px;max-width:min(34vw,42ch)}
+}
+@media (min-width:861px) and (max-height:825px) and (pointer:fine) {
+  [data-sidebar=compact] .sidebar .nav-item {gap:3px;flex-direction:row;min-height:36px}
+  [data-sidebar=compact] .sidebar .nav-ico {width:17px}
+  [data-sidebar=compact] .sidebar .nav-ico svg {width:16px}
+  .sidebar .nav-item {min-height:32px;padding-block:4px}
+  .sidebar .nav-section-t {padding-block:5px 1px}
+}
+@media (min-width:1500px) and (min-height:1050px) {
+  .sidebar .nav {padding-inline:13px}
+  .sidebar .nav-item {font-size:15px;min-height:44px}
+  .sidebar .nav-section-t {padding-top:16px}
+  .topbar .topbar-in {padding-inline:clamp(24px,2.25vw,66px)}
+}
+@media (pointer:coarse) {
+  .sidebar :is(.nav-item,.nav-sub .sub,.sidebar-toggle) {min-height:44px}
+}
+@media (min-width:1200px) {
+  body:has(.take) #ws-palette:not([hidden]) {
+    display:flex;align-items:center;gap:22px;margin-left:auto;padding:7px 12px;font-size:13px;
+    border:1px solid var(--line);border-radius:9px;background:var(--take-muted);color:var(--ink-2);cursor:pointer;white-space:nowrap
+  }
+  body:has(.take) #ws-palette kbd {font:500 12px var(--mono);color:var(--ink-3)}
+}
+.top-right :is(#worker-status,#queue-toggle) {
+  display:inline-flex;align-items:center;justify-content:center;border:none;background:none;
+  color:var(--ink-2);font:inherit;font-size:13px;white-space:nowrap;gap:6px;padding:6px 9px;
+  min-height:36px;cursor:pointer;border-radius:9px;font-variant-numeric:tabular-nums
+}
+#worker-dot {margin:0;animation:none;box-shadow:none;width:8px;height:8px}
+#worker-dot.warning {background:var(--warn)}
+.top-right :is(#worker-status:hover,#queue-toggle:hover,#queue-toggle[aria-expanded=true]) {background:var(--take-tint);color:var(--take-signal)}
+#queue-label {font-weight:600}
+#queue-toggle[data-busy=true] #queue-label {color:var(--take-signal)}
+@media (max-width:980px) {
+  .top-right #worker-status {display:none}
+}
+@media (max-width:640px) {
+  .top-right #queue-toggle {min-width:36px;min-height:40px;position:relative;padding:4px}
+  #queue-toggle .queue-name,#queue-label {display:none}
+  #queue-toggle[data-busy=true] #queue-label {display:block;font-size:11px;line-height:14px;padding-inline:3px;
+    position:absolute;inset:0 -2px auto auto;background:var(--take-tint);border-radius:7px}
+}
+.right-dock:not([hidden]) {
+  display:flex;flex-direction:column;gap:10px;position:fixed;top:calc(var(--layer-top,0px) + 58px);right:max(10px,env(safe-area-inset-right));
+  width:min(384px,calc(100vw - 20px));max-height:calc(var(--layer-height,100dvh) - 70px - env(safe-area-inset-bottom));padding:13px;
+  border:1px solid var(--line);border-radius:14px;z-index:var(--z-menu);background:var(--panel);
+  box-shadow:var(--sh-pop);overflow:auto;overscroll-behavior:contain
+}
+.rd-head,.rd-tabs,.rd-head-right,.rd-item-top,.rd-stats {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rd-head,.rd-item-top {justify-content:space-between}
+.rd-tabs {gap:2px;padding:2px;background:var(--panel-2);border-radius:9px}
+.rd-tab {color:var(--ink-2);background:transparent;border:none;border-radius:7px;font-size:13px;padding:6px 9px;cursor:pointer}
+.rd-tab:hover {background:var(--hover)}
+.rd-tab.on {background:var(--take-tint);font-weight:600;color:var(--take-signal)}
+.rd-list {display:grid;gap:6px;overflow:auto;min-height:60px;padding:3px;overscroll-behavior:contain}
+.rd-item,.rd-alert {text-align:left;background:var(--panel-2);border:1px solid var(--line);border-radius:9px;padding:10px;min-width:0}
+.rd-item {cursor:pointer;color:var(--ink)}
+.rd-item:hover {border-color:var(--take-signal);background:var(--hover)}
+.rd-prompt,.rd-cap,.rd-empty,.rd-stats,.rd-alert {font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.rd-prompt {margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rd-empty {text-align:center;padding:12px}
+.rd-alert {color:var(--bad);background:var(--bad-soft)}
+@media (pointer:coarse),(max-width:640px) {
+  .right-dock :is(.btn,.rd-tab) {min-height:40px}
+}

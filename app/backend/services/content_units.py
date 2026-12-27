@@ -7,7 +7,8 @@ from pydantic import ValidationError
 
 import asset_studio
 from db import transaction
-from schemas.content import EpisodeReorderIn, clean_appearance_attrs
+from schemas.content import AssetImageSource, EpisodeReorderIn, clean_appearance_attrs
+from repositories import asset_images
 from models import (ASSET_KINDS, asset_version, EpisodeAssetPresetIn, AssetCoverIn, AssetIn, AssetFormSummary, AssetOut, AssetProfileIn, AssetProfileOut,
                     AssetShotOut, EpisodeIn, EpisodeOut, EpisodeStatusIn, profile_version,
                     ShotIn, ShotOut, ShotPatchIn, ShotUpdateIn, ShotReferenceRequirement, ShotReorderIn,
@@ -391,8 +392,14 @@ def create_asset(project_id: int, payload: AssetIn) -> AssetOut:
     return AssetOut.from_row(row)
 
 
-def get_asset(asset_id: int) -> AssetOut:
-    return AssetOut.from_row(assets.get(asset_id))
+def get_asset(asset_id: int, source_project_id: int | None = None) -> AssetOut:
+    result = AssetOut.from_row(assets.get(asset_id))
+    if source_project_id is not None:
+        if result.project_id not in (None, source_project_id):
+            raise ContentOperationError(status_code=404, detail="项目中找不到这条资产")
+        result.image_sources = [AssetImageSource(**row) for row in
+                                asset_images.current_imports(asset_id, source_project_id)]
+    return result
 
 
 def update_asset(asset_id: int, payload: AssetIn, current) -> AssetOut:

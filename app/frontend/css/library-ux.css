@@ -1,0 +1,300 @@
+/* 常规工作区。桌面试点和普通页共用数据与路由，保留各自的布局。 */
+.view:is(.lib-assets,.lib-docs,.lib-shots,.lib-studio,.lib-knowledge) > .page-head {
+  gap: 8px 14px; flex-wrap: wrap;
+}
+.view:is(.lib-assets,.lib-docs,.lib-shots,.lib-studio,.lib-knowledge) > .page-head p {
+  color: var(--ink-2); overflow-wrap: anywhere;
+}
+.view .lib-fold.btn { display: none }
+.lib-fold::after {
+  content: ''; display: inline-block; width: 6px; height: 6px; margin: -3px 2px 0 4px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.lib-fold[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 3px }
+.lib-extra { display: contents }
+
+/* 资产库。即使关闭附加条件，仍展示已生效的筛选条件和清除入口。 */
+.lib-assets .asset-active-filters { flex-wrap: wrap; overflow-wrap: anywhere }
+.lib-assets .asset-active-filters > span { min-width: 0 }
+.lib-assets .asset-stats { gap: 6px 12px; color: var(--ink-2) }
+.lib-assets .asset-filters { gap: 8px 18px; align-items: center }
+.lib-assets .proj-filter-group { display: flex; gap: 5px; flex-wrap: wrap; min-width: 0; align-items: center }
+.lib-assets .asset-filters .chip { cursor: pointer; border-radius: 7px }
+.lib-assets .asset-view-toggle { background: var(--bg); gap: 0 }
+.lib-assets .asset-view-toggle .btn:not(.primary) { background: transparent; box-shadow: none; border-color: transparent }
+.lib-assets #asset-search { width: clamp(230px,22vw,440px); min-width: 0; background-color: var(--bg) }
+.lib-assets .asset-row {
+  padding-block: 12px; gap: 12px 18px; flex-wrap: wrap; position: relative;
+}
+.lib-assets .asset-row-thumb { width: clamp(88px,8vw,150px); height: auto; aspect-ratio: 1.55; background: var(--bg) }
+.lib-assets .asset-row-thumb.is-scene { aspect-ratio: 1.55 }
+.lib-assets .asset-row-thumb.is-prop img { background: var(--bg) }
+.lib-assets .asset-row-main { flex: 1 1 240px }
+.lib-assets .asset-title { min-width: 24px; min-height: 24px }
+.lib-assets .asset-row-top .asset-title { max-width: 100%; font-size: 16px; font-weight: 650 }
+.lib-assets .asset-row-meta { gap: 8px 14px }
+.lib-assets .asset-gap-list .btn { box-shadow: none; color: var(--ink-2); border-style: dashed }
+.lib-assets .asset-gap-list .btn:hover { color: var(--accent); border-color: currentColor }
+.lib-assets :is(.asset-row,.asset-card).is-selected,.lib-shots [data-sid].prep-picked {
+  background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent);
+}
+.lib-assets .asset-select-box input,.lib-shots input[type=checkbox] {
+  cursor: pointer; width: 18px; height: 18px; accent-color: var(--accent);
+}
+.lib-assets .asset-grid { grid-template-columns: repeat(auto-fill,minmax(min(265px,100%),1fr)) }
+.lib-assets .asset-cover { aspect-ratio: 1.58 }
+.lib-assets .asset-tags .chip { max-width: 100%; overflow-wrap: anywhere; white-space: normal }
+.lib-assets :is(.asset-title,.asset-row-sum) { text-align: left }
+.lib-studio :is(.as-actions,.as-voice-grid,.as-track,.as-track > *, .as-actions > *) {
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
+}
+.lib-studio .as-actions { flex-wrap: wrap }
+.lib-studio .as-track .btn { white-space: normal; height: auto }
+/* 深色下拉的箭头和状态数量共享首列，给引擎名留足空间。 */
+@media (min-width: 761px) {
+  .lib-studio .emp-pair > :is(.emp-engine,.fv-pick:has(.emp-engine)) { min-width: 208px }
+}
+
+/* 宽桌面逐行读两条，长标题和标签只撑高当前行。 */
+@media (min-width: 2100px) and (hover: hover) and (pointer: fine) {
+  .lib-assets .asset-list {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 24px;
+  }
+  .lib-assets .asset-row:nth-child(even) { border-inline-start: 1px solid var(--line) }
+  .lib-assets .asset-row { gap: 10px 14px; padding-inline: 12px }
+  .lib-assets .asset-row:only-child { grid-column: 1 / -1 }
+}
+@media (min-width: 1180px) and (hover: hover) and (pointer: fine) {
+  /* 目标、名称同排。人物字段按原来的 Tab 顺序从左至右，较长的配音设置占一整行。 */
+  .lib-studio > .card > .card-body {
+    display: grid; grid-template-columns: minmax(0,0.9fr) minmax(0,1.1fr); gap: 18px; align-items: center;
+  }
+  .lib-studio > .card .form-grid { max-width: none }
+  .lib-studio > .card .form-grid:has(#as-draft-name),
+  .lib-studio .form-grid:has(> #as-f-biography) {
+    grid-template-columns: repeat(2,max-content minmax(0,1fr)); max-width: none;
+  }
+  .lib-studio .form-grid:has(> #as-f-biography) > :is(.as-voice-box,#as-instruction) {
+    grid-column: 2 / -1;
+  }
+  .lib-studio .form-grid:has(> #as-f-biography) > textarea { align-self: stretch }
+  .lib-studio .form-grid:has(> #as-f-biography) > .pf-hint {
+    grid-column: 3 / -1; max-width: 44em;
+  }
+  .lib-studio .as-voice-box { margin-top: 0 }
+  .lib-studio .as-voice-grid { grid-template-columns: minmax(0,1fr) 160px minmax(0,1fr) }
+  .lib-studio .form-grid:has(:is(#as-img-prompt,#as-f-summary)) { max-width: 1080px }
+  /* 模式与模型并排，回稿、参数和保存操作依旧独占整行。 */
+  .lib-studio [data-as-panel=text] > .card > .card-body {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 20px; align-items: start;
+  }
+  .lib-studio [data-as-panel=text] > .card > .card-body > :not(.as-track,:has(#as-mode)) {
+    grid-column: 1 / -1;
+  }
+  .lib-studio .form-grid:has(#as-mode) { max-width: none }
+}
+@media (min-width: 1180px) and (max-height: 1000px) and (hover: hover) and (pointer: fine) {
+  .lib-assets .asset-row { padding-block: 7px }
+  .lib-assets .asset-row-main { gap: 2px }
+  .lib-assets #asset-grid-box,.lib-assets .asset-filters { padding-block: 8px }
+  .lib-studio .card-head,.lib-studio .card-body { padding-block: 9px }
+  .lib-studio .ad-sec-tabs { margin-bottom: 8px }
+  .lib-studio .form-grid { row-gap: 8px }
+}
+
+/* 稿件目录和正文均保留真实节点。宽屏控制阅读行长，窄屏把目录放在正文上方。 */
+.lib-docs .doc-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.lib-docs .doc-tree-row.on { box-shadow: inset 3px 0 var(--accent); background: var(--accent-soft) }
+.lib-docs #doc-editor-title { overflow-wrap: anywhere }
+.lib-docs #doc-text {
+  font: inherit; font-size: clamp(16px,1vw,19px); line-height: 1.95; color: var(--ink); background-color: var(--panel);
+  padding: 24px max(22px,calc((100% - 48em) / 2)); border-radius: 0;
+  border-inline: none; border-color: var(--line); min-height: max(380px,48dvh);
+}
+.lib-docs #doc-text:focus { box-shadow: inset 0 0 0 2px var(--accent); outline: none }
+.lib-docs #doc-work-wrap > .card > .card-head > .sub { overflow-wrap: anywhere }
+.lib-docs #doc-split { column-gap: 14px }
+.lib-docs #doc-tree-toggle { flex:none; gap:5px }
+.lib-docs #doc-work-wrap > .card > .card-head { flex-wrap:wrap }
+.lib-docs #doc-editor-title { flex:1 1 7em; min-width:0 }
+@media (max-width:920px) {
+  .lib-docs #doc-tree-toggle { display:none }
+}
+.lib-docs .tree,.lib-shots .tree { max-height: max(380px,calc(100dvh - 154px)); overflow: auto }
+.lib-docs .tree > * { flex: none }
+.lib-docs .doc-status-legend { flex-wrap: wrap }
+.lib-docs .doc-status-roller { height: var(--ui-compact); font-size: 13px }
+@media (max-width: 640px), (pointer: coarse) {
+  .lib-docs .doc-status-roller { height: var(--ui-hit) }
+}
+/* 新建与集状态一起换行，保留夜间增强选择器的真实占宽。 */
+@media(min-width:921px) {
+  .lib-shots .shot-list-panel > .card-head .right { gap:6px }
+  .lib-shots .shot-list-panel > .card-head .btn.sm { padding-inline:7px }
+  @media (max-width:1499px) {
+    .lib-shots .shot-list-panel > .card-head .wr-episode-tools > .sub { display:none }
+  }
+}
+.lib-shots #shot-extra-tools > *, .lib-shots .wr-episode-tools { max-width: 100%; flex-wrap: wrap }
+.lib-shots .wr-episode-tools { display: flex; align-items: center; gap: 6px }
+/* 预留增强下拉框的实际按钮宽度，避免其越过外框挤入相邻操作。 */
+.lib-shots .wr-episode-tools :is(.fv-pick,#ep-status) { min-width: 78px }
+.lib-shots .shot-list-panel > .card-head .btn,
+.lib-shots :is(#ep-create,#ep-title) { min-height: var(--ui-hit) }
+
+/* 表格保留列语义。只为有本地帧的镜头预留缩略图空间。 */
+.lib-still {
+  position: relative; display: block; float: left; margin: 0 12px 3px 0; width: min(40%,clamp(88px,8vw,164px));
+  aspect-ratio: 16 / 9; border-radius: 7px; background: var(--bg); overflow: hidden;
+}
+.lib-still img { width: 100%; height: 100%; object-fit: cover; display: block }
+.lib-still span {
+  position: absolute; inset: auto auto 4px 4px; border-radius: 4px; padding: 0 4px;
+  background: var(--photo-overlay); color: white; font-size: 12px; line-height: 18px;
+}
+.lib-shots .shot-copy .shot-summary { font-size: 14px; font-weight: 620; max-width: none }
+.lib-shots .shot-copy .shot-prompt {
+  font: var(--ui-meta); display: block; padding: 0; max-width: min(100%,54em); white-space: normal;
+  border: 0; color: var(--ink-2); background: transparent;
+}
+.lib-shots .sb-card { position: relative }
+.lib-shots .sb-card-body { position: relative }
+.lib-shot-check { display: inline-flex; align-items: center; gap: 6px; padding-block: 6px; cursor: pointer }
+.lib-shots .shot-batch-bar > :is(input,select) { max-width: 100%; min-width: 0 }
+.lib-shots [data-shot-list=table] :is(.shot-select input, .shot-grip) { vertical-align: middle }
+.lib-shots .shot-select input { width: 18px; height: 18px }
+@container shot-list (max-width: 790px) {
+  .lib-shots .shot-list-panel [data-shot-list=table] thead .shot-select { padding-inline: 14px }
+}
+@container shot-list (max-width: 550px) {
+  .lib-shots .shot-list-panel [data-shot-list=table] thead .shot-select { padding-inline: 12px }
+}
+
+/* 画风词缀和设定档案。沿用原表单与提交动作。 */
+.lib-knowledge .kn-form { padding: 14px; gap: 10px; background: var(--bg) }
+.lib-knowledge .kn-form :is(input[type=text],select,textarea) {
+  min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px 12px; font: inherit; color: var(--ink); background: var(--panel); min-height: 40px;
+}
+.lib-knowledge .kn-form textarea { resize: vertical; line-height: 1.65 }
+.lib-knowledge .kn-form-row :is(input[type=text],select,.fv-pick-btn) { min-height: 44px }
+.lib-knowledge .kn-form :is(#kn-affix-save,#kn-affix-cancel) { min-height: var(--ui-hit) }
+.lib-knowledge .kn-form :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.lib-knowledge .kn-form :is(input,textarea)::placeholder { color: var(--ink-2); opacity: 1 }
+.lib-knowledge .kn-panel :is(.kn-card-top,.kn-card-title,.actions) { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere }
+.lib-knowledge .kn-affix-card { overflow-wrap: anywhere }
+.lib-knowledge .kn-form .kn-check { min-height: 36px; cursor: pointer }
+@media (min-width: 1120px) {
+  .lib-knowledge .kn-panel:has(#kn-affix-form) {
+    display: grid; gap: 12px 24px; align-items: start; grid-template-columns: minmax(380px,36%) minmax(0,1fr);
+  }
+  .lib-knowledge .kn-panel:has(#kn-affix-form) .kn-panel-head { grid-column: 1 / -1; margin-bottom: 0 }
+  .lib-knowledge #kn-affix-form textarea { min-height: 108px }
+  .lib-knowledge .kn-affix-list { grid-template-columns: repeat(auto-fit,minmax(min(460px,100%),1fr)) }
+}
+@media (max-width: 1080px) {
+  .lib-assets .asset-filters .lib-fold.btn { display: inline-flex; margin-inline-start: auto }
+  .lib-assets .lib-fold[aria-expanded=false] + .lib-extra { display: none }
+  .lib-assets .asset-filters { gap: 8px }
+  .lib-assets .lib-extra { display: flex; flex-wrap: wrap; gap: 10px 18px; padding-top: 10px; border-top: 1px solid var(--line); width: 100% }
+  .lib-assets .asset-row-meta { width: 100%; padding-left: 0; justify-content: flex-start }
+}
+@media (max-width: 920px) {
+  .view:is(.lib-docs,.lib-shots) .lib-fold.btn { display: inline-flex; min-height: 38px }
+  .view:is(.lib-docs,.lib-shots) .as-split { grid-template-columns: minmax(0,1fr); gap: 8px }
+  .lib-docs #doc-split > .tree { display: flex }
+  .lib-docs #doc-split .lib-fold[aria-expanded=false] + .tree,
+  .lib-shots .lib-fold[aria-expanded=false] + :is(.tree,.lib-extra) { display: none }
+  .lib-shots .lib-extra { order: 2; display: flex; flex-wrap: wrap; align-items: center; width: 100%; gap: 7px }
+  .lib-shots .shot-order-hint { margin: 0 }
+  .lib-shots .shot-list-panel > .card-head { gap: 8px }
+  .lib-shots .shot-list-panel > .card-head .right { gap: 6px; margin: 0 }
+  .lib-shots .shot-list-panel > .card-head .sb-view-toggle { max-width: 100% }
+  .lib-docs #doc-text { padding: 16px; min-height: max(340px,58dvh) }
+  .lib-docs #doc-work-wrap .card-head .right { margin: 0; gap: 8px }
+  .lib-docs #doc-work-wrap .card-head .sub { font-size: 12px }
+  .lib-docs .doc-tree-head .doc-icon-btn { width: 38px; height: 38px }
+  .lib-docs .doc-tree-row { min-height: 42px }
+  .lib-docs .tree,.lib-shots .tree { max-height: min(54dvh,380px) }
+}
+@media (max-width: 760px) {
+  .view:is(.lib-assets,.lib-shots,.lib-docs,.lib-knowledge,.lib-studio) > .page-head { margin-bottom: 10px; gap: 6px 10px }
+  .view:is(.lib-assets,.lib-shots,.lib-docs,.lib-knowledge,.lib-studio) > .page-head > .right {
+    margin: 0; gap: 6px; display: flex; flex-wrap: wrap;
+  }
+  .view:is(.lib-assets,.lib-shots,.lib-docs,.lib-knowledge,.lib-studio) > .page-head .sub-chip {
+    min-height: 38px; border-radius: 8px; padding: 6px 9px;
+  }
+  .lib-assets .page-head .right > .btn { flex: 1 0 auto; padding-inline: 6px }
+  .lib-assets .asset-stats { gap: 5px 10px; margin-bottom: 10px }
+  .lib-assets .asset-head-tools { display: contents }
+  .lib-assets .card-head .asset-view-toggle { margin-inline-start: auto }
+  .lib-assets .asset-view-toggle .btn { min-height: 36px }
+  .lib-assets #asset-search { width: auto; flex: 1 1 47%; font-size: 16px }
+  .lib-assets .asset-filters,.lib-assets .card-head { padding: 9px 11px }
+  .lib-assets .asset-filters .chip { padding-inline: 8px; min-height: 36px }
+  .lib-assets .asset-filters > .proj-filter-group > .note { display: none }
+  .lib-assets .asset-row { gap: 10px; padding: 12px 0 }
+  .lib-assets .asset-row-thumb { width: 32%; aspect-ratio: 1.25 }
+  .lib-assets .asset-row-main { flex: 1 1 44% }
+  .lib-assets .asset-row-meta { gap: 8px }
+  .lib-assets .asset-row-meta .asset-row-stat { width: 100% }
+  .lib-assets :is(.asset-gap-list,.asset-row-meta) .btn { min-height: 36px }
+  .lib-assets .asset-row .asset-title { min-height: 34px }
+  .lib-assets .asset-row .asset-row-top { gap: 5px }
+  .lib-assets .asset-card .asset-select-box { min-height: 40px }
+  .lib-studio .as-actions .btn { max-width: 100%; white-space: normal; height: auto }
+  .lib-knowledge .kn-form-row { grid-template-columns: minmax(0,1fr) }
+  .lib-knowledge .kn-form { padding: 10px }
+  .lib-shots .shot-select input { width: 22px; height: 22px }
+  .lib-shots .lib-still { width: min(36%,152px); margin-inline-end: 10px }
+  .lib-shots .sb-grid { grid-template-columns: repeat(auto-fit,minmax(min(288px,100%),1fr)) }
+  .lib-shots .sb-card-actions .btn { min-height: 40px }
+}
+@media (max-width:640px), (pointer:coarse) {
+  .lib-knowledge .kn-form :is(input[type=text],select,textarea),
+  .lib-knowledge .st-images [data-lib-filters] input.ctl { font-size:1rem }
+}
+@container shot-list (min-width:791px) {
+  .lib-shots [data-shot-list=table] td.shot-commands { text-align: right }
+  .lib-shots .shot-actions { gap: 4px }
+  .lib-shots .shot-actions .btn.sm { padding-inline: 7px; min-height: 32px }
+}
+/* 桌面分窗也会折叠工具，输入框和选择器跟随此时的 40px 按钮。 */
+@media (min-width: 641px) and (max-width: 860px) and (pointer: fine) {
+  .lib-shots .shot-list-panel > .card-head,
+  .lib-studio .as-target-card,.lib-assets .asset-head-tools { --ui-hit: 40px }
+}
+@media (max-width:860px) {
+  .lib-shots #shots-split .shot-list-panel > .card-head { display: flex; flex-wrap: wrap; gap: 8px }
+  .lib-shots .shot-list-panel > .card-head > .right { display: contents }
+  .lib-shots .shot-list-panel > .card-head .sb-view-toggle { margin-left: auto }
+  .lib-shots .shot-list-panel > .card-head :is(#shot-batch-media,.lib-fold,#shot-new) { flex: 1 0 auto }
+  .lib-shots .shot-list-panel > .card-head .btn { min-height: max(40px,var(--ui-hit)); padding-inline: 8px }
+  .lib-assets .asset-head-tools { display: contents }
+}
+
+/* 样片保持用户按需加载。封面上写明来源，真实播放器与参考图互斥。 */
+.lib-shots .lib-play {
+  display: grid; position: absolute; inset: 0; width: 100%; height: 100%; padding: 0;
+  background: var(--media-bg); border: 0; place-items: center; cursor: pointer;
+}
+.lib-shots .lib-play[hidden] { display: none }
+.lib-shots .lib-play:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px }
+.lib-shots .lib-frame-label,.lib-shots .lib-play-label {
+  position: absolute; background: var(--photo-overlay); color: white;
+  padding: 4px 7px; font-size: 12px; font-weight: 550; border-radius: 5px;
+}
+.lib-shots .lib-frame-label { left: 8px; bottom: 8px; pointer-events: none }
+.lib-shots .lib-play-label {
+  display: flex; align-items: center; gap: 7px; border: 1px solid rgba(255,255,255,.55);
+  padding: 9px 14px; border-radius: 20px; font-size: 13px;
+}
+.lib-shots .lib-play-label::before {
+  content: ''; border-inline-start: 9px solid currentColor;
+  border-block: 6px solid transparent;
+}
+.lib-shots .lib-play:hover .lib-play-label { background: var(--accent); color: var(--accent-fg); border-color: transparent }
+.lib-shots .sb-card-thumb > video { object-fit: contain }
+.lib-shots .sb-card-dur,.lib-shots .sb-card-seq { font-size: 12px }
+.lib-shots .sb-card-dur { pointer-events: none }

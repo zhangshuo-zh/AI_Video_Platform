@@ -1,3 +1,4 @@
+import { tabDraft, textDraft } from '../studio/drafts.js';
 import { api } from '../api.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { bindModalDismiss, confirmDanger, escapeHtml as esc, openModal } from '../util.js';
@@ -7,7 +8,7 @@ import { episodeLabel, shotLabel, sources, titles } from './story-data.js';
 const options = (rows, name, selected) => rows.map(r =>
   `<option value="${r.id}" ${r.id === selected ? 'selected' : ''}>${esc(name(r))}</option>`).join('');
 
-export function editStory(host, data, row, alive, done, trigger) {
+export function editStory(host, data, row, alive, done, trigger, signal) {
   const {kind, id, asset_ids:ids = []} = row;
   const relation = kind === 'relation';
   const event = kind === 'event';
@@ -76,10 +77,17 @@ export function editStory(host, data, row, alive, done, trigger) {
   f.onchange = sync;
   sync();
   let saving = false, dirty = false;
+  const draft = textDraft({
+    box: tabDraft('story', data.pid, kind, id, row.revision, row.shot_id),
+    fields: ['title','time_label','story_order','body'].map(field), host: find('.modal-body'), signal,
+    restored: () => { dirty = true; },
+  });
   f.oninput = e => { if (!e.target.matches('[data-search]')) dirty = true; };
   const close = async () => {
     if (saving || !alive()) return;
     if (dirty && !await confirmDanger({title:'放弃修改', body:'这次设定修改还没有保存。', okText:'放弃修改'})) return;
+    if (dirty) draft.clear();
+    else draft.dispose();
     host.hidden = true;
   };
   bindModalDismiss(host, close);
@@ -103,14 +111,17 @@ export function editStory(host, data, row, alive, done, trigger) {
     error.textContent = '';
     saving = true;
     find('[type=submit]').disabled = true;
+    find('.modal-body').inert = true;
     try {
       const saved = id ? await api.updateStory(data.pid,id,payload) : await api.createStory(data.pid,payload);
+      draft.clear();
       if (alive()) { host.hidden = true; done(saved); }
     } catch (err) {
       if (alive()) error.textContent = err.message || '保存失败，请重试';
     } finally {
       saving = false;
       find('[type=submit]').disabled = false;
+      find('.modal-body').inert = false;
     }
   };
   openModal(host, field('title'), trigger);

@@ -2,7 +2,7 @@ import { preparation } from '../workspace/preparation.js';
 import { affectedShots } from '../workspace/asset-inspector.js';
 import { bindAssetModels, CONCEPT_BY_KIND, PROP_GENERATION_MODES, renderCharacterTools, textModelOptions } from './asset-detail-models.js';
 import { bindAssetAiEditor } from './asset-detail-ai.js';
-import { bindAssetGenerationDialogs, completeCoverMeta } from './asset-detail-generation.js';
+import { bindAssetGenerationDialogs, completeCoverMeta, supportsViewTemplate } from './asset-detail-generation.js';
 import { bindAssetForm, ATTR_FIELDS_BY_KIND } from './asset-detail-form.js';
 import { bindAssetVariants } from './asset-detail-variants.js';
 import { bindAssetReferences, pendingImages, clearPendingImages, uploadPendingImages } from './asset-detail-references.js';
@@ -21,7 +21,7 @@ import { jobTone, publicStatus } from '../validation.js';
 import { gotoEntry } from '../goto.js';
 import { getParam } from '../navstate.js';
 import { closeDetail, openDetail } from '../router.js';
-import { setAssetDetailSection, setNewAssetKind, takeAssetEntry } from './asset-entry.js';
+import { setAssetDetailSection, setNewAssetKind, takeAssetEntry, takeAssetViewPlan, viewPlanSource } from './asset-entry.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 
 
@@ -289,7 +289,7 @@ function renderAppearanceAttrFields(attrs, { kind, canEdit, canAi }) {
   return ATTR_FIELDS_BY_KIND[kind].map(({ key, label, placeholder }) => {
     const val = escapeHtml(safeAttrs[key] || '');
     const rerollBtn = canEdit && canAi
-      ? `<button type="button" class="btn xs ad-attr-reroll" data-reroll-attr="${key}" title="保留其他属性，仅重骰「${label}」">🎲 重骰</button>`
+      ? `<button type="button" class="btn xs ad-attr-reroll" data-reroll-attr="${key}" title="保留其他属性，仅重骰「${label}」"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-retry"/></svg>重骰</button>`
       : '';
     return `
       <div class="ad-attr-field">
@@ -325,14 +325,21 @@ function renderAppearanceAttrsCard(attrs, options) {
     </div>`;
 }
 
-export async function renderDetail(id, { signal } = {}) {
+export async function renderDetail(id, { signal, fromExtract } = {}) {
   const isNew = id === 'new';
+  const viewPlan = takeAssetViewPlan(id);
   const existing = isNew ? null : await load(id, signal);
   const models = isNew ? await loadModels(null, signal).catch(() => ({
     optionsError: true, textOptions: [], imageOptions: [],
   })) : null;
   if (signal?.aborted) return '';
   const entry = existing?.error ? {} : takeAssetEntry(id);
+  const extracted = fromExtract?.assetId === id && !fromExtract.studio;
+  if (extracted) {
+    entry.section = fromExtract.variantId ? 'profile' : 'basic';
+    entry.formId = fromExtract.variantId;
+    entry.gap = null;
+  }
   const data = isNew ? {
     isNew: true,
     asset: {
@@ -348,6 +355,7 @@ export async function renderDetail(id, { signal } = {}) {
   } : existing;
   data.gap = entry.gap;
   data.formId = entry.formId;
+  data.viewPlan = extracted ? null : viewPlan;
   const snapToken = String(++renderSnapSeq);
   renderSnapshots.set(snapToken, data);
   if (renderSnapshots.size > 8) {
@@ -468,8 +476,8 @@ export async function renderDetail(id, { signal } = {}) {
                 <select id="ad-kind" class="ctl"${canEdit ? '' : ' disabled'}>${kindOptions}</select>
               </div>
               <div class="ad-field">
-                <label for="ad-name">名称</label>
-                <input id="ad-name" class="ctl" maxlength="60" value="${escapeHtml(a.name)}"
+                <label for="ad-name" class="field-required">名称</label>
+                <input id="ad-name" aria-required="true" class="ctl" maxlength="60" value="${escapeHtml(a.name)}"
                        autocomplete="off"${canEdit ? '' : ' disabled'}>
               </div>
               <div class="ad-field">
@@ -556,8 +564,8 @@ export async function renderDetail(id, { signal } = {}) {
                       <select class="ctl sm ad-ai-model" id="ad-ai-model" aria-label="选择文本模型">
                         ${textModelOptions(data.textOptions)}
                       </select>
-                      <button type="button" class="btn sm" id="ad-ai-refine">✨ AI 完善提示词</button>
-                      <button type="button" class="btn sm" id="ad-ai-translate" title="将上方中文一致性提示词提炼翻译为 FLUX/ComfyUI 专用英文短语">🌐 译为英文</button>
+                      <button type="button" class="btn sm" id="ad-ai-refine"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>AI 完善提示词</button>
+                      <button type="button" class="btn sm" id="ad-ai-translate" title="将上方中文一致性提示词提炼翻译为 FLUX/ComfyUI 专用英文短语"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-globe"/></svg>译为英文</button>
                     </div>
                   ` : ''}
                   ${isNew ? '' : `<details class="ad-prompt-history" id="ad-prompt-history">
@@ -586,6 +594,8 @@ export async function renderDetail(id, { signal } = {}) {
             <div class="card-head"><h2>参考图</h2>
               <span class="sub">第一张是封面</span>
               <div class="right">
+                ${!isNew && a.project_id===store.currentId && store.can('system:config')
+                  ? '<button type="button" class="btn sm" data-ref-train>训练 LoRA</button>':''}
                 ${!isNew && a.kind === 'character' && store.currentId && store.can('job:read') && (a.project_id == null || a.project_id === store.currentId)
                   ? '<button class="btn sm" data-appearance-open>角色出镜对照</button>' : ''}
                 ${canEdit
@@ -604,9 +614,9 @@ export async function renderDetail(id, { signal } = {}) {
                       <button type="button" class="btn sm primary" data-complete-from-cover${hasCover ? '' : ' hidden'} title="${escapeHtml(meta.title)}">${btnText}</button>`;
                   })() : ''}
                 ${a.kind === 'character'
-                  ? `${!isNew && canDraw && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词">✨ 生成表情差分</button>' : ''}` : ''}
+                  ? `${!isNew && canDraw && a.ref_images.length ? '<button type="button" class="btn sm" data-gen-exprs title="以面部特写或封面定妆为参考图，直接生成角色表情差分并支持复制提示词"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>生成表情差分</button>' : ''}` : ''}
                 ${a.kind === 'prop' && !isNew && canEdit && a.ref_images.length
-                  ? '<button type="button" class="btn sm" data-prop-scale-card title="根据道具物理尺寸与已入槽主图，程序化合成 100mm 标尺与 180mm 成人手掌 / 1700mm 人体比例尺度卡">📏 生成尺度卡</button>' : ''}
+                  ? '<button type="button" class="btn sm" data-prop-scale-card title="根据道具物理尺寸与已入槽主图，程序化合成 100mm 标尺与 180mm 成人手掌 / 1700mm 人体比例尺度卡"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-sliders"/></svg>生成尺度卡</button>' : ''}
                 ${canEdit && isNew ? `<label class="btn sm ad-upload">预选补充参考图
                   <input type="file" id="ad-upload" accept="image/png,image/jpeg,image/webp" multiple hidden>
                 </label>` : ''}
@@ -736,8 +746,8 @@ export async function renderDetail(id, { signal } = {}) {
                   ${canEdit ? `
                     <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
                       ${canDraw && a.ref_images.length ? `
-                      ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="${a.kind === 'scene' ? '以当前视角首图为参考，补全机位结构、光影时段或材质细节并归档到该视角' : a.kind === 'prop' ? '以当前形态首图为参考，补全比例对照、材质细节或使用状态并归档到该形态' : '以当前形态首图为参考，补全面部特写、侧面90°或背面180°并归档到该形态'}">✨ 补全视角</button>` : ''}
-                      ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态">✨ 表情差分</button>` : ''}
+                      ${v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-views="${v.id}" title="${a.kind === 'scene' ? '以当前视角首图为参考，补全机位结构、光影时段或材质细节并归档到该视角' : a.kind === 'prop' ? '以当前形态首图为参考，补全比例对照、材质细节或使用状态并归档到该形态' : '以当前形态首图为参考，补全面部特写、侧面90°或背面180°并归档到该形态'}"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>补全视角</button>` : ''}
+                      ${a.kind === 'character' && v.ref_images.length ? `<button type="button" class="btn xs" data-gen-variant-exprs="${v.id}" title="以当前形态特写或定妆图为参考，生成表情差分并归档到该形态"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>表情差分</button>` : ''}
                       <button type="button" class="btn xs primary" data-gen-variant="${v.id}" title="${a.kind === 'scene' ? '以场景全景基础图为参考，生成该视角的场景图并自动归档' : a.kind === 'prop' ? '以道具正面全貌为参考，生成该形态的道具图并自动归档' : '以角色本体正面定妆照锁脸，仅替换服饰/造型生成该形态定妆图并自动归档'}">${a.kind === 'scene' ? '✨ 视角生图' : a.kind === 'prop' ? '✨ 形态生图' : '✨ 保脸生图'}</button>` : ''}
                       <button type="button" class="btn xs danger" data-del-variant="${v.id}"
                         aria-label="删除形态「${escapeHtml(v.name)}」">删除形态</button>
@@ -854,9 +864,20 @@ export function mountDetail(root, id, signal) {
     refs = snap.shots || [];
   }
   const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
-  const back = () => closeDetail('assets');
+  const back = async () => {
+    const project = store.currentId;
+    await closeDetail('assets');
+    const origin = root.querySelector(`.take.lib-assets .asset-title[data-open="${Number(id)}"]`);
+    if (!origin || project !== store.currentId || document.activeElement !== document.body) return;
+    origin.focus({preventScroll:true});
+    origin.scrollIntoView({block:'nearest',behavior:'instant'});
+  };
   root.querySelectorAll('[data-back]').forEach((el) => el.addEventListener('click', back));
 
+  root.querySelector('[data-ref-train]')?.addEventListener('click',()=>{
+    if(store.can('system:config')&&cache?.asset?.project_id===store.currentId)
+      gotoEntry({module:'models',sub:4,param:Number(id)});
+  },{signal});
   root.querySelector('[data-ad-retry]')?.addEventListener('click', (event) => {
     event.currentTarget.disabled = true;
     refresh();
@@ -903,7 +924,7 @@ export function mountDetail(root, id, signal) {
     btn.addEventListener('click', () => applySection(btn.dataset.switchTab));
   });
   applySection(activeSection);
-  if (cache.gap || cache.formId) {
+  if (cache.gap || (cache.formId && !cache.viewPlan)) {
     const target = cache.gap;
     const destination = target
       ? root.querySelector('[data-ad-gap-destination]')
@@ -970,13 +991,23 @@ export function mountDetail(root, id, signal) {
     });
   });
 
-  const createNewAsset = async (payload, btn) => {
+  const createNewAsset = async (payload, btn, submittedFields = readBasicFields()) => {
     let created = null;
     const ok = await run('创建资产', async () => {
       created = await api.createAsset(store.currentId, payload);
       await uploadPendingImages(created);
     }, { btn });
-    if (!ok || !created) return null;
+    if (!created?.id) return null;
+    if (!ok) {
+      // 已拿到资产编号，后续上传失败不能让用户重新创建或继续提交生图。
+      clearPendingImages();
+      finishAssetSave(created.id, payload, submittedFields);
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: {
+        kind: 'warn', text: `资产 #${created.id} 已创建，参考图未全部保存。请在该资产中核对并补传。`,
+      } }));
+      if (btn.isConnected) openDetail('assets', created.id);
+      return null;
+    }
     clearPendingImages();
     return created;
   };
@@ -990,7 +1021,7 @@ export function mountDetail(root, id, signal) {
     form.saving = true;
     try {
       if (isNew) {
-        const created = await createNewAsset(payload, btn);
+        const created = await createNewAsset(payload, btn, submittedFields);
         if (created) {
           finishAssetSave(created.id, payload, submittedFields);
           window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '已创建并保存', kind: 'ok' } }));
@@ -1164,6 +1195,34 @@ export function mountDetail(root, id, signal) {
     setNotice: (notice) => { pendingTurnaroundNotice = notice; },
     keepDrawOpen: (assetId) => { keepDrawCardAssetId = assetId; },
   });
+
+  if (cache.viewPlan) {
+    const plan = cache.viewPlan;
+    const {formId, hasImages} = plan;
+    cache.viewPlan = null;
+    const variant = formId && cache.variants?.find(v => v.id === formId);
+    const template = (cache.imageOptions || []).some(supportsViewTemplate) && root.querySelector('[data-step-template]');
+    const target = formId
+      ? root.querySelector(`[data-gen-variant${hasImages ? '-views' : ''}="${Number(formId)}"]`)
+      : template || root.querySelector('[data-complete-from-cover]');
+    requestAnimationFrame(() => {
+      if (unmounted || myMountToken !== activeDetailMountToken) return;
+      if (store.switchingProject || store.currentId !== plan.projectId) return;
+      if ((formId && !variant) || plan.source !== viewPlanSource(a, variant)) {
+        window.dispatchEvent(new CustomEvent('app:toast', {detail:{kind:'warn',text:'参考图或形态已变化，请核对后再打开生成配置。'}}));
+        return;
+      }
+      if (!target?.isConnected || target.closest('[hidden],[inert]') || target.disabled
+          || !canEditAsset(a) || !store.can('job:submit') || cache.optionsError || document.querySelector('dialog[open]')) {
+        window.dispatchEvent(new CustomEvent('app:toast', {detail:{kind:'warn',text:'当前无法打开配置，请核对参考图、形态和生图权限。'}}));
+        return;
+      }
+      target.scrollIntoView({block:'center'});
+      target.focus({preventScroll:true});
+      target.dataset.fillGaps = '';
+      try { target.click(); } finally { delete target.dataset.fillGaps; }
+    });
+  }
 
   const stopWatching = watchAssetGenerations({
     root, projectId, a, cache, saveBtn, isNew, refresh,

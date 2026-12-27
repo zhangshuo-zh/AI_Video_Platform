@@ -26,7 +26,13 @@
   document.documentElement.dataset.themeMode = mode;
   var sb = null;
   try { sb = localStorage.getItem('fv.sidebar'); } catch (e) {}
-  document.documentElement.dataset.sidebar = (sb === 'pinned') ? 'pinned' : 'dock';
+  // 旧 dock 表示自动模式。手选宽度在笔记本和大屏上分别记忆。
+  var wide = window.matchMedia && window.matchMedia('(min-width: 1500px)').matches;
+  var modeKey = wide ? 'fv.sidebar.wide' : 'fv.sidebar.laptop';
+  var preferred;
+  try { preferred = localStorage.getItem(modeKey); } catch (e) {}
+  document.documentElement.dataset.sidebar = preferred === 'pinned' || preferred === 'compact'
+    ? preferred : (wide || sb === 'pinned' ? 'pinned' : 'compact');
 })();
 </script>
 <!-- 标签页与收藏栏的图标。不声明这两行，Safari 会去请求 /favicon.ico，404 之后
@@ -70,11 +76,79 @@
 <link rel="stylesheet" href="/css/dependency-graph.css">
 <link rel="stylesheet" href="/css/pipeline-center.css">
 <link rel="stylesheet" href="/css/audio-center.css">
+<link rel="stylesheet" href="/css/audio-mix.css">
+<link rel="stylesheet" href="/css/audio-cast.css">
+<link rel="stylesheet" href="/css/audio-compare.css">
 <link rel="stylesheet" href="/css/review-center.css">
 <link rel="stylesheet" href="/css/composition-center.css">
 <link rel="stylesheet" href="/css/delivery-center.css">
+<link rel="stylesheet" href="/css/delivery-specs.css">
+<link rel="stylesheet" href="/css/delivery-history.css">
 <link rel="stylesheet" href="/css/model-center.css">
 <link rel="stylesheet" href="/css/training-studio.css">
+<link rel="stylesheet" href="/css/studio.css">
+<link rel="stylesheet" href="/css/library-ux.css">
+<link rel="stylesheet" href="/css/operations-ux.css">
+<link rel="stylesheet" href="/css/parameter-touch.css">
+<link rel="stylesheet" href="/css/generation-touch.css">
+<link rel="stylesheet" href="/css/selection-touch.css">
+<link rel="stylesheet" href="/css/take.css">
+<link rel="stylesheet" href="/css/cut.css">
+<link rel="stylesheet" href="/css/cut-board.css">
+<link rel="stylesheet" href="/css/cut-assets.css">
+<link rel="stylesheet" href="/css/cut-story.css">
+<link rel="stylesheet" href="/css/cut-queue.css">
+<link rel="stylesheet" href="/css/cut-shot.css">
+<link rel="stylesheet" href="/css/studio-chrome.css">
+<link rel="stylesheet" href="/css/studio-ops.css">
+<link rel="stylesheet" href="/css/studio-finish.css">
+<link rel="stylesheet" href="/css/studio-create.css">
+<link rel="stylesheet" href="/css/studio-room.css">
+<link rel="stylesheet" href="/css/navigation.css">
+<link rel="stylesheet" href="/css/monitor.css">
+<link rel="stylesheet" href="/css/generation-tasks.css">
+<link rel="stylesheet" href="/css/asset-management.css">
+<link rel="stylesheet" href="/css/asset-creation.css">
+<link rel="stylesheet" href="/css/asset-picks.css">
+<link rel="stylesheet" href="/css/asset-extraction.css">
+<link rel="stylesheet" href="/css/novel-workspace.css">
+<link rel="stylesheet" href="/css/novel-versions.css">
+<link rel="stylesheet" href="/css/novel-ai.css">
+<link rel="stylesheet" href="/css/novel-script.css">
+<link rel="stylesheet" href="/css/script-workspace.css">
+<link rel="stylesheet" href="/css/script-source.css">
+<link rel="stylesheet" href="/css/script-ai.css">
+<link rel="stylesheet" href="/css/script-shots.css">
+<link rel="stylesheet" href="/css/storyboard-workspace.css">
+<link rel="stylesheet" href="/css/storyboard-editor.css">
+<link rel="stylesheet" href="/css/storyboard-source.css">
+<link rel="stylesheet" href="/css/storyboard-batch.css">
+<link rel="stylesheet" href="/css/workbench-workspace.css">
+<link rel="stylesheet" href="/css/workbench-settings.css">
+<link rel="stylesheet" href="/css/workbench-references.css">
+<link rel="stylesheet" href="/css/workbench-compare.css">
+<link rel="stylesheet" href="/css/review-queue.css">
+<link rel="stylesheet" href="/css/review-wall.css">
+<link rel="stylesheet" href="/css/review-stage-upgrade.css">
+<link rel="stylesheet" href="/css/review-annotation.css">
+<link rel="stylesheet" href="/css/film-workspace.css">
+<link rel="stylesheet" href="/css/film-editing.css">
+<link rel="stylesheet" href="/css/film-sync.css">
+<link rel="stylesheet" href="/css/film-preview.css">
+<link rel="stylesheet" href="/css/extract-links.css">
+<link rel="stylesheet" href="/css/pipeline-progress.css">
+<link rel="stylesheet" href="/css/pipeline-editor.css">
+<link rel="stylesheet" href="/css/pipeline-season.css">
+<link rel="stylesheet" href="/css/pipeline-links.css">
+<link rel="stylesheet" href="/css/model-repository.css">
+<link rel="stylesheet" href="/css/model-engines.css">
+<link rel="stylesheet" href="/css/model-routes.css">
+<link rel="stylesheet" href="/css/model-hub.css">
+<link rel="stylesheet" href="/css/training-workbench.css">
+<link rel="stylesheet" href="/css/storage-center.css">
+<link rel="stylesheet" href="/css/agent-center.css">
+<link rel="stylesheet" href="/css/agent-editor.css">
+<link rel="stylesheet" href="/css/settings-center.css">
 </head>
 <body>
 <!-- 侧栏图标集：24 视窗、1.7 描边、无填充，颜色跟 currentColor 走。
@@ -183,6 +257,36 @@
     <path d="M12 4v16"/>
     <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>
   </symbol>
+  <symbol id="ic-more" viewBox="0 0 24 24" fill="currentColor">
+    <circle cx="5" cy="12" r="1.85"/><circle cx="12" cy="12" r="1.85"/><circle cx="19" cy="12" r="1.85"/>
+  </symbol>
+  <symbol id="ic-add" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 12h14M12 5v14"/>
+  </symbol>
+  <symbol id="ic-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 4.5 19 12 7 19.5z"/>
+  </symbol>
+  <symbol id="ic-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 5v14M17 5v14"/>
+  </symbol>
+  <symbol id="ic-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 10V4h6m4 16h6v-6M4 4l6 6m4 4 6 6"/>
+  </symbol>
+  <symbol id="ic-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6"/>
+  </symbol>
+  <symbol id="ic-retry" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 5v6h6M4 11a8 8 0 1 1 1.6 6"/>
+  </symbol>
+  <symbol id="ic-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 9h11v12H9zM5 15H3V3h11v2"/>
+  </symbol>
+  <symbol id="ic-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/>
+  </symbol>
+  <symbol id="ic-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 5h14v14H5z"/>
+  </symbol>
   <symbol id="ic-sidebar-toggle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
     <rect x="3.5" y="4.2" width="17" height="15.6" rx="2.6"/>
     <path d="M9.5 4.2v15.6"/>
@@ -266,6 +370,21 @@
     <path d="M12 3.6 18.8 6.4v5.2c0 4.4-2.9 7.6-6.8 8.8-3.9-1.2-6.8-4.4-6.8-8.8V6.4z"/>
     <path d="m9.1 12.2 2 2 3.8-4"/>
   </symbol>
+  <symbol id="ic-sub-style" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M13 4l7 7M4 20l4-1L21 6l-3-3L5 16zM12 20h8"/>
+  </symbol>
+  <symbol id="ic-sub-network" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM10 8l-4 7m8-7 4 7M8 18h8"/>
+  </symbol>
+  <symbol id="ic-sub-timeline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 5h7v3H3zM9 11h7v3H9zM15 17h6v3h-6zM6 11v8m12-9V4"/>
+  </symbol>
+  <symbol id="ic-sub-train" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 20h18M4 16l5-6 4 3 7-9m-6 0h6v6"/>
+  </symbol>
+  <symbol id="ic-sub-storage" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0Zm0 0v12a8 3 0 1 0 16 0V6M4 12a8 3 0 1 0 16 0"/>
+  </symbol>
   <symbol id="ic-sub-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
     <circle cx="12" cy="12" r="8.2"/>
     <path d="M3.8 12h16.4M12 3.8a12 12 0 0 1 0 16.4M12 3.8a12 12 0 0 0 0 16.4"/>
@@ -307,12 +426,6 @@
 
 <div class="app">
 
-  <!-- 左侧边缘呼出感应条（仅在 Dock 自动隐藏模式下生效）。
-       是 <button> 不是装饰 div：Dock 收起时整条侧栏滑到屏幕外，键盘用户没有
-       任何能停的入口就永远打不开导航。回车／空格打开并聚焦当前那一项。 -->
-  <button type="button" class="dock-edge" id="dock-edge" aria-label="导航菜单"
-          aria-expanded="false" aria-controls="sidebar"><span></span></button>
-
   <!-- 侧栏骨架：导航项由 js/app.js 按 modules.js 生成，改一处即可 -->
   <aside class="sidebar" id="sidebar">
     <div class="brand">
@@ -321,36 +434,25 @@
         <b>视频生产平台</b>
       </div>
       <button class="sidebar-toggle" id="sidebar-toggle" type="button"
-              aria-label="钉住展开侧栏" title="钉住展开侧栏" aria-expanded="false">
+              aria-label="切换侧栏宽度" aria-controls="nav" aria-expanded="false">
         <svg aria-hidden="true"><use href="#ic-sidebar-toggle"/></svg>
       </button>
     </div>
     <!-- 项目切换器挪到顶栏了（v0.33）：这里原来挂一个常驻 <select>，
          而项目名顶栏面包屑本来就显示一遍，等于同一件事摆两处。 -->
-    <nav class="nav" id="nav"></nav>
-    <div class="side-foot">
-      <div><span class="dot idle" id="worker-dot"></span><span id="worker-label">本地 worker 未接入</span></div>
-      <!-- 原来还有一行「常驻模型 关」是**静态假状态**（没有任何代码更新它，
-           永远是「关」）。这种不随真实状态变的指示器会让人以为平台知道点什么，
-           实际只是占位文字；撤掉，同时给导航再省出一行。 -->
-      <!-- 队列这行原来没有点，和上面一行的圆点对不齐，看着像"漏了一个图标"。
-           它的点表达的是"队列有没有活"，与 worker 点不是同一件事（在不在线），
-           所以给一档自己的颜色：有活时亮，空闲时灰着。 -->
-      <div class="t-dim"><span class="dot idle" id="queue-dot"></span><span id="queue-label">队列 未接入</span></div>
-      <!-- ⌘K 快速跳转的**提示**收掉了（2026-11-07）：功能还在，快捷键照旧，
-           但常驻在侧栏底部那行小字与上面几行状态不是一类东西，读着突兀。
-           命令面板本身没有任何入口变化——按 ⌘K / Ctrl+K 仍能唤起。 -->
-    </div>
+    <nav class="nav" id="nav" aria-label="模块导航"></nav>
   </aside>
-  <div class="dock-flyout" id="dock-flyout" hidden></div>
 
   <main>
     <header class="topbar">
       <div class="topbar-in">
+        <button id="module-menu" type="button" aria-label="打开模块导航" aria-haspopup="dialog" aria-controls="module-sheet" aria-expanded="false" title="模块导航">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h13"/></svg>
+        </button>
         <!-- 当前项目＝可点击的文字，点开才出菜单。刻意不做成按钮样子（不描边、不上底）：
              它是全站上下文，不是一个动作。下拉箭头常驻，否则没人知道这里能点。 -->
         <div class="crumb">
-          <button class="proj-pick" id="proj-pick" type="button"
+          <button class="proj-pick" id="proj-pick" aria-controls="proj-menu" type="button"
                   aria-haspopup="listbox" aria-expanded="false" title="切换项目">
             <b id="cur-name">未选择项目</b>
             <svg class="chev" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor"
@@ -363,8 +465,8 @@
              没选集时下拉是灰的并说明为什么——灰而不说原因，等于让人以为坏了。 -->
         <div class="crumb ep-crumb">
           <button class="proj-pick" id="ep-pick" type="button"
-                  aria-haspopup="listbox" aria-expanded="false" title="切换当前集">
-            <b id="cur-episode">未选集</b>
+                  aria-haspopup="listbox" aria-controls="ep-menu" aria-expanded="false" title="切换当前集">
+            <b id="cur-episode">未选集</b><span id="cur-episode-title" aria-hidden="true"></span>
             <svg class="chev" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor"
                  stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.6 6 7.8 9.2 4.6"/></svg>
           </button>
@@ -372,12 +474,19 @@
         </div>
         <button type="button" id="ws-palette" hidden aria-controls="palette">快速跳转　<kbd>⌘ / Ctrl K</kbd></button>
         <div class="top-right">
+          <button type="button" id="worker-status" title="运行监控">
+            <span class="dot idle" id="worker-dot"></span><span id="worker-label">状态待更新</span>
+          </button>
+          <button type="button" id="queue-toggle" aria-label="查看作业队列" aria-expanded="false" aria-controls="right-dock">
+            <svg width="18" height="18" aria-hidden="true"><use href="#ic-sub-queue"/></svg>
+            <span class="queue-name">队列</span><span id="queue-label">—</span>
+          </button>
           <!-- 日/夜切换：图标表示"当前是哪套"，title 说"点下去去哪套"。
                放在最左，不挤账户头像。 -->
           <!-- 通知铃铛（0049）：未读数角标。放在日/夜切换右边、头像左边——
                它比主题切换更需要被注意到，而主题是"设一次就不动"的。 -->
           <div class="bell-wrap">
-            <button class="theme-btn bell-btn" type="button" id="bell-btn"
+            <button class="theme-btn bell-btn" type="button" id="bell-btn" aria-controls="bell-menu"
                     aria-haspopup="menu" aria-expanded="false" title="通知">
               <svg aria-hidden="true"><use href="#ic-bell"/></svg>
               <span class="bell-dot" id="bell-dot" hidden></span>
@@ -391,8 +500,8 @@
           </button>
           <div class="avatar-wrap">
             <button class="avatar" id="user-btn" type="button"
-                    aria-haspopup="menu" aria-expanded="false" title="账户">张</button>
-            <div class="proj-menu right" id="user-menu" role="menu" hidden></div>
+                    aria-haspopup="menu" aria-controls="user-menu" aria-expanded="false" title="账户">张</button>
+            <div class="proj-menu right" id="user-menu" role="menu" aria-labelledby="user-btn" hidden></div>
           </div>
         </div>
       </div>
@@ -401,42 +510,33 @@
     <div id="view-root"></div>
   </main>
 
-  <!-- 右侧边缘呼出感应条 & X3-UI 系统监控 + 实时队列浮窗。
-       感应条是这块面板唯一的键盘入口（鼠标是悬停右边缘），所以它是真 <button>，
-       回车／空格开合，Esc 关掉并把焦点还回这里。 -->
-  <button type="button" class="right-dock-edge" id="right-dock-edge"
-          aria-label="资源监控与实时队列" aria-expanded="false"
-          aria-controls="right-dock"><span></span></button>
-  <aside class="right-dock" id="right-dock" aria-label="系统监控与实时队列" tabindex="-1">
-    <div class="rd-sys-head">
-      <div class="rd-title">
-        <b>资源监控</b>
-        <span class="rd-wlabel" id="rd-sys-plat">待采样</span>
-      </div>
-    </div>
-    <div class="rd-gauges" id="rd-gauges"></div>
-    <div class="rd-cache" id="rd-cache"></div>
-    <div class="rd-divider"></div>
+  <aside class="right-dock" id="right-dock" aria-label="作业队列与进程" tabindex="-1" hidden>
     <div class="rd-head">
-      <div class="rd-tabs" id="rd-tabs" role="tablist" aria-label="监工视图">
+      <div class="rd-tabs" id="rd-tabs" role="tablist" aria-label="作业与进程">
         <button type="button" class="rd-tab on" data-rd-tab="jobs" role="tab" aria-selected="true">队列</button>
         <button type="button" class="rd-tab" data-rd-tab="procs" role="tab" aria-selected="false">进程</button>
       </div>
       <div class="rd-head-right">
-        <span class="dot idle" id="rd-worker-dot"></span>
-        <span class="rd-wlabel" id="rd-worker-label">未接入</span>
-        <button class="btn sm" type="button" id="rd-go-gen">生成中心</button>
+        <button class="btn sm" type="button" id="rd-monitor">运行监控</button>
+        <button class="btn sm" type="button" id="rd-close">关闭</button>
       </div>
     </div>
     <div class="rd-stats" id="rd-stats"></div>
     <div class="rd-list" id="rd-list"></div>
+    <button class="btn sm" type="button" id="rd-go-gen">全部作业 · 生成中心</button>
   </aside>
 </div>
 
-<div class="palette" id="palette" hidden>
+<dialog id="module-sheet" aria-labelledby="module-title">
+  <header><span class="brand-mark" aria-hidden="true"></span><h2 id="module-title">模块导航</h2>
+    <button type="button" class="btn" data-menu-close>关闭</button>
+  </header>
+</dialog>
+<div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="快速跳转" hidden>
   <div class="pal-box">
-    <input id="palette-input" placeholder="跳转到模块…   ↑↓ 选 · Enter 开 · Esc 关">
-    <div class="pal-list" id="palette-list"></div>
+    <input id="palette-input" role="combobox" aria-label="搜索模块、分镜、资产或作业" aria-autocomplete="list"
+           aria-expanded="true" aria-controls="palette-list" autocomplete="off" placeholder="模块、镜号、角色、#作业号或最近…">
+    <div class="pal-list" id="palette-list" role="listbox" aria-label="可用模块"></div>
   </div>
 </div>
 
@@ -460,25 +560,25 @@
       <!-- 会话过期时也走这个登录框，得有一句"为什么又让我登录"。
            原来只有改密那块有 gate-note，登录框里没有可放话的地方 -->
       <p class="gate-note" id="gate-login-note" hidden></p>
-      <label class="modal-label" for="gate-user">用户名</label>
-      <input id="gate-user" class="ctl" autocomplete="username" placeholder="用户名">
-      <label class="modal-label" for="gate-pass">密码</label>
-      <input id="gate-pass" class="ctl" type="password" autocomplete="current-password" placeholder="密码">
-      <p class="gate-err" id="gate-err" hidden></p>
+      <label class="modal-label field-required" for="gate-user">用户名</label>
+      <input id="gate-user" aria-required="true" class="ctl" autocomplete="username" placeholder="用户名">
+      <label class="modal-label field-required" for="gate-pass">密码</label>
+      <input id="gate-pass" aria-required="true" class="ctl" type="password" autocomplete="current-password" placeholder="密码">
+      <p class="gate-err" id="gate-err" role="alert" hidden></p>
       <button class="btn primary gate-btn" id="gate-submit" type="submit">登录</button>
     </div>
 
     <div id="gate-password" hidden>
       <p class="gate-note" id="gate-note"></p>
       <div id="gate-old-wrap">
-        <label class="modal-label" for="gate-old">原密码</label>
-        <input id="gate-old" class="ctl" type="password" autocomplete="current-password">
+        <label class="modal-label field-required" for="gate-old">原密码</label>
+        <input id="gate-old" aria-required="true" class="ctl" type="password" autocomplete="current-password">
       </div>
-      <label class="modal-label" for="gate-new">新密码（6 至 64 个字符）</label>
-      <input id="gate-new" class="ctl" type="password" autocomplete="new-password">
-      <label class="modal-label" for="gate-new2">再输一次</label>
-      <input id="gate-new2" class="ctl" type="password" autocomplete="new-password">
-      <p class="gate-err" id="gate-perr" hidden></p>
+      <label class="modal-label field-required" for="gate-new">新密码（6 至 64 个字符）</label>
+      <input id="gate-new" aria-required="true" class="ctl" type="password" autocomplete="new-password">
+      <label class="modal-label field-required" for="gate-new2">再输一次</label>
+      <input id="gate-new2" aria-required="true" class="ctl" type="password" autocomplete="new-password">
+      <p class="gate-err" id="gate-perr" role="alert" hidden></p>
       <button class="btn primary gate-btn" id="gate-psave" type="submit">改密并进入</button>
       <button class="btn gate-btn" id="gate-pcancel" type="button" hidden>取消</button>
     </div>

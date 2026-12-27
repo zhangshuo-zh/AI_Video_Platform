@@ -235,6 +235,7 @@ def check(frontend=None):
         })()""")
         wait(c, f"q('{card}') && !q('#btn-batch-draw')")
         assert not c.eval("!!q('#btn-new-asset,#asset-batch-toggle')")
+        assert not c.eval("!!q('[data-asset-source]')"), "无作业读取权限仍可查看来源"
         before = len(c.eval("calls"))
         click(c, card)
         wait(c, "q('#ad-name')?.disabled")

@@ -2,6 +2,9 @@
 (async()=>{
   const results={platform:[navigator.userAgent,innerWidth,innerHeight,devicePixelRatio],steps:[],rows:[]};
   const checkpoint=step=>fetch('/checkpoint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({step:step+' · '+document.visibilityState})}).catch(()=>{});
+  // 每主题实测 52 次历史写入。让上一组退出 Safari 的 10 秒配额窗口。
+  // 只在组间等待，单次往返、媒体定位、超时和浏览器历史 API 均保持原样。
+  const separateGroups=()=>new Promise(resolve=>setTimeout(resolve,10100));
   let progress='';
   const notice=()=>{
     if(progress) document.title=progress+(document.hidden?' · 切回继续':' · 请保持可见');
@@ -35,6 +38,7 @@
       await wait(()=>qa('.ws-card').length===6);
     };
     for(const mode of qaSample.onlyPreparation?[]:['day','night']){
+      if(results.rows.length) await separateGroups();
       for(let t=0;t<3&&document.documentElement.dataset.theme!==mode;t++)click('.topbar [data-theme-toggle]');
       check(document.documentElement.dataset.theme===mode,'主题 '+mode);
       const row={mode,old:[],attempts:[]};
@@ -94,9 +98,61 @@
       await enter();
       click('[data-exit]');
       await wait(()=>visible(q('[data-desktop-start]')));
-      check(!q('.ws')&&!q('#ws-palette').offsetWidth,'退出试点');
+      const exitState = [!q('.ws,[data-workspace]'), !!q('#nav [data-v=writing][aria-current=page]'),
+        !!q('.view.on.take'), visible(q('#ws-palette')), location.hash];
+      results.exitState=exitState;
+      check(exitState[0] && exitState[1] && exitState[4]==='#writing/2'
+        && exitState[3]===(exitState[2] && innerWidth>=1200),'退出试点');
+      const initial=q('#sidebar').offsetWidth;
+      if(innerWidth>860){
+        click('#sidebar-toggle');
+        check(q('#sidebar').offsetWidth!==initial,'切换常驻栏');
+        click('#sidebar-toggle');
+        check(q('#sidebar').offsetWidth===initial,'还原常驻栏');
+      }
+      click('#queue-toggle');
+      await wait(()=>visible(q('#right-dock.open #rd-monitor')));
+      click('#rd-monitor');
+      await wait(()=>qa('[data-metric]').length===4&&!!q('[data-run-link=back]'));
+      check(location.hash==='#monitor' && q('#right-dock').hidden && !readView().spill
+        && !!q('#nav .nav-item[data-v=monitor][aria-current=page]'),'队列进入运行监控');
+      await wait(()=>qa('[data-sample]').length===5 && qa('[data-sample]').every(
+        el=>!el.dataset.error&&!el.innerText.includes('正在读取')));
+      check(qa('.run-panel').every(el=>el.scrollWidth<=el.clientWidth+1)
+        && qa('[data-total]').length===5 && visible(q('[data-lane=video]')),'队列、资源、告警、实例与费用');
+      click('[data-span="60"]');
+      await wait(()=>!!q('[data-plot=cpu] .run-curve'));
+      const cpu=q('[data-plot=cpu]');
+      cpu.focus();
+      cpu.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
+      check(visible(q('[data-latest]')) && qa('[data-plot]').every(el=>el.getAttribute('aria-valuenow')==='1'),
+        '一分钟四图回看');
+      click('[data-latest]');
+      check(!visible(q('[data-latest]')) && q('[data-inspect]').innerText.includes('最新'),'回到最新采样');
+      click('[data-span="300"]');
+      check(q('[data-span="300"]').getAttribute('aria-pressed')==='true' && !readView().spill,'切回五分钟');
+      click('[data-run-link=back]');
+      await wait(()=>visible(q('[data-desktop-start]')));
+      check(location.hash==='#writing/2'&&!!q('#nav .nav-item[data-v=writing].on'),'返回分镜脚本');
+      await (await import('/js/router.js')).renderView('generate');
+      await wait(()=>visible(q('#gen-rows [data-open]')));
+      click('#gen-rows [data-open]');
+      await wait(()=>visible(q('[data-task-jump=log]')));
+      click('[data-task-jump=log]');
+      await wait(()=>visible(q('#gen-drawer .log-block')));
+      check(q('[data-task-jump=log]').hasAttribute('aria-current')
+        && !q('[data-log-note]').innerText.includes('失败') && !readView().spill,'生成中心定位执行日志');
+      click('#gen-drawer-close');
+      click('[data-task-monitor]');
+      await wait(()=>qa('[data-total]').length===5 && visible(q('[data-run-link=back]')));
+      click('[data-run-link=back]');
+      await wait(()=>visible(q('#gen-rows [data-open]')));
+      check(location.hash==='#generate' && !readView().spill,'运行监控返回任务队列');
+      await (await import('/js/router.js')).renderView('writing',{sub:2});
+      await wait(()=>visible(q('[data-desktop-start]')));
     }
     if(qaSample.preparation){
+      if(results.rows.length) await separateGroups();
       results.preparation=[];
       for(const mode of ['day','night']){
         for(const part of window.prepParts){
@@ -137,7 +193,10 @@
       document.body.replaceChildren(h,passed,p);
     }else document.body.replaceChildren(h,p);
     document.body.style='font-size:16px;display:block;padding:8vw';
-    localStorage.removeItem('fv.theme');localStorage.removeItem('fv.sidebar');
+    for(const [key,value] of savedPrefs){
+      if(value===null)localStorage.removeItem(key);
+      else localStorage.setItem(key,value);
+    }
     window.stop();
   }
 })();

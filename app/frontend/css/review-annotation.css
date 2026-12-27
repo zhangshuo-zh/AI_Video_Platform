@@ -1,0 +1,157 @@
+/* 审核、工作台和内嵌预览的面板宽度各不相同，用可用宽度决定是否折行。 */
+.ri-panel {
+  container: review-annotation / inline-size;
+  --ri-pad: clamp(8px, 1vw, 14px);
+  scroll-margin-block: 68px 14px;
+}
+.ri-panel summary { line-height: 1.65; }
+.ri-panel .ri-count { font-variant-numeric: tabular-nums; }
+.ri-panel > .ri-toolbar .hint { margin: 0 0 0 auto; }
+.ri-panel :is(.ri-row, .ri-editor form) {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: var(--ri-pad);
+}
+.ri-panel .ri-row.ri-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.ri-panel .ri-meta > .hint { margin: 0 0 0 auto; overflow-wrap: anywhere; }
+.ri-panel .ri-meta [data-ri-locate] { font-variant-numeric: tabular-nums; }
+.ri-panel .ri-row p { line-height: 1.65; font-size: 14px; }
+.ri-panel .ri-actions .hint { margin: 0; }
+.ri-panel .ri-actions [data-ri-work] { margin-left: auto; }
+.ri-panel .ri-actions .ri-owner { width: min(178px,100%); }
+.ri-finder, .iw-find { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ri-panel:has(.ri-editor:not(:empty)) .ri-finder { display: none; }
+.ri-finder {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-block: 10px 2px;
+}
+.ri-finder .ctl, .iw-find .ctl {
+  min-width: 0;
+  width: auto;
+  min-height: 34px;
+  font-size: 13px;
+  flex: 1 1 210px;
+}
+.ri-finder select.ctl { flex: 0 1 auto; max-width: 100%; }
+.ri-jump { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+.ri-jump output {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  text-align: center;
+  min-width: 5em;
+}
+.ri-panel .ri-empty { margin-block: 10px 0; padding-block: 8px; text-align: center; }
+.ri-message:not(:empty) { padding: 8px 12px; background: var(--panel-2); border-radius: 8px; }
+.ri-panel .ri-editor .ri-limit { margin: 0 auto 0 0; font-variant-numeric: tabular-nums; }
+.ri-panel .ri-editor [data-ri-adjust] { margin-left: auto; }
+.ri-panel .ri-editor .ri-position { color: var(--ink-2); }
+.ri-panel .ri-editor :is(input,textarea,.ri-owner) { min-height: 36px; }
+.ri-panel .ri-editor textarea { font-size: 14px; line-height: 1.6; }
+.ri-panel .ri-editor .ri-toolbar:last-child { justify-content: end; }
+.ri-panel .ri-list { scrollbar-gutter: stable; }
+@container review-annotation (min-width: 840px) {
+  .ri-panel .ri-row {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 6px 16px;
+    align-items: center;
+  }
+  .ri-panel .ri-row p { margin: 0; }
+  .ri-panel .ri-actions {
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: end;
+    flex-wrap: nowrap;
+    width: max-content;
+    max-width: 420px;
+  }
+  .ri-panel .ri-meta { grid-column: 1 / -1; }
+  .ri-panel .ri-actions .btn { white-space: nowrap; flex-shrink: 0; }
+}
+@container review-annotation (max-width: 580px) {
+  .ri-panel .ri-count, .ri-panel .ri-meta > .hint, .ri-panel > .ri-toolbar .hint { margin: 0; }
+  .ri-panel .ri-count { float: none; display: block; }
+  .ri-panel .ri-row p { margin-block: 7px; }
+  .ri-panel .ri-toolbar { gap: 5px; }
+  .ri-panel .ri-actions .ri-owner { flex: 1 1 105px; width: 0; }
+  .ri-panel .ri-editor label:has(select) { flex-basis: 100%; }
+  .ri-finder select.ctl { flex: 1 1 124px; }
+  .ri-finder .ctl[type=search] { flex: 2 1 146px; }
+  .ri-jump { width: 100%; justify-content: space-between; }
+  .ri-panel .ri-actions [data-ri-work] { margin-left: 0; }
+}
+
+/* 先分清任务范围，再按处理阶段筛选。移动端不固定表头，留出列表可用高度。 */
+.iw-find { margin-bottom: 10px; }
+.iw-choices > label:only-child { grid-column: 1 / -1; }
+.iw-find strong { margin-inline-end: auto; font-size: 14px; }
+.iw-find input.ctl { max-width: 380px; }
+.iw-dialog .iw-filters { display: block; }
+.iw-dialog [hidden] { display: none !important; }
+.iw-groups { display: flex; flex-wrap: wrap; gap: 6px; }
+.iw-groups .btn { font-variant-numeric: tabular-nums; }
+.iw-dialog .iw-card[open] { border-color: color-mix(in srgb, var(--accent) 46%, var(--line)); }
+.iw-dialog .iw-card:not([open]) .iw-summary strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.iw-dialog .iw-steps {
+  display: flex;
+  align-items: center;
+  padding: 10px;
+  background: var(--panel-2);
+  border-radius: 8px;
+  margin: 0 0 10px;
+  font-weight: 500;
+  list-style: none;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.iw-steps li { display: flex; align-items: center; gap: 8px; white-space: nowrap; flex: auto; }
+.iw-steps li + li { margin-left: 8px; }
+.iw-steps li:last-child { flex: none; }
+.iw-steps li:not(:last-child)::after { content: ''; height: 1px; flex: 1; background: var(--line); }
+.iw-steps li[aria-current] { color: var(--accent); font-weight: 700; }
+.iw-steps li[aria-current]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+@media(max-width: 680px) {
+  .iw-find .ctl { flex-basis: 100%; max-width: none; order: 2; }
+  .iw-dialog .iw-steps { padding: 8px 5px; }
+  .iw-steps li { gap: 3px; }
+  .iw-steps li + li { margin-left: 3px; }
+  .iw-dialog .iw-groups { gap: 4px; }
+  .iw-dialog .iw-groups .btn { padding-inline: 7px; flex: 1 0 auto; }
+}
+@media(max-width: 380px) {
+  .iw-dialog .iw-steps { flex-wrap: wrap; gap: 6px; }
+  .iw-steps li + li { margin-left: 0; }
+}
+@media(pointer: coarse) {
+  .ri-panel :is(.btn,.ctl,.ri-owner), .iw-dialog :is(.btn,.ctl) { min-height: 40px; }
+  .ri-panel :is(.ctl,.ri-owner), .ri-panel .ri-editor textarea.ctl, .iw-find .ctl { font-size: 16px; }
+}
+
+.rv-viewer .ri-locator:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.ri-locator > div { display: grid; gap: 3px; flex: 1 1 174px; min-width: 0; }
+.ri-locator strong, .ri-locator span { font-size: 13px; overflow-wrap: anywhere; line-height: 1.55; }
+.ri-locator strong { color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ri-locator span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@media(max-width: 600px), (pointer:coarse) {
+  .ri-locator .btn { min-height: 40px; flex: 1; }
+}

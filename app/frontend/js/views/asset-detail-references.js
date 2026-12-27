@@ -68,8 +68,8 @@ export function bindAssetReferences({ root, id, a, isNew, refresh, canRefresh, o
             const canFix = !isNew && canEdit && check.ratioMismatch && slot && img.dataset.refPath;
             const canUpscale = !isNew && canEdit && check.lowRes && img.dataset.refPath;
             msgEl.innerHTML = `<span>${escapeHtml(text)}</span>${canUpscale
-              ? ' <button type="button" class="btn xs ad-fix-btn" data-upscale-ref title="调用已启用的 ComfyUI 节点做 4x 动漫超分并替换原图">✨ AI 超分提清</button>' : ''}${canFix
-              ? ' <button type="button" class="btn xs ad-fix-btn" data-fix-ref>✨ 修正比例</button>' : ''}`;
+              ? ' <button type="button" class="btn xs ad-fix-btn" data-upscale-ref title="调用已启用的 ComfyUI 节点做 4x 动漫超分并替换原图"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>AI 超分提清</button>' : ''}${canFix
+              ? ' <button type="button" class="btn xs ad-fix-btn" data-fix-ref><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>修正比例</button>' : ''}`;
             msgEl.classList.remove('is-warn', 'is-bad');
             msgEl.classList.add(`is-${check.level}`);
             msgEl.hidden = false;

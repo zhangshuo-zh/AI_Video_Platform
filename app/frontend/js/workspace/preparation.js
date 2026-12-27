@@ -28,8 +28,11 @@ export function localPosition(name) {
 
 export function mountPreparation(root, id, options, refresh) {
   const page = root.querySelector('.view:not(.ws)');
-  if (!page || !pages.has(id) || !store.pilotEnabled('desktop_preparation')) return;
-  if (id === 'overview') {
+  const origin = options.evidenceOrigin;
+  const source = localPosition('origin');
+  if (options.backToEvidence || origin || id !== source.value?.destination || !page) source.value = null;
+  if (!page || !pages.has(id)) return;
+  if (id === 'overview' && store.pilotEnabled('desktop_preparation')) {
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'btn sm';
@@ -43,18 +46,21 @@ export function mountPreparation(root, id, options, refresh) {
     });
     page.querySelector('.page-head .right')?.append(toggle);
   }
-  if (!preparation()) return;
-  if (id !== 'shot') page.classList.add('prep-page');
-  page.dataset.prep = id;
-  if (options.backToEvidence) localPosition('origin').value = null;
-  const origin = options.evidenceOrigin;
+  if (preparation()) {
+    if (id !== 'shot') page.classList.add('prep-page');
+    page.dataset.prep = id;
+  } else {
+    // 经典布局仅开放从文本提取到原文的往返，不开启试点工具或切换布局。
+    const ref = origin || source.value;
+    if (ref?.id !== 'assets' || ref.sub !== 2 || ref.destination !== 'writing') return;
+  }
   // 明确前往另一集的文稿或镜头时，只在目标集、账号和项目都对上后恢复来源。
   if (origin && (origin.scope === preparationScope() ||
       (origin.episode != null && origin.episode === store.currentEpisodeId &&
        origin.project === store.currentId && origin.user === store.user?.id))) {
-    localPosition('origin').value = { ...origin, scope: preparationScope() };
+    source.value = { ...origin, scope: preparationScope() };
   }
-  const from = localPosition('origin').value;
+  const from = source.value;
   if (!from) return;
   if (id === from.destination && getParam(id) === from.object && (from.tab === undefined || getSub(id) === from.tab)) {
     const back = document.createElement('button');
@@ -65,5 +71,5 @@ export function mountPreparation(root, id, options, refresh) {
       if (from.scope === preparationScope()) refresh(from);
     };
     (page.querySelector('.page-head') || page).prepend(back);
-  } else localPosition('origin').value = null;
+  } else source.value = null;
 }

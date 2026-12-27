@@ -20,7 +20,7 @@ const G = Object.fromEntries(GROUPS.map((g) => [g.key, g.label]));
 
 export const MODULES = [
   {
-    id: 'overview', label: '模块地图', icon: 'ic-overview', subs: [],
+    id: 'overview', short: '地图', label: '模块地图', icon: 'ic-overview', subs: [],
     group: 'desk', group_label: G.desk,
     desc: '', ents: '',
   },
@@ -31,7 +31,7 @@ export const MODULES = [
     // 侧栏里两个相邻入口长得一模一样，只能靠读字分辨。
     // 工作台是「项目进度与分集待办」，用带勾选行的看板图形；
     // 文件夹留给项目中心——那才是管 Project 实体本身的一页。
-    id: 'production', label: '项目工作台', icon: 'ic-board', subs: [],
+    id: 'production', short: '工作台', label: '项目工作台', icon: 'ic-board', subs: [],
     group: 'desk', group_label: G.desk, perms: ['project:read'],
     desc: '查看全项目九阶段进度、各集待办和费用。',
     ents: '只读聚合：Episode · Shot · Job · Review · Composition',
@@ -156,7 +156,7 @@ export const MODULES = [
     // 入口权限刻意用 project:read 而不是 system:config：运行是属于项目的，
     // 制作角色要能发起、要看自己那批待办；配置那一档（本地／云端两张卡、
     // 工具白名单）在页内按 store.can('system:config') 决定显不显示。
-    id: 'agents', label: '智能体中心', icon: 'ic-agents',
+    id: 'agents', short: '智能体', label: '智能体中心', icon: 'ic-agents',
     subs: ['工作台', '智能体配置'], utility: true,
     perms: ['project:read'],
     group: 'platform', group_label: G.platform,
@@ -165,17 +165,23 @@ export const MODULES = [
     ents: 'AgentRun · AgentStep · AgentEvent（配置与模型一律引用模型中心，不另存一份）',
   },
   {
+    id: 'monitor', label: '运行监控', short: '监控', icon: 'ic-sub-pulse', subs: [], utility: true,
+    group: 'platform', group_label: G.platform,
+    desc: '查看主机负载、执行进程、队列告警和作业费用。',
+    ents: 'Worker · Job',
+  },
+  {
     // 不是业务模块，是系统级配置；侧栏里单独放在最下面。
     // v0.99 模型那一页搬去「模型中心」；v0.111 剩下的「用户与角色」再拆成两页——
     // 加人是偶尔一次，调角色权限是一次长时间对照，挤在一页时滚到矩阵就看不见用户表。
     // subs 的顺序必须与 views/system-config.js 的 SUBS 一字不差（router 按下标钳位）。
     // perms 仍带 system:config：万一有人粘进旧地址，也要能落到"这一页已经搬走"的说明上
-    id: 'system-config', label: '系统设置', icon: 'ic-system',
-    subs: ['用户管理', '角色管理', '参数管理'], utility: true,
+    id: 'system-config', short: '设置', label: '系统设置', icon: 'ic-system',
+    subs: ['用户管理', '角色管理', '参数管理', '备份恢复', '操作日志'], utility: true,
     perms: ['system:config', 'user:read'],
     group: 'platform', group_label: G.platform,
     desc: '平台级配置：账号与权限（用户、角色与 18 个权限点矩阵），'
-      + '以及参数管理（本地路径与供应商密钥）。模型与引擎本身的配置在「模型中心」。',
+      + '以及运行路径、密钥、备份校验和操作记录。模型与引擎本身的配置在「模型中心」。',
     ents: '系统',
   },
 ];
@@ -203,7 +209,12 @@ export const SUB_ICONS = {
   '文档审核': 'ic-sub-doc-check',
   '产物审核': 'ic-sub-img-check',
   '动作审批': 'ic-sub-shield-check',
-  '画风词缀': 'ic-sub-globe',
+  '画风词缀': 'ic-sub-style',
+  '世界设定': 'ic-sub-globe',
+  '角色关系': 'ic-sub-network',
+  '剧情时序': 'ic-sub-timeline',
+  '训练中心': 'ic-sub-train',
+  '存储管理': 'ic-sub-storage',
   '矛盾审阅': 'ic-sub-pin',
   '模型仓库': 'ic-sub-box',
   '引擎管理': 'ic-sub-cpu',

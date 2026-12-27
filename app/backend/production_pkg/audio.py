@@ -63,7 +63,7 @@ def _audio_stage_note(wired: dict) -> str:
     四档，按"哪一处先坏"排：
       * 配音 provider 与分支都在 → 能出声；音乐那一格另外说（缺默认轨／缺分支）；
       * 只有 provider、没有分支 → 配了但跑不了，明说缺分支；
-      * provider 都没有 → 只能登记台账。
+      * 未配置生成服务时，已上传素材仍能使用。
     """
     tts = wired.get("tts") or {}
     music = wired.get("music") or {}
@@ -75,14 +75,17 @@ def _audio_stage_note(wired: dict) -> str:
         missing = ("默认轨还没配" if not music.get("provider")
                    else "执行器没有这一条分支")
         return f"配音可提交并真出声；音乐这一类{missing}"
+    if music_ok:
+        missing = "配音执行器未接入" if tts.get("provider") else "配音默认轨还没配"
+        return f"音乐可提交，{missing}，仍可上传配音"
     if tts.get("provider"):
         return "配音默认轨配了，但执行器没有这一条分支"
     # 三处都空：这时"未接入"是现算出来的结论，不是写死的常量——
     # 反向测试 `test_两条腿都没接线时那句才说未接入` 钉着这一句必须还在，
     # 免得有人把上面几条修完之后顺手把这里也改成永远沉默。
     if not tts.get("runner_wired") and not music.get("runner_wired"):
-        return "配音/音乐执行引擎尚未接入，音频段只能先登记台账"
-    return "配音默认轨还没配，音频段只能先登记台账"
+        return "配音/音乐执行引擎尚未接入，仍可上传并使用已有音频"
+    return "配音默认轨还没配，仍可上传并使用已有音频"
 
 
 

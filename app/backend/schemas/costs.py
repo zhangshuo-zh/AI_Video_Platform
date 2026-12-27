@@ -131,6 +131,7 @@ class ValidationIn(BaseModel):
     provider: str = Field(default="", max_length=40)
     model: str = Field(default="", max_length=120)
     kind: ValidationKind
+    match_target: bool = False  # 模型中心从具体模型进入时核对作业归属
     job_id: int | None = None
     passed: bool | None = None          # 只有 artifact_review 用：True=通过，False=不通过
     paid_confirmed: bool = False

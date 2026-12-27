@@ -58,14 +58,14 @@ def _bad(exc: Exception, code: int = 422) -> HTTPException:
 
 
 @router.get("/agent/overview", response_model=AgentOverviewOut)
-def overview(user=Depends(require_permission("system:config"))) -> dict:
+def overview(summary: bool = False, user=Depends(require_permission("system:config"))) -> dict:
     """顶部四数＋最近事件＋运行列表。
 
     四个数的口径由 `agents.overview()` 的 `caliber` 字段一起给——界面只念不算。
     这一条必须带可见范围：概览里的运行数如果按全库算，
     协作人就会看见"有 12 条运行"却一条都点不开。
     """
-    return agents.overview(_visible_ids(user))
+    return agents.overview(_visible_ids(user), summary=summary)
 
 
 @router.get("/agent/configs", response_model=AgentConfigsOut)
@@ -143,17 +143,23 @@ def create_run(payload: AgentRunIn,
 
 @router.get("/agent/runs", response_model=AgentRunListOut)
 def list_runs(project_id: int, limit: int = Query(50, ge=1),
+              before_id: int | None = Query(None, gt=0, le=2**53 - 1),
               user=Depends(require_permission("project:read"))) -> dict:
     access.ensure(user, project_id, "read")
-    rows = agents.agent_runs.list_by_project(project_id, limit=max(1, min(limit, 200)))
+    limit = min(limit, 200)
+    rows = agents.agent_runs.list_by_project(project_id, limit=limit + 1, before_id=before_id)
+    cursor = rows[limit - 1]["id"] if len(rows) > limit else None
+    rows = rows[:limit]
     # 一条 IN 查询取齐所有步骤，再一次读回行内 Job：列表与详情给出同一份字段，
     # 不再出现「列表里 job_status 是空串、详情里却有值」。
     steps_by_run = agents.agent_runs.steps_for_runs([r["id"] for r in rows])
     job_ids = [s["job_id"] for steps in steps_by_run.values()
                for s in steps if s["job_id"]]
+    job_ids.extend(r["plan_job_id"] for r in rows if r["plan_job_id"])
     jobs_by_id = job_repo.get_many(job_ids, with_derived=False) if job_ids else {}
     return {"items": [agents.run_row_view(r, steps_by_run.get(r["id"], []), jobs_by_id)
                       for r in rows],
+            "next_before_id": cursor,
             "status_labels": agents.RUN_STATUS_LABEL,
             # 事件中文名两处都给同一把表：列表页不画事件，但多下发一个键比
             # "只有详情有"更省事——将来列表要加一栏时间线就不必再改协议。
@@ -208,14 +214,15 @@ def cancel(run_id: int, reason: str = "",
 
 
 @router.get("/agent/pending", response_model=AgentPendingOut)
-def pending(user=Depends(require_permission("review:read"))) -> dict:
+def pending(limit: int = Query(50, ge=1),
+            before_id: int | None = Query(None, gt=0, le=2**53 - 1),
+            user=Depends(require_permission("review:read"))) -> dict:
     """待审批那几行。**这里只能看，不能签**——签字在审核中心（不变量 3）。
 
     界面上这一列必须把"去审"做成跳转，而不是就地给两个按钮。
     否则一个月后会有第二处审批入口，而两处互不知道对方签过什么，
     那正是说明书 §7 想建的 `agent_approval` 会带来的局面。
     """
-    items = agents.pending_approvals(_visible_ids(user))
-    return {"items": items, "count": len(items),
+    return {**agents.pending_page(_visible_ids(user), limit, before_id),
             "sign_module": "review", "sign_sub": 2,
             "note": "批准与驳回只在审核中心落笔；这一页显示状态并跳过去"}

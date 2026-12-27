@@ -20,7 +20,7 @@ export function stageHtml(choice, reference, title) {
       <div class="ws-message" role="status">载入画面…</div>
     </div>
     <div class="ws-transport">
-      <button type="button" data-play aria-label="播放" disabled>▶</button>
+      <button type="button" data-play aria-label="播放" disabled><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-play"/></svg></button>
       <button type="button" data-clock title="输入秒数精确定位" aria-label="定位到单镜时间" disabled>00:00.00</button>
       <input type="range" min="0" max="0" step="0.001" value="0" aria-label="单镜播放位置" data-time disabled>
       <span data-length>--:--</span>
@@ -150,7 +150,7 @@ export function mountStage(host, position, signal, board, previous) {
   }
   play.addEventListener('click', toggle);
   for (const event of ['play', 'pause', 'ended']) player.addEventListener(event, () => {
-    play.textContent = player.paused ? '▶' : 'Ⅱ';
+    play.querySelector('use').setAttribute('href', player.paused ? '#ic-play' : '#ic-pause');
     play.setAttribute('aria-label', player.paused ? '播放' : '暂停');
   }, { signal });
   const volume = q('[data-volume]');

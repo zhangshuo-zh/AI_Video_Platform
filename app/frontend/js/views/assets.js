@@ -1,4 +1,5 @@
 import { preparation, preparationScope, localPosition } from '../workspace/preparation.js';
+import { compareCovers, comparisonItems } from '../cut-compare.js';
 import { mountAssetInspector } from '../workspace/asset-inspector.js';
 import { mediaThumb, modeSwitch, bindModes, scopeHint, observeSearch, pageSlice, pagination, retainVisible } from '../ui/collection.js';
 import { store } from '../store.js';
@@ -9,11 +10,14 @@ import { currentViewId, openDetail } from '../router.js';
 import { gotoEntry } from '../goto.js';
 import { lazyModule } from '../lazy-module.js';
 import { setNewAssetKind } from './asset-entry.js';
-import { openReferenceImage } from './asset-reference-actions.js';
+import { openImageGallery } from '../ui/image-gallery.js';
+import { frameUrl } from '../ui/media-url.js';
+import { openSources, sourceButton } from './asset-sources.js';
 import { groupRequirements, assetReadiness, removableAssets } from './asset-readiness.js';
 import { catalogCard, bindCatalog } from '../workspace/asset-catalog.js';
 import { followTask, showChecklist } from '../workspace/asset-tasks.js';
 import { WS_LABELS, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
+import { extractVisit, mountExtractReturn } from './extract-links.js';
 
 const detail = lazyModule(new URL('./asset-detail.js', import.meta.url));
 const studio = lazyModule(new URL('./asset-studio.js', import.meta.url));
@@ -48,6 +52,7 @@ const COMPLETE_LABELS = {
   incomplete: '待完善',
   used_incomplete: '已引用待补',
   noimg: '缺图',
+  illustrated: '有参考图',
   noprompt: '缺提示词',
   empty_form: '形态未配图',
   requested: '本集指定缺图',
@@ -63,6 +68,7 @@ let purpose = '';
 let assetOwner = null;
 let visiblePage = [];
 let batchSelectMode = false;
+let filtersExpanded = false;
 const selectedAssetIds = new Set();
 
 const KIND_STORAGE_KEY = 'fv.assets.kind';
@@ -80,17 +86,21 @@ const saveKindFilter = (next) => {
   } catch { /* ignore */ }
 };
 let keyword = '';
+let tag = '';
 let scope = 'all';
 let complete = '';
 let sortBy;
 let checklistScope = '';
 let viewMode;
-function preferredMode() {
+let layoutOwner;
+function preferredMode(items) {
   try {
     const saved = window.localStorage.getItem('fv.assets.view_mode');
     if (saved === 'grid' || saved === 'list') return saved;
   } catch { /* 允许 Safari 禁用持久化 */ }
-  return preparation() ? 'grid' : 'list';
+  // 初次看小型图集时优先呈现封面。显式偏好永远优先，长清单保留原布局。
+  const gallery = items.length && items.length <= 12 && items.some(coverOf) && matchMedia('(min-width:960px)').matches;
+  return preparation() || gallery ? 'grid' : 'list';
 }
 let lastError = '';
 let lastList = [];        // 本次渲染拿到的那一批资产：搜索只重画网格，不再回库
@@ -110,18 +120,20 @@ function gapHtml(a, g) {
   </div>`;
 }
 
-function matches(a) {
+const normalize = s => s.normalize('NFKC').toLowerCase();
+function searchText(a) {
+  return normalize([a.name, ...a.tags, ...a.aliases, a.summary, a.consistency_prompt, a.consistency_prompt_en,
+    ...a.readiness.forms.map(f => f.name), ...a.readiness.images.map(i => i.label)].join(' '));
+}
+
+function matches(a, terms) {
   if (kind && a.kind !== kind) return false;
-  const kw = keyword.trim().toLowerCase();
-  if (kw) {
-    const hay = [a.name, ...a.tags, ...a.aliases, a.summary, a.consistency_prompt,
-      ...(a.library_forms || []).map(v => v.name)]
-      .join(' ').toLowerCase();
-    if (!hay.includes(kw)) return false;
-  }
+  if (tag && !a.tags.includes(tag)) return false;
+  if (!terms.every(term => a.searchText.includes(term))) return false;
   const g = gaps(a);
   if (preparation() && purpose && !g.missing.some(slot => slot.key === purpose)
       && !g.requested.some(slot => slot.purpose === purpose)) return false;
+  if (complete === 'illustrated' && !g.images.length) return false;
   if (complete === 'ready' && (g.incomplete || a.partial)) return false;
   if (complete === 'incomplete' && !g.incomplete) return false;
   if (complete === 'used_incomplete' && !(a.ref_shot_count > 0 && g.incomplete)) return false;
@@ -136,14 +148,14 @@ const COVER_PRIORITY = ['面部特写', '封面定妆', '全景定调', '正面�
 
 function coverOf(a) {
   const imgs = a.ref_images || [];
-  if (!imgs.length) return '';
+  if (!imgs.length) return frameUrl(gaps(a).images[0]?.path);
   const purposes = a.image_purposes || {};
   for (const key of COVER_PRIORITY) {
     const hit = imgs.find((p) => purposes[p] === key);
-    if (hit) return `/files/${hit}`;
+    if (hit) return frameUrl(hit);
   }
   const nonSecondary = imgs.find((p) => !/^(背面|三视图|表情·)/.test(purposes[p] || ''));
-  return `/files/${nonSecondary || imgs[0]}`;
+  return frameUrl(nonSecondary || imgs[0]);
 }
 
 /** 类型占位图：没有参考图时卡片不能是一块死白。用线性图标而不是汉字（外观纪律）。 */
@@ -157,13 +169,22 @@ function kindIcon(kind) {
     stroke-linecap="round" aria-hidden="true">${paths[kind] || paths.prop}</svg>`;
 }
 
+function picture(a, cover, fallback) {
+  if (!cover) return fallback;
+  const thumb = mediaThumb(cover + '?thumb=true', a.name + ' 的封面', '', batchSelectMode ? '' : cover);
+  if (batchSelectMode) return thumb;
+  return `<button type="button" class="library-thumb" data-gallery="${a.id}"
+    aria-label="预览${escapeHtml(a.name)}的 ${gaps(a).images.length} 张参考图" aria-haspopup="dialog">
+    ${thumb}<span>${gaps(a).images.length} 图</span></button>`;
+}
+
 function assetViewMeta(a, { showGlobalChip = false } = {}) {
   const g = gaps(a);
   const isGlobal = a.project_id === null;
   const canStudio = store.can('asset:write') && (!isGlobal || store.isManager);
-  const badge = g.noPrompt
-    ? '<span class="chip amber">资料 · 缺提示词</span>'
-    : '<span class="chip green">资料 · 已有提示词</span>';
+  const badge = batchSelectMode ? (!canStudio || a.ref_shot_count ? '<span class="chip amber">删除受保护</span>' : '') : g.noPrompt
+    ? '<span class="chip amber">缺提示词</span>'
+    : '<span class="chip green">已有提示词</span>';
   const cover = coverOf(a);
   const kindClass = ['character', 'scene', 'prop'].includes(a.kind) ? `is-${a.kind}` : '';
   const statText = `基础图 ${g.filled}/${g.total}${a.kind === 'prop'
@@ -171,38 +192,41 @@ function assetViewMeta(a, { showGlobalChip = false } = {}) {
   const tagsHtml = `
     <span class="chip plain">${escapeHtml(a.kind_label || '')}</span>
     ${showGlobalChip && isGlobal ? '<span class="chip gray">全局</span>' : ''}
-    ${(a.tags || []).slice(0, 3).map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join('')}
+    ${(a.tags || []).slice(0, 3).map(t => batchSelectMode ? `<span class="chip">${escapeHtml(t)}</span>` :
+      `<button type="button" data-library-tag="${escapeHtml(t)}" aria-pressed="${tag === t}" class="chip" title="按标签筛选">${escapeHtml(t)}</button>`).join('')}
     ${(a.tags || []).length > 3 ? `<span class="chip gray">＋${a.tags.length - 3}</span>` : ''}`;
   const sumText = a.summary || (a.aliases.length ? `别名 ${a.aliases.join('、')}` : '还没有简介');
-  const inspect = preparation() && !batchSelectMode ? `<button class="btn xs" type="button"
-    data-inspect-asset="${a.id}" aria-expanded="false" aria-controls="asset-inspector">检查参考</button>` : '';
-  return { isGlobal, canStudio, badge: badge + inspect, cover, kindClass, statText, tagsHtml, sumText, gapsHtml: gapHtml(a, g) };
+  const inspect = batchSelectMode ? '' : sourceButton(a);
+  return { isGlobal, canStudio, badge: badge + inspect, cover, kindClass, statText, tagsHtml, sumText, gapsHtml: batchSelectMode ? '' : gapHtml(a, g) };
 }
 
 function cardHtml(a) {
+  const gallery = visiblePage.length <= 12 && !batchSelectMode;
+  const g=gaps(a);
   const { isGlobal, canStudio, badge, cover, kindClass, statText, tagsHtml, sumText, gapsHtml } = assetViewMeta(a);
   const checked = selectedAssetIds.has(a.id);
   return `
-    <div class="asset-card${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
+    <div class="asset-card${gallery ? ' cut-print' : ''}${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="${batchSelectMode ? '切换选择' : '打开'} ${escapeHtml(a.name)}">
       <div class="asset-cover ${kindClass}">
         ${batchSelectMode ? `<label class="asset-select-box" style="position:absolute;top:8px;left:8px;z-index:2;background:var(--photo-overlay);padding:3px 6px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
-        ${!batchSelectMode && canStudio ? `<button type="button" class="asset-card-del" data-del-asset="${a.id}" data-asset-name="${escapeHtml(a.name)}" data-asset-imgs="${(a.ref_images || []).length}" title="删除资产「${escapeHtml(a.name)}」" aria-label="删除资产「${escapeHtml(a.name)}」">🗑️</button>` : ''}
-        ${cover
-          ? mediaThumb(cover + '?thumb=true', a.name + ' 的封面', '', cover)
-          : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
+        ${!batchSelectMode && canStudio ? `<button type="button" class="asset-card-del" data-del-asset="${a.id}" data-asset-name="${escapeHtml(a.name)}" data-asset-imgs="${(a.ref_images || []).length}" title="删除资产「${escapeHtml(a.name)}」" aria-label="删除资产「${escapeHtml(a.name)}」"><svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>` : ''}
+        ${picture(a,cover,`<span class="asset-noimg">${kindIcon(a.kind)}</span>`)}
         ${isGlobal ? '<span class="asset-scope">全局</span>' : ''}
+        ${gallery ? `<div class="cut-caption"><span class="cut-kind">${kindIcon(a.kind)}${escapeHtml(a.kind_label || '')}</span>
+          <button class="asset-title" data-open="${a.id}">${escapeHtml(a.name)}</button></div>` : ''}
       </div>
       <div class="asset-body">
-        <button class="asset-title" data-open="${a.id}">${escapeHtml(a.name)}</button>
+        ${gallery ? '' : `<button class="asset-title" data-open="${a.id}">${escapeHtml(a.name)}</button>`}
         <div class="asset-tags">${tagsHtml}</div>
         <p class="asset-sum">${escapeHtml(sumText)}</p>
         ${gapsHtml}
       </div>
       <div class="asset-foot">
-        <span class="t-dim">${escapeHtml(statText)}</span>
+        <span class="t-dim take-meta">${escapeHtml(statText)}</span>
+        ${gallery && g.total ? `<progress class="cut-readiness" aria-label="基础图齐备数" max="${Number(g.total)}" value="${Number(g.filled)}"></progress>` : ''}
         <span class="asset-foot-right">
           ${badge}
-          ${canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
+          ${!batchSelectMode && canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
         </span>
       </div>
     </div>`;
@@ -212,12 +236,10 @@ function rowHtml(a) {
   const { canStudio, badge, cover, kindClass, statText, tagsHtml, sumText, gapsHtml } = assetViewMeta(a, { showGlobalChip: true });
   const checked = selectedAssetIds.has(a.id);
   return `
-    <div class="asset-row${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="打开 ${escapeHtml(a.name)}">
+    <div class="asset-row${batchSelectMode && checked ? ' is-selected' : ''}" data-open="${a.id}" title="${batchSelectMode ? '切换选择' : '打开'} ${escapeHtml(a.name)}">
       ${batchSelectMode ? `<label class="asset-select-box" style="display:flex;align-items:center;padding:0 6px;cursor:pointer"><input type="checkbox" data-select-asset="${a.id}"${checked ? ' checked' : ''} aria-label="选择 ${escapeHtml(a.name)}"></label>` : ''}
       <div class="asset-row-thumb ${kindClass}">
-        ${cover
-          ? mediaThumb(cover + '?thumb=true', a.name + ' 的封面', '', cover)
-          : `<span class="asset-noimg">${kindIcon(a.kind)}</span>`}
+        ${picture(a,cover,`<span class="asset-noimg">${kindIcon(a.kind)}</span>`)}
       </div>
       <div class="asset-row-main">
         <div class="asset-row-top">
@@ -230,7 +252,7 @@ function rowHtml(a) {
       <div class="asset-row-meta">
         <span class="t-dim asset-row-stat">${escapeHtml(statText)}</span>
         ${badge}
-        ${canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
+        ${!batchSelectMode && canStudio ? `<button type="button" class="btn xs" data-studio="${a.id}" title="直达资产创作编辑提示词与生图">去创作</button>` : ''}
         ${!batchSelectMode && canStudio ? `<button type="button" class="btn xs danger asset-row-del" data-del-asset="${a.id}" data-asset-name="${escapeHtml(a.name)}" data-asset-imgs="${(a.ref_images || []).length}" title="删除资产「${escapeHtml(a.name)}」" aria-label="删除资产「${escapeHtml(a.name)}」">删除</button>` : ''}
       </div>
     </div>`;
@@ -244,14 +266,14 @@ function rowHtml(a) {
  */
 function gridHtml(shown, total, filtering, canWrite) {
   const state = localPosition('assets');
-  const query = JSON.stringify([keyword, complete, scope, kind, purpose, sortBy]);
+  const query = JSON.stringify([keyword, tag, complete, scope, kind, purpose, sortBy]);
   if (query !== state.query) { state.page = 1; state.query = query; }
   const result = pageSlice(shown, state, preparation() ? 48 : Math.max(shown.length, 1));
   visiblePage = result.items;
   retainVisible(selectedAssetIds, visiblePage.map(a => a.id));
   if (lastError) {
-    return `<div class="empty" style="padding:26px 20px">
-      <div class="empty-t">读不到资产</div>
+    return `<div class="empty err" role="status">
+      <div class="empty-t">暂时读不到资产</div>
       <p>${escapeHtml(lastError)}</p>
       <p><button class="btn" data-retry>重试</button></p></div>`;
   }
@@ -269,23 +291,37 @@ function gridHtml(shown, total, filtering, canWrite) {
   return `<div class="empty" style="padding:30px 20px">
           <div class="empty-t">${filtering ? '没有符合筛选条件的资产' : '还没有资产'}</div>
           <p>${filtering ? '换个关键词，或把类型／范围／状态调回全部。'
-              : (canWrite ? '点右上角「新建资产」登记第一个角色或场景；也可以从创作中心的正文里抽取候选再确认入库。'
-                          : '等项目里有人登记资产。')}</p>
+              : (canWrite ? '选择「新建资产」登记角色或场景，也可以在创作中心从正文提取候选资产。'
+                          : '项目成员添加资产后，你就可以在这里查看。')}</p>
           ${filtering ? '<p><button class="btn ghost" data-clear>清除筛选</button></p>' : ''}
         </div>`;
 }
 
-/** 只更新网格与那一格计数；搜索框、chip、焦点一概不碰。 */
+function refresh() { window.dispatchEvent(new CustomEvent('app:refresh')); }
+
+// 重画后只绑定本次新建的空态或错误态节点，清除与顶部筛选栏走同一入口。
+function bindGridHelp(root) {
+  root.querySelector('#asset-grid-box [data-retry]')?.addEventListener('click', refresh);
+  root.querySelector('#asset-grid-box [data-clear]')?.addEventListener('click', () => {
+    root.querySelector('[data-clear-inline]')?.click();
+  });
+}
+
 function activeFiltersHtml() {
   const parts = [];
-  if (kind) parts.push(`类型：${KINDS.find((k) => k.code === kind)?.label || kind}`);
-  if (scope !== 'all') parts.push(`范围：${SCOPE_LABELS[scope] || scope}`);
-  if (preparation() && purpose) parts.push('缺少用途 ' + purpose);
-  if (complete) parts.push(`状态：${COMPLETE_LABELS[complete] || complete}`);
-  if (keyword.trim()) parts.push(`关键词：「${keyword.trim()}」`);
+  function add(key,label) {
+    parts.push(`<button class="btn xs" type="button" data-remove-filter="${key}"
+      aria-label="移除${escapeHtml(label)}"><span>${escapeHtml(label)}</span> ×</button>`);
+  }
+  if (kind) add('kind',KINDS.find(k => k.code === kind).label);
+  if (scope !== 'all') add('scope',SCOPE_LABELS[scope]);
+  if (preparation() && purpose) add('purpose','缺少用途 ' + purpose);
+  if (complete) add('complete',COMPLETE_LABELS[complete]);
+  if (tag) add('tag','标签 · ' + tag);
+  if (keyword.trim()) add('keyword','搜索 · ' + keyword.trim());
   if (!parts.length) return '';
   return `<div class="asset-active-filters" id="asset-active-filters">
-    <span class="t-dim">当前筛选：${escapeHtml(parts.join(' · '))}</span>
+    ${parts.join('')}
     <button type="button" class="btn xs ghost" data-clear-inline>清除筛选</button>
   </div>`;
 }
@@ -294,18 +330,12 @@ function paintGrid(root, list) {
   const shown = sortShown(list);
   const box = root.querySelector('#asset-grid-box');
   const canWrite = store.can('asset:write');
-  const filtering = Boolean(keyword.trim() || complete || purpose || kindCode() || scope !== 'all');
+  const filtering = Boolean(keyword.trim() || tag || complete || purpose || kindCode() || scope !== 'all');
   if (box) box.innerHTML = gridHtml(shown, list.length, filtering, canWrite);
   const count = root.querySelector('#asset-count');
-  if (count) count.textContent = `${shown.length} / ${list.length} 条`;
+  if (count) count.textContent = lastError ? "统计未就绪" : `${shown.length} / ${list.length} 条`;
   const activeHost = root.querySelector('#asset-active-host');
-  if (activeHost) {
-    activeHost.innerHTML = activeFiltersHtml();
-    activeHost.querySelector('[data-clear-inline]')?.addEventListener('click', () => {
-      keyword = ''; complete = ''; purpose = ''; scope = 'all'; saveKindFilter('');
-      window.dispatchEvent(new CustomEvent('app:refresh'));
-    });
-  }
+  if (activeHost) activeHost.innerHTML = activeFiltersHtml();
   bindCards(root);
   bindGridHelp(root);
   syncBatchBar(root);
@@ -319,10 +349,18 @@ function syncBatchBar(root) {
   const delBtn = root.querySelector('#asset-batch-delete-btn');
   const countEl = root.querySelector('#asset-batch-selected-count');
   const n = selectedAssetIds.size;
+  const chosen = visiblePage.filter(a => selectedAssetIds.has(a.id));
+  const pair = root.querySelector('#asset-pair');
+  const pictured = chosen.filter(coverOf).length;
+  if (pair) {
+    pair.disabled = n !== 2 || pictured !== 2;
+    pair.textContent = pair.disabled ? '对照所选 · 选两项有图资产' : '对照所选';
+  }
   if (countEl) countEl.textContent = `已选 ${n} 项`;
   if (delBtn) {
-    const allowed = removableAssets(visiblePage.filter(a => selectedAssetIds.has(a.id))).length;
-    delBtn.disabled = !allowed;
+    const allowed = removableAssets(chosen).length;
+    delBtn.disabled = !allowed || allowed > 200 || delBtn.getAttribute('aria-busy') === 'true';
+    if (countEl && allowed > 200) countEl.textContent += ' · 一次最多删除 200 项';
     delBtn.textContent = allowed ? `删除所选 (${allowed})` : '删除所选';
     const review = root.querySelector('#asset-checklist');
     if (review) review.disabled = !n;
@@ -331,26 +369,9 @@ function syncBatchBar(root) {
   const toggleBtn = root.querySelector('#asset-batch-toggle');
   if (toggleBtn) {
     toggleBtn.classList.toggle('primary', batchSelectMode);
+    toggleBtn.setAttribute('aria-pressed', String(batchSelectMode));
     toggleBtn.textContent = batchSelectMode ? '退出批量' : '批量管理';
   }
-}
-
-/**
- * 空态与错误态里的两颗钮。
- *
- * 它们**只能在这里绑**：这两颗是 paintGrid 刚画出来的新节点，而 mount 跑的时候
- * 网格里还是首屏那一批（有结果时压根没有这两颗），`querySelector` 拿到 null 等于
- * 从来没绑上——于是"搜一个没命中的词之后点『清除筛选』没反应"（本轮修的第三条）。
- * 每次重画都是新节点，所以这里不需要防重复绑定。
- */
-function bindGridHelp(root) {
-  const reload = () => window.dispatchEvent(new CustomEvent('app:refresh'));
-  root.querySelector('#asset-grid-box [data-retry]')?.addEventListener('click', reload);
-  root.querySelector('#asset-grid-box [data-clear]')?.addEventListener('click', () => {
-    // 清除的是"这一页所有筛选条件"，包括类型与范围——不然按钮名不副实
-    keyword = ''; complete = ''; purpose = ''; scope = 'all'; saveKindFilter('');
-    reload();
-  });
 }
 
 function sortShown(list) {
@@ -358,7 +379,8 @@ function sortShown(list) {
     const g = gaps(a);
     return g.requested.length ? 3 : g.incomplete ? (a.ref_shot_count ? 2 : 1) : 0;
   }
-  return list.filter(matches).sort((x, y) => {
+  const terms = normalize(keyword).trim().split(/\s+/u).filter(Boolean);
+  return list.filter(a => matches(a,terms)).sort((x, y) => {
     if (sortBy === 'name') return x.name.localeCompare(y.name, 'zh');
     if (sortBy === 'illustrated') {
       const order = Number(!!gaps(y).images.length) - Number(!!gaps(x).images.length);
@@ -371,6 +393,9 @@ function sortShown(list) {
 
 /** 卡片点开的绑定。网格重画后要再来一次，所以单独一条。 */
 function bindCards(root) {
+  const compare = root.querySelector('#cut-compare');
+  if (compare) compare.hidden = batchSelectMode || Boolean(lastError) ||
+    (visiblePage.filter(coverOf).length < 2 && comparisonItems(visiblePage,coverOf).length < 2);
   root.querySelectorAll('[data-train-asset]').forEach(btn=>btn.onclick=e=>{
     e.stopPropagation();
     gotoEntry({module:'models',sub:4,param:Number(btn.dataset.trainAsset)});
@@ -381,7 +406,7 @@ function bindCards(root) {
   root.querySelectorAll('[data-studio]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      gotoEntry({ module: 'assets', sub: 1, studioTarget: { assetId: Number(btn.dataset.studio) } });
+      gotoEntry({ module: 'assets', sub: 1, studioTarget: { assetId: Number(btn.dataset.studio), tab:'looks' } });
     });
   });
   root.querySelectorAll('[data-del-asset]').forEach((btn) => {
@@ -395,9 +420,9 @@ function bindCards(root) {
         okText: '确认删除',
         body: `<p>确定要删除资产「<b>${escapeHtml(name)}</b>」${imgCount ? `及其 <b>${imgCount}</b> 张参考图` : ''}吗？此操作不可撤销。</p><p class="t-dim">若该资产正被分镜引用，系统会自动拦截并提示对应镜头。</p>`,
       });
-      if (!go) return;
+      if (!go || !btn.isConnected || !store.can('asset:write') || store.switchingProject || batchSelectMode) return;
       const ok = await run('删除资产', () => api.deleteAsset(aid), { btn });
-      if (!ok) return;
+      if (!ok || !btn.isConnected) return;
       selectedAssetIds.delete(aid);
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: `已删除「${name}」`, kind: 'ok' } }));
       window.dispatchEvent(new CustomEvent('app:refresh'));
@@ -432,13 +457,7 @@ function bindCards(root) {
       if (getParam('assets') !== id) openDetail('assets', id);
     });
   });
-  root.querySelectorAll('#asset-grid-box [data-preview]:not(.ac-item img)').forEach((image) => {
-    image.addEventListener('click', (event) => {
-      if (batchSelectMode) return;
-      event.stopPropagation();
-      openReferenceImage(image.dataset.preview, image.alt);
-    });
-  });
+
 }
 
 function pageModule(detailId) {
@@ -484,6 +503,7 @@ function bindTools(root, signal, refresh) {
 export default {
   async render({ signal } = {}) {
     const detailId = getParam('assets');
+    const fromExtract = extractVisit(signal);
     const page = pageModule(detailId);
     if (page) {
       let mod;
@@ -500,7 +520,7 @@ export default {
           </div></div></section>`;
       }
       if (signal?.aborted) return '';
-      return detailId ? mod.renderDetail(detailId, { signal }) : mod.default.render({ signal });
+      return detailId ? mod.renderDetail(detailId, { signal, fromExtract }) : mod.default.render({ signal });
     }
 
     const project = store.current;
@@ -514,22 +534,22 @@ export default {
         </div></div></section>`;
     }
 
-    viewMode ??= preferredMode();
+
     sortBy ??= preparation() ? 'illustrated' : 'updated';
-    if (!preparation() && !['updated','name'].includes(sortBy)) sortBy = 'updated';
-    if ((!preparation() && ['requested','empty_form'].includes(complete)) ||
-        (complete === 'requested' && !(store.currentEpisodeId && store.can('doc:read')))) complete = '';
+
+    if (complete === 'requested' && !(store.currentEpisodeId && store.can('doc:read'))) complete = '';
     const episodeId = store.currentEpisodeId;
+    if (!preparation() && ['requested','empty_form'].includes(complete)) complete = '';
     if (assetOwner !== preparationScope()) {
-      if (assetOwner !== null) { keyword = ''; complete = ''; purpose = ''; scope = 'all'; }
+      if (assetOwner !== null) { keyword = ''; tag = ''; complete = ''; purpose = ''; scope = 'all'; }
       assetOwner = preparationScope();
+      filtersExpanded = false;
       batchSelectMode = false;
       selectedAssetIds.clear();
       purpose = '';
     }
     const [assetResult, needsResult] = await Promise.allSettled([
-      api.assets(project.id, preparation() ? undefined : kindCode() || undefined, scope,
-        { signal, includeForms:preparation() }),
+      api.assets(project.id, undefined, scope, { signal, includeForms:true }),
       episodeId && store.can('doc:read') ? api.assetPreparation(episodeId, { signal }) : Promise.resolve(null),
     ]);
     if (signal?.aborted || store.currentId !== project.id) return '';
@@ -545,14 +565,17 @@ export default {
     const partial = needsResult.status === 'rejected';
     const list = assetResult.status === 'fulfilled' ? assetResult.value.map(raw => {
       const asset = { ...raw, missingPurposes: [...(byAsset.get(raw.id)?.values() || [])],
-        partial: partial || (desktop && !Array.isArray(raw.library_forms)) };
+        partial: partial || !Array.isArray(raw.library_forms) };
       asset.readiness = assetReadiness(asset);
+      asset.searchText = searchText(asset);
       return asset;
     }) : [];
+    if (!lastError && (!viewMode || layoutOwner!==project.id)) { viewMode = preferredMode(list); layoutOwner=project.id; }
+    if (!viewMode) viewMode = preferredMode([]);
     checklistScope = [project.name, scope === 'all' ? '项目与全局' : SCOPE_LABELS[scope],
       partial ? '本集分镜用途读取失败，仅统计资产库' :
         needs ? '已核对第 ' + store.currentEpisode?.seq + ' 集指定用途' : '仅统计资产库，未核对分镜用途',
-      desktop && list.some(a => !a.library_forms) ? '形态摘要不可用' : ''].filter(Boolean).join(' · ');
+      list.some(a => !a.library_forms) ? '形态摘要不可用' : ''].filter(Boolean).join(' · ');
     const missing = new Set();
     if (preparation()) for (const a of list) {
       const g = gaps(a);
@@ -573,11 +596,11 @@ export default {
     const canWrite = store.can('asset:write');
     // 空态要分清"这一页没有"和"这个 project 真的还没有"：类型与范围也是筛选条件，
     // 只看关键词就把"场景里没有"说成"还没有资产"，人会以为数据丢了
-    const filtering = Boolean(keyword.trim() || complete || purpose || kindCode() || scope !== 'all');
+    const filtering = Boolean(keyword.trim() || tag || complete || purpose || kindCode() || scope !== 'all');
 
     const chips = KINDS.map((k) => `
       <button type="button" class="chip ${kind === k.code ? 'blue' : 'plain'}"
-              data-kind="${escapeHtml(k.code)}" aria-pressed="${kind === k.code}">${k.label}${desktop ? ' ' + stats[k.code || 'total'] : ''}</button>`).join('');
+              data-kind="${escapeHtml(k.code)}" aria-pressed="${kind === k.code}">${k.label}${lastError ? '' : `<span class="kind-count">${stats[k.code || 'total']}</span>`}</button>`).join('');
     const scopeChips = Object.entries(SCOPE_LABELS).map(([key, label]) => `
       <button type="button" class="chip ${scope === key ? 'blue' : 'plain'}"
               data-scope="${key}" aria-pressed="${key === scope}">${label}</button>`).join('');
@@ -594,37 +617,38 @@ export default {
     }).join('');
 
     return `
-    <section class="view on${desktop ? ' ac-page' : ''}">
+    <section class="view on${desktop ? ' ac-page' : ' lib-assets'}">
       <div class="page-head">
         <h1>资产中心</h1>
-        <p>${desktop ? escapeHtml(checklistScope) : escapeHtml(project.name) + ' · 定妆图与一致性提示词只在这里改，镜头只引用'}</p>
+        <p>${desktop ? escapeHtml(checklistScope) : escapeHtml(project.name) + ' · 维护定妆图与提示词，供镜头引用'}</p>
         <div class="right">
           ${canWrite && store.can('job:submit') ? '<button type="button" class="btn" id="btn-batch-draw" title="一键批量随机抽卡并提交后台生图队列">批量抽卡</button>' : ''}
           <button type="button" class="btn" id="btn-character-qa" title="自动扫描当前项目角色图：检测表情撞脸、发冠贴顶裁切与视图缺失">形象质检</button>
-          ${canWrite ? `<button type="button" class="btn${batchSelectMode ? ' primary' : ''}" id="asset-batch-toggle">${batchSelectMode ? '退出批量' : '批量管理'}</button>` : ''}
+          ${canWrite ? `<button type="button" class="btn${batchSelectMode ? ' primary' : ''}" id="asset-batch-toggle" aria-pressed="${batchSelectMode}">${batchSelectMode ? '退出批量' : '批量管理'}</button>` : ''}
           ${canWrite ? '<button class="btn primary" id="btn-new-asset">新建资产</button>' : ''}
           ${subChipRow(WS_LABELS, wsIndex())}
         </div>
       </div>
 
-      ${desktop ? '' : `<div class="asset-stats">
-        <span><b>${stats.total}</b> 条${kindCode() || scope !== 'all' ? '（当前筛选）' : '可见资产'}</span>
-        <span class="t-dim">角色 ${stats.character} · 场景 ${stats.scene} · 道具 ${stats.prop}</span>
+      ${desktop ? '' : lastError ? `<div class="asset-stats"><span role="status">资产统计暂不可用</span>${workerChip()}</div>` : `<div class="asset-stats">
+        <span><b>${stats.total}</b> 条${scope !== 'all' ? '（当前范围）' : '可见资产'}</span>
+
         <span class="t-dim">其中全局 ${stats.global}</span>
-        ${stats.incomplete ? `<button type="button" class="chip amber" data-quick-complete="incomplete" title="点击筛出待完善资产">${stats.incomplete} 条待完善</button>`
-                           : '<span class="chip green">都已完善</span>'}
+        ${!stats.total ? "" : stats.incomplete ? `<button type="button" class="chip amber" data-quick-complete="incomplete" title="点击筛出待完善资产">${stats.incomplete} 条待完善</button>`
+                           : list.some(a => a.partial) ? '<span class="chip amber">部分信息待核对</span>' : '<span class="chip green">都已完善</span>'}
         ${workerChip()}
       </div>`}
 
       <div class="card">
         <div class="card-head">
-          <h2>资产库</h2><span class="sub" role="status" id="asset-count">${shown.length} / ${list.length} 条</span>
+          <h2>资产库</h2><span class="sub" role="status" id="asset-count">${lastError ? "统计未就绪" : `${shown.length} / ${list.length} 条`}</span>
           <div class="right asset-head-tools">
             ${desktop ? workerChip() + modeSwitch(viewMode === 'list','资产') : `<div class="asset-view-toggle" role="group" aria-label="显示模式">
-              <button type="button" class="btn xs${viewMode === 'list' ? ' primary' : ''}" data-view-mode="list">列表</button>
-              <button type="button" class="btn xs${viewMode === 'grid' ? ' primary' : ''}" data-view-mode="grid">卡片</button>
+              <button type="button" class="btn xs${viewMode === 'list' ? ' primary' : ''}" data-view-mode="list" aria-pressed="${viewMode === 'list'}">列表</button>
+              <button type="button" class="btn xs${viewMode === 'grid' ? ' primary' : ''}" data-view-mode="grid" aria-pressed="${viewMode === 'grid'}">卡片</button>
             </div>`}
-            <input id="asset-search" type="search" aria-label="搜索资产" class="ctl sm" placeholder="${desktop ? '搜名称、形态、标签、别名或提示词' : '搜名称、标签、别名、提示词'}"
+            <button type="button" class="btn sm" id="cut-compare" aria-haspopup="dialog" hidden><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2" fill="none"><path d="M12 2v20M9 5H3v14h6m6 0h6V5h-6"/></svg>参考图对照</button>
+            <input id="asset-search" type="search" aria-label="搜索资产" class="ctl sm" placeholder="名称、形态、标签等 · 空格组合"
                    value="${escapeHtml(keyword)}">
             ${store.currentEpisodeId && store.can('doc:read')
               ? '<button class="btn sm" id="asset-preparation">本场待备素材</button>' : ''}
@@ -632,6 +656,8 @@ export default {
         </div>
         <div class="card-body asset-filters" id="asset-filters">
           <div class="proj-filter-group"><span class="note">类型</span>${chips}</div>
+          ${desktop ? '' : `<button type="button" class="btn sm lib-fold" aria-controls="asset-extra-filters"
+            aria-expanded="${filtersExpanded}">筛选与排序</button><div class="lib-extra" id="asset-extra-filters">`}
           <div class="proj-filter-group"><span class="note">范围</span>${scopeChips}</div>
           ${desktop ? `<div class="proj-filter-group"><label>状态
             <select class="ctl sm" id="asset-status">${completeChips}</select></label>
@@ -643,20 +669,22 @@ export default {
           </select></label>` : ''}
           <div class="proj-filter-group"><span class="note">排序</span>
           <select id="asset-sort" class="ctl sm" aria-label="排序">
-            ${desktop ? `<option value="illustrated"${sortBy === 'illustrated' ? ' selected' : ''}>有图优先</option>
-              <option value="priority"${sortBy === 'priority' ? ' selected' : ''}>待补优先</option>` : ''}
+            <option value="illustrated"${sortBy === 'illustrated' ? ' selected' : ''}>有图优先</option>
+              <option value="priority"${sortBy === 'priority' ? ' selected' : ''}>待补优先</option>
             <option value="updated"${sortBy === 'updated' ? ' selected' : ''}>最近修改</option>
             <option value="name"${sortBy === 'name' ? ' selected' : ''}>名称</option>
           </select></div>
+          ${desktop ? '' : '</div>'}
         </div>
         ${needsResult.status === 'rejected' ? '<p class="hint">当前集用途缺项暂无法读取。</p>' : ''}
         <div id="asset-active-host">${activeFiltersHtml()}</div>
         ${canWrite ? `<div class="card-body" id="asset-batch-bar" style="padding:8px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap"${batchSelectMode ? '' : ' hidden'}>
-          <b id="asset-batch-selected-count" style="font-size:var(--ui-size-dense)">已选 ${selectedAssetIds.size} 项</b>
+          <b id="asset-batch-selected-count" role="status" style="font-size:var(--ui-size-dense)">已选 ${selectedAssetIds.size} 项</b>
           <button type="button" class="btn xs" id="asset-batch-select-shown">${preparation() ? '全选本页' : '全选当前筛出'}</button>
           <small class="hint">${scopeHint}${preparation() ? '翻页仅保留本页内的选择。' : ''}</small>
-          ${desktop ? `<button type="button" class="btn xs" id="asset-pick-missing">只选待补</button>
-            <button type="button" class="btn xs primary" id="asset-checklist">核对与导出清单</button>` : ''}
+          <button type="button" class="btn xs" id="asset-pick-missing">只选待补</button>
+            <button type="button" class="btn xs primary" id="asset-checklist">核对与导出清单</button>
+          <button type="button" class="btn xs" id="asset-pair" disabled>对照所选</button>
           <button type="button" class="btn xs" id="asset-batch-clear-sel">清空选择</button>
           <button type="button" class="btn xs danger" id="asset-batch-delete-btn"${selectedAssetIds.size ? '' : ' disabled'}>${selectedAssetIds.size ? `删除所选 (${selectedAssetIds.size})` : '删除所选'}</button>
           <span class="t-dim" style="font-size:var(--ui-size-aux)">提示：已被分镜引用的资产会自动跳过保护，不会强制删除。</span>
@@ -671,7 +699,8 @@ export default {
   },
 
   mount(root, signal) {
-    const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
+    const detailId = getParam('assets');
+    mountExtractReturn(root, signal, detailId);
     const retry = root.querySelector('[data-asset-module-retry]');
     if (retry) {
       retry.addEventListener('click', () => { retry.disabled = true; refresh(); });
@@ -679,7 +708,6 @@ export default {
         gotoEntry({ module: 'assets', sub: 0 }));
       return;
     }
-    const detailId = getParam('assets');
     const mod = pageModule(detailId)?.peek();
     if (mod) return detailId ? mod.mountDetail(root, detailId, signal) : mod.default.mount(root, signal);
 
@@ -693,10 +721,54 @@ export default {
     if (!store.current) return;
 
     const projectId = store.currentId;
+    const box = root.querySelector('#asset-grid-box');
+    box.addEventListener('click', event => {
+      const button = event.target.closest('[data-gallery],[data-asset-source],[data-library-tag]');
+      if (!button || signal.aborted || store.switchingProject || store.currentId !== projectId || batchSelectMode) return;
+      if (button.hasAttribute('data-library-tag')) {
+        tag = tag === button.dataset.libraryTag ? '' : button.dataset.libraryTag;
+        refilter();
+        const target = root.querySelector('[data-remove-filter=tag]') || searchEl;
+        target.focus({ preventScroll:true });
+        target.scrollIntoView({block:'nearest'});
+        return;
+      }
+      const item = visiblePage.find(a => a.id === Number(button.dataset.gallery || button.dataset.assetSource));
+      if (!item) return;
+      if (button.dataset.assetSource) return openSources(item,button,signal);
+      const frames = gaps(item).images;
+      const gallery = openImageGallery(item.name, frames, frames.find(f => frameUrl(f.path) === coverOf(item)), signal);
+      if (gallery && store.can('job:read')) {
+        gallery.querySelector('.ig-caption').insertAdjacentHTML('beforeend',sourceButton(item));
+        gallery.querySelector('[data-asset-source]').onclick = () => {
+          gallery.close();
+          openSources(item,button,signal);
+        };
+      }
+    });
+    const library = localPosition('library');
+    if (library.restore) {
+      const source = box.querySelector(`[data-asset-source="${library.restore}"]`);
+      delete library.restore;
+      requestAnimationFrame(() => {
+        if (signal.aborted) return;
+        const target = source?.isConnected ? source : searchEl;
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'center'});
+      });
+    }
     bindTools(root, signal, refresh);
     const searchEl = root.querySelector('#asset-search');
     const filters = root.querySelector('#asset-filters');
+    root.querySelector('#cut-compare')?.addEventListener('click', event => {
+      if (signal.aborted || store.currentId !== projectId || store.switchingProject || batchSelectMode || lastError || !store.can('asset:read')) return;
+      compareCovers(event.currentTarget, visiblePage, coverOf, signal);
+    });
 
+    filters?.querySelector('.lib-fold')?.addEventListener('click', e => {
+      filtersExpanded = !filtersExpanded;
+      e.currentTarget.setAttribute('aria-expanded', String(filtersExpanded));
+    });
     mountAssetInspector(root, lastList, signal);
     bindCatalog(root, lastList, signal);
     const review = items => showChecklist(items, checklistScope, signal);
@@ -708,6 +780,10 @@ export default {
       selectedAssetIds.clear();
       visiblePage.filter(a => gaps(a).incomplete).forEach(a => selectedAssetIds.add(a.id));
       paintGrid(root, lastList);
+    });
+    root.querySelector('#asset-pair')?.addEventListener('click', e => {
+      const chosen = visiblePage.filter(a => selectedAssetIds.has(a.id) && coverOf(a));
+      if (chosen.length === 2 && batchSelectMode) compareCovers(e.currentTarget,chosen,coverOf,signal);
     });
     root.querySelector('#asset-checklist')?.addEventListener('click', () => {
       review(visiblePage.filter(a => selectedAssetIds.has(a.id)));
@@ -726,6 +802,7 @@ export default {
       next?.scrollIntoView({ block: 'nearest' });
     });
     if (searchEl) observeSearch(searchEl, value => {
+      if (keyword === value) return;
       keyword = value;
       // 只重画网格：搜索词命中的是已经拿到手的那一批，回一次库、重渲染一次整页
       // 都是白付的钱，而重渲染会把焦点从人正在敲的这一个框上摘走。
@@ -745,18 +822,18 @@ export default {
     else root.querySelectorAll('[data-view-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
         switchMode(btn.dataset.viewMode);
-        root.querySelectorAll('[data-view-mode]').forEach(b =>
-          b.classList.toggle('primary', b.dataset.viewMode === viewMode));
+        root.querySelectorAll('[data-view-mode]').forEach(b => {
+          const current = b.dataset.viewMode === viewMode;
+          b.classList.toggle('primary', current);
+          b.setAttribute('aria-pressed', String(current));
+        });
       });
     });
-    // 「重试」「清除筛选」不在这里绑——它们是网格里的节点，随每次重画换新，
-    // 绑定住在 paintGrid 末尾（见 bindGridHelp 那段注释）
-
     // 类型只是本页的查询条件，不进侧栏：侧栏那一层现在是工作区。
     // 范围与状态同理，三个都留在模块变量里，切页回来还在。
     // 桌面库一次读完当前范围。切类型和状态只更新结果，不抢焦点。
     function refilter() {
-      if (!preparation()) return refresh();
+      if (lastError) return refresh();
       for (const [group, value] of [['kind', kind], ['complete', complete]]) {
         filters.querySelectorAll('[data-' + group + ']').forEach(b => {
           const active = b.dataset[group] === value;
@@ -789,13 +866,38 @@ export default {
       quick.setAttribute('aria-pressed', String(!!complete));
       refilter();
     });
-    root.querySelector('[data-clear-inline]')?.addEventListener('click', () => {
-      keyword = ''; complete = ''; purpose = ''; scope = 'all'; saveKindFilter('');
-      refresh();
+    function clearFilter(key) {
+      const clear = field => key === field || key === 'all';
+      if (clear('kind')) saveKindFilter('');
+      if (clear('tag')) tag = '';
+      if (clear('complete')) complete = '';
+      if (clear('purpose')) purpose = '';
+      if (clear('keyword')) keyword = '';
+      if (clear('scope') && scope !== 'all') {
+        scope = 'all';
+        refresh();
+        return;
+      }
+      if (status) status.value = complete;
+      quick?.setAttribute('aria-pressed', String(complete === 'incomplete'));
+      const missing = root.querySelector('#asset-purpose');
+      if (missing) missing.value = purpose;
+      // observeSearch 也记住上次输入。清空时同步该值，下一次输入同一串仍要触发过滤。
+      if (searchEl.value !== keyword) {
+        searchEl.value = keyword;
+        searchEl.dispatchEvent(new Event('input',{ bubbles:true }));
+      }
+      refilter();
+      searchEl.focus({preventScroll:true});
+    }
+    root.querySelector('#asset-active-host').addEventListener('click', e => {
+      const btn = e.target.closest('[data-clear-inline],[data-remove-filter]');
+      if (btn) clearFilter(btn.dataset.removeFilter || 'all');
     });
 
     // 卡片：整块可点，标题是真按钮（键盘停得住）。卡内若有别的控件要记得 stopPropagation
     bindCards(root);
+    bindGridHelp(root);
     syncBatchBar(root);
     root.querySelector('#asset-batch-toggle')?.addEventListener('click', () => {
       batchSelectMode = !batchSelectMode;
@@ -814,13 +916,16 @@ export default {
       const btn = e.currentTarget;
       const targets = removableAssets(visiblePage.filter(a => selectedAssetIds.has(a.id)));
       const ids = targets.map(a => a.id);
-      if (!ids.length) return;
+      if (!ids.length || ids.length > 200 || btn.disabled || store.switchingProject || !batchSelectMode) return;
       const go = await confirmDanger({
         title: `批量删除 ${ids.length} 个资产`,
         okText: '确认删除',
         body: `<p>确认删除以下 <b>${ids.length}</b> 个资产及其参考图文件吗？此操作不可撤销。</p><p>${targets.map(a => escapeHtml(a.name)).join("、")}</p><p class="t-dim">正被分镜引用的资产，或您无权修改的全局资产将被安全跳过。</p>`,
       });
-      if (!go || signal?.aborted || store.currentId !== projectId) return;
+      if (!go || signal.aborted || store.currentId !== projectId || store.switchingProject || !batchSelectMode
+        || !store.can('asset:write') || btn.disabled) return;
+      const confirmed = new Set(removableAssets(visiblePage.filter(a => selectedAssetIds.has(a.id))).map(a => a.id));
+      if (ids.length !== confirmed.size || ids.some(id => !confirmed.has(id))) return;
       let out = null;
       const ok = await run('批量删除资产', async () => {
         out = await api.batchDeleteAssets(projectId, ids);

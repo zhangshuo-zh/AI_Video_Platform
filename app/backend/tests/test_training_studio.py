@@ -104,3 +104,38 @@ def test_memory_log_completion(tmp_path):
     with f.open('a') as out:
         out.write('{"mps_driver":300,"exit":"done"}\n')
     assert studio._peak(f, f.stat().st_size, 2) == 600
+
+
+def test_training_queue_preserves_older_work(training, fresh_project, as_role):
+    """最近 40 轮之外仍能追踪活跃训练和检查点对照，仅限当前项目。"""
+    from db import get_conn
+
+    fields = dict(project_id=training.project, execution_mode='local', capability='image', kind='image',
+                  provider_code='sd-scripts', model_code='sdxl')
+
+    def add(**changes):
+        return jobs.create({**fields, **changes})['id']
+
+    running, old, reviewed = add(), add(), add()
+    outsider = add(project_id=fresh_project())
+    digest = "d"*64
+    cid = add(provider_code='lora-compare', source_version=f'{reviewed}:100:{digest}')
+    later = [add() for _ in range(40)]
+    with get_conn() as c:
+        c.executemany("UPDATE job SET status='cancelled' WHERE id=?", [(k,) for k in (old, *later)])
+        c.execute("UPDATE job SET progress=.62,status='running' WHERE id=?", (cid,))
+        c.execute("UPDATE job SET status='succeeded',params_json=?,resources_json=? WHERE id=?", (
+            json.dumps(dict(plan=dict(training.plan, steps=200, save_every=100))),
+            json.dumps(dict(checkpoints={'100': digest})), reviewed))
+    with as_role('admin') as c:
+        rows = {t['id']: t for t in c.get(training.api).json()['tasks']}
+    assert outsider not in rows and old not in rows
+    assert set(rows) == {*later, running, reviewed}
+    point = rows[reviewed]['points'][0]
+    assert point['step'] == 100 and point['comparison']['id'] == cid
+    assert point['comparison']['progress'] == .62
+    with get_conn() as c:
+        c.execute("UPDATE job SET status='cancelled' WHERE id IN (?,?,?)", (cid, running, outsider))
+    assert {t['id'] for t in repo.tasks(training.project, 'sd-scripts')} == {*later, reviewed}
+    point = next(t for t in studio.overview(training.project)['tasks'] if t['id'] == reviewed)['points'][0]
+    assert point['comparison']['status'] == 'cancelled'

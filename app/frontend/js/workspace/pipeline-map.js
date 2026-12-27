@@ -1,7 +1,7 @@
 import { escapeHtml as esc } from '../util.js';
 import { dependencyIndex, dependencyLens } from '../ui/dependency-graph.js';
 
-const alerts = ['failed', 'attention', 'waiting_review'];
+const alerts = ['attention', 'failed', 'waiting_review'];
 const priority = [...alerts, 'running', 'ready', 'blocked'];
 const done = n => ['completed', 'skipped'].includes(n.status);
 const stage = n => n.node_key.replace(/#s\d+$/, '');
@@ -42,9 +42,10 @@ export function flowMap(nodes, selected, live = false) {
   const peers = stages.get(stage(chosen));
   const affected = graph.reachable(chosen.node_key);
   const waiting = [...affected].filter(k => graph.byKey.get(k).status === 'blocked').length;
+  // 单个待办已能从运行进度卡直达，多项时再列切换入口。
   const concerned = nodes.filter(n => alerts.includes(n.status));
   return `<section class="flow-map" data-current-node="${esc(chosen.node_key)}">
-    ${live && concerned.length ? `<div class="flow-alerts"><b>待处理 · ${concerned.length}</b>
+    ${live && concerned.length > 1 ? `<div class="flow-alerts"><b>待处理 · ${concerned.length}</b>
       <div>${concerned.slice().sort((a,b) => rank(a)-rank(b)).map(n =>
         `<button type="button" class="btn sm" data-graph-key="${esc(n.node_key)}" data-state="${esc(n.status)}" aria-pressed="${chosen===n}">${esc(n.label)} · ${esc(n.status_label)}</button>`).join('')}</div></div>` : ''}
     <div class="flow-stages">${clusters.map(c =>
@@ -57,7 +58,19 @@ export function flowMap(nodes, selected, live = false) {
   </section>`;
 }
 
+// 多镜头会折成多行。只滚动待办与镜头栏本身，不能把页面或弹窗跟着卷走。
+export function revealMapSelection(host) {
+  host.querySelectorAll('.flow-peers, .flow-alerts>div').forEach(list => {
+    const current = list.querySelector('[aria-pressed=true]');
+    if (!current) return;
+    const row = current.getBoundingClientRect(), box = list.getBoundingClientRect();
+    if (row.top < box.top || row.bottom > box.bottom)
+      list.scrollTop += row.top - box.top - (list.clientHeight - row.height) / 2;
+  });
+}
+
 export function bindFlowMap(host, entries, update) {
+  revealMapSelection(host);
   host.addEventListener('click', e => {
     const button = e.target.closest('[data-graph-key]');
     if (!button) return;
@@ -67,11 +80,15 @@ export function bindFlowMap(host, entries, update) {
     const item = rows?.find(n => n.node_key === key);
     if (!item) return;
     const live = !!item.status;
+    const group = ['.flow-alerts','.flow-peers','.flow-stages'].find(sel => button.closest(sel));
     box.innerHTML = flowMap(rows, key, live);
-    const current = box.querySelector('.flow-peers [aria-pressed=true], .flow-step[aria-pressed=true]');
-    const shot = box.querySelector('.flow-peers [aria-pressed=true]');
-    (shot || current)?.focus({ preventScroll: true });
-    if (shot) shot.parentNode.scrollLeft = shot.offsetLeft - shot.parentNode.clientWidth / 2;
+    const next = group && box.querySelector(`${group} [aria-pressed=true]`);
+    const focus = next || box.querySelector('.dep-core');
+    if (focus) {
+      if (!next) focus.tabIndex = -1;
+      focus.focus({preventScroll:true});
+    }
+    revealMapSelection(box);
     update?.(item);
   });
 }

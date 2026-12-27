@@ -1,0 +1,186 @@
+/* 训练工作台。用项目原有的日夜色阶，保持输入和评估图的可读尺寸。 */
+.ts-studio [data-studio-nav],.ts-studio [data-ts-jump],.ts-studio .ts-jumps {display:none}
+#wb-panel.ls-studio {grid-template-columns:minmax(0,1fr);gap:10px}
+.ls-studio :is([data-training],[data-point],.ls-controls,.ls-library,[data-comparator],#wb-jobs,.ts-log) {scroll-margin-block:76px 20px}
+.ls-studio :is(.ts-inline,.ts-filters,.ts-resume,.ts-tabbar,.ts-tabbar [role=group],.ts-delta,.ts-progress) {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0
+}
+.ls-studio :is(.ts-inline,.ts-filters,.ts-tabbar)>* {min-width:0;max-width:100%}
+.ls-studio .ls-toolbar {gap:8px}
+.ls-studio .ls-toolbar strong {font-size:14px}
+.ls-studio .ls-toolbar #wb-note:empty {color:var(--ink-2)}
+.ls-studio .ls-toolbar [data-tracking] {color:var(--accent);background:var(--accent-soft);border-color:transparent;font-weight:650}
+.ls-studio [data-tracking][data-state=attention],.ls-studio :is([data-read-error],#ts-param-tip){color:var(--warn)}
+.ls-studio [data-tracking][data-state=live]::before {content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.ls-studio .ls-tabs {background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px;margin-bottom:10px}
+.ls-studio .ls-tabs button {display:flex;align-items:center;gap:6px;border:0;padding:7px 12px;font-weight:550;border-radius:8px;cursor:pointer}
+.ls-studio .ls-tabs button:hover {background:var(--panel-2)}
+.ls-studio .ls-tabs button small {margin:0;font-size:13px;font-variant-numeric:tabular-nums}
+.ls-studio .ls-tabs button[aria-pressed=true] {color:var(--panel);background:var(--accent)}
+.ls-studio .ls-tabs button[aria-pressed=true] small {color:inherit}
+.ls-studio [data-counter]:not(:empty) {border:1px solid currentColor;border-radius:6px;min-width:21px;font-size:13px;line-height:1.35}
+.ls-studio .ls-tabs :is([data-next],[data-stage-tip]) {padding:0 10px}
+.ls-studio :is(.ts-resume,.ts-warning) {padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:10px}
+.ls-studio .ts-resume {margin-bottom:10px}
+.ls-studio .ts-resume span {flex:1 1 220px}
+#wb-panel.ls-studio .ls-head {padding-bottom:9px;margin-bottom:9px}
+#wb-panel.ls-studio #wb-count {order:0;color:var(--accent);font-weight:650}
+#wb-panel.ls-studio .ls-library .ls-head h2 {margin-right:0}
+.ls-library .ls-head #wb-count {margin-right:auto}
+.ls-library .ls-head [data-set=diagnose] {color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.ls-studio .ts-filters {padding:8px 0;gap:6px}
+.ls-studio .ts-filters label {display:flex;gap:4px;align-items:center;min-height:32px;cursor:pointer}
+.ls-studio .ts-filters [data-batch-toggle] {margin-left:auto}
+.ls-studio [data-batch-toggle][aria-expanded=true] {color:var(--accent);border-color:var(--accent)}
+.ls-studio .ls-library :is(#ts-batch,[data-saved-info],.ts-empty) {
+  padding:10px 12px;margin-bottom:8px;background:var(--panel-2);border-radius:8px
+}
+.ls-studio [data-saved-info] {display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px}
+.ls-studio .ts-inline input {flex:1 1 175px}
+.ls-studio #ts-batch small {display:block;margin-top:6px}
+.ls-studio .ls-library .ls-summary {padding:0;min-height:20px}
+.ls-studio .ls-library .ls-foot {line-height:1.6;color:var(--ink-2);font-size:13px}
+.ls-studio .wb-images {max-height:clamp(270px,calc(100dvh - 442px),1160px);align-items:stretch;gap:10px}
+.ls-studio .wb-sample {isolation:isolate;gap:6px}
+.ls-studio .wb-sample label:has([data-img]) {position:relative}
+.ls-studio .wb-sample [data-purpose] {
+  position:absolute;left:5px;top:5px;font-size:13px;font-weight:650;padding:2px 7px;line-height:1.35;
+  background:var(--panel);color:var(--ink);border-radius:6px;border:1px solid var(--line);pointer-events:none
+}
+.ls-studio .wb-sample:not([data-usage=hold]) [data-purpose] {top:auto;bottom:28px}
+.ls-studio [data-usage=hold] [data-img],.ls-studio [data-usage=idle] [data-purpose] {opacity:0;pointer-events:none}
+.ls-studio [data-usage=hold] [data-purpose] {color:var(--warn);border-color:currentColor;top:auto;bottom:28px}
+.ls-studio [data-usage=train] [data-purpose] {background:var(--accent);color:var(--panel);border-color:transparent}
+.ls-studio .wb-sample .ls-zoom {background:var(--panel)}
+.ls-studio .wb-sample .ls-zoom {color:var(--ink);border-color:var(--line)}
+.ls-studio .wb-sample img {height:clamp(112px,10vw,184px)}
+.ls-studio .wb-sample:hover {border-color:var(--accent)}
+.ls-studio .ls-controls .wb-fields {gap:8px 10px}
+.ls-studio .ls-controls #ts-param-tip,.ls-studio #wb-confirm {font-size:13px;margin:6px 0;line-height:1.6}
+.ls-studio [aria-invalid=true]:is(input,select):not(:placeholder-shown) {border-color:var(--warn)}
+.ls-studio .ls-controls [data-interval] {padding:6px 10px;border-radius:7px;background:var(--panel-2);font-size:13px}
+.ls-studio .ls-controls [data-interval]:not(.ls-warn) {color:var(--accent)}
+.ls-studio .ls-actions {margin-top:10px}
+.ls-studio .ls-actions button {min-height:38px}
+.ls-studio .ts-guide {font-size:13px;margin-top:12px}
+.ls-studio .ts-guide summary {color:var(--accent);cursor:pointer}
+.ls-studio #wb-jobs {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.ls-studio .ts-tabbar {justify-content:space-between}
+.ls-studio .ts-tabbar [role=group] {gap:4px}
+.ts-tabbar button {font:inherit;font-size:13px;border-radius:8px;background:var(--panel-2);border:1px solid transparent;
+  color:var(--ink-2);padding:6px 10px;min-height:34px}
+.ts-tabbar button[aria-pressed=true] {color:var(--accent);border-color:currentColor;background:var(--accent-soft)}
+.ts-tabbar b {margin-left:3px;font-weight:650}
+.ts-tabbar input {flex:1 1 218px;max-width:420px}
+.ls-studio .ts-console>.ts-inline {margin-top:9px}
+.ls-studio [data-local-instance] {margin-left:auto;color:var(--ink-2);display:flex;align-items:center;gap:6px}
+.ls-studio [data-local-instance] select {flex:1}
+.ls-studio .ts-console [data-task-warning] {margin-bottom:0}
+.ls-studio .ts-progress {flex-wrap:nowrap;font-size:13px;color:var(--accent);margin:4px 0 8px}
+.ls-studio .ts-progress progress {flex:1;min-width:0;height:8px;accent-color:var(--accent);border-radius:6px;overflow:hidden}
+.ls-studio .ts-progress progress::-webkit-progress-bar {background:var(--line)}
+.ls-studio .ts-progress progress::-webkit-progress-value {background:var(--accent);border-radius:6px}
+.ls-studio .ts-progress strong {white-space:nowrap}
+.ls-studio .ts-log b {margin-right:auto}
+#wb-panel.ls-studio #wb-log {max-height:min(40vh,350px);max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#wb-panel.ls-studio .wb-task[data-state=running] {border-left:3px solid var(--accent)}
+#wb-panel.ls-studio .wb-task:is([data-state=failed],[data-state=needs_attention]) {border-left:3px solid var(--warn)}
+.ls-studio .wb-task .ls-head h3 {overflow-wrap:anywhere}
+.ls-studio [data-located] {outline:2px solid var(--accent);outline-offset:2px;border-radius:10px}
+.ls-studio [data-tasks] {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.ls-studio .ts-delta:not(:empty) {margin:6px 0 12px}
+.ls-studio .ts-delta span {font-size:13px;background:var(--accent-soft);padding:4px 8px;border-radius:7px}
+.ls-studio .ts-delta b {color:var(--accent)}
+.ls-studio .ls-columns [data-point-picker] {max-width:calc(100% - 30px)}
+.ls-studio .ts-empty {color:var(--ink-2)}
+@media(min-width:1101px) and (max-height:850px){
+  #wb-panel.ls-studio .ls-library,#wb-panel.ls-studio .ls-controls {padding:12px 14px}
+  .ls-studio .ls-controls .wb-fields {gap:6px 10px;margin:8px 0}
+  .ls-studio .ls-controls .ls-node {margin-bottom:8px}
+  .ls-studio .ls-library .wb-images {max-height:clamp(270px,calc(100dvh - 425px),800px)}
+}
+@media(max-width:1100px){
+  #wb-panel.ls-studio #wb-plan {grid-template-columns:minmax(0,1fr);gap:12px}
+  .ts-studio [data-ts-jump] {display:inline-flex}
+  .ts-studio .ts-jumps {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .ts-studio .ts-jumps .btn {justify-content:center;color:var(--accent);font-size:14px}
+  .ls-studio .ls-tabs button {padding-inline:8px}
+  .ls-studio .ls-tabs :is([data-stage-tip],[data-next]) {display:none}
+  .ls-studio .ls-library .wb-images {max-height:56dvh}
+}
+@media(max-width:860px){
+  #wb-panel.ls-studio .ls-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  .ls-studio .ls-tabs button {justify-content:center}
+  .ts-studio .page-head [data-studio-nav] {display:inline-flex;margin-left:auto}
+  .ts-studio .page-head:not(.ts-nav-open) #ts-links {display:none}
+  .ts-studio .page-head {flex-direction:row;align-items:center;gap:6px;flex-wrap:wrap}
+  .ts-studio .ts-console .ts-tabbar input {max-width:none}
+  #wb-panel.ls-studio .ls-toolbar {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  #wb-panel.ls-studio .ls-toolbar .btn {justify-content:center;padding:4px 3px;min-height:40px;order:0;font-size:13px}
+  #wb-panel.ls-studio .ls-toolbar strong,#wb-panel.ls-studio #wb-note {grid-column:1/-1}
+  #wb-panel.ls-studio .ls-toolbar strong {display:none}
+  .ls-studio :is(.ts-jumps,.ts-inline,.ts-filters,.ts-tabbar,.ls-library,.ls-controls,.wb-task,.ls-columns) :is(button,.btn,select,input:not([type=checkbox])) {min-height:40px}
+}
+@media(max-width:670px){
+  #wb-panel.ls-studio .card {padding:12px}
+  #wb-panel.ls-studio .ls-head {gap:5px}
+  #wb-panel.ls-studio .ls-library .ls-head :is(h2,#wb-count) {font-size:14px}
+  #wb-panel.ls-studio .ls-library .ls-head .btn {font-size:13px;padding-inline:6px}
+  .ls-studio .ts-inline [data-batch-text],.ls-studio .ts-inline [data-batch-repeat] {flex-basis:45%}
+  #wb-panel.ls-studio .ts-filters {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+  .ls-studio .ts-filters :is(button,label) {grid-column:span 2;justify-content:center;padding-inline:2px;font-size:13px}
+  .ls-studio .ts-filters :is(select,label) {grid-column:span 3}
+  .ls-studio .ts-filters [data-batch-toggle] {margin:0}
+  .ls-studio .ts-tabbar [role=group] {display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ls-studio .ts-tabbar button {padding:4px 2px}
+  .ls-studio .ls-library .wb-images {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:2px;margin:6px 0;scrollbar-gutter:auto;max-height:clamp(260px,56dvh,540px)}
+  .ls-studio .ls-library .wb-sample {padding:5px;gap:4px;min-width:0}
+  .ls-studio .ls-library .wb-sample img {height:clamp(110px,31vw,160px)}
+  .ls-studio .wb-sample [data-purpose] {font-size:13px;padding:1px 4px;left:1px}
+  #wb-panel.ls-studio .ls-usage {grid-template-columns:minmax(0,1fr)}
+  .ls-studio .ls-foot {justify-content:space-between}
+  .ls-studio .ls-foot [data-guidance] {flex:1 1 150px}
+  .ls-studio .ls-controls .wb-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:360px){
+  #wb-panel.ls-studio .ls-library .ls-head {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ls-studio .ls-library .ls-head #wb-count {justify-self:end;margin-right:0}
+  .ls-studio .ls-tabs button small,.ls-studio [data-tracking][data-state=live]::before {display:none}
+  .ls-studio .ls-actions {display:grid;grid-template-columns:minmax(0,1fr)}
+}
+
+/* 列表校对和网格选图共用同一组表单元素。 */
+#wb-panel.ls-studio .wb-images.ts-list {
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,352px),1fr));align-content:start;gap:8px;
+}
+#wb-panel.ls-studio .ts-list .wb-sample {
+  display:grid;grid-template-columns:90px minmax(0,1fr) 36px;grid-template-rows:auto 36px 36px;
+  align-items:center;padding:8px;gap:5px 8px
+}
+#wb-panel.ls-studio .ts-list .wb-sample>label {display:contents}
+#wb-panel.ls-studio .ts-list .wb-sample [data-img] {left:12px;top:12px;z-index:1}
+#wb-panel.ls-studio .ts-list .wb-sample img {grid-column:1;grid-row:1/4;height:100%;width:100%;max-height:122px;min-height:105px}
+#wb-panel.ls-studio .ts-list .wb-sample label span {grid-column:2;grid-row:1;min-width:0}
+#wb-panel.ls-studio .ts-list .wb-sample [data-purpose] {top:auto;bottom:8px;left:8px;font-size:13px}
+#wb-panel.ls-studio .ts-list .wb-sample .ls-zoom {position:static;grid-column:3;grid-row:1;justify-self:end}
+#wb-panel.ls-studio .ts-list .wb-sample [data-caption] {grid-row:2;grid-column:2/4}
+#wb-panel.ls-studio .ts-list .ls-usage {grid-row:3;grid-column:2/4;grid-template-columns:minmax(0,1fr) 82px;align-items:center}
+#wb-panel.ls-studio [data-tasks] .wb-task {margin:0}
+.ls-studio [data-task-scope]:hover,.ls-studio button[data-display] {border-color:var(--accent);color:var(--accent)}
+@media(max-width:860px){
+  #wb-panel.ls-studio .ts-list .wb-sample {grid-template-rows:40px 40px 40px;grid-template-columns:82px minmax(0,1fr) 40px;gap:4px}
+  #wb-panel.ls-studio .ts-list .wb-sample .ls-zoom {width:40px}
+  #wb-panel.ls-studio .ts-list .wb-sample img {max-height:132px}
+  #wb-panel.ls-studio .ls-library .ls-summary {gap:4px;flex-wrap:wrap}
+  #wb-panel.ls-studio .ls-library .ls-summary .btn {padding:2px 6px}
+  #wb-panel.ls-studio .wb-task .ls-head h3 {flex:1 0 65%}
+  #wb-panel.ls-studio .wb-task .ls-head>span:not(.chip){flex:1 0 100%}
+  #wb-panel.ls-studio .wb-task .ls-head>.btn {flex:auto}
+  #wb-panel.ls-studio .ls-toolbar .btn[data-tracking] {white-space:normal}
+}
+@media(max-width:360px){
+  #wb-panel.ls-studio .ts-list .wb-sample {padding:4px;grid-template-columns:70px minmax(0,1fr) 40px}
+  #wb-panel.ls-studio .ts-list .wb-sample [data-purpose] {bottom:4px;left:4px;padding:2px}
+  #wb-panel.ls-studio .ts-list .ls-usage {grid-template-columns:minmax(0,1fr) 74px;gap:2px}
+  #wb-panel.ls-studio .ts-list .ls-usage select {padding-inline:3px}
+}

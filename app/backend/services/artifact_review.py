@@ -6,10 +6,12 @@ from repositories import review_issues
 
 from artifact_fingerprint import fingerprint, original_matches
 from db import transaction
+from job_media import is_composition
 from models import CAPABILITIES, JOB_STATUSES
 from repositories.audio import clips as audio_clips
 from repositories.content import shots
 from repositories.jobs import batch_retry_reason, jobs as job_repo
+from repositories.jobs_parts.common import JobStateConflict
 from repositories.reviews import reviews
 
 from .artifact_state import (
@@ -185,7 +187,14 @@ def _retry_project_candidates(project_id: int, candidates_fn, *, user_id: int | 
                 remaining_count += 1
             else:
                 orig_inst = row["engine_instance_id"] if "engine_instance_id" in row.keys() else None
-                if orig_inst is not None and int(orig_inst) not in enabled_ids:
+                if is_composition(row):
+                    from composition.service import retry_composition
+                    try:
+                        fresh = retry_composition(row, user_id)
+                    except JobStateConflict:
+                        skipped_count += 1
+                        continue
+                elif orig_inst is not None and int(orig_inst) not in enabled_ids:
                     next_inst = latest_by_engine.get(str(row["provider_code"]))
                     fresh = job_repo.retry(row, user_id, engine_instance_id=next_inst)
                 else:

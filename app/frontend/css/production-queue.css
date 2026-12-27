@@ -24,3 +24,40 @@
   .pt-queue .pb-tasks li {grid-template-columns:minmax(0,1fr)}
   .pt-queue .pb-tasks button {grid-column:1}
 }
+
+/* 回执与待办共用所在集，确认入队和执行完成分开呈现。 */
+.pt-queue .pb-batch { display:grid; gap:8px; background:var(--panel-2); border-bottom:1px solid var(--line);
+  scroll-margin-top:80px; overflow-wrap:anywhere }
+.pb-batch > div,.pb-batch li > div { display:flex; gap:6px 10px; align-items:center; flex-wrap:wrap }
+.pb-batch > div > b { font-size:15px; color:var(--take-signal) }
+.pb-batch > div > span { margin-right:auto; font-size:13px; color:var(--ink-2) }
+.pb-batch summary { cursor:pointer; padding-block:5px; font-weight:600 }
+.pb-batch ul { list-style:none; padding:0 12px; margin:3px 0; background:var(--panel);
+  max-height:min(28dvh,260px); overflow:auto; border:1px solid var(--line); border-radius:var(--r-ctl) }
+.pb-batch li { display:grid; align-items:center; padding:8px 0; gap:6px 14px;
+  grid-template-columns:minmax(92px,14%) minmax(0,1fr) auto; font-size:13px }
+.pb-batch li + li { border-top:1px solid var(--line) }
+.pb-batch li span { color:var(--ink-2) }
+.pt-filters [data-plan-filter=risk]:not([aria-pressed=true]) { color:var(--warn); border-color:var(--warn-line); background:var(--warn-soft) }
+@media(max-width:680px) {
+  .pb-batch li { grid-template-columns:minmax(0,1fr) auto }
+  .pb-batch li span { grid-column:1/-1; grid-row:2 }
+  .pb-batch li:has(button + button) { grid-template-columns:minmax(0,1fr) }
+  .pb-batch ul { max-height:40dvh }
+  .pt-queue .pb-batch .btn { min-height:38px }
+}
+
+.pb-batch > #pb-batch-items { display:grid; align-items:start; gap:6px; grid-template-columns:minmax(0,1fr) }
+.pb-batch > #pb-batch-items[hidden] { display:none }
+.pb-skipped > div { display:grid; align-items:center; grid-template-columns:minmax(220px,2fr) minmax(0,3fr);
+  background:var(--panel); padding:8px 12px; gap:8px; border:1px solid var(--line); border-radius:var(--r-ctl) }
+.pb-skipped > div + div { margin-top:4px }
+.pb-skipped p { margin:0; font-size:13px; line-height:1.65 }
+.pb-skipped p strong { color:var(--warn); margin-right:10px; white-space:nowrap }
+.pb-skipped ul { display:flex; flex-wrap:wrap; padding:0; margin:0; border:none; gap:6px 16px; max-height:min(22dvh,144px) }
+.pb-skipped ul li { display:flex; align-items:center; flex-wrap:wrap; padding:0; border:0; gap:6px }
+.pb-skipped li b { font-size:12px; font-weight:500; color:var(--ink-2) }
+@media(max-width:820px) {
+  .pb-skipped > div { grid-template-columns:minmax(0,1fr) }
+  .pb-skipped ul li { justify-content:space-between; flex:auto }
+}

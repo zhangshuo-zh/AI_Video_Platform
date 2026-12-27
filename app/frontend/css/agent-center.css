@@ -1,0 +1,175 @@
+/* 编排工作台。断点按内容区宽度，适配常驻侧栏和窄屏。 */
+.ax-center {container:agent / inline-size;min-width:0;overflow-wrap:anywhere;--ax-gap:clamp(12px,1.1vw,20px)}
+.ax-center :is(.ax-bar,.ax-metric,.ax-symbol,.ax-find,.ax-roles,[data-agent-links]) svg {
+  width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;vertical-align:middle
+}
+.ax-line,.ax-push,.ax-bar b,.ax-find,.ax-find label,.ax-filters,.ax-page {display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+.ax-push {margin-left:auto}
+.ax-bar {margin-block:4px 12px}
+.ax-bar b {color:var(--ink);font-size:15px}
+.ax-bar [data-ax-clock],.ax-caption,.ax-meta,.ax-tag,.ax-find,.ax-library .ax-line span,.ax-event time,.ax-filters,.ax-page,.ax-sign,.ax-roles span {
+  font-size:13px;line-height:1.55;color:var(--ink-2)
+}
+.ax-center :is(.ax-alert,.ax-detail,.ax-config,.ax-summary,.ax-queue,.ax-library) {min-width:0;max-width:100%;margin:0}
+.ax-center :is(.ax-line,.ax-detail) :is(h2,h3) {margin:0;font-size:16px;line-height:1.45}
+.ax-center :is(.ax-metric,.ax-switch button:not(.btn),.ax-filters button,[data-open-run]) {
+  background:transparent;border:0;font:inherit;cursor:pointer;color:var(--ink-2);text-align:left;min-width:0
+}
+.ax-center div.ax-metric {cursor:default}
+.ax-center .ax-summary {margin-bottom:var(--ax-gap);background:linear-gradient(110deg,var(--take-tint),var(--panel) 50%);position:relative}
+.ax-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.ax-center .ax-metric {display:flex;align-items:center;gap:9px;font-size:14px;padding:14px var(--ax-gap);border-right:1px solid var(--line)}
+.ax-center .ax-metric:last-child {border:0}
+.ax-metric svg,.ax-bar b svg,.ax-roles svg,.ax-center [data-open-run] .ax-expand {color:var(--accent)}
+.ax-metric small {display:block;font-size:12px}
+.ax-metric .stat-n {font-size:clamp(20px,1.6vw,28px);margin-left:auto;font-variant-numeric:tabular-nums;line-height:1.3;color:var(--ink)}
+.ax-metric[data-ax-inbox] .stat-n {color:var(--warn)}
+.ax-summary details {font-size:12px;color:var(--ink-2);padding:5px var(--ax-gap);border-top:1px solid var(--line)}
+.ax-summary .tip-desc {padding:6px 0;white-space:normal;color:var(--ink-2)}
+.ax-center :is(.ax-summary,.ax-detail) summary {cursor:pointer;color:var(--ink-2)}
+.ax-layout {display:grid;grid-template-columns:minmax(0,1fr) clamp(295px,26cqw,405px);align-items:start;gap:var(--ax-gap);margin-bottom:var(--ax-gap)}
+.ax-center :is(.ax-library,.ax-queue,.ag-detail-row) {scroll-margin-top:84px}
+.ax-center .ax-switch {border-bottom:1px solid var(--line);padding:0 var(--ax-gap);gap:16px}
+.ax-center .ax-switch button:not(.btn) {font-size:15px;min-height:48px;border-bottom:3px solid transparent;padding:4px 0 1px;font-weight:620}
+.ax-center .ax-switch [aria-pressed=true]:not(.btn) {border-color:var(--take-signal);color:var(--ink)}
+.ax-switch [data-pending-count] {color:var(--warn);font-variant-numeric:tabular-nums}
+.ax-center .ax-shortcut {display:none;margin-left:auto}
+.ax-find {justify-content:space-between;padding:12px var(--ax-gap) 8px}
+.ax-find label {flex:1;flex-wrap:nowrap;min-width:min(235px,100%);border:1px solid var(--line);padding:0 10px;border-radius:9px;background:var(--panel-2)}
+.ax-find label:focus-within {outline:2px solid var(--accent);outline-offset:1px}
+.ax-center .ax-find input {flex:1;min-width:0;width:0;min-height:34px;font-size:14px;border:0;outline:0;color:var(--ink);background:transparent}
+.ax-queue .ax-filters {padding:0 var(--ax-gap) 10px;gap:4px}
+.ax-center .ax-filters button {padding:5px 9px;border-radius:7px;font-size:13px}
+.ax-center .ax-filters [aria-pressed=true],.ax-center .ax-filters button:hover,.ax-center button.ax-metric:hover {color:var(--accent);background:var(--accent-soft)}
+.ax-center .ax-filters [aria-pressed=true] {font-weight:650}
+.ax-center :is(.ax-runs,.ax-steps) {width:100%;table-layout:fixed;border-spacing:0;min-width:0}
+.ax-center .ax-runs>tbody>tr>td {border:0;border-top:1px solid var(--line);padding:0;white-space:normal;text-align:left}
+.ax-center [data-open-run] {
+  width:100%;display:grid;align-items:center;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr) minmax(80px,.54fr) auto;
+  gap:14px;padding:13px var(--ax-gap);font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums
+}
+.ax-center [data-open-run]:is([aria-expanded=true],:hover) {background:var(--take-tint);box-shadow:inset 3px 0 var(--take-signal)}
+.ax-center [data-open-run]:focus-visible {outline-offset:-3px}
+.ax-goal,.ax-stage,.ax-track {min-width:0;display:grid;gap:4px;justify-items:start}
+.ax-goal b,.ax-sign strong,.ax-detail>strong,.ax-roles b {font-size:14px;color:var(--ink);line-height:1.55;font-weight:620}
+.ax-goal b,.ax-goal span,.ax-stage span:not(.chip) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%}
+.ax-goal span {-webkit-line-clamp:1}
+.ax-rail {display:flex;width:100%;gap:3px}
+.ax-rail i {flex:1;height:5px;border-radius:5px;background:var(--line)}
+.ax-rail .green {background:var(--ok)}
+.ax-rail .blue {background:var(--accent)}
+.ax-rail .red {background:var(--bad)}
+.ax-rail .amber {background:var(--warn)}
+.ax-blank,.ax-page:not(:empty) {padding:14px var(--ax-gap);text-align:center;justify-content:center;border-top:1px solid var(--line);color:var(--ink-2)}
+.ax-center .ax-library {padding:var(--ax-gap)}
+.ax-library .ax-line,.ax-sign .ax-line:last-child,.ax-config>.ax-line {justify-content:space-between}
+.ax-presets {display:grid;gap:8px;margin:12px 0}
+.ax-center .ag-tpl-item {display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;padding:12px 10px;min-width:0;width:100%;border-radius:10px}
+.ax-center .ag-tpl-item b {font-size:14px;line-height:1.5;font-weight:610}
+.ax-tag {display:block;margin-top:2px}
+.ax-symbol {display:grid;place-items:center;border-radius:10px;width:34px;height:36px;color:var(--accent);background:var(--accent-soft)}
+.ax-symbol.green {color:var(--ok);background:var(--take-tint)}
+.ax-symbol.amber {color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.ax-caption {margin:0}
+.ax-sign,.ax-detail {display:grid;gap:8px;padding:var(--ax-gap);border-top:1px solid var(--line)}
+.ax-detail {grid-template-columns:minmax(0,1fr);font-size:14px;line-height:1.55;background:var(--panel-2)}
+.ax-center .ax-alert,.ax-center [data-ax-notice]:not(:empty) {padding:10px 12px;border-radius:9px;background:var(--take-tint);color:var(--ink);font-size:14px}
+.ax-center [data-ax-notice]:not(:empty) {margin-bottom:10px}
+.ax-center .ax-error,.ax-center .ax-detail .ax-error {color:var(--bad)}
+.ax-center .ax-alert.ax-error {background:color-mix(in srgb,var(--bad) 8%,var(--panel))}
+.ax-alert .btn {margin-left:auto}
+.ax-center .ax-steps :is(th,td) {padding:10px 8px;white-space:normal;word-break:normal;text-align:left;vertical-align:top;font-size:13px}
+.ax-center .ax-steps th:first-child {width:39%}
+.ax-steps,.ax-event {background:var(--panel)}
+.ax-current {box-shadow:inset 3px 0 var(--take-signal)}
+.ax-detail :is(pre,code) {font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.ax-detail summary {padding:4px 0}
+.ax-event {display:grid;grid-template-columns:140px minmax(90px,.5fr) minmax(0,2fr);padding:9px;gap:8px;border-bottom:1px solid var(--line);font-size:13px}
+.ax-center .ax-config {margin-bottom:var(--ax-gap)}
+.ax-config>.ax-line,.ax-config .ax-caption {padding:12px var(--ax-gap)}
+.ax-config code {display:block;font-size:13px}
+.ax-roles {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 var(--ax-gap) 14px;gap:10px}
+.ax-roles div {background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:12px}
+.ax-roles b {margin-left:6px}
+.ax-roles span {display:block;margin-top:6px}
+.ax-center .ax-config table :is(td,th) {overflow-wrap:anywhere;white-space:normal}
+@container agent (max-width:1050px) {
+  .ax-layout {grid-template-columns:minmax(0,1fr)}
+  .ax-presets {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ax-center .ax-shortcut {display:inline-flex}
+  .ax-roles {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container agent (max-width:800px) {
+  .ax-metrics,.ax-presets {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ax-center .ax-metric {padding:9px 12px;border-bottom:1px solid var(--line)}
+  .ax-center [data-open-run] {grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+  .ax-stage {justify-items:end;text-align:right;max-width:30cqw}
+  .ax-track {grid-template-columns:auto minmax(0,1fr);align-items:center}
+  .ax-steps,.ax-steps tbody,.ax-steps td {display:block}
+  .ax-steps thead {display:none}
+  .ax-steps tr {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;padding:8px;border-bottom:1px solid var(--line)}
+  .ax-center .ax-steps td {border:0;padding:5px}
+  .ax-steps td:nth-child(2) {grid-area:2/1}
+  .ax-steps td:nth-child(3) {grid-area:1/2}
+  .ax-steps td:last-child {text-align:right}
+  .ax-event {grid-template-columns:minmax(0,1fr) auto}
+  .ax-event span {grid-column:1/-1}
+}
+@container agent (max-width:575px) {
+  .ax-presets,.ax-roles {grid-template-columns:minmax(0,1fr)}
+  .ax-center .ax-switch {gap:10px;padding:0 10px}
+  .ax-bar .ax-push {margin:0;width:100%;gap:4px}
+  .ax-center .ax-bar .btn {padding-inline:7px;flex:auto}
+  .ax-center .ax-bar .btn svg,.ax-metric svg {display:none}
+  .ax-center .ax-metric {font-size:13px;gap:4px}
+  .ax-metric .stat-n {font-size:19px}
+  .ax-center .ax-filters button {min-height:36px}
+  .ax-find label {flex-basis:100%}
+  .ax-center .ax-find input {min-height:40px;font-size:16px}
+  .ax-center .ax-switch button:not(.btn) {font-size:14px}
+  .ax-center .ax-detail .ax-push {margin-left:0}
+  .ax-expand {text-align:right}
+}
+@container agent (max-width:350px) {
+  .ax-center .ax-switch {gap:6px;padding-inline:6px}
+  .ax-center .ax-shortcut {padding-inline:5px;font-size:12px}
+  .ax-center .ax-stage {max-width:86px}
+  .ax-center [data-open-run] {gap:6px}
+}
+@media (min-width:1101px) {
+  .ax-center .ag-tools-table :is(td,th):nth-child(2) {width:100px;white-space:nowrap}
+}
+.ax-center .ax-stage .chip {white-space:normal}
+.ax-center .ax-detail .pl-links {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+@container agent (max-width:680px) {
+  .ax-center .ax-detail .pl-links {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ax-center .ax-detail .pl-links .btn {padding-inline:4px}
+  .ax-center .ax-queue .ax-filters:has(button) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ax-center .ax-filters button {text-align:center;padding-inline:2px}
+}
+/* .table-wrap 默认 56px 仅适合单行表格，步骤行展开时必须随内容增高。 */
+.ax-center .table-wrap .ax-runs tbody tr:not(.mc-expanded),
+.ax-center .table-wrap .ax-runs tbody tr:not(.mc-expanded)>td {height:auto}
+.ax-center .ax-runs>tbody>tr:hover>td:first-child::before {content:none}
+@container agent (max-width:575px) {
+  .ax-center .ax-metrics {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ax-center .ax-metric {padding:9px 0;flex-direction:column;justify-content:start;gap:3px;border-bottom:0}
+  .ax-center .ax-metric .stat-n {margin:0}
+  .ax-center .ax-metric small {display:none}
+  .ax-center .ax-bar {margin-bottom:8px}
+  .ax-center .ax-find {gap:6px;padding:9px 10px 5px}
+  .ax-center .ax-find label {flex:1;min-width:0}
+  .ax-center .ax-find input {font-size:16px}
+  .ax-center .ax-find [data-ax-total] {text-align:right}
+}
+@media (max-height:650px) and (max-width:575px) {
+  .ax-center .ax-bar b,.ax-center .ax-bar [data-ax-clock] {display:none}
+  .ax-center .ax-bar {margin-top:0}
+  .ax-center .ax-summary {margin-bottom:8px}
+  .ax-center .ax-switch button:not(.btn) {min-height:40px}
+  .ax-center .ax-find {padding-block:6px 3px}
+  .ax-center .ax-queue .ax-filters {gap:2px;padding-bottom:4px}
+  .ax-center [data-open-run] {padding-block:9px}
+  .ax-center .ax-caption {line-height:1.45}
+}

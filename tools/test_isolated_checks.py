@@ -1,4 +1,4 @@
-"""验收脚本不能接管现役 Worker，快照必须包含已提交的 WAL 记录。"""
+"""验收脚本的运行隔离、快照一致性和发布基线取证。"""
 import os
 import shutil
 import sqlite3
@@ -75,6 +75,141 @@ class IsolatedChecksTest(unittest.TestCase):
             harness.prepare_backend_db(self.dst, snapshot=source)
         with self.assertRaises(FileNotFoundError):
             harness.prepare_backend_db(self.root / "out.db", snapshot=self.root / "missing.db")
+
+
+class ReleaseEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.db = root / "模拟库 #1.db"
+        self.doc = root / "目标机基准.md"
+        self.enterContext(patch.dict(os.environ, FASTVIDEO_DB=str(self.db)))
+        self.enterContext(patch.object(baseline, "TARGET_BASELINE", self.doc))
+        self.table = "\n".join([
+            "| # | 档位 | 目标机读数 | 状态 |", "|---|---|---|---|",
+            *(f"| {i} | {name} | — | 未跑 |"
+              for i, name in enumerate(baseline.TARGET_TRACKS, 1)),
+        ])
+
+    def read_table(self, text):
+        self.doc.write_text(text, encoding="utf-8")
+        return baseline.target_baseline_state()
+
+    def test_only_target_rows_with_completed_readings_count(self):
+        text = self.table.replace("未跑", "未跑（权重不在本机）", 1)
+        text += "\n\n## 本机对照\n\n| 1 | M4 | 31 秒 | 已跑 |\n"
+        self.assertEqual(self.read_table(text), (0, 6))
+        text = text.replace("— | 未跑 |", "冷 12.31 s，热 9.52 s | 已跑 |", 1)
+        text = text.replace("— | 未跑 |", "0.5 秒 | 待验收 |", 1)
+        text = text.replace("— | 未跑 |", "10 s | 未通过（解码失败） |", 1)
+        self.assertEqual(self.read_table(text), (1, 6))
+        self.assertEqual(self.read_table(self.table.replace("— | 未跑", "0.42秒 | 已跑")), (6, 6))
+        self.assertTrue(baseline._target_seconds("首 token 0.3 s，完整回答 4 秒, VL 首 token 0.85s"))
+
+    def test_target_table_must_keep_all_six_unique_tracks(self):
+        with self.assertRaisesRegex(SystemExit, "目标机基准"):
+            baseline.target_baseline_state()
+        for broken in ("", self.table + "\n\n" + self.table, self.table.rpartition("\n")[0],
+                       self.table.replace("| 2 |", "| 1 |"), self.table.replace("5B-QAD", "1.3B-QAD"),
+                       self.table + "\n| 7 | M4 | 1 s | 已跑 |",
+                       self.table.replace("---|", "--|", 1),
+                       self.table.replace("未跑 |", "未跑 | 备注 |", 1)):
+            with self.subTest(text=broken), self.assertRaisesRegex(SystemExit, "目标机基准"):
+                self.read_table(broken)
+
+    def test_invalid_target_evidence_never_silently_approves(self):
+        for entry in ("待补 | 未测", "— | 已跑", "31 | 已跑", "0.0 s | 已跑", "-1 s | 已跑",
+                      "本机 31 秒 | 已跑", "模拟 31 s | 已跑", "预估 30 s | 已跑",
+                      "本地 1 秒 | 已跑", "非目标机 1 秒 | 已跑", "失败 1 秒 | 已跑", "仿真 1 秒 | 已跑",
+                      "2 s | 未跑", "待测 | 已跑", "M4 31 秒 | 已跑", "1 秒，热 待测 | 已跑"):
+            with self.subTest(entry=entry), self.assertRaisesRegex(SystemExit, "第 1 档"):
+                self.read_table(self.table.replace("— | 未跑", entry, 1))
+
+    def test_matrix_keeps_history_and_never_combines_model_variants(self):
+        self.assertEqual(baseline.validation_matrix(), [])
+        self.assertFalse(self.db.exists())
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executescript("""
+                CREATE TABLE provider_config(capability,backend,provider,model,enabled);
+                CREATE TABLE model_validation(id INTEGER PRIMARY KEY,capability,backend,provider,
+                                              model,kind,state,job_id,created_at);
+                INSERT INTO provider_config VALUES ('video','local','fastmetal','5b',1);
+                INSERT INTO model_validation VALUES
+                    (1,'video','local','fastmetal','5b','env_check','ok',NULL,''),
+                    (2,'video','local','fastmetal','1.3b','real_call','ok',3,''),
+                    (3,'video','local','fastmetal','1.3b','artifact_review','ok',3,''),
+                    (4,'video','local','fastmetal','1.3b','target_machine','ok',3,'');
+            """)
+            before = self.db.read_bytes()
+            self.assertEqual(baseline.provider_slot_counts(), (1, 1))
+            matrix = {s["model"]: s for s in baseline.validation_matrix()}
+            self.assertEqual(before, self.db.read_bytes())
+            self.assertEqual(set(matrix), {"5b", "1.3b"})
+            self.assertTrue(matrix["5b"]["configured"])
+            self.assertFalse(matrix["1.3b"]["configured"])
+            self.assertEqual(set(matrix["5b"]["kinds"]), {"env_check"})
+            self.assertFalse(any(s["production_ready"] for s in matrix.values()))
+            db.executescript("""
+                INSERT INTO model_validation VALUES
+                    (5,'video','local','fastmetal','5b','real_call','ok',9,''),
+                    (6,'video','local','fastmetal','5b','artifact_review','ok',9,''),
+                    (7,'video','local','fastmetal','5b','target_machine','ok',9,''),
+                    (8,'video','local','fastmetal','5b','target_machine','failed',10,'');
+            """)
+            current = next(s for s in baseline.validation_matrix() if s["configured"])
+            self.assertTrue(current["production_ready"])  # 服务端三项条件齐全
+            self.assertEqual(current["kinds"]["target_machine"]["job_id"], 10)
+            self.assertTrue(self.check_evidence(matrix=[current]))
+            current["kinds"]["target_machine"]["state"] = "ok"
+            self.assertFalse(self.check_evidence(matrix=[current]))
+
+    def check_evidence(self, matrix=(), count="1/6", row="", done=1, header=None):
+        facts = dict(target_done=done, target_total=6, matrix=matrix)
+        row = row or "| （现役库无验证记录） | — | — | — | — | — | 否 |"
+        if header is None:
+            header = ("| 槽位 | 环境检查 | 模拟 | 真实调用 | 目标机基准 | 产物验收 | 生产可用 |\n"
+                      "|---|---|---|---|---|---|---|")
+        document = (f"## 2. 模型验证矩阵（现役库只读）\n{header}\n{row}"
+                    + f"\n> 目标机基准：**{count} 已跑**\n\n## 3. 说明\n"
+                    + "> 目标机基准：**1/6 已跑**\n")
+        return baseline.check_target_evidence(facts, document)
+
+    def test_ci_checks_stored_counts_and_readiness_even_without_live_db(self):
+        self.assertFalse(self.check_evidence(count="0/6", done=0))
+        self.assertTrue(self.check_evidence(count="0/6"))
+        self.assertTrue(self.check_evidence(count="1/7"))
+        ready = "| 视频 · local · fastmetal / 5b | ok | — | ok（#9） | ok（#9） | ok | 是 |"
+        self.assertFalse(self.check_evidence(row=ready))
+        self.assertTrue(self.check_evidence(row=ready, count="0/6", done=0))
+        missing = ready.replace("ok（#9） | ok | 是", "— | ok | 是")
+        self.assertTrue(self.check_evidence(row=missing))
+        self.assertTrue(self.check_evidence(row=missing.replace(" · local · ", "·local·")))
+        self.assertFalse(self.check_evidence(row=missing.replace("local", "cloud")))
+        self.assertTrue(self.check_evidence(row=ready.replace("ok | 是", "failed | 是")))
+
+    def test_stored_yes_needs_same_live_model_and_latest_review(self):
+        slot = dict(capability="video", backend="local", provider="fastmetal", model="5b",
+                    configured=True, enabled=True, production_ready=True,
+                    kinds={k: {"state": "ok", "job_id": 7} for k in
+                           ("env_check", "real_call", "target_machine", "artifact_review")})
+        row = "| " + " | ".join(baseline._matrix_row(slot)) + " |"
+        self.assertFalse(self.check_evidence(matrix=[slot], row=row))
+        self.assertTrue(self.check_evidence(matrix=[slot], row=row.replace("5b", "1.3b")))
+        self.assertTrue(self.check_evidence(matrix=[slot], row=row.replace("#7", "#8")))
+        slot["kinds"]["artifact_review"]["state"] = "failed"
+        slot["production_ready"] = False
+        self.assertTrue(self.check_evidence(matrix=[slot], row=row))
+
+    def test_malformed_matrix_cannot_hide_ready_claims(self):
+        row = "| 视频 · local · fastmetal / 5b | ok | — | ok（#9） | ok（#9） | ok | 是 |"
+        header = "| 槽位 | 环境检查 | 模拟 | 真实调用 | 目标机基准 | 产物验收 | 生产可用 |"
+        for broken in ("", header, header + "\n|---|", header.replace("槽位", "模型") + "\n|" + "---|" * 7):
+            with self.subTest(header=broken):
+                self.assertTrue(self.check_evidence(row=row, header=broken))
+        for broken in (row.replace("是", "**是**"), row[:-1], row[1:], row + "\n" + row,
+                       row.replace("| — ", ""), row.replace("| — ", "| 注释 "),
+                       row.replace("是", "已通过"), row.replace("是", "否") + "\n" + row):
+            with self.subTest(broken=broken):
+                self.assertTrue(self.check_evidence(row=broken))
 
 
 if __name__ == "__main__":

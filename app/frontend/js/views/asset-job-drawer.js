@@ -4,7 +4,7 @@ import { statusChip } from './generate-job-display.js';
 import { readJobArtifacts, artifactSection, bindArtifactRetry } from '../job-artifacts.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { duration, errorBox, escapeHtml, run, skeleton } from '../util.js';
+import { duration, errorBox, escapeHtml, run, setDrawerOpen, skeleton } from '../util.js';
 import { diagnosisHtml } from './diagnosis.js';
 import { openComfyGraphModal } from '../comfyui-graph.js';
 
@@ -13,10 +13,12 @@ export function bindAssetJobDrawer(root, refresh) {
   const jobDrawerBody = root.querySelector('#ad-job-drawer-body');
   const jobDrawerTitle = root.querySelector('#ad-job-drawer-title');
   const jobDrawerSub = root.querySelector('#ad-job-drawer-sub');
-  let openAdJobId = null;
+  let openAdJobId = null, source;
   const closeAdJobDrawer = () => {
     openAdJobId = null;
-    if (jobDrawer) jobDrawer.hidden = true;
+    if (jobDrawer) setDrawerOpen(jobDrawer, false);
+    if (source?.isConnected) source.focus({ preventScroll: true });
+    source = null;
   };
   bindArtifactRetry(jobDrawerBody, () => openAdJobId);
   let request = 0;
@@ -24,8 +26,8 @@ export function bindAssetJobDrawer(root, refresh) {
     if (!jobDrawer || !jobDrawerBody) return;
     const ticket = ++request;
     openAdJobId = jobId;
-    jobDrawer.hidden = false;
-    jobDrawer.focus();
+    jobDrawerBody.scrollTop = 0;
+    setDrawerOpen(jobDrawer, true);
     if (jobDrawerTitle) jobDrawerTitle.textContent = `作业 #${jobId}`;
     if (jobDrawerSub) jobDrawerSub.innerHTML = '';
     jobDrawerBody.innerHTML = skeleton(3, 'text');
@@ -49,7 +51,7 @@ export function bindAssetJobDrawer(root, refresh) {
         actions.push(`<button type="button" class="btn sm primary" data-ad-retry-job${retryTip}>↻ 重试</button>`);
       }
       if (job.provider_code === 'comfyui') {
-        actions.push(`<button type="button" class="btn sm" data-ad-open-comfy-graph>🧩 工作流节点图</button>`);
+        actions.push(`<button type="button" class="btn sm" data-ad-open-comfy-graph><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-network"/></svg>工作流节点图</button>`);
       }
       actions.push(`<a class="btn sm" href="#generate/0/a${job.id}">去生成中心查看完整队列</a>`);
       jobDrawerBody.innerHTML = `
@@ -97,14 +99,19 @@ export function bindAssetJobDrawer(root, refresh) {
       });
     } catch (err) {
       if (request === ticket && openAdJobId === jobId && jobDrawer.isConnected) {
-        jobDrawerBody.innerHTML = errorBox('作业详情', err, false);
+        jobDrawerBody.innerHTML = errorBox('作业详情', err);
+        jobDrawerBody.querySelector('[data-retry]').addEventListener('click', () => {
+          if (ticket === request && openAdJobId === jobId) void openAdJobDrawer(jobId);
+        });
       }
     }
   };
   const gensFoldEl = root.querySelector('[data-ad-gens-fold]');
   gensFoldEl?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-ad-job-open]');
-    if (btn) void openAdJobDrawer(Number(btn.dataset.adJobOpen));
+    if (!btn) return;
+    source = btn;
+    void openAdJobDrawer(Number(btn.dataset.adJobOpen));
   });
   root.querySelector('#ad-job-drawer-close')?.addEventListener('click', closeAdJobDrawer);
   jobDrawer?.addEventListener('click', (e) => { if (e.target === jobDrawer) closeAdJobDrawer(); });

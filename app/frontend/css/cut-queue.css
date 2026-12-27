@@ -1,0 +1,198 @@
+/* 普通工作区。快捷筛选与分布分开，刷新时列表顶端与筛选按钮不跳动。 */
+.take.gen-view {
+  --cq-wash:color-mix(in srgb,var(--cut-mint,var(--take-signal)) 13%,var(--panel));
+  --cq-green:var(--cut-mint,var(--take-signal));
+}
+.cq-layout,.cq-rail,.cq-layout>.card{min-width:0}
+.cq-graph,.cq-switch{display:none}
+.take.gen-view .cq-rail #gen-stats{gap:4px 18px;margin:0 0 10px}
+.take.gen-view .cq-rail #gen-stats .gen-stat{
+  min-width:0;flex:0 1 auto;border:none;border-radius:7px;background:none;padding:0;gap:6px;font-size:13px;
+}
+.take.gen-view .cq-rail #gen-stats .gen-stat b{font-size:16px;font-variant-numeric:tabular-nums}
+.take.gen-view .cq-rail #gen-stats [data-page-costs]{font-size:12px;max-width:none;margin:0;line-height:1.55}
+.take.gen-view .cq-rail #gen-stats .gen-stat:nth-child(3){color:var(--cq-green)}
+.cq-icon{
+  float:left;display:grid;place-items:center;width:36px;height:36px;border-radius:10px;
+  background:var(--cq-wash);color:var(--cq-green);margin:1px 10px 0 0
+}
+.take.gen-view .cq-layout .take-job .job-id{font-size:13px;color:var(--accent)}
+.take.gen-view .cq-layout .take-job .t-desc{
+  display:block;margin:2px 0 0;font-weight:600;font-size:14px;line-height:1.45;color:var(--ink)
+}
+.cq-layout .gen-table #gen-rows tr:focus-within{background:var(--cq-wash)}
+.cq-layout .gen-table #gen-rows tr:focus-within .cq-icon{outline:1px solid currentColor}
+.take.gen-view .cq-layout #gen-q{min-width:0}
+.take.gen-view .cq-layout .gen-table .btn[data-open]:not(:hover,:disabled){
+  color:var(--ink);border:1px solid var(--line);background:var(--panel-2)
+}
+.take.gen-view .cq-layout #gen-rows tr:is(:hover,:focus-within) .btn[data-open]:not(:hover,:disabled){
+  background:var(--accent-soft);color:var(--accent);border-color:var(--accent)
+}
+@media(min-width:861px) {
+ .cq-layout .gen-table :is(th,td){padding-inline:clamp(7px,.72vw,18px)}
+ /* 普通模式只隐藏表头勾选列，数据行直接省略该单元格。 */
+ .cq-layout .gen-table :is(th,td):first-child,
+ .cq-layout .gen-table th.gen-sel-col[hidden]+th{padding-left:16px}
+ .cq-layout .gen-table :is(th,td):last-child{padding-right:14px}
+ .cq-layout .gen-table td:first-child:has(.cq-icon){min-width:162px}
+ .cq-layout .gen-table td:nth-last-child(8){max-width:clamp(135px,10vw,270px);white-space:normal;overflow-wrap:anywhere}
+ .cq-layout .gen-table .t-desc{max-width:clamp(110px,10vw,250px)}
+ .cq-layout .gen-table .take-job .t-desc{max-width:clamp(110px,9vw,270px)}
+ .cq-layout .gen-table td:nth-last-child(4) .t-desc{white-space:normal;overflow-wrap:anywhere}
+ .cq-layout .gen-table td.job-actions{white-space:normal}
+ .cq-layout .gen-table .job-actions button{margin-block:2px}
+ .cq-layout .gen-filters{padding:10px 13px}
+ .cq-layout .gen-filters :is(.fv-pick,select.ctl){
+   min-width:0;max-width:none;width:118px
+ }
+ .cq-layout .gen-filters :is(.fv-pick:has(#gen-project),#gen-project){width:152px}
+ .cq-layout .gen-filters :is(.fv-pick:has(#gen-mode),#gen-mode){width:128px}
+ .cq-layout .gen-filters :is(.fv-pick:has(#gen-capability),#gen-capability){width:102px}
+ .cq-layout .gen-filters .fv-pick-btn{display:block;padding-right:28px}
+ .cq-layout #gen-rows tr:hover .cq-icon{background:var(--take-tint)}
+ .cq-layout+.mt-card #gen-cost .cost-caliber{border-top:0}
+ .cq-layout+.mt-card .cost-grid{padding-block:2px}
+ .cq-layout+.mt-card .cost-tile{border-color:var(--line);border-radius:11px}
+ .cq-layout+.mt-card .cost-tile.local:only-child{
+    grid-template-columns:minmax(185px,1fr) 1fr minmax(220px,1.8fr);gap:0 20px;align-items:center
+ }
+ .cq-layout+.mt-card .local:only-child .cost-top{justify-content:start;gap:14px}
+ .cq-layout+.mt-card .local:only-child .cost-meta{grid-area:2/1}
+ .cq-layout+.mt-card .local:only-child .cost-caps{grid-area:1/2/3/3;padding:0}
+ .cq-layout+.mt-card .local:only-child .cost-note{grid-area:1/3/3/-1}
+
+ .cq-layout .gen-table tbody tr:hover{background:color-mix(in srgb,var(--cq-green) 5%,var(--panel))}
+ .cq-layout .gen-table th{font-size:12px;letter-spacing:.03em}
+}
+@media(min-width:1210px) {
+ .cq-layout{display:grid;align-items:start;grid-template-columns:clamp(215px,15.25vw,302px) minmax(0,1fr);gap:clamp(12px,1vw,22px)}
+ .cq-rail{display:flex;flex-direction:column-reverse;gap:12px}
+ .cq-switch,.take.gen-view .cq-rail #gen-stats{
+   display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:9px;
+   border-radius:15px;background:var(--panel);border:1px solid var(--line);margin:0
+ }
+ .cq-switch button{
+   border:none;border-radius:9px;background:none;color:var(--ink-2);font-size:14px;font-weight:520;
+   display:flex;align-items:center;gap:13px;min-height:38px;cursor:pointer;padding:0 14px
+ }
+ .cq-switch button:is(:hover,:focus-visible){background:var(--panel-2);color:var(--ink)}
+ .cq-switch button[aria-pressed=true]{background:var(--cq-wash);color:var(--cq-green);font-weight:650}
+ .cq-switch button[aria-pressed=true]::after{
+   content:"";margin-left:auto;border-right:1.5px solid;border-top:1.5px solid;
+   width:6px;height:6px;transform:rotate(45deg)
+ }
+ .take.gen-view .cq-rail #gen-stats{
+   padding:12px clamp(13px,1vw,22px);gap:7px;
+   background:linear-gradient(164deg,var(--cq-wash),var(--panel) 63%)
+ }
+ .take.gen-view .cq-rail #gen-stats .gen-stat{gap:8px;flex-wrap:wrap}
+ .take.gen-view .cq-rail #gen-stats .gen-stat:nth-child(3){order:-2;color:var(--ink);font-size:14px;font-weight:620}
+ .take.gen-view .cq-rail #gen-stats .gen-stat:nth-child(3) b{font-size:21px}
+ .take.gen-view .cq-rail #gen-stats [data-page-costs]{border-top:1px solid var(--line);padding-top:9px;text-wrap:balance}
+ .take.gen-view .cq-rail #gen-stats:empty{display:none}
+ .cq-graph{
+   display:flex;gap:clamp(8px,1vw,14px);align-items:center;flex-wrap:wrap;
+   order:-1;padding:2px 0 10px;border-bottom:1px solid var(--line)
+ }
+ .cq-ring{position:relative;display:grid;align-content:center;justify-items:center;width:clamp(76px,4.5vw,94px);aspect-ratio:1}
+ .cq-ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+ .cq-ring span{font-size:12px;color:var(--ink-2)}
+ .cq-ring strong{font-size:21px;line-height:1.25;color:var(--ink)}
+ .cq-success{color:var(--cq-green)}.cq-failed{color:var(--bad)}.cq-attention{color:var(--accent)}
+ .cq-pending{color:var(--ink-3)}.cq-running{color:var(--blue,#4287d9)}.cq-idle{color:var(--ink-2)}
+ .cq-key{display:grid;gap:5px;flex:1;min-width:82px;font-size:12px}
+ .cq-key div{display:flex;gap:6px;align-items:center}
+ .cq-key i{width:7px;height:7px;border-radius:50%;background:currentColor}
+ .cq-key b{font-variant-numeric:tabular-nums;color:var(--ink);margin-left:auto}
+}
+@media(min-width:1210px) and (min-height:890px){
+ .cq-rail{position:sticky;top:80px}
+}
+@media(min-width:861px) and (max-height:760px){
+ .cq-layout .gen-table td{padding-block:6px}
+ .cq-layout .gen-filters{padding-block:8px}
+ .cq-layout .cq-switch button{min-height:34px}
+ .cq-layout .cq-switch{gap:2px;padding:7px}
+ .take.gen-view .cq-rail #gen-stats{padding-block:9px;gap:7px}
+ .cq-rail{gap:10px}
+}
+@media(max-width:860px){
+ .take.gen-view .cq-rail #gen-stats{gap:6px 12px}
+ .cq-layout .gen-filters :is(.fv-pick,select.ctl,.fv-pick-btn){width:100%;min-width:0;max-width:none;min-height:40px}
+ .cq-layout .gen-filters #gen-refresh{min-height:40px}
+ .cq-layout .gen-filters .fv-pick-btn{font-size:14px;text-overflow:ellipsis;padding-right:25px}
+ .cq-layout .gen-filters .fv-pick-btn::after{top:54%}
+ .take.gen-view .cq-rail #gen-stats .gen-stat{font-size:12px;flex:1 0 auto;gap:2px}
+ .take.gen-view .cq-rail #gen-stats .gen-stat:nth-child(3){background:var(--cq-wash)}
+ .take.gen-view .cq-layout #gen-rows tr:not(:has(.gen-sel-col)){
+   grid-template-columns:repeat(6,minmax(0,1fr));gap:6px 12px;padding:12px 14px
+ }
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td{grid-column:span 3;font-size:13px}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(9){grid-area:1/1/2/5}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(5){grid-area:1/5/2/7;justify-self:end}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(-n+3){grid-column:span 2}
+ .cq-layout #gen-rows tr td.job-actions .btn{margin-left:0}
+ .cq-layout #gen-rows tr td .t-desc{line-height:1.4;margin-top:1px}
+ .cq-layout #gen-rows tr td .chip{white-space:normal}
+ .cq-layout #gen-rows tr:has(.gen-sel-col) .cq-icon{display:none}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(5)::before{display:none}
+ .cq-layout .gen-pager-info{white-space:normal}
+}
+@media(min-width:660px) and (max-width:860px) {
+ .take.gen-view .cq-layout #gen-rows tr:not(:has(.gen-sel-col)){grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(9){grid-area:1/1/2/3}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(5){grid-area:1/3/2/4;justify-self:start}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(-n+8):not(:nth-last-child(5)){grid-column:span 1}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(2){grid-area:1/4}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td.job-actions{grid-area:1/5}
+}
+@media(max-width:659px) {
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(7)::before{display:none}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(8)::before{display:none}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(6)::before,
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(4)::before{display:inline;margin-right:6px}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(3){grid-column:span 2}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td:nth-last-child(2){grid-column:span 2}
+ .cq-layout #gen-rows tr:not(:has(.gen-sel-col)) td.job-actions{grid-column:span 2}
+}
+@media(min-width:681px) and (max-width:860px){
+ .take.gen-view .cq-layout .gen-filters{
+   display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:10px 14px;
+ }
+ .take.gen-view .cq-layout .gen-filters #gen-q{grid-column:1/3;max-width:none;min-height:40px}
+ .take.gen-view .cq-layout .gen-filters #gen-refresh{grid-column:4;width:100%;justify-content:center}
+ .take.gen-view .cq-rail #gen-stats .gen-stat{justify-content:center;gap:8px;padding-block:5px}
+}
+@media(max-width:680px){
+ /* 空结果的短提示也独占一行，筛选栏不会随字数上下跳。 */
+ .take.gen-view .cq-rail #gen-stats [data-page-costs]{flex-basis:100%}
+ .take.gen-view .page-head .right #gen-profiles{margin-left:0}
+ .take.gen-view .page-head .right :is(.gen-worker,.sse-live-badge){order:-1}
+ .take.gen-view .page-head .right:has(#gen-new) .btn{flex:1 0 26%;justify-content:center}
+ .take.gen-view .cq-layout .gen-filters:has(.take-filter[aria-expanded=true]){grid-template-columns:repeat(4,minmax(0,1fr))}
+ .take.gen-view .cq-layout .gen-filters:has(.take-filter[aria-expanded=true]) #gen-q{grid-column:1/3}
+ .take.gen-view .cq-layout .gen-filters:has(.take-filter[aria-expanded=true]) .take-filter{grid-column:3;justify-content:center;padding-inline:4px}
+ .take.gen-view .cq-layout .gen-filters:has(.take-filter[aria-expanded=true]) #gen-refresh{grid-column:4;width:100%;justify-content:center}
+ .take.gen-view .cq-layout .gen-filters:has(.take-filter[aria-expanded=true])>:is(.fv-pick,select.ctl){grid-column:span 2}
+ .take.gen-view .cq-layout .gen-filters .gen-filter-check{min-height:36px}
+}
+/* 桌面保留数字与指标的连续读法，复制与朗读都没有块级换行。 */
+@media(min-width:861px) {
+ .take.gen-view .cq-rail #gen-stats .gen-stat{display:block}
+ .take.gen-view .cq-rail #gen-stats .gen-stat b{display:inline;margin-right:3px}
+}
+
+.cq-layout .gen-pager{--pager-height:32px}
+.cq-layout .gen-pager :is(.btn.xs,.ctl.xs,.fv-pick,.fv-pick-btn){
+ min-height:var(--pager-height);max-height:var(--pager-height)
+}
+@media(max-width:860px){
+ .cq-layout .gen-pager{--pager-height:40px}
+ .cq-layout .gen-pager-nav .btn{min-width:40px}
+}
+@media(max-width:600px){
+ .cq-layout .gen-pager-controls,.cq-layout .gen-pager-nav{width:100%;justify-content:center}
+ .cq-layout .gen-pager{justify-content:center;gap:8px}
+ .cq-layout .gen-pager-nav .btn.xs{padding-inline:5px}
+}

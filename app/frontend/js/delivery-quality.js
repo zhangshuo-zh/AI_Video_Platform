@@ -8,23 +8,48 @@ import { seekMedia } from './media-playback.js';
 import { bindModalDismiss, escapeHtml as esc, showStatus, fmtBytes } from './util.js';
 
 const states = { pass: ['green', '正常'], warning: ['amber', '提示'], error: ['red', '异常'], skipped: ['gray', '跳过'] };
+const sectionNames = { integrity:'文件', picture:'画面', sound:'声音', timing:'时长', subtitles:'字幕', cuts:'衔接', visual:'视觉' };
+const drift = value => !Number.isFinite(value) ? '未测' : value===0 ? '对齐' : (value>0?'晚 ':'早 ') + Math.abs(value)+' ms';
+
+// 使用交付接口已经核验过的快照，不额外查报告。音轨边界不代表对白口型。
+export function inspectionSummary(desk) {
+  const r = desk.quality;
+  if (!r || !desk.proof) return '';
+  const m = r.metrics || {};
+  const result = [
+    Number.isFinite(m.decoded_frames) ? `解码 ${m.decoded_frames} 帧` : '未取得解码帧数',
+    ...(Number.isFinite(m.av_start_ms) || Number.isFinite(m.av_end_ms)
+      ? [`声音起点${drift(m.av_start_ms)}`, `终点${drift(m.av_end_ms)}`]
+      : [desk.sound ? '音轨边界未测' : '无音轨']),
+    ...(Number.isFinite(m.max_db) ? [`峰值 ${m.max_db.toFixed(1)} dBFS`] : []),
+  ];
+  const warnings = Object.entries(r.sections || {}).filter(([,s]) => s==='error' || s==='warning');
+  return `<div class="dq-strip" aria-label="本版质检数据">
+    ${result.map(text=>`<span>${esc(text)}</span>`).join('')}
+    ${warnings.map(([key,state])=>`<span class="dq-${state}">${esc(sectionNames[key]||key)}${states[state][1]}${state==='warning' && r.confirmed_at?'已复核':''}</span>`).join('')}
+  </div>`;
+}
 const time = ms => `${Math.floor(ms / 60000)}:${(ms % 60000 / 1000).toFixed(3).padStart(6, '0')}`;
 
-function summary(r) {
+function summary(r, confirm) {
   const m = r.metrics;
-  const title = r.errors ? '请修复后重检' : r.confirmed_at ? '提示已复核' : r.warnings ? '需要人工复核'
+  const title = r.truncated ? '报告已截断，修复后重检' : r.errors ? '请修复后重检' : r.confirmed_at ? '提示已复核' : r.warnings ? '需要人工复核'
     : r.visual?.unclear ? '部分画面需人工核对' : '已检查项未发现异常';
   const sound = m.av_end_ms == null ? '' :
     ` · 音频 ${(m.audio_duration_ms / 1000).toFixed(3)} 秒 · 音轨起点 ${m.av_start_ms} ms，终点 ${m.av_end_ms} ms`;
   return `<div class="dq-result"><div><strong>${title}</strong>
     <span class="hint">${esc(r.checked_at)} · ${r.errors} 项异常 · ${r.warnings} 项提示</span></div>
-    <button class="btn sm" data-dq-download>下载报告</button></div>
+    <div class="dq-tools">
+      ${r.findings.length ? '<button type="button" class="btn sm" data-dq-jump>查看问题</button>' : ''}
+      ${confirm ? '<button type="button" class="btn sm" data-dq-write>填写复核</button>' : ''}
+      <button class="btn sm" data-dq-download>下载报告</button>
+    </div></div>
     <div class="dq-grid">${r.sections.map(s => {
-      const [color, title] = states[s.status];
-      return `<div data-dq-section="${esc(s.key)}"><b>${esc(s.label)}</b><span class="chip ${color}">${title}</span>
+      const [color, title] = states[s.status] || states.skipped;
+      return `<div data-dq-section="${esc(s.key)}"><div class="dq-category"><b>${esc(s.label)}</b><span class="chip ${color}">${title}</span></div>
         <div class="hint">${esc(s.summary)}</div></div>`;
     }).join('')}</div>
-    ${m.decoded ? `<div class="hint dq-data">${fmtBytes(m.bytes)} · ${esc(m.video_codec)} ·
+    ${m.decoded ? `<div class="hint dq-data">${fmtBytes(m.bytes)} · ${esc(m.video_codec)} · ${m.decoded_frames || '—'} 帧 ·
       ${Number(m.fps?.toFixed(3)) || '—'} fps${sound}</div>` : ''}`;
 }
 
@@ -34,25 +59,80 @@ function resultHtml(data, issues, mark, focus) {
     <p>核对成片和冻结素材，逐帧检查黑场、静帧，分析声音和音画时长，检查字幕时间、排版及相邻镜头的资产形态。</p>
     <p>在本机解码，不发起模型作业。长片检查可能需要几分钟。</p></div>`;
   const confirm = store.can('review:sign') && r.warnings && !r.errors && !r.truncated && !r.confirmed_at && !r.visual_restricted;
-  return summary(r) + visualSummary(r) + (r.confirmed_at ? `<div class="dq-note">${esc(r.confirmed_at)} 复核 · ${esc(r.reason || '已记录')}</div>` : '')
+  return summary(r, confirm) + visualSummary(r) + (r.confirmed_at ? `<div class="dq-note">${esc(r.confirmed_at)} 复核 · ${esc(r.reason || '已记录')}</div>` : '')
     + (r.truncated ? '<p role="alert">仅显示前 200 项。请先修复并重检，当前无法整份确认。</p>' : '')
+    + (r.findings.length ? `<div class="dq-find">
+      <div class="dq-tools" role="group" aria-label="显示等级">
+        <button type="button" class="btn sm" data-dq-filter="" aria-pressed="true">全部</button>
+        <button type="button" class="btn sm" data-dq-filter="error" aria-pressed="false">异常 ${r.errors}</button>
+        <button type="button" class="btn sm" data-dq-filter="warning" aria-pressed="false">提示 ${r.warnings}</button>
+      </div>
+      <input type="search" class="ctl" data-dq-search placeholder="黑场、第 4 镜或说明" aria-label="查找质检项">
+      <output data-dq-total></output>
+      <button type="button" class="btn sm ghost" data-dq-reset>重置</button>
+    </div>` : '')
     + r.findings.map((f, i) => {
       const timed = Number.isFinite(f.start_ms) && r.metrics.decoded;
       const visual = timed && ['picture', 'cuts', 'subtitles', 'visual'].includes(f.section);
-      return `<div class="dq-row" data-dq-code="${esc(f.code)}" ${focus === i ? 'data-dq-target' : ''}>
-        <div><b>${esc(f.title)}</b>
+      return `<div class="dq-row" data-dq-index="${i}" data-dq-code="${esc(f.code)}" ${focus === i ? 'data-dq-target' : ''}>
+        <div><span class="dq-index">${String(i+1).padStart(2, '0')}</span><b>${esc(f.title)}</b>
           ${f.severity === 'error' ? '<span class="chip red">异常</span>' : '<span class="chip amber">提示</span>'}
-          <div class="hint">${timed ? `${time(f.start_ms)} – ${time(f.end_ms)} · ` : ''}
-          ${f.shots.length ? `第 ${f.shots.join('、')} 镜 · ` : ''}${esc(f.detail)}</div></div>
+          <div class="hint">${timed ? `${time(f.start_ms)}${Number.isFinite(f.end_ms) ? ` – ${time(f.end_ms)}` : ''} · ` : ''}
+          ${f.shots.length ? `第 ${esc(f.shots.join('、'))} 镜 · ` : ''}${esc(f.detail)}</div></div>
         <div class="dq-tools">
           ${f.pair && !r.visual_restricted ? `<button class="btn sm" data-vq-open="${esc(f.pair)}">查看证据</button>` : ''}
           ${timed ? `<button class="btn sm" data-dq-seek="${i}">定位画面</button>` : ''}
           ${visual && mark ? `<button class="btn sm" data-dq-mark="${i}">${issues ? '标记问题' : '去审核标记'}</button>` : ''}
         </div></div>`;
-    }).join('') + (confirm ? `<div class="dq-confirm">
-      <label>已逐项看过，确认本版所有提示可接受
+    }).join('') + (r.findings.length ? '<p class="dq-no-match" data-dq-empty hidden>没有匹配项，试试其他关键词或重置筛选。</p>' : '')
+    + (confirm ? `<p class="hint" data-dq-partial hidden>当前筛选隐藏了部分提示。请重置筛选，核对全部提示后再确认。</p><div class="dq-confirm">
+      <label>已逐项看过，确认本版全部 ${r.warnings} 项提示可接受
         <input class="ctl" maxlength="300" placeholder="填写复核理由，例如片尾有意留黑" data-dq-reason></label>
       <button class="btn sm" data-dq-confirm>确认提示</button></div>` : '');
+}
+
+// 筛选只控制可见性，始终沿用报告原始的疑点编号与问题区间。
+function filterReport(body, report) {
+  const q = s => body.querySelector(s);
+  const search = q('[data-dq-search]');
+  if (!search) return;
+  const rows = [...body.querySelectorAll('[data-dq-index]')];
+  const buttons = body.querySelectorAll('[data-dq-filter]');
+  const clean = value => value.toLowerCase().replaceAll(' ', '');
+  const texts = report.findings.map(f => clean([f.title,f.detail,sectionNames[f.section] || f.section].join(' ')));
+  const confirm = q('.dq-confirm');
+  let severity = '';
+  function apply() {
+    const text = clean(search.value.trim());
+    const seq = /^(?:第)?(\d+)(?:镜)?$/.exec(text);
+    let count = 0;
+    report.findings.forEach((f,i) => {
+      const hit = seq ? f.shots.includes(Number(seq[1])) : texts[i].includes(text);
+      rows[i].hidden = !hit || (!!severity && severity!==f.severity);
+      if (!rows[i].hidden) count++;
+    });
+    buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.dqFilter===severity)));
+    q('[data-dq-total]').textContent = `${count} / ${rows.length} 项`;
+    q('[data-dq-empty]').hidden = count>0;
+    if (confirm) {
+      confirm.hidden = count!==rows.length;
+      q('[data-dq-partial]').hidden = !confirm.hidden;
+    }
+  }
+  function reset() {
+    search.value = severity = '';
+    apply();
+  }
+  buttons.forEach(b=>{ b.onclick=()=>{ severity=b.dataset.dqFilter; apply(); }; });
+  search.oninput=apply;
+  q('[data-dq-reset]').onclick=()=>{ reset();search.focus(); };
+  q('[data-dq-jump]').onclick=()=>{ search.focus({preventScroll:true});q('.dq-find').scrollIntoView({block:'start'}); };
+  if (confirm) q('[data-dq-write]').onclick=()=>{
+    reset();
+    q('[data-dq-reason]').focus({preventScroll:true});
+    confirm.scrollIntoView({block:'center'});
+  };
+  apply();
 }
 
 function download(data) {
@@ -97,8 +177,19 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
   host.append(modal);
   const q = s => modal.querySelector(s);
   const body = q('.modal-body'), status = q('[role=status]'), run = q('[data-dq-run]');
-  const active = () => !signal?.aborted && modal.isConnected && store.currentId === comp.project_id;
-  let current, pending, visual, marking, closed = true;
+  const owner = store.user;
+  const active = () => !signal?.aborted && modal.isConnected && store.user===owner &&
+    store.can('job:read') && store.currentId === comp.project_id;
+  let current, pending, visual, marking, saved, closed = true;
+  // 只在本次页面挂载期间保留。报告令牌变化时，理由和定位都不能带给新报告。
+  function remember(index) {
+    const token = current?.report?.token;
+    if (!token || !active()) return;
+    if (saved?.token!==token) saved={token};
+    const field=q('[data-dq-reason]');
+    if (field) saved.reason=field.value;
+    if (index!=null) saved.index=index;
+  }
   function leaveVisual() {
     visual?.abort();
     visual = null;
@@ -107,7 +198,8 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
   }
   function accept(data) {
     if (data.composition_id !== comp.id || data.project_id !== comp.project_id ||
-        data.episode_id !== comp.episode_id || data.job_id !== comp.job_id || data.sha256 !== comp.sha256) {
+        data.episode_id !== comp.episode_id || data.job_id !== comp.job_id ||
+        data.version !== comp.version || !comp.sha256 || data.sha256 !== comp.sha256) {
       throw new Error('版本不符，请刷新成片后再试。');
     }
     current = data;
@@ -115,6 +207,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
   }
   function inspect(initial, library = false) {
     if (pending || (!library && !current?.report) || visual) return;
+    remember();
     visual = new AbortController();
     q('[data-vq-back]').hidden = false;
     q('.modal-actions .dq-tools').hidden = true;
@@ -126,12 +219,13 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       return;
     }
     showStatus(status, '点击任一画面可回看成片。返回报告会停止后续组，当前组仍可能完成。');
-    body.innerHTML = '<section class="vq-panel"></section>';
+    body.innerHTML = '<section class="vq-panel" data-fluid-picks></section>';
     body.scrollTop = 0;
     mountVisual(body.firstChild, comp, { signal: visual.signal, data: current, canRun, mark,
       update: accept, initial, seek: ms => locate(null, false, ms) });
   }
   function close() {
+    remember();
     closed = true;
     marking = null;
     leaveVisual();
@@ -144,6 +238,9 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
 
   async function load(action, context) {
     if (!active() || pending) return;
+    if (action==='confirm' && (!store.can('review:sign') || q('.dq-confirm')?.hidden!==false)) return;
+    if (action==='run' && !store.can('job:submit') && !store.can('review:sign')) return;
+    remember();
     const reason = q('[data-dq-reason]')?.value.trim();
     if (action === 'confirm' && !reason) {
       showStatus(status, '请先填写本版提示可接受的理由。', 'warn');
@@ -163,14 +260,21 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
         : api.deliveryQuality(comp.id, request.signal));
       if (pending !== request || !active()) return;
       accept(data);
-      const focus = context?.token === data.report?.token ? context?.index : null;
+      if (saved?.token!==data.report?.token) saved=null;
+      const focus = context?.token && context.token === data.report?.token ? context.index : saved?.index;
       body.innerHTML = resultHtml(data, issues, mark, focus);
+      filterReport(body, data.report);
+      const field=q('[data-dq-reason]');
+      if (field && saved?.reason) field.value=saved.reason;
       body.scrollTop = 0;
       if (run) run.textContent = data.report ? '重新检查' : '开始检查';
       showStatus(status, '复核不替代签字。口型、动作衔接和字幕安全区请看片确认。');
       if (data.report?.confirmed_at) status.textContent += ' 重检会替换本次复核。';
+      else if (field?.value) showStatus(status,'已保留本版复核理由，核对后再确认。');
+      if (context?.token && context.token!==data.report?.token)
+        showStatus(status,'质检报告已更换，未沿用旧定位。请重新核对本版问题。','warn');
       const target = q('[data-dq-target]');
-      if (target) target.scrollIntoView({ block: 'nearest' });
+      if (target) target.scrollIntoView({ block: 'center' });
     } catch (err) {
       if (pending !== request || !active()) return;
       showStatus(status, '未能取得最新结论，可重读报告或重新检查。', 'bad');
@@ -190,6 +294,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       showStatus(status, '请先保存或取消正在编辑的画面问题。', 'warn');
       return;
     }
+    if (draft && (!store.can('review:sign') || !store.can('review:read'))) return;
     if (draft && !issues) {
       if (gotoEntry({ module: 'review', sub: 1, project_id: comp.project_id, episode_id: comp.episode_id,
         job_id: comp.job_id, reviewReturn: { origin: 'quality', projectId: comp.project_id,
@@ -201,7 +306,21 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       showStatus(status, '本版视频尚未就绪，请核对预览版本后重试。', 'warn');
       return;
     }
-    const startMs = Math.min(f.start_ms, Math.max(0, Math.floor(player.duration * 1000) - 100));
+    if (!Number.isFinite(player.duration) || player.duration<=0) {
+      showStatus(status, '尚未取得本版时长，请稍后重试。', 'warn');
+      return;
+    }
+    // 问题编辑器需保留最短标记区间；回放应直达末帧内的实际时刻。
+    let requested = f.start_ms;
+    const fps = current?.report?.metrics?.fps;
+    // FFmpeg 的帧起点按最近毫秒写入报告。24 fps 的 2083.333 ms 写为 2083，
+    // 直接 seek 会显示上一帧。仅校准逐帧检测的回放，不改字幕、声音或问题标注。
+    if (!draft && ['black','freeze'].includes(f.code) && fps>0) {
+      const frameMs = Math.round(requested * fps / 1000) * 1000 / fps;
+      if (Math.round(frameMs)===requested) requested = Math.ceil(frameMs);
+    }
+    const startMs = Math.min(requested, Math.max(0, Math.floor(player.duration * 1000) - (draft ? 100 : 1)));
+    remember(index);
     if (draft) {
       const note = f.pair ? `视觉质检 · 第 ${f.shots.join('、')} 镜 · ${f.title} · ${f.detail} `
         : `交付质检 · ${f.title} · ${f.detail} `;
@@ -254,7 +373,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
     modal.hidden = false;
     load('read', context);
   }
-  open.addEventListener('click', () => show());
+  open.addEventListener('click', () => show(), {signal});
   if (resume?.origin === 'quality' && resume.compositionId === comp.id && resume.projectId === comp.project_id) {
     show(resume);
   }

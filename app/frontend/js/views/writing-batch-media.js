@@ -2,6 +2,7 @@
 import { api } from '../api.js';
 import { gotoEntry } from '../goto.js';
 import { previewMedia, videoThumbnail } from '../media-preview.js';
+import { rememberReel } from '../shot-reel.js';
 import { changeTarget, mediaEntries, pickMedia, planMedia } from '../shot-media-plan.js';
 import { store } from '../store.js';
 import { bindModalDismiss, escapeHtml as esc } from '../util.js';
@@ -133,6 +134,7 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
     if (player) return;
     if (!hasFiles) {
       body.innerHTML = `<div class="bm-empty"><strong>按镜号匹配本集视频</strong>
+        <p>匹配范围为本集全部 ${shots.length} 镜，不限于分镜表里已勾选的镜头。</p>
         <p>选择一个目录，或一次选择多个 H.264 MP4 文件。每段最多 128 MiB。</p>
         <div><code>01.mp4</code> <code>第2镜.mp4</code> <code>EP${episode.seq}_Shot003_v2.mp4</code></div>
         <p>重号、时长偏差大或已有视频作业的镜头，留给你确认。</p></div>`;
@@ -260,6 +262,7 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
       const entry = entries.find(e => e.result?.job_id === Number(bmReview));
       const shot = shots.find(s => s.seq === entry?.seq);
       if (!shot) return;
+      rememberReel(project.id, episode.id, shots, entries);
       release();
       gotoEntry({ module: 'shot', project_id: project.id, episode_id: episode.id,
         shot_id: shot.id, job_id: Number(bmReview), focus: 'review' });

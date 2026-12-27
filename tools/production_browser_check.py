@@ -25,8 +25,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import navigation_contract as navigation
 import model_center_browser_check as mc
+import navigation_contract as navigation
 import proto_cdp_check as P
 
 BASE = mc.BASE
@@ -223,6 +223,13 @@ def click_when_ready(cdp, selector):
         P.click(cdp, selector)
 
 
+def require_rendered(cdp, selector):
+    """路由完成不代表异步面板已经挂载。等实际节点，保留后续内容断言。"""
+    if wait_for(cdp, f"Boolean(document.querySelector({json.dumps(selector)}))") is not True:
+        context = P.eval_js(cdp, "[location.hash,document.querySelector('#view-root')?.innerText.slice(0,150)]")
+        raise AssertionError((f"未等到 {selector}", context))
+
+
 def check_asset_focus(cdp, data):
     shot = data["shots"][0]["id"]
     mc.go(cdp, f"{BASE}/#assets")
@@ -417,7 +424,7 @@ def check_timeline_render(cdp, data):
     ep = data["episode"]["id"]
     shots = data["shots"]
     fixture = {
-        "id": comp_id, "episode_id": ep, "version": 1, "episode_seq": 1,
+        "id": comp_id, "project_id": data["project"]["id"], "episode_id": ep, "version": 1, "episode_seq": 1,
         "status": "succeeded", "artifact_url": f"/api/jobs/{data['good_job']['id']}/artifacts/0",
         "total_duration_ms": 3000, "shot_count": 3, "duration_ms": 3000,
         "timeline": {"shots": [{"shot_id": shot["id"], "seq": index + 1,
@@ -456,6 +463,10 @@ def check_timeline_render(cdp, data):
               && document.querySelector('.cp-multitrack').textContent.includes('1 条音频时长待确认');
           })()"""))
     P.click(cdp, '.cp-track-seg.sub')
+    assert wait_for(cdp, """(() => {
+        const film=document.querySelector('.cp-video');
+        return !!film?.readyState && !film.seeking && Math.abs(film.currentTime-0.7)<0.15;
+    })()""") is True, "字幕对应画面尚未定位"
     check("点击字幕从对应位置播放，390px 页面无横向溢出",
           P.eval_js(cdp, """Math.abs(document.querySelector('.cp-video').currentTime - 0.7) < 0.15
             && document.documentElement.scrollWidth <= window.innerWidth"""))
@@ -525,6 +536,7 @@ def main():
 
         # ---------- 导航与上下文 ----------
         mc.go(cdp, f"{BASE}/#projects")
+        assert wait_for(cdp, "document.readyState==='complete' && !!document.querySelector('.nav-section-t')"), "项目侧栏未就绪"
         titles = P.eval_js(cdp, "[...document.querySelectorAll('.nav-section-t')]"
                                 ".map(e => e.textContent)")
         check("侧栏按五组排（工作台／创作准备／生产执行／质量与交付／平台能力）",
@@ -556,9 +568,9 @@ def main():
         nav_anim = cdp.eval("""(async () => {
           const wait = (ms) => new Promise(r => setTimeout(r, ms));
           const toggle = document.getElementById('sidebar-toggle');
-          const wasDock = document.documentElement.dataset.sidebar === 'dock';
-          if (wasDock && toggle) {
-            // 桌面默认进入 dock 浮卡模式（.nav-sub 视觉收起 height:0），
+          const wasCompact = document.documentElement.dataset.sidebar === 'compact';
+          if (wasCompact && toggle) {
+            // 紧凑常驻栏（.nav-sub 视觉收起 height:0），
             // 切到固定展开（pinned）态验证内联二级菜单的插值过渡，测完复原。
             toggle.click();
             await wait(120);
@@ -569,19 +581,31 @@ def main():
             const item = at('assets'), plain = at('projects');
             const sub = item && item.nextElementSibling;
             if (!sub || !plain) return 'no-sub';
-            const sample = async (ms) => {
+            // 路由在异步加载后才更新 aria-current。点击立即采样，路由选中后仍采满 700ms。
+            const sample = async (button) => {
               const vals = [];
               const iv = setInterval(
                 () => vals.push(Math.round(sub.getBoundingClientRect().height)), 16);
-              await wait(ms); clearInterval(iv); return vals;
+              const start=performance.now();
+              try {
+                button.click();
+                while (button.getAttribute('aria-current') !== 'page') {
+                  if (performance.now()-start>5000) throw Error('路由未选中 '+button.dataset.v);
+                  await wait(16);
+                }
+                await wait(700);
+                return vals;
+              } finally {
+                clearInterval(iv);
+              }
             };
             plain.click(); await wait(500);
             const closed = Math.round(sub.getBoundingClientRect().height);
             const visClosed = getComputedStyle(sub).visibility;
-            item.click(); const up = await sample(700);
+            const up = await sample(item);
             const opened = Math.round(sub.getBoundingClientRect().height);
             const visOpen = getComputedStyle(sub).visibility;
-            plain.click(); const down = await sample(700);
+            const down = await sample(plain);
             const top = Math.max(...up, ...down);
             return JSON.stringify({
               closed, opened, top,
@@ -591,7 +615,7 @@ def main():
               prop: getComputedStyle(sub).transitionProperty,
             });
           } finally {
-            if (wasDock && toggle && document.documentElement.dataset.sidebar !== 'dock') {
+            if (wasCompact && toggle && document.documentElement.dataset.sidebar !== 'compact') {
               toggle.click();
               await wait(120);
             }
@@ -631,18 +655,26 @@ def main():
 
         # ---------- 项目生产工作台 ----------
         mc.go(cdp, f"{BASE}/#production")
+        assert wait_for(cdp, """location.hash.startsWith('#production') && document.readyState==='complete' &&
+            !!document.querySelector('#view-root table[data-records=stages] tbody tr')"""), "本集阶段表未就绪"
         rows = P.eval_js(cdp, "document.querySelectorAll('#view-root table tbody tr').length")
         # 九阶段 9 行 ＋ 各集进度按集数加行；这里只验阶段表本身
         stage_rows = P.eval_js(cdp, """(() => {
-          const card = [...document.querySelectorAll('#view-root .card')]
-            .find(c => c.textContent.includes('这一集的生产阶段'));
-          return card ? card.querySelectorAll('tbody tr').length : 0; })()""")
+          const table = document.querySelector('#view-root table[data-records=stages]');
+          return table ? table.querySelectorAll('tbody tr').length : 0; })()""")
         check("九阶段一次列全", stage_rows == 9, f"{stage_rows} 行（总 {rows} 行含各集表）")
         head = P.eval_js(cdp, "[...document.querySelectorAll('.mc-strip .st')]"
                               ".map(e => e.textContent.replace(/\\s+/g,' ').trim())")
-        check("概览四个数是现算的（与接口同一份）", len(head or []) >= 4,
-              " | ".join(head or [])[:120])
         stats = api(f"/api/projects/{data['project']['id']}/production?episode_id={ep_id}", token)
+        overview = stats["overview"]
+        current = overview["current"]
+        percent = overview['progress']
+        if float(percent).is_integer():
+            percent = int(percent)
+        expected = [f"总集数 {overview['episodes']}", f"已交付 {overview['delivered_episodes']} {percent}%",
+                    f"当前集 第 {current['seq']} 集", f"本集有片 {current['videos_succeeded']} / {current['shots']} 镜"]
+        check("概览四个数是现算的（与接口同一份）", head == expected,
+              f"{head} 对照接口 {expected}")
         check("阶段顺序与键名和后端一致",
               [s["key"] for s in stats["board"]["stages"]]
               == ["script", "parse", "assets", "storyboard", "video",
@@ -660,7 +692,7 @@ def main():
           const tr=[...document.querySelectorAll('#view-root tbody tr')]
             .find(r => r.textContent.includes('分镜制作'));
           tr.querySelector('[data-goto]').click(); })()""")
-        time.sleep(1.4)
+        require_rendered(cdp, "#view-root [data-shot-wb]")
         check("点阶段「进入」跳到创作中心·分镜",
               P.has(cdp, "#view-root [data-shot-wb]") or "分镜" in (
                   P.eval_js(cdp, "document.querySelector('.page-head h1')?.textContent") or ""),
@@ -668,6 +700,8 @@ def main():
 
         # ---------- 镜头工作台 ----------
         mc.go(cdp, f"{BASE}/#shot/0/a{shot_id}")
+        assert wait_for(cdp, f"""location.hash==='#shot/0/a{shot_id}' && document.readyState==='complete' &&
+            !!document.querySelector('.shot-desk #sw-edit')"""), "目标镜头工作台未挂载"
         sections = P.eval_js(cdp, "[...document.querySelectorAll('#view-root .card-head h2')]"
                                   ".map(e => e.textContent.trim())")
         check("镜头工作台八段齐全", len(sections or []) == 8, "／".join(sections or []))
@@ -727,9 +761,9 @@ def main():
 
         # ---------- 成片中心：合成前检查 ----------
         mc.go(cdp, f"{BASE}/#composition")
-        P.eval_js(cdp, "(() => { const b=document.querySelector('[data-new-comp]');"
-                       "if (b) b.click(); })()")
-        time.sleep(1.8)
+        click_when_ready(cdp, "[data-new-comp]")
+        assert wait_for(cdp, """document.querySelector('#cp-pre')?.textContent.includes('阻塞') &&
+          !document.querySelector('[data-cp-ok]')?.disabled"""), "未收到本集阻塞预检结果"
         check("新建成片弹窗里有合成前检查",
               P.has(cdp, "#cp-pre") and P.eval_js(
                   cdp, "document.querySelector('#cp-pre').textContent.length") > 4,
@@ -745,11 +779,14 @@ def main():
         # 抽屉每两秒会被列表重绘收回去一次，所以按"点→读→再点"最多试四次：
         # 读到的必须是人在真界面上真能看到的那一屏，不是 DOM 里的一份影子。
         mc.go(cdp, f"{BASE}/#generate")
+        require_rendered(cdp, "#gen-rows tr[data-job]")
         drawer = ""
         for _ in range(4):
             P.eval_js(cdp, "(() => { const tr = document.querySelector('tr[data-job]');"
                            " if (tr) tr.click(); })()")
-            time.sleep(0.8)
+            if not wait_for(cdp, """!!document.querySelector('#gen-drawer:not([hidden]) #gen-drawer-body')
+                && document.querySelector('#gen-drawer-body').innerText.includes('为什么这样')""", timeout=0.8):
+                continue
             drawer = P.text_of(cdp, "#gen-drawer-body") or ""
             if "为什么这样" in drawer:
                 break
@@ -790,6 +827,14 @@ def main():
         check("种下的那条作业真成功了（清单要有可审对象）",
               api(f"/api/jobs/{good_id}", token).get("status") == "succeeded")
         mc.go(cdp, f"{BASE}/#review/1")
+        # 文档 complete 时 /job-reviews 仍可能未返回。先确认本轮目标作业已挂载，
+        # 再量样式和打开详情，避免在空视图上点击后把清单、签字一并误报。
+        open_job = f'[data-open-job="{good_id}"]'
+        if not wait_for(cdp, f"""(() => {{
+          const button = document.querySelector({json.dumps(open_job)});
+          return location.hash === '#review/1' && !!button?.getClientRects().length && !button.disabled;
+        }})()"""):
+            raise AssertionError(f"审核队列未挂载可点击的作业 #{good_id}")
         # 说明行的样式得真的落到元素上。`p.modal-meta` 那条规则原来带 `.modal-body`
         # 一层，卡片里用同一个类名拿不到样式，`<p>` 落回正文的 13px＋继承色（白），
         # 于是这行本该是灰的小字在审核中心比正文还亮。这类"类名写了、样式没落"
@@ -808,7 +853,7 @@ def main():
         })()""")
         check("卡片里的说明行拿到的是摘要行样式（不是默认的白正文）",
               str(meta_style).startswith("12px|灰|"), str(meta_style))
-        P.click(cdp, f'[data-open-job="{good_id}"]')
+        P.click(cdp, open_job)
         time.sleep(1.6)
         detail = P.text_of(cdp, "#job-review-detail") or ""
         check("打开作业后看得见质量清单", "质量清单" in detail, detail[:60])
@@ -853,7 +898,7 @@ def main():
 
         # ---------- 音频能力状态透明化（P1 第 8 项）----------
         mc.go(cdp, f"{BASE}/#audio/0")
-        time.sleep(1.2)
+        require_rendered(cdp, ".audio-cap-panel summary")
         audio_text = P.text_of(cdp, "#view-root") or ""
         check("音频可见能力统计和导入入口", "生成能力" in audio_text and "可提交" in audio_text, audio_text[:100])
         P.click(cdp, ".audio-cap-panel summary")
@@ -872,21 +917,21 @@ def main():
 
         # ---------- 问题定位到具体那一镜（任务书 §7.2／§12.1）----------
         mc.go(cdp, f"{BASE}/#composition")
-        P.click(cdp, "[data-new-comp]") if P.has(cdp, "[data-new-comp]") else None
-        time.sleep(0.8)
+        click_when_ready(cdp, "[data-new-comp]")
+        require_rendered(cdp, "#cp-modal [data-goto]")
         jump = P.eval_js(cdp, "(() => [...document.querySelectorAll('#cp-modal [data-goto]')]"
                                ".map(b => b.textContent.trim()))()")
         check("合成前检查的阻塞项带着「去这一镜」", isinstance(jump, list) and "去这一镜" in jump,
               str(jump)[:80])
         P.eval_js(cdp, """(() => { const b = [...document.querySelectorAll('#cp-modal [data-goto]')]
           .find(x => x.textContent.includes('去这一镜')); if (b) b.click(); })()""")
-        time.sleep(1.6)
+        require_rendered(cdp, "#sw-edit")
         after = P.eval_js(cdp, "location.hash")
         check("点「去这一镜」后弹窗收掉并落到那一镜的工作台",
               str(after).startswith("#shot/0/a") and P.has(cdp, "#view-root .card"),
               f"hash={after}")
         mc.go(cdp, f"{BASE}/#review/1")
-        time.sleep(1.0)
+        require_rendered(cdp, "[data-goto-shot]")
         rows = P.eval_js(cdp,
                          "(() => Array.from(document.querySelectorAll("
                          "'[data-goto-shot]')).map((b) => b.dataset.gotoShot))()")
@@ -895,7 +940,7 @@ def main():
         if isinstance(rows, list) and rows:
             P.eval_js(cdp, "(() => { const b = document.querySelector('[data-goto-shot]');"
                            " if (b) b.click(); })()")
-            time.sleep(1.6)
+            require_rendered(cdp, "#sw-review-target")
             check("从审核页跳过去确实打开了那一镜的工作台",
                   P.eval_js(cdp, "location.hash").endswith(f"a{rows[0]}")
                   and P.has(cdp, "#sw-review-target") and P.has(cdp, ".sw-other-sections"),
@@ -903,10 +948,8 @@ def main():
 
         # ---------- 产线：发起弹窗与节点失败都读同一份 ----
         mc.go(cdp, f"{BASE}/#pipeline")
-        time.sleep(1.4)
-        P.eval_js(cdp, "(() => { const b = document.querySelector('[data-new-run]');"
-                       " if (b) b.click(); })()")
-        time.sleep(0.5)
+        click_when_ready(cdp, "[data-new-run]")
+        require_rendered(cdp, "#pl-ep option")
         pick = lambda ep_id: P.eval_js(
             cdp, f"""(() => {{ const el = document.querySelector('#pl-ep'); if (!el) return 'NO';
               el.value = String({ep_id}); el.dispatchEvent(new Event('change'));
@@ -933,17 +976,14 @@ def main():
               disabled4 is False)
         P.eval_js(cdp, """(() => { const b = [...document.querySelectorAll('#pl-pre [data-goto]')]
           .find(x => x.textContent.includes('去这一镜')); if (b) b.click(); })()""")
-        time.sleep(1.8)
+        require_rendered(cdp, "#sw-edit")
         jumped = str(P.eval_js(cdp, "location.hash"))
         check("点弹窗里的「去这一镜」先收弹窗再落到那一镜",
               jumped.startswith("#shot/0/a") and jumped.endswith(str(data["bare_shot"]["id"])),
               f"hash={jumped}")
         mc.go(cdp, f"{BASE}/#pipeline")
-        time.sleep(1.4)
-        P.eval_js(cdp, f"""(() => {{ const b =
-          document.querySelector('[data-open-run="{data["run"]["id"]}"]');
-          if (b) b.click(); }})()""")
-        time.sleep(2.2)
+        click_when_ready(cdp, f'[data-open-run="{data["run"]["id"]}"]')
+        require_rendered(cdp, ".pl-diag .chip")
         detail_text = P.text_of(cdp, "#view-root") or ""
         check("运行详情里失败那一格给的是七字段目录",
               "这一格为什么停在这里" in detail_text and "建议做法" in detail_text,
@@ -956,7 +996,8 @@ def main():
 
         # ---------- P2 生产统计（项目工作台页内，不新增菜单） ----------
         mc.go(cdp, f"{BASE}/#production")
-        time.sleep(1.4)
+        assert wait_for(cdp, """[...document.querySelectorAll('#view-root .card h2')].some(
+            h=>h.textContent.includes('生产统计') && h.closest('.card')?.querySelector('table'))""") is True, "生产统计表未就绪"
         pid = data["project"]["id"]
         ep_id = data["episode"]["id"]
         stats = api(f"/api/projects/{pid}/production?episode_id={ep_id}",
@@ -1000,6 +1041,7 @@ def main():
                   [...card.querySelectorAll('th')].map((t) => t.textContent.trim()).join('/'),
                   (card.querySelector('p.hint') || {}).textContent || ''];
         })()""")
+        assert isinstance(team_texts, list) and len(team_texts) == 3, ("生产统计缺少协作读数", team_texts)
         check("协作读数就在统计那张卡里（不另开页面），且表头写清数的是提交与签字",
               isinstance(team_texts, list) and "提交" in str(team_texts[1])
               and "签字" in str(team_texts[1]), str(team_texts[1])[:70])
@@ -1102,8 +1144,8 @@ def main():
                    f"?episode_id={data['episode']['id']}",
                    token).get("output_plan") or {}
         mc.go(cdp, f"{BASE}/#composition")
-        P.click(cdp, "[data-new-comp]") if P.has(cdp, "[data-new-comp]") else None
-        time.sleep(1.4)
+        click_when_ready(cdp, "[data-new-comp]")
+        assert wait_for(cdp, """!!document.querySelector('#cp-pre')?.textContent.includes('阻塞')""") is True, "未收到签齐后预检"
         modal = P.text_of(cdp, "#cp-modal") or ""
         check("签齐后合成前检查不再阻塞（界面与服务端同结论）",
               "阻塞 0" in modal,
@@ -1123,6 +1165,7 @@ def main():
             cdp.cmd("Emulation.setDeviceMetricsOverride", width=380, height=760,
                     deviceScaleFactor=1, mobile=True)
             mc.go(cdp, f"{BASE}/{hash_}")
+            require_rendered(cdp, "table[data-records=stages] tbody tr" if hash_ == "#production" else "#sw-edit")
             overflow = P.eval_js(cdp, "document.documentElement.scrollWidth - window.innerWidth")
             check(f"{name} 380px 无横向溢出", int(overflow or 0) <= 0, f"溢出 {overflow}px")
             cdp.cmd("Emulation.clearDeviceMetricsOverride")

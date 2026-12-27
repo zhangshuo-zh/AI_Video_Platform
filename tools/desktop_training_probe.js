@@ -215,7 +215,11 @@ window.probePreparation = async (args,name,mode) => {
     check(q('.ls-meter').textContent.includes('0.1975')&&q('.ls-meter').textContent.includes('待对账'),'整轮金额不按步数重复计');
     q(point(100)+' details').open=false;
   } else if(name==='library'){
-    await click('[data-op=models]');await wait('[data-lora-list]');await click('[data-lora-list]');
+    await click('[data-op=models]');await wait('[data-lora-list]');
+    await wait('[data-version="v'+args.jid+'-200"]');
+    check(q('[data-lora-list]').getAttribute('aria-expanded')==='true','版本库直达展开当前项目');
+    await click('[data-lora-list]');check(!visible(q('[data-lora-library]')),'收起版本不遮挡选型');
+    await click('[data-lora-list]');
     await wait('[data-version="v'+args.jid+'-200"]');
   } else if(name==='draft'){
     await click('[data-version="v'+args.jid+'-200"]');

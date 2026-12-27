@@ -1,0 +1,129 @@
+/* 生成中心任务队列与详情，沿用工作区主题。 */
+.gen-view .gen-worker {
+  gap:9px;cursor:pointer;border-radius:10px;color:var(--take-signal);
+  border-color:var(--line);background:var(--panel);font:var(--ui-dense);font-weight:600;min-height:34px
+}
+.gen-view .gen-worker:hover { background:var(--take-tint) }
+.gen-view #gen-worker { font-size:12px;font-weight:500;color:var(--ink-2);border-right:1px solid var(--line);padding-right:9px }
+.gen-view .gen-alerts { grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:9px }
+.gen-view .gen-alert {
+  display:grid;grid-template-columns:auto 1fr auto;gap:7px 12px;
+  padding:9px 12px;align-content:center;border-radius:12px
+}
+.gen-view .gen-alert .chip { justify-self:start }
+.gen-view .gen-alert > span:nth-child(2){font-weight:500}
+.gen-view .gen-alert .btn {justify-self:end}
+.gen-view .gen-alerts:has(>:nth-child(4)) {max-height:clamp(148px,21vh,260px);overflow:auto;scrollbar-width:thin}
+.gen-view :is(.task-log-link,.task-reason) {
+  display:block;padding:0;background:transparent;border:0;cursor:pointer;font:inherit;font-size:12px;
+  text-align:left;line-height:1.5;color:var(--ink-2);margin-top:2px
+}
+.gen-view .task-reason {color:var(--bad);white-space:nowrap;text-overflow:ellipsis;max-width:min(105px,100%);overflow:hidden}
+.gen-view :is(.task-log-link,.task-reason):hover {text-decoration:underline;text-underline-offset:3px}
+.gen-view .task-stage {display:grid;gap:4px;color:var(--take-signal);font-weight:590;font-variant-numeric:tabular-nums;line-height:1.45}
+.gen-view .task-stage.stale {color:var(--warn)}
+.gen-view .task-meter {display:block;height:5px;background:color-mix(in srgb,currentColor 13%,var(--panel));border-radius:6px;overflow:hidden}
+.gen-view .task-meter i {display:block;background:currentColor;height:100%;border-radius:inherit}
+.gen-view .task-log-link .task-meter {min-width:70px}
+.gen-view [data-retry][aria-busy=true] {opacity:.7;cursor:progress}
+.gen-view .gen-table td:nth-last-child(3){font-variant-numeric:tabular-nums}
+.gen-view .gen-table td:has(.task-log-link) [data-job-status]{font-weight:550}
+.gen-view .gen-table .task-log-link .task-stage{white-space:normal;max-width:120px}
+.gen-view .gen-table .task-log-link .task-stage.stale{max-width:138px}
+#gen-drawer .drawer-panel {width:min(640px,100%)}
+#gen-drawer .drawer-head {align-items:center}
+#gen-drawer .drawer-head h2 {font-size:19px;font-weight:660}
+#gen-drawer-sub {display:flex;gap:5px 9px;align-items:center;flex-wrap:wrap}
+#gen-drawer-sub .t-dim {font-size:13px;font-weight:500;overflow-wrap:anywhere}
+#gen-drawer .drawer-body {scrollbar-width:thin;padding-top:14px;overflow-anchor:none}
+#gen-drawer [data-task-area] {outline:none;min-width:0;overflow-wrap:anywhere;display:flow-root}
+#gen-drawer [data-task-area]+[data-task-area] {padding-top:10px;margin-top:14px;border-top:1px solid var(--line)}
+#gen-drawer .task-nav {display:flex;flex:none;align-items:center;gap:4px;background:var(--panel);padding:6px 16px;border-bottom:1px solid var(--line)}
+#gen-drawer .task-nav[hidden]{display:none}
+#gen-drawer .task-nav button {flex:1;border:0;background:none;font:inherit;font-size:14px;cursor:pointer;min-height:36px;
+  font-weight:560;color:var(--ink-2);border-radius:8px;padding:0}
+#gen-drawer .task-nav button:is(:hover,:focus-visible,[aria-current]) {background:var(--take-tint);color:var(--take-signal)}
+#gen-drawer .task-nav button[aria-current]{font-weight:680}
+#gen-drawer .task-banner {
+  --tone:var(--take-signal);background:linear-gradient(120deg,color-mix(in srgb,var(--tone) 11%,var(--panel)),var(--panel));
+  border-radius:13px;border:1px solid color-mix(in srgb,var(--tone) 24%,var(--panel));
+  margin-bottom:12px;padding:13px 16px;display:grid;gap:7px;color:var(--tone)
+}
+#gen-drawer .task-banner:is([data-task-state=needs_attention],:has(.stale)) {--tone:var(--warn)}
+#gen-drawer .task-banner strong {font-size:15px;font-weight:650}
+#gen-drawer .task-banner p {font-size:13px;line-height:1.6;margin:0;color:var(--ink-2)}
+#gen-drawer .task-banner .task-stage {font-size:21px;gap:7px}
+#gen-drawer .task-banner .task-meter {height:8px}
+#gen-drawer .drawer-actions {margin-bottom:9px}
+#gen-drawer .drawer-h {font-size:15px;font-weight:650;color:var(--ink);margin:5px 0 10px}
+#gen-drawer .kv-grid {grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:10px}
+#gen-drawer .kv {grid-template-columns:100px minmax(0,1fr);font-size:14px;line-height:1.6}
+#gen-drawer .kv dt {font-size:13px;color:var(--ink-2)}
+#gen-drawer .drawer-err {margin-bottom:10px}
+#gen-drawer .drawer-err b {font-family:inherit;font-size:14px}
+#gen-drawer .task-log-head {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#gen-drawer .task-log-head h3 {margin:0 auto 0 0}
+#gen-drawer [data-follow][aria-pressed=true] {color:var(--take-signal);background:var(--take-tint);border-color:transparent}
+#gen-drawer .log-block {height:auto;max-height:clamp(155px,40dvh,400px);overflow:auto;scrollbar-width:thin;
+  background:#102427;color:#d6f4ea;line-height:1.75;font-size:13px;border:0;border-radius:10px;margin:9px 0 0}
+#gen-drawer [data-log-note] {color:var(--warn);font-size:13px;margin:9px 0}
+#gen-drawer .log-meta {font-size:13px;line-height:1.55;color:var(--ink-2);margin:7px 0}
+@media(max-width:1209px){
+  .gen-view .gen-alert{grid-template-columns:1fr auto;gap:4px 8px}
+  .gen-view .gen-alert .btn{grid-column:2;grid-row:1}
+  .gen-view .gen-alert>span:nth-child(2){grid-column:1/-1;grid-row:2}
+}
+@media(max-width:860px){
+  .gen-view .gen-worker {min-height:40px}
+  .gen-view .gen-alerts{gap:6px}
+  .gen-view .gen-alert {padding:6px 10px;gap:3px}
+  .gen-view .gen-table :is(.task-log-link,.task-reason){min-height:36px;white-space:normal}
+  .gen-view .gen-table .task-log-link .task-meter{min-width:0;width:100%}
+  .gen-view .gen-table .task-log-link{width:100%}
+  #gen-drawer .task-nav{gap:2px;padding:5px 7px}
+  #gen-drawer .task-nav button,#gen-drawer .task-log-head button{min-height:40px}
+}
+@media(max-width:580px){
+  #gen-drawer .kv {grid-template-columns:78px minmax(0,1fr);gap:8px}
+  #gen-drawer .task-banner {padding:10px 12px}
+  #gen-drawer .task-log-head {gap:4px}
+  #gen-drawer .task-log-head h3 {font-size:14px}
+  #gen-drawer .task-log-head .btn {padding-inline:7px}
+  #gen-drawer .task-nav button {font-size:13px}
+  .gen-view .gen-worker {padding-inline:7px;gap:6px}
+  .gen-view #gen-worker {padding-right:6px}
+}
+#gen-stats button[data-queue-filter] {
+  appearance:none;background:none;border:0;cursor:pointer;color:var(--take-signal);font-family:inherit;padding:0;text-align:left
+}
+#gen-stats button[data-queue-filter]:hover {text-decoration:underline;text-underline-offset:4px}
+#gen-drawer .task-banner[data-task-state=failed] {--tone:var(--take-signal)}
+#gen-drawer .drawer-actions [data-retry]:not([aria-busy=true]){color:var(--take-signal);background:var(--take-tint);border-color:transparent}
+@media(min-width:861px){
+  .gen-view .task-log-link{width:105px}
+  .gen-view .task-log-link .task-stage.stale{width:104px}
+  .gen-view .task-stage.stale span:first-child{line-height:1.35}
+}
+@media(min-width:861px) and (max-width:1209px){
+  .gen-view .gen-alerts{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+  .gen-view .gen-alert{padding:7px 11px}
+}
+@media(min-width:680px) and (max-width:860px){
+  .gen-view .gen-alerts{grid-template-columns:repeat(auto-fit,minmax(285px,1fr))}
+}
+@media(max-width:680px){
+  .take.gen-view.view>.page-head{gap:8px;margin-bottom:10px;align-items:center}
+  .take.gen-view.view>.page-head p{font-size:12px;margin:0}
+  .take.gen-view .cq-layout .gen-filters{padding:7px}
+  .gen-view .page-head .right #gen-worker .dot{display:none}
+  .gen-view .page-head .right .gen-worker {font-size:12px;gap:4px;padding-inline:6px}
+  .gen-view .page-head .right .sse-live-badge {padding-inline:6px}
+  .gen-view .page-head .right #gen-worker{padding-right:4px}
+  .gen-view #gen-stats button[data-queue-filter]{align-items:center}
+  .gen-view .gen-alert>span:nth-child(2){font-size:12px;line-height:1.5}
+}
+@media(max-width:360px){
+  .gen-view .page-head .right .sse-live-badge .sse-dot{display:none}
+  .gen-view .page-head .right .sse-live-badge{font-size:12px}
+  .gen-view .page-head .right #gen-worker{border:none}
+}

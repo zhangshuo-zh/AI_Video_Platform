@@ -29,7 +29,11 @@ function charCount(text) {
   const value = String(text || '');
   let end = value.length;
   while (end && value[end - 1] === '\n') end--;
-  return end;
+  let count = end;
+  // 仅遇到代理对才校正，避免长稿每次输入都创建字符数组。
+  const pair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+  while (pair.exec(value)) count--;
+  return count;
 }
 
 function bindRenameEpisodeModal(root, triggerSelector, resolveEpisodeId, onRenamed) {

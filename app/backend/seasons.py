@@ -302,7 +302,9 @@ def retry_failed(season_id: int, user_id: int | None) -> dict:
                 skipped_rejected += 1
                 continue
             try:
-                pipeline.retry_node(int(node["id"]), user_id)
+                # 单集可能在批次扫描之后已单独重试，即使它再次失败也应先让用户核对。
+                pipeline.retry_node(int(node["id"]), user_id,
+                                    expected_retry_count=int(node["retry_count"] or 0))
                 retried += 1
             except pipeline.PipelineConflict as exc:
                 problems.append(str(exc))

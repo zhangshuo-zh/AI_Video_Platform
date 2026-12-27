@@ -4,11 +4,15 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import sqlite3
+from typing import Literal
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 import access
+import backup
+from repositories import settings_history
 import diskplan
 import sysres
 from deps import require_permission, require_user
@@ -149,6 +153,45 @@ def system_gc_execute(
     """安全清理未钉住、非最新成功且未签字的历史废片产物。"""
     if payload.project_id is not None:
         access.ensure(user, payload.project_id, "write")
-    res = diskplan.gc_execute(project_id=payload.project_id, job_ids=payload.job_ids)
+    if payload.job_ids is None:
+        raise HTTPException(422, "请明确指定待清理作业，空请求不会清理全部文件")
+    res = diskplan.gc_execute(project_id=payload.project_id, job_ids=payload.job_ids, proofs=payload.proofs)
+    settings_history.note(user["id"], "gc", str(len(payload.job_ids)))
     sysres.invalidate_cache()
     return GcExecuteOut(**res)
+
+
+@router.get("/system/backups", response_model=dict)
+def backups(_=Depends(require_permission("system:config"))) -> dict:
+    try:
+        return backup.inventory()
+    except (RuntimeError, OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "暂时无法读取备份，请检查本机备份目录与磁盘。") from exc
+
+
+@router.post("/system/backups/database", response_model=dict)
+def snapshot_database(user=Depends(require_permission("system:config"))) -> dict:
+    try:
+        data = backup.snapshot_database()
+    except (RuntimeError, OSError, sqlite3.Error) as exc:
+        raise HTTPException(409, "未能创建快照，请检查磁盘余量、目录权限和正在执行的备份。") from exc
+    settings_history.note(user["id"], "snapshot_create", data["id"].partition(".")[2])
+    return data
+
+
+@router.post("/system/backups/{key}/verify", response_model=dict)
+def verify_backup(key: str, user=Depends(require_permission("system:config"))) -> dict:
+    try:
+        report = backup.verify_managed(key)
+    except (OSError, ValueError, RuntimeError, TypeError, sqlite3.Error, OverflowError) as exc:
+        settings_history.note(user["id"], "snapshot_invalid", "-")
+        raise HTTPException(422, "校验未通过。请检查快照是否齐全、校验文件与数据库是否匹配，勿用于恢复。") from exc
+    settings_history.note(user["id"], "snapshot_verify", key.partition(".")[2])
+    return report
+
+
+@router.get("/system/operations", response_model=dict)
+def operations(request: Request, source: Literal["settings", "config"] = "settings",
+               before_id: int | None = Query(None, gt=0, le=2**53-1),
+               _=Depends(require_permission("system:config"))) -> dict:
+    return settings_history.page(source, before_id, "user:read" in request.state.permissions)

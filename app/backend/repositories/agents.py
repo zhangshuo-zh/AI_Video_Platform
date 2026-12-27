@@ -23,6 +23,13 @@ import json
 import sqlite3
 
 from db import get_conn
+from repositories.reviews import AGENT_ACTION, AGENT_ACTION_ANCHOR
+
+# 只投影当前参数版本的执行签字。四列唯一键保证每步至多一行。
+_DECISION_JOIN = """LEFT JOIN review_item a
+    ON a.target_kind = ? AND a.target_id = s.id
+    AND a.base_version = s.args_hash AND a.anchor = ?"""
+_DECISION_PARAMS = (AGENT_ACTION, AGENT_ACTION_ANCHOR)
 
 # 步骤状态。`ready` 不在这里——它是"pending ＋ 前面都到了终态"的现算结果，
 # 存下来就等于把流程位置写成了两份。
@@ -74,11 +81,14 @@ class AgentRepository:
             return conn.execute("SELECT * FROM agent_run WHERE id = ?",
                                 (run_id,)).fetchone()
 
-    def list_by_project(self, project_id: int, limit: int = 50) -> list[sqlite3.Row]:
+    def list_by_project(self, project_id: int, limit: int = 50, *,
+                        before_id: int | None = None) -> list[sqlite3.Row]:
         with get_conn() as conn:
             return conn.execute(
-                "SELECT * FROM agent_run WHERE project_id = ? "
-                "ORDER BY id DESC LIMIT ?", (project_id, int(limit))).fetchall()
+                "SELECT * FROM agent_run WHERE project_id = ? AND id < ? "
+                "ORDER BY id DESC LIMIT ?",
+                (project_id, before_id if before_id is not None else 2**63 - 1,
+                 int(limit))).fetchall()
 
     def recent(self, project_ids: list[int], limit: int = 30) -> list[sqlite3.Row]:
         """首页/概览用的"我看得见的项目"最近运行。
@@ -237,8 +247,10 @@ class AgentRepository:
 
     def steps(self, run_id: int) -> list[sqlite3.Row]:
         with get_conn() as conn:
-            return conn.execute("SELECT * FROM agent_step WHERE run_id = ? "
-                                "ORDER BY seq", (int(run_id),)).fetchall()
+            return conn.execute(
+                f"SELECT s.*, a.decision FROM agent_step s {_DECISION_JOIN} "
+                "WHERE s.run_id = ? ORDER BY s.seq",
+                (*_DECISION_PARAMS, int(run_id))).fetchall()
 
     def steps_for_runs(self, run_ids: list[int]) -> dict[int, list[sqlite3.Row]]:
         """一次取回多条运行的步骤，按 run_id 分组（仍是 seq 顺序）。
@@ -253,8 +265,9 @@ class AgentRepository:
         marks = ",".join("?" for _ in ids)
         with get_conn() as conn:
             rows = conn.execute(
-                f"SELECT * FROM agent_step WHERE run_id IN ({marks}) "
-                "ORDER BY run_id, seq", ids).fetchall()
+                f"SELECT s.*, a.decision FROM agent_step s {_DECISION_JOIN} "
+                f"WHERE s.run_id IN ({marks}) ORDER BY s.run_id, s.seq",
+                (*_DECISION_PARAMS, *ids)).fetchall()
         grouped: dict[int, list[sqlite3.Row]] = {i: [] for i in ids}
         for row in rows:
             grouped[int(row["run_id"])].append(row)
@@ -347,20 +360,41 @@ class AgentRepository:
                  STEP_PENDING, STEP_AWAITING, STEP_APPROVED))
             return cursor.rowcount
 
-    def awaiting_steps(self, project_ids: list[int],
-                       limit: int = 50) -> list[sqlite3.Row]:
-        """审批页那一列：看得见的项目里、正在等人的步骤。"""
-        ids = [int(p) for p in (project_ids or [])]
-        if not ids:
+    def awaiting_counts(self, project_ids: list[int]) -> tuple[int, int]:
+        """同一批待批行上计算队列总数、当前仍可签且未签的条数。"""
+        if not project_ids:
+            return 0, 0
+        marks = ",".join("?" for _ in project_ids)
+        with get_conn() as conn:
+            row = conn.execute(
+                f"""SELECT count(*) AS total,
+                           count(CASE WHEN a.decision IS NULL AND r.finished_at IS NULL
+                                AND (s.approval_expires_at IS NULL OR s.approval_expires_at = ''
+                                     OR (datetime(s.approval_expires_at) = s.approval_expires_at
+                                         AND s.approval_expires_at > datetime('now','localtime')))
+                                THEN 1 END) AS needs_signature
+                      FROM agent_step s JOIN agent_run r ON r.id = s.run_id
+                      {_DECISION_JOIN}
+                     WHERE s.status = ? AND r.project_id IN ({marks}) AND r.cancelled = 0""",
+                (*_DECISION_PARAMS, STEP_AWAITING, *project_ids)).fetchone()
+        return row["total"], row["needs_signature"]
+
+    def awaiting_steps(self, project_ids: list[int], limit: int = 50, *,
+                       before_id: int | None = None) -> list[sqlite3.Row]:
+        """按步骤游标读出审批队列，带上所属运行，避免逐条再查。"""
+        if not project_ids:
             return []
-        marks = ",".join("?" for _ in ids)
+        marks = ",".join("?" for _ in project_ids)
         with get_conn() as conn:
             return conn.execute(
-                f"""SELECT s.* FROM agent_step s
-                      JOIN agent_run r ON r.id = s.run_id
+                f"""SELECT s.*, r.goal, r.project_id, r.episode_id, r.model_snapshot_json,
+                           r.paused, a.decision
+                      FROM agent_step s JOIN agent_run r ON r.id = s.run_id
+                      {_DECISION_JOIN}
                      WHERE s.status = ? AND r.project_id IN ({marks}) AND r.cancelled = 0
-                     ORDER BY s.id DESC LIMIT ?""",
-                (STEP_AWAITING, *ids, int(limit))).fetchall()
+                       AND s.id < ? ORDER BY s.id DESC LIMIT ?""",
+                (*_DECISION_PARAMS, STEP_AWAITING, *project_ids,
+                 before_id if before_id is not None else 2**63 - 1, int(limit))).fetchall()
 
     # ---------- 事件 ----------
     def add_event(self, event_type: str, *, run_id: int | None = None,
@@ -388,17 +422,18 @@ class AgentRepository:
                 "SELECT * FROM agent_event WHERE run_id = ? ORDER BY id DESC LIMIT ?",
                 (int(run_id), int(limit))).fetchall()
 
-    def recent_events(self, limit: int = 20) -> list[sqlite3.Row]:
-        """概览页那一张"最近事件"。倒序取，最新在上——与产线事件时间线同一口径。
-
-        可见性不在这里筛：这一张表只出现在「智能体中心」的概览里，
-        而那一页要 `system:config`；将来若要放进首页，
-        得先按项目裁（与 `/api/worker/status` 那一刀同法），别在这一句里偷懒。
-        """
+    def recent_events(self, project_ids: list[int], limit: int = 20) -> list[sqlite3.Row]:
+        """和概览统计用同一项目范围，先筛可见事件再取最近记录。"""
+        if not project_ids:
+            return []
+        marks = ",".join("?" for _ in project_ids)
         with get_conn() as conn:
             return conn.execute(
-                "SELECT * FROM agent_event ORDER BY id DESC LIMIT ?",
-                (int(limit),)).fetchall()
+                f"""SELECT e.* FROM agent_event e
+                      JOIN agent_run r ON r.id = COALESCE(e.run_id,
+                           (SELECT run_id FROM agent_step WHERE id = e.step_id))
+                     WHERE r.project_id IN ({marks}) ORDER BY e.id DESC LIMIT ?""",
+                (*project_ids, int(limit))).fetchall()
 
     # ---------- 内部 ----------
     def _conn_get(self, conn, run_id: int) -> sqlite3.Row:

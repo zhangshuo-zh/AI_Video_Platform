@@ -1,13 +1,19 @@
+import { localPosition } from '../workspace/preparation.js';
+import { bindInspector, bindPicker, inspector, picker } from '../workbench-workspace.js';
+import { bindWorkbenchGeneration } from '../workbench-generation.js';
+import { frameUrl } from '../ui/media-url.js';
+import { bindWorkbenchSettings, workbenchSettingsHtml } from './workbench-settings.js';
+import { fieldError } from '../ui/form-feedback.js';
 import { bindShotWorkflow, workflowCard } from '../shot-workflows.js';
 import { basis, gpuUsage } from '../production-cost-view.js';
 import { money, seconds } from '../production-units.js';
 import { bindPlayback, bindRangeMark, restorePosition, seekMedia, versionPosition } from '../media-playback.js';
-import { bindComparison, comparisonHtml, cutToolbar } from '../shot-comparison.js';
+import { bindComparison, comparisonHtml, cutToolbar, stillCandidates } from '../shot-comparison.js';
 import { boundedTrim } from '../cut-player.js';
 import { bindShotMedia, importedMediaLabel, shotMediaDialog } from '../shot-media.js';
 import { lazyModule } from '../lazy-module.js';
 import { artifactPreview, fileChoice, mediaLabel, mediaNotice, mediaPicker, reviewChecklist, reviewSelection,
-  matchesVideoChoice, videoArtifactIndex } from '../review-media.js';
+  matchesMediaChoice, matchesVideoChoice, reviewMediaIndex, snapshotChoice, videoArtifactIndex } from '../review-media.js';
 import { bindMotion, planHtml } from '../motion-workbench.js';
 import { bindContinuity, continuityHtml } from '../shot-continuity.js';
 import { shotQuality } from '../shot-quality.js';
@@ -19,13 +25,15 @@ import { bindFrameCapture, frameCaptureControls } from '../shot-frames.js';
 import { openShotTask, readReworkDraft, reworkPrefill, SHOT_TASK_GROUPS, shotTaskFocus, shotTasks, taskAtCursor, taskCursor } from '../episode-work.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { bindModalDismiss, escapeHtml, mergeShotSpecsToPrompt, run } from '../util.js';
-import { ASSET_KIND_LABELS } from '../enums.js';
+import { bindModalDismiss, escapeHtml, run } from '../util.js';
+import { bindWorkbenchReferences, refsBlock, refsModalHtml } from './workbench-references.js';
 import { getParam, getShotEntry, setShotEntry } from '../navstate.js';
 import { renderView } from '../router.js';
 import { jobLabel, jobTone, publicStatus } from '../validation.js';
 import { gotoEntry } from '../goto.js';
-import { checklistHtml } from './review-checklist.js';
+import { bindChecklistNotes, checklistHtml } from './review-checklist.js';
+import { bindScreen, locateUnchecked } from '../shot-screen.js';
+import { bindScreening, reloadSeat } from '../studio/screen.js';
 import { deskHtml, mountDesk, shotDraft } from '../shot-desk.js';
 import { bindSpliceTasks } from '../splice-tasks.js';
 
@@ -78,7 +86,7 @@ function jobRows(jobs, formalId) {
   return `<div class="table-wrap"><table>
     <thead><tr><th>作业</th><th>状态</th><th>对外</th><th>模型</th><th>产物</th><th>签字</th><th>耗时／成本</th></tr></thead>
     <tbody>${jobs.map((j) => `<tr${j.job_id === formalId ? ' class="on"' : ''}>
-      <td class="mono">#${j.job_id}${j.job_id === formalId ? ' ' + chip('green', '正式') : ''}</td>
+      <td class="mono">${store.can('job:read') ? `<button type="button" class="btn xs" data-task-job="${j.job_id}" title="在生成中心查看任务">#${j.job_id} ↗</button>` : `#${j.job_id}`}${j.job_id === formalId ? ' ' + chip('green', '正式') : ''}</td>
       <td>${jobChip(j)}</td>
       <td><span class="hint">${escapeHtml(publicStatus(j.status))}</span></td>
       <td class="hint">${escapeHtml(j.meter?.workflow || importedMediaLabel(j) || `${j.provider}／${j.model}`)}
@@ -97,13 +105,14 @@ const TRANSITION_LABELS = {
   crossfade: '叠化 (Crossfade)',
   fade_black: '黑场渐变 (Fade Black)',
 };
-const CAMERA_MOVE_OPTIONS = ['固定', '推镜', '拉镜', '摇镜', '移镜', '环绕', '跟随', '升降'];
 
-function frameSrc(val) {
-  const s = String(val || '').trim();
-  if (!s) return '';
-  if (s.startsWith('/') || s.startsWith('http://') || s.startsWith('https://')) return s;
-  return `/files/${s}`;
+function frameImage(val, label) {
+  const url = frameUrl(val);
+  if (url) return `<img loading="lazy" src="${escapeHtml(url)}" alt="${label}">`;
+  if (/^https?:\/\//i.test(val)) {
+    return `<a class="btn sm" target="_blank" rel="noopener noreferrer" href="${escapeHtml(val)}">查看外部${label} ↗</a>`;
+  }
+  return '<span class="hint">请在设定中核对路径</span>';
 }
 
 function fmtMsSec(ms) {
@@ -124,7 +133,7 @@ function previewStageHtml(d, target) {
   const videoIndex = stageVideoIndex(d);
   const still = d.preview.formal_keyframe;
   const reference = s.first_frame_image || s.last_frame_image;
-  const plannedMs = Math.max(1000, Math.round((Number(s.duration) || 5) * 1000));
+  const plannedMs = Math.max(1, Math.round((Number(s.duration) || 5) * 1000));
   const trimIn = Math.max(0, Number(s.trim_in_ms) || 0);
   const trimOut = Math.max(0, Number(s.trim_out_ms) || 0);
   const trans = s.transition || 'cut';
@@ -140,10 +149,10 @@ function previewStageHtml(d, target) {
     </div>
     ${cutToolbar(d, target)}
     ${videoIndex >= 0
-      ? `<video id="sw-stage-player" class="wb-spotlight-player" controls preload="metadata" src="${api.jobArtifactUrl(formal.job_id, videoIndex)}"></video>`
+      ? `<video playsinline aria-label="第 ${s.seq} 镜正式视频" id="sw-stage-player" class="wb-spotlight-player" controls preload="metadata" src="${api.jobArtifactUrl(formal.job_id, videoIndex)}"></video>`
       : formal ? '<div class="wb-spotlight-empty">正式视频文件不可播放。</div>'
       : still ? `<figure class="sd-still">${artifactPreview(still)}<figcaption>已通过的关键帧 #${still.job_id}${mediaLabel(still)} · 仅作画面参考</figcaption></figure>`
-      : reference ? `<figure class="sd-still"><img src="${escapeHtml(frameSrc(reference))}" alt="参考帧"><figcaption>${s.first_frame_image ? '首帧' : '尾帧'}参考图</figcaption></figure>`
+      : reference ? `<figure class="sd-still">${frameImage(reference, '参考帧')}<figcaption>${s.first_frame_image ? '首帧' : '尾帧'}参考图</figcaption></figure>`
       : `<div class="wb-spotlight-empty"><div>
           <svg aria-hidden="true" width="44" height="38" viewBox="0 0 44 38" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
             <rect x="3" y="5" width="38" height="28" rx="4"/><path d="M18 13l10 6-10 6zM9 5v28M35 5v28M3 14h6M3 24h6M35 14h6M35 24h6"/>
@@ -157,7 +166,7 @@ function previewStageHtml(d, target) {
       <div class="wb-trim-bar">
         <span id="sw-trim-readout">入点 ${fmtMsSec(trimIn)} · 出点 ${trimOut > 0 ? fmtMsSec(trimOut) : '至片尾'}</span>
         ${formal ? `<div class="row u-gap-6">
-          ${videoIndex >= 0 ? '<button type="button" class="btn xs" id="sw-trim-play">▶ 试播剪辑段</button>' : ''}
+          ${videoIndex >= 0 ? '<button type="button" class="btn xs" id="sw-trim-play"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-play"/></svg>试播剪辑段</button>' : ''}
           ${frameCaptureControls(d, 'stage', formal)}
         </div>` : ''}
       </div>
@@ -175,10 +184,10 @@ function previewStageHtml(d, target) {
       </div>
       <div class="wb-trim-controls">
         <label class="wb-trim-field">入点 (ms)
-          <input class="ctl sm" id="sw-trim-in-num" type="number" min="0" step="100" value="${trimIn}">
+          <input class="ctl sm" id="sw-trim-in-num" type="number" min="0" step="1" placeholder="留空按 0" value="${trimIn}">
         </label>
         <label class="wb-trim-field">出点 (ms, 0=至片尾)
-          <input class="ctl sm" id="sw-trim-out-num" type="number" min="0" step="100" value="${trimOut}">
+          <input class="ctl sm" id="sw-trim-out-num" type="number" min="0" step="1" placeholder="留空按 0" value="${trimOut}">
         </label>
         <label class="wb-trim-field">入镜转场
           <select class="ctl sm" id="sw-trim-trans">${transOpts}</select>
@@ -211,14 +220,14 @@ function settingForm(d) {
         <span>${label}</span>
         ${store.can('doc:write') ? `<button type="button" class="btn xs ghost" data-clear-frame="${field}">清空</button>` : ''}
       </div>
-      <div class="wb-frame-thumb"><img loading="lazy" src="${escapeHtml(frameSrc(val))}" alt="${label}"></div>
+      <div class="wb-frame-thumb">${frameImage(val, label)}</div>
       <span class="hint mono">${escapeHtml(val)}</span>
     </div>`;
   return `
   <div class="kv-grid">
     ${row('镜头编号', 'seq')}
     ${row('时长（秒）', 'duration')}
-    ${row('景别', 'shot_size', '今天只有工作台在显示它，执行器不读；填了不会改变画面')}
+    ${row('景别', 'shot_size', '需要写进提示词时，在设定中点「加入景别、运镜与风格」')}
     ${row('运镜', 'camera_move')}
     ${row('画面比例', 'aspect')}
     ${row('镜头风格', 'style')}
@@ -231,6 +240,7 @@ function settingForm(d) {
     ${slotBox('尾帧', lastImg, 'last_frame_image')}
     ${!firstImg && !lastImg ? '<span class="hint">可选，未指定时可使用关键帧或引用图</span>' : ''}
   </div>
+  <span id="sw-frame-err" class="modal-err" role="alert"></span>
   <h3 class="drawer-h">画面描述与提示词</h3>
   <div class="kv-grid">
     <div class="kv"><dt>内容摘要</dt><dd class="t-desc">${escapeHtml(s.summary)}</dd></div>
@@ -289,25 +299,6 @@ function bindPromptCopy(root) {
   });
 }
 
-function refsBlock(r) {
-  const assets = r.assets.length ? r.assets.map((a) => `
-    <div class="kv"><dt>${escapeHtml(a.name)}
-      <div class="hint">${escapeHtml(a.kind)}</div></dt>
-    <dd>${a.images ? chip('plain', `${a.images} 张参考图`) : chip('amber', '没有参考图')}
-      ${a.consistency_prompt ? '' : chip('amber', '没有一致性提示词')}
-      <button class="btn xs" data-asset="${a.id}">看这条资产</button></dd></div>`).join('')
-    : '<p class="hint">这一镜没有引用任何资产——人物与场景一致性没有依据。</p>';
-  const vs = r.variants.length ? r.variants.map((v) => `
-    <div class="kv"><dt>${escapeHtml(v.parent_name || '形态')} · ${escapeHtml(v.name)}
-      <div class="hint">${escapeHtml(v.variant_type)}</div></dt>
-    <dd>${v.images ? chip('plain', `${v.images} 张形态图`) : chip('amber', '形态没有图')}</dd></div>`).join('')
-    : '<p class="hint">未指定资产形态。</p>';
-  return `
-  ${store.can('doc:write') ? '<div class="actions"><button type="button" class="btn sm" id="sw-edit-refs">编辑引用资产</button></div>' : ''}
-  <h3 class="drawer-h">人物／场景／道具</h3>${assets}
-  ${r.missing.length ? `<p class="modal-err">引用缺失，生成前请核对 ${escapeHtml(r.missing.join('、'))}</p>` : ''}
-  <h3 class="drawer-h">形态</h3>${vs}`;
-}
 
 /** 音频这条腿"现在到底能不能出声"——按后端给的三个事实说，不硬编码。
  *
@@ -376,7 +367,7 @@ function reviewNoteHtml(note, sign) {
 /** ⑦ 审核这一段：待签作业、就地签字、以及共用的质量清单面板。 */
 function reviewBlock(d, target, checklist, missing, comparisons) {
   const candidates = [...d.videos.jobs, ...d.keyframes.jobs].filter((job) => job.status === 'succeeded');
-  const note = target ? shotDraft(store.user?.id, d, target).read() || '' : '';
+  const note = target && store.can('review:sign') ? shotDraft(store.user?.id, d, target).read() || '' : '';
   const canSign = store.can('review:sign');
   const sign = target?.sign;
   const playable = target?.capability === 'video' && videoArtifactIndex(target) >= 0;
@@ -390,7 +381,8 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
   return `
     ${missing ? '<p class="bar warn">指定版本已不在该镜头，未选择其他版本。</p>' : ''}
     <div class="sd-version">
-    ${candidates.length ? `<label>审核版本 <select class="ctl" id="sw-review-version">
+    ${candidates.length ? `<label><span class="review-field-label">审核版本</span>
+      <select class="ctl" id="sw-review-version" aria-label="审核版本">
       <option value="" disabled ${target ? '' : 'selected'}>选择一个版本</option>
       ${candidates.map((j) => `<option value="${j.job_id}" ${target?.job_id === j.job_id ? 'selected' : ''}
         ${j.capability === 'video' && videoArtifactIndex(j) >= 0 ? 'data-playable' : ''}>
@@ -406,7 +398,30 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
     ${target && !target.anchor ? '<p class="hint">选择文件后可预览、标记问题和单件签字。</p>' : ''}
     ${target?.anchor ? `<div id="sw-review-target" class="sd-columns" data-review-job="${target.job_id}">
       <div class="sd-screen">
+      <div class="sd-projection">
       <div class="sw-review-preview" data-issue-screen>${artifactPreview(target, true)}</div>
+      </div>
+      </div>
+      <div class="sd-inspector">
+      ${canSign ? `${target.multi ? `<strong>仅签第 ${target.itemIndex + 1} 件</strong>
+          <span class="hint">同一作业共用人工清单。请核对当前画面，只保留一件通过。</span>` : ''}
+        <div id="sw-checks">${checklist ? checklistHtml(checklist, { compact: true, meter: true })
+          : '<p class="bar warn">清单读取失败，暂时无法通过。<button class="btn xs" id="sw-check-retry">重试</button></p>'}</div>
+        <div class="actions sd-note-tools">
+          <label for="sw-review-note">审核意见<span class="hint" data-note-state>${note ? ' · 已恢复本标签页草稿' : ''}</span></label>
+          ${playable ? `<button class="btn xs" type="button" id="sw-note-time">插入当前播放时间</button>
+            <button class="btn xs" type="button" id="sw-note-range">设为起点</button>
+            <span class="hint" id="sw-note-range-status" role="status"></span>` : ''}
+        </div>
+        <textarea class="ctl" id="sw-review-note" maxlength="500" rows="2">${escapeHtml(note)}</textarea>
+        <div class="actions sd-decisions">
+          <button class="btn sm primary" data-jsign="approved" ${checklist?.can_approve ? '' : 'disabled'}>通过</button>
+          <button class="btn sm" data-jsign="returned">退回</button>
+          <button class="btn sm danger" data-jsign="rejected">驳回</button>
+        </div>`
+        : '<p class="hint">当前账号可查看版本，无签字权限。</p>'}
+      </div>
+      <div class="sd-secondary">
       ${playable ? continuityHtml(target, store.can('job:submit') && store.can('job:read')) : ''}
       ${playable ? shotQuality(target) : ''}
       ${issuePanelHtml(target)}
@@ -416,28 +431,11 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
       <div class="actions">
         ${playable && store.can('job:submit') && store.can('job:read')
           ? '<button type="button" class="btn" aria-haspopup="dialog" id="sw-segment">局部返工</button>' : ''}
+        ${target?.capability === 'image' && stillCandidates(d, target).length > 1
+          ? '<button type="button" class="btn" data-open-stills>对比这一件</button>' : ''}
         ${playable && comparisons.length > 1 ? '<button type="button" class="btn" id="sw-ab-review">对比这一版</button>' : ''}
         ${rework ? `<button type="button" class="btn primary" id="sw-rework">${savedDraft ? '继续返工草稿' : '按此意见返工'}</button>` : ''}
       </div>
-      </div>
-      <div class="sd-inspector">
-      ${canSign ? `${target.multi ? `<strong>仅签第 ${target.itemIndex + 1} 件</strong>
-          <span class="hint">同一作业共用人工清单。请核对当前画面，只保留一件通过。</span>` : ''}
-        <label for="sw-review-note">审核意见</label>
-        <textarea class="ctl" id="sw-review-note" maxlength="500" rows="2">${escapeHtml(note)}</textarea>
-        <div class="actions">
-          ${playable ? `<button class="btn xs" type="button" id="sw-note-time">插入当前播放时间</button>
-            <button class="btn xs" type="button" id="sw-note-range">设为起点</button>
-            <span class="hint" id="sw-note-range-status" role="status"></span>` : ''}
-        </div>
-        <div class="actions sd-decisions">
-          <button class="btn sm primary" data-jsign="approved" ${checklist?.can_approve ? '' : 'disabled'}>通过</button>
-          <button class="btn sm" data-jsign="returned">退回</button>
-          <button class="btn sm danger" data-jsign="rejected">驳回</button>
-        </div>
-        <div id="sw-checks">${checklist ? checklistHtml(checklist, { compact: true })
-          : '<p class="bar warn">清单读取失败，暂时无法通过。<button class="btn xs" id="sw-check-retry">重试</button></p>'}</div>`
-        : '<p class="hint">当前账号可查看版本，无签字权限。</p>'}
       </div>
     </div>` : ''}
     ${history.length ? `<details id="sw-review-history"><summary>审核记录（${history.length}）</summary>${history.map((item) =>
@@ -471,17 +469,11 @@ function readyBlock(d) {
     <p class="note">${d.videos.adopted ? '合成使用本集采用版。' : '合成取最新成功视频。'}整集提交前还会检查媒体能否解码、剪辑范围、音频和字幕。</p>`;
 }
 
-function picker(shots, currentId) {
-  return `<div class="card"><div class="card-head"><h2>选一个镜头</h2>
-    <span class="sub">工作台按集列镜头；点一行进去就是那一镜的生产档案</span></div>
-    <div class="table-wrap"><table>
-      <thead><tr><th>镜号</th><th>内容</th><th>时长</th><th></th></tr></thead>
-      <tbody>${shots.map((s) => `<tr>
-        <td class="t-strong">${s.seq}</td>
-        <td><span class="t-desc">${escapeHtml((s.summary || '').slice(0, 60))}</span></td>
-        <td class="hint">${s.duration}s</td>
-        <td><button class="btn xs" data-open-shot="${s.id}">打开工作台</button></td></tr>`).join('')}
-      </tbody></table></div></div>`;
+function filmBack(context) {
+  if (!['film-work','film-export'].includes(context?.origin) ||
+      context.projectId !== store.currentId || context.episodeId !== store.currentEpisodeId) return null;
+  return {module:'composition', sub:0, project_id:context.projectId, episode_id:context.episodeId,
+    param:context.origin==='film-work' ? null : context.compositionId, reviewReturn:context};
 }
 
 export default {
@@ -496,18 +488,22 @@ export default {
     }
     const shotId = getParam('shot');
     if (!shotId) {
-      let shots = [];
+      let shots = [], error = '';
       if (store.currentEpisodeId) {
-        try { shots = await api.shots(store.currentEpisodeId, { signal }); } catch { shots = []; }
+        try { shots = await api.shots(store.currentEpisodeId, { signal }); } catch (err) { error = err.message || '请检查网络后重试。'; }
+        if (signal?.aborted) return '';
+        pendingShotData = { shots };
       }
       return `<section class="view on"><div class="page-head"><h1>镜头工作台</h1>
         <p>${escapeHtml(project.name)}${store.currentEpisode ? ` · 第 ${store.currentEpisode.seq} 集` : ''}</p></div>
-        ${store.currentEpisodeId ? picker(shots, shotId)
+        ${store.currentEpisodeId ? picker(shots, error)
           : '<div class="card"><div class="empty"><div class="empty-t">还没选集</div><p>在顶栏或项目工作台选一集，这里才列镜头。</p></div></div>'}
         </section>`;
     }
     let d;
     let entry = getShotEntry()?.shotId === Number(shotId) ? getShotEntry() : null;
+    const film = filmBack(entry?.reviewReturn);
+    const backLabel = film ? film.param ? '返回原成片' : '返回工作版' : '回到分镜列表';
     if (!entry) {
       const episodeId = store.currentEpisodeId;
       const cursor = taskCursor(project.id, episodeId);
@@ -536,22 +532,31 @@ export default {
       return `<section class="view on"><div class="page-head"><h1>镜头工作台</h1></div>
         <div class="card"><div class="empty"><div class="empty-t">读不到这一镜</div>
         <p>${escapeHtml(err.message || '')}</p>
-        <button class="btn" id="sw-back">回到分镜列表</button></div></div></section>`;
+        <button class="btn primary" id="sw-retry">重试</button>
+        <button class="btn" id="sw-back">${backLabel}</button></div></div></section>`;
     }
     // ⑦ 就地审核（任务书 `12.1「视频结果直接提交审核」）：
     // 待签的产物就摆在镜头详情里，不用再跑一趟审核中心。清单读不到时只少一块面板，
     // 不挡住这一镜的其余七段。
+    if (!entry && initialShot) {
+      const restored = reloadSeat(d);
+      if (restored) { entry = restored; setShotEntry(restored); }
+    }
     const work = entry?.work?.episodeId === d.episode_id && entry.work.projectId === d.project_id
       && d.project_id === store.currentId && d.episode_id === store.currentEpisodeId ? entry.work : null;
     const wanted = entry?.jobId ?? d.review.pending[0]?.job_id;
     const wantedJob = [...d.videos.jobs, ...d.keyframes.jobs]
       .find((job) => job.job_id === wanted && job.status === 'succeeded');
-    const choice = fileChoice(entry?.segmentReturn) || entry?.artifactChoice || entry?.reviewReturn?.artifactChoice;
+    const source = entry?.sourceMedia;
+    const choice = source ? snapshotChoice(wantedJob, source)
+      : fileChoice(entry?.segmentReturn) || entry?.artifactChoice || entry?.reviewReturn?.artifactChoice;
     const reviewTarget = reviewSelection(wantedJob, choice, d.review.signs);
-    if (entry?.fromDesktop && choice && !matchesVideoChoice(reviewTarget, choice)) {
+    if (source ? !choice || reviewMediaIndex(reviewTarget) !== choice.index :
+        (entry?.fromDesktop || entry?.seat || entry?.strictChoice) && choice &&
+          !(entry?.reviewReturn?.origin === 'review-detail' ? matchesMediaChoice(reviewTarget, choice) : matchesVideoChoice(reviewTarget, choice))) {
       return `<section class="view on"><div class="card"><div class="empty" role="alert">
-        <p>原工作台文件已变化，请回到分镜重新核对。</p>
-        <button class="btn" id="sw-back">回到分镜列表</button></div></div></section>`;
+        <p>${film ? '该镜的原文件已变化，未打开其他版本。请返回成片中心核对来源。' : '原工作台文件已变化，请回到分镜重新核对。'}</p>
+        <button class="btn" id="sw-back">${backLabel}</button></div></div></section>`;
     }
     const comparisons = d.videos.jobs.map(j => j === wantedJob ? reviewTarget : j)
       .filter(j => videoArtifactIndex(j) >= 0);
@@ -565,18 +570,22 @@ export default {
 
     // 每个已挂载的页面保留自己的版本，迟到的请求不能替换正在编辑的快照。
     if (signal?.aborted) return '';
-    pendingShotData = { d, reviewTarget };
+    pendingShotData = { d, reviewTarget, cl };
+    const screenFirst = !directed && Boolean(reviewTarget?.anchor || d.preview.formal_video || d.preview.formal_keyframe);
     const head = `<div class="page-head sd-head">
       <button class="btn sm" id="sw-back">‹ ${work ? '返回本集待办' : entry?.reviewReturn?.origin === 'issue'
-        ? '返回问题返工' : entry?.reviewReturn?.origin === 'composition'
+        ? '返回问题返工' : entry?.reviewReturn?.origin === 'film-work'
+        ? '返回工作版' : entry?.reviewReturn?.origin === 'film-export'
+        ? '返回成片预览' : entry?.reviewReturn?.origin === 'composition'
         ? '返回成片' : entry?.reviewReturn?.compositionJobId ? '返回成片审核' : entry?.reviewReturn ? '返回审核队列' : '分镜表'}</button>
       <h1>第 ${d.setting.seq} 镜</h1>
-      <p title="${escapeHtml(d.setting.summary)}">${escapeHtml(d.setting.summary)}</p>
-      <div class="right">
+      ${d.setting.summary ? `<button type="button" class="sd-summary" aria-expanded="false" title="展开或收起镜头摘要">
+        <span>${escapeHtml(d.setting.summary)}</span></button>` : ''}
+      <div class="right" id="sw-create">
         <button class="btn sm" id="sw-copy-video-prompt" aria-haspopup="dialog">预览并复制提示词</button>
         ${store.can('doc:write') ? '<button class="btn sm" id="sw-edit">编辑设定</button>' : ''}
         ${store.can('job:submit') ? '<button type="button" class="btn sm" id="sw-import-media" aria-haspopup="dialog">导入素材</button>' : ''}
-        <button class="btn sm primary" id="sw-generate">提交生成</button>
+        ${store.can('job:submit') ? '<button class="btn sm primary" id="sw-generate" title="预检后到生成中心核对参数，不自动提交">去生成中心</button>' : ''}
       </div></div>
       ${!directed && !work && !entry?.reviewReturn ? '<nav class="sd-rail" aria-label="本集镜头"><span class="hint">正在读取本集镜头…</span></nav>' : ''}`;
 
@@ -586,37 +595,44 @@ export default {
 
     const review = section('审核版本', reviewBlock(d, reviewTarget, cl, entry?.jobId && !reviewTarget, comparisons));
     const context = shotContext(d, store.projects.find((p) => p.id === d.project_id));
-    const references = section('资产引用', refsBlock(context));
+    const references = `<div id="sw-asset-record">${section('资产引用', refsBlock(context))}</div>`;
+    // 新镜优先核对输入帧和提示词，指定任务仍保留原来的定位入口。
+    const productionTools = entry?.reviewReturn || reviewing ? '' :
+      (store.can('job:submit') && store.can('job:read') ? workflowCard() : '') + planHtml(d.video_plan);
     const desk = deskHtml(d, {
       review, reviewing: reviewing || (!['preview', 'cut'].includes(entry?.focus) && Boolean(reviewTarget && (!reviewTarget.sign || !d.preview.formal_video))),
       pending: d.review.pending.length,
       preview: section('预览与粗剪', previewStageHtml(d, reviewTarget)),
-      ready: section('生产完成条件', readyBlock(d)
-        + (store.can('doc:write') ? '<button class="btn sm" data-open-refs>编辑引用资产</button>' : '')),
+      ready: `<div class="card swi-side">${inspector(d, context, productionTools, comparisons.length,
+        stillCandidates(d, reviewTarget).length)}<div class="swi-ready">
+          <div class="card-head"><h2>生产完成条件</h2></div>${readyBlock(d)}</div></div>`,
     });
-    return `<section class="view on shot-desk" data-shot-project="${d.project_id}" data-shot-episode="${d.episode_id}">${head}
+    return `<section class="view on shot-desk${screenFirst ? ' sd-screen-first' : ''}" data-shot-project="${d.project_id}" data-shot-episode="${d.episode_id}">${head}
       ${entry?.reviewReturn?.origin === 'issue' ? '<div id="sw-issue-work" class="card u-mb-12"></div>' : ''}
       ${work ? `<div class="actions sw-task-actions">
         <strong>${SHOT_TASK_GROUPS[work.group]} · 第 ${work.seq} 镜</strong>
         <button type="button" class="btn primary" id="sw-next-task">继续下一镜</button>
         <span role="status" id="sw-task-status"></span></div>` : ''}
-      ${!entry?.reviewReturn && !reviewing && store.can('job:submit') && store.can('job:read') ? workflowCard() : ''}
-      ${!entry?.reviewReturn && !reviewing ? planHtml(d.video_plan) : ''}
+      ${directed ? productionTools : ''}
       ${currentJob ? section('当前作业', `<p>#${currentJob.job_id} · ${jobChip(currentJob)}</p>
         <button type="button" class="btn" data-task-job="${currentJob.job_id}">查看作业与诊断</button>`) : ''}
       ${store.can('job:submit') && store.can('job:read')
         ? '<section class="card sw-splices" aria-label="局部返工任务" hidden></section>' : ''}
       ${!directed ? desk : ''}
+      ${directed ? '' : productionTools}
       ${entry?.focus === 'assets' ? references + section('首尾帧与镜头设定', settingForm(d)) : ''}
       <details class="sw-other-sections"><summary>完整镜头档案 · 设定、引用、生成记录与音频</summary>
       ${directed ? desk : ''}
       ${entry?.focus !== 'assets' ? section('镜头设定', settingForm(d)) + references : ''}
+      <div class="swi-row" id="sw-history"><h2>历史记录</h2>
+        ${stillCandidates(d, reviewTarget).length > 1 ? '<button class="btn sm" data-open-stills>关键帧对比</button>' : ''}
+        <button class="btn sm" data-sw-top>返回画面 ↑</button></div>
       ${section(`关键帧（${d.keyframes.jobs.length} 条记录）`, jobRows(d.keyframes.jobs, d.keyframes.formal_job_id)
         + '<p class="hint">「正式」＝最新一条签过通过的关键帧作业。要换正式结果，去审核中心签另一条。</p>')}
       ${section(`视频（${d.videos.jobs.length} 条记录）`, (() => {
         const candidates = comparisons;
         const abToolbar = candidates.length >= 2
-          ? `<div class="actions"><button class="btn sm primary" type="button" id="sw-ab-compare">🎬 同镜${candidates.length > 2 ? "多候选" : " A/B "}同步对比（${candidates.length} 候选）</button></div>`
+          ? `<div class="actions"><button class="btn sm primary" type="button" id="sw-ab-compare"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-film"/></svg>同镜${candidates.length > 2 ? "多候选" : " A/B "}同步对比（${candidates.length} 候选）</button></div>`
           : '';
         return abToolbar
           + jobRows(d.videos.jobs, d.videos.formal_job_id)
@@ -626,72 +642,24 @@ export default {
       </details>
       ${promptDialog(context)}
       ${store.can('job:submit') ? shotMediaDialog(d.setting) : ''}
-      <div class="modal" id="sw-modal" hidden><div class="modal-box">
-        <div class="modal-head neutral">编辑镜头设定</div>
-        <div class="modal-body"><div class="form-grid">
-          <label for="sw-summary">内容摘要</label>
-          <textarea class="ctl" id="sw-summary" rows="2" maxlength="500">${escapeHtml(d.setting.summary)}</textarea>
-          <label for="sw-prompt">生成提示词</label>
-          <div>
-            <textarea class="ctl" id="sw-prompt" rows="2" maxlength="2000">${escapeHtml(d.setting.prompt)}</textarea>
-            <div class="row u-gap-6 u-mt-6">
-              <button type="button" class="btn xs" id="sw-merge-spec"
-                      title="把下方填写的景别、运镜与镜头风格拼入提示词">把景别/运镜/风格并进提示词</button>
-            </div>
-          </div>
-          <label for="sw-duration">时长（秒）</label>
-          <input class="ctl" id="sw-duration" type="number" min="1" max="60" step="0.5" value="${d.setting.duration}">
-          <label for="sw-size">景别</label>
-          <input class="ctl" id="sw-size" maxlength="40" value="${escapeHtml(d.setting.shot_size)}">
-          <label for="sw-move">运镜</label>
-          <input class="ctl" id="sw-move" list="sw-camera-moves" maxlength="40" value="${escapeHtml(d.setting.camera_move)}" placeholder="如：推镜 / 环绕">
-          <datalist id="sw-camera-moves">${CAMERA_MOVE_OPTIONS.map((m) => `<option value="${m}">`).join('')}</datalist>
-          <label for="sw-aspect">画面比例</label>
-          <input class="ctl" id="sw-aspect" maxlength="20" value="${escapeHtml(d.setting.aspect)}">
-          <label for="sw-style">镜头风格</label>
-          <input class="ctl" id="sw-style" maxlength="60" value="${escapeHtml(d.setting.style)}">
-          <label for="sw-neg">负面提示词</label>
-          <textarea class="ctl" id="sw-neg" rows="2" maxlength="2000">${escapeHtml(d.setting.negative_prompt)}</textarea>
-          <label for="sw-first-frame">首帧参考路径</label>
-          <input class="ctl" id="sw-first-frame" maxlength="300" value="${escapeHtml(d.setting.first_frame_image || '')}" placeholder="如 shots/1/xxx.png（可截上一镜尾帧自动写入）">
-          <label for="sw-last-frame">尾帧参考路径</label>
-          <input class="ctl" id="sw-last-frame" maxlength="300" value="${escapeHtml(d.setting.last_frame_image || '')}" placeholder="可选，图生视频双帧首尾控制">
-          <label for="sw-trim-in">入点 (ms)</label>
-          <input class="ctl" id="sw-trim-in" type="number" min="0" step="100" value="${Number(d.setting.trim_in_ms || 0)}">
-          <label for="sw-trim-out">出点 (ms, 0=至片尾)</label>
-          <input class="ctl" id="sw-trim-out" type="number" min="0" step="100" value="${Number(d.setting.trim_out_ms || 0)}">
-          <label for="sw-transition">入镜转场</label>
-          <select class="ctl" id="sw-transition">${Object.entries(TRANSITION_LABELS).map(([k, lbl]) =>
-            `<option value="${k}"${k === (d.setting.transition || 'cut') ? ' selected' : ''}>${lbl}</option>`).join('')}</select>
-        </div>
-        <p class="modal-meta">景别／运镜／比例／风格／负面提示词这几栏今天只是生产语言：
-          执行器不读它们，改了也不会让已生成的产物判过期；可通过「把景别/运镜/风格并进提示词」一键写入提示词。</p>
-        <p class="modal-err" id="sw-error"></p></div>
-        <div class="modal-actions"><button class="btn" data-close="sw-modal">取消</button>
-          <button class="btn primary" id="sw-save">保存设定</button></div>
-      </div></div>
-      ${store.can('doc:write') ? `
-      <div class="modal" id="sw-refs-modal" hidden><div class="modal-box wide">
-        <div class="modal-head neutral">编辑本镜引用资产与形态</div>
-        <div class="modal-body">
-          <div class="shot-pick">
-            <input id="swr-q" class="ctl" placeholder="搜名字、标签或别名">
-            <div id="swr-assets" class="asset-pick"></div>
-            <div id="swr-variants" class="variant-pick"></div>
-          </div>
-          <p class="modal-err" id="swr-error"></p>
-        </div>
-        <div class="modal-actions">
-          <button class="btn" type="button" id="swr-cancel">取消</button>
-          <button class="btn primary" type="button" id="swr-save">保存引用</button>
-        </div>
-      </div></div>` : ''}
+      ${workbenchSettingsHtml(d, TRANSITION_LABELS)}
+      ${refsModalHtml()}
       ${comparisonHtml(d, reviewTarget)}
     </section>`;
   },
 
   mount(root, signal) {
-    const go = (entry) => { if (!signal.aborted) gotoEntry(entry); };
+    // 标记编辑器尚未保存的文字和坐标只在当前 DOM 中。离开单镜、
+    // 切换版本、签字或保存后重绘前，都要先检查这一份草稿。
+    let saving = false;
+    let issues;
+    const reviewBusy = () => saving || issues?.hasDraft();
+    const canLeaveReview = () => {
+      if (!reviewBusy()) return true;
+      shotToast(saving ? '正在保存审核结果，请稍候。' : '请先保存或取消画面问题。');
+      return false;
+    };
+    const go = (entry) => { if (!signal.aborted && canLeaveReview()) gotoEntry(entry); };
     const entry = getShotEntry();
     if (entry?.pendingFocus && entry.shotId === Number(getParam('shot'))) {
       setShotEntry({ ...entry, pendingFocus: false });
@@ -703,7 +671,7 @@ export default {
       });
     }
     const page = root.firstElementChild;
-    const { d: currentShotData, reviewTarget } = pendingShotData || {};
+    const { d: currentShotData, reviewTarget, cl, shots } = pendingShotData || {};
     pendingShotData = null;
     const projectId = Number(page?.dataset.shotProject);
     const episodeId = Number(page?.dataset.shotEpisode);
@@ -713,36 +681,47 @@ export default {
       episode_id: episodeId || store.currentEpisodeId, shot_id: shotId, pendingFocus: true });
     // 切集后的选镜列表与读取失败页都没有镜头快照，不挂载剪辑、审核和返工。
     if (!currentShotData) {
-      root.querySelectorAll('[data-open-shot]').forEach((b) => b.addEventListener('click', () => {
-        openShot(Number(b.dataset.openShot));
-      }));
-      root.querySelector('#sw-back')?.addEventListener('click', () => go({ module: 'writing', sub: 2 }));
+      bindPicker(page, shots, openShot);
+      root.querySelector('#sw-retry')?.addEventListener('click', () => renderView('shot'));
+      const film = entry?.shotId === Number(getParam('shot')) && filmBack(entry.reviewReturn);
+      root.querySelector('#sw-back')?.addEventListener('click', () => go(film || { module: 'writing', sub: 2 }));
       return;
     }
+    bindInspector(page, currentShotData, signal);
     mountDesk(page, currentShotData, signal, openShot);
     root.querySelector('#sw-next-task')?.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const work = getShotEntry()?.work;
-      if (!work || work.projectId !== store.currentId || work.episodeId !== store.currentEpisodeId) return;
+      if (!work || work.projectId !== store.currentId || work.episodeId !== store.currentEpisodeId || !canLeaveReview()) return;
       let board;
       const ok = await run('刷新本集待办', async () => {
         ({ board } = await api.production(work.projectId, work.episodeId, true, { signal }));
       }, { btn });
       if (!ok || !btn.isConnected || work.projectId !== store.currentId
-          || work.episodeId !== store.currentEpisodeId) return;
+          || work.episodeId !== store.currentEpisodeId || !canLeaveReview()) return;
       const next = taskAtCursor(shotTasks(board), work, { next: true });
       if (next) openShotTask(next, work.projectId, work.episodeId, work.filter);
       else {
         root.querySelector('#sw-task-status').textContent = '已到这组末尾，可返回本集待办查看剩余项。';
       }
     });
-    root.querySelector('[data-task-job]')?.addEventListener('click', (event) => {
+    root.querySelectorAll('[data-task-job]').forEach(btn => btn.addEventListener('click', (event) => {
       go({ module: 'generate', job_id: Number(event.currentTarget.dataset.taskJob) });
-    });
+    }));
     const reviewHost = root.querySelector('#sw-review-target');
     const reviewVersions = root.querySelector('#sw-review-version');
     const jobId = reviewTarget?.job_id;
     const reviewVideo = reviewHost?.querySelector('video');
+    const initialReview = entry?.reviewReturn;
+    if (reviewVideo && initialReview?.origin === 'film-export' && entry.pendingFocus && entry.sourceMedia &&
+        initialReview.projectId === projectId && initialReview.episodeId === episodeId &&
+        initialReview.shot === currentShotData.shot_id && initialReview.sourceJobId === jobId) {
+      seekMedia(reviewVideo,initialReview.sourceTime,signal);
+    }
+    if (reviewVideo && ['review-detail','film-work'].includes(initialReview?.origin) && !entry.reviewPosition &&
+        matchesVideoChoice(reviewTarget,initialReview.artifactChoice) && entry.pendingFocus) {
+      seekMedia(reviewVideo,initialReview.artifactChoice.time,signal);
+    }
     const stageVideo = root.querySelector('#sw-stage-player');
     if (stageVideo && entry?.cutTime != null && entry.cutJob === currentShotData?.preview.formal_video?.job_id) {
       seekMedia(stageVideo, entry.cutTime, signal);
@@ -761,10 +740,11 @@ export default {
       playSegment(player, start, end);
       player?.scrollIntoView({ block: 'nearest' });
     };
-    const selectReviewVersion = (version, playback = null, artifactChoice = null, reviewPosition = null) => {
-      if (!current()) return;
+    const selectReviewVersion = (version, playback = null, artifactChoice = null, reviewPosition = null, compare = false) => {
+      if (!current() || !canLeaveReview()) return;
       setShotEntry({ ...getShotEntry(), shotId: currentShotData.shot_id,
-        focus: 'review', jobId: version, playback, artifactChoice, reviewPosition });
+        focus: compare ? 'cut' : 'review', jobId: version, playback, artifactChoice, reviewPosition,
+        seat:null, sourceMedia:null, strictChoice:!!artifactChoice && currentShotData.videos.jobs.some(j => j.job_id === version), segmentReturn:null });
       renderView('shot');
     };
     bindShotMedia(root, currentShotData, signal, selectReviewVersion);
@@ -804,7 +784,7 @@ export default {
       }
     }));
     const refreshWork = bindShotIssueWork(root, entry?.reviewReturn, currentShotData, signal);
-    const issues = reviewHost && bindReviewIssues(reviewHost, reviewTarget, {
+    issues = reviewHost && bindReviewIssues(reviewHost, reviewTarget, {
       signal, selectReviewVersion, initialId: entry?.playback?.issueId, episodeId, onWorkChange: refreshWork,
       onLocate: item => {
         playbackControls.clear();
@@ -819,17 +799,32 @@ export default {
         if (reviewVideo?.isConnected) reviewVideo.scrollIntoView({ block: 'nearest' });
       });
     }
+    bindScreening(page, currentShotData, reviewTarget, entry, signal, {
+      choose:selectReviewVersion, busy:reviewBusy, toast:shotToast, current,
+    });
+    // 采用和写入帧引用在各自模块保存后会重绘单镜。只拦这些写入，
+    // 保留只读对比和「仅截取保存」，让标记时仍能核对及导出画面。
+    page.addEventListener('click', event => {
+      const button = event.target.closest('[data-adopt],[data-cut-clear],[data-cut-restore],[data-cut-undo],#sw-extract-tail,[data-frame-capture] button');
+      if (!button || button.closest('[data-frame-capture]')?.querySelector('select')?.value === 'save' || canLeaveReview()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, {capture:true, signal});
+    if (entry?.seat) setShotEntry({ ...getShotEntry(), seat:null });
     const note = reviewHost?.querySelector('#sw-review-note');
     const draft = reviewTarget && shotDraft(store.user?.id, currentShotData, reviewTarget);
-    const saveDraft = () => draft.write(note.value);
+    const saveDraft = () => {
+      const persisted = draft.write(note.value);
+      const state = reviewHost.querySelector('[data-note-state]');
+      if (state) state.textContent = !note.value ? '' : persisted ? ' · 本标签页暂存' : ' · 仅当前页面，刷新前请复制';
+    };
     note?.addEventListener('input', saveDraft);
     const changeReview = (event, file) => {
       const control = event.target;
       if (!control.value) return;
-      if (saving || issues?.hasDraft()) {
+      if (!canLeaveReview()) {
         control.value = file ? reviewTarget.itemIndex ?? '' : jobId ?? '';
         control.dispatchEvent(new Event('input'));
-        shotToast(saving ? '正在保存审核结果，请稍候。' : '请先保存或取消画面问题。');
         return;
       }
       if (reviewHost) reviewHost.inert = true;
@@ -861,7 +856,9 @@ export default {
     });
     // 只刷新清单，播放位置、未提交意见和正在标记的区间都属于当前版本。
     const checks = reviewHost?.querySelector('#sw-checks');
-    let saving = false;
+    bindScreen(reviewHost, signal);
+    locateUnchecked(checks, cl);
+    const syncExplanations = bindChecklistNotes(checks);
     checks?.addEventListener('click', async (event) => {
       const btn = event.target.closest('[data-check], #sw-check-retry');
       if (!btn || saving || !current()) return;
@@ -877,23 +874,28 @@ export default {
       if (!ok || !current()) return;
       const focus = document.activeElement === btn || document.activeElement === document.body;
       const expanded = checks.querySelector('details')?.open;
-      checks.innerHTML = checklistHtml(next, { compact: true });
+      const passedOpen = checks.querySelector('.sd-passed')?.open;
+      checks.innerHTML = checklistHtml(next, { compact: true, meter: true });
+      locateUnchecked(checks, next);
+      syncExplanations();
       if (expanded) checks.querySelector('details').open = true;
+      if (passedOpen && checks.querySelector('.sd-passed')) checks.querySelector('.sd-passed').open = true;
       reviewHost.querySelector('[data-jsign=approved]').disabled = !next.can_approve;
       if (focus) [...checks.querySelectorAll('[data-check]')]
         .find((b) => b.dataset.check === check && b.dataset.state === state)?.focus({ preventScroll: true });
     });
     reviewHost?.querySelectorAll('[data-jsign]').forEach((b) => b.addEventListener('click', async () => {
-      if (saving || !current()) return;
+      if (!current() || !canLeaveReview()) return;
       saving = true;
       reviewHost.inert = true;
+      const signingNote = note?.value;
       const ok = await run('签字', () => api.jobReviewSign(jobId, {
         base_version: reviewTarget.artifact_version,
         anchor: reviewTarget.anchor, decision: b.dataset.jsign, note: note?.value.trim() || '',
       }), { btn: b });
       reviewHost.inert = false;
       saving = false;
-      if (ok) draft.write(null);
+      if (ok && signingNote === draft.read()) draft.write(null);
       if (ok && current()) {
         setShotEntry({ ...getShotEntry(), shotId: currentShotData.shot_id, focus: 'review', jobId });
         renderView('shot');
@@ -922,313 +924,90 @@ export default {
       const returnContext = getShotEntry()?.reviewReturn;
       if (returnContext?.origin === 'issue') go({ module: 'review', sub: 1, episode_id: returnContext.episodeId,
         job_id: returnContext.jobId, reviewReturn: returnContext });
+      else if (filmBack(returnContext)) go(filmBack(returnContext));
       else if (returnContext?.origin === 'composition') go({ module: 'composition', sub: 0,
         param: returnContext.compositionId, reviewReturn: returnContext });
-      else if (returnContext) go({ module: 'review', sub: 1, job_id: returnContext.compositionJobId,
+      else if (returnContext?.origin === 'review-detail') {
+        const choice = returnContext.artifactChoice;
+        const same = reviewVideo && matchesVideoChoice(reviewTarget,choice);
+        go({ module:'review', sub:1, job_id:returnContext.jobId,
+          reviewReturn:same ? {...returnContext,artifactChoice:{...choice,time:reviewVideo.currentTime}} : returnContext });
+      }
+      else if (returnContext) go({ module: 'review', sub: 1, job_id: returnContext.compositionJobId || returnContext.jobId,
         reviewReturn: returnContext });
-      else go({ module: 'writing', sub: 2 });
+      else go({ module: 'writing', sub: 2, project_id:projectId, episode_id:episodeId,
+        onEnter() { localPosition('editShots').workbenchReturn = currentShotData.shot_id; } });
     });
     bindShotWorkflow(root, currentShotData, { signal, go, current });
     const readMotion = bindMotion(root, currentShotData, signal);
-    root.querySelector('#sw-apply-plan')?.addEventListener('click', async event => {
-      const shotId = currentShotData.shot_id, plan = readMotion();
-      if (!plan?.ready) return;
-      const button = event.currentTarget;
-      button.disabled = true;
-      try {
-        const check = await api.precheckShot(shotId, plan.route);
-        if (!current()) return;
-        if (check.status === '阻塞') {
-          shotToast(check.items.filter(i => i.level === '阻塞').map(i => i.text).join(' · '));
-          return;
-        }
-        const { params, prompt } = plan;
-        if (plan.workflow === 'ltx-av') params.workflow_json = JSON.stringify(await api.comfyuiLtxWorkflow());
-        if (!current()) return;
-        go({ module: 'generate', jobPrefill: { projectId, episodeId, shotId: Number(shotId),
-          capability: 'video', sceneKey: 'shot_video', requireReferenceImage: true,
-          requireLastFrame: Boolean(params.last_frame_image), prompt, params,
-          template: { ...plan.route, params } } });
-      } catch (err) {
-        if (current()) shotToast('无法预填推荐方案，' + err.message, 'err');
-      } finally {
-        if (current()) button.disabled = false;
-      }
-    });
-    root.querySelector('#sw-generate')?.addEventListener('click', async () => {
-      const shotId = currentShotData.shot_id;
-      // 提交前先跑一次统一预检：阻塞就不把人送去生成中心，
-      // 因为那边同样会拦——让人白跑一趟比在这里多说一句贵得多。
-      let check;
-      try { check = await api.precheckShot(shotId); } catch (err) {
-        if (!current()) return;
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { text: '预检没跑成：' + (err.message || '未知错误'), kind: 'err' } }));
-        return;
-      }
-      if (!current()) return;
-      if (check.status === '阻塞') {
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { text: `预检阻塞 ${check.blocking} 项：` + check.items
-            .filter((i) => i.level === '阻塞').map((i) => i.text).join('；'),
-            kind: 'warn' } }));
-        return;
-      }
-      const { first_frame_image: firstFrameVal, last_frame_image: lastFrameVal, prompt } = currentShotData.setting;
-      const prefillParams = {};
-      if (firstFrameVal) prefillParams.image = firstFrameVal;
-      if (lastFrameVal) prefillParams.last_frame_image = lastFrameVal;
-      go({ module: 'generate', jobPrefill: { projectId, episodeId,
-        shotId: Number(shotId), capability: 'video',
-        // 同一镜的生成入口，场景键与分镜页那一处一致（`shot_video`）。
-        sceneKey: 'shot_video',
-        requireReferenceImage: Boolean(firstFrameVal || lastFrameVal),
-        requireLastFrame: Boolean(lastFrameVal),
-        prompt,
-        params: Object.keys(prefillParams).length ? prefillParams : undefined } });
-    });
+    bindWorkbenchGeneration(page, currentShotData, { readMotion, signal, current, go, canLeaveReview, shotToast });
     const editBtn = root.querySelector('#sw-edit');
     root.querySelectorAll('[data-add-frame]').forEach((b) => b.addEventListener('click', () => {
       editBtn?.click();
       requestAnimationFrame(() => page.querySelector(`#sw-${b.dataset.addFrame}-frame`)?.focus());
     }));
-    root.querySelector('[data-open-refs]')?.addEventListener('click', () => root.querySelector('#sw-edit-refs')?.click());
+    root.querySelectorAll('[data-open-refs]').forEach(b => b.addEventListener('click', () => {
+      root.querySelector('#sw-edit-refs')?.click();
+    }));
     bindPromptCopy(root);
     const modal = root.querySelector('#sw-modal');
-    if (modal) {
-      const closeSettings = () => { if (!modal.querySelector('[aria-busy="true"]')) modal.hidden = true; };
-      modal.querySelector('[data-close]').addEventListener('click', closeSettings);
-      bindModalDismiss(modal, closeSettings);
-    }
-    editBtn?.addEventListener('click', () => {
-      if (!modal) return;
-      for (const input of modal.querySelectorAll('input, textarea')) input.value = input.defaultValue;
-      modal.querySelector('#sw-transition').value = currentShotData.setting.transition;
-      modal.querySelector('#sw-error').textContent = '';
-      modal.hidden = false;
-    });
+    let settings;
     const saveShotFields = async (errEl, fields, btn, closeModal = false) => {
+      if (!current() || !canLeaveReview()) return false;
       const d = currentShotData;
       const original = { id: d.shot_id, ...d.setting,
-        asset_ids: d.refs.assets.map((a) => a.id), variant_ids: d.refs.variants.map((v) => v.id) };
+        asset_ids: [...d.refs.assets.map(a => a.id), ...(d.refs.missing_assets || [])],
+        variant_ids: [...d.refs.variants.map(v => v.id), ...(d.refs.missing_variants || [])] };
       if (fields.summary === '') {
-        errEl.textContent = '内容摘要不能为空。';
+        fieldError(root.querySelector('#sw-summary'), '请填写内容摘要。', errEl);
+        return false;
+      }
+      if ('duration' in fields && !(fields.duration > 0 && fields.duration <= 60)) {
+        fieldError(root.querySelector('#sw-duration'), '时长须大于 0 且不超过 60 秒，例如 0.5。', errEl);
         return false;
       }
       const { trim_in_ms: start, trim_out_ms: end } = { ...d.setting, ...fields };
+      const trimField = key => root.querySelector('#sw-trim-' + key + (closeModal ? '' : '-num'));
+      const sliders = closeModal ? [] : [...root.querySelectorAll('.wb-trim-range')];
+      for (const [key, label, value] of [['in', '入点', start], ['out', '出点', end]]) {
+        const input = trimField(key);
+        if (input?.validity.badInput || !Number.isSafeInteger(value) || value < 0) {
+          fieldError(input, label + '请填 0 或正整数，单位为毫秒。', errEl,
+            sliders.filter(el => el.id === 'sw-trim-' + key + '-range'));
+          return false;
+        }
+      }
       if (end > 0 && end <= start) {
-        errEl.textContent = '出点必须大于入点（或填 0 表示保留到片尾）。';
+        fieldError(trimField('out'), '出点必须大于入点（或填 0 表示保留到片尾）。', errEl,
+          [trimField('in'), ...sliders]);
         return false;
       }
       const ok = await saveShotForm(original, fields, btn, errEl,
         () => page.isConnected && Number(getParam('shot')) === d.shot_id);
       if (ok) {
         if ('trim_in_ms' in fields) shotDraft(store.user?.id, d).write(null);
-        if (closeModal) root.querySelector('#sw-modal').hidden = true;
+        if (closeModal) {
+          settings?.clear();
+          settings = null;
+          modal.hidden = true;
+        }
         window.dispatchEvent(new CustomEvent('app:refresh'));
       }
       return ok;
     };
 
-    root.querySelector('#sw-merge-spec')?.addEventListener('click', () => {
-      const promptEl = root.querySelector('#sw-prompt');
-      if (!promptEl) return;
-      promptEl.value = mergeShotSpecsToPrompt(promptEl.value, {
-        shot_size: root.querySelector('#sw-size')?.value || '',
-        camera_move: root.querySelector('#sw-move')?.value || '',
-        style: root.querySelector('#sw-style')?.value || '',
-      });
-      promptEl.focus();
+    bindWorkbenchSettings(root, currentShotData, {
+      signal, current, saveShotFields, onDraft: draft => { settings = draft; },
     });
 
-    const refsModal = root.querySelector('#sw-refs-modal');
-    if (refsModal) {
-      let refEdit = null;
-      const closeRefs = () => {
-        if (refsModal.querySelector('[aria-busy="true"]')) return;
-        refEdit = null;
-        refsModal.hidden = true;
-      };
+    bindWorkbenchReferences(root, currentShotData, signal, saveShotFields, current);
 
-      const paintRefVariants = async () => {
-        const box = root.querySelector('#swr-variants');
-        if (!box || !refEdit) return;
-        const edit = refEdit;
-        const req = (edit.variantReq || 0) + 1;
-        edit.variantReq = req;
-        const selectedAssets = [...edit.selected]
-          .map((id) => edit.assets.find((a) => a.id === id))
-          .filter(Boolean);
-        if (!selectedAssets.length) {
-          edit.variantsLoading = false;
-          edit.sel.clear();
-          box.innerHTML = '';
-          return;
-        }
-        edit.variantsLoading = true;
-        for (const a of selectedAssets) {
-          if (edit.variants[a.id] === undefined) {
-            try {
-              edit.variants[a.id] = await api.assetVariants(a.id);
-            } catch (e) {
-              edit.variants[a.id] = null;
-              edit.variantErr[a.id] = e.message || String(e);
-            }
-          }
-        }
-        if (refEdit !== edit || edit.variantReq !== req) return;
-        edit.variantsLoading = false;
-        const all = selectedAssets.flatMap((a) => edit.variants[a.id] || []);
-        const loadedIds = new Set(all.map((v) => v.id));
-        const allLoaded = selectedAssets.every((a) => Array.isArray(edit.variants[a.id]));
-        for (const v of all) edit.variantOwners.set(v.id, v.asset_id);
-        for (const id of edit.sel) {
-          const owner = edit.variantOwners.get(id);
-          if ((owner && !edit.selected.has(owner)) || (allLoaded && !loadedIds.has(id))) edit.sel.delete(id);
-        }
-        box.innerHTML = selectedAssets.map((a) => {
-          const list = edit.variants[a.id];
-          if (list === null) {
-            return `<div class="pick-block"><div class="pick-grp">${escapeHtml(a.name)} 的形态</div>
-              <span class="t-desc">读不到：${escapeHtml(edit.variantErr[a.id] || '未知错误')}</span></div>`;
-          }
-          if (!list.length) {
-            return `<div class="pick-block"><div class="pick-grp">${escapeHtml(a.name)} 的形态</div>
-              <span class="t-desc">暂无形态</span></div>`;
-          }
-          const chips = list.map((v) => `<button type="button" class="chip ${edit.sel.has(v.id) ? 'blue' : 'plain'}"
-            data-swr-variant="${v.id}">${escapeHtml(v.name)}</button>`).join('');
-          return `<div class="pick-block"><div class="pick-grp">${escapeHtml(a.name)} 的形态</div>
-            <div class="pick-row">${chips}</div></div>`;
-        }).join('');
-        box.querySelectorAll('[data-swr-variant]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const id = Number(btn.dataset.swrVariant);
-            if (edit.sel.has(id)) edit.sel.delete(id);
-            else edit.sel.add(id);
-            void paintRefVariants();
-          });
-        });
-      };
-
-      const paintRefAssets = () => {
-        const box = root.querySelector('#swr-assets');
-        if (!box || !refEdit) return;
-        const edit = refEdit;
-        const q = edit.query.trim().toLowerCase();
-        const match = (a) => !q || [a.name, a.kind_label, a.summary, ...(a.aliases || []), ...(a.tags || [])]
-          .join(' ').toLowerCase().includes(q);
-        const blocks = [];
-        Object.entries(ASSET_KIND_LABELS).forEach(([kind, label]) => {
-          const list = edit.assets.filter((a) => a.kind === kind && match(a));
-          if (!list.length) return;
-          const chips = list.map((a) => `<button type="button" class="chip ${edit.selected.has(a.id) ? 'blue' : 'plain'}"
-            data-swr-asset="${a.id}">${escapeHtml(a.name)}</button>`).join('');
-          blocks.push(`<div class="pick-block"><div class="pick-grp">${label}</div><div class="pick-row">${chips}</div></div>`);
-        });
-        const picked = [...edit.selected].map((id) => {
-          const a = edit.assets.find((x) => x.id === id);
-          return `<button type="button" class="chip green" data-swr-unpick="${id}">${escapeHtml(a ? a.name : `#${id}`)} ×</button>`;
-        });
-        box.innerHTML = `${picked.length ? `<div class="pick-picked"><span class="grp">已选 ${picked.length}</span>${picked.join(' ')}</div>` : ''}
-          <div class="pick-list">${blocks.length ? blocks.join('') : '<span class="t-dim">没有匹配的资产。</span>'}</div>`;
-        const toggleAsset = (id) => {
-          if (edit.selected.has(id)) {
-            edit.selected.delete(id);
-            for (const [vid, owner] of edit.variantOwners) {
-              if (owner === id) edit.sel.delete(vid);
-            }
-          } else {
-            edit.selected.add(id);
-          }
-          paintRefAssets();
-          void paintRefVariants();
-        };
-        box.querySelectorAll('[data-swr-asset]').forEach((btn) =>
-          btn.addEventListener('click', () => toggleAsset(Number(btn.dataset.swrAsset))));
-        box.querySelectorAll('[data-swr-unpick]').forEach((btn) =>
-          btn.addEventListener('click', () => toggleAsset(Number(btn.dataset.swrUnpick))));
-      };
-
-      root.querySelector('#sw-edit-refs')?.addEventListener('click', async () => {
-        const r = currentShotData?.refs || { assets: [], variants: [] };
-        refEdit = {
-          selected: new Set((r.assets || []).map((a) => a.id)),
-          sel: new Set((r.variants || []).map((v) => v.id)),
-          assets: [],
-          variants: {},
-          variantErr: {},
-          variantOwners: new Map((r.variants || []).map((v) => [v.id, v.asset_id])),
-          query: '',
-          variantsLoading: false,
-        };
-        const errEl = root.querySelector('#swr-error');
-        if (errEl) errEl.textContent = '';
-        const qEl = root.querySelector('#swr-q');
-        if (qEl) {
-          qEl.value = '';
-          qEl.oninput = () => { if (refEdit) { refEdit.query = qEl.value; paintRefAssets(); } };
-        }
-        const edit = refEdit;
-        const save = root.querySelector('#swr-save');
-        save.disabled = true;
-        root.querySelector('#swr-assets').replaceChildren();
-        root.querySelector('#swr-variants').replaceChildren();
-        refsModal.hidden = false;
-        try {
-          const assets = await api.assets(projectId);
-          if (refEdit !== edit || !page.isConnected) return;
-          edit.assets = assets;
-          save.disabled = false;
-        } catch (err) {
-          if (refEdit === edit && errEl) errEl.textContent = err.message || '读取资产清单失败';
-          return;
-        }
-        paintRefAssets();
-        void paintRefVariants();
-      });
-
-      root.querySelector('#swr-save')?.addEventListener('click', async (e) => {
-        if (!refEdit) return;
-        const errEl = root.querySelector('#swr-error');
-        if (refEdit.variantsLoading) {
-          if (errEl) errEl.textContent = '请等形态读取完成。';
-          return;
-        }
-        const selectedIds = [...refEdit.selected];
-        const variantIds = [...refEdit.sel];
-        const ok = await saveShotFields(errEl, { asset_ids: selectedIds, variant_ids: variantIds }, e.currentTarget);
-        if (ok) closeRefs();
-      });
-      root.querySelector('#swr-cancel')?.addEventListener('click', closeRefs);
-      refsModal.addEventListener('click', (e) => { if (e.target === refsModal) closeRefs(); });
-      bindModalDismiss(refsModal, closeRefs);
-    }
-
-    root.querySelector('#sw-save')?.addEventListener('click', (e) => saveShotFields(
-      root.querySelector('#sw-error'),
-      {
-        summary: root.querySelector('#sw-summary').value.trim(),
-        prompt: root.querySelector('#sw-prompt').value.trim(),
-        duration: Number(root.querySelector('#sw-duration').value),
-        shot_size: root.querySelector('#sw-size').value.trim(),
-        camera_move: root.querySelector('#sw-move').value.trim(),
-        aspect: root.querySelector('#sw-aspect').value.trim(),
-        style: root.querySelector('#sw-style').value.trim(),
-        negative_prompt: root.querySelector('#sw-neg').value.trim(),
-        trim_in_ms: Math.max(0, Math.round(Number(root.querySelector('#sw-trim-in')?.value) || 0)),
-        trim_out_ms: Math.max(0, Math.round(Number(root.querySelector('#sw-trim-out')?.value) || 0)),
-        transition: root.querySelector('#sw-transition')?.value || 'cut',
-        first_frame_image: root.querySelector('#sw-first-frame')?.value.trim() || '',
-        last_frame_image: root.querySelector('#sw-last-frame')?.value.trim() || '',
-      }, e.currentTarget, true,
-    ));
 
     root.querySelectorAll('[data-clear-frame]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const field = btn.dataset.clearFrame;
         if (field !== 'first_frame_image' && field !== 'last_frame_image') return;
-        saveShotFields(root.querySelector('#sw-trim-err'), { [field]: '' }, btn);
+        saveShotFields(root.querySelector('#sw-frame-err'), { [field]: '' }, btn);
       });
     });
 
@@ -1253,8 +1032,8 @@ export default {
         const saved = currentShotData.setting;
         const changed = Number(inNum.value) !== saved.trim_in_ms || Number(outNum.value) !== saved.trim_out_ms
           || transition.value !== saved.transition;
-        trim.write(changed ? [inNum.value, outNum.value, transition.value] : null);
-        scrubber.querySelector('#sw-trim-err').textContent = changed ? '粗剪尚未保存' : '';
+        const persisted = trim.write(changed ? [inNum.value, outNum.value, transition.value] : null);
+        scrubber.querySelector('#sw-trim-err').textContent = changed ? '粗剪尚未保存 · ' + (persisted ? '本标签页暂存' : '仅当前页面') : '';
       };
       if (previous) {
         [inNum.value, outNum.value, transition.value] = previous;
@@ -1265,7 +1044,7 @@ export default {
       scrubber.addEventListener('input', (event) => {
         if (event.target.matches('input, #sw-trim-trans')) saveDraft();
       });
-      let totalMs = Math.max(1000, Number(scrubber.dataset.plannedMs) || 5000);
+      let totalMs = Math.max(1, Number(scrubber.dataset.plannedMs) || 5000);
 
       const paintTrimWindow = () => {
         const tin = Math.max(0, Math.round(Number(inNum?.value) || 0));
@@ -1284,7 +1063,7 @@ export default {
       };
 
       const syncRangesMax = (ms) => {
-        totalMs = Math.max(100, Math.round(ms));
+        totalMs = Math.max(1, Math.round(ms));
         if (inRange) inRange.max = String(totalMs);
         if (outRange) outRange.max = String(totalMs);
         if (outRange && Number(outNum?.value || 0) === 0) outRange.value = String(totalMs);
@@ -1337,8 +1116,8 @@ export default {
       root.querySelector('#sw-trim-save')?.addEventListener('click', (e) => saveShotFields(
         root.querySelector('#sw-trim-err'),
         {
-          trim_in_ms: Math.max(0, Math.round(Number(inNum?.value) || 0)),
-          trim_out_ms: Math.max(0, Math.round(Number(outNum?.value) || 0)),
+          trim_in_ms: Number(inNum.value),
+          trim_out_ms: Number(outNum.value),
           transition: root.querySelector('#sw-trim-trans')?.value || 'cut',
         }, e.currentTarget,
       ));

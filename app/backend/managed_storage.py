@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -79,6 +80,25 @@ def locked(root, relative, expected=None, *, exclusive=True):
                 raise ValueError('文件变化或正在使用')
         verify()
         yield path, stream, verify
+
+
+# 普通作业也可能携带权重。通用 .bin 仅在配置的模型目录中当作权重统计。
+WEIGHT_SUFFIXES = {'.safetensors', '.ckpt', '.gguf', '.pt', '.pth', '.onnx', '.mlpackage'}
+
+
+def category(name):
+    if re.match(r'^(tmp|temp)[_.-]', name) or name.endswith(('.tmp', '.partial')):
+        return 'temp'
+    if re.match(r'^(preview|thumb)[_.-]', name):
+        return 'preview'
+    if re.match(r'^(intermediate|draft)[_.-]', name):
+        return 'intermediate'
+    return 'delivery'
+
+
+def policy():
+    return {k: max(1, int(os.getenv('FASTVIDEO_' + k.upper() + '_DAYS', default)))
+            for k, default in [('temp', 2), ('preview', 14), ('intermediate', 30)]}
 
 
 def expired(timestamp, hours):

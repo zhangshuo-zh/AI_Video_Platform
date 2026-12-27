@@ -1,3 +1,4 @@
+import { generationCheckpoint, precheckProblem } from './workbench-generation.js';
 import { fluteAction, loadBoard } from './flute-board.js';
 import { api, get, send } from './api.js';
 import { readReworkDraft } from './episode-work.js';
@@ -98,6 +99,7 @@ export function bindShotWorkflow(root, data, { current, signal, go }) {
   }
 
   async function apply(previewOnly) {
+    const mayNavigate = generationCheckpoint(active);
     if (lib.board.dirty) throw new Error('请先保存状态图，再预览或送单');
     const body = { style: state.definition.style, stage: stage(), revision: data.setting.revision,
       board_version: lib.board.version,
@@ -113,8 +115,9 @@ export function bindShotWorkflow(root, data, { current, signal, go }) {
     }
     const { route, params, prompt } = plan;
     const check = await api.precheckShot(shotId, route);
-    if (!active()) return;
-    if (check.status === '阻塞') throw new Error(check.items.filter(i => i.level === '阻塞').map(i => i.text).join(' · '));
+    if (!mayNavigate()) return;
+    const problem = precheckProblem(check);
+    if (problem) throw new Error(problem);
     const id = Number(state.sourceId);
     if (id && readReworkDraft(projectId, episodeId, shotId, id, null, true)) {
       throw new Error('这次返工已有本机草稿。请先在生成中心继续或删除草稿，再带入新方案。');

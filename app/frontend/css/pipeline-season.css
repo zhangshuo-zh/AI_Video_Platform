@@ -1,0 +1,118 @@
+/* 整季排产。跨集进度按集序着色，状态/计数始终另有可读文字。 */
+.pl-batch {
+  --season-gap:clamp(12px,1.2vw,20px);
+  --season-pad:clamp(12px,1.4vw,22px);
+}
+.pl-batch :is(.pl-batch-heading,.pl-batch-head,.pl-batch-actions,.pl-batch-filters) {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+}
+.pl-batch-heading { padding:2px 0 12px }
+.pl-batch-heading h2,.pl-batch-head h2 { font:var(--ui-section); margin:0 }
+.pl-batch-heading span,.pl-batch small,.pl-batch-actions span,.pl-batch-reason {
+  font:var(--ui-dense); color:var(--ink-2); overflow-wrap:anywhere;
+}
+.pl-batch-heading [data-season-monitor] { margin-left:auto }
+.pl-batch [data-season-message],.pl-batch [data-season-stale] {
+  margin:0 0 12px; padding:10px 14px; font:var(--ui-body); background:var(--panel-2);
+  border-radius:10px; border:1px solid var(--line); overflow-wrap:anywhere;
+}
+.pl-batch [data-season-message] { border-inline-start:3px solid var(--accent) }
+.pl-batch-grid {
+  display:grid; gap:var(--season-gap); grid-template-columns:clamp(236px,20vw,364px) minmax(0,1fr);
+  align-items:start; font:var(--ui-body); overflow-wrap:anywhere;
+}
+.pl-batch-grid .card { margin:0; min-width:0; box-shadow:none }
+.pl-batch-grid small { display:block }
+.pl-batch-grid .pl-batch-rail {
+  display:grid; gap:8px; padding:9px; position:sticky; top:12px; overflow:auto;
+  max-height:max(330px,calc(100dvh - 250px));
+}
+.pl-batch-rail button {
+  display:grid; gap:5px; text-align:start; padding:12px; color:var(--ink); font:inherit;
+  border:1px solid var(--line); border-radius:10px; background:var(--panel); cursor:pointer;
+  overflow-wrap:anywhere; min-width:0;
+}
+.pl-batch-rail button:hover { border-color:var(--accent) }
+.pl-batch-rail button>span {
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; color:var(--ink-2);
+}
+.pl-batch-rail button>strong { color:var(--warn); font:var(--ui-dense) }
+.pl-batch :is(.pl-batch-rail,.pl-batch-filters) button[aria-pressed=true] {
+  color:var(--accent); background:var(--accent-soft); border-color:var(--accent);
+}
+.pl-batch .season-detail { padding:var(--season-pad) }
+.pl-batch-head { justify-content:space-between }
+.pl-batch-head h2 { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:5px; font-size:1.125rem }
+.pl-batch-head>div:first-child { flex:1 1 260px; min-width:0 }
+.pl-batch-total { font:var(--ui-dense) }
+.pl-batch-total strong { font-weight:650; font-size:1.25rem; color:var(--accent) }
+.pl-batch-strip { display:flex; gap:1px; border-radius:3px; overflow:hidden; margin-block:14px }
+.pl-batch-strip i { flex:1; height:6px; background:var(--line) }
+.pl-batch-strip [data-step=running] { background:var(--accent) }
+.pl-batch-strip [data-step=failed] { background:var(--bad) }
+.pl-batch-strip :is([data-step=attention],[data-step=waiting_review],[data-step=paused]) { background:var(--warn) }
+.pl-batch-strip :is([data-step=completed],[data-step=completed_with_errors]) { background:var(--ok) }
+.pl-batch-actions {
+  background:var(--panel-2); border:1px solid var(--line); padding:10px 12px;
+  border-radius:10px; margin-bottom:14px;
+}
+.pl-batch-actions span { flex:1 1 180px }
+.pl-batch-rows { padding:0; margin:12px 0 0; list-style:none }
+.pl-batch-rows li {
+  display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,1fr) auto;
+  gap:6px 14px; align-items:center; padding:12px 2px; border-top:1px solid var(--line);
+}
+.pl-batch-rows li>* { min-width:0 }
+.pl-batch-rows li>div:nth-child(5) { text-align:end; min-width:6rem }
+.pl-batch-rows li .chip { justify-self:start; white-space:normal; max-width:100% }
+.pl-batch-rows progress { display:block; height:10px; accent-color:var(--accent); width:100%; max-width:13rem }
+.pl-batch-rows .pl-batch-reason { grid-column:1/-1 }
+.pl-batch-rows .pl-batch-reason.t-bad { color:var(--bad) }
+.pl-batch .season-workers { margin:var(--season-gap) 0 0 }
+.pl-batch .season-workers .card-head .right { display:flex; flex-wrap:wrap; gap:8px }
+#season-modal .pl-batch-config {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.24fr) minmax(168px,.68fr); gap:12px;
+}
+#season-modal .pl-batch-config :is(.ctl,.fv-pick) { width:100%; min-width:0 }
+#season-modal .pl-batch-config>div { min-width:0 }
+#season-modal .season-ep-head { flex-wrap:wrap; margin-bottom:8px }
+#season-modal .season-ep-head .modal-label { margin-right:auto }
+#season-modal #season-search { width:min(200px,100%) }
+#season-modal .season-eps { padding:5px; gap:3px; max-height:clamp(164px,36dvh,420px); overscroll-behavior:contain }
+#season-modal .season-ep { padding:7px; border-radius:7px; cursor:pointer; font:var(--ui-body) }
+#season-modal .season-ep:has(:checked) { background:var(--accent-soft) }
+#season-modal .season-ep:focus-within { outline:2px solid var(--accent) }
+#season-modal .season-ep input[type=checkbox] {
+  appearance:auto; width:18px; height:18px; flex:none; border-radius:3px; accent-color:var(--accent);
+}
+#season-modal .season-ep .t-desc { margin-left:auto; flex:none }
+#season-modal [data-season-count] { margin-right:auto; color:var(--accent); font:var(--ui-dense) }
+@media(max-width:1160px) {
+  .pl-batch-grid { grid-template-columns:minmax(0,1fr) }
+  .pl-batch-grid .pl-batch-rail { display:flex; position:static; max-height:none; scroll-snap-type:x proximity }
+  .pl-batch-rail button { flex:0 0 min(242px,86%); scroll-snap-align:center }
+}
+@media(max-width:920px) {
+  .pl-batch-rows li { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+  .pl-batch-rows li .chip { justify-self:end }
+  .pl-batch-rows li>div:nth-child(5):empty { display:none }
+  .pl-batch-rows li>div:nth-child(4) { text-align:end }
+  .pl-batch-rows li>div:nth-child(5) { grid-column:1/-1; text-align:start }
+  .pl-batch .btn.sm,#season-modal .btn.sm { min-height:40px }
+}
+@media(max-width:700px) {
+  #season-modal .pl-batch-config { grid-template-columns:minmax(0,1fr); gap:8px }
+  #season-modal .season-ep-head .modal-label,#season-modal [data-season-count] { flex-basis:100% }
+  #season-modal #season-search { flex:1 1 126px; min-width:0 }
+  #season-modal .season-ep { min-height:40px }
+  .pl-batch .pl-batch-heading>span { order:3; flex-basis:100% }
+  .pl-batch-actions span { flex-basis:100% }
+}
+@media(max-height:480px) {
+  #season-modal [data-season-count] { flex:1 1 148px }
+  #season-modal .modal-actions { padding-block:6px }
+}
+@media(max-width:380px) {
+  .pl-batch .pl-batch-heading { gap:6px }
+  .pl-batch .pl-batch-heading .btn { padding-inline:8px }
+}

@@ -53,7 +53,7 @@ from .execute import (
 )
 
 from .gates import (
-    retry_gate
+    reopen_conflict, retry_gate
 )
 
 from .graph import (
@@ -155,7 +155,7 @@ __all__ = [
     "pause_run",
     "preflight",
     "resume_run",
-    "retry_gate",
+    "reopen_conflict", "retry_gate",
     "retry_node",
     "run_status",
     "run_view",

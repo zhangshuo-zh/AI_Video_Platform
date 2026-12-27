@@ -1,0 +1,111 @@
+/* 分镜以可用栏宽为准。打开剧本时让出分集列，关闭后恢复原定位。 */
+@media (min-width:981px) {
+  .storyboard-view #shots-split:has(#shot-work-wrap.has-ref) { grid-template-columns:minmax(0,1fr) }
+  .storyboard-view #shots-split:has(#shot-work-wrap.has-ref) > :is(.cs-wing,#shot-episodes,.lib-fold) { display:none }
+}
+.storyboard-view .shot-list-panel .prep-shot-find {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; padding:8px 16px;
+  color:var(--ink-2); background:var(--take-muted,var(--bg)); font-size:13px;
+}
+.storyboard-view .prep-shot-find #prep-query { flex:1 1 178px; min-width:0; max-width:420px }
+.storyboard-view .prep-shot-find :is(#shot-filter,.fv-pick) { flex:0 1 158px; width:158px; min-width:0; text-overflow:ellipsis }
+.storyboard-view .prep-shot-find :is(.ctl,.btn) { min-height:36px; height:auto }
+.storyboard-view #prep-results { font-variant-numeric:tabular-nums }
+.storyboard-view .prep-shot-find label { display:flex; align-items:center; gap:6px }
+.storyboard-view .prep-shot-find .hint { margin-left:auto }
+.storyboard-view .shot-list-panel .shot-order-hint { padding-block:0 }
+.storyboard-view .shot-list-panel .shot-order-hint span:not(:empty) { padding-block:4px }
+.storyboard-view .shot-list-panel:has([data-filtered]) .shot-order-hint span:first-child:not([id]) { display:none }
+.storyboard-view .shot-list-panel [data-shot-list] [data-sid][hidden],
+.storyboard-view .shot-list-panel .prep-shot-find [hidden] { display:none !important }
+.storyboard-view [data-shot-list] [data-sid] { scroll-margin-block:74px 16px }
+.storyboard-view .shot-grip:disabled { cursor:default; touch-action:auto; color:var(--ink-2) }
+.storyboard-view .shot-grip:disabled > span { visibility:hidden }
+.storyboard-view .sb-use-summary { color:var(--ink-3); font-size:12px; display:block }
+.storyboard-view button[data-goto-asset] { font-family:inherit; cursor:pointer; color:var(--ink-2); max-width:100% }
+.storyboard-view button[data-goto-asset]:hover { color:var(--accent); border-color:var(--accent) }
+.storyboard-view [data-goto-asset] span { min-width:0; overflow-wrap:anywhere }
+.storyboard-view .sb-destination .modal-body { overflow-wrap:anywhere }
+.storyboard-view #sb-move-number { margin-top:8px }
+.storyboard-view #sb-move-preview {
+  margin-top:12px; padding:12px; white-space:pre-line; line-height:1.8;
+  background:var(--take-muted,var(--bg)); border-radius:var(--r-ctl); color:var(--ink-2);
+}
+@container shot-list (max-width:830px) {
+  .storyboard-view .prep-shot-find .hint { display:none }
+  .storyboard-view .shot-list-panel .prep-shot-find { padding:7px 12px; gap:6px }
+}
+@container shot-list (max-width:620px) {
+  .storyboard-view .shot-list-panel .prep-shot-find #prep-query { flex-basis:108px }
+  .storyboard-view .shot-list-panel .prep-shot-find :is(#shot-filter,.fv-pick) { flex-basis:128px; padding-inline-start:8px }
+  .storyboard-view .shot-list-panel .prep-shot-find :is(.ctl,.btn) { min-height:max(42px,var(--ui-hit)) }
+  .storyboard-view .shot-list-panel:not(:has([data-filtered])) #prep-results,
+  .storyboard-view .shot-list-panel .shot-order-hint span:first-child:not([id]) { display:none }
+  .storyboard-view .shot-list-panel .card-head h2 { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right { width:100%; margin:0; gap:6px }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right > .btn { flex:1 0 auto; padding-inline:7px }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right > .sb-view-toggle { flex:1 0 auto }
+  .lib-shots.storyboard-view .sb-view-toggle button { flex:1 }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head { padding:8px 12px }
+}
+
+.storyboard-view .sb-prompt-detail { min-width:0; max-width:100%; color:var(--ink-2); font-size:13px }
+.storyboard-view .sb-prompt-detail summary { cursor:pointer; width:fit-content; padding:3px 0; color:var(--take-signal,var(--accent)) }
+.storyboard-view .sb-prompt-detail .shot-prompt {
+  display:block; white-space:pre-wrap; max-height:min(34dvh,300px); line-height:1.6;
+  font-size:14px; color:var(--ink); overflow:auto; max-width:100%; overflow-wrap:anywhere;
+}
+.storyboard-view .shot-list-panel .shot-order-hint:has(> :not(:empty)) { padding-block:0 }
+.storyboard-view .shot-list-panel .shot-order-hint .sr-only { padding:0 }
+.storyboard-view.lib-shots .shot-list-panel .sb-card { min-width:0 }
+.storyboard-view.lib-shots .shot-list-panel .sb-card-actions { margin-top:auto }
+.storyboard-view .shot-list-panel:has([data-filtered]) .prep-shot-find .hint { display:none }
+.storyboard-view .shot-list-panel .prep-shot-find #shot-filter { padding-inline-end:22px }
+@container shot-list (max-width:930px) {
+  .storyboard-view .shot-list-panel .card-head h2 { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head { padding-inline:12px }
+}
+@container shot-list (min-width:791px) and (max-width:930px) {
+  .lib-shots.storyboard-view .shot-list-panel .lib-still { width:min(33%,88px); margin-inline-end:9px; margin-bottom:0 }
+  .lib-shots.storyboard-view .shot-list-panel .shot-copy .shot-summary { font-size:14px }
+  .lib-shots.storyboard-view .shot-list-panel [data-shot-list=table] .shot-jobs { min-width:78px }
+  .lib-shots.storyboard-view .shot-list-panel [data-shot-list=table] .shot-commands { width:208px }
+  .lib-shots.storyboard-view .shot-list-panel [data-shot-list=table] .shot-seq { width:66px }
+}
+@container shot-list (min-width:551px) and (max-width:790px) {
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right > #shot-new { flex:0 0 auto; margin-inline-start:auto }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right > #shot-batch-media { flex:0 0 auto }
+}
+@media (max-width:600px) {
+  .lib-shots.storyboard-view #shots-split .shot-list-panel > .card-head { gap:6px }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right > .sb-view-toggle { flex:1 0 56% }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right > #shot-ref-toggle { flex:1 0 32% }
+  .lib-shots.storyboard-view .shot-list-panel > .card-head .right > :is(#shot-new,.lib-fold,#shot-batch-media) { padding-inline:6px }
+  .storyboard-view .shot-list-panel .prep-shot-find :is(#shot-filter,.fv-pick) { flex-basis:120px }
+}
+@media (max-width:359px) {
+  .view.lib-shots.storyboard-view > .page-head > .right { gap:3px; width:100% }
+  .view.lib-shots.storyboard-view > .page-head .sub-chip { padding-inline:4px; font-size:12px }
+  .view.lib-shots.storyboard-view > .page-head > .right > .chip { padding-inline:3px; font-size:12px }
+}
+
+.storyboard-view .prep-shot-find .fv-pick .fv-pick-btn { min-height:36px }
+@container shot-list (max-width:620px) {
+  .storyboard-view .prep-shot-find .fv-pick .fv-pick-btn { min-height:max(42px,var(--ui-hit)); padding-inline:7px 19px }
+  .storyboard-view .shot-list-panel .prep-shot-find .fv-pick { padding:0 }
+}
+
+/* 资产缩略图约束在姓名按钮内，故事板只有本镜主图按栏宽展开。 */
+.storyboard-view .sb-card .sb-avatar-pill img {
+  flex:none; width:24px; height:24px; object-fit:cover; border-radius:50%; background:var(--thumb)
+}
+.storyboard-view .sb-card .sb-avatar-pill { min-height:32px; font-size:12px }
+.storyboard-view .sb-card .sb-avatar-pill:not(:has(img)) { padding-inline:9px }
+.storyboard-view .sb-card .sb-card-title { font-size:14px; overflow-wrap:anywhere }
+.lib-shots.storyboard-view .cs-still strong {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; overflow-wrap:anywhere;
+}
+@media(pointer:coarse) {
+  .storyboard-view .sb-card .sb-avatar-pill, .storyboard-view .sb-prompt-detail summary { min-height:38px; align-content:center }
+  .storyboard-view .sb-destination .modal-actions button { min-height:44px }
+}

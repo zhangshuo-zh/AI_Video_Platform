@@ -23,7 +23,7 @@ from services.errors import JobInvalid
 from services.ollama_models import OllamaCatalog, enabled_endpoints, model_key
 from services.jobs_pkg.admission import COMFYUI_ROUTES, resolve_job_route
 
-from schemas.enums import ValidationKind, ValidationState
+from schemas.enums import Capability, ValidationKind, ValidationState
 
 import adapters
 import chatgpt_plan
@@ -31,7 +31,7 @@ import engines
 import validations
 from config import ALLOW_MOCK
 from deps import require_permission, require_user
-from db import read_snapshot
+from db import read_snapshot, transaction
 from models import (BACKENDS, CAPABILITIES, CurrentProviderOut, ProviderManifestOut,
                     ProviderOptionOut, ProviderOut, ProviderUpdate, ValidationIn,
                     ValidationOut, provider_slot_version)
@@ -362,6 +362,8 @@ def list_validations(response: Response, limit: int = Query(50, ge=1),
                      before_id: int | None = Query(None, ge=1),
                      kind: ValidationKind | None = None,
                      state: ValidationState | None = None,
+                     capability: Capability | None = None,
+                     backend: Literal["local", "cloud", "remote"] | None = None,
                      only_bad: bool = False,
                      provider: str | None = Query(None, min_length=1, max_length=200),
                      model: str | None = Query(None, min_length=1, max_length=200),
@@ -384,9 +386,11 @@ def list_validations(response: Response, limit: int = Query(50, ge=1),
     with read_snapshot() as conn:
         rows = validation_repo.list_recent(
             limit, before_id, kind=kind, state=state, only_bad=only_bad,
+            capability=capability, backend=backend,
             provider=provider, model=model, date_from=start, date_to=end, conn=conn)
         total = validation_repo.count(
             kind=kind, state=state, only_bad=only_bad, provider=provider,
+            capability=capability, backend=backend,
             model=model, date_from=start, date_to=end, conn=conn)
     response.headers["X-Total-Count"] = str(total)
     return [ValidationOut.from_row(row) for row in rows]
@@ -436,6 +440,8 @@ def run_env_validation(payload: ValidationIn,
     if payload.provider and row["provider"] != payload.provider:
         raise HTTPException(status_code=422,
                             detail=f"这一轨现在配的是 {row['provider']}，不是 {payload.provider}")
+    if payload.match_target and (not payload.provider or (row["model"] or "") != payload.model):
+        raise HTTPException(status_code=422, detail="能力轨配置已变化，请刷新后重新检查")
     result = validations.env_check(row, user["id"])
     return ValidationOut.from_row(result["validation"])
 
@@ -450,9 +456,13 @@ def record_job_validation(job_id: int, payload: ValidationIn,
     """
     if payload.kind == "env_check":
         raise HTTPException(status_code=422, detail="环境检查不走作业，请用「环境检查」按钮")
+    if payload.match_target and payload.job_id is not None and payload.job_id != job_id:
+        raise HTTPException(status_code=422, detail="作业号与当前登记请求不匹配，请重新核对")
     try:
         result = validations.from_job(job_id, payload.kind, user["id"], payload.detail,
-                                      passed=payload.passed)
+                                      passed=payload.passed,
+                                      expected=(payload.capability, payload.backend, payload.provider,
+                                                payload.model) if payload.match_target else None)
     except validations.ValidationInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ValidationOut.from_row(result["validation"])
@@ -461,7 +471,16 @@ def record_job_validation(job_id: int, payload: ValidationIn,
 @router.put("/providers", response_model=list[ProviderOut])
 def save_providers(updates: list[ProviderUpdate],
                    user=Depends(require_permission("system:config"))) -> list[ProviderOut]:
+    # 锁内读取版本并写入，避免两个管理员各自在旧版本上通过校验。健康检查留在锁外。
+    with transaction():
+        _write_providers(updates, user["id"])
+    return list_providers()
+
+
+def _write_providers(updates: list[ProviderUpdate], user_id: int) -> None:
     current = {row["id"]: row for row in providers.all()}
+    if len({item.id for item in updates}) != len(updates):
+        raise HTTPException(status_code=422, detail="同一条能力轨重复提交，请刷新后核对")
 
     # 只允许改已有的行：不认识的 id 直接拒，避免半截写入
     unknown = [u.id for u in updates if u.id not in current]
@@ -523,6 +542,10 @@ def save_providers(updates: list[ProviderUpdate],
         raise HTTPException(status_code=422,
                             detail="每类能力都要选一个默认后端：" + "、".join(missing))
 
+    # 保留旧脚本提交部分行的用法，但省略的行仍会留在数据库，不能留下第二条默认轨。
+    submitted = {item.id for item in updates}
+    if any(row["is_default"] and key not in submitted for key, row in current.items()):
+        raise HTTPException(status_code=422, detail="切换默认后端时，请一并提交原默认轨并取消勾选")
     providers.replace_many([item.model_dump() for item in updates])
 
     # 0044：选路的最小变更痕。只记**变了的行**——十行全记会把"实际发生了什么"
@@ -551,5 +574,4 @@ def save_providers(updates: list[ProviderUpdate],
             {"changed": {k: list(v) for k, v in changed.items()},
              "is_default_before": bool(before["is_default"]),
              "is_default_after": bool(after.get("is_default"))},
-            created_by=user["id"])
-    return list_providers()
+            created_by=user_id)

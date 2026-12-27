@@ -812,7 +812,7 @@ def test_样式表花括号配平():
         depth = max(depth, 0)
 
 
-def test_建单路径只有这一份清单():
+def test_建单路径只有这一份清单(backend_sources):
     """限制 `job_repo.create` 与 `job_repo.record_import` 直调点。新增入口必须说明如何校验和防止重复建单。
 
     通用建单走 submit_job。文档 AI 与抽取各自验价，共用写事务内查重和建单。
@@ -821,9 +821,7 @@ def test_建单路径只有这一份清单():
     # 用 AST 数真调用，不按文本数：asset_studio.py 的模块注释里写着
     # "`job_repo.create()` 建过作业"，文本计数会把一句解释当成一条旁路。
     hits: dict[str, int] = {}
-    for f in sorted(BACKEND.rglob("*.py")):
-        if ".venv" in str(f) or "/tests/" in str(f):
-            continue
+    for f in backend_sources:
         n = 0
         for node in ast.walk(ast.parse(f.read_text())):
             if not isinstance(node, ast.Call):
@@ -959,38 +957,28 @@ def test_重绘当场就补自绘下拉():
     assert "applyPicks(root)" in code, "路由没在渲染里补 applyPicks"
     assert "view.mount?.(root, owner.signal)" in code
     code = code.split("async function renderTarget(", 1)[1]
-    i_mount = code.index("mountView(view, root)")
+    i_mount = code.index("mountView(view, root, id)")
     i_pick = code.index("applyPicks(root)")
     assert i_mount < i_pick, "applyPicks 要在 mount 之后（视图可能刚插了 select）"
 
 def test_顶栏不再重复显示_worker_状态():
-    """worker 在线与否已在侧栏底部有一行，顶栏不许再摆一颗同名胶囊。
-
-    两处同名同状态，人还得想「这俩是不是不一样」。撤顶栏那一颗，
-    留侧栏那份（它更全：带灯，且和队列、常驻模型排在一起）。
-    """
-    from pathlib import Path
-
-    html = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text()
-    js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "app.js").read_text()
-    assert 'id="worker-pill"' not in html, "顶栏那颗 worker 胶囊又回来了"
-    assert "worker-pill" not in js, "app.js 还在找一颗已不存在的胶囊"
-    # 侧栏那一份必须还在（撤的不是状态本身）
-    assert 'id="worker-label"' in html and 'id="worker-dot"' in html
+    """顶栏只保留一份可进入监控的真实心跳，不在侧栏重复展示。"""
+    html = (FRONTEND / "index.html").read_text()
+    js = (FRONTEND / "js" / "app.js").read_text()
+    assert "worker-pill" not in html and "worker-pill" not in js
+    assert html.count('id="worker-label"') == html.count('id="worker-dot"') == 1
+    assert 'id="worker-status"' in html and 'id="worker-label"' in html.split('<header class="topbar">')[1]
+    assert 'id="worker-label"' not in html.split('<main>')[0]
 
 
-def test_侧栏队列那行也有圆点():
-    """队列那行原来没有点，与上面两行的圆点对不齐，看着像漏画了一个图标。
-
-    点表达的是「队列有没有活」，与 worker 点不是同一件事（在不在线），
-    所以各有各的点、各用各的亮法，不合并成一颗。
-    """
-    from pathlib import Path
-
-    html = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text()
-    js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "app.js").read_text()
-    assert 'id="queue-dot"' in html, "队列那行又没点了"
-    assert "queue-dot" in js and "queueDot.className" in js, "队列的点没人画"
+def test_顶栏队列计数与进程在线状态独立():
+    """排队和运行总数只标在队列上，读取失败不得显示空闲。"""
+    html = (FRONTEND / "index.html").read_text()
+    js = (FRONTEND / "js" / "app.js").read_text()
+    assert html.count('id="queue-toggle"') == html.count('id="queue-label"') == 1
+    assert 'aria-controls="right-dock"' in html
+    assert "trigger.dataset.busy = String(total > 0)" in js
+    assert "counted ? q.queued + q.running : null" in js
 
 
 def test_侧栏底部不再挂快速跳转提示():
@@ -1013,7 +1001,7 @@ def test_侧栏底部不再挂快速跳转提示():
         "⌘K 快捷键没了：撤的该是提示，不是功能")
 
 def test_模型仓库筛选下拉有不折行的宽度():
-    """「全部类型／全部来源」两个下拉必须有显式宽度，且自绘按钮不许折行。
+    """能力、来源和状态三个下拉都要保留宽度约束，且自绘按钮不许折行。
 
     病根：原生 `<select>` 没给宽度时按**最短选项**算宽（实测四字只给 92px），
     夜间主题换成自绘按钮后 pick.js 把这个宽度照抄过去，文字就折成两行。
@@ -1024,7 +1012,10 @@ def test_模型仓库筛选下拉有不折行的宽度():
     # 2026-11-08 拆分后模型仓库的标记住在 models/repo.js
     js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "views" / "models" / "repo.js").read_text()
     css = (Path(__file__).resolve().parents[2] / "frontend" / "css" / "app.css").read_text()
-    assert js.count('class="ctl repo-filter"') == 2, "两个筛选下拉没都带上 repo-filter 类"
+    filters = ("repo-cap", "repo-source", "repo-state")
+    assert js.count('class="ctl repo-filter"') == len(filters)
+    for field in filters:
+        assert js.count(f'<select class="ctl repo-filter" id="{field}"') == 1, field
     assert ".repo-filter{width:" in css, "没给显式宽度（原生按最短选项算 92px 会折行）"
     assert "white-space:nowrap" in css, "自绘按钮没压住折行"
 
@@ -1174,38 +1165,48 @@ def test_视图里的_window_监听必须成对解绑():
         "writing.js": "模块初始化一次的 beforeunload，保护跨视图保留的未保存草稿",
         "asset-detail-form.js": "资产草稿变脏时注册 beforeunload，保存、放弃变更和视图卸载时解绑",
         "projects.js": "行菜单的 scroll/resize 由 armRowMenu 挂、disarmRowMenu 解",
-        # `visibilitychange` 只在 `document` 上派发，**不冒泡到普通元素**，
-        # 所以除了 document 没有别处可挂（挂 root 收不到）。成对解绑已实现：
-        # 模块级 `visHandler` 记住这一次挂的闭包，下次 mount 开头先
-        # `removeEventListener` 再重新挂。这里不能靠 `root.isConnected` 兜底——
-        # `root` 是 `#view-root`，换页时它仍在 body 里，那个判断永远为真。
-        "generate.js": "回前台补一拍的 visibilitychange，挂 document（不冒泡），"
-                       "由模块级 visHandler 在下次 mount 开头成对解绑",
         # 2026-11-11 审计 F-03：同一套写法搬到资产工坊。它原来是全站 5 处
         # 轮询里唯一没有 document.hidden 早退的一处（后台 7 秒实测 3 次请求）。
-        # 解绑点与 generate.js 不同：这里的轮询有明确的 stopPoll()，
+        # 这里的轮询有明确的 stopPoll()，
         # 计时器与监听在它里面一起收——startPoll 开头也会先 stopPoll。
         "asset-studio.js": "回前台补一拍的 visibilitychange，挂 document（不冒泡），"
                            "由模块级 visHandler 在 stopPoll 里与计时器成对解绑",
         # 同一轮（F-04）把 monitor.js 也补齐：它原来只有 hidden 早退，
         # 没有回前台补一拍——人切回来看到的还是离开那一刻的队列。
-        "monitor.js": "回前台补一拍的 visibilitychange，挂 document（不冒泡），"
+        "models/monitor.js": "回前台补一拍的 visibilitychange，挂 document（不冒泡），"
                       "由模块级 visHandler 在 stopPoll 里与计时器成对解绑",
     }
 
     offenders = []
     files = list(views.glob("*.js")) + list(views.rglob("models/*.js"))
     for f in files:
-        if f.name in allowed:
+        if f.relative_to(views).as_posix() in allowed:
             continue
         text = f.read_text(encoding="utf-8")
         # 去掉注释行再找，避免注释里提到 window.addEventListener 被误判
         code = "\n".join(l for l in text.splitlines()
                          if not l.strip().startswith(("//", "*", "/*")))
+        if f in (views / "monitor.js", views / "agents.js"):
+            # 智能体与监控只允许下列唯一成对的可见性监听，定时器守卫另查后台静默。
+            # 全站概览与管理员监控同名，分别检查，不能沿用管理员模块的免责清单。
+            for action in ("add", "remove"):
+                listener = f"document.{action}EventListener('visibilitychange', visibility);"
+                assert code.count(listener) == 1, listener
+                code = code.replace(listener, "", 1)
         if f.name == "audio-target.js":
             # 顶栏切集时旧表单立即停用。仅豁免路由卸载时由 AbortSignal 自动移除的这一处，
             # 缺少 signal、重复注册或新增其他监听仍须报错。
             code = code.replace("if (signal) window.addEventListener('app:refresh', sync, { signal });", "", 1)
+        lifecycle = {
+            "generate-live.js": (("pagehide", "suspend"), ("pageshow", "resume")),
+            "pipeline.js": (("pagehide", "closeEs"), ("pageshow", "resumeStream")),
+        }
+        if f.name in lifecycle:
+            # 只接受这一对随路由信号解绑的文档生命周期监听。漏绑、重复或缺少 signal 均失败。
+            for event, handler in lifecycle[f.name]:
+                listener = f"window.addEventListener('{event}', {handler}, {{ signal }});"
+                assert code.count(listener) == 1, listener
+                code = code.replace(listener, "", 1)
         if "window.addEventListener" in code or "document.addEventListener" in code:
             offenders.append(f.name)
     assert not offenders, (

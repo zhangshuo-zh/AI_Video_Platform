@@ -1,0 +1,64 @@
+/* 待审列表与窄栏共用同一套筛选，不让搜索隐藏已勾选的签字对象。 */
+.rq-queue,.rv-rail,#job-review-detail { scroll-margin-top:6px }
+.rq-queue [hidden] { display:none!important }
+.rq-queue .card-head,.rq-queue .card-head .right,.rq-find,.rq-steps,#job-review-detail .rq-links {
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0
+}
+.rq-queue .rq-filters { display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 16px 0 }
+.rq-queue .rv-filters { display:flex;margin:0;gap:6px;flex-wrap:wrap }
+.rq-filters .rv-filters .btn { gap:8px;padding:6px 9px;min-height:33px;line-height:1.35 }
+.rq-filters .rv-filters b { font-variant-numeric:tabular-nums;font-weight:650 }
+.rq-filters [aria-pressed=true] { color:var(--accent);background:var(--accent-soft);border-color:var(--accent) }
+.rq-queue .rq-find { margin-left:auto;flex:1 1 406px;max-width:665px }
+.rq-queue .rq-find input { flex:1 1 176px }
+.rq-queue .rq-find select { width:auto;min-width:96px }
+.rq-queue .rq-find .ctl { min-height:34px }
+.rq-queue [data-rv-empty] { margin:8px 16px 22px;color:var(--ink-2) }
+.rq-filters [data-rv-pinned] { color:var(--warn);margin:4px 0;flex-basis:100% }
+.rq-queue [data-rq-flags]:not(:empty) { display:block;font-size:13px;color:var(--warn) }
+.rv-rail .rq-filters { margin:10px 0 }
+.rv-rail .rq-find { display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px }
+.rv-rail .rq-find input { grid-column:1/-1 }
+.rv-rail .rq-find :is(.ctl,.btn) { min-width:0; margin:0;padding-inline:6px;font-size:13px }
+.rv-rail .rv-filters .btn { white-space:normal;gap:3px;padding:5px;font-size:13px }
+.rv-rail .rv-filters { margin:0 0 8px;grid-template-columns:repeat(2,minmax(0,1fr)) }
+.rv-rail:has(.rq-filters) .rv-jobs { max-height:clamp(205px,calc(100dvh - 426px),1000px) }
+.rv-rail:has(.rv-pages:not([hidden])) .rv-jobs { max-height:clamp(175px,calc(100dvh - 470px),960px) }
+#job-review-detail .cr-head { display:flex;gap:8px 12px;align-items:center }
+.rq-title { display:flex;gap:4px 10px;align-items:baseline;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere }
+.rq-title>span { font-size:13px;font-weight:600;color:var(--accent) }
+#job-review-detail .cr-head .sub { flex:1 1 172px;line-height:1.45;font-size:12px;white-space:normal;overflow-wrap:anywhere }
+#job-review-detail .rq-links { gap:6px }
+.rq-steps { gap:6px;padding-left:10px;border-left:1px solid var(--line) }
+.rq-steps span { font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums }
+.rq-item-note { min-width:0;flex:1 1 155px;max-width:300px }
+@media(max-width:1100px) {
+  #job-review-detail .rq-links { width:100%;margin:0 }
+  .rq-steps { margin-left:auto }
+  .rq-queue .rq-find { max-width:none }
+}
+@media(max-width:860px) {
+  .rq-queue .rq-filters { display:grid;padding:10px 12px 0;gap:9px }
+  .rq-queue .rv-filters,.rv-rail .rv-filters { display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .rq-queue .rv-filters .btn { white-space:normal;padding:5px;gap:4px }
+  .rq-queue .rq-find { width:100%;gap:6px }
+  .rq-queue .rq-find input { flex-basis:100% }
+  .rq-queue .rq-find select { flex:1;min-width:0 }
+  .rq-filters .btn,.rq-filters .rv-filters .btn,#job-review-detail .rq-links .btn { min-height:38px }
+  #job-review-detail .rq-links .btn { padding:6px 8px;font-size:13px }
+  .rq-steps { border:none;padding:0 }
+}
+@media(min-width:761px) and (max-width:860px), (max-width:380px) {
+  .rv-rail .rv-filters,.rq-queue .rv-filters { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:640px) {
+  #job-review-detail .cr-head { padding:10px;gap:6px }
+  #job-review-detail .cr-head .sub { order:2;flex:1 1 100% }
+  #job-review-detail .rq-links { order:3;gap:5px }
+  .rq-steps { width:100%;justify-content:space-between;gap:3px }
+  .rq-steps span { font-size:12px }
+  .rq-title h2 { font-size:15px }
+}
+@media(max-width:370px) {
+  #job-review-detail .rq-links .btn { padding-inline:5px }
+}

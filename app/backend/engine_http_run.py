@@ -35,7 +35,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
 
-from comfy_contract import SLOTS
+from comfy_contract import SLOTS, image_bindings, image_loaders, image_output_slots
 import imagetypes
 import safenet
 from log import receipt_text
@@ -195,17 +195,74 @@ def _comfyui_upload_image(endpoint: str, init_path: Path, headers: dict[str, str
     return data["name"]
 
 
-def _comfyui_first_image(history_entry: dict) -> dict | None:
-    outputs = history_entry.get("outputs") or {}
-    if not isinstance(outputs, dict):
+def _original_image_bindings(original: dict, current: dict, bindings: dict[str, str]) -> dict[str, str] | None:
+    """恢复旧的多路输出时，不能把重建图中碰巧同号的节点当成原任务的上传槽位。"""
+    old = image_loaders(original)
+    explicit = image_bindings(old)
+    if explicit:
+        return explicit if set(explicit.values()) == set(bindings.values()) else None
+    new = image_loaders(current)
+    if len(old) == len(new) == len(bindings) == 1:
+        return {next(iter(old)): next(iter(bindings.values()))}
+    if old.keys() != new.keys() or any(old[key] != new[key] for key in new if key not in bindings):
         return None
+    return bindings
+
+
+def _comfyui_first_image(history_entry: dict, workflow: dict | None = None, *,
+                         resume: bool = False, bindings: dict[str, str] | None = None) -> dict | None:
+    outputs = history_entry.get("outputs") or {}
+    status = history_entry.get("status", {})
+    if not isinstance(status, dict) or not isinstance(outputs, dict) or not outputs:
+        return None
+    # 恢复任务时当前工作流可能已重新生成，节点编号以原任务为准。
+    prompt = history_entry.get("prompt")
+    graph = workflow if isinstance(workflow, dict) else {}
+    if ((resume or not graph) and isinstance(prompt, list) and len(prompt) > 2
+            and isinstance(prompt[2], dict) and prompt[2]):
+        graph = prompt[2]
+    bindings = bindings if bindings is not None else image_bindings(image_loaders(graph))
+    saves = image_output_slots(graph, bindings)
+    if len(saves) == 1:
+        selected = next(iter(saves))
+        if selected in outputs:
+            outputs = {selected: outputs[selected]}
+        else:
+            # 旧引擎可能只回传一张图，且未提供原节点图或完整的节点编号。
+            # 已知的其他节点、带预览或多图的回执都不能走这条例外。
+            if prompt or len(outputs) != 1:
+                return None
+            key, node = next(iter(outputs.items()))
+            images = node.get("images") if isinstance(node, dict) else None
+            if not isinstance(images, list) or len(images) != 1 or (not resume and key in graph):
+                return None
+            inputs = graph[selected].get("inputs")
+            if status.get("completed") and isinstance(inputs, dict) and "images" in inputs:
+                return None
+    elif saves and bindings:
+        if resume and graph is not workflow and isinstance(workflow, dict):
+            original = _original_image_bindings(graph, workflow, bindings)
+            if not original:
+                return None
+            saves = image_output_slots(graph, original)
+        # 多个成图优先覆盖全部参考图的节点。旧工作流分图输出时保留覆盖最多的分支和回执顺序。
+        best = max(map(len, saves.values()))
+        outputs = {key: node for key, node in outputs.items() if best and key in saves and len(saves[key]) == best}
+    fallback = None
     for node_out in outputs.values():
         if not isinstance(node_out, dict):
             continue
-        imgs = node_out.get("images") or []
-        if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict) and imgs[0].get("filename"):
-            return imgs[0]
-    return None
+        imgs = node_out.get("images")
+        if not isinstance(imgs, list):
+            continue
+        for image in imgs:
+            if not isinstance(image, dict) or not image.get("filename"):
+                continue
+            if image.get("type") == "output":
+                return image
+            if not image.get("type") and fallback is None:
+                fallback = image  # 兼容省略 type 的历史回执，保持原顺序。
+    return fallback
 
 
 def _comfyui_prompt_in_queue(endpoint: str, prompt_id: str, headers: dict[str, str],
@@ -430,11 +487,13 @@ def _execute_comfyui(request, endpoint, out_path, receipt_path, meter) -> int:
         return finish(receipt_path, ok=False, code="comfyui_invalid_resume",
                        message="原 ComfyUI 任务 ID 无效，请核对引擎队列")
     used_checkpoints = request.get("resume_checkpoints") or []
+    # 提交时占位符会被引擎返回的文件名覆盖，提前记下每个 LoadImage 所属槽位。
+    workflow = request.get("workflow")
+    bindings = image_bindings(image_loaders(workflow)) if not video and isinstance(workflow, dict) else {}
     image_meta: dict | None = None
     consecutive_errors = 0
     while True:
         if prompt_id is None:
-            workflow = request.get("workflow")
             if not isinstance(workflow, dict) or not workflow:
                 return finish(receipt_path, ok=False, code="workflow_missing",
                                message="ComfyUI workflow 定义为空")
@@ -487,7 +546,7 @@ def _execute_comfyui(request, endpoint, out_path, receipt_path, meter) -> int:
             if status.get("status_str") == "error":
                 return finish(receipt_path, ok=False, code="comfyui_exec_error",
                                message="ComfyUI 工作流执行失败", prompt_id=prompt_id)
-            if (check_resume_queue and not video) or status.get("completed") is not False:
+            if status.get("completed") is not False:
                 if video:
                     from comfy_media import select_video
 
@@ -500,10 +559,15 @@ def _execute_comfyui(request, endpoint, out_path, receipt_path, meter) -> int:
                         return finish(receipt_path, ok=False, code="comfyui_video_output",
                                        message="已完成但没有找到指定的 MP4 成品，请检查 SaveVideo", prompt_id=prompt_id)
                 else:
-                    image_meta = _comfyui_first_image(entry)
+                    image_meta = _comfyui_first_image(entry, workflow, bindings=bindings,
+                                                      resume=prompt_id == request.get("resume_prompt_id"))
+                    if not image_meta and (status.get("completed") or status.get("status_str") == "success"):
+                        return finish(receipt_path, ok=False, code="comfyui_image_output",
+                                       message="已完成但没有找到正式成图，请检查图像输出节点，临时预览不能作为成品",
+                                       prompt_id=prompt_id, checkpoints=used_checkpoints)
                 if image_meta is not None:
                     break
-            if check_resume_queue and not (video and entry):
+            if check_resume_queue and not entry:
                 check_resume_queue = False
                 if _comfyui_prompt_in_queue(endpoint, prompt_id, headers, timeout) is False:
                     if video:

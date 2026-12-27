@@ -190,6 +190,26 @@ export const store = {
     return this;
   },
 
+  // 只处理服务端已确认的项目。主动归档与普通刷新不同，当前项目被收起后
+  // 也要记住替代选择，否则恢复并刷新浏览器会跳回旧项目。不会记录为主动打开。
+  async applyProjectStatus(ids, status) {
+    if (!ids.length) return;
+    ++projectsSeq;
+    const changed = new Set(ids);
+    this.projects = this.projects.map(p => changed.has(p.id) ? { ...p, status } : p);
+    if (this.current && this.current.status !== 'archived') return;
+    const next = this.activeProjects[0]?.id ?? null;
+    if (next === this.currentId) return;
+    this.resetProject(next);
+    const seq = selectSeq;
+    const saved = writeContext(next, null).catch(() => {
+      if (seq === selectSeq) window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { text: '项目状态已更新。当前选择未能保存，刷新后请核对项目。', kind: 'err' } }));
+    });
+    await Promise.all([saved, this.loadEpisodes(next)]);
+    if (seq === selectSeq) window.dispatchEvent(new CustomEvent('app:context'));
+  },
+
   // 自动回退和手动切换共用作废规则，旧请求和旧写回失败都不能恢复上一集。
   resetProject(id) {
     ++contextSeq;

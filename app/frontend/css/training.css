@@ -1,7 +1,7 @@
 #wb-panel { display:grid; gap:16px; line-height:1.65; overflow-wrap:anywhere }
 #wb-panel .card { min-width:0; padding:20px; margin:0 0 16px }
-#wb-panel h2 { font-size:17px; margin:0 0 10px }
-#wb-panel p,#wb-panel figcaption { font-size:13px; opacity:.82 }
+#wb-panel h2 { font:var(--ui-section); margin:0 0 10px }
+#wb-panel p,#wb-panel figcaption { font-size:var(--ui-size-dense); color:var(--ink-2) }
 .wb-line { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:10px 0 }
 .wb-line > span:first-child { flex:1; min-width:140px }
 #wb-panel .wb-grid { display:grid; grid-template-columns:minmax(0,1.42fr) minmax(300px,1fr); gap:16px; align-items:start }

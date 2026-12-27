@@ -19,26 +19,42 @@ function sameScope(a,b) {
 function choices(target, queue) {
   return queue.filter(job=>sameScope(target,job)).flatMap(job=>
     mediaFiles(job).filter(f=>f.available && (job.job_id !== target.job_id || f.index !== reviewMediaIndex(target)))
-      .map(f=>({job,index:f.index,key:job.job_id + '.' + f.index})));
+      .map(f=>({job,index:f.index,file:f.name,key:job.job_id + '.' + f.index})));
 }
 const name = (job,index) => `#${job.job_id} · 第 ${index+1} 件`;
+
+function approved({job,index}) {
+  return job.whole_approved || job.signatures?.some(s=>s.current && s.decision==='approved' && s.anchor==='artifact:'+index);
+}
+
+function quickCompare(target, options) {
+  const original = options.find(c=>c.job.job_id===target.rework_of_job_id && c.index===reviewMediaIndex(c.job));
+  const signed = options.find(approved);
+  const choice = original || signed || options.find(c=>c.job.job_id===target.job_id) || options[0];
+  if (!choice) return '';
+  const label = original ? '返工原版' : signed ? '通过版' : choice.job.job_id===target.job_id ? '同批' : '版本';
+  return `<button type="button" class="btn sm" data-rv-quick="${choice.key}"
+    title="对照${label} · ${name(choice.job,choice.index)} · ${esc(choice.file)}">对照${label} #${choice.job.job_id}</button>`;
+}
 
 export function sourceTools(target, queue) {
   const options = choices(target, queue);
   const video = target.capability === 'video';
   const audio = video && target.shot_id && target.episode_id && store.can('audio:read');
   const mix = audio && store.can('doc:read') && store.can('job:read');
-  return `<div class="rv-tools rv-versions">
+  return `<div class="rv-tools rv-versions" data-fluid-picks>
     <strong>A · ${name(target,reviewMediaIndex(target))}</strong>
+    ${quickCompare(target,options)}
     ${options.length ? `<select data-rv-compare class="ctl" aria-label="选择只读对照版本 B">
       <option value="">对照版本 B · ${options.length} 件</option>
-      ${options.map(({job,index,key})=>`<option value="${key}">${name(job,index)} · ${esc(job.model_code)} ${esc((job.finished_at || '').slice(5,16))}</option>`).join('')}
+      ${options.map(c=>`<option value="${c.key}">${name(c.job,c.index)}${approved(c)?' · 已通过':''} · ${esc(c.file)} · ${esc(c.job.model_code)} ${esc((c.job.finished_at || '').slice(5,16))}</option>`).join('')}
     </select>` : '<span class="hint">暂无其他可对照版本</span>'}
     ${mix ? '<button class="btn sm" data-rv-mix>试听工作混音</button>' : ''}
     ${audio ? '<button class="btn sm ghost" data-rv-audio>音频中心 →</button>' : ''}
   </div>
   <div class="rv-tools rv-monitor" hidden>
     <strong data-rv-source></strong>
+    <button type="button" class="btn xs" data-rv-split aria-pressed="false">滑动对比</button>
     ${video ? `<button class="btn xs" data-rv-hear="a">听 A 原声</button>
       <button class="btn xs" data-rv-hear="b">听 B 原声</button>
       <button class="btn xs" data-rv-hear="mute">静音</button>` : ''}
@@ -68,12 +84,70 @@ export function bindReviewSources(host, target, queue, {signal, message, reset, 
   const other = q('[data-rv-other]');
   const monitor = q('.rv-monitor');
   const picker = q('[data-rv-compare]');
+  const quick = q('[data-rv-quick]');
+  const split = q('[data-rv-split]');
+  const wipe = q('[data-rv-wipe]');
+  const slider = wipe.querySelector('input');
+  const divider = q('[data-rv-divider]');
+  const aMeta = q('[data-rv-a-meta]'), bMeta = q('[data-rv-b-meta]');
+  const retry = q('.rv-retry');
+  const versions = q('.rv-versions');
   const video = target.capability==='video';
   const mixButton = q('[data-rv-mix]');
   const listens = [...host.querySelectorAll('[data-rv-hear]')];
   const options = choices(target,queue);
-  let secondary, link, url, mix, mode, ticket = 0;
+  let secondary, link, url, mix, mode, ticket = 0, controls;
   const active = id => id===ticket && !signal.aborted && host.isConnected && store.currentId===target.project_id;
+  function showWipe(enabled) {
+    if (video && enabled && wipe.hidden) {
+      controls = primary.controls;
+      primary.controls = false;
+    } else if (video && !enabled && !wipe.hidden) primary.controls = controls;
+    wipe.hidden = !enabled;
+    split.setAttribute('aria-pressed',String(enabled));
+    split.textContent = enabled ? '恢复并排' : '滑动对比';
+    screen.classList.toggle('rv-wipe',enabled);
+    if (enabled) slider.oninput();
+  }
+  slider.oninput = ()=>{
+    screen.style.setProperty('--rv-divider',slider.value+'%');
+    slider.setAttribute('aria-valuetext',`A ${slider.value}% · B ${100-Number(slider.value)}%`);
+  };
+  divider.onpointerdown = e=>{
+    if (e.isPrimary && !e.button) divider.setPointerCapture(e.pointerId);
+  };
+  divider.onpointermove = e=>{
+    if (!divider.hasPointerCapture(e.pointerId)) return;
+    const box = screen.getBoundingClientRect();
+    slider.value = String(Math.round(100*(e.clientX-box.left)/box.width));
+    slider.oninput();
+  };
+  split.onclick = ()=>showWipe(wipe.hidden);
+  function dimensions(media) {
+    if (video && media.videoWidth && Number.isFinite(media.duration)) return media.videoWidth+' × '+media.videoHeight+' · '+cueTime(Math.floor(media.duration*1000));
+    if (!video && media.naturalWidth) return media.naturalWidth+' × '+media.naturalHeight;
+    return '加载中…';
+  }
+  function metadata() {
+    aMeta.textContent = 'A · 审核  '+dimensions(primary);
+    if (!secondary || mix) return;
+    bMeta.textContent = 'B · 只读  '+dimensions(secondary);
+    rangeCheck();
+  }
+  function rangeCheck() {
+    if (!video || !secondary || mix) return;
+    const ended = primary.currentTime>=secondary.duration && secondary.duration<primary.duration;
+    screen.classList.toggle('rv-short',ended);
+    bMeta.classList.toggle('rv-ended',ended);
+  }
+  const ready = video ? 'loadedmetadata' : 'load';
+  primary.addEventListener(ready,()=>{
+    retry.hidden = true;
+    versions.hidden = false;
+    metadata();
+  },{signal});
+  if (video) for (const event of ['timeupdate','seeking','seeked']) primary.addEventListener(event,rangeCheck,{signal});
+  metadata();
   function hear(value) {
     mode = value;
     link?.hear(value);
@@ -89,7 +163,11 @@ export function bindReviewSources(host, target, queue, {signal, message, reset, 
     if (url) URL.revokeObjectURL(url);
     link = secondary = url = mix = mode = null;
     monitor.hidden = other.hidden = true;
-    screen.classList.remove('rv-pair');
+    showWipe(false);
+    screen.classList.remove('rv-pair','rv-short');
+    bMeta.textContent = '';
+    bMeta.classList.remove('rv-ended');
+    if (quick) quick.hidden = false;
     other.replaceChildren();
     if (mixButton) mixButton.disabled = false;
     if (clear && picker) {
@@ -105,6 +183,8 @@ export function bindReviewSources(host, target, queue, {signal, message, reset, 
     message(text);
   }
   function connect(id, label, src) {
+    split.hidden = !!mix;
+    if (quick) quick.hidden = picker.value===quick.dataset.rvQuick;
     q('[data-rv-source]').textContent = label;
     monitor.hidden = false;
     q('[data-rv-close]').textContent = mix ? '结束试听' : '退出对照';
@@ -112,6 +192,10 @@ export function bindReviewSources(host, target, queue, {signal, message, reset, 
     other.replaceChildren(secondary);
     other.hidden = !!mix;
     screen.classList.toggle('rv-pair',!mix);
+    if (!mix) {
+      metadata();
+      secondary.addEventListener(ready,()=>{if (active(id)) metadata();},{once:true});
+    }
     secondary.addEventListener('error',()=>fail(id,'对照媒体无法读取，请重新选取。'),{once:true});
     if (video) {
       secondary.playsInline = true;
@@ -125,8 +209,48 @@ export function bindReviewSources(host, target, queue, {signal, message, reset, 
     if (mix) secondary.load();
     progress?.();
     message(mix ? '点击联播试听独立音轨，文件原声与签字对象保持不变。' :
-      (video ? '联播到较短一版结束。批注与签字只作用于 A。' : '左侧 A 为审核对象，右侧 B 仅供对照。'));
+      (video ? '联播到较短一版结束。批注与签字只作用于 A。' : '批注与签字只作用于 A。'));
   }
+  if (quick) quick.onclick = ()=>{
+    picker.value = quick.dataset.rvQuick;
+    picker.dispatchEvent(new Event('input'));
+    picker.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  function loadError() {
+    close();
+    aMeta.textContent='A · 加载失败';
+    versions.hidden=true;
+    retry.hidden=false;
+  }
+  primary.addEventListener('error',loadError,{signal});
+  if (primary.error || (!video && primary.complete && !primary.naturalWidth)) {
+    queueMicrotask(()=>{ if (!signal.aborted) loadError(); });
+  }
+  async function verify(job,index) {
+    const check = await api.jobReview(job.job_id,{signal});
+    if (check.job_id !== job.job_id || !job.base_version || check.base_version !== job.base_version || !sameScope(target,check)
+      || !mediaFiles(check).some(f=>f.index===index && f.available)) throw Error('文件已变化，请刷新后重选。');
+    return api.jobArtifactUrl(job.job_id,index);
+  }
+  const reload = q('[data-rv-retry]');
+  reload.onclick = async ()=>{
+    const id = ++ticket;
+    reload.disabled=true;
+    message('正在核对审核文件…');
+    try {
+      const src = await verify(target,reviewMediaIndex(target));
+      if (!active(id)) return;
+      retry.hidden=true;
+      aMeta.textContent='A · 重新加载中…';
+      message('');
+      primary.src=src;
+      if (video) primary.load();
+    } catch(e) {
+      if (active(id)) message(e.message);
+    } finally {
+      reload.disabled=false;
+    }
+  };
   if (picker) picker.onchange = async () => {
     const choice = options.find(c=>c.key===picker.value);
     close(false);
@@ -135,11 +259,9 @@ export function bindReviewSources(host, target, queue, {signal, message, reset, 
     message('正在核对对照版本…');
     try {
       const {job,index} = choice;
-      const check = await api.jobReview(job.job_id,{signal});
+      const src = await verify(job,index);
       if (!active(id)) return;
-      if (check.job_id !== job.job_id || check.base_version !== job.base_version || !sameScope(target,check)
-        || !mediaFiles(check).some(f=>f.index===index && f.available)) throw Error('对照文件已变化，请刷新后重选。');
-      connect(id,'B · '+name(job,index),api.jobArtifactUrl(job.job_id,index));
+      connect(id,'B · '+name(job,index),src);
     } catch(e) { fail(id,e.message); }
   };
   if (mixButton) mixButton.onclick = async () => {
@@ -193,6 +315,7 @@ export function bindReviewSources(host, target, queue, {signal, message, reset, 
     },
     locate(item) {
       if (!item) return;
+      showWipe(false);
       if (secondary && !mix && !item.mix_revision) {
         hear('a');
         return;

@@ -1,7 +1,7 @@
 import { imageQuoteControl } from './asset-image-quote.js';
 import { buildPropUseStatePrompt } from './asset-view-plan.js';
 import { deleteNamedVariant } from './asset-variant-delete.js';
-import { referenceDialog } from './asset-reference-actions.js';
+import { referenceDialog, viewChoices, viewSource } from './asset-reference-actions.js';
 import { PROP_USE_STATE_SLOT } from './asset-reference-slots.js';
 import { store } from '../store.js';
 import { api } from '../api.js';
@@ -107,7 +107,7 @@ export function bindAssetVariants({
         <div style="display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--hover-soft)">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <select class="ctl sm" style="flex:1 1 200px" data-qv-model aria-label="选择补全文本模型">${textOptHtml}</select>
-            <button class="btn sm" type="button" data-qv-ai>✨ AI 补全描述</button>
+            <button class="btn sm" type="button" data-qv-ai><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-spark"/></svg>AI 补全描述</button>
           </div>
           <span class="hint" data-qv-ai-status role="status"></span>
         </div>` : ''}
@@ -159,6 +159,7 @@ export function bindAssetVariants({
         vPrompt ? `变化描述草稿：${vPrompt}` : '',
       ].filter(Boolean).join('\n');
       aiBtnEl.disabled = true;
+      aiBtnEl.setAttribute('aria-busy', 'true');
       if (aiStatusEl) aiStatusEl.textContent = `正在用 ${providerCode} / ${modelCode} 补全描述…`;
       try {
         if (providerCode === 'chatgpt') {
@@ -225,6 +226,7 @@ export function bindAssetVariants({
       } catch (err) {
         if (aiStatusEl && dialog.isConnected) aiStatusEl.textContent = `提交失败：${err.message || err}`;
       } finally {
+        aiBtnEl.removeAttribute('aria-busy');
         if (aiBtnEl.isConnected) aiBtnEl.disabled = false;
       }
     });
@@ -552,16 +554,14 @@ export function bindAssetVariants({
         const tag = o.backend === 'cloud' ? '云端' : '本地';
         return `<option value="${escapeHtml(val)}">${tag} · ${escapeHtml(o.adapter_label || o.provider)} / ${escapeHtml(o.model)}</option>`;
       }).join('');
-      const checksHtml = viewSpecs.map((sp) => `
-        <label class="chk" style="min-width:140px">
-          <input type="checkbox" data-vv-key="${sp.key}"${sp.purpose === PROP_USE_STATE_SLOT.key ? '' : ' checked'}>
-          <span>${escapeHtml(sp.label)}</span>
-        </label>`).join('');
+      const checksHtml = viewChoices(v, viewSpecs, {
+        variant:true, fillGaps:btn.hasAttribute('data-fill-gaps'), optional:PROP_USE_STATE_SLOT.key,
+      });
       const initInstHtml = tvInstSel?.innerHTML || '<option value="">默认启用实例</option>';
       const initCkptHtml = tvCkptSel?.innerHTML || '<option value="">自动匹配（探测中…）</option>';
       const initLoraVal = (tvLoraSel?.value === '__unused__' ? tvLoraSel?.dataset.lastComfyValue : tvLoraSel?.value) ?? 'auto';
       const dialog = referenceDialog(curKind === 'scene' ? `为视角「${v.name}」补全多视角` : `为形态「${v.name}」补全视角`, `
-        <p class="hint">参考底图：<b>${escapeHtml(refLabel)}</b>（${curKind === 'scene' ? '按当前视角首图补全机位/光影/材质并直接归档到该视角图库' : '按当前形态定妆图生成多视角并直接归档到该形态图库'}）。</p>
+        ${viewSource(refPath, refLabel, '新图直接归档到本组。勾选已有图会重新生成该用途。')}
         <label style="display:grid;gap:5px">生图模型 <select class="ctl" data-vv-model>${optHtml}</select></label>
         ${renderDialogComfyFields('vv', initInstHtml, initCkptHtml, initLoraVal)}
         <div>

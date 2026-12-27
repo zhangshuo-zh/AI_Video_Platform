@@ -2,11 +2,23 @@
 from __future__ import annotations
 
 import builtins
+import hashlib
 import json
 import sqlite3
 
 from db import get_conn, transaction
 from repositories.projects import touch
+
+_DRAFT_FIELDS = ("project_id", "episode_id", "shot_id", "status", "job_id", "path", "kind", "speaker", "text", "notes")
+
+
+def draft_version(row) -> str | None:
+    """与写入事务按相同字段判断新旧，避免同秒编辑共享 updated_at。"""
+    if row["status"] not in ("draft", "failed"):
+        return None
+    values = [row["id"], *(row[key] for key in _DRAFT_FIELDS)]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
+
 
 _SELECT = """
     SELECT a.*, COALESCE(e.seq, 0) AS episode_seq,
@@ -59,9 +71,8 @@ class AudioRepository:
     def same_draft(self, previous) -> bool:
         """在最终写入事务内核对，避免导入、提交或修改台词时覆盖别人的选择。"""
         current = self.get(previous["id"])
-        keys = ("project_id", "episode_id", "shot_id", "status", "job_id", "path", "kind", "speaker", "text", "notes")
         return bool(current and current["status"] in ("draft", "failed")
-                    and all(previous[k] == current[k] for k in keys))
+                    and all(previous[k] == current[k] for k in _DRAFT_FIELDS))
 
     def update(self, clip_id: int, *, kind: str, speaker: str, text: str,
                notes: str, expected: sqlite3.Row | None = None) -> sqlite3.Row | None:

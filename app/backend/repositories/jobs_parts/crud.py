@@ -7,6 +7,7 @@ from contextlib import nullcontext
 
 from db import get_conn
 
+from ..training_storage import referenced_outputs
 from .common import ARTIFACT_RECEIPT_SQL, _like_escape, clamp_limit
 
 
@@ -311,8 +312,6 @@ class JobsCrudMixin:
 
     def gc_reference_snapshot(self, project_id: int | None = None) -> dict:
         """收集历史废片 GC 所需的作业清单与全库受保护（已签字/最新成功/在用）作业 ID。"""
-        import re
-
         with get_conn() as conn:
             if project_id is None:
                 job_rows = conn.execute(
@@ -344,6 +343,13 @@ class JobsCrudMixin:
                 "GROUP BY project_id, capability, kind, input_refs_json",
                 "SELECT DISTINCT target_id FROM review_item "
                 "WHERE target_kind = 'job' AND decision = 'approved'",
+                # GC deletes whole job outputs. One pin or pending restore protects every sibling.
+                "SELECT DISTINCT job_id FROM storage_record WHERE pinned=1 OR archive IS NOT NULL",
+                "SELECT id FROM job WHERE provider_code IN ('sd-scripts','lora-compare')",
+                "SELECT job_id FROM training_review UNION SELECT comparison_job_id FROM training_review",
+                "SELECT job_id FROM training_supplement WHERE job_id IS NOT NULL",
+                "SELECT rework_of_job_id FROM job WHERE rework_of_job_id IS NOT NULL",
+                "SELECT id FROM job WHERE rework_of_job_id IS NOT NULL OR rework_issue_id IS NOT NULL",
                 "SELECT DISTINCT job_id FROM audio_clip WHERE job_id IS NOT NULL",
                 "SELECT DISTINCT job_id FROM composition WHERE job_id IS NOT NULL",
                 # 改判后仍需保留本集采用件、历史成片和排队快照所指的作业，供恢复与复核。
@@ -362,19 +368,6 @@ class JobsCrudMixin:
                     if row[0] is not None:
                         protected.add(int(row[0]))
 
-            job_prefix_re = re.compile(r"(?:^|/|jobs/)(\d+)/")
-            ref_texts: builtins.list[str] = []
-            for row in conn.execute(
-                "SELECT first_frame_image, last_frame_image FROM shot"
-            ).fetchall():
-                ref_texts.append(str(row[0] or ""))
-                ref_texts.append(str(row[1] or ""))
-            for row in conn.execute(
-                "SELECT ref_images FROM asset UNION ALL SELECT ref_images FROM asset_variant"
-            ).fetchall():
-                ref_texts.append(str(row[0] or ""))
-            for txt in ref_texts:
-                for m in job_prefix_re.findall(txt):
-                    protected.add(int(m))
+            protected.update(referenced_outputs(conn, legacy_prefix=True))
 
         return {"jobs": job_rows, "protected_ids": protected}

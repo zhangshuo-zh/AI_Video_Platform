@@ -7,6 +7,7 @@ from pathlib import Path
 
 from config import COMPOSE_CRF, COMPOSE_PRESET
 
+from composition.aac import AAC_ENCODER
 from composition import validators
 from composition.validators import MediaInvalid
 
@@ -136,21 +137,24 @@ def audio_args(timeline: dict, *, video_inputs_count: int, bgm_ducking: bool,
         sample_mix = "amix=inputs={}:duration=longest:dropout_transition=0:normalize={}".format(
             len(labels), 0 if independent_levels else 1
         )
+        # 输出已经固定 48 kHz。以一个采样为一刻度，避免 N/SR/TB 的浮点截断
+        # 将第 773905 个采样的时间戳写成 773904，造成 AAC 中间包长短不一。
+        sample_clock = "asettb=1/48000,asetpts=N"
         if independent_levels and has_extra_tracks:
             # 多路原声与延时混音在片尾可能丢失时间戳。限幅后按 48 kHz 样本数限长、
             # 有限补静音，再从样本重建时钟，不能靠无限 apad 等待时间戳触发截断。
             samples = total_ms * 48
             sample_mix += (f",alimiter=limit=0.95:level=0:latency=1,atrim=end_sample={samples},"
-                           f"apad=whole_len={samples},asetpts=N/SR/TB")
+                           f"apad=whole_len={samples},{sample_clock}")
         if stem:
             samples = total_ms * 48
             sample_mix += (f",aresample=48000,atrim=end_sample={samples},"
-                           f"apad=whole_len={samples},asetpts=N/SR/TB")
+                           f"apad=whole_len={samples},{sample_clock}")
         audio_chains.append("".join(labels) + sample_mix + "[a]")
         argv += ["-filter_complex", ";".join(audio_chains)]
         maps += ["-map", "[a]"]
         if not stem:
-            maps += ["-c:a", "aac", "-b:a", "256k" if timeline.get("foley") else "192k"]
+            maps += [*AAC_ENCODER, "-b:a", "256k" if timeline.get("foley") else "192k"]
     else:
         maps += ["-an"]
 

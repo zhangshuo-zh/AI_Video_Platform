@@ -23,12 +23,15 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
+import hashlib
+import json
 import os
 import sqlite3
 import stat
 from pathlib import Path
 
 import jobfiles
+import managed_storage as fs
 from config import DISK_MIN_FREE_GB
 from db import transaction
 from repositories.jobs import jobs as job_repo
@@ -150,7 +153,7 @@ def _open_job_directory(relative: Path) -> Iterator[int]:
         os.close(fd)
 
 
-def _job_files(relative: Path) -> Iterator[tuple[Path, int]]:
+def _job_files(relative: Path) -> Iterator[tuple[Path, os.stat_result]]:
     """迭代扫描常规文件，每次只打开一个目录，不跟随软链接。"""
     pending = [relative]
     while pending:
@@ -165,7 +168,7 @@ def _job_files(relative: Path) -> Iterator[tuple[Path, int]]:
                         elif entry.is_file(follow_symlinks=False):
                             info = entry.stat(follow_symlinks=False)
                             if stat.S_ISREG(info.st_mode):
-                                yield path, info.st_size
+                                yield path, info
                     except OSError:
                         continue
         except OSError:
@@ -182,29 +185,43 @@ def cache_usage() -> dict[str, int]:
         candidates = set()
     total = reclaimable = 0
     seen: set[str] = set()
-    for path, size in _job_files(Path(".")):
-        total += size
+    days = fs.policy()
+    for path, info in _job_files(Path(".")):
+        total += info.st_size
         parts = path.parts
-        if len(parts) >= 3 and parts[1] == "outputs" and parts[0] in candidates:
-            reclaimable += size
+        if len(parts) >= 3 and parts[1] == "outputs" and parts[0] in candidates and _removable(path, info, days):
+            reclaimable += info.st_size
             seen.add(parts[0])
     return {"total_bytes": total, "reclaimable_bytes": reclaimable, "candidate_count": len(seen)}
 
 
-def _job_reclaimable_files(job_id: int) -> tuple[int, list[Path]]:
+def _removable(path: Path, info: os.stat_result, days: dict[str, int]) -> bool:
+    if info.st_nlink != 1 or path.suffix.lower() in fs.WEIGHT_SUFFIXES:
+        return False
+    kind = fs.category(path.name)
+    return kind not in days or fs.expired(info.st_mtime, days[kind] * 24)
+
+
+# 原始纳秒时间和设备号只在服务端比较。预览通过不透明摘要绑定所有目标，含未展开的文件。
+_FileList = list[tuple[Path, list[int]]]
+
+
+def _job_reclaimable_files(job_id: int) -> tuple[int, _FileList]:
     files = []
     total = 0
-    for relative, size in _job_files(Path(str(job_id)) / "outputs"):
-        total += size
-        files.append(jobfiles.JOBS_DIR / relative)
+    days = fs.policy()
+    for path, info in _job_files(Path(str(job_id)) / "outputs"):
+        if _removable(path, info, days):
+            total += info.st_size
+            files.append((path, fs.stamp(info)))
     return total, sorted(files)
 
 
-def _gc_scan(project_id: int | None = None) -> tuple[list[dict], int, dict[int, list[Path]]]:
+def _gc_scan(project_id: int | None = None) -> tuple[list[dict], int, dict[int, _FileList]]:
     snap = job_repo.gc_reference_snapshot(project_id)
     protected: set[int] = snap["protected_ids"]
     items: list[dict] = []
-    file_map: dict[int, list[Path]] = {}
+    file_map: dict[int, _FileList] = {}
     protected_count = 0
 
     for row in snap["jobs"]:
@@ -222,13 +239,9 @@ def _gc_scan(project_id: int | None = None) -> tuple[list[dict], int, dict[int, 
             reason = "已取消作业残留产物"
         else:
             reason = "已被更新版本取代且未签字的冗余废片"
-        base_out = jobfiles.job_dir(jid) / "outputs"
-        rel_files = []
-        for p in files[:8]:
-            try:
-                rel_files.append(str(p.relative_to(base_out)))
-            except ValueError:
-                rel_files.append(p.name)
+        base_out = Path(str(jid)) / "outputs"
+        rel_files = [str(p.relative_to(base_out)) for p, _ in files]
+        manifest = json.dumps([row["project_id"],jid,status,[(str(p), mark) for p, mark in files]])
         items.append({
             "job_id": jid,
             "project_id": int(row["project_id"]) if row["project_id"] is not None else None,
@@ -236,7 +249,9 @@ def _gc_scan(project_id: int | None = None) -> tuple[list[dict], int, dict[int, 
             "status": status,
             "created_at": str(row["created_at"]),
             "bytes": size,
-            "files": rel_files,
+            "files": rel_files[:8],
+            "file_count": len(files),
+            "proof": hashlib.sha256(manifest.encode()).hexdigest(),
             "reason": reason,
         })
         file_map[jid] = files
@@ -255,15 +270,16 @@ def gc_preview(project_id: int | None = None) -> dict:
     }
 
 
-def _delete_gc_files(jid: int, files: list[Path]) -> tuple[int, int]:
+def _delete_gc_files(jid: int, files: _FileList) -> tuple[int, int]:
     job_freed = 0
     job_files = 0
     outputs_dir = jobfiles.job_dir(jid) / "outputs"
-    for p in files:
+    days = fs.policy()
+    for p, mark in files:
         try:
-            with _open_job_directory(p.parent.relative_to(jobfiles.JOBS_DIR)) as fd:
+            with _open_job_directory(p.parent) as fd:
                 info = os.stat(p.name, dir_fd=fd, follow_symlinks=False)
-                if not stat.S_ISREG(info.st_mode):
+                if not stat.S_ISREG(info.st_mode) or not _removable(p, info, days) or fs.stamp(info) != mark:
                     continue
                 os.unlink(p.name, dir_fd=fd)
             sz = info.st_size
@@ -280,7 +296,8 @@ def _delete_gc_files(jid: int, files: list[Path]) -> tuple[int, int]:
     return job_files, job_freed
 
 
-def gc_execute(*, project_id: int | None = None, job_ids: list[int] | None = None) -> dict:
+def gc_execute(*, project_id: int | None = None, job_ids: list[int] | None = None,
+               proofs: dict[str, str] | None = None) -> dict:
     """确认清理未受保护的历史废片文件（不动数据库审计行与受保护资产）。"""
     items, _, file_map = _gc_scan(project_id)
     item_by_id = {int(it["job_id"]): it for it in items}
@@ -310,10 +327,12 @@ def gc_execute(*, project_id: int | None = None, job_ids: list[int] | None = Non
             current = job_repo.gc_reference_snapshot(project_id)
             eligible = {row["id"] for row in current["jobs"]} - current["protected_ids"]
             for jid in batch:
-                if jid not in eligible:
+                if jid not in eligible or (proofs is not None and proofs.get(str(jid)) != item_by_id[jid]["proof"]):
                     skipped.append(jid)
                     continue
                 count, freed = _delete_gc_files(jid, file_map[jid])
+                if count != len(file_map[jid]):
+                    skipped.append(jid)
                 if count:
                     deleted_jobs += 1
                     deleted_files += count

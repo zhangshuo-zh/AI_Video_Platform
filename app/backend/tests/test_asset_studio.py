@@ -184,6 +184,73 @@ def test_形态可建可改可排(as_role, studio):
     assert [v["id"] for v in listed] == [vid]
 
 
+def test_variant_swap_preserves_edits_and_rejects_replay(as_role, studio):
+    c = as_role("editor")
+    aid = _new_asset(studio["pid"])
+    a, b = [variants.create(asset_id=aid, variant_type="outfit", name=name)
+            for name in ("日常", "礼服")]
+    url = f"/api/asset-variants/{a['id']}"
+    swap = {"swap_with": b["id"], "expected_sort_order": a["sort_order"],
+            "expected_other_sort_order": b["sort_order"]}
+    variants.update(b["id"], variant_type="other", name="新礼服", prompt="红色",
+                    change_dims=["颜色"], sort_order=b["sort_order"])
+    moved = c.put(url, json=swap)
+    assert moved.status_code == 200 and moved.json()["sort_order"] == b["sort_order"]
+    assert c.put(url, json=swap).status_code == 409
+    first, second = variants.list_by_asset(aid)
+    assert [first["id"], second["id"]] == [b["id"], a["id"]]
+    assert (first["name"], first["prompt"], first["variant_type"]) == ("新礼服", "红色", "other")
+    assert json.loads(first["change_dims"]) == ["颜色"]
+
+
+def test_variant_swap_rejects_unrelated_rows_and_mixed_payload(as_role, studio):
+    c = as_role("editor")
+    aid = _new_asset(studio["pid"])
+    a, b, last = [variants.create(asset_id=aid, variant_type="outfit", name=name)
+                  for name in ("日常", "礼服", "战斗")]
+    foreign = variants.create(asset_id=_new_asset(studio["pid"]), variant_type="outfit", name="别的衣服")
+    url = f"/api/asset-variants/{a['id']}"
+    swap = {"swap_with": b["id"], "expected_sort_order": a["sort_order"],
+            "expected_other_sort_order": b["sort_order"]}
+    for row in (a, last, foreign):
+        assert c.put(url, json={**swap, "swap_with": row["id"],
+                               "expected_other_sort_order": row["sort_order"]}).status_code == 409
+    assert c.put(url, json={**swap, "expected_other_sort_order": 99}).status_code == 409
+    assert c.put(url, json={**swap, "name": "不应修改", "variant_type": "outfit"}).status_code == 422
+    assert as_role("outsider").put(url, json=swap).status_code == 404
+    assert variants.list_by_asset(aid) == [a, b, last] and variants.get(foreign["id"]) == foreign
+
+
+def test_variant_swap_tied_order_and_rollback(as_role, studio, monkeypatch):
+    aid = _new_asset(studio["pid"])
+    a, b, last = [variants.create(asset_id=aid, variant_type="outfit", name=name, sort_order=0)
+                  for name in ("日常", "礼服", "战斗")]
+    swap = {"swap_with": b["id"], "expected_sort_order": 0, "expected_other_sort_order": 0}
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise sqlite3.OperationalError("模拟事务提交前失败")
+
+        patch.setattr("repositories.content.touch", fail)
+        with pytest.raises(sqlite3.OperationalError):
+            asset_studio.update_variant(a["id"], SimpleNamespace(**swap))
+    assert variants.list_by_asset(aid) == [a, b, last]
+    assert as_role("editor").put(f"/api/asset-variants/{a['id']}", json=swap).status_code == 200
+    assert [r["id"] for r in variants.list_by_asset(aid)] == [b["id"], a["id"], last["id"]]
+
+
+def test_variant_text_snapshot_rejects_stale_write_and_keeps_order(as_role, studio):
+    c = as_role("editor")
+    aid = _new_asset(studio["pid"])
+    before = {"variant_type": "outfit", "name": "旧装", "prompt": "旧装细节"}
+    row = variants.create(asset_id=aid, **before, sort_order=8)
+    url = f"/api/asset-variants/{row['id']}"
+    body = {**before, "prompt": "新细节", "expected_text": before}
+    saved = c.put(url, json=body)
+    assert saved.status_code == 200 and saved.json()["sort_order"] == 8
+    assert c.put(url, json={**body, "prompt": "滞后的编辑"}).status_code == 409
+    assert variants.get(row["id"])["prompt"] == "新细节"
+
+
 def test_variant_change_dims_persist_on_create_and_update(as_role, studio):
     c = as_role("editor")
     aid = _new_asset(studio["pid"])

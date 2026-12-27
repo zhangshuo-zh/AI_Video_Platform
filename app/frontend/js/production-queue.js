@@ -1,4 +1,6 @@
 /** 同一份操作清单驱动推荐、分组、下一镜和阶段入口。局部数据不可用时仍保留其他入口。 */
+import { showReel } from './cut-reel.js';
+import { references } from './take.js';
 import { preparation, localPosition } from './workspace/preparation.js';
 import { bindChanges } from './change-impact.js';
 import { episodeDrafts, loadIssueWork, taskAtCursor, taskCursor } from './episode-work.js';
@@ -14,13 +16,17 @@ export function queueHost(board) {
       <button class="btn sm" data-goto="${esc(JSON.stringify({ module: 'writing', sub: 2 }))}">打开分镜表</button></div>`;
   }
   const { episode_id, episode_seq, shot_tasks, handoffs } = board;
-  return `<div class="card-body" id="pb-shot-tasks" data-board="${esc(JSON.stringify({
+  return `<div class="card-body" id="pb-shot-tasks" data-shots="${Number(board.shots)}" data-board="${esc(JSON.stringify({
     episode_id, episode_seq, shot_tasks, handoffs,
   }))}"></div>`;
 }
 
-const filters = { all: '全部', action: '待处理', mine: '指派给我', wait: '进行中', optional: '可选' };
-const matches = (item, filter) => filter === 'all' || (filter === 'mine' ? item.mine : (item.lane || 'action') === filter);
+const reviewGroups = new Set(['attention', 'billing', 'failed', 'diagnose', 'returned', 'quality']);
+const filters = { all: '全部', action: '待处理', risk: '异常与核对', mine: '指派给我', wait: '进行中', optional: '可选' };
+function matches(item, filter) {
+  if (filter === 'risk') return reviewGroups.has(item.group);
+  return filter === 'all' || (filter === 'mine' ? item.mine : (item.lane || 'action') === filter);
+}
 
 function view(rows, { cursor, filter, open, failures, loading, episode, showMine }) {
   const pending = rows.filter(r => r.lane !== 'done');
@@ -41,9 +47,10 @@ function view(rows, { cursor, filter, open, failures, loading, episode, showMine
   const next = resume && selected.find(r => r.task === resume);
   const title = lead?.lane === 'done' ? '交付版' : lead?.lane === 'wait' ? '等待完成' : lead?.lane === 'optional' ? '可稍后完善' : '建议先做';
   const message = loading ? '正在汇总本集待办…' : failures.length ? '部分进度未能读取，请刷新。'
-    : filter === 'all' ? '当前没有可见的待办，可从阶段表进入各模块。' : '这个筛选下暂无任务。';
+    : filter === 'all' ? '当前没有可见的待办。可查看各阶段进度或刷新待办。' : '这个筛选下暂无任务，请切换到全部。';
   return `<div class="pt-filters" role="group" aria-label="筛选制作待办">
     ${Object.entries(filters).filter(([key]) => (key !== 'mine' || showMine) &&
+      (key !== 'risk' || key === filter || pending.some(item => matches(item, key))) &&
       (key !== 'optional' || filter === key || pending.some(r => r.lane === key))).map(([key, text]) =>
       `<button class="btn sm" type="button" data-plan-filter="${key}" aria-pressed="${key === filter}">
         ${text} ${pending.filter(item => matches(item, key)).length}</button>`).join('')}
@@ -84,12 +91,19 @@ export function bindQueue(root, signal) {
   const failures = new Set();
   const loading = new Set();
   let filter = (saved.filter === 'mine' && !canTrackIssues(episodeId)) ? 'all' : saved.filter || 'all', rows = [], issueRequest = 0;
+  let frames, remembered;
+  function previewLead(lead) {
+    if (!active()) return;
+    showReel(host.querySelector('.pt-lead'), lead, rows, rows.filter(r=>matches(r,filter)),
+      frames, remembered, picked=>{remembered=picked});
+  }
   function paint() {
     if (!host?.isConnected || signal.aborted) return;
     const focused = host.contains(document.activeElement) ? document.activeElement : null;
     const previous = rows[Number(focused?.dataset.plan)];
     const group = focused?.closest('[data-task-group]')?.dataset.taskGroup;
     const attr = focused?.dataset.planFilter;
+    const frameId = focused?.dataset.cutFrame;
     for (const d of host.querySelectorAll('[data-task-group]')) {
       if (d.open) open.add(d.dataset.taskGroup);
       else open.delete(d.dataset.taskGroup);
@@ -97,7 +111,9 @@ export function bindQueue(root, signal) {
     rows = productionPlan(board, data);
     host.innerHTML = view(rows, { cursor, filter, open, failures: [...failures], loading: loading.size,
       episode: board.episode_seq, showMine: canTrackIssues(episodeId) });
-    const stage = rows[host.querySelector('[data-plan-start]')?.dataset.plan]?.stage;
+    const lead = rows[host.querySelector('[data-plan-start]')?.dataset.plan];
+    const stage = lead?.stage;
+    previewLead(lead);
     for (const btn of root.querySelectorAll('[data-plan-stage]')) {
       btn.closest('tr').cells[0].classList.toggle('pb-priority-stage', btn.dataset.planStage === stage);
     }
@@ -112,9 +128,9 @@ export function bindQueue(root, signal) {
     }
     if (focused) {
       const idx = previous && rows.findIndex(r => r.group === previous.group && r.title === previous.title);
-      const target = attr ? `[data-plan-filter="${attr}"]` : idx >= 0 ? `[data-plan="${idx}"]`
+      const target = frameId ? `[data-cut-frame="${Number(frameId)}"]` : attr ? `[data-plan-filter="${attr}"]` : idx >= 0 ? `[data-plan="${idx}"]`
         : group ? `[data-task-group="${group}"] summary` : '[data-plan-refresh]';
-      host.querySelector(target)?.focus({ preventScroll: true });
+      (host.querySelector(target) || host.querySelector("[data-plan-start]"))?.focus({ preventScroll: true });
     }
   }
 
@@ -155,7 +171,13 @@ export function bindQueue(root, signal) {
   root.querySelector('#pb-issue-work')?.addEventListener('click', () => issues());
   root.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => {
     if (signal.aborted || store.currentId !== projectId || (host && !active())) return;
-    const row = stageTarget(rows, btn.dataset.planStage);
+    const stage = btn.dataset.planStage;
+    // 只对用户显式选择的同一镜头生效。分镜阶段永远进入整表，其他阶段保留原分派。
+    const selected = remembered && rows[host.querySelector('[data-plan-start]')?.dataset.plan];
+    const sameTarget = selected?.stage === stage && stage !== 'storyboard' &&
+      selected?.task && selected.group === remembered.group &&
+      selected.task.shot_id === remembered.id && selected.task.job_id === remembered.job;
+    const row = sameTarget ? selected : stageTarget(rows, stage);
     if (row) go(row);
     else gotoEntry({ ...JSON.parse(btn.dataset.goto), ...scope, taskOrigin: '生产阶段' });
   }));
@@ -163,8 +185,10 @@ export function bindQueue(root, signal) {
   host.addEventListener('click', event => {
     const btn = event.target.closest('button');
     if (!btn || !active()) return;
+    if (btn.hasAttribute('data-cut-frame')) return;
     if (btn.hasAttribute('data-plan-refresh')) window.dispatchEvent(new CustomEvent('app:refresh'));
     else if (btn.dataset.planFilter) {
+      remembered=undefined;
       filter = btn.dataset.planFilter;
       saved.filter = filter;
       paint();
@@ -181,4 +205,10 @@ export function bindQueue(root, signal) {
     paint();
   });
   paint();
+  if (host.closest('.studio-production') && board.shot_tasks?.length) {
+    references(host,signal,episodeId,Number(host.dataset.shots), map=>{
+      frames=map;
+      previewLead(rows[host.querySelector('[data-plan-start]')?.dataset.plan]);
+    });
+  }
 }

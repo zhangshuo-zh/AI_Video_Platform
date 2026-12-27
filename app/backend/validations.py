@@ -9,13 +9,14 @@
 1. **环境检查不发请求、不加载权重**，只复用 `adapters.health()` 的结论。
 2. **真实调用不自己执行模型**：它读一条已经跑完的 Job。执行仍然只有 worker 一条路，
    成本仍然只在 Job 上；这里只是给那条 Job 盖一个"这是真调用，不是 mock"的戳。
-3. **mock 永远不能升级成 real_call**。`execution_mode='mock'` 或 provider 是 `mock` 的
+3. **mock 只能登记为模拟**。`execution_mode='mock'` 或 provider 是 `mock` 的
    作业一律拒记，否则测试环境里跑绿一次，生产界面就敢显示"真实调用已验证"。
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import stat
 
 import adapters
 import jobfiles
@@ -48,19 +49,29 @@ def _artifact_digest(job) -> tuple[str, int | None]:
         return "", None
     try:
         target = jobfiles._resolve(str(paths[0]))
-    except jobfiles.JobPathError:
+        before = target.stat()
+        if not stat.S_ISREG(before.st_mode) or before.st_size == 0:
+            return "", None
+        digest = hashlib.sha256()
+        size = 0
+        with target.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+                size += len(chunk)
+        after = target.stat()
+    except (jobfiles.JobPathError, OSError):
         return "", None
-    if not target.is_file():
+    # 读取过程中若产物被替换、截短或仍在写入，不能用部分内容给成功作业背书。
+    if (size != before.st_size or size != after.st_size
+            or before.st_mtime_ns != after.st_mtime_ns
+            or (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)):
         return "", None
-    digest = hashlib.sha256()
-    with target.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest(), target.stat().st_size
+    return digest.hexdigest(), size
 
 
 def from_job(job_id: int, kind: str, created_by: int | None,
-             detail: str = "", passed: bool | None = None) -> dict:
+             detail: str = "", passed: bool | None = None, *,
+             expected: tuple[str, str, str, str] | None = None) -> dict:
     """把一条跑完的作业登记成该槽位的验证记录。
 
     `real_call` 与 `target_machine` 都走这里：前者证明"这条链路真的产出过文件"，
@@ -79,21 +90,27 @@ def from_job(job_id: int, kind: str, created_by: int | None,
     if job["status"] != "succeeded":
         raise ValidationInvalid("只有成功的作业能作为验证凭据")
     is_mock = job["execution_mode"] == "mock" or job["provider_code"] == "mock"
-    if kind in ("real_call", "artifact_review") and is_mock:
-        raise ValidationInvalid("假适配器的成功不能记成真实调用／产物验收")
+    if kind != "mock" and is_mock:
+        raise ValidationInvalid("假适配器的成功不能记成真实调用／目标机基准／产物验收")
     if kind == "mock" and not is_mock:
         raise ValidationInvalid("这条作业不是假适配器跑的；要记真实调用请选「真实调用」")
-    if kind in ("real_call", "target_machine", "artifact_review") \
-            and job["execution_mode"] == "cloud" and not job["user_confirmed_cloud"]:
+    if not is_mock and job["execution_mode"] == "cloud" and not job["user_confirmed_cloud"]:
         raise ValidationInvalid("云端调用必须先有计费确认记录")
 
+    if expected:
+        cap, backend, expected_provider, model = expected
+        if (cap != job["capability"] or backend != job["execution_mode"]
+                or not expected_provider or expected_provider != job["provider_code"]
+                or (model and model != job["model_code"])):
+            raise ValidationInvalid("作业与当前能力、执行位置、供应商或模型不匹配。请核对作业号后重试。")
+
     sha, size = _artifact_digest(job)
-    if kind in ("real_call", "target_machine", "artifact_review") and not sha:
-        raise ValidationInvalid("产物文件已不可读，不能记成真实调用／产物验收")
+    if not is_mock and not sha:
+        raise ValidationInvalid("产物文件已不可读、为空或读取时发生变化，不能记成真实调用／目标机基准／产物验收")
 
     resources = {}
     try:
-            resources = json.loads(job["resources_json"] or "{}")
+        resources = json.loads(job["resources_json"] or "{}")
     except ValueError as exc:
         _logger.debug("validation_resources_unreadable job=%s error=%s", job["id"], type(exc).__name__)
         resources = {}

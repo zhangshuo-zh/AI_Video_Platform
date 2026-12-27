@@ -114,6 +114,7 @@ _EPISODE_LOCATE_RULES = (
     (r"ffmpeg|worker|不在线|磁盘|作业目录|只剩", LOCATE["generate"]),
     (r"参考图|一致性提示词|定妆", LOCATE["asset_studio"]),
     (r"默认轨|清单|模型", LOCATE["models"]),
+    (r"^缺少剧本或小说正文", {"module": "writing", "sub": 1}),
     (r"还没有镜头|先拆集|分镜|剧本|正文", LOCATE["storyboard"]),
     (r"未结束的运行", LOCATE["pipeline"]),
     (r"模板", {**LOCATE["pipeline"], "sub": 1}),
@@ -141,6 +142,10 @@ def _episode_locate(text: str, shot_rows) -> dict:
                 return _shot_entry(row, seq)
     for pattern, locate in _EPISODE_LOCATE_RULES:
         if re.search(pattern, text or ""):
+            if locate["module"] == "writing" and locate["sub"] == 1:
+                if not shot_rows or "episode_id" not in shot_rows[0].keys():
+                    return {}
+                return {**locate, "episode_id": shot_rows[0]["episode_id"]}
             return dict(locate)
     return {}
 

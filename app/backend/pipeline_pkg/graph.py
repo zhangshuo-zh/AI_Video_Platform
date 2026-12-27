@@ -63,8 +63,9 @@ def _find_approval(node: dict, node_input: dict):
                 return dict(sign)
             return None
         return {**dict(sign), "binding": state.binding}
+    # 同一版本可以有多条段落批注。只有整稿签字能决定整条产线的去向。
     for sign in signs:
-        if sign["decision"] in ("approved", "rejected"):
+        if sign["anchor"] == services.WHOLE_DOC_ANCHOR and sign["decision"] in ("approved", "rejected"):
             return dict(sign)
     return None
 

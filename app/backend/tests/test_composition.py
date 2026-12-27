@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from array import array
 import json
 import subprocess
 import uuid
@@ -181,7 +182,7 @@ def test_镜头与音频的问题同一次说完(fresh_project, people, clean_qu
 
 
 @pytest.mark.parametrize("uploaded", [False, True], ids=["job", "uploaded"])
-def test_音频按镜头起点混入成片(stage, as_role, tmp_path, uploaded):
+def test_音频按镜头起点混入成片(stage, as_role, tmp_path, uploaded, monkeypatch):
     """音频不是"贴上去就行"：镜头 2 的台词要从镜头 2 的起点开始，
     所以 offset 必须按实际时长累计算；成片验收还要确认音轨真的存在。"""
     for job in stage["jobs"]:
@@ -210,6 +211,8 @@ def test_音频按镜头起点混入成片(stage, as_role, tmp_path, uploaded):
     comp = composition_service.create(
         stage["project_id"], stage["episode_id"], stage["user_id"],
         params={"width": 640, "height": 360})
+    # 9.1 默认 AAC 编码曾卡在第一段静音结束处。保留真实 Worker 的进程组与超时处理。
+    monkeypatch.setattr(worker, "WORKER_MAX_RUNTIME_SECONDS", 12)
     assert comp["audio_count"] == 1
     assert comp["audio"][0]["start_ms"] >= 900      # 第一镜 1s 之后
     worker.run_once(WID)
@@ -219,6 +222,15 @@ def test_音频按镜头起点混入成片(stage, as_role, tmp_path, uploaded):
     info = validators.inspect(path)
     assert info["has_audio"]
     assert "aac" in info["audio_codecs"]
+    pcm = subprocess.run([FFMPEG_BIN, "-v", "error", "-i", str(path), "-map", "0:a:0",
+                          "-ar", "44100", "-ac", "1", "-f", "s16le", "-"],
+                         check=True, timeout=8, capture_output=True).stdout
+    samples = array("h", pcm)
+    onset = round(comp["audio"][0]["start_ms"] * 44.1)
+    # 允许 AAC 瞬态在边界前后少量扩散，同时验证延迟、片中声音及尾段都保留下来。
+    assert max(map(abs, samples[:onset - 1024])) < 100
+    assert max(map(abs, samples[onset:onset + 1024])) > 500
+    assert max(map(abs, samples[onset + 30870:onset + 35280])) > 500
     if uploaded:
         from zipfile import ZipFile
         from composition.exporter import build_export_bundle_zip

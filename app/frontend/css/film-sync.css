@@ -1,0 +1,42 @@
+/* 时码、试听来源与字幕校时短操作，窄屏不依赖悬停。 */
+.film-desk:not(.prep-page) { --prep-gap:var(--fc-gap,12px) }
+.film-monitor .film-clocks { gap:5px 14px }
+.film-monitor .film-clocks [data-file-clock] { margin-left:auto }
+.film-monitor .film-clocks [data-readout] { margin-left:0; color:var(--accent) }
+.film-monitor .film-audition { gap:6px; padding-block:8px }
+.film-monitor .film-audition [hidden],.film-sync [hidden] { display:none!important }
+.film-monitor .film-audition:has([data-original]:not([hidden])) [data-audible] { color:var(--accent);font-weight:600 }
+.film-screen [data-sub-preview]:not(:empty) {
+  max-width:94%; width:fit-content; margin-inline:auto; inset:auto 3% clamp(54px,18%,94px);
+  padding:2px 9px; border-radius:6px; line-height:1.42; background:rgb(0 0 0/.56)
+}
+.film-sync,.film-sync-buttons,.film-sync-heading { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.film-sync {
+  margin-bottom:var(--prep-gap,12px); padding:9px 12px;
+  border-radius:var(--r-card); border:1px solid var(--line); background:var(--panel); font-size:13px;
+  font-variant-numeric:tabular-nums; color:var(--ink-2)
+}
+.film-sync-heading { margin-right:auto; gap:4px 12px }
+.film-sync-heading strong { color:var(--accent) }
+.film-sync-buttons .btn { font-size:13px;min-height:32px }
+.film-sync-buttons .btn[data-align-playhead] { background:var(--accent-soft);color:var(--accent) }
+.film-sync [data-sync-hint] { flex-basis:100%;color:var(--warn);line-height:1.55 }
+.cp-sub-mode { margin:8px 0; font-size:13px; color:var(--ink-2); line-height:1.5 }
+@media(max-width:960px){
+  .film-monitor .film-line { padding:7px 10px }
+  .film-desk [data-sync-tools] .btn.sm,.film-desk .film-audition .btn.sm { min-height:40px }
+  .film-sync-heading { width:100%;justify-content:space-between }
+}
+@media(max-width:760px){
+  .film-monitor .film-clocks { gap:3px 9px }
+  .film-sync { padding:8px 10px }
+  .film-sync-buttons { width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .film-desk [data-sync-tools] .btn.sm { padding:5px 2px;white-space:normal }
+  .film-sync-buttons:not(:has([data-prev-cue])) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .film-monitor [data-audible] { flex:1 1 auto;text-align:right }
+}
+@media(max-width:380px){
+  .film-monitor .film-clocks [data-file-clock] { order:1;margin-left:0;flex-basis:100% }
+  .film-monitor .film-clocks [data-readout] { margin-left:auto }
+  .film-monitor .film-audition .btn { padding-inline:6px }
+}

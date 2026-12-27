@@ -22,13 +22,18 @@ export function excerpt(text, range) {
 }
 
 export function selectRange(area, start, end) {
+  if (area.hidden) area.dispatchEvent(new Event('reveal-range'));
   area.focus({ preventScroll: true });
   area.setSelectionRange(start, end);
   const style = getComputedStyle(area);
   const mirror = document.createElement('div');
-  Object.assign(mirror.style, { position: 'fixed', left: '-10000px', top: '0', whiteSpace: 'pre-wrap',
-    overflowWrap: 'break-word', font: style.font, lineHeight: style.lineHeight, letterSpacing: style.letterSpacing,
-    width: area.clientWidth + 'px', boxSizing: 'border-box', padding: style.padding });
+  // 含等宽数字等排印设置时，浏览器可能无法序列化 font 简写。逐项同步，避免长文每行少算一次折行。
+  Object.assign(mirror.style, { position:'fixed', left:'-10000px', top:'0', visibility:'hidden',
+    width:area.clientWidth + 'px', boxSizing:'border-box', padding:style.padding });
+  for (const key of ['fontFamily','fontSize','fontWeight','fontStyle','fontVariantNumeric',
+    'lineHeight','letterSpacing','wordSpacing','whiteSpace','wordBreak','overflowWrap','tabSize']) {
+    mirror.style[key] = style[key];
+  }
   mirror.textContent = area.value.slice(0, start) + '│';
   document.body.append(mirror);
   area.scrollTop = Math.max(0, mirror.offsetHeight - area.clientHeight / 2);

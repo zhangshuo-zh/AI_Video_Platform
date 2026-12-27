@@ -3,12 +3,14 @@ import { store } from '../store.js';
 import { canVisit, refreshView } from '../router.js';
 import { gotoEntry } from '../goto.js';
 import { escapeHtml as esc } from '../util.js';
-import { episodeDrafts } from '../episode-work.js';
-import { openPlanStep, productionPlan, recommendedStep } from '../production-plan.js';
+import { openPlanStep, boardLead } from '../production-plan.js';
 import { projectStages, fraction, labels, progressPercent } from './stage-progress.js';
 import { localPosition } from './preparation.js';
 import { recoveryActions } from './recovery-actions.js';
-import { projectMark, recentProjects, bindProjectArt } from './project-strip.js';
+import { projectMark, bindProjectArt } from './project-strip.js';
+import { bindPortfolio, portfolio } from './map-portfolio.js';
+import { bindActivity, calendarDay, recentActivity } from './map-activity.js';
+import { RUNNING_STATUS } from '../job-alerts.js';
 
 const can = code => store.can(code);
 const encode = value => esc(JSON.stringify(value));
@@ -34,11 +36,7 @@ function suggestion(board, pid) {
   if (!eid) return `<div class="map-next"><div><strong>${board?.error ? esc(board.error) : '从第一集开始'}</strong>
     <p>进入创作中心，查看文稿和分集。</p></div>
     ${can('doc:read') ? link({ module: 'writing', sub: 0, project_id: pid }, '打开创作中心', 'primary') : ''}</div>`;
-  const rows = productionPlan(board, {
-    can, issues: [], changes: [], userId: store.user?.id,
-    drafts: can('job:submit') ? episodeDrafts(pid, eid).length : 0,
-  });
-  const lead = recommendedStep(rows.filter(r => r.lane !== 'done'), rows.find(r => r.lane === 'done'));
+  const lead = boardLead(board, pid, can);
   const status = { wait: '进行中', optional: '可选', done: '已交付' }[lead?.lane] || '建议先做';
   const episode = `第 ${board.episode_seq} 集${board.episode_title ? ' · ' + board.episode_title : ''}`;
   return `<div class="map-next"><div>
@@ -65,62 +63,199 @@ function currentProject(project, data) {
     </section>`;
 }
 
-// 跨项目只使用已知的在产记录。仅当前项目提供去重后的失败组，不把累计失败次数算进来。
-function taskRows(projects, currentId, recovery) {
-  const rows = [];
-  for (const p of projects) {
-    const current = p.id === currentId;
-    const add = (priority, key, label, count, entry) => {
-      if (!(count > 0) || !canVisit(entry.module)) return;
-      rows.push({ priority, key, label, count, current, name: p.name,
-        entry: { ...entry, project_id: p.id, switchProject: true } });
-    };
-    if (can('job:read')) {
-      const counts = { ...(current ? recovery : {}), attention: p.needs_attention };
-      for (const row of recoveryActions(counts)) add(row.priority, row.key, row.label, row.count, row.entry);
-      add(6, 'runs', '产线运行中', p.runs_active, { module: 'pipeline', sub: 0 });
-    }
-    if (can('review:read')) {
-      if (can('doc:read')) add(3, 'documents', '待审文稿', p.review_documents, { module: 'review', sub: 0 });
-      if (can('job:read')) add(4, 'artifacts', '待审产物', p.review_artifacts, { module: 'review', sub: 1 });
-    }
-    if (can('job:read')) add(5, 'compose', '已签待合成镜头', p.signed_ready, { module: 'production', param: 'compose' });
-  }
-  return rows.sort((a, b) => a.priority - b.priority || Number(b.current) - Number(a.current));
+// 先展示工作台已有的结果。其他项目补齐重试链之前，不能将累计失败当作当前失败。
+function task(p, row, current) {
+  const entry = { ...row.entry, project_id: p.id, switchProject: true };
+  return `<button type="button" data-map-task="${row.key}" data-map-owner="${p.id}" data-current="${current}"
+    data-map-link="${encode(entry)}" title="${esc(p.name)} · ${row.label}">
+    <span>${row.label}</span><span>${esc(p.name)}</span><b>${row.count}</b><span aria-hidden="true">→</span></button>`;
 }
 
-function tasks(todo, projects, recovery) {
-  if (!can('project:read')) return '<section class="card map-tasks"><p class="map-empty">当前账号无项目读取权限。</p></section>';
-  const rows = taskRows(projects, store.currentId, recovery);
+function tasks(todo, projects, recovery, day) {
+  if (!can('project:read')) return '';
+  const urgent = [[], [], []];
+  const queue = [];
+  const current = store.currentId;
+  const rows = new Map(todo?.projects?.map(p => [p.id, p]));
+  for (const p of [...projects].sort((a, b) => Number(b.id === current) - Number(a.id === current))) {
+    const r = rows.get(p.id);
+    const here = p.id === current;
+    const add = (priority, key, label, count, entry) => {
+      if (count > 0 && canVisit(entry.module)) queue.push({ priority, here, html: task(p, { key, label, count, entry }, here) });
+    };
+    if (can('job:read')) {
+      for (const row of recoveryActions(here && recovery ? recovery : { attention: r?.needs_attention })) {
+        urgent[row.priority].push(task(p, row, here));
+      }
+      add(3, 'runs', '产线运行中', r?.runs_active, { module: 'pipeline', sub: 0 });
+      add(2, 'compose', '已签待合成镜头', r?.signed_ready, { module: 'production', param: 'compose' });
+    }
+    if (can('review:read')) {
+      if (can('doc:read')) add(0, 'documents', '待审文稿', r?.review_documents, { module: 'review', sub: 0 });
+      if (can('job:read')) add(1, 'artifacts', '待审产物', r?.review_artifacts, { module: 'review', sub: 1 });
+    }
+  }
+  queue.sort((a, b) => a.priority - b.priority || Number(b.here) - Number(a.here));
   const filter = projects.length > 1 && store.current ? `<div role="group" aria-label="待处理范围">
     <button type="button" aria-pressed="true" data-map-filter="all">全部项目</button>
     <button type="button" aria-pressed="false" data-map-filter="current">当前项目</button></div>` : '';
-  return `<section class="card map-tasks"><div class="prep-line"><h2>待处理事项</h2>${filter}</div>
-    ${!todo ? '<p class="map-empty">跨项目待办未能读取，请刷新重试。</p>' : `
-    <div class="map-list" aria-live="polite">
-      ${rows.map(r => `<button type="button" data-map-task="${r.key}" data-current="${r.current}"
-        data-map-link="${encode(r.entry)}" title="${esc(r.name)} · ${r.label}">
-        <span>${r.label}</span><span>${esc(r.name)}</span><b>${r.count}</b><span aria-hidden="true">→</span></button>`).join('')}
-      <p class="map-empty" ${rows.length ? 'hidden' : ''}>当前范围暂无待审、作业或产线事项</p>
+  return `<section class="card map-tasks" tabindex="-1"><div class="prep-line"><h2>今日待办</h2>${filter}</div>
+    <div class="map-tools"><small>${Number(day.slice(5, 7))} 月 ${Number(day.slice(8))} 日 · 含往日未结</small>
+      ${can('job:read') ? '<button type="button" data-map-urgent aria-pressed="false">只看作业异常</button>' : ''}</div>
+    ${!todo ? '<div class="map-unread">审核、合成与产线未能读取 <button class="btn sm" data-reload-board>重试</button></div>' : ''}
+    <div class="map-list">
+      ${urgent.map((html, i) => `<div data-map-priority="${i}">${html.join('')}</div>`).join('')}
+      ${queue.map(r => r.html).join('')}
+      <p class="map-empty" hidden></p>
     </div>
-    <small><span data-map-count role="status"></span>${todo.artifact_window && can('review:read') && can('job:read') ? `<span>每个项目统计最近 ${todo.artifact_window} 条可审作业</span>` : ''}</small>`}
-    </section>`;
+    <small><span data-map-count role="status"></span>${todo?.artifact_window && can('review:read') && can('job:read') ? `<span>待审产物按各项目近 ${todo.artifact_window} 单</span>` : ''}</small>
+  </section>`;
 }
 
-export function moduleMap(todo, data) {
-  const active = new Map(store.activeProjects.map(p => [p.id, p]));
-  const projects = todo?.projects?.filter(p => active.has(p.id));
-  const recent = projects?.map(p => active.get(p.id)) || store.activeProjects;
-  return `<div class="map-lead">${currentProject(store.current, data)}
-    ${tasks(projects ? todo : null, projects || [], data?.stats?.recovery?.counts)}</div>
-    ${canVisit('production') ? recentProjects(recent, store.currentId) : ''}`;
+function pulse(worker, size) {
+  const read = can('job:read');
+  const queue = worker?.queue;
+  const queueLink = (status, label, value) => `<button type="button" data-map-queue="${status}"
+    data-map-link="${encode({ module: 'generate', job_status: status })}"
+    title="打开有权查看的${label}作业">${label} ${value ?? '—'}</button>`;
+  const metric = (icon, attr, title, content) => `<button type="button" ${attr}>
+    <svg aria-hidden="true"><use href="#ic-${icon}"/></svg><span><small>${title}</small>${content}</span></button>`;
+  const status = !worker ? '状态未知' : worker.online ? '在线' : '离线';
+  return `<nav class="map-pulse" aria-label="生产概览">
+    ${canVisit('projects') ? metric('projects', 'data-go="projects"', `在产项目 · ${size}`, `<b data-map-delivered>${size ? '核对交付中…' : '项目中心 ↗'}</b>`) : ''}
+    ${read && size ? metric('bell', 'data-map-jump=".map-tasks" data-map-critical title="按项目和异常类别分组，查看所有待核对、重试关联待查和当前失败的作业"', '紧急异常 · 作业', '<b>正在核对…</b>') : ''}
+    ${read ? `<div class="map-queue">
+      <svg aria-hidden="true"><use href="#ic-generate"/></svg>
+      <div><small>全机队列 · 生成中心</small><div>
+        ${queueLink('queued', '等待', queue?.queued)}<span>·</span>${queueLink(RUNNING_STATUS, '运行', queue?.running)}
+      </div></div></div>` : ''}
+    ${metric('sub-pulse', 'data-go="monitor"', '运行监控<span data-map-alert-count></span>', `<b>Worker ${status}</b>`)}
+  </nav>`;
+}
+
+export function homeShortcuts() {
+  const size = canVisit('production') && store.activeProjects.length;
+  const now = new Date();
+  const time = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `<time class="map-clock">${now.getMonth()+1} 月 ${now.getDate()} 日 · ${time} 更新</time>
+  <nav class="map-jumps" aria-label="首页定位">
+    ${canVisit('production') ? '<button data-map-jump=".map-tasks">待办</button>' : ''}
+    ${size ? '<button data-map-jump=".map-portfolio">进度</button>' : ''}
+    ${size && can('job:read') ? '<button data-map-jump=".map-history">记录</button>' : ''}
+    <button data-map-jump=".mod-board">全部模块 ↓</button>
+  </nav>`;
+}
+
+export function moduleMap(todo, data, worker, alerts) {
+  const projects = canVisit('production') ? store.activeProjects : [];
+  const day = calendarDay(new Date());
+  const history = can('job:read') && projects.length;
+  return `${pulse(worker, projects.length)}${alerts || ''}
+  <div class="map-lead">${currentProject(store.current, data)}
+    ${tasks(todo, projects, data?.stats?.recovery?.counts, day)}</div>
+  <div class="map-lower">${portfolio(projects, store.currentId)}${history ? recentActivity(day) : ''}</div>`;
+}
+
+function bindTasks(root, projects, signal) {
+  const list = root.querySelector('.map-list');
+  if (!list) return;
+  const saved = localPosition('module-map');
+  const filters = root.querySelectorAll('[data-map-filter]');
+  const errors = root.querySelector('[data-map-urgent]');
+  const critical = root.querySelector('[data-map-critical]');
+  const count = root.querySelector('[data-map-count]');
+  const empty = list.querySelector('.map-empty');
+  const groups = [...list.querySelectorAll('[data-map-priority]')];
+  const nodes = groups.map(group => new Map([...group.children].map(el => [Number(el.dataset.mapOwner), el])));
+  const pending = new Set(projects.map(p => p.id));
+  const byId = new Map(projects.map(p => [p.id, p]));
+  const pid = store.currentId;
+  let scope = filters.length && saved.scope || 'all';
+  let urgent = !!errors && !!saved.urgent;
+  let loaded = false;
+  let hint = '';
+  function updateHint() {
+    count.textContent = hint + (list.scrollHeight > list.clientHeight + 1 ? ' · 列表可滚动' : '');
+  }
+  function apply(reset = true) {
+    filters.forEach(el => el.setAttribute('aria-pressed', String(el.dataset.mapFilter === scope)));
+    errors?.setAttribute('aria-pressed', String(urgent));
+    const open = new Set();
+    let n = 0;
+    let issues = 0;
+    for (const el of list.querySelectorAll('[data-map-task]')) {
+      const priority = el.parentElement !== list;
+      if (priority) {
+        issues++;
+        open.add(el.dataset.mapOwner);
+      }
+      el.hidden = (scope === 'current' && el.dataset.current !== 'true') || (urgent && !priority);
+      if (!el.hidden) n++;
+    }
+    const partial = scope === 'current' ? pending.has(pid) : pending.size;
+    const checking = !loaded ? '核对中' : '部分未读';
+    if (critical) {
+      critical.dataset.hot = String(issues > 0);
+      critical.querySelector('b').textContent = pending.size ? `${issues ? '已知 ' + issues + ' 组 · ' : ''}${checking}`
+        : issues ? `${issues} 组 · ${open.size} 个项目` : '暂无异常';
+      const title = root.querySelector('.mod[data-go=generate] .mod-title');
+      const dot = title?.querySelector('.mod-dot');
+      if (!issues) dot?.remove();
+      else if (!dot) title?.insertAdjacentHTML('beforeend', '<span class="mod-dot live" aria-label="有待办"></span>');
+    }
+    empty.hidden = !!n;
+    empty.textContent = partial && errors ? (loaded ? '异常信息不完整，请重试未读项目' : '正在核对作业异常…')
+      : urgent ? '当前范围暂无作业异常' : root.querySelector('.map-unread') ? '已读取的项目中暂无待办' : '当前范围暂无待办';
+    hint = [n ? `${n} 组` : '', partial && errors ? checking : ''].filter(Boolean).join(' · ');
+    if (reset) list.scrollTop = 0;
+    updateHint();
+  }
+  filters.forEach(button => button.onclick = () => {
+    saved.scope = scope = button.dataset.mapFilter;
+    apply();
+  });
+  if (errors) errors.onclick = () => { saved.urgent = urgent = !urgent; apply(); };
+  if (critical) critical.onclick = () => {
+    scope = saved.scope = 'all';
+    saved.urgent = urgent = true;
+    apply();
+  };
+  apply();
+  const observer = new ResizeObserver(updateHint);
+  observer.observe(list);
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  // 只增补、移除或更新发生变化的行，保留已选范围、焦点和滚动位置。
+  return (cards, finished) => {
+    loaded = finished;
+    for (const [id, card] of cards) {
+      const p = byId.get(id);
+      if (!p || !card.recovery || !errors) continue;
+      pending.delete(id);
+      const rows = recoveryActions(card.recovery);
+      groups.forEach((group, i) => {
+        const old = nodes[i].get(id);
+        const row = rows.find(r => r.priority === i);
+        if (!row) {
+          old?.remove();
+          nodes[i].delete(id);
+        } else if (old) {
+          old.querySelector('b').textContent = row.count;
+        } else {
+          const here = pid === id;
+          group.insertAdjacentHTML(here ? 'afterbegin' : 'beforeend', task(p, row, here));
+          nodes[i].set(id, here ? group.firstElementChild : group.lastElementChild);
+        }
+      });
+    }
+    apply(false);
+  };
 }
 
 export function bindModuleMap(root, signal) {
   bindProjectArt(root, signal);
   const pid = store.currentId;
   const episode = store.currentEpisodeId;
-  const active = () => !signal.aborted && store.currentId === pid && store.currentEpisodeId === episode
+  const active = () => !signal.aborted && root.isConnected && store.currentId === pid && store.currentEpisodeId === episode
     && !store.switchingProject && !store.pendingEpisodeWrite;
   const refresh = root.querySelector('[data-map-refresh]');
   refresh.onclick = async () => {
@@ -135,36 +270,21 @@ export function bindModuleMap(root, signal) {
       refresh.disabled = false;
     }
   };
-  const filters = root.querySelectorAll('[data-map-filter]');
-  const list = root.querySelector('.map-list');
-  if (list) {
-    const saved = localPosition('module-map');
-    const count = root.querySelector('[data-map-count]');
-    const updateHint = () => {
-      const n = list.querySelectorAll('[data-map-task]:not([hidden])').length;
-      count.textContent = n ? `${n} 组${list.scrollHeight > list.clientHeight + 1 ? ' · 列表可滚动' : ''}` : '';
-    };
-    const apply = scope => {
-      filters.forEach(el => el.setAttribute('aria-pressed', String(el.dataset.mapFilter === scope)));
-      list.querySelectorAll('[data-map-task]').forEach(el => {
-        el.hidden = scope === 'current' && el.dataset.current !== 'true';
-      });
-      list.querySelector('.map-empty').hidden = !!list.querySelector('[data-map-task]:not([hidden])');
-      list.scrollTop = 0;
-      updateHint();
-    };
-    filters.forEach(button => button.onclick = () => {
-      saved.scope = button.dataset.mapFilter;
-      apply(saved.scope);
-    });
-    apply(filters.length && saved.scope || 'all');
-    const observer = new ResizeObserver(updateHint);
-    observer.observe(list);
-    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
-  }
-  root.querySelectorAll('[data-map-link]').forEach(button => button.onclick = () => {
-    if (active()) gotoEntry(JSON.parse(button.dataset.mapLink));
-  });
+  const alertCount = root.querySelectorAll('.gen-alerts .gen-alert').length;
+  if (alertCount) root.querySelector('[data-map-alert-count]').textContent = ` · ${alertCount} 条告警`;
+  const projects = canVisit('production') ? store.activeProjects : [];
+  const update = bindTasks(root, projects, signal);
+  bindPortfolio(root, projects, signal, active, update);
+  bindActivity(root, projects, signal, active);
+  root.addEventListener('click', event => {
+    if (!active()) return;
+    const button = event.target.closest('[data-map-link],[data-map-jump]');
+    if (!button) return;
+    if (button.dataset.mapLink) return gotoEntry(JSON.parse(button.dataset.mapLink));
+    const target = root.querySelector(button.dataset.mapJump);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
+  }, { signal });
   const step = root.querySelector('[data-map-step]');
   if (step) step.onclick = () => {
     if (active()) openPlanStep(JSON.parse(step.dataset.mapStep), pid, Number(step.dataset.episode));

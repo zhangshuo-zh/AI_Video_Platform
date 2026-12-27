@@ -1,0 +1,159 @@
+/* 个人导演台沿用放映室语义色。仅显式展开时占用较大画幅。 */
+/* 选集始终拥有弹性列，导演台和原来的三个入口使用实际所需宽度。 */
+@media (max-width:699px) {
+  .studio-production .page-head .right:has(> [data-director]) {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media (min-width:700px) and (max-width:860px),
+       (min-width:560px) and (max-width:960px) and (max-height:480px) {
+  .view.studio-production .page-head .right:has(> [data-director]) {
+    display:grid; grid-template-columns:minmax(0,1fr) repeat(4,auto); gap:6px;
+  }
+  .view.studio-production .page-head .right:has(> [data-director]) > .btn {
+    white-space:nowrap; padding-inline:6px;
+  }
+}
+.room4 {
+  color:var(--ink); background:var(--panel); padding:0; inset:0; margin:auto; border:1px solid var(--take-border);
+  border-radius:var(--r-card); width:min(1280px,96vw); max-width:none; max-height:92vh; max-height:92dvh;
+  box-shadow:var(--sh-pop); overflow:auto; overscroll-behavior:contain; font:inherit;
+}
+.room4::backdrop { background:var(--scrim) }
+.room4[open] { display:block }
+.room4 > header {
+  display:flex; align-items:center; justify-content:space-between; position:sticky; top:0; z-index:3;
+  background:var(--panel); padding:12px 18px; border-bottom:1px solid var(--line); gap:10px;
+}
+.room4 h2 { font-size:18px; margin:0; line-height:1.35; letter-spacing:.02em }
+.room4 h3 { margin:6px 0 }
+.r4-body { padding:16px 18px; display:grid; grid-template-columns:minmax(0,1fr); gap:14px }
+.r4-body :is(section,details,article),.r4-film,.r4-replace { min-width:0; overflow-wrap:anywhere }
+.r4-body :is(p,small),.r4-controls small { color:var(--ink-2); font-size:13px; line-height:1.65 }
+.r4-body section + section,.r4-body details,.r4-film [data-checks] { border-top:1px solid var(--line); padding-top:10px }
+:is(.room4,.r4-film) summary { cursor:pointer; color:var(--take-signal); font-weight:600; padding-block:7px }
+:is(.room4,.r4-film,.r4-toolbar,.r4-replace) :is(button,input,select,summary,[tabindex]):focus-visible {
+  outline:2px solid var(--take-signal); outline-offset:2px;
+}
+.r4-controls,.r4-toolbar,.r4-toolbar [data-screen-tools] {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; font-size:13px;
+}
+.r4-controls { margin-block:4px; font-variant-numeric:tabular-nums }
+:is(.r4-controls,.r4-toolbar) :is(label,select,.fv-pick) { max-width:100%; min-width:0 }
+:is(.r4-controls,.r4-toolbar) label { display:inline-flex; align-items:center; gap:6px }
+:is(.r4-controls,.r4-toolbar) select { border:1px solid var(--line-strong); background:var(--field); color:var(--ink); font:inherit; border-radius:7px; padding:5px }
+.r4-controls input[type=search] { width:min(23em,100%); flex:0 1 23em }
+.r4-controls output { overflow-wrap:anywhere }
+.r4-results:not(:empty) { padding:6px 16px 10px }
+#palette-list .pal-item { overflow-wrap:anywhere }
+.r4-prefs .r4-controls > label, .r4-board [data-meters] label { white-space:nowrap }
+@media (max-width:520px) {
+  .r4-prefs .r4-controls > label {
+    flex:1 0 100%; display:grid; grid-template-columns:5em minmax(0,1fr);
+  }
+  .r4-prefs .r4-controls > label > :is(select,.fv-pick) { width:100% }
+}
+.r4-prefs { max-width:min(660px,96vw) }
+.r4-prefs fieldset { border:1px solid var(--line); padding:12px; border-radius:10px; display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(132px,1fr)); min-width:0 }
+.r4-prefs fieldset label { display:flex; gap:8px; align-items:center; cursor:pointer }
+.r4-timer.btn { position:fixed; right:14px; bottom:calc(env(safe-area-inset-bottom) + 10px); z-index:var(--z-sticky); background:var(--take-tint); color:var(--take-signal); box-shadow:var(--sh-1) }
+body:has(:is(.modal,.palette,.gate):not([hidden])) .r4-timer { visibility:hidden }
+
+.r4-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); background:var(--line); gap:1px; overflow:hidden; border:1px solid var(--line); border-radius:var(--r-card); margin:8px 0 14px }
+.r4-metrics > div { padding:14px; background:var(--panel-2) }
+.r4-metrics strong { display:block; margin-top:6px; font-size:clamp(16px,1.25vw,21px); font-variant-numeric:tabular-nums; line-height:1.3 }
+.r4-metrics > div:first-child { background:var(--take-tint); color:var(--take-signal) }
+.r4-reel { display:flex; overflow-x:auto; padding:6px 3px 12px; gap:10px; overscroll-behavior-x:contain; scroll-snap-type:x proximity }
+.r4-reel button {
+  flex:none; width:clamp(150px,15vw,246px); text-align:left; border:2px solid transparent; background:var(--panel-2);
+  border-radius:12px; padding:0; overflow:hidden; font:inherit; color:inherit; cursor:pointer; scroll-snap-align:start;
+}
+.r4-reel button[aria-current],.r4-reel button:hover { border-color:var(--take-signal) }
+.r4-reel :is(strong,small) { display:block; margin:7px 9px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.r4-reel button > span { display:block; position:relative; aspect-ratio:16/9; background:linear-gradient(140deg,var(--take-tint),var(--panel)) }
+.r4-reel img { width:100%; height:100%; object-fit:cover; position:absolute; inset:0 }
+.r4-reel b,.r4-lens > span { position:absolute; top:8px; left:8px; font:600 15px var(--mono); color:var(--asset-white); background:var(--photo-overlay); padding:4px 7px; border-radius:7px }
+.r4-change-list { max-height:32dvh; overflow:auto; overscroll-behavior:contain }
+.r4-change-list > div { padding:6px 0; border-bottom:1px solid var(--line) }
+.r4-scroll { overflow:auto; max-width:100%; overscroll-behavior-x:contain; min-width:0 }
+.r4-scroll table { min-width:550px; width:100%; border-collapse:collapse; text-align:left; font-variant-numeric:tabular-nums }
+.r4-scroll :is(td,th) { padding:8px; border-bottom:1px solid var(--line); font-size:13px }
+.r4-replace strong { color:var(--warn); margin-right:6px }
+
+.r4-toolbar { margin:0 0 9px; scroll-margin-block-start:76px }
+.r4-toolbar [aria-pressed=true],.r4-controls button[aria-pressed=true] { background:var(--take-tint); color:var(--take-signal); border-color:var(--take-signal) }
+.shot-desk.r4-focused .r4-toolbar { position:sticky; top:54px; z-index:4; padding:5px; background:var(--panel); box-shadow:var(--sh-1) }
+.shot-desk.r4-focused :is(#sw-stage-player,#sw-review-target video) { max-height:72vh; max-height:72dvh; object-fit:contain; background:var(--media-bg) }
+.shot-desk.r4-focused .sd-rail { opacity:.8 }
+.shot-desk.r4-focused .sd-rail:focus-within { opacity:1 }
+.r4-wall { width:min(1720px,97vw) }
+.r4-wall .r4-body { gap:8px; padding-block:4px 0 }
+.r4-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.r4-grid article { padding:6px; border:1px solid var(--line); border-radius:12px; background:var(--panel-2) }
+.r4-grid article:only-child,.r4-grid .r4-grow { grid-column:1/-1 }
+.r4-lens { position:relative; display:block; padding:0; width:100%; background:var(--media-bg); border:0; border-radius:8px; overflow:hidden; cursor:zoom-in }
+.r4-lens video { display:block; width:100%; height:clamp(124px,24dvh,440px); object-fit:contain; pointer-events:none }
+.r4-grid article:nth-last-child(2):first-child video,.r4-grid article:nth-child(2):last-child video { height:45dvh }
+.r4-grid :is(article.r4-grow,article:only-child) .r4-lens video { height:56dvh }
+.r4-grow .r4-lens { cursor:zoom-out }
+.r4-info { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; font-size:13px; margin:5px 2px }
+.r4-transport { position:sticky; bottom:0; background:var(--panel); border-top:1px solid var(--line); padding:8px 0 calc(8px + env(safe-area-inset-bottom)); z-index:2 }
+.r4-transport input { width:100%; accent-color:var(--take-signal) }
+.r4-transport output { font-family:var(--mono) }
+
+.r4-film { margin:10px 0; border:1px solid var(--line); padding:5px 12px; border-radius:12px; background:var(--panel-2) }
+.r4-film .r4-scroll { max-height:38vh; max-height:38dvh; margin:6px auto; border:1px solid var(--line); border-radius:8px; background:var(--panel) }
+.r4-strip { --rh:32px; position:relative; min-width:660px; user-select:none; cursor:crosshair; padding-top:0; overflow:hidden }
+.r4-ruler { display:flex; font:11px/22px var(--mono); color:var(--ink-2); background:var(--panel-2) }
+.r4-ruler > span { flex:1; border-left:1px solid var(--line-strong); padding-left:3px }
+.r4-lane { margin-top:20px; position:relative; background:var(--panel-2) }
+.r4-lane > span { position:sticky; left:2px; top:0; padding-inline:5px; display:inline-block; transform:translateY(-20px); color:var(--ink-2); font-size:12px; line-height:20px }
+.r4-seg {
+  position:absolute; border-radius:6px; border:1px solid var(--panel); background:var(--take-tint); color:var(--take-signal);
+  white-space:nowrap; text-overflow:ellipsis; overflow:hidden; padding:0 3px; min-width:5px; height:calc(var(--rh) - 1px);
+  cursor:pointer; font:600 12px var(--mono); text-align:left;
+}
+.r4-seg:is(:hover,:focus-visible) { z-index:2; outline-offset:-2px; border-color:currentColor }
+.r4-seg[data-kind=issue] { min-width:var(--rh) }
+.r4-board [data-shots] .r4-controls > :is(.fv-pick,select) { width:min(15em,100%); flex:0 1 15em }
+.r4-seg:is([data-kind=issue],[data-kind=rejected]) { background:var(--bad-soft); color:var(--bad) }
+.r4-seg:is([data-kind=animatic],[data-kind=unknown]) { background:var(--warn-soft); color:var(--warn) }
+.r4-seg[data-kind=audio] { background:var(--accent-soft); color:var(--accent) }
+.r4-seg[data-kind=titles] { background:var(--hover-strong); color:var(--ink) }
+.r4-pin { position:absolute; top:0; bottom:0; width:2px; background:var(--accent); box-shadow:0 0 0 1px var(--panel); z-index:3; pointer-events:none }
+.r4-film [data-still] img { max-width:100%; max-height:32dvh; border-radius:8px }
+@media(min-width:1100px) and (pointer:fine) {
+  [data-room-width=reading] :is(#view-root .view.shot-desk,#view-root .view[data-project-desk],.r4-wall,.r4-board) { max-width:1240px }
+  [data-room-width=wide] :is(#view-root .view.shot-desk,#view-root .view[data-project-desk],.r4-wall,.r4-board) { width:96%; max-width:3400px }
+  [data-room-density=compact] :is(.room4,.r4-replace,.view[data-project-desk],.shot-desk) :is(th,td) { padding-block:4px }
+  [data-room-density=comfort] :is(.room4,.r4-replace,.view[data-project-desk],.shot-desk) :is(th,td) { padding-block:13px }
+  [data-room-density=comfort] .r4-strip { --rh:42px }
+}
+@media(max-width:860px),(pointer:coarse) {
+  :is(.room4,.r4-film,.r4-toolbar,.r4-replace) :is(button,select,input:not([type=checkbox]),.fv-pick,.fv-pick-btn) { min-height:44px }
+  .r4-strip { --rh:46px }
+  .r4-body input,.r4-body select { font-size:16px }
+  .room4 { width:100%; max-height:97vh; max-height:97dvh; border-radius:12px }
+  .room4 > header,.r4-body { padding:10px }
+  .r4-film { padding-inline:7px }
+  .r4-prefs fieldset label { min-height:44px }
+  .r4-metrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .r4-metrics > div { padding:9px }
+  .r4-grid { gap:4px }
+  .r4-grid article { padding:3px }
+  .r4-grid .r4-controls { gap:4px }
+  .r4-grid article:nth-last-child(2):first-child video,.r4-grid article:nth-child(2):last-child video { height:25dvh }
+  .r4-grid .r4-info small { font-size:12px }
+  .r4-toolbar .hint { flex-basis:100% }
+  .r4-timer.btn { bottom:auto; top:calc(env(safe-area-inset-top) + 60px) }
+}
+@media(max-width:560px) {
+  .r4-wall .r4-body { padding-inline:6px }
+  .r4-grid :is(.r4-lens video,article:nth-last-child(2):first-child video,article:nth-child(2):last-child video) { height:17dvh }
+  .r4-transport small { display:none }
+  .r4-grid .r4-controls .r4-decide { display:flex; flex-wrap:wrap; gap:3px }
+  .r4-toolbar [data-screen-tools] .hint { display:none }
+}
+@media(max-height:580px) {
+  .r4-transport,.room4 > header,.shot-desk.r4-focused .r4-toolbar { position:static }
+}

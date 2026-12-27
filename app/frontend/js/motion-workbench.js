@@ -42,11 +42,16 @@ function cueHtml(cue, plan) {
 export function planHtml(plan) {
   if (!plan) return '';
   return `<section id="sw-video-plan" class="card u-mb-12" aria-label="视频生成建议"><div class="card-body">
-    <div class="actions"><strong>推荐　${esc(plan.title)}</strong>
+    <div class="actions"><strong><span data-plan-name>推荐　${esc(plan.title)}</span></strong>
       ${plan.alternate ? `<select class="ctl" id="sw-route" aria-label="视频工作流">
         <option value="main">推荐方案</option><option value="alt">对照　${esc(plan.alternate.title)}</option></select>` : ''}
       <span class="hint" data-motion-size></span>
       ${store.can('job:submit') ? `<button type="button" class="btn sm" id="sw-apply-plan" ${plan.ready ? '' : 'disabled'}>按推荐预填</button>` : ''}</div>
+    <div class="swi-plan-input" data-plan-input></div>
+    <details class="swi-recipe"><summary>核对本次预填内容</summary>
+      <p>正向提示词</p><pre data-plan-positive></pre>
+      <p>负面提示词</p><pre data-plan-negative></pre>
+      <p class="hint">此处仅预填。请在生成中心核对模型、参数和费用后再提交。</p></details>
     <p data-motion-reason>${esc(plan.reason)}</p>
     <div class="hint" data-motion-notes></div>
     ${plan.direction ? `<details class="sd-motion"><summary>动作与提示词　·　${esc(library(plan).find(c=>c.code===plan.direction.default)?.title || '选择动作')}</summary>
@@ -163,11 +168,18 @@ export function bindMotion(root, shot, signal) {
   }
   function paint() {
     const p = result(), {width, height, frames, fps} = p.params;
+    q('[data-plan-name]').textContent = (route?.value === 'alt' ? '对照　' : '推荐　') + p.title;
     q('[data-motion-size]').textContent = `${width} × ${height} · ${frames} 帧 · ${fps} fps · ${(frames/fps).toFixed(2)} 秒`;
+    q('[data-plan-input]').textContent = [
+      p.params.image ? '首帧已带入' : '未带首帧', p.params.last_frame_image ? '尾帧已带入' : '未带尾帧',
+      p.params.steps && p.params.steps + ' 步', p.params.cfg != null && 'CFG ' + p.params.cfg,
+    ].filter(Boolean).join('　·　');
+    q('[data-plan-positive]').textContent = p.prompt || '未填写';
+    q('[data-plan-negative]').textContent = p.params.negative_prompt || '本次不带入负面提示词';
     q('[data-motion-reason]').textContent = p.reason;
     q('[data-motion-notes]').innerHTML = p.notes.map(n=>`<div>${esc(n)}</div>`).join('');
     const btn = q('#sw-apply-plan');
-    if (btn) { btn.disabled = !p.ready; btn.textContent = route?.value === 'alt' ? '按对照预填' : '按推荐预填'; }
+    if (btn) { btn.disabled = btn.hasAttribute('aria-busy') || !p.ready; btn.textContent = route?.value === 'alt' ? '按对照预填' : '按推荐预填'; }
     if (select) {
       q('[data-motion-preview]').innerHTML = cueHtml(p.cue, p);
       include.disabled = !p.cue;

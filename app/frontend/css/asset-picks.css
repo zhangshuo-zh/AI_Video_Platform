@@ -1,0 +1,94 @@
+/* 适配纵向设定图和横向场景，候选列表不裁切画面。 */
+.creation-room #as-cands {min-width:0;margin-bottom:16px}
+.creation-room .as-cand-toolbar {
+  padding:12px 16px;gap:10px 20px;align-items:center;background:var(--panel);
+  border:1px solid var(--line);border-radius:15px
+}
+.creation-room .as-cand-toolbar :is(label,.as-tb-import,.as-tb-actions,.as-cand-meta),
+.creation-room :is(.pick-actions,.pick-save,.pick-foot) {display:flex;align-items:center;min-width:0;max-width:100%;gap:8px;flex-wrap:wrap}
+.creation-room .as-cand-toolbar .as-cand-meta {margin:0 0 0 auto;color:var(--ink-2);font-size:13px;overflow-wrap:anywhere}
+.creation-room .as-cand-meta b{color:var(--ink);font-weight:620}
+.creation-room [data-studio-job]{color:var(--take-signal);cursor:pointer}
+.creation-room .as-cand-toolbar [data-studio-job]{background:var(--take-tint);border-color:transparent}
+.creation-room .as-cand-toolbar select{width:auto;min-width:0;max-width:min(260px,100%);flex:1}
+.creation-room .as-tb-item{color:var(--ink-2);font-size:13px}
+.creation-room .pick-actions{width:100%;padding-top:10px;border-top:1px solid var(--line);gap:7px}
+.creation-room .pick-actions button{min-height:34px}
+.creation-room [data-candidate-count]{font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.creation-room .has-selection [data-candidate-count]{color:var(--take-signal);font-weight:650}
+.creation-room .as-tb-import{margin-left:auto}
+.creation-room .as-tb-import button{white-space:normal;overflow-wrap:anywhere}
+.creation-room .as-cand-status{flex-basis:100%;margin:0;font-size:14px;color:var(--ink);overflow-wrap:anywhere}
+.creation-room .as-cand-status:empty{display:none}
+.creation-room .as-cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:16px;margin:16px 0}
+.creation-room .as-cand{background:var(--panel);border:1px solid var(--line);border-radius:15px;min-width:0;overflow:hidden}
+.creation-room .as-cand.is-selected{border-color:var(--take-signal);box-shadow:0 0 0 2px var(--take-signal)}
+.creation-room .as-cand-media{background:#10191c;aspect-ratio:1.24;border-radius:0;position:relative;display:grid;place-items:center}
+.creation-room .as-cand-media button{border:0;padding:0;background:transparent;position:absolute;inset:0;width:100%;height:100%;cursor:zoom-in}
+.creation-room .as-cand-media button:focus-visible{outline-offset:-3px}
+.creation-room .as-cand-media img{width:100%;height:100%;aspect-ratio:auto;object-fit:contain}
+.creation-room .as-cand-tick,.creation-room .as-cand-badge {
+  color:white;background:#101b20e8;min-height:31px;display:flex;align-items:center;gap:7px;
+  padding:5px 10px;font-size:13px;position:absolute;top:9px;border:1px solid #ffffff42;border-radius:9px
+}
+.creation-room .as-cand-tick {left:10px;cursor:pointer}
+.creation-room .is-selected .as-cand-tick{background:#065e50}
+.creation-room .as-cand-tick input{margin:0;width:17px;height:17px;accent-color:#078871}
+.creation-room .as-cand-badge{right:10px}
+.creation-room .as-cand-badge.fav{color:#211700;background:#ffd695}
+.creation-room .as-cand.is-archived{opacity:1}
+.creation-room .as-cand figcaption{padding:11px 13px;gap:10px;justify-content:space-between}
+.creation-room .pick-size,.creation-room .pick-foot{color:var(--ink-2);font-size:13px}
+.creation-room .pick-size {font-variant-numeric:tabular-nums}
+.creation-room .pick-missing{color:#edecec}
+.creation-room .pick-save{width:100%;flex-wrap:nowrap}
+.creation-room .pick-save select{flex:1;min-width:0;width:0}
+.creation-room .pick-foot{justify-content:space-between}
+.creation-room dialog.cc{background:var(--panel);color:var(--ink);margin:auto;border:1px solid var(--line-strong);border-radius:16px;width:min(94vw,1950px);max-width:none;padding:clamp(12px,1.5vw,30px);max-height:94dvh;overscroll-behavior:contain}
+@media(min-width:1900px){
+ .creation-room .as-cands{grid-template-columns:repeat(auto-fill,minmax(360px,1fr))}
+}
+@media(max-width:1100px){
+ .creation-room .as-cand-toolbar{gap:10px}
+ .creation-room .as-cands{grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr));gap:12px}
+ .creation-room .as-tb-import{margin-left:0}
+}
+@media(max-width:860px){
+ .creation-room .as-cand-toolbar{padding:10px;gap:8px}
+ .creation-room .as-cand-toolbar .as-cand-meta{margin-left:0}
+ .creation-room .pick-actions{padding-top:8px}
+ .creation-room .as-cand-tick{min-height:40px}
+ .creation-room .as-cand-tick input{width:20px;height:20px}
+ .creation-room .as-tb-import select{width:0}
+ .creation-room .as-cand-toolbar .btn{min-height:40px}
+ .creation-room .as-cands{margin-top:10px}
+}
+@media(max-width:600px){
+ .creation-room .as-cand-toolbar .as-tb-item{display:grid;gap:4px;flex:1 1 38%;font-size:12px}
+ .creation-room .as-tb-item:first-child{flex-grow:1.3}
+ .creation-room .as-tb-item select{font-size:13px;width:100%;padding-inline:7px 24px}
+ .creation-room .as-cand-toolbar .as-cand-meta{width:100%;gap:5px}
+ .creation-room .as-cand-meta span{display:none}
+ .creation-room .as-cand-meta b{flex:1}
+ .creation-room .as-cand-toolbar .as-tb-import{flex:1 1 100%}
+ .creation-room .as-cand-toolbar .as-tb-import button{max-width:52%}
+ .creation-room .as-cand-toolbar:not(.has-selection) :is(.as-tb-import,.as-tb-actions,.pick-actions){display:none}
+ .creation-room .as-cand-toolbar .as-tb-actions{gap:5px}
+ .creation-room .as-cand-toolbar .as-tb-actions button{padding-inline:7px}
+ .creation-room .as-cand-media{aspect-ratio:1.5}
+ .creation-room .as-cands{grid-template-columns:1fr}
+}
+
+
+.creation-room .as-chapter {scroll-margin-top:64px}
+
+.creation-room .pick-jump{display:none}
+@media(max-width:1100px){
+  .creation-room .pick-jump:not([hidden]){display:inline-flex;background:var(--take-tint);color:var(--take-signal);border-color:transparent}
+  .creation-room .pick-jump:not([hidden]) + .pick-size{display:none}
+  .creation-room .as-cand figcaption .btn{min-height:40px;padding-inline:7px}
+  .creation-room .as-cand figcaption{padding:10px;gap:8px}
+  .creation-room .pick-actions{scroll-margin-top:62px}
+  .creation-room .as-cand-tick{min-height:38px}
+  .creation-room .as-cand-meta b{min-width:0;flex:1}
+}

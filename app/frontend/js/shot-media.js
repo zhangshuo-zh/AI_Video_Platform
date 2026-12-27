@@ -16,8 +16,8 @@ export function importedMediaLabel(job) {
 }
 
 export function shotMediaDialog(setting) {
-  return `<div id="sw-media-modal" class="modal" hidden>
-    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="sw-media-title">
+  return `<div id="sw-media-modal" class="modal ui-dialog" hidden>
+    <div class="modal-box">
       <div class="modal-head neutral" id="sw-media-title">导入素材 · 第 ${setting.seq} 镜</div>
       <div class="modal-body">
         <p class="modal-meta">${escapeHtml(setting.summary)}</p>

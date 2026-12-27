@@ -1,0 +1,35 @@
+.au-desk .au-cast { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); align-content:start }
+.au-desk .au-cast header { gap:6px; padding-inline:12px; justify-content:flex-start }
+.au-desk .au-cast [data-cast-bound] { margin-left:auto }
+.au-desk .au-cast [data-cast-bound][aria-pressed=true] {
+  color:var(--accent); background:var(--accent-soft); border-color:var(--accent)
+}
+.au-desk .au-cast [data-cast-search] { width:calc(100% - 20px); max-width:none; margin:0 10px 6px }
+.au-desk .au-cast .au-voices { grid-template-columns:minmax(0,1fr); align-content:start }
+.au-cast .au-voices>div { min-width:0 }
+.au-cast .au-voices button[data-voice] { grid-template-columns:minmax(0,1fr); padding:7px 9px }
+.au-cast [data-voice] b { font-size:14px; font-weight:600; line-height:1.45; overflow-wrap:anywhere }
+.au-cast [data-cast-tag] { margin-left:6px; font-size:12px; font-weight:500; white-space:nowrap }
+.au-cast [data-voice][aria-busy] { cursor:progress }
+.au-cast [data-cast-empty] { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; align-items:center; padding:0 12px 10px }
+.au-desk .au-cast [data-cast-note] {
+  padding:8px 12px; color:var(--warn); overflow-wrap:anywhere;
+  border-top:1px solid var(--line); background:var(--panel-2)
+}
+.au-cast [data-cast-note]:empty,.au-cast [hidden] { display:none }
+.au-modal .au-cast-profile { display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+  padding:8px 10px; border-radius:var(--r-ctl); background:var(--panel-2); color:var(--ink-2) }
+.au-modal .au-cast-profile b { color:var(--accent); font-variant-numeric:tabular-nums }
+.au-modal:has(.au-cast-profile) #au-title { overflow-wrap:anywhere }
+@media(min-width:1061px) {
+  /* 角色多时把三栏对齐后的剩余高度留给列表，避免长名单撑高整个工作区。 */
+  .au-desk .au-cast { display:flex; flex-direction:column; flex:auto }
+  .au-desk .au-cast [data-cast-search]+.au-voices {
+    contain:size; flex:auto; min-height:clamp(123px,15dvh,225px); max-height:none
+  }
+  .au-desk .au-cast .au-voices:has(+[data-cast-empty]:not([hidden])) { display:none }
+}
+@media(max-width:1060px) {
+  .au-desk .au-cast :is(.btn,.ctl) { min-height:40px }
+  .au-desk .au-cast .au-voices { max-height:clamp(176px,30dvh,326px) }
+}

@@ -1,11 +1,12 @@
-import { preparation } from '../workspace/preparation.js';
-import { bindReviewRail, needsSign, preferredJob, reviewDesk } from '../workspace/review-desk.js';
+import { reviewWallButton, bindReviewWall } from '../review-wall.js';
+import { localPosition, preparation } from '../workspace/preparation.js';
+import { bindReviewRail, flags, needsSign, preferredJob, queueFilters, reviewDesk, reviewNavigator, reviewWhere } from '../workspace/review-desk.js';
 import { bindReviewStage, reviewStage } from '../workspace/review-stage.js';
 import { sectionTabs } from '../ui/section-tabs.js';
+import { bindSelectionTools, selectionTools } from '../ui/selection-tools.js';
 import { seekMedia } from '../media-playback.js';
-import { artifactPreview, matchesVideoChoice, mediaLabel, mediaNotice, mediaPicker, reviewChecklist, reviewSelection } from '../review-media.js';
-import { bindCompositionActions, compositionActions, compositionOf, isCompositionReview,
-  signatureBadge, wholeSignature } from '../composition-review.js';
+import { artifactPreview, matchesMediaChoice, matchesVideoChoice, mediaLabel, mediaNotice, mediaPicker, reviewMediaIndex, reviewChecklist, reviewSelection } from '../review-media.js';
+import { bindCompositionActions, compositionActions, compositionOf, isCompositionReview, signatureBadge } from '../composition-review.js';
 import { compositionPurpose } from '../timeline-media.js';
 import { issuePanelHtml, bindReviewIssues } from '../review-issues.js';
 import { issueWorkButton, openIssueWork } from '../issue-work.js';
@@ -25,21 +26,39 @@ import { gotoEntry } from '../goto.js';
 
 import { store } from '../store.js';
 import { currentSubTab, getParam, takeReviewReturn } from '../navstate.js';
-import { bindSubChips, emptyBox, escapeHtml, errorBox, run, skeleton, subChipRow } from '../util.js';
-import { checklistHtml } from './review-checklist.js';
+import { bindRetryButtons, bindSubChips, emptyBox, escapeHtml, errorBox, run, skeleton, subChipRow } from '../util.js';
+import { bindChecklistNotes, checklistHtml } from './review-checklist.js';
 import { bindActions, renderActions } from './review-actions.js';
 import { DECISION_TONE } from '../validation.js';
+import { frameUrl } from '../ui/media-url.js';
+import { takeFrame } from '../take.js';
 
 let openDocId = null;
 // 批量签字的选中集：只活在这一页，换项目就清空——
 // 选中的是「这一屏的这几条」，不是一次跨页的授权
 let picked = new Map();
+let pickedNote = '';
+let pickedProject;
+let batchRefresh;
 let openJobId = null;
 let reviewQueue = [];
 let signNote = '';
-let jobNote = '';
 let selectedFile = null;
 const fileNotes = new Map();
+let reviewOwner;
+
+// 签字后要重新拉队列。回执跟随这次刷新展示，不能写到即将卸载的列表里。
+function batchReceipt(out) {
+  if (!out) return '';
+  const refused = (out.results || []).filter(r => !r.ok);
+  const summary = `批量${out.decision === 'approved' ? '通过' : '驳回'} · ${out.signed} 条已签、${out.refused} 条未签`;
+  return `<div class="bar selection-receipt ${refused.length ? 'bad' : 'ok'}" role="status">
+    ${refused.length ? `<details><summary>${escapeHtml(summary)}</summary>
+      <ul>${refused.map(r => `<li>#${escapeHtml(r.job_id)}：${escapeHtml(r.reason)}</li>`).join('')}</ul>
+    </details>` : `<span>${escapeHtml(summary)}</span>`}
+    <button class="btn sm ghost" type="button" data-close-receipt>关闭</button>
+  </div>`;
+}
 
 function jobBadge(job) {
   if (isCompositionReview(job)) return signatureBadge(job);
@@ -59,19 +78,31 @@ const GATE_LABEL = {
 // 侧栏高亮读的是同一个下标（router 按它钳位），两份列表对不上就会出现
 // "侧栏指着产物审核、页面显示别的"。
 const HEAD_SUB = {
-  0: '校验器 gate + 人工签字',
+  0: '文档校验与签字',
   1: '关键帧、镜头视频与成片验收',
   // 第三栏的标题把"签字只在这里落"这件事写在了名字里：
   // 智能体中心只显示状态，要签就得来这里
-  2: '智能体要执行的动作，批准与驳回只在这一栏落笔',
+  2: '智能体动作审批',
 };
 const TABS = ['文档审核', '产物审核', '动作审批'];
 
 export default {
   subIndex: 0,
 
-  async render() {
+  async render({ signal, clearDetail } = {}) {
+    // 重新识别账号时清空上一会话的批选和草稿，即使新账号看到同一项目。
+    if (reviewOwner !== store.user) {
+      reviewOwner = store.user;
+      openDocId = openJobId = selectedFile = null;
+      signNote = '';
+      picked.clear();
+      pickedNote = '';
+      batchRefresh = null;
+      fileNotes.clear();
+    }
     const project = store.current;
+    if (project?.id !== pickedProject) selectedFile = null;
+    if (project?.id !== pickedProject || !store.can('review:sign')) fileNotes.clear();
     if (!project) {
       return `<section class="view on"><div class="card"><div class="empty">
         <div class="empty-t">先选一个项目</div>
@@ -87,51 +118,57 @@ export default {
         <p>${HEAD_SUB[tab] || '审核'} · ${escapeHtml(project.name)}</p>
         <div class="row u-gap-6">${subChipRow(TABS, tab)}</div>
       </div>`;
-    if (tab === 1) return `<section class="view on">${head}${await this.renderJobs(project)}</section>`;
+    if (tab === 1) return `<section class="view on">${head}${await this.renderJobs(project, signal)}</section>`;
+    batchRefresh = null;
     if (tab === 2) {
       return `<section class="view on">${head}${await renderActions(project)}</section>`;
     }
     let queue = [];
     let err = null;
-    try { queue = await api.reviewQueue(project.id); } catch (e) { err = e; }
+    try { queue = await api.reviewQueue(project.id, { signal }); } catch (e) { err = e; }
+    if (signal?.aborted) return;
     const linkedDoc = /^doc-(\d+)$/.exec(getParam('review') || '');
-    if (linkedDoc && openDocId !== Number(linkedDoc[1])) {
-      openDocId = Number(linkedDoc[1]);
-      signNote = '';
-    }
-    if (openDocId && !queue.some((q) => q.doc_id === openDocId)) openDocId = null;
+    const wanted = linkedDoc ? Number(linkedDoc[1]) : null;
+    const opening = wanted && wanted !== openDocId;
+    if (wanted !== openDocId) signNote = '';
+    openDocId = wanted && (err || queue.some(q => q.doc_id === wanted)) ? wanted : null;
+    // 队列读取失败时保留地址以便重试，已确认不存在的文档不能带出旧详情。
+    if (wanted && !openDocId) clearDetail?.();
     const canSign = store.can('review:sign');
 
     const rows = queue.map((q) => {
-      const [label, tone] = GATE_LABEL[q.gate_status] || [q.gate_status, 'gray'];
+      const [, tone] = GATE_LABEL[q.gate_status] || [q.gate_status, 'gray'];
+      const valid = !q.stale && ['passed', 'failed'].includes(q.gate_status);
       return `<tr data-review-doc="${q.doc_id}" class="${q.doc_id === openDocId ? 'sel' : ''}">
         <td><b>${escapeHtml(q.doc_title)}</b>
           <span class="t-desc">${escapeHtml(q.kind_label)}${q.episode_title ? ' · ' + escapeHtml(q.episode_title) : ' · 全项目共用'}</span></td>
         <td><span class="chip ${tone}">${escapeHtml(q.gate_status_label)}</span>
           ${q.stale ? '<span class="t-desc">正文改过，报告作废</span>' : ''}</td>
-        <td class="num">${q.findings ? `${q.findings} 条` : '—'}</td>
-        <td><span class="t-bad">${q.errors}</span> / <span class="t-warn">${q.warnings}</span></td>
-        <td class="num">${q.signed}</td>
+        <td class="num">${valid ? `${q.findings} 条` : '—'}</td>
+        <td>${valid ? `<span class="${q.errors > 0 ? 't-bad' : 't-dim'}">${q.errors}</span> /
+          <span class="${q.warnings > 0 ? 't-warn' : 't-dim'}">${q.warnings}</span>`
+          : `<span class="t-dim">${q.stale ? '需重新校验' : '暂无报告'}</span>`}</td>
+        <td class="num r">${q.signed}</td>
         <td class="r">${canSign && q.gate_status !== 'none'
           ? `<button class="btn sm" data-rerun="${q.doc_id}">重跑</button>` : ''}
-          <button class="btn sm primary" data-open-review="${q.doc_id}">查看</button></td>
+          <button class="btn sm primary" data-open-review="${q.doc_id}" aria-label="查看文档 · ${escapeHtml(q.doc_title)}">查看</button></td>
       </tr>`;
     }).join('');
 
     return `<section class="view on">
       ${head}
-      ${err ? `<div class="card"><div class="bar bad">读不到审核队列：${escapeHtml(err.message)}</div></div>` : ''}
-      <div class="card">
+      <div class="card"${err ? ' data-queue-error' : ''}>
         <div class="card-head"><h2>审核队列</h2>
           <span class="sub">报告绑定正文版本；正文一改，旧报告与旧签字都不算新版本</span></div>
-        ${queue.length ? `<div class="table-wrap"><table>
+        ${err ? errorBox('审核队列', err) : queue.length ? `<div class="table-wrap"><table data-records="docs">
           <thead><tr><th>文档</th><th>最新校验</th><th>问题</th><th>错误 / 警告</th>
             <th class="r">已签</th><th class="r"></th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>` : emptyBox('还没有可审的文档',
-          '<p>小说／剧本建好并写出正文后，就会出现在这里。</p>')}
+          '<p>在创作中心写好小说或剧本正文后，就可以在这里校验和签字。</p>')}
       </div>
-      ${openDocId ? '<div id="review-detail" class="card mt-card" ><div class="card-body">' + skeleton(3, 'text') + '</div></div>' : ''}
+      ${openDocId && !err ? '<div id="review-detail" class="card mt-card" tabindex="-1" aria-label="文档审核详情"' +
+          (opening ? ' data-opening' : '') + '><div class="card-body">' + skeleton(3, 'text') + '</div></div>' : ''}
       ${canSign ? '' : '<p class="hint">你只有查看权限；签字需要 review:sign。</p>'}
     </section>`;
   },
@@ -140,74 +177,91 @@ export default {
    * 产物审核：项目里已成功的图像／视频作业，一条一行。
    * 指标全部来自服务端（产物清单、签字计数、是否失配），前端不自己算。
    */
-  async renderJobs(project) {
+  async renderJobs(project, signal) {
     let queue = [];
     let err = null;
-    try { queue = await api.jobReviews(project.id); } catch (e) { err = e; }
-    const desktop = preparation();
-    reviewQueue = desktop ? queue : [];
-    const linkedJobId = Number(getParam('review')) || (desktop && preferredJob(queue)) || null;
-    if (openJobId !== linkedJobId) {
-      jobNote = '';
-      selectedFile = null;
-      fileNotes.clear();
+    try { queue = await api.jobReviews(project.id, { signal }); } catch (e) { err = e; }
+    if (signal?.aborted) return;
+    // 读取失败无法判断签字版本是否变化。保留本项目草稿，恢复后仍按最新版本逐条核对。
+    if (err) {
+      if (pickedProject !== project.id || !store.can('review:sign')) {
+        picked.clear();
+        pickedNote = '';
+        batchRefresh = null;
+      }
+      return `<div class="card" data-queue-error>${batchReceipt(batchRefresh?.response)}${errorBox('产物审核队列', err)}</div>`;
     }
+    const desktop = preparation();
+    reviewQueue = queue;
+    const linkedJobId = Number(getParam('review')) || (desktop && preferredJob(queue)) || null;
+    if (openJobId !== linkedJobId) selectedFile = null;
     openJobId = linkedJobId;
     // 选中的作业一不在这一屏就丢掉：批量签的是「这一批看得见的」，
     // 留着跨项目、跨筛选的幽灵条目会在下一次点「批量通过」时打到不该打的作业
+    const canSign = store.can('review:sign');
+    if (pickedProject !== project.id || !canSign) {
+      picked.clear();
+      batchRefresh = null;
+    }
+    pickedProject = project.id;
     const pickedBefore = picked.size;
     picked = new Map(queue.filter(q => q.base_version && picked.get(q.job_id) === q.base_version)
       .map(q => [q.job_id, q.base_version]));
-    const canSign = store.can('review:sign');
-    const bulk = `${canSign && picked.size ? `<div class="row u-gap-8 u-my-8">
-          <span class="chip plain">已选 ${picked.size} 条</span>
-          <input id="batch-review-note" class="ctl u-maxw-360" maxlength="500" placeholder="本批签字备注（可空）" aria-label="本批签字备注">
-          <button class="btn sm primary" data-batch="approved">批量通过</button>
-          <button class="btn sm danger" data-batch="rejected">批量驳回</button>
-          <button class="btn sm ghost" data-batch="clear">清空选择</button>
-          <span class="t-desc">「批量通过」要求每一条的人工质量清单都看完；没看完的逐条退回并写明缺哪几项，
-            不会把已看完的那几条偷偷签掉，也不会因为有一条不行就把整批撤回。</span>
+    // 批量备注只随这一批的显式增减保留，版本校验剔除作业后要求重新确认。
+    if (!picked.size || picked.size < pickedBefore) pickedNote = '';
+    const bulk = `${batchReceipt(batchRefresh?.response)}${canSign && picked.size ? `<div class="row u-gap-8 u-my-8 review-batch-actions selection-tools">
+          <span class="chip plain" role="status">已选 ${picked.size} 条</span>
+          ${desktop ? '' : selectionTools('review-batch-fields', '批量签字')}
+          <div class="selection-fields" id="review-batch-fields">
+            <input id="batch-review-note" class="ctl u-maxw-360" maxlength="500" placeholder="本批签字备注（可空）" aria-label="本批签字备注" value="${escapeHtml(pickedNote)}">
+            <button class="btn sm primary" data-batch="approved">批量通过</button>
+            <button class="btn sm danger" data-batch="rejected">批量驳回</button>
+            <span class="t-desc">批量签整条作业。通过前逐条核对人工质量清单。未完成的作业不会通过，回执会列出原因。</span>
+          </div>
+          <button class="btn sm ghost" data-batch="clear" aria-label="清空批量选择">清空<span>选择</span></button>
         </div>` : ''}
         ${picked.size < pickedBefore ? '<p class="bar warn">清单或文件发生变化，已取消勾选受影响的作业，请重新核对。</p>' : ''}`;
-    if (desktop && !err) return reviewDesk(queue,openJobId,bulk);
+    if (desktop) return reviewDesk(queue,openJobId,bulk);
     const pending = queue.filter(needsSign).length;
 
     const rows = queue.map((q) => {
       const where = [q.episode_title, isCompositionReview(q) ? '成片' : '', q.shot_seq ? `镜 ${String(q.shot_seq).padStart(2, '0')}` : '']
         .filter(Boolean).join(' · ') || '未挂镜头';
-      return `<tr class="${q.job_id === openJobId ? 'sel' : ''}">
-        <td><b>#${q.job_id}</b>
-          <span class="t-desc">${escapeHtml(where)}</span></td>
+      return `<tr data-rq-id="${q.job_id}" class="${q.job_id === openJobId ? 'sel' : ''}">
+        <td><div class="finish-identity" data-shot-key="${q.shot_id || ''}" data-episode-key="${q.episode_id || ''}" data-seq="${q.shot_seq || ''}">
+          <div><b>作业 #${q.job_id}</b>
+            <span class="t-desc">${escapeHtml(where)}</span><span data-rq-flags>${flags(q)}</span></div>
+        </div></td>
         <td><span class="chip plain">${escapeHtml(q.capability_label)}</span>
           <span class="t-desc">${escapeHtml(q.provider_code)} / ${escapeHtml(q.model_code)}</span></td>
-        <td class="num">${q.artifacts.length}</td>
+        <td class="num r">${q.artifacts.length}</td>
         <td>${jobBadge(q)}</td>
-        <td class="num t-dim">${escapeHtml(q.finished_at || '—')}</td>
-        <td class="r">${canSign ? `<input type="checkbox" class="ctl" data-pick="${q.job_id}" data-version="${escapeHtml(q.base_version)}"
+        <td class="num t-dim r">${escapeHtml(q.finished_at || '—')}</td>
+        <td class="r">${canSign ? `<label class="finish-pick"><input type="checkbox" data-pick="${q.job_id}" data-version="${escapeHtml(q.base_version)}"
                ${picked.has(q.job_id) ? 'checked' : ''}
-               aria-label="选中作业 #${q.job_id} 准备批量签字">` : ''}</td>
+               aria-label="选中作业 #${q.job_id} 准备批量签字"></label>` : ''}</td>
         <td class="r">${q.shot_id ? `<button class="btn xs" data-goto-shot="${q.shot_id}" data-review-version="${q.job_id}"
                ${q.episode_id ? `data-ep="${q.episode_id}"` : ''}
                title="直接打开这一镜的生产工作台，看它的产物、参数与签字">去这一镜</button>` : ''}
-          <button class="btn sm primary" data-open-job="${q.job_id}">查看</button></td>
+          <button class="btn sm primary" data-open-job="${q.job_id}" aria-label="查看作业 #${q.job_id}">查看</button></td>
       </tr>`;
     }).join('');
 
     return `
-      ${err ? `<div class="card"><div class="bar bad">读不到产物审核队列：${escapeHtml(err.message)}</div></div>` : ''}
-      <div class="card">
-        <div class="card-head"><h2>产物审核队列</h2>
-          <div class="right">${issueWorkButton(store.currentEpisodeId, 'review-issue-work')}<span class="chip plain">${queue.length} 条作业</span>
-            <span class="chip ${pending ? 'amber' : 'green'}">${pending} 条待签</span></div></div>
+      <div class="card rq-queue">
+        <div class="card-head"><h2>产物审核队列</h2><span class="hint" data-rv-count></span>
+          <div class="right">${issueWorkButton(store.currentEpisodeId, 'review-issue-work')}
+            <span class="chip ${pending ? 'amber' : 'green'}">${pending} 条待签</span>
+            <button class="btn sm primary" data-rq-start disabled>开始待审</button></div></div>
+        ${queue.length ? queueFilters() : ''}
         ${bulk}
-        <p class="modal-meta">签字绑定当前文件内容。批量操作签整条作业，多个视频或关键帧请打开详情，单独通过其中一件。</p>
-        ${queue.length ? `<div class="table-wrap"><table>
+        <p class="modal-meta finish-scope">签字绑定当前文件。批量操作签整条作业，单独通过一件产物请打开详情。</p>
+        ${queue.length ? `<p class="hint" data-rv-empty hidden>没有匹配的产物，请调整筛选或重置。</p><div class="table-wrap"><table data-records="jobs">
           <thead><tr><th>作业</th><th>能力 / 模型档</th><th class="r">产物</th>
             <th>结论</th><th class="r">完成时间</th><th class="r">批量</th><th class="r">操作</th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>` : emptyBox('还没有可审的产物',
-          `<p>关键帧或镜头视频跑成功之后会出现在这里。本机没有图像运行时时，
-            这一栏会一直是空的——那是环境没配，不是页面坏了。</p>`)}
+          '<p>关键帧、镜头视频或成片生成成功后，会按作业列在这里。</p>')}
       </div>
       ${openJobId ? '<div id="job-review-detail" class="card mt-card" ><div class="card-body">' + skeleton(3, 'text') + '</div></div>' : ''}
       ${canSign ? '' : '<p class="hint">你只有查看权限；签字需要 review:sign。</p>'}
@@ -222,9 +276,21 @@ export default {
     if (!store.current) return;
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     bindSubChips(root, sub => gotoEntry({ module: 'review', sub,
-      job_id: sub === 1 ? getParam('review') : undefined }));
+      job_id: sub === 1 && Number.isSafeInteger(getParam('review')) ? getParam('review') : undefined }));
+    if (root.querySelector('[data-queue-error]')) {
+      bindRetryButtons(root, refresh);
+      root.querySelector('[data-close-receipt]')?.addEventListener('click', e => {
+        batchRefresh = null;
+        e.currentTarget.closest('.selection-receipt').remove();
+      });
+      return;
+    }
     if (currentSubTab('review', TABS) === 1) return this.mountJobs(root, refresh, signal);
     if (currentSubTab('review', TABS) === 2) return bindActions(root, refresh);
+    const owner = store.user;
+    const project = store.currentId;
+    const canRun = () => !signal.aborted && store.user === owner && store.currentId === project
+      && !store.switchingProject && store.can('review:sign');
     root.querySelectorAll('[data-open-review]').forEach((btn) => {
       btn.addEventListener('click', () => {
         signNote = '';
@@ -234,9 +300,10 @@ export default {
     root.querySelectorAll('[data-rerun]').forEach((btn) => {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
+        if (!canRun() || btn.disabled) return;
         const id = Number(btn.dataset.rerun);
-        const ok = await run('跑校验', () => api.runReviewGate(id));
-        if (!ok) return;
+        const ok = await run('跑校验', () => api.runReviewGate(id), { btn });
+        if (!ok || !canRun() || !btn.isConnected) return;
         gotoEntry({ module:'review', sub:0, param:'doc-' + id });
       });
     });
@@ -246,7 +313,18 @@ export default {
     // 这份报告是异步来的：连点两份文档、或者中间切了页，旧响应回来时
     // 既不能盖掉新打开那份的内容，也不能往已经离开文档的节点上写。
     const wantedDoc = openDocId;
-    const stale = () => !detail.isConnected || openDocId !== wantedDoc;
+    const stale = () => signal.aborted || !detail.isConnected || openDocId !== wantedDoc
+      || owner !== store.user || project !== store.currentId;
+    const startY = window.scrollY;
+    const focus = document.activeElement;
+    // 只在打开新报告且等待中没有移到别处时定位。迟到的刷新不能抢焦点。
+    const reveal = () => {
+      if (!detail.hasAttribute('data-opening') || window.scrollY !== startY || document.activeElement !== focus) return;
+      if (detail.getBoundingClientRect().top > innerHeight - 140) {
+        detail.focus({ preventScroll: true });
+        detail.scrollIntoView({ block: 'start' });
+      }
+    };
 
     let gate = null;
     let err = null;
@@ -254,26 +332,33 @@ export default {
     if (stale()) return;
     if (err) {
       detail.innerHTML = `<div class="card-body"><div class="bar bad">
-        读不到报告：${escapeHtml(err.message)}</div></div>`;
+        读不到报告：${escapeHtml(err.message)} <button class="btn sm" data-read-again>重新读取</button></div></div>`;
+      detail.querySelector('[data-read-again]').addEventListener('click', refresh, {signal});
+      reveal();
       return;
     }
-    // 第一次打开且还没有报告：给一个明确的入口，不逼人先去别处点
+    // 首次校验和重跑都需要 review:sign。报告过期时 gate.can_sign 为 false，仍可重跑。
+    const readOnly = '<p class="hint" data-review-readonly>当前账号仅可查看。运行校验和签字需要审核签字权限。</p>';
+    const rerun = async event => {
+      const btn = event.currentTarget;
+      if (btn.disabled || stale() || !canRun()) return;
+      const ok = await run('跑校验', () => api.runReviewGate(wantedDoc), { btn });
+      if (ok && !stale() && canRun()) refresh();
+    };
     if (!gate.id) {
       detail.innerHTML = `<div class="card-head"><h2>${escapeHtml(gate.doc_title)}</h2>
         <span class="sub">还没有校验报告</span></div>
         <div class="card-body">
           <p class="modal-meta">校验只跑三条确定性规则：占位词、超长句、没有收尾标点。
             不调模型、不花钱。</p>
-          <p><button class="btn primary" id="review-first">跑第一遍校验</button></p>
+          ${canRun() ? '<p><button class="btn primary" id="review-first">跑第一遍校验</button></p>' : readOnly}
         </div>`;
-      detail.querySelector('#review-first')?.addEventListener('click', async () => {
-        const ok = await run('跑校验', () => api.runReviewGate(openDocId));
-        if (ok) refresh();
-      });
+      reveal();
+      detail.querySelector('#review-first')?.addEventListener('click', rerun, { signal });
       return;
     }
 
-    const canSign = store.can('review:sign') && gate.can_sign;
+    const canSign = canRun() && gate.can_sign;
     const signs = new Map(gate.signatures.map((s) => [s.anchor, s]));
     const findings = gate.findings.length ? gate.findings.map((f) => {
       const signed = signs.get(f.anchor);
@@ -306,10 +391,11 @@ export default {
         <div class="right">
           <span class="chip ${(GATE_LABEL[gate.stale ? 'stale' : gate.status] || ['?', 'gray'])[1]}">
             ${gate.stale ? '已失配' : escapeHtml(gate.status_label)}</span>
-          <button class="btn sm" id="review-rerun">重跑校验</button>
+          ${canRun() ? '<button class="btn sm" id="review-rerun">重跑校验</button>' : ''}
         </div>
       </div>
       <div class="card-body">
+        ${canRun() ? '' : readOnly}
         ${gate.stale ? `<div class="bar bad">正文在当前报告之后改过。旧报告与旧签字只属于旧版本；
           要签新版本，先重跑一遍。</div>` : ''}
         <p class="modal-meta">句子 ${gate.summary.sentences || 0} ·
@@ -328,21 +414,20 @@ export default {
           </div>` : ''}
         </div>
       </div>`;
-    detail.querySelector('#review-rerun')?.addEventListener('click', async () => {
-      const ok = await run('跑校验', () => api.runReviewGate(openDocId));
-      if (ok) refresh();
-    });
+    reveal();
+    detail.querySelector('#review-rerun')?.addEventListener('click', rerun, { signal });
     detail.querySelector('#review-note')?.addEventListener('input', (e) => {
       signNote = e.target.value;
     });
     detail.querySelectorAll('[data-sign]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-      const ok = await run('签字', () => api.reviewSign(wantedDoc, {
+        if (btn.disabled || stale() || !canRun() || !canSign) return;
+        const ok = await run('签字', () => api.reviewSign(wantedDoc, {
           base_version: gate.base_version,
           anchor: btn.dataset.anchor, decision: btn.dataset.sign,
           note: signNote,
         }), { btn: btn });
-        if (ok) refresh();
+        if (ok && !stale() && canRun()) refresh();
       });
     });
   },
@@ -350,7 +435,51 @@ export default {
   /** 产物分页：打开某条作业、签字。 */
   async mountJobs(root, refresh, signal) {
     let issues;
+    let pending = 0;
+    let signing = false;
+    let batchSigning = false;
+    const saving = () => pending || signing || batchSigning;
+    const owner = store.user;
+    const project = store.currentId;
+    // 旧页面仍在展示时，允许用户改选本项目的导航目标，写操作仍须等切项目结束。
+    const samePage = () => !signal.aborted && store.user === owner && project === store.currentId;
+    const current = () => samePage() && !store.switchingProject;
+    const maySign = () => current() && store.can('review:sign');
     const desktop = !!root.querySelector('.rv-desk');
+    // 只补充当前集的分镜信息。审核和签字始终使用原作业与版本，不等待读取摘要。
+    const episode = store.currentEpisodeId;
+    const generation = store.contextGeneration;
+    const identities = root.querySelectorAll(`.finish-identity[data-episode-key="${episode}"]:not([data-shot-key=""])`);
+    if (episode && identities.length && identities.length <= 96 && store.can('doc:read')) {
+      api.shots(episode, { signal }).then(shots => {
+        if (!current() || generation !== store.contextGeneration || episode !== store.currentEpisodeId || !store.can('doc:read')) return;
+        const byId = new Map(shots.filter(s => s.episode_id === episode).map(s => [s.id, s]));
+        for (const node of identities) {
+          const shot = byId.get(Number(node.dataset.shotKey));
+          if (!shot || shot.seq !== Number(node.dataset.seq) || !node.isConnected) continue;
+          const subject = document.createElement('strong');
+          subject.textContent = shot.summary;
+          subject.title = shot.summary;
+          node.querySelector('div').prepend(subject);
+          const url = frameUrl(shot.first_frame_image, true);
+          if (!url) continue;
+          const ref = document.createElement('span');
+          ref.className = 'finish-reference';
+          ref.textContent = '首帧参考';
+          node.prepend(ref);
+          takeFrame(ref, {url}, '分镜首帧参考');
+        }
+      }, () => {}); // 无分镜权限或读取失败时保留服务端队列原始标识。
+    }
+    const batchBar = root.querySelector('.review-batch-actions');
+    if (!desktop) bindSelectionTools(batchBar, root.querySelector('[data-records=jobs]'), '[data-pick]', signal);
+    const batchRerender = batchRefresh;
+    batchRefresh = null;
+    const receipt = root.querySelector('.selection-receipt');
+    receipt?.querySelector('[data-close-receipt]').addEventListener('click', () => receipt.remove());
+    batchBar?.querySelector('#batch-review-note').addEventListener('input', event => {
+      if (maySign()) pickedNote = event.target.value;
+    });
     const queue = reviewQueue;
     const updateQueue = bindReviewRail(root,queue,picked,openJobId,jobBadge);
     const work = root.querySelector('#review-issue-work');
@@ -365,43 +494,59 @@ export default {
       openWork();
     });
     root.addEventListener('click', event => {
-      if (issues?.hasDraft() && event.target.closest('[data-pick],[data-batch],[data-open-job],[data-jsign]')) {
+      if ((saving() || issues?.hasDraft()) &&
+          event.target.closest('[data-pick],[data-batch],[data-open-job],[data-goto-shot],[data-rq-hop],[data-rq-job],[data-rq-shot],[data-rq-retry],[data-return-composition],[data-go-delivery],[data-jsign],#review-issue-work')) {
+        window.dispatchEvent(new CustomEvent('app:toast', {detail:{kind:'warn',text:saving()?'正在保存，请稍候。':'请先保存或取消当前批注。'}}));
         event.preventDefault();
         event.stopPropagation();
       }
     }, {capture:true,signal});
     root.addEventListener('change', event => {
       const box = event.target.closest('[data-pick]');
-      if (!box) return;
+      if (!box || saving() || !maySign()) return;
       const id = Number(box.dataset.pick);
       if (box.checked) picked.set(id, box.dataset.version); else picked.delete(id);
+      if (!picked.size) pickedNote = '';
+      batchRefresh = { detail: openJobId };
       refresh();
     }, {signal});
+    const batchControls = root.querySelectorAll('[data-batch], [data-pick], #batch-review-note, .selection-toggle, .selection-jump');
     root.querySelectorAll('[data-batch]').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        if (saving() || !maySign()) return;
         const action = btn.dataset.batch;
-        if (action === 'clear') { picked = new Map(); return refresh(); }
+        if (action === 'clear') {
+          picked.clear();
+          pickedNote = '';
+          batchRefresh = { detail: openJobId };
+          return refresh();
+        }
         const items = [...picked].map(([job_id, base_version]) => ({ job_id, base_version }));
         if (!items.length) return;
-        btn.disabled = true;
+        batchSigning = true;
+        const enabled = [...batchControls].filter(el => !el.disabled);
+        enabled.forEach(el => { el.disabled = true; });
         let out = null, err = null;
         try {
           const note = root.querySelector('#batch-review-note')?.value || '';
           out = await api.jobReviewBatch({ items, decision: action, note });
         } catch (e) { err = e; }
-        btn.disabled = false;
-        const bar = root.querySelector('#job-review-detail') || root.querySelector('.card');
-        if (err) { if (bar) bar.insertAdjacentHTML('afterbegin', errorBox('批量签字', err, false)); return; }
-        const refused = (out.results || []).filter((r) => !r.ok);
-        if (bar) {
-          bar.insertAdjacentHTML('afterbegin',
-            `<div class="bar ${refused.length ? 'bad' : 'good'}">批量${out.decision === 'approved' ? '通过' : '驳回'}：`
-            + `${out.signed} 条已签、${out.refused} 条未签。`
-            + (refused.length ? `<ul class="t-desc">${refused.map((r) =>
-                `<li>#${r.job_id}：${escapeHtml(r.reason)}</li>`).join('')}</ul>` : '')
-            + '</div>');
+        finally {
+          batchSigning = false;
+          enabled.forEach(el => { el.disabled = false; });
         }
-        picked = new Map();
+        if (!maySign() || !btn.isConnected) return;
+        if (err) {
+          const fields = batchBar.querySelector('.selection-fields');
+          fields.querySelector('[data-selection-error]')?.remove();
+          fields.insertAdjacentHTML('afterbegin',
+            `<div role="alert" data-selection-error>${errorBox(err.outcomeUnknown || err.verifyResult ? '批量签字结果待确认' : '批量签字未完成', err, false)}</div>`);
+          fields.scrollTop = 0;
+          return;
+        }
+        batchRefresh = { detail: openJobId, response: out };
+        picked.clear();
+        pickedNote = '';
         refresh();
       });
     });
@@ -409,7 +554,7 @@ export default {
     const resumeWork = returnContext?.origin === 'issue' && returnContext.projectId === store.currentId
       && returnContext.episodeId === store.currentEpisodeId;
     if (resumeWork && work && Number(work.dataset.episode) === returnContext.episodeId) openWork(returnContext.issueId);
-    if (!resumeWork && returnContext?.origin !== 'issue-location' && !returnContext?.compositionJobId && returnContext?.projectId === store.currentId) {
+    if (!resumeWork && !returnContext?.origin && !returnContext?.compositionJobId && returnContext?.projectId === store.currentId) {
       requestAnimationFrame(() => {
         const button = root.querySelector(`[data-review-version="${returnContext.jobId}"]`);
         if (button) {
@@ -419,43 +564,64 @@ export default {
         }
       });
     }
+    const detail = root.querySelector('#job-review-detail');
+    const jobId = openJobId;
+    let rev = null;
+    let target;
     root.addEventListener('click', event => {
-      const btn = event.target.closest('[data-goto-shot],[data-open-job]');
-      if (!btn) return;
-      if (btn.hasAttribute('data-goto-shot')) {
+      const btn = event.target.closest('[data-goto-shot],[data-open-job],[data-rq-hop],[data-rq-job],[data-rq-shot]');
+      if (!btn || !samePage()) return;
+      if (btn.matches('[data-rq-shot],[data-rq-job]')) {
+        if (!target || !detail?.contains(btn)) return;
+        const index = reviewMediaIndex(target);
+        const player = detail.querySelector('[data-issue-screen] video');
+        const context = {origin:'review-detail',jobId,projectId:project,episode:rev.episode_id,shot:rev.shot_id,
+          version:rev.base_version,artifactChoice:index<0 ? null :
+            {jobId,version:rev.base_version,index,time:player?.currentTime || 0}};
+        player?.pause();
+        if (btn.hasAttribute('data-rq-job')) {
+          gotoEntry({module:'generate',project_id:project,job_id:jobId,
+            onEnter:()=>{ localPosition('reviewSource').context=context; }});
+        } else {
+          gotoEntry({module:'shot',project_id:project,shot_id:rev.shot_id,episode_id:rev.episode_id,
+            job_id:jobId,focus:'review',reviewReturn:context,strictChoice:true});
+        }
+      } else if (btn.hasAttribute('data-goto-shot')) {
         gotoEntry({ module: 'shot', sub: 0, shot_id: Number(btn.dataset.gotoShot),
                     episode_id: btn.dataset.ep ? Number(btn.dataset.ep) : null,
                     job_id: Number(btn.dataset.reviewVersion),
                     reviewReturn: { jobId: Number(btn.dataset.reviewVersion),
                       projectId: store.currentId, scrollY: window.scrollY, innerTop: root.scrollTop } });
       } else {
-        gotoEntry({ module: 'review', sub: 1, job_id: Number(btn.dataset.openJob),
-          onEnter: () => { jobNote = ''; } });
+        gotoEntry({ module: 'review', sub: 1, job_id: Number(btn.dataset.openJob || btn.dataset.rqHop) });
       }
     }, {signal});
-    const detail = root.querySelector('#job-review-detail');
-    const jobId = openJobId;
     if (!detail || !jobId) return;
 
-    let rev = null;
-    let target;
     let cl = null;
     let comp = null;
+    let compError = false;
+    const resumeDetail = returnContext?.origin === 'review-detail';
     let err = null;
     try {
       rev = await api.jobReview(jobId, { signal });
       if (rev.job_id !== jobId || rev.project_id !== store.currentId) throw new Error('作业与当前项目不符，请从本项目选择。');
       target = reviewSelection(rev, returnContext?.artifactChoice || selectedFile);
       const file = returnContext?.artifactChoice;
-      if (returnContext?.fromDesktop && (returnContext.episode !== rev.episode_id || returnContext.shot !== rev.shot_id
+      if (resumeDetail && (returnContext.jobId !== jobId || returnContext.projectId !== project
+          || returnContext.version !== rev.base_version || returnContext.episode !== rev.episode_id
+          || returnContext.shot !== rev.shot_id || (file && !matchesMediaChoice(target,file)))) {
+        throw new Error('返回时原审核文件已变化，请重新打开作业核对。');
+      }
+      if (returnContext?.fromDesktop && (returnContext.projectId !== project || returnContext.episode !== rev.episode_id || returnContext.shot !== rev.shot_id
           || !matchesVideoChoice(target, file))) throw new Error('原审核文件已变化，请回到分镜重新核对。');
       [cl, comp] = await Promise.all([
         target.anchor ? reviewChecklist(target, signal).catch(() => null) : null,
-        compositionOf(rev, signal).catch(() => null),
+        compositionOf(rev, signal).catch(() => { compError=true; return null; }),
       ]);
     } catch (e) { err = e; }
     // 详情是异步读的：读回来时人可能已经切走或换了项目，节点不在页面上就别写了
-    if (!detail.isConnected || signal.aborted) return;
+    if (!detail.isConnected || !current()) return;
     if (err) {
       detail.innerHTML = `<div class="card-body">${errorBox('产物审核', err)}</div>`;
       // 这颗「重试」得接上（2026-11-10 自查修的真 bug）。`errorBox` 默认画
@@ -476,11 +642,14 @@ export default {
 
     const canSign = store.can('review:sign') && rev.can_sign;
     const finalCut = isCompositionReview(rev);
-    const split = desktop || finalCut || target.multi;
-    const noteKey = `${rev.job_id}.${rev.base_version}.${target.anchor}`;
-    if (target.multi) jobNote = fileNotes.get(noteKey) || '';
+    const showStage = desktop || ['image','video'].includes(target.capability);
+    const split = showStage || finalCut || target.multi;
+    const noteKey = anchor => `${rev.project_id}.${rev.job_id}.${rev.base_version}.${anchor}`;
+    const noteValue = anchor => escapeHtml(fileNotes.get(noteKey(anchor)) || '');
+    const index = reviewMediaIndex(target);
+    if (index >= 0) selectedFile = {jobId, version:rev.base_version, index};
     const checklist = value => value
-      ? checklistHtml(value, { compact: split })
+      ? checklistHtml(value, { compact: split, review: showStage })
       : '<p class="hint">暂时无法核对清单。<button type="button" class="btn xs" data-check-retry>重试</button></p>';
     const signs = new Map(rev.signatures.map((s) => [s.anchor, s]));
     const arts = rev.artifacts.map((a, i) => {
@@ -498,6 +667,7 @@ export default {
         </div>
         ${media ? (target.itemIndex === i ? '<span class="chip blue">正在核对</span>'
           : `<button class="btn xs" data-switch-review="${i}">查看第 ${i + 1} 件</button>`) : canSign ? `<div class="row u-gap-6 u-mt-6">
+          <input class="ctl rq-item-note" maxlength="500" data-item-note="${anchor}" aria-label="第 ${i+1} 件签字备注" placeholder="此件备注（可空）" value="${noteValue(anchor)}">
           <button class="btn sm" data-jsign="approved" data-anchor="${anchor}">通过</button>
           <button class="btn sm" data-jsign="returned" data-anchor="${anchor}">退回</button>
           <button class="btn sm danger" data-jsign="rejected" data-anchor="${anchor}">驳回</button>
@@ -516,7 +686,7 @@ export default {
         <p class="hint">人工清单由同一作业共用。请核对当前画面，只保留一件通过。</p>
         ${target.sign?.note ? `<p class="hint">${escapeHtml(target.sign.note)}</p>` : ''}
         ${canSign ? `<div class="cr-sign u-gap-6 u-mt-8">
-          <input id="job-review-note" class="ctl" maxlength="500" placeholder="单件签字备注（可空）" value="${escapeHtml(jobNote)}">
+          <input id="job-review-note" class="ctl" maxlength="500" aria-label="单件签字备注" placeholder="单件签字备注（可空）" value="${noteValue(target.anchor)}">
           <button class="btn sm primary" data-jsign="approved" data-anchor="${target.anchor}">此件通过</button>
           <button class="btn sm" data-jsign="returned" data-anchor="${target.anchor}">退回</button>
           <button class="btn sm danger" data-jsign="rejected" data-anchor="${target.anchor}">驳回</button>
@@ -532,7 +702,7 @@ export default {
         ${target.multi ? '' : `<div data-review-checks>${checklist(cl)}</div>`}
         ${canSign ? `<div class="cr-sign row u-gap-6 u-mt-8">
           <input id="${target.multi ? 'job-whole-note' : 'job-review-note'}" class="ctl u-maxw-360" maxlength="500"
-                  placeholder="整条签字备注（可空）" value="${target.multi ? '' : escapeHtml(jobNote)}">
+                  aria-label="整条签字备注" placeholder="整条签字备注（可空）" value="${noteValue('artifact')}">
           <button class="btn sm primary" data-jsign="approved" data-anchor="artifact">整条通过</button>
           <button class="btn sm" data-jsign="returned" data-anchor="artifact">退回</button>
           <button class="btn sm danger" data-jsign="rejected" data-anchor="artifact">驳回</button>
@@ -540,15 +710,22 @@ export default {
       </div>`;
     detail.innerHTML = `
       <div class="card-head cr-head">
-        <h2>${summary}</h2>
+        <div class="rq-title"><span>${escapeHtml(reviewWhere(rev))}</span><h2>${summary}</h2></div>
         <span class="sub">${comp ? `作业 #${rev.job_id} · ` : ''}${escapeHtml(rev.provider_code)} / ${escapeHtml(rev.model_code)} ·
           ${escapeHtml(rev.finished_at || '')} · 版本 ${escapeHtml(rev.base_version.slice(0, 10))}…</span>
-        <div class="right">${jobBadge(rev)}</div>
+        ${jobBadge(rev)}
+        <div class="right rq-links">
+          ${reviewWallButton(target)}
+          ${rev.shot_id && store.can('project:read') ? '<button type="button" class="btn sm" data-rq-shot>镜头工作台</button>' : ''}
+          ${store.can('job:read') ? '<button type="button" class="btn sm" data-rq-job>生成任务</button>' : ''}
+          ${reviewNavigator()}
+        </div>
       </div>
       <div class="card-body">
+        ${compError ? '<div class="bar warn" role="alert">成片来源读取失败。<button class="btn sm" data-rq-retry>重新读取</button></div>' : ''}
         ${mediaNotice(target)}
         ${comp ? compositionActions(comp, rev, { reviewing: true }) : ''}
-        ${desktop ? reviewStage(target,queue,{signPanel,findings,canSign}) : split ? `<div class="cr-layout"><div class="cr-preview">
+        ${showStage ? reviewStage(target,queue,{signPanel,findings,canSign}) : split ? `<div class="cr-layout"><div class="cr-preview">
             ${mediaPicker(target)}
             ${target.anchor ? `<div data-issue-screen>${artifactPreview(target, true)}</div>
             ${issuePanelHtml(target)}` : ''}
@@ -559,32 +736,40 @@ export default {
               产物 ${rev.artifacts.length} 件</p>
             ${issuePanelHtml(rev, { preview: true })}${findings}${signPanel}`}
       </div>`;
+    updateQueue?.sync();
+    detail.querySelector('[data-rq-retry]')?.addEventListener('click',()=>{
+      if (saving() || issues?.hasDraft() || !current()) return;
+      if (['cut-handoff','delivery-time'].includes(returnContext?.origin)) {
+        gotoEntry({module:'review',sub:1,job_id:jobId,reviewReturn:returnContext});
+      } else refresh();
+    });
     const initialId = returnContext?.origin === 'issue-location' && returnContext.jobId === rev.job_id
         && returnContext.projectId === store.currentId ? returnContext.issueId : null;
-    issues = desktop ? bindReviewStage(detail,target,queue,{signal,initialId,updateQueue,canSign})
+    issues = showStage ? bindReviewStage(detail,target,queue,{signal,initialId,updateQueue,canSign})
       : bindReviewIssues(detail, target, {signal,initialId});
     if (comp) bindCompositionActions(detail, comp, { signal, review: rev, issues,
       player: detail.querySelector('[data-issue-screen] video'),
       resume: returnContext?.projectId === store.currentId ? returnContext : null });
-    if (returnContext?.fromDesktop) {
-      const player = detail.querySelector('video');
-      seekMedia(player, returnContext.artifactChoice.time, signal);
+    if (['cut-handoff','delivery-time'].includes(returnContext?.origin)) {
+      detail.scrollIntoView({block:'start'});
+    } else if (returnContext?.fromDesktop || resumeDetail) {
+      const player = detail.querySelector('[data-issue-screen] video');
+      if (player && returnContext.artifactChoice) seekMedia(player, returnContext.artifactChoice.time, signal);
       (player || detail).scrollIntoView({ block: 'center' });
-    } else if (!desktop && split && !returnContext) detail.scrollIntoView({ block: 'start' });
+    } else if (!desktop && split && !returnContext && batchRerender?.detail !== jobId) detail.scrollIntoView({ block: 'start' });
 
     // 勾清单只更新这一小块。短时间内点多项时按点击顺序写入，最后一次回执再恢复签字。
     const checks = detail.querySelector('[data-review-checks]');
-    const active = () => !signal.aborted && detail.isConnected && store.currentId === rev.project_id;
-    let pending = 0;
+    const active = () => current() && detail.isConnected && store.currentId === rev.project_id;
     let saves = Promise.resolve();
-    let signing = false;
+    bindReviewWall(detail,target,{signal,current:active,busy:()=>signing||pending||batchSigning||issues?.hasDraft()});
     const filePicker = detail.querySelector('[data-review-file]');
     const changeFile = index => {
       if (!active()) return;
-      if (signing || pending || issues?.hasDraft()) {
+      if (saving() || issues?.hasDraft()) {
         filePicker.value = target.itemIndex ?? '';
         filePicker.dispatchEvent(new Event('input'));
-        const text = pending || signing ? '正在保存，请稍候。' : '请先保存或取消当前批注。';
+        const text = saving() ? '正在保存，请稍候。' : '请先保存或取消当前批注。';
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { text, kind: 'warn' } }));
         return;
       }
@@ -595,64 +780,79 @@ export default {
     filePicker?.addEventListener('change', () => changeFile(Number(filePicker.value)));
     detail.querySelectorAll('[data-switch-review]').forEach(btn =>
       btn.addEventListener('click', () => changeFile(Number(btn.dataset.switchReview))));
+    const syncExplanations = bindChecklistNotes(checks);
     const updateApproval = () => {
-      if (!canSign) for (const btn of checks.querySelectorAll('[data-check]')) btn.disabled=true;
+      if (!canSign || !store.can('review:sign')) for (const btn of checks.querySelectorAll('[data-check]')) btn.disabled=true;
       for (const button of detail.querySelectorAll('[data-jsign=approved]')) {
-        button.disabled = Boolean(pending || signing || !cl?.can_approve);
+        button.disabled = Boolean(!store.can('review:sign') || pending || signing || !cl?.can_approve);
         button.title = cl?.hint || '请先读取清单';
       }
     };
     updateApproval();
     checks.addEventListener('click', event => {
       const btn = event.target.closest('[data-check], [data-check-retry]');
-      if (!btn || signing || !active() || (!canSign && btn.hasAttribute('data-check'))) return;
+      if (!btn || batchSigning || signing || !active() || (btn.hasAttribute('data-check') && (!canSign || !maySign()))) return;
       const { check, state } = btn.dataset;
       pending++;
       updateApproval();
       checks.setAttribute('aria-busy', 'true');
       saves = saves.then(async () => {
-        if (!active()) return;
-        const ok = await run('记录清单', async () => {
-          cl = await reviewChecklist(target, signal, check, state);
-        }, { btn });
-        if (!ok) cl = null;
-        if (--pending || !active()) return;
+        try {
+          if (!active() || (check && !maySign())) return;
+          const ok = await run('记录清单', async () => {
+            cl = await reviewChecklist(target, signal, check, state);
+          }, { btn });
+          if (!ok) cl = null;
+        } finally {
+          if (!--pending) {
+            checks.removeAttribute('aria-busy');
+            updateApproval();
+          }
+        }
+        if (pending || !active()) return;
         const focus = checks.contains(document.activeElement) || document.activeElement === document.body;
         const expanded = checks.querySelector('details')?.open;
         checks.innerHTML = checklist(cl);
+        syncExplanations();
         if (expanded && checks.querySelector('details')) checks.querySelector('details').open = true;
-        checks.removeAttribute('aria-busy');
         updateApproval();
         if (focus) [...checks.querySelectorAll('[data-check]')]
           .find(b => b.dataset.check === check && b.dataset.state === state)?.focus({ preventScroll: true });
       });
     });
-    detail.querySelector('#job-review-note')?.addEventListener('input', (e) => {
-      jobNote = e.target.value;
-      if (target.multi) fileNotes.set(noteKey, jobNote);
-    });
+    const noteFields = new Map();
+    for (const field of detail.querySelectorAll('#job-review-note,#job-whole-note,[data-item-note]')) {
+      const anchor = field.dataset.itemNote || (target.multi && field.id==='job-review-note' ? target.anchor : 'artifact');
+      noteFields.set(anchor,field);
+      field.addEventListener('input', () => {
+        if (!active() || !maySign()) return;
+        if (field.value) fileNotes.set(noteKey(anchor),field.value);
+        else fileNotes.delete(noteKey(anchor));
+      });
+    }
     detail.querySelectorAll('[data-jsign]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (pending || signing || !active()) return;
+        if (saving() || !active() || !canSign || !maySign()) return;
         signing = true;
         const wholeJob = target.multi && btn.dataset.anchor === 'artifact';
         const body = {
           anchor: btn.dataset.anchor, decision: btn.dataset.jsign,
-          note: wholeJob ? detail.querySelector('#job-whole-note').value : jobNote,
+          note: noteFields.get(btn.dataset.anchor)?.value || '',
           base_version: rev.base_version,
         };
         const ok = await run('签字', async () => {
           if (wholeJob && body.decision === 'approved') {
             const all = await reviewChecklist(rev, signal);
             if (!all.can_approve) throw new Error(all.hint || '整条清单尚未核对完毕');
-            if (!active()) return;
+            if (!active() || !maySign()) throw new Error('审核权限或页面已变化，请重新核对。');
           }
           await api.jobReviewSign(jobId, body);
         }, { btn });
         signing = false;
+        const key = noteKey(body.anchor);
+        if (ok && store.user === owner && fileNotes.get(key) === body.note) fileNotes.delete(key);
         if (ok && active()) {
-          jobNote = '';
-          if (target.anchor === btn.dataset.anchor) fileNotes.delete(noteKey);
+          // 操作可能解除了冲突或改变唯一通过件，交回服务端重新判定媒体。
           selectedFile = null;
           refresh();
         }

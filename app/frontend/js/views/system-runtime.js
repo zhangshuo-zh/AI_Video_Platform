@@ -4,9 +4,23 @@
 // function" 并显示"这一页没有渲染出来"。2026-11-11 搬家时连踩两次这个坑
 // （先写命名空间、再猜默认导出），真浏览器一眼可见，但 js_load_check 只验
 // "模块能加载"，验不到这个；所以本页的验收必须留在浏览器脚本里。
+import { setEditSession, watchUnload } from '../edit-session.js';
+import { fieldError } from '../ui/form-feedback.js';
 import { api } from '../api.js';
-import { alertNotify, cache } from './models/shared.js';
-import { fmtBytes, confirmDanger, escapeHtml } from '../util.js';
+import { alertNotify } from './models/shared.js';
+import { store } from '../store.js';
+import { mountGc } from './models/storage-gc.js';
+import { confirmDanger, escapeHtml, errorBox, bindRetryButtons } from '../util.js';
+
+// 运行时设置只属于这次挂载。请求失败时保留同页其它卡片，不复用旧账号的数据。
+function activeCard(card) {
+  const session = store.user;
+  return () => card.isConnected && session === store.user && store.can('system:config');
+}
+
+function unavailable(label, err) {
+  return `<section class="card mt-card" data-retry-section="${escapeHtml(label)}">${errorBox(label, err)}</section>`;
+}
 
 /* ================= 供应商密钥（0052 密文存储，2026-11-11） =================
  * 管理员在页面上配密钥，值以 AES-256-GCM 密文落库，KEK 只在环境变量里。
@@ -20,8 +34,7 @@ import { fmtBytes, confirmDanger, escapeHtml } from '../util.js';
  * 的 DOM 里躺着 8 个 type=password 的框，浏览器密码管理器会来抢着保存，
  * 而且截屏/投屏时更容易露。点开才渲染，关闭即销毁。
  */
-export function secretValuesCard() {
-  const data = cache.secretValues || { items: [], kek_ready: false, kek_env: '', note: '' };
+export function secretValuesCard(data) {
   const items = data.items || [];
   if (!items.length) return '';
   const ready = data.kek_ready;
@@ -31,22 +44,22 @@ export function secretValuesCard() {
     const srcText = !it.present ? '未配置'
       : it.source === 'env' ? '来自环境变量'
         : '来自页面保存';
-    return `<tr data-sv="${escapeHtml(it.env_name)}">
+    return `<tr data-sv="${escapeHtml(it.env_name)}" data-present="${!!it.present}" data-source="${escapeHtml(it.source)}">
       <td><b>${escapeHtml(it.env_name)}</b></td>
-      <td>${it.present
+      <td data-field="指纹">${it.present
         ? `<code class="u-fs-11">${escapeHtml(it.preview || '')}</code>
            <div class="t-desc u-fs-11">${it.length} 字符</div>`
         : '<span class="t-dim">—</span>'}</td>
       <td><span class="chip ${tone}">${escapeHtml(srcText)}</span></td>
       <td><div class="sv-acts-cell">
-        <button class="btn xs" data-sv-edit="${escapeHtml(it.env_name)}">${it.present ? '更换' : '设置'}</button>
+        <button class="btn xs" aria-label="${it.present ? '更换' : '设置'} ${escapeHtml(it.env_name)}" data-sv-edit="${escapeHtml(it.env_name)}">${it.present ? '更换' : '设置'}</button>
         ${it.source === 'db'
           ? `<button class="btn xs ghost" data-sv-del="${escapeHtml(it.env_name)}">删除</button>` : ''}
       </div></td>
     </tr>`;
   }).join('');
 
-  return `<div class="card mt-card" id="mc-secret-values">
+  return `<div class="card mt-card" id="mc-secret-values" data-ready="${!!ready}" data-kek-env="${escapeHtml(data.kek_env || '')}">
     <div class="card-head">
       <h2>供应商密钥</h2>
       <span class="sub">密钥密文存库，主密钥只在环境变量</span>
@@ -54,7 +67,7 @@ export function secretValuesCard() {
     <div class="card-body">
       ${ready ? '' : `<p class="t-bad u-mt-0">
         <b>没有配置 ${escapeHtml(data.kek_env)}，现在不能保存密钥。</b><br>
-        没有主密钥就无法加密，平台**不会**退回去存明文，所以这里先禁用。
+        没有主密钥就无法加密，平台不会以明文存储，所以这里先禁用。
         生成方法：<code>python3 -c "import base64,secrets;print(base64.b64encode(secrets.token_bytes(32)).decode())"</code>
         然后把结果写进环境变量并重启 API。</p>`}
       <p class="hint u-mt-0">
@@ -62,7 +75,7 @@ export function secretValuesCard() {
         已在跑的那一单不受影响。<br>
         <b>环境变量优先</b>：同一把密钥若进程环境里也有值，以环境为准，这里存的密文不生效。
       </p>
-      <div class="table-wrap"><table class="table">
+      <div class="table-wrap"><table class="table" data-ops="compact">
         <thead><tr><th>变量</th><th>指纹</th><th>当前生效</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
@@ -71,23 +84,30 @@ export function secretValuesCard() {
 }
 
 /** 挂载密钥卡：设置 / 保存 / 删除 / 取消，全部 root 委托。 */
-export function mountSecretValues(root) {
+export function mountSecretValues(root, bindRetries, signal) {
   const card = root.querySelector('#mc-secret-values');
   if (!card || card.__svBound) return;
   card.__svBound = true;
 
+  const active = activeCard(card);
   const repaint = async () => {
-    cache.secretValues = await api.secretValues();
-    const host = card.parentElement;
-    const idx = [...host.children].indexOf(card);
-    card.outerHTML = secretValuesCard();
-    const fresh = host.children[idx];
-    if (fresh) mountSecretValues(root);
+    let data;
+    try {
+      data = await api.secretValues();
+    } catch (error) {
+      if (!active()) return;
+      card.outerHTML = unavailable('供应商密钥', error);
+      bindRetries();
+      return;
+    }
+    if (!active()) return;
+    card.outerHTML = secretValuesCard(data);
+    mountSecretValues(root, bindRetries, signal);
   };
 
-  const openSecretModal = (envName) => {
-    const data = cache.secretValues || { items: [], kek_ready: false, kek_env: '' };
-    const item = (data.items || []).find((x) => x.env_name === envName);
+  const openSecretModal = (envName, row) => {
+    const data = { kek_ready: card.dataset.ready === 'true', kek_env: card.dataset.kekEnv };
+    const item = { present: row.dataset.present === 'true', source: row.dataset.source };
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dlg = document.createElement('dialog');
     dlg.className = 'asset-reference-dialog sv-dialog';
@@ -99,9 +119,9 @@ export function mountSecretValues(root) {
     dlg.innerHTML = `<form class="stack" method="dialog">
       <h2>${item?.present ? '更换' : '设置'}供应商密钥 · <code>${escapeHtml(envName)}</code></h2>
       ${kekTip}${envTip}
-      <input class="ctl sv-modal-input" type="password" autocomplete="new-password"
-             data-sv-input="${escapeHtml(envName)}"
-             placeholder="粘贴新密钥（保存后立即清空，不再显示）"${data.kek_ready ? '' : ' disabled'}>
+      <input class="ctl sv-modal-input" aria-required="true" type="password" autocomplete="new-password"
+             aria-label="${escapeHtml(envName)} 新密钥" data-sv-input="${escapeHtml(envName)}"
+             placeholder="粘贴新密钥（必填，保存后立即清空）"${data.kek_ready ? '' : ' disabled'}>
       <div class="row sv-dialog-acts">
         <button class="btn" type="button" data-act="cancel">取消</button>
         <button class="btn primary" type="submit" data-act="save"${data.kek_ready ? '' : ' disabled'}>保存密文</button>
@@ -109,7 +129,11 @@ export function mountSecretValues(root) {
     </form>`;
     const input = dlg.querySelector('[data-sv-input]');
     const saveBtn = dlg.querySelector('[data-act="save"]');
+    const stop = watchUnload(() => dlg.isConnected && !!input?.value, signal);
+    let saving = false;
     const close = () => {
+      if (saving) return;
+      stop();
       if (input) input.value = '';
       dlg.close();
       dlg.remove();
@@ -120,26 +144,30 @@ export function mountSecretValues(root) {
     dlg.querySelector('[data-act="cancel"]').addEventListener('click', close);
     dlg.querySelector('form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      if (!active() || saveBtn.disabled || !data.kek_ready) return;
       const value = input ? input.value.trim() : '';
       if (!value) {
-        alertNotify('密钥不能为空', 'err');
-        input?.focus();
-        return;
+        return fieldError(input, '请粘贴新密钥。');
       }
-      saveBtn.disabled = true;
+      saving = true;
+      input.readOnly = saveBtn.disabled = true;
       try {
         await api.saveSecretValue(envName, value);
+        saving = false;
         // **明文只在这里存在一次**：保存成功立刻清空并关闭销毁。
         if (input) input.value = '';
+        if (!active()) return;
         close();
-        await repaint();
         alertNotify(`已保存 ${envName}（密文）。下一单生效。`);
+        try { await repaint(); } catch { alertNotify('密钥已保存，列表暂时无法刷新。', 'err'); }
       } catch (err) {
-        saveBtn.disabled = false;
+        if (!active()) return;
+        saving = input.readOnly = saveBtn.disabled = false;
         alertNotify(`保存失败：${err.message}`, 'err');
       }
     });
-    document.body.append(dlg);
+    // 原生 dialog 仍进入浏览器顶层，宿主卸载时输入框随之销毁。
+    card.append(dlg);
     dlg.showModal();
     if (data.kek_ready) input?.focus();
   };
@@ -149,7 +177,7 @@ export function mountSecretValues(root) {
     const del = e.target.closest('[data-sv-del]');
 
     if (edit) {
-      openSecretModal(edit.dataset.svEdit);
+      if (active()) openSecretModal(edit.dataset.svEdit, edit.closest('[data-sv]'));
       return;
     }
 
@@ -161,12 +189,15 @@ export function mountSecretValues(root) {
               + '删除后如果环境变量里也没有，相应能力就无法调用。',
         okText: '删除',
       }))) return;
+      if (!active()) return;
       del.disabled = true;
       try {
-        cache.secretValues = await api.deleteSecretValue(name) && cache.secretValues;
-        await repaint();
+        await api.deleteSecretValue(name);
+        if (!active()) return;
         alertNotify(`已删除库里保存的 ${name}。`);
+        await repaint();
       } catch (err) {
+        if (!active()) return;
         del.disabled = false;
         alertNotify(`删除失败：${err.message}`, 'err');
       }
@@ -174,8 +205,7 @@ export function mountSecretValues(root) {
   });
 }
 
-export function runtimePathsCard() {
-  const data = cache.runtimePaths || { items: [], note: '' };
+export function runtimePathsCard(data) {
   const items = data.items || [];
   if (!items.length) return '';
 
@@ -187,11 +217,11 @@ export function runtimePathsCard() {
     const pending = it.saved_value && it.saved_value !== it.effective;
     const tone = STATE_TONE[it.state] || 'gray';
     const shown = it.effective || '（未配置）';
-    return `<tr data-rp="${escapeHtml(it.env_name)}">
+    return `<tr data-rp="${escapeHtml(it.env_name)}" data-state="${escapeHtml(it.state)}" data-locked="${!!locked}">
       <td><b>${escapeHtml(it.label)}</b>
         <div class="t-dim u-fs-11">${escapeHtml(it.env_name)}</div>
         ${it.hint ? `<div class="t-desc">${escapeHtml(it.hint)}</div>` : ''}</td>
-      <td><code class="u-fs-11">${escapeHtml(shown)}</code>
+      <td data-field="当前生效值"><code class="u-fs-11">${escapeHtml(shown)}</code>
         <div class="t-desc u-fs-11">${
           it.source === 'env' ? '来自环境变量（页面改不动）'
             : it.source === 'web' ? '来自这里保存的值'
@@ -200,10 +230,11 @@ export function runtimePathsCard() {
           ? `<div class="t-dim u-fs-11">${escapeHtml(it.detail)}</div>` : ''}</td>
       <td><span class="chip ${tone}">${STATE_TEXT[it.state] || it.state}</span></td>
       <td>${locked
-        ? '<span class="chip gray">环境变量优先</span>'
-        : `<input class="ctl sm" data-rp-input="${escapeHtml(it.env_name)}"
+        ? '<span class="chip gray">环境变量优先 · 只读</span>'
+        : `<span class="ops-write-path">可编辑 · 下一单生效</span>
+           <input class="ctl sm" aria-label="${escapeHtml(it.label)} 路径" data-rp-input="${escapeHtml(it.env_name)}"
                   value="${escapeHtml(it.saved_value || '')}"
-                  placeholder="/绝对路径">
+                  placeholder="/绝对路径，留空保存即清除">
            <button class="btn xs" data-rp-save="${escapeHtml(it.env_name)}">保存</button>
            ${it.saved_value ? `<button class="btn xs ghost" data-rp-clear="${escapeHtml(it.env_name)}">清除</button>` : ''}`}
         ${pending ? '<div class="t-desc u-fs-11">已保存；与当前生效值不同，说明环境变量里另有一份（环境优先）</div>' : ''}
@@ -214,15 +245,16 @@ export function runtimePathsCard() {
   return `<div class="card mt-card" id="mc-runtime-paths">
     <div class="card-head">
       <h2>本地运行时路径</h2>
-      <span class="sub">worker 去哪里找权重与 CLI</span>
+      <span class="sub">可编辑 ${items.filter(it => !it.locked).length} · 环境只读 ${items.filter(it => it.locked).length}</span>
+      <button class="btn sm" data-settings-to="workers">Worker 与并发</button>
     </div>
     <div class="card-body">
       <p class="hint u-mt-0">
         <b>保存后下一次执行作业生效</b>（已在队列里排队的也按新值），不用重启。
         已在跑的那一单不受影响。<br>
-        <b>环境变量优先</b>：被环境占住的那几项标着「环境变量优先」，页面改不动。
+        留空保存会清除该项的页面配置。标有「环境变量优先」的路径只能在环境中修改。
       </p>
-      <div class="table-wrap"><table class="table">
+      <div class="table-wrap"><table class="table" data-ops="compact">
         <thead><tr><th>参数</th><th>当前生效值</th><th>状态</th><th>在这里改</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
@@ -236,6 +268,7 @@ export function mountRuntimePaths(root) {
   const card = root.querySelector('#mc-runtime-paths');
   if (!card || card.__rpBound) return;
   card.__rpBound = true;
+  const active = activeCard(card);
   card.addEventListener('click', async (e) => {
     const saveBtn = e.target.closest('[data-rp-save]');
     const clearBtn = e.target.closest('[data-rp-clear]');
@@ -243,163 +276,136 @@ export function mountRuntimePaths(root) {
     const envName = (saveBtn || clearBtn).dataset.rpSave || (saveBtn || clearBtn).dataset.rpClear;
     const input = card.querySelector(`[data-rp-input="${envName}"]`);
     const path = clearBtn ? '' : (input ? input.value.trim() : '');
-    const btn = saveBtn || clearBtn;
-    btn.disabled = true;
+    if (!active() || card.hasAttribute('aria-busy')) return;
+    card.setAttribute('aria-busy', 'true');
+    const actions = card.querySelectorAll('[data-rp-save], [data-rp-clear]');
+    actions.forEach(action => { action.disabled = true; });
+    const submitted = input?.value;
     try {
-      cache.runtimePaths = await api.saveRuntimePath(envName, path);
-      // 拿新数据重画整张卡：保存后 note 与 pending 标记都变了，
-      // 只改一行会让「worker 需重启」那句来不及出现。
-      const host = card.parentElement;
-      const idx = [...host.children].indexOf(card);
-      card.outerHTML = runtimePathsCard();
-      const fresh = host.children[idx];
-      if (fresh) mountRuntimePaths(root);
+      const data = await api.saveRuntimePath(envName, path);
+      if (!active()) return;
+      // 接口返回整张卡。保留其它行的草稿，以及请求中对当前行追加的输入。
+      const drafts = new Map();
+      for (const field of card.querySelectorAll('[data-rp-input]')) {
+        if (field === input ? field.value !== submitted : field.value !== field.defaultValue) {
+          drafts.set(field.dataset.rpInput, field.value);
+        }
+      }
+      card.outerHTML = runtimePathsCard(data);
+      for (const field of root.querySelectorAll('[data-rp-input]')) {
+        if (drafts.has(field.dataset.rpInput)) field.value = drafts.get(field.dataset.rpInput);
+      }
+      mountRuntimePaths(root);
       alertNotify(path ? `已保存 ${envName}，下一单即生效。`
         : `已清除 ${envName} 的页面配置。`);
     } catch (err) {
-      btn.disabled = false;
+      if (!active()) return;
+      card.removeAttribute('aria-busy');
+      actions.forEach(action => { action.disabled = false; });
       alertNotify(`保存失败：${err.message}`, 'err');
     }
   }, { once: false });
 }
 
-/* ================= 历史废片安全清理器（M4 GC） ================= */
+// 读取和挂载之间仅保留当前页面的预览，重试仍由单卡入口处理。
+const previews=new WeakMap();
+const cleaner={
+  label:'废片清理预览',
+  read:signal=>api.systemGcPreview(undefined,{signal}),
+  render(data,signal){
+    if(!signal?.aborted)previews.set(store.user,data);
+    return '<div id="mc-gc-cleaner" class="card mt-card sg-gc"></div>';
+  },
+  mount(root,bind,signal){
+    const host=root.querySelector('#mc-gc-cleaner');
+    if(host)mountGc(host,signal,{initial:previews.get(store.user),global:true});
+    previews.delete(store.user);
+  },
+};
+const panels = [
+  { label: '本地运行时路径', read: signal => api.runtimePaths({ signal }), render: runtimePathsCard, mount: mountRuntimePaths },
+  { label: '供应商密钥', read: signal => api.secretValues({ signal }), render: secretValuesCard, mount: mountSecretValues },
+  cleaner,
+];
 
-export function gcCleanerCard() {
-  const data = cache.gcPreview || {
-    candidate_count: 0,
-    reclaimable_bytes: 0,
-    protected_count: 0,
-    items: [],
-  };
-  const items = data.items || [];
-  const rows = items.map((it) => `<tr>
-    <td><input type="checkbox" data-gc-job="${it.job_id}" checked></td>
-    <td class="mono">#${it.job_id} <span class="t-dim">P${it.project_id}</span></td>
-    <td>${escapeHtml(it.capability)} <span class="chip gray">${escapeHtml(it.status)}</span></td>
-    <td class="mono">${escapeHtml(fmtBytes(it.bytes))}</td>
-    <td><span class="t-desc mono">${escapeHtml((it.files || []).join('、'))}</span></td>
-    <td><span class="t-desc">${escapeHtml(it.reason)}</span></td>
-  </tr>`).join('');
-
-  return `<div class="card mt-card" id="mc-gc-cleaner">
-    <div class="card-head">
-      <h2>历史废片安全清理器（GC）</h2>
-      <span class="sub">仅清理未钉住、非最新成功且未签字的历史 outputs/ 文件；保留 run.log 与数据库记录</span>
-      <div class="right actions">
-        <button class="btn sm" type="button" id="gc-scan-btn">扫描可回收废片</button>
-        <button class="btn sm danger" type="button" id="gc-exec-btn" ${items.length ? '' : 'disabled'}>
-          清理选中废片
-        </button>
-      </div>
-    </div>
-    <div class="card-body">
-      <div class="gc-stats">
-        <div class="gc-stat-card">
-          <div class="gc-stat-val">${data.candidate_count || 0}</div>
-          <div class="gc-stat-lbl">可安全清理作业</div>
-        </div>
-        <div class="gc-stat-card">
-          <div class="gc-stat-val">${escapeHtml(fmtBytes(data.reclaimable_bytes || 0))}</div>
-          <div class="gc-stat-lbl">预计释放磁盘空间</div>
-        </div>
-        <div class="gc-stat-card">
-          <div class="gc-stat-val">${data.protected_count || 0}</div>
-          <div class="gc-stat-lbl">受保护作业（绝不清理）</div>
-        </div>
-      </div>
-      ${items.length ? `<div class="table-wrap"><table class="table">
-        <thead><tr><th>选</th><th>作业</th><th>能力 / 状态</th><th>可释放</th><th>目标文件</th><th>原因</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table></div>` : '<p class="hint u-mb-0">当前没有可安全回收的历史废片；正在运行、最新成功、已签字及分镜、采用版、成片或音频引用的作业均受保护。</p>'}
-    </div>
-  </div>`;
+async function readPanel(panel, signal) {
+  try {
+    const data = await panel.read(signal);
+    return panel.render(data,signal);
+  } catch (error) {
+    return unavailable(panel.label, error);
+  }
 }
 
-export function mountGcCleaner(root) {
-  const card = root.querySelector('#mc-gc-cleaner');
-  if (!card || card.__gcBound) return;
-  card.__gcBound = true;
-
-  const rerenderCard = () => {
-    const host = card.parentElement;
-    const idx = host ? [...host.children].indexOf(card) : -1;
-    card.outerHTML = gcCleanerCard();
-    if (host && idx >= 0 && host.children[idx]) mountGcCleaner(root);
-  };
-
-  card.addEventListener('click', async (e) => {
-    if (e.target.closest('#gc-scan-btn')) {
-      const btn = card.querySelector('#gc-scan-btn');
-      if (btn) btn.disabled = true;
-      try {
-        cache.gcPreview = await api.systemGcPreview();
-        rerenderCard();
-        alertNotify(`扫描完成：发现 ${cache.gcPreview.candidate_count} 条可清理废片，可释放 ${fmtBytes(cache.gcPreview.reclaimable_bytes)}。`);
-      } catch (err) {
-        if (btn) btn.disabled = false;
-        alertNotify(`扫描失败：${err.message}`, 'err');
-      }
-      return;
-    }
-
-    if (e.target.closest('#gc-exec-btn')) {
-      const ids = [...card.querySelectorAll('[data-gc-job]:checked')]
-        .map((el) => Number(el.dataset.gcJob))
-        .filter((n) => Number.isInteger(n) && n > 0);
-      if (!ids.length) {
-        alertNotify('请至少勾选一条待清理作业。', 'err');
-        return;
-      }
-      if (!(await confirmDanger({
-        title: '确认安全清理历史废片',
-        body: `仅删除所选 ${ids.length} 条未受保护历史作业的 outputs/ 产物文件（run.log 与数据库台账保留），操作不可撤销。`,
-        okText: '确认清理',
-      }))) return;
-
-      const btn = card.querySelector('#gc-exec-btn');
-      if (btn) btn.disabled = true;
-      try {
-        const res = await api.systemGcExecute({ job_ids: ids });
-        cache.gcPreview = await api.systemGcPreview().catch(() => null);
-        rerenderCard();
-        alertNotify(`清理完成：处理 ${res.deleted_jobs} 条作业，删除 ${res.deleted_files} 个文件，释放 ${fmtBytes(res.reclaimed_bytes)}。`);
-      } catch (err) {
-        if (btn) btn.disabled = false;
-        alertNotify(`清理失败：${err.message}`, 'err');
-      }
-    }
-  });
-}
-
-/* ================= 子页出口（挂到「系统设置 · 参数管理」） =================
- * 这两张卡原来在引擎管理页，由 `models.js` 的 `sub === 1` 分支挂载；
- * 搬过来之后挂载点归本文件自己，`models.js` 那边不再知道它们存在。
- */
 export default {
-  async render() {
-    // **两块数据由本页自己取**，不依赖模型中心那套 SUB_NEEDS。
-    // 搬到这一页之后，"子页 1 才取"的旧逻辑不再成立——留着会渲染出
-    // 两张空表（卡片结构在、行数为 0），而 js_load_check 与单测都发现不了
-    // （它们只看模块能不能加载）。这正是本仓踩过两次的坑，第三次不再犯。
-    //
-    // 读不到就保留旧缓存/空态、不挡整页：这两张是配置面，不是这一屏的主内容。
-    const [runtimePaths, secretValues, gcPreview] = await Promise.all([
-      api.runtimePaths().catch(() => null),
-      api.secretValues().catch(() => null),
-      api.systemGcPreview().catch(() => null),
-    ]);
-    if (runtimePaths) cache.runtimePaths = runtimePaths;
-    if (secretValues) cache.secretValues = secretValues;
-    if (gcPreview) cache.gcPreview = gcPreview;
-    return `${runtimePathsCard()}
-      ${secretValuesCard()}
-      ${gcCleanerCard()}`;
+  async render({ signal } = {}) {
+    if (!store.can('system:config')) {
+      return '<div class="card"><div class="empty"><div class="empty-t">参数管理需要系统配置权限</div></div></div>';
+    }
+    const owner = store.user;
+    const cards = await Promise.all(panels.map(panel => readPanel(panel, signal)));
+    if (signal?.aborted || owner !== store.user || !store.can('system:config')) return;
+    return `<nav class="ss-services" aria-label="参数概览">
+      <button data-ss-locate="paths"><strong>运行路径</strong><span></span></button>
+      <button data-ss-locate="secrets"><strong>供应商密钥</strong><span></span></button>
+      <button data-ss-locate="gc"><strong>废片清理</strong><span>查看清理预览</span></button>
+      <button data-ss-locate="drafts" hidden><strong>未保存</strong><span></span></button>
+    </nav>` + cards.join('');
   },
 
-  mount(root) {
-    mountRuntimePaths(root);
-    mountSecretValues(root);
-    mountGcCleaner(root);
+  mount(root, signal) {
+    const host = root.querySelector('.ops-settings');
+    const active = activeCard(host);
+    // 同一次挂载复用同一回调。补绑新错误卡时，已有按钮不重复注册。
+    const bindRetries = () => bindRetryButtons(root, refresh);
+    const refresh = async event => {
+      const btn = event.currentTarget;
+      const card = btn?.closest('[data-retry-section]');
+      if (!card || !host.contains(card) || !active() || signal?.aborted || btn.disabled) return;
+      const panel = panels.find(item => item.label === card.dataset.retrySection);
+      if (!panel) return;
+      btn.disabled = true;
+      const html = await readPanel(panel, signal);
+      if (!active() || signal?.aborted || !card.isConnected) return;
+      card.outerHTML = html;
+      panel.mount(root, bindRetries, signal);
+      bindRetries();
+    };
+    panels.forEach(panel => panel.mount(root, bindRetries, signal));
+    bindRetries();
+    const nav = host.querySelector('.ss-services');
+    if (!nav) return;
+    const drafts = () => [...host.querySelectorAll('[data-rp-input]')].filter(f => f.value !== f.defaultValue);
+    const busy = () => host.querySelector('#mc-runtime-paths[aria-busy]');
+    setEditSession({
+      dirty: () => active() && !!(busy() || drafts().length),
+      matches: () => false,
+      confirmDiscard: () => busy() ? Promise.resolve(false) : confirmDanger({
+        scope: host, title: '运行路径尚未保存', body: `还有 ${drafts().length} 项路径改动，离开后将丢失。`, okText: '放弃并离开',
+      }),
+      discard: () => drafts().forEach(f => { f.value = f.defaultValue; }),
+    }, signal);
+    // 宽屏和触控目录共用定位逻辑；单卡保存或重试替换节点后重新统计。
+    const button = key => nav.querySelector(`[data-ss-locate="${key}"]`);
+    const count = sel => host.querySelectorAll(sel).length;
+    const sync = () => {
+      const paths = count('[data-rp]');
+      const secrets = count('[data-sv]');
+      button('paths').lastElementChild.textContent = paths
+        ? `${count('[data-state=ok][data-rp]')} / ${paths} 可用 · ${count('[data-state=missing][data-rp]')} 项缺失` : '查看加载状态';
+      button('secrets').lastElementChild.textContent = secrets
+        ? `${count('[data-sv][data-present=true]')} / ${secrets} 已配置 · ${count('[data-sv][data-source=env]')} 项环境优先` : '查看加载状态';
+      button('drafts').hidden = !drafts().length;
+      button('drafts').lastElementChild.textContent = `定位下一项 · 共 ${drafts().length} 项`;
+    };
+    nav.onclick = event => {
+      const key = event.target.closest('button')?.dataset.ssLocate;
+      if (key) host.querySelector(`[data-locate="${key}"]`)?.click();
+    };
+    host.addEventListener('input', e => { if (e.target.matches('[data-rp-input]')) sync(); }, { signal });
+    const observer = new MutationObserver(sync);
+    observer.observe(host, { childList: true });
+    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+    sync();
   },
 };

@@ -193,6 +193,13 @@ def check(frontend=None, screenshots=None):
         click(f'[data-bm-review="{ids[1]}"]')
         wait(f"q('#sw-review-target')?.dataset.reviewJob==='{ids[1]}'", "直达复用版本")
         assert c.eval("q('#sw-review-version').selectedOptions[0].textContent.includes('Shot002_v2.mp4')")
+        assert c.eval("""qa('.sd-track img').length===4 &&
+          qa('.sd-track img').every(img=>img.src.startsWith('data:image/jpeg;base64,')) &&
+          !q('.sd-track video')"""), "选镜带应只复用本批已导入中间帧"
+        click("[data-panel=preview]")
+        assert c.eval("!!q('#sw-panel-preview .sd-rail') && qa('.sd-rail').length===1")
+        click("[data-panel=review]")
+        assert c.eval("!!q('#sw-panel-review .sd-rail') && qa('.sd-rail').length===1")
         print("通过 · 暂停、重入保护、丢失响应、仅重试失败、四镜回读文件哈希与审核版本", flush=True)
 
         bc.mc.go(c, bc.BASE + "/#writing/2")

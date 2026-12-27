@@ -5,17 +5,11 @@
  * 缓存、常量、跨子页的纯函数都在那边，这里只管本子页的渲染与交互。
  */
 import { api } from '../../api.js';
-import { store } from '../../store.js';
-import {
-  agoText, alertInfo, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, run, subChipRow,
-} from '../../util.js';
-import { HEALTH, VAL_BADGE, VAL_KIND_LABEL, alertLabel } from '../../validation.js';
-import { REG_SOURCES, unitLabel } from '../../enums.js';
-import {
-  SUBS, cache, stateChip, healthChip, manifestAxis, adapterOf, manifestProviders,
-  sourceLabels, sourceLabel, overviewCard,
-  bumpResolveSeq, getResolveSeq,
-} from './shared.js';
+import { alertInfo, closeModal, confirmDanger, escapeHtml } from '../../util.js';
+import { setEditSession } from '../../edit-session.js';
+import { openModelTarget } from '../../workspace/model-links.js';
+import { candidatesMarkup, defaultRoutes, selectedRoute, slotOptions } from './route-details.js';
+import { cache, bumpResolveSeq, getResolveSeq } from './shared.js';
 
 /* ================= 工作区 2 · 调用策略 ================= */
 /**
@@ -34,33 +28,12 @@ export function policyStateChip(p) {
       escapeHtml(missing)}；要让它有解得先写适配器，或者把这一项从「必需」降下来">
       清单缺能力</span>`;
   }
-  return p.enabled ? '<span class="chip green">已配置</span>'
-                   : '<span class="chip gray">待配置</span>';
+  return p.enabled ? '<span class="chip green">已启用</span>'
+                   : '<span class="chip gray">未启用</span>';
 }
 export function pagePolicies() {
   const items = cache.policies.items;
-  // 候选不只给名字：把「这一档现在能不能用、是不是云端」直接写在 option 上。
-  // 原来选 DeepSeek/Wan（云端·需确认）或 Draw Things（当前缺东西）时下拉里看不出，
-  // 要开「看候选」弹窗才知道——人在下拉里就做了选择，提示却藏在另一层。
-  // 状态译名读后端 status_labels（不自拼），云端按登记 backend 判（remote 自建不算云端计费）。
-  const candidatesOf = (capability) => cache.catalog.items
-    .filter((i) => i.capability === capability && i.registered)
-    .map((i) => {
-      const name = i.display_name || i.model_label || i.model_code;
-      const marks = [];
-      if (i.status !== 'available') marks.push(cache.catalog.status_labels[i.status] || i.status);
-      if (i.backend === 'cloud') marks.push('云端 · 需确认计费');
-      const suffix = marks.length ? `（${marks.join(' · ')}）` : '';
-      return `<option value="${escapeHtml(i.backend)}|${escapeHtml(i.provider)}|${escapeHtml(i.model_code)}">${
-        escapeHtml(name + suffix)}</option>`;
-    }).join('');
-
-  /* 必需能力从只读 chip 放开成勾选：《使用说明书》§5.4 本来就教人
-     "把这一项从「必需」降下来"，服务端 save_policies 也一直在写 required_json——
-     规则齐了，入口没开，于是 character_variant（清单缺「参考图」来源）
-     只能挂一枚红 chip 让人反复配。勾选项来自后端算好的标签全集
-     （producible，与派生标签同源），界面不自己发明第四个标签名；
-     清单产不出的那一项仍然显示，但划灰并写明"清单里没有任何来源"。 */
+  // 清单给出可选能力，另保留已保存但当前无来源的要求。
   const requiredPicker = (p) => [...new Set([...(p.producible || []), ...p.required])].map((tag) => {
     const on = p.required.includes(tag);
     const impossible = (p.impossible_required || []).includes(tag);
@@ -73,25 +46,25 @@ export function pagePolicies() {
 
   const enabledCount = items.filter((x) => x.enabled).length;
   const totalCount = items.length;
-  const configText = `${totalCount} 个场景 · ${enabledCount} 已就绪 · ${totalCount - enabledCount} 待配置`;
+  const configText = `${totalCount} 个场景 · ${enabledCount} 已启用 · ${totalCount - enabledCount} 未启用`;
 
   const rows = items.map((p) => {
     return `<tr class="policy" data-key="${escapeHtml(p.scene_key)}">
       <td class="policy-scene-cell" title="底层标识：${escapeHtml(p.scene_key)}"><b>${escapeHtml(p.scene_label || p.scene_key)}</b></td>
       <td><span class="chip cap-${escapeHtml(p.capability)}">${escapeHtml(p.capability_label)}</span></td>
-      <td><div class="mc-req-group">${requiredPicker(p)}</div></td>
-      <td class="policy-slot-col"><select class="ctl sm policy-slot-pick" data-f="slot">
-          <option value="">— 不指定 —</option>${candidatesOf(p.capability)}</select></td>
-      <td class="c">
+      <td data-field="必需能力"><div class="mc-req-group">${requiredPicker(p)}</div></td>
+      <td class="policy-slot-col" data-field="场景预选（建议轨）"><select aria-label="${escapeHtml(p.scene_label || p.scene_key)} 场景预选" class="ctl sm policy-slot-pick" data-f="slot">
+          ${slotOptions(p)}</select></td>
+      <td class="c" data-field="启用">
         <label class="switch-ui switch-green" title="${p.enabled ? '已启用该策略' : '未启用该策略'}">
-          <input type="checkbox" data-f="on" ${p.enabled ? 'checked' : ''}>
+          <input type="checkbox" aria-label="启用${escapeHtml(p.scene_label || p.scene_key)}" data-f="on" ${p.enabled ? 'checked' : ''}>
           <span class="switch-slider"></span>
         </label>
       </td>
       <td class="policy-act-col">
         <div class="policy-status-wrap">
           ${policyStateChip(p)}
-          <button class="btn xs btn-resolve" data-resolve="${escapeHtml(p.scene_key)}" title="查看符合该场景能力约束的候选模型">
+          <button class="btn xs btn-resolve" aria-label="查看${escapeHtml(p.scene_label || p.scene_key)}候选" data-resolve="${escapeHtml(p.scene_key)}" title="查看符合该场景能力约束的候选模型">
             <svg class="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
             </svg>
@@ -103,19 +76,19 @@ export function pagePolicies() {
   }).join('');
 
   return `
-  <div class="card">
+  <div class="card" id="mc-policies">
     <div class="card-head">
-      <div style="display:flex;align-items:center;gap:10px">
+      <div class="mc-route-heading">
         <h2>任务调用策略</h2>
         <span class="chip plain mono">${configText}</span>
         <span class="help-tip">
           <span class="help-icon">?</span>
           <span class="tip-pop tip-right">
             <span class="tip-title">任务调用策略运行规范</span>
-            <div class="tip-desc">九个任务场景的能力门槛与提交弹窗默认预选规则。</div>
+            <div class="tip-desc">按任务场景设置能力门槛和提交时的建议模型。</div>
             <ul class="tip-list">
-              <li><b>保存只改配置</b>：保存仅更新场景能力要求与默认预选，绝不会启动推理任务。</li>
-              <li><b>建议轨用于弹窗默认预选</b>：设好默认预选（建议轨）并开启「启用」后，在生成中心选择对应场景时，提交弹窗将自动预填该模型；若为云端模型，仍须人工勾选计费确认。</li>
+              <li><b>保存只改配置</b>：保存仅更新场景能力要求与场景预选，绝不会启动推理任务。</li>
+              <li><b>建议轨用于弹窗场景预选</b>：启用后，生成中心会优先预填唯一匹配的候选模型。云端模型仍须逐次确认计费。</li>
               <li><b>不改写默认轨</b>：策略配置绝不会覆盖「引擎管理」能力轨默认打勾项。</li>
               <li><b>备用轨不会自动顶上</b>：<code>no_auto_fallback = ${String(cache.policies.no_auto_fallback)}</code>。默认轨不可用时，绝不悄悄转路线扣费，须通过「看候选」人工改选。</li>
               <li><b>候选范围限定</b>：候选仅从「模型仓库」已登记的档位中筛选，未登记的不是可选项。</li>
@@ -123,10 +96,18 @@ export function pagePolicies() {
           </span>
         </span>
       </div>
-      <span class="right"><button class="btn primary" id="save-policies">保存策略</button></span>
+      <span class="right"><span role="status" class="mc-policy-edits"></span><button class="btn primary" id="save-policies">保存策略</button></span>
     </div>
+    <div class="mc-route-guide">
+      <div class="mc-route-guide-text mc-route-defaults"><b>默认轨</b><span>由引擎管理配置</span>
+        <button class="btn xs" type="button" aria-controls="mc-default-routes" aria-expanded="false" data-show-routes>展开默认轨</button>
+      </div>
+      <div class="mc-routes" id="mc-default-routes">${defaultRoutes()}</div>
+      <div class="mc-route-guide-text"><b>场景预选</b><span>只影响提交时的预填。保存不会切换默认轨或启动生成，备用轨需手动改选。</span></div>
+    </div>
+    <p class="modal-err" id="policy-error" role="alert"></p>
     <div class="table-wrap">
-      <table class="policy-table">
+      <table class="policy-table" data-ops="wide" aria-label="任务调用策略">
         <colgroup>
           <col style="width:15%">
           <col style="width:9%">
@@ -135,145 +116,164 @@ export function pagePolicies() {
           <col style="width:10%">
           <col style="width:17%">
         </colgroup>
-        <thead><tr><th>任务场景</th><th>能力</th><th>必需能力</th><th class="policy-slot-col">默认预选（建议轨）</th>
+        <thead><tr><th>任务场景</th><th>能力</th><th>必需能力</th><th class="policy-slot-col">场景预选（建议轨）</th>
           <th class="c">启用</th><th class="policy-act-col">状态</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <div class="card-body" style="padding:0 16px"><p class="modal-err" id="policy-error" style="margin:4px 0"></p></div>
+    <div class="mc-save-foot" hidden>
+      <span class="mc-policy-edits"></span><button class="btn primary" data-save-changes>保存策略</button>
+    </div>
   </div>`;
 }
 
-export function mountPolicies(root) {
-  // 把当前值填进 select：渲染时没带 selected，统一在这里回填，省一遍字符串拼接
-  root.querySelectorAll('tr.policy').forEach((tr) => {
-    const key = tr.dataset.key;
-    const p = cache.policies.items.find((x) => x.scene_key === key);
-    if (!p) return;
-    const sel = tr.querySelector('[data-f="slot"]');
-    if (!p.slot_provider) { sel.value = ''; return; }
-    const exact = p.suggested_mode ? `${p.suggested_mode}|${p.slot_provider}|${p.slot_model}` : '';
-    if (exact && [...sel.options].some((o) => o.value === exact)) {
-      sel.value = exact;
-    } else {
-      const suffix = `|${p.slot_provider}|${p.slot_model}`;
-      const match = [...sel.options].find((o) => o.value.endsWith(suffix));
-      sel.value = match ? match.value : '';
-    }
-  });
+function policyValue(tr, p) {
+  return {
+    scene_key: p.scene_key, scene_label: p.scene_label, capability: p.capability,
+    required: [...tr.querySelectorAll('[data-req]:checked')].map(c => c.dataset.req),
+    ...selectedRoute(p, tr.querySelector('[data-f="slot"]')),
+    preference: p.preference || 'any',
+    fallback_mode: p.fallback_mode || '',
+    fallback_provider: p.fallback_provider || '', fallback_model: p.fallback_model || '',
+    resource_limit: p.resource_limit || {},
+    cloud_confirm_required: Boolean(p.cloud_confirm_required),
+    enabled: tr.querySelector('[data-f="on"]').checked,
+  };
+}
 
-  const updateDimming = (sel) => {
-    const isBlank = !sel.value;
-    sel.classList.toggle('is-blank', isBlank);
-    const wrap = sel.closest('.fv-pick');
-    if (wrap) {
-      wrap.querySelector('.fv-pick-btn')?.classList.toggle('is-blank', isBlank);
+export function mountPolicies(root, signal) {
+  const card = root.querySelector('#mc-policies');
+  const table = card.querySelector('.policy-table');
+  const error = card.querySelector('#policy-error');
+  const saveButtons = card.querySelectorAll('#save-policies, [data-save-changes]');
+  const entries = [...table.querySelectorAll('tr.policy')].map(tr => {
+    const p = cache.policies.items.find(x => x.scene_key === tr.dataset.key);
+    const read = () => policyValue(tr, p);
+    const original = JSON.stringify(read());
+    return { tr, p, read, changed: () => JSON.stringify(read()) !== original };
+  });
+  let saving = false;
+  let done = false;
+  const changes = () => entries.filter(e => e.changed());
+  const update = () => {
+    const edited = new Set(changes().map(e => e.tr));
+    const count = edited.size;
+    for (const el of card.querySelectorAll('.mc-policy-edits')) {
+      el.textContent = saving ? '正在保存…' : done ? '已保存' : count ? `${count} 个场景未保存` : '';
+    }
+    card.querySelector('.mc-save-foot').hidden = !count || done;
+    for (const b of saveButtons) b.disabled = saving || done || !entries.length;
+    table.inert = saving || done;
+    for (const { tr, p } of entries) {
+      const sel = tr.querySelector('[data-f=slot]');
+      sel.classList.toggle('is-blank', !sel.value);
+      sel.closest('.fv-pick')?.querySelector('.fv-pick-btn')?.classList.toggle('is-blank', !sel.value);
+      const chk = tr.querySelector('[data-f=on]');
+      chk.closest('label').title = chk.checked ? '已启用该策略' : '未启用该策略';
+      if (tr.classList.contains('is-edited') !== edited.has(tr)) {
+        tr.classList.toggle('is-edited', edited.has(tr));
+        tr.querySelector('.policy-status-wrap .chip').outerHTML = edited.has(tr)
+          ? '<span class="chip amber">待保存</span>' : policyStateChip(p);
+      }
     }
   };
-  root.querySelectorAll('.policy select.ctl').forEach((sel) => {
-    updateDimming(sel);
-    sel.addEventListener('change', () => {
-      updateDimming(sel);
-      if (!sel.value) {
-        const onChk = sel.closest('tr.policy')?.querySelector('[data-f="on"]');
-        if (onChk && onChk.checked) onChk.checked = false;
-      }
-    });
-  });
+  setEditSession({
+    dirty: () => !done && (saving || !!changes().length),
+    matches: () => false,
+    confirmDiscard: () => saving ? Promise.resolve(false) : confirmDanger({
+      title: '调用策略尚未保存', okText: '放弃并离开',
+      body: `还有 ${changes().length} 个场景的改动未保存，离开将丢失这些改动。`,
+    }),
+    discard: () => { done = true; },
+  }, signal);
 
-  root.querySelectorAll('tr.policy [data-f="on"]').forEach((chk) => {
-    chk.addEventListener('change', async () => {
-      if (!chk.checked) return;
-      const tr = chk.closest('tr.policy');
-      const slotVal = tr?.querySelector('[data-f="slot"]')?.value || '';
-      if (!slotVal) {
-        chk.checked = false;
-        const sceneName = tr?.querySelector('.policy-scene-cell b')?.textContent || tr?.dataset.key || '该场景';
-        await alertInfo({
-          title: '启用前需要预选模型',
-          body: `场景「${escapeHtml(sceneName)}」尚未选择「默认预选（建议轨）」，启用前请先在下拉框中预选一个模型。`,
-        });
-      }
-    });
-  });
-
-  root.querySelector('#save-policies').addEventListener('click', async () => {
-    const rows = [...root.querySelectorAll('tr.policy')].map((tr) => {
-      const p = cache.policies.items.find((x) => x.scene_key === tr.dataset.key);
-      const rawSlot = tr.querySelector('[data-f="slot"]').value;
-      const slot = rawSlot ? rawSlot.split('|') : [];
-      return {
-        scene_key: tr.dataset.key, scene_label: p.scene_label, capability: p.capability,
-        // 必需能力读勾选框：那一格从只读 chip 放开成可编辑（§5.4 一直教人
-        // "从「必需」降下来"，服务端也早会写 required_json，缺的只是入口）。
-        required: [...tr.querySelectorAll('[data-req]:checked')].map((c) => c.dataset.req),
-        suggested_mode: slot[0] || '',
-        slot_provider: slot[1] || '', slot_model: slot[2] || '',
-        preference: p.preference || 'any',
-        fallback_mode: p.fallback_mode || '',
-        fallback_provider: p.fallback_provider || '', fallback_model: p.fallback_model || '',
-        resource_limit: p.resource_limit || {},
-        cloud_confirm_required: Boolean(p.cloud_confirm_required),
-        enabled: tr.querySelector('[data-f="on"]').checked,
-      };
-    });
-    const errEl = root.querySelector('#policy-error');
-    const btn = root.querySelector('#save-policies');
-    errEl.textContent = '';
-    btn.disabled = true;
-    try {
-      await api.saveModelPolicies(rows);
-      btn.disabled = false;
-      const origText = btn.textContent;
-      btn.textContent = '✓ 已保存';
-      btn.classList.add('btn-saved');
-      setTimeout(() => {
-        btn.textContent = origText;
-        btn.classList.remove('btn-saved');
-      }, 2000);
-      window.dispatchEvent(new CustomEvent('app:refresh'));
-    } catch (err) {
-      btn.disabled = false;
-      // 这里不走全站那个 alert：后端的校验是"一次说清所有问题"，
-      // 四五条错误拼成一句长文本塞进系统弹窗，人既读不完也复制不走。
-      // 原话留在表下面，改一条就能对着看。
-      errEl.textContent = err.message || '保存失败';
+  table.addEventListener('change', e => {
+    const tr = e.target.closest('tr.policy');
+    if (!tr) return;
+    const on = tr.querySelector('[data-f=on]');
+    if (!tr.querySelector('[data-f=slot]').value && on.checked) {
+      on.checked = false;
+      if (e.target === on) alertInfo({
+        title: '启用前需要预选模型',
+        body: `请先为「${escapeHtml(tr.querySelector('.policy-scene-cell b').textContent)}」选择建议轨。`,
+      });
     }
+    update();
+  });
+  update();
+
+  card.querySelector('[data-show-routes]').addEventListener('click', e => {
+    const expanded = e.currentTarget.getAttribute('aria-expanded') === 'true';
+    e.currentTarget.setAttribute('aria-expanded', String(!expanded));
+    e.currentTarget.textContent = expanded ? '展开默认轨' : '收起默认轨';
   });
 
-  root.querySelectorAll('[data-resolve]').forEach((b) => b.addEventListener('click', async () => {
-    const modal = root.querySelector('#mc-resolve');
-    const body = root.querySelector('#mc-resolve-body');
-    modal.hidden = false;
-    body.innerHTML = '<p class="hint">正在按能力匹配……</p>';
-    // 请求序号：连点两行时两条候选都会回来，**后到的那条覆盖先到的**——
-    // 而"后到"未必是"后点的"（同屏两个请求，一个走缓存一个不走）。
-    // 音频中心与产线页的同场景早就加了这道闸（audio.js:157／pipeline.js:790），
-    // 这一处是漏的那个。
-    const wanted = bumpResolveSeq();
-    let out;
-    try { out = await api.resolveScene(b.dataset.resolve); } catch (err) {
-      if (wanted !== getResolveSeq()) return;
-      body.innerHTML = `<p class="t-bad">候选读不到：${escapeHtml(err.message)}</p>`;
+  const save = async () => {
+    if (saving || done) return;
+    const rows = changes().map(e => e.read());
+    if (!rows.length) {
+      card.querySelector('.mc-policy-edits').textContent = '没有更改';
       return;
     }
-    if (wanted !== getResolveSeq()) return;   // 已经被更新的一次点击接管了
-    const cand = out.candidates.map((c) => `<tr>
-      <td><b>${escapeHtml(c.label)}</b><div class="hint mono">${escapeHtml(c.provider)}/${escapeHtml(c.model_code)}</div></td>
-      <td><span class="chip ${c.role === 'fallback' ? 'blue' : 'plain'}">${c.role === 'fallback' ? '备用轨' : '建议轨'}</span></td>
-      <td><span class="chip ${c.status === 'available' ? 'green' : 'amber'}">${escapeHtml(c.status_label)}</span></td>
-      <td>${c.needs_cloud_confirm ? '<span class="chip amber">要逐次确认计费</span>' : '<span class="hint">本地</span>'}</td>
-    </tr>`).join('');
-    body.innerHTML = `
-      <p class="modal-meta">${escapeHtml(out.policy_note || '')}</p>
-      <h3 class="drawer-h">满足必需能力的候选（${out.candidates.length}）</h3>
-      ${out.candidates.length
-        ? `<div class="table-wrap"><table><thead><tr><th>模型</th><th>角色</th><th>状态</th><th>云端</th></tr></thead>
-            <tbody>${cand}</tbody></table></div>`
-        : '<p class="hint">一条都没有。</p>'}
-      <h3 class="drawer-h">为什么别的不行（${out.blockers.length}）</h3>
-      <ul class="hint">${out.blockers.map((b) => `<li>${escapeHtml(b)}</li>`).join('') || '<li>没有</li>'}</ul>
-      <p class="modal-meta">必需能力：${out.required.map(escapeHtml).join('、') || '（没写）'}。
-        这一屏只回答"谁可能行"；要真用它，请在发起弹窗里显式选，或在能力轨把它设为默认。</p>`;
-  }));
+    error.textContent = '';
+    saving = true;
+    update();
+    try {
+      const out = await api.saveModelPolicies(rows);
+      if (!card.isConnected || signal?.aborted) return;
+      if (out?.saved !== rows.length) throw new Error('保存结果与场景数量不符，请核对后重试。');
+      done = true;
+      saving = false;
+      update();
+      window.dispatchEvent(new CustomEvent('app:refresh'));
+    } catch (err) {
+      if (!card.isConnected || signal?.aborted) return;
+      saving = false;
+      update();
+      error.textContent = err.message || '保存失败，改动已保留，请重试。';
+      error.scrollIntoView({ block: 'center' });
+    }
+  };
+  for (const b of saveButtons) b.addEventListener('click', save);
+  card.querySelectorAll('[data-default-cap]').forEach(b => b.addEventListener('click', () =>
+    openModelTarget({ sub: 1, capability: b.dataset.defaultCap, backend: b.dataset.backend })));
+
+  for (const { tr, p, changed } of entries) {
+    tr.querySelector('[data-resolve]').addEventListener('click', async () => {
+      const modal = root.querySelector('#mc-resolve');
+      const body = root.querySelector('#mc-resolve-body');
+      modal.hidden = false;
+      modal.querySelector('#mc-resolve-title').textContent = `${p.scene_label || p.scene_key} · 场景候选`;
+      body.innerHTML = '<p class="hint">正在按能力匹配……</p>';
+      const wanted = bumpResolveSeq();
+      const current = () => body.isConnected && !signal?.aborted && wanted === getResolveSeq();
+      try {
+        const out = await api.resolveScene(p.scene_key);
+        if (!current()) return;
+        if (!out?.found || out.scene_key !== p.scene_key || out.capability !== p.capability) {
+          throw new Error('场景与当前策略不一致，请刷新后重试。');
+        }
+        body.innerHTML = candidatesMarkup(p, out, changed());
+        body.querySelectorAll('[data-evidence]').forEach(b => b.addEventListener('click', () => {
+          const c = out.candidates[Number(b.dataset.evidence)];
+          closeModal(modal);
+          openModelTarget({ sub: 3, capability: out.capability, backend: c.backend, provider: c.provider, model: c.model_code });
+        }));
+        const sel = tr.querySelector('[data-f=slot]');
+        body.querySelectorAll('[data-use-candidate]').forEach(b => {
+          const option = [...sel.options].find(o => o.value === b.dataset.useCandidate && !o.disabled);
+          if (!option) { b.remove(); return; }
+          b.addEventListener('click', () => {
+            sel.value = option.value;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            closeModal(modal);
+            tr.scrollIntoView({ block: 'center' });
+          });
+        });
+      } catch (err) {
+        if (!current()) return;
+        body.innerHTML = `<p class="t-bad">候选读不到：${escapeHtml(err.message)}</p>`;
+      }
+    });
+  }
 }

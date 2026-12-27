@@ -1,0 +1,120 @@
+/* 同镜候选优先留给画面，参数与计量可在原位展开。 */
+.review-wall-entry { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0 }
+.review-wall-entry [data-wall-status] { color:var(--ink-2); font-size:13px; overflow-wrap:anywhere }
+.review-wall-entry [data-wall-status]:empty,.r4-wall [hidden] { display:none !important }
+.room4.r4-wall {
+  width:min(1940px,97vw); max-height:96dvh; scroll-padding-block:56px 86px;
+  box-sizing:border-box; text-align:left;
+}
+.room4.r4-wall > header { padding:8px 14px }
+.r4-wall .rw-note { font-size:13px; color:var(--ink-2); margin-right:auto }
+.r4-wall .r4-body { padding:0 14px; gap:8px }
+.r4-wall .rw-tools,.r4-wall .rw-tools > div { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.r4-wall .rw-tools { margin:8px 0 0 }
+.r4-wall .rw-tools output { font-variant-numeric:tabular-nums; white-space:nowrap }
+.r4-wall [data-tally] { color:var(--take-signal); font-weight:600 }
+.r4-wall .r4-grid {
+  gap:8px;
+  /* 两排保留工具栏、标记区和同步控制，宽屏下避免底排操作被播放器遮挡。 */
+  --rw-video:clamp(134px,calc(48dvh - 155px),500px);
+}
+.r4-wall .r4-grid article { background:var(--panel-2); padding:5px; border-color:var(--take-border) }
+.r4-wall .r4-grid article[data-current] { box-shadow:inset 0 0 0 2px var(--take-signal) }
+.r4-wall .r4-lens video { height:var(--rw-video) }
+.r4-wall .r4-grid article:nth-last-child(2):first-child video,
+.r4-wall .r4-grid article:nth-child(2):last-child video { height:min(54dvh,29vw) }
+.r4-wall .r4-grid :is(article.r4-grow,article:only-child) .r4-lens video { height:min(60dvh,60vw) }
+.r4-wall .r4-lens > svg {
+  position:absolute; top:8px; right:8px; padding:4px; width:26px; height:26px; border-radius:7px;
+  stroke:var(--asset-white); stroke-width:2; fill:none; background:var(--photo-overlay); box-sizing:border-box;
+}
+.r4-wall .r4-grow .r4-lens > svg { transform:rotate(45deg) }
+.r4-wall .r4-lens:hover { outline:2px solid var(--take-signal) }
+.r4-wall .rw-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:5px; align-items:center; margin-top:5px }
+.r4-wall .r4-info { margin:0 2px; min-width:0; display:block }
+.r4-wall .rw-identity { display:flex; align-items:center; gap:8px; font-size:13px }
+.r4-wall .rw-identity b { font-variant-numeric:tabular-nums }
+.r4-wall .rw-model { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+.r4-wall .rw-state { border-radius:5px; padding:2px 5px; background:var(--panel); color:var(--ink-2); font-size:12px; white-space:nowrap }
+.r4-wall [data-current] .rw-state,.r4-wall [data-rank="首选"] select:first-child,
+.r4-wall [data-view] { color:var(--take-signal); border-color:var(--take-signal); background:var(--take-tint) }
+.r4-wall [data-rank="淘汰"] select:first-child { color:var(--ink-2); border-style:dashed }
+.r4-wall .rw-meta,.r4-wall .r4-info:empty,.r4-wall .r4-transport [role="status"]:empty { display:none }
+.r4-wall .rw-details .rw-meta { display:block; line-height:1.45 }
+.r4-wall .rw-details .rw-actions { grid-template-columns:minmax(0,1fr) }
+.r4-wall .rw-details .rw-model { display:none }
+@media(min-width:1061px) {
+  .r4-wall .r4-grid.rw-details { --rw-video:clamp(110px,calc(48dvh - 211px),450px) }
+}
+.r4-wall .rw-actions :is(.r4-controls,.r4-decide) { display:flex; gap:5px; align-items:center; margin:0 }
+.r4-wall .r4-decide { margin-left:auto }
+.r4-wall .rw-actions :is(.btn,select) { font-size:13px; min-height:32px; padding:4px 7px; white-space:nowrap }
+.r4-wall .r4-grid .r4-info:empty + .r4-controls { grid-column:1/-1; justify-content:center }
+.r4-wall .r4-transport { padding:0 0 calc(8px + env(safe-area-inset-bottom)) }
+.r4-wall .r4-transport input { display:block; margin:0; min-height:24px; cursor:pointer }
+.r4-wall .r4-transport .r4-controls { margin:0 }
+.r4-wall .r4-transport [data-time] { white-space:nowrap }
+.r4-wall .r4-transport [role="status"] { color:var(--take-signal) }
+.r4-wall .r4-transport small { margin-left:auto }
+.r4-wall .rw-empty { padding:24px 10px; text-align:center; font-size:14px }
+.r4-wall .rw-error { margin-top:4px }
+@media(max-width:1190px) {
+  .r4-wall .rw-model,.r4-wall .r4-transport small > span { display:none }
+}
+@media(max-width:1060px) {
+  .r4-wall .rw-actions { grid-template-columns:minmax(0,1fr) }
+  .r4-wall .rw-model { display:block }
+  .r4-wall .r4-grid { --rw-video:min(26vw,clamp(120px,calc(48dvh - 200px),340px)) }
+}
+@media(max-width:900px),(pointer:coarse) {
+  .r4-wall .r4-body :is(.btn, select) { min-height:42px; font-size:14px; padding-inline:6px }
+  .r4-wall .r4-transport input { min-height:32px }
+}
+@media(max-width:900px) {
+  .r4-wall .rw-tools [data-tally],.r4-wall .r4-transport small { display:none }
+  .r4-wall .r4-body { padding-inline:8px }
+}
+@media(max-width:760px) {
+  .room4.r4-wall { width:99vw; max-height:98dvh; scroll-padding-block:56px 123px }
+  .room4.r4-wall > header { padding:4px 8px }
+  .room4.r4-wall h2 { font-size:16px; white-space:nowrap }
+  .r4-wall .rw-note { font-size:12px; text-align:right }
+  .r4-wall .r4-body { padding-inline:5px; gap:5px }
+  .r4-wall .r4-grid { gap:5px }
+  .r4-wall .r4-grid article { padding:3px }
+  .r4-wall .rw-tools { margin:0; gap:5px }
+  .r4-wall .rw-tools > div { gap:4px }
+  .r4-wall .rw-actions .r4-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px }
+  .r4-wall .rw-actions .r4-decide { display:grid; grid-template-columns:auto 1fr; grid-column:1/-1; gap:4px; margin:0 }
+  .r4-wall .rw-actions [data-view] { min-width:50px }
+  .r4-wall .r4-lens > span { top:4px; left:4px; font-size:13px; padding:2px 5px }
+  .r4-wall .r4-lens > svg { top:4px; right:4px; height:20px; width:20px; padding:3px }
+  .r4-wall .rw-actions :is(.btn, select) { font-size:13px; padding-inline:3px }
+  .r4-wall .rw-identity { gap:4px; justify-content:space-between }
+  .r4-wall .rw-model { display:none }
+  .r4-wall .r4-transport { padding-bottom:calc(4px + env(safe-area-inset-bottom)) }
+  .r4-wall .r4-transport .r4-controls { gap:4px; justify-content:space-between }
+  .r4-wall .r4-transport .r4-controls > :is(.btn,select) { flex:1 0 auto }
+}
+@media(max-width:620px) {
+  .r4-wall .rw-tools > div { width:100% }
+  .r4-wall .rw-tools > div :is(.btn,select) { flex:1 }
+  .r4-wall .r4-grid { --rw-video:25vw }
+  .r4-wall .r4-grid article .r4-lens video { height:var(--rw-video) }
+  .r4-wall .r4-grid article:nth-last-child(2):first-child video,
+  .r4-wall .r4-grid article:nth-child(2):last-child video { height:31vw }
+  .r4-wall .r4-transport [data-time] { font-size:12px }
+}
+@media(max-width:378px) {
+  .r4-wall .rw-actions :is(.btn, select),.r4-wall .rw-tools :is(.btn, select) { padding-inline:2px; font-size:12px }
+  .r4-wall .rw-identity { font-size:12px }
+  .r4-wall .r4-grid .r4-controls .r4-decide { grid-template-columns:auto minmax(0,1fr) }
+  .r4-wall .rw-note { max-width:7em; line-height:1.25 }
+}
+@media(max-height:500px) {
+  .room4.r4-wall { scroll-padding-block:6px 92px }
+  .room4.r4-wall > header { position:relative }
+  .r4-wall .rw-actions .r4-controls { display:flex; justify-content:space-between; flex-wrap:wrap }
+  .r4-wall .rw-actions .r4-decide { flex:1 }
+  .r4-wall .r4-grid { --rw-video:38dvh }
+}

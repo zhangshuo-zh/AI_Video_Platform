@@ -5,6 +5,7 @@ import { mediaThumb } from '../ui/collection.js';
 import { frameUrl } from '../ui/media-url.js';
 import { openImageGallery } from '../ui/image-gallery.js';
 import { canChangeAsset } from '../views/asset-readiness.js';
+import { sourceButton } from '../views/asset-sources.js';
 import { taskButton } from './asset-tasks.js';
 import { progressTrack } from './stage-progress.js';
 
@@ -55,6 +56,7 @@ export function catalogCard(a, { list, batch, checked, icon }) {
     </div>
     <footer class="asset-foot"><span class="t-dim">关联 ${a.ref_shot_count} 镜</span>
       ${batch ? (!canEdit || a.ref_shot_count ? '<small>删除受保护</small>' : '') : `
+      ${sourceButton(a)}
       <button class="btn xs" type="button" data-inspect-asset="${a.id}"
         aria-expanded="false" aria-controls="asset-inspector">参考与形态</button>
       ${a.project_id===store.currentId && store.can('system:config') ? `<button type="button" class="btn xs" data-train-asset="${a.id}">训练 LoRA</button>`:''}

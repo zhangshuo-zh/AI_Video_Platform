@@ -1,0 +1,75 @@
+/* 单镜配置与选镜。沿用放映室的配色，参考帧按原始比例展示。 */
+.swi-box,.swi-ready { padding:14px 16px; min-width:0; overflow-wrap:anywhere; font-size:13px; }
+.swi-box { display:grid; gap:10px; }
+.shot-desk > .swi-box { border-radius:var(--r-card); border:1px solid var(--line); background:var(--panel); margin:8px 0 12px; }
+.swi-side .swi-box { border-block:1px solid var(--line); }
+.swi-side .cut-tools { border:0; }
+.swi-row,.swi-links { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
+.swi-row h2 { font-size:16px; margin:0; color:var(--ink); }
+.swi-row > span { font-size:12px; color:var(--ink-2); }
+.swi-row .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.swi-row > :last-child { margin-left:auto; }
+.swi-row [data-asset] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent-line);
+  max-width:36%; display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.swi-frames { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.swi-frame,.swi-grid > button { text-align:left; min-width:0; cursor:pointer; overflow:hidden; color:var(--ink);
+  border:1px solid var(--line); background:var(--panel); padding:0; font:inherit; border-radius:10px; }
+.swi-frame,.swi-cover { display:block; position:relative; isolation:isolate; }
+.swi-frame:hover,.swi-grid > button:hover { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent-line); }
+.swi-art { display:grid; place-items:center; background:var(--panel-2); font-size:12px; color:var(--ink-2);
+  aspect-ratio:2/1; min-height:75px; width:100%; max-height:180px; overflow:hidden; }
+.swi-art img { position:absolute; inset:0; background:#0b1013; width:100%; height:100%; object-fit:contain; }
+.swi-frames .swi-art { aspect-ratio:16/9; }
+.swi-frame b,.swi-frame small,.swi-cover b,.swi-cover small { position:absolute; left:6px; top:6px; padding:2px 7px;
+  font-size:12px; background:#0a181ecc; font-weight:600; border-radius:5px; color:white; }
+.swi-frame small,.swi-cover small { left:auto; right:6px; top:auto; bottom:6px; }
+.swi-cover b { font-size:15px; font-variant-numeric:tabular-nums; }
+.swi-frame:hover small { background:var(--accent); color:var(--accent-fg); }
+.swi-links .btn { flex:1 0 auto; min-height:33px; justify-content:center; }
+.swi-box .swi-prompt { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
+  overflow:hidden; font-size:14px; line-height:1.65; margin:-6px 0 2px; color:var(--ink-2); }
+.swi-ready .kv-grid { gap:6px; }
+.swi-ready .kv { display:flex; align-items:baseline; gap:10px; }
+.swi-ready .kv dt { flex:none; }
+.swi-ready .kv dd { margin:0; min-width:0; }
+.swi-ready .note { margin:8px 0 0; font-size:12px; }
+.swi-picker .swi-row,#sw-history { margin-block:12px; gap:12px; }
+.swi-picker input[type=search] { flex:1 1 200px; max-width:500px; min-width:0; }
+.swi-picker label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+.swi-picker .swi-grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr)); }
+.swi-grid > button { display:flex; flex-direction:column; gap:8px; padding-bottom:12px; border-radius:14px; }
+.swi-grid [hidden] { display:none; }
+.swi-grid strong,.swi-grid > button > span:last-child { padding-inline:12px; overflow-wrap:anywhere; }
+.swi-grid strong { font-size:15px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.swi-grid > button > span:last-child { font-size:13px; color:var(--ink-2); margin-top:auto; }
+.swi-cover { width:100%; }
+.swi-cover .swi-art { aspect-ratio:16/9; }
+.swi-plan-input { margin-block:10px; font-weight:600; color:var(--accent); }
+.swi-recipe summary { cursor:pointer; font-weight:600; }
+.swi-recipe pre { font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px;
+  background:var(--panel-2); max-height:40vh; overflow:auto; }
+.swi-toggle { color:var(--accent); border-color:var(--accent-line); }
+@media (max-width:960px) {
+  .shot-desk .sd-head { flex-wrap:wrap; gap:6px; }
+  .shot-desk .swi-toggle { margin-inline-start:auto; min-height:40px; }
+  .shot-desk > #sw-create { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .swi-box,.swi-ready { padding:12px; }
+  .swi-box .btn,.swi-picker .btn { min-height:40px; }
+  .swi-box .swi-frames { gap:7px; }
+  .swi-box .swi-prompt { -webkit-line-clamp:4; }
+}
+@media (min-width:680px) {
+  .shot-desk > .swi-box { grid-template-columns:minmax(210px, .9fr) minmax(0, 1.1fr); column-gap:16px; }
+  .shot-desk > .swi-box > :first-child { grid-column:1 / -1; }
+  .shot-desk > .swi-box .swi-frames { grid-row:2 / span 6; align-self:start; }
+  .shot-desk > .swi-box .swi-frames button { align-self:start; }
+}
+@media (min-width:1900px) {
+  .swi-box { gap:14px; font-size:15px; }
+  .swi-box .btn { min-height:35px; font-size:14px; }
+  .swi-box .swi-prompt { font-size:16px; -webkit-line-clamp:6; }
+  .swi-ready { font-size:15px; }
+}
+.swi-ready > .card-head { padding:0 0 8px; min-height:0; border:0; }
+.swi-ready > .card-head h2 { font-size:14px; }
+.swi-side .swi-ready { padding-block:10px; }

@@ -22,7 +22,8 @@ from config import (FFMPEG_BIN, COMPOSE_CRF, COMPOSE_INTERPOLATE, COMPOSE_PRESET
 from jobfiles import resolve_artifact, resolve_subtitle
 from runners import RunSpec, RunnerUnavailable
 
-from composition import incremental, interpolate, validators
+from composition import incremental, interpolate, packets, validators
+from composition.aac import AAC_ENCODER
 from composition.encoding import audio_args, concat_line, snapshot_digest, video_codec, video_filters
 from composition.lip_sync import LipSyncInvalid, resolve_lip_sync_inputs
 from composition.timing import placements
@@ -54,7 +55,7 @@ def _build_lip_sync(job, params: dict, outputs: Path, ffmpeg: str) -> RunSpec:
             "-map", "0:v:0", "-map", "1:a:0",
             "-c:v", "libx264", "-preset", COMPOSE_PRESET,
             "-crf", str(COMPOSE_CRF), "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-shortest", str(out_mp4),
+            *AAC_ENCODER, "-shortest", str(out_mp4),
         ]
         expected: dict = {"audio": True, "format": "mp4"}
         source_kind = "video"
@@ -69,7 +70,7 @@ def _build_lip_sync(job, params: dict, outputs: Path, ffmpeg: str) -> RunSpec:
             "-preset", COMPOSE_PRESET, "-crf", str(COMPOSE_CRF),
             "-pix_fmt", "yuv420p",
             "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2",
-            "-c:a", "aac", "-shortest", str(out_mp4),
+            *AAC_ENCODER, "-shortest", str(out_mp4),
         ]
         expected = {"width": 1280, "height": 720, "audio": True, "format": "mp4"}
         source_kind = "image"
@@ -317,6 +318,13 @@ def post_check(spec: RunSpec) -> dict:
             f"合成结果的平均帧率是 {got_fps or '读不出来'}，要求 {want_fps}；"
             + ("补帧那一道没生效" if spec.meta.get("interp") else "编码帧率不对"))
     info = {**info, "avg_fps": got_fps, "frames": got_frames}
+    # 增量分支已经对拼接结果逐包核对。历史成片读取和对口型预览不走新输出门禁。
+    if (spec.meta.get("mode") == "standard" and expected.get("audio")
+            and (spec.meta.get("render") or {}).get("mode") != "incremental"):
+        try:
+            packets.check_audio_clock(spec.expected[0])
+        except packets.UnsafeCut as exc:
+            raise MediaInvalid(f"合成结果没通过验收：{exc}") from exc
     # 排队期间和 FFmpeg 运行期间均可能改判或换文件。回执写入前再确认这一版仍可交付。
     if spec.meta.get("composition_id"):
         from repositories.compositions import compositions

@@ -1,18 +1,50 @@
 /** 后端接口薄封装：前端只认这些函数，不直接拼 URL。 */
 
+// 只取公开提示字段，不把校验响应中的 input、ctx 或代理错误页面展示给用户。
+const fieldNames = {
+  name: '名称', title: '标题', params: '参数', prompt: '提示词', duration: '时长',
+  project_id: '项目', episode_id: '分集', shot_id: '镜头', model_code: '模型',
+  username: '用户名', password: '密码', file: '文件',
+};
+
+function publicDetail(value, depth = 0) {
+  if (depth > 4 || !value) return '';
+  if (typeof value === 'string') {
+    const s = value.trim();
+    if (/^(?:[<{\[]|Traceback|Internal Server Error$|Bad Gateway$|Service Unavailable$|Not Found$|Forbidden$|Unauthorized$)|<\/?(?:html|body|script)\b|\n\s*File "/i.test(s)) return '';
+    return s;
+  }
+  if (Array.isArray(value)) {
+    const messages = value.slice(0, 3).map(item => publicDetail(item, depth + 1)).filter(Boolean);
+    return [...new Set(messages)].join('；');
+  }
+  if (typeof value !== 'object') return '';
+  const field = Array.isArray(value.loc) ? value.loc.at(-1) : null;
+  const label = Object.hasOwn(fieldNames, field) ? fieldNames[field] : '';
+  const msg = value.type === 'missing' || value.msg === 'Field required'
+    ? '请填写必填项' : publicDetail(value.detail ?? value.message ?? value.msg, depth + 1);
+  return msg && label ? `${label}：${msg}` : msg;
+}
+
+const fallback = {
+  401: '身份验证未通过，请重新登录。', 403: '当前账号无法执行这项操作。',
+  404: '没有找到这条记录。', 409: '内容有变化，请核对最新版本。',
+  422: '请检查必填项和参数格式。', 429: '请求过于频繁，请稍后再试。',
+};
+const verifyWrite = '请先核对操作结果，避免重复提交。';
+
 async function toJson(res) {
   const text = await res.text();
   if (!res.ok) {
-    // 后端的 detail 是给人看的一句话，优先用它；解析不了才退回原始文本。
-    // 状态码挂在 error 上：登录闸门要靠 401 区分"没登录"和"登录失败"。
-    let detail = text;
-    try { detail = JSON.parse(text).detail ?? text; } catch { /* 不是 JSON 就原样 */ }
-    const err = new Error(detail);
+    let payload = text;
+    try { payload = JSON.parse(text); } catch { /* 兼容纯文本错误 */ }
+    const detail = publicDetail(payload);
+    const err = new Error(detail || fallback[res.status] || (res.status >= 500
+      ? '服务暂时不可用，请稍后重试。' : '请求未完成，请检查输入内容。'));
     err.status = res.status;
     // 401 的统一出口：会话过期（默认 12 小时）时人往往正在填一个表单，
     // 原来只有启动那一次会认 401，之后每个操作都只弹一句"失败：未登录"，
     // 既没地方重登、也解释不了为什么突然干不了活。
-    // 登录接口自己的 401 是"口令错了"，不能拿它去挂过期闸门。
     // 登录接口自己的 401 是「口令错了」，不能拿它去挂过期闸门。
     //
     // 原来这里靠 `/\/api\/auth\/(login|password)$/.test(res.url)` 认端点——
@@ -26,7 +58,8 @@ async function toJson(res) {
     throw err;
   }
   // 204 没有响应体，直接 JSON.parse 会炸
-  return text ? JSON.parse(text) : null;
+  if (!text) return null;
+  return JSON.parse(text);
 }
 
 /* ---------------------------------------------------------------- 请求收敛
@@ -41,7 +74,7 @@ async function toJson(res) {
  *   - 有 body 才加 Content-Type 与 JSON.stringify（DELETE 带不带 body 都支持）；
  *   - 传 undefined 表示「这次没有 body」，传 {} 才是「发一个空对象」——
  *     原来有 3 处 body 是字符串 '{}'（语义就是空对象），统一成 {}；
- *   - toJson 仍是唯一出口，401 闸门、detail 提取、204 空响应那一套一行没动。
+ *   - toJson 统一提取可读的错误信息，并处理 401 闸门与 204 空响应。
  *
  * **对外签名一个字都没变**：api.xxx(...) 的调用方（十几个视图）不用改。
  */
@@ -89,24 +122,39 @@ export async function request(url, init, opts) {
   // 信号是调用方带进来的 ⇒ 中断是它自己的决定（换项目要作废旧请求之类），
   // 不该被包成「请求超时」；只有我们自己加的那个信号才代表超时。
   const lifetime = requestSignal(init?.signal, opts?.timeoutMs ?? TIMEOUT_MS);
+  const write = !!init?.method && !['GET', 'HEAD'].includes(init.method.toUpperCase());
   let res;
   try {
     res = await fetch(url, { ...init, signal: lifetime.signal });
     if (opts?.authEndpoint) res.__authEndpoint = true;
     if (opts?.blob && res.ok) return await res.blob();
+    if (opts?.text && res.ok) return await res.text();
     const payload = await toJson(res);
     return opts?.withTotal
       ? { items: payload, total: Number(res.headers.get('X-Total-Count') || 0) }
       : payload;
   } catch (err) {
     if (err?.name === 'TimeoutError' && lifetime.signal.reason !== init?.signal?.reason) {
-      const out = new Error(`请求超时（${(opts?.timeoutMs ?? TIMEOUT_MS) / 1000} 秒没有响应），后端可能仍在处理`);
+      const out = new Error(`请求超时（${(opts?.timeoutMs ?? TIMEOUT_MS) / 1000} 秒没有响应）。`
+        + (write ? verifyWrite : '请检查连接后重试。'));
       out.status = 0;
-      out.outcomeUnknown = !!(init?.method && !['GET', 'HEAD'].includes(init.method));
+      out.outcomeUnknown = write;
       throw out;
     }
     // 收到成功状态后读取正文也可能中断，服务端已写入的请求仍须沿用原键核实。
-    if ((!res || res.ok || lifetime.signal.aborted) && init?.method && !['GET', 'HEAD'].includes(init.method)) {
+    // 只改变网关错误的提示，不触发业务层的自动补偿。
+    if (write && [502, 503, 504].includes(err?.status)) {
+      err.verifyResult = true;
+      err.message = err.message.replace('，请稍后重试。', '。').replace(/([^。！？])$/, '$1。') + verifyWrite;
+    }
+    if (res?.ok && err instanceof SyntaxError) {
+      err = new Error('服务返回的数据格式异常。' + (write ? verifyWrite : '请检查连接后重试。'));
+    }
+    if (!lifetime.signal.aborted && err instanceof TypeError && (!res || res.ok)) {
+      const reason = navigator.onLine === false ? '当前处于离线状态。' : '与服务的连接中断。';
+      err = Object.assign(new Error(reason + (write ? verifyWrite : '请检查连接后重试。')), { status: 0 });
+    }
+    if ((!res || res.ok || lifetime.signal.aborted) && write) {
       if (err && typeof err === 'object') err.outcomeUnknown = true;
     }
     throw err;
@@ -156,19 +204,25 @@ export const api = {
   batchDeleteProjects: (ids, confirm) => send('POST', '/api/projects/batch-delete', { ids, confirm }),
 
   // 用户与角色（系统设置 · 用户与角色页）
-  users: () => get('/api/users'),
-  roles: () => get('/api/roles'),
-  permissions: () => get('/api/permissions'),
+  users: (opts) => get('/api/users', opts),
+  roles: (opts) => get('/api/roles', opts),
+  permissions: (opts) => get('/api/permissions', opts),
   createUser: (body) => send('POST', '/api/users', body),
   updateUser: (id, body) => send('PATCH', `/api/users/${id}`, body),
-  setUserRoles: (id, roles) => send('PUT', `/api/users/${id}/roles`, { roles }),
+  setUserRoles: (id, roles, expected_roles) => send('PUT', `/api/users/${id}/roles`, { roles, expected_roles }),
   resetUserPassword: (id, newPassword) => send('POST', `/api/users/${id}/password`, { new_password: newPassword }),
-  setRolePermissions: (id, permissions) => send('PUT', `/api/roles/${id}/permissions`, { permissions }),
+  setRolePermissions: (id, permissions, expected_permissions) => send('PUT', `/api/roles/${id}/permissions`, { permissions, expected_permissions }),
   deleteUser: (id, body) => send('DELETE', `/api/users/${id}`, body),
 
+  settingsBackups: opts => get('/api/system/backups', opts),
+  createDatabaseSnapshot: () => send('POST', '/api/system/backups/database', {}, { timeoutMs: 120000 }),
+  verifyBackup: id => send('POST', `/api/system/backups/${encodeURIComponent(id)}/verify`, {}, { timeoutMs: 120000 }),
+  settingsOperations: (source, before, opts) =>
+    get(`/api/system/operations?source=${source}${before ? '&before_id=' + before : ''}`, opts),
+
   // 项目协作人（只有所有人与管理员能读写这张名单）
-  memberCandidates: () => get('/api/member-candidates'),
-  projectMembers: (id) => get(`/api/projects/${id}/members`),
+  memberCandidates: (opts) => get('/api/member-candidates', opts),
+  projectMembers: (id, opts) => get(`/api/projects/${id}/members`, opts),
   addProjectMember: (id, userId) => send('POST', `/api/projects/${id}/members`, { user_id: userId }),
   removeProjectMember: (id, userId) => send('DELETE', `/api/projects/${id}/members/${userId}`),
   // 转移所有权。规则在后端：接手人要启用且层级不高于发起人（v0.81 起不必先是协作人），交完自己降为协作人
@@ -237,29 +291,26 @@ export const api = {
   retryJob: (id, opts = {}) => send('POST', `/api/jobs/${id}/retry${opts.confirmUncertain ? '?confirm_uncertain=true' : ''}`),
   // 重试前那一屏：只读，不创建任何东西。云端重试会多一笔预计计费，
   // 所以界面先拿这份预览弹确认，人看清"会继承什么、可能再花多少"再点。
-  retryPreview: (id) => get(`/api/jobs/${id}/retry-preview`),
+  retryPreview: (id, opts) => get(`/api/jobs/${id}/retry-preview`, opts),
   // 人工核对一条待核对的云端作业。decision：succeeded／failed 必须带实际金额，
   // pending 只留备注。不重新提交、不改提示词与参数快照。
   reconcileJob: (id, body) => send('POST', `/api/jobs/${id}/reconcile`, body),
   // 把一条云端作业显式送进"待核对"。供应商说成功、产物却打不开时用——
   // 那笔钱可能已经花了，先挂起来核对，比让系统替人决定重试更安全。
   markAttention: (id, reason) => send('POST', `/api/jobs/${id}/attention`, { reason }),
-  jobLogs: (id) => get(`/api/jobs/${id}/logs`),
+  jobLogs: (id, opts) => get(`/api/jobs/${id}/logs`, opts),
   jobArtifacts: (id, opts) => get(`/api/jobs/${id}/artifacts`, opts),
   // §14 异常目录在这一条作业上的诊断。单独一个请求而不是塞进详情：
   // 队列页每次刷几十行，七项解释只在点开这一条时要用。
-  jobDiagnosis: (id) => get(`/api/jobs/${id}/diagnosis`),
+  jobDiagnosis: (id, opts) => get(`/api/jobs/${id}/diagnosis`, opts),
   // 产物走浏览器直连（图片/视频能直接预览）；它不是 JSON，不能过 toJson
   jobArtifactUrl: (id, index) => `/api/jobs/${id}/artifacts/${index}`,
   jobCosts: (projectId, opts) => get('/api/jobs/costs'
     + (projectId ? `?project_id=${projectId}` : ''), opts),
   providerOptions: (opts = {}) => get('/api/providers/available'
     + (opts?.includeUnregistered ? '?include_unregistered=true' : ''), opts),
-  fetchFileBlob: async (url) => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('无法读取原参考图');
-    return await res.blob();
-  },
+  fetchFileBlob: (url, signal) => request(url, { signal }, { blob: true, timeoutMs: 60000 }),
+  artifactText: (url, signal) => request(url, { signal }, { text: true }),
   generationProfiles: (projectId, capability) => get('/api/generation-profiles?'
     + new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}),
       ...(capability ? { capability } : {}) })),
@@ -268,9 +319,9 @@ export const api = {
   deleteGenerationProfile: (id) => send('DELETE', `/api/generation-profiles/${id}`),
 
   // 模型双轨配置：读全部、整批写回
-  providers: () => get('/api/providers'),
-  providerManifest: () => get('/api/providers/manifest'),
-  currentProviders: () => get('/api/providers/current'),
+  providers: (opts) => get('/api/providers', opts),
+  providerManifest: (opts) => get('/api/providers/manifest', opts),
+  currentProviders: (opts) => get('/api/providers/current', opts),
   saveProviders: (rows) => send('PUT', '/api/providers', rows),
   // 模型验证（P0）：四种出处（环境检查／模拟／真实调用／目标机）各记各的，
   // 谁也不能替谁升级。历史单独一张表，只追加不改。
@@ -284,18 +335,19 @@ export const api = {
     return get(`/api/providers/validations/options?${params}`);
   },
   providerValidations: async (limit = 50, beforeId = null,
-    { kind = '', state = '', onlyBad = false, provider = '', model = '', dateFrom = '', dateTo = '' } = {}) => {
+    { kind = '', state = '', onlyBad = false, capability = '', backend = '',
+      provider = '', model = '', dateFrom = '', dateTo = '', signal } = {}) => {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (beforeId) qs.set('before_id', String(beforeId));
     if (kind) qs.set('kind', String(kind));
     if (state) qs.set('state', String(state));
     if (onlyBad) qs.set('only_bad', 'true');
-    for (const [key, value] of Object.entries({ provider, model, date_from: dateFrom, date_to: dateTo })) {
+    for (const [key, value] of Object.entries({ capability, backend, provider, model, date_from: dateFrom, date_to: dateTo })) {
       if (value) qs.set(key, value);
     }
     // 这一条**不能走 get()**：它要读完响应头再走 toJson，
     // 而 get() 已经把 body 解析成对象返回了（headers 拿不到）。
-    return request(`/api/providers/validations?${qs}`, undefined, { withTotal: true });
+    return request(`/api/providers/validations?${qs}`, { signal }, { withTotal: true });
   },
   // 环境检查：不发网络、不加载权重，所以永远不能替代真实调用验证。
   validateProvider: (body) => send('POST', '/api/providers/validate', body),
@@ -304,10 +356,10 @@ export const api = {
 
   // 模型中心（0035）：登记层与策略层。
   // 目录是"清单 × 登记"的联表，所以只有这一个读接口就够——前端不再自己拼第二套口径。
-  models: () => get('/api/models'),
+  models: (opts) => get('/api/models', opts),
   modelWorkspace: (projectId, opts) => get('/api/models/workspace' +
     (projectId ? '?project_id=' + encodeURIComponent(projectId) : ''), opts),
-  modelStats: () => get('/api/models/stats'),
+  modelStats: (opts) => get('/api/models/stats', opts),
   // 现查服务型引擎：`GET /api/models` 不出网（打开页面不该被一台卡住的服务拖住），
   // 所以"这一档到底连不连得上"有一个显式入口。fresh=1 绕过 15 秒缓存。
   probeModels: (fresh) => send('POST', `/api/models/probe?fresh=${fresh ? 1 : 0}`),
@@ -318,19 +370,19 @@ export const api = {
   // 别再往 URL 里塞中文口令——那个字面量会变成协议的一部分，改文案就改接口。
   removeModel: (id) => send('DELETE', `/api/models/${id}?confirm=1`),
   checkModel: (id) => send('POST', `/api/models/${id}/check`),
-  modelPolicies: () => get('/api/model-policies'),
+  modelPolicies: (opts) => get('/api/model-policies', opts),
   saveModelPolicies: (rows) => send('PUT', '/api/model-policies', rows),
   // 场景候选：只读、登录即可。返回里带 auto_switch=false——备用轨不会自动顶上。
   resolveScene: (key) => get(`/api/model-policies/resolve/${encodeURIComponent(key)}`),
   // 场景骨架（九个任务场景的只读清单）。801b2c9 把 api.js 收敛成 get/send 出口时
   // 漏了这个方法名，generate.js 调用时同步抛 TypeError，提交弹窗的场景/路线/槽位
   // 三个下拉一起空掉——test_infra 的"方法名一致性"守卫就是为钉住这类漏口子而加。
-  modelScenes: () => get('/api/model-policies/scenes'),
+  modelScenes: (opts) => get('/api/model-policies/scenes', opts),
 
   // 引擎实例（0040）：这一族管的是"这一档引擎在哪个端点"，不是"跑了什么模型"。
   // 后端从 W-B 起就有这五个口子，但界面一直没接——于是 `engines.probe()` 只能对着
   // "还没有登记启用中的引擎实例"这句提示干瞪眼，而人没有办法在界面里加一条端点。
-  engines: () => get('/api/engines'),
+  engines: (opts) => get('/api/engines', opts),
   comfyuiInstances: () => get('/api/engines/comfyui/instances'),
   comfyuiCheckpoints: (instanceId = null) => get(
     instanceId
@@ -360,7 +412,7 @@ export const api = {
   //   1. 保存成功后**立刻清空输入框**，不回填、不缓存、不进 localStorage；
   //   2. 读回来只有指纹（sha256 前 8 位）与长度，页面绝不显示明文；
   //   3. 环境变量优先——库里的值不生效时要说清，否则人会以为保存失败。
-  secretValues: () => get('/api/secret-values'),
+  secretValues: (opts) => get('/api/secret-values', opts),
   saveSecretValue: (envName, value) => send('PUT',
     `/api/secret-values/${encodeURIComponent(envName)}`, { value }),
   deleteSecretValue: (envName) => send('DELETE',
@@ -369,7 +421,7 @@ export const api = {
   // 后端用 fresh=true（绕过 15 秒缓存）：人刚 export 完新 key 就来点，
   // 拿到旧结论会以为没生效。
   testSecret: (provider) => send('POST', `/api/secrets/${encodeURIComponent(provider)}/test`),
-  runtimePaths: () => get('/api/runtime-paths'),
+  runtimePaths: (opts) => get('/api/runtime-paths', opts),
   saveRuntimePath: (envName, path) =>
     send('PUT', `/api/runtime-paths/${encodeURIComponent(envName)}`, { path: path || '' }),
   // 探测历史（0042）：只追加不改，最新在前。卡面只摆最近一条，这里是给它后面
@@ -388,23 +440,24 @@ export const api = {
   chatgptGenerate: (body) => send('POST', '/api/agent/chatgpt/drafts', body),
   chatgptDraft: (id) => get('/api/agent/chatgpt/drafts/' + id),
   chatgptAccept: (id) => send('POST', '/api/agent/chatgpt/drafts/' + id + '/accept', {}),
-  agentOverview: () => get('/api/agent/overview'),
-  agentConfigs: () => get('/api/agent/configs'),
-  agentTools: () => get('/api/agent/tools'),
-  agentPlanOptions: (qs) => get(`/api/agent/plan-options?${qs}`),
-  agentRuns: (pid) => get(`/api/agent/runs?project_id=${pid}`),
-  agentRun: (id) => get(`/api/agent/runs/${id}`),
+  agentOverview: ({ summary, ...opts } = {}) => get('/api/agent/overview' + (summary ? '?summary=true' : ''), opts),
+  agentConfigs: (opts) => get('/api/agent/configs', opts),
+  agentTools: (opts) => get('/api/agent/tools', opts),
+  agentPlanOptions: (qs, opts) => get(`/api/agent/plan-options?${qs}`, opts),
+  agentRuns: (pid, { beforeId, ...opts } = {}) => get(`/api/agent/runs?project_id=${pid}` + (beforeId ? `&before_id=${beforeId}` : ''), opts),
+  agentRun: (id, opts) => get(`/api/agent/runs/${id}`, opts),
   createAgentRun: (body) => send('POST', '/api/agent/runs', body),
   // 暂停／恢复用 POST＋空 body：它们改的是"外生意愿"那两位，不是内容，
   // 用 PATCH 反而会让读代码的人以为还有别的字段可改
   pauseAgentRun: (id) => send('POST', `/api/agent/runs/${id}/pause`),
   resumeAgentRun: (id) => send('POST', `/api/agent/runs/${id}/resume`),
   cancelAgentRun: (id, reason) => send('POST', `/api/agent/runs/${id}/cancel?reason=${encodeURIComponent(reason || '')}`),
-  agentPending: () => get('/api/agent/pending'),
+  agentPending: ({ beforeId, ...opts } = {}) => get('/api/agent/pending' + (beforeId ? `?before_id=${beforeId}` : ''), opts),
   agentStepReview: (id) => get(`/api/agent-steps/${id}/review`),
   // 审核中心那一栏（动作审批）读它：签字写口在审核中心，智能体中心只显示状态
-  agentActionReviews: (pid) =>
-    get(`/api/projects/${pid}/agent-action-reviews`),
+  agentActionReviews: (pid, before, single = false) =>
+    get(`/api/projects/${pid}/agent-action-reviews` +
+      (before ? `?before_id=${before}${single ? '&limit=1' : ''}` : '')),
   signAgentStep: (id, body) => send('POST', `/api/agent-steps/${id}/review-sign`, body),
 
   // 创作单元 / 分镜 / 资产
@@ -456,8 +509,8 @@ export const api = {
   // 拿锁不报错也拿不到就是 held：那是界面要显示的状态，不是要弹的失败
   lockDocument: (id) => send('POST', `/api/documents/${id}/lock`),
   unlockDocument: (id) => send('DELETE', `/api/documents/${id}/lock`),
-  docVersions: (id) => get(`/api/documents/${id}/versions`),
-  docDiff: (id, commit) => get(`/api/documents/${id}/versions/${encodeURIComponent(commit)}/diff`),
+  docVersions: (id, opts) => get(`/api/documents/${id}/versions`, opts),
+  docDiff: (id, commit, opts) => get(`/api/documents/${id}/versions/${encodeURIComponent(commit)}/diff`, opts),
   // 文档 AI（W11）：计价 → 提交 Job → 轮询预览 → 应用。
   // 选择文字一起带上，服务端拿它做偏移的第二重校验（emoji 会让码点与 UTF-16 差一截）。
   docAiOptions: (id, body) => {
@@ -517,24 +570,24 @@ export const api = {
     return get(`/api/projects/${pid}/extract/options?${q}`);
   },
   extractImportFile: (pid, body) => send('POST', `/api/projects/${pid}/extract/import`, body),
-  extractRuns: (pid, docId) => get(`/api/projects/${pid}/extract/runs${docId ? `?doc_id=${docId}` : ''}`),
+  extractRuns: (pid, docId, opts) => get(`/api/projects/${pid}/extract/runs${docId ? `?doc_id=${docId}` : ''}`, opts),
   extractSubmit: (pid, body) => send('POST', `/api/projects/${pid}/extract/runs`, body),
   extractRun: (runId) => get(`/api/extract/runs/${runId}`),
   extractItems: (runId, params = {}) => get(`/api/extract/runs/${runId}/items?` + new URLSearchParams(
       Object.fromEntries(Object.entries(params).filter(([, v]) => v)))),
   extractAccept: (itemId, body = {}) => send('POST', `/api/extract/items/${itemId}/accept`, body),
-  extractMerge: (itemId, assetId) => send('POST', `/api/extract/items/${itemId}/merge`, { asset_id: assetId }),
+  extractMerge: (itemId, assetId, seenVersion) => send('POST', `/api/extract/items/${itemId}/merge`, { asset_id: assetId, seen_version: seenVersion }),
   extractReject: (itemId, reason = '') => send('POST', `/api/extract/items/${itemId}/reject`, { reason }),
   extractMatches: (runId, body, signal) => send('POST', `/api/extract/runs/${runId}/shot-matches`, body, { signal }),
   extractImportShots: (runId, body = {}) => send('POST', `/api/extract/runs/${runId}/import-shots`, body),
 
   // 审核中心（W14）：校验报告按正文版本冻结，签字按锚点落
-  reviewQueue: (pid) => get(`/api/projects/${pid}/reviews`),
+  reviewQueue: (pid, opts) => get(`/api/projects/${pid}/reviews`, opts),
   reviewGate: (docId) => get(`/api/documents/${docId}/review-gate`),
   runReviewGate: (docId) => send('POST', `/api/documents/${docId}/review-gate`),
   reviewSign: (docId, body) => send('POST', `/api/documents/${docId}/review-sign`, body),
   // 产物审核（0025／D1）：审的是一条已成功作业的产物，签字仍只在审核中心落
-  jobReviews: (pid) => get(`/api/projects/${pid}/job-reviews`),
+  jobReviews: (pid, opts) => get(`/api/projects/${pid}/job-reviews`, opts),
   reviewIssues: (jobId, opts) => get(`/api/jobs/${jobId}/review-issues`, opts),
   changeImpact: (eid, signal) => get(`/api/episodes/${eid}/change-impact`, { signal }),
   decideChange: (eid, body) => send('POST', `/api/episodes/${eid}/change-impact`, body),
@@ -562,17 +615,18 @@ export const api = {
   preflight: (pid, episodeId, templateId) => get(`/api/projects/${pid}/preflight?` + new URLSearchParams({
       episode_id: episodeId, ...(templateId ? { template_id: templateId } : {}),
     })),
-  pipelineTemplates: () => get('/api/pipeline/templates'),
+  pipelineTemplates: (opts) => get('/api/pipeline/templates', opts),
   pipelineTemplate: (id) => get(`/api/pipeline/templates/${id}`),
-  pipelineRuns: (pid) => get(`/api/projects/${pid}/pipeline/runs`),
-  pipelineRun: (id) => get(`/api/pipeline/runs/${id}`),
+  pipelineRuns: (pid, opts) => get(`/api/projects/${pid}/pipeline/runs`, opts),
+  pipelineRun: (id, opts) => get(`/api/pipeline/runs/${id}`, opts),
   pipelinePreview: (pid, body) => send('POST', `/api/projects/${pid}/pipeline/preview`, body),
   createPipelineRun: (pid, body) => send('POST', `/api/projects/${pid}/pipeline/runs`, body),
   advancePipelineRun: (id) => send('POST', `/api/pipeline/runs/${id}/advance`),
   pausePipelineRun: (id) => send('POST', `/api/pipeline/runs/${id}/pause`),
   resumePipelineRun: (id) => send('POST', `/api/pipeline/runs/${id}/resume`),
   cancelPipelineRun: (id, reason = '') => send('POST', `/api/pipeline/runs/${id}/cancel`, { reason }),
-  retryPipelineNode: (id) => send('POST', `/api/pipeline/nodes/${id}/retry`),
+  retryPipelineNode: (id, expected_retry_count) =>
+    send('POST', `/api/pipeline/nodes/${id}/retry`, { expected_retry_count }),
 
   // 成片中心（阶段 D）：每次合成是一条普通 Job，版本只增不改
   compositions: (pid, params = {}, opts) => get(`/api/projects/${pid}/compositions?` + new URLSearchParams(
@@ -624,8 +678,8 @@ export const api = {
     `/api/projects/${pid}/composition-subtitles/download?path=${encodeURIComponent(path)}`,
 
   // 整季生产（阶段 E）：一季只是若干条单集运行的排产记录
-  seasons: (pid) => get(`/api/projects/${pid}/seasons`),
-  season: (id) => get(`/api/seasons/${id}`),
+  seasons: (pid, opts) => get(`/api/projects/${pid}/seasons`, opts),
+  season: (id, opts) => get(`/api/seasons/${id}`, opts),
   createSeason: (pid, body) => send('POST', `/api/projects/${pid}/seasons`, body),
   pauseSeason: (id) => send('POST', `/api/seasons/${id}/pause`, {}),
   resumeSeason: (id) => send('POST', `/api/seasons/${id}/resume`, {}),
@@ -666,6 +720,7 @@ export const api = {
   createAsset: (pid, body) => send('POST', `/api/projects/${pid}/assets`, body),
   assetImportInbox: (pid) => send('POST', `/api/projects/${pid}/assets/import-inbox`),
   asset: (id, opts) => get(`/api/assets/${id}`, opts),
+  assetSources: (id, pid, opts) => get(`/api/assets/${id}?source_project_id=${pid}`, opts),
   // 整体提交：名称／类型／简介／提示词／别名／标签／范围一次改完。
   // 同一个字段不留第二个编辑入口，所以没有"只改标签"这种半截接口
   updateAsset: (id, body) => send('PUT', `/api/assets/${id}`, body),
@@ -678,7 +733,7 @@ export const api = {
   assetReferenceUsage: (pid, aid) => get(`/api/projects/${pid}/assets/${aid}/reference-usage`),
   replaceAssetReferences: (pid, aid, body) => send('POST', `/api/projects/${pid}/assets/${aid}/reference-usage`, body),
   characterAppearances: (pid, aid) => get(`/api/projects/${pid}/assets/${aid}/appearances`),
-  assetCandidateReview: (aid, jid) => get(`/api/assets/${aid}/candidate-review/${jid}`),
+  assetCandidateReview: (aid, jid, opts) => get(`/api/assets/${aid}/candidate-review/${jid}`, opts),
   setAssetCandidateReview: (aid, jid, body) => send('PUT', `/api/assets/${aid}/candidate-review/${jid}`, body),
   batchImportAssetCandidates: (aid, body) => send('POST', `/api/assets/${aid}/generated-images/batch`, body),
   assetShots: (id, opts) => get(`/api/assets/${id}/shots`, opts),
@@ -700,6 +755,7 @@ export const api = {
   assetVariants: (id, opts) => get(`/api/assets/${id}/variants`, opts),
   createAssetVariant: (id, body) => send('POST', `/api/assets/${id}/variants`, body),
   updateAssetVariant: (vid, body) => send('PUT', `/api/asset-variants/${vid}`, body),
+  swapAssetVariants: (a, b) => send('PUT', `/api/asset-variants/${a.id}`, {swap_with:b.id, expected_sort_order:a.sort_order, expected_other_sort_order:b.sort_order}),
   // 204 没有响应体，toJson 已经认这个情况（回 null）
   assetVariantImpact: (vid) => get(`/api/asset-variants/${vid}/impact`),
   deleteAssetVariant: (vid, replacement, version) => send('DELETE', `/api/asset-variants/${vid}`
@@ -789,7 +845,7 @@ export const api = {
     ...(pid ? { project_id: String(pid) } : {}),
     ...(once ? { once: '1' } : {}),
   }),
-  systemResources: () => get('/api/system/resources'),
-  systemGcPreview: (pid) => get('/api/system/gc-preview' + (pid ? `?project_id=${encodeURIComponent(pid)}` : '')),
+  systemResources: (opts) => get('/api/system/resources', opts),
+  systemGcPreview: (pid, opts) => get('/api/system/gc-preview' + (pid ? `?project_id=${encodeURIComponent(pid)}` : ''), opts),
   systemGcExecute: (body = {}) => send('POST', '/api/system/gc-execute', body),
 };

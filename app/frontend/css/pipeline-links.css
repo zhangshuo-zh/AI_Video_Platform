@@ -1,0 +1,15 @@
+.pl-links {
+  display:flex;
+  gap:6px;
+  flex-wrap:wrap;
+  align-items:center;
+  margin-block:8px;
+}
+.pl-links .btn { display:inline-flex; align-items:center; gap:6px }
+.pl-links svg { width:16px; height:16px; color:var(--take-signal) }
+#pl-detail[tabindex],#pl-detail [data-pl-key] { scroll-margin-block:76px 30px }
+#gen-drawer [data-return-pipeline] { margin-top:5px }
+@media(max-width:860px) {
+  .pl-links .btn.sm,#gen-drawer [data-return-pipeline],
+  #pl-detail .btn[data-go-generate],#panel-all .project-actions .btn { min-height:40px }
+}

@@ -150,29 +150,23 @@ def list_items(run_id: int, kind: str | None = None, status: str | None = None,
 @router.post("/extract/items/{item_id}/accept", response_model=ExtractionDecisionOut)
 def accept_item(item_id: int, payload: ExtractAcceptIn,
                 user=Depends(require_permission("asset:write"))) -> dict:
-    return _decide(item_id, user, lambda: services.extraction_accept(item_id, payload, user))
+    return _decide(lambda: services.extraction_accept(item_id, payload, user))
 
 
 @router.post("/extract/items/{item_id}/merge", response_model=ExtractionDecisionOut)
 def merge_item(item_id: int, payload: ExtractMergeIn,
                user=Depends(require_permission("asset:write"))) -> dict:
-    # 全局资产只有管理员能改；先把这一道门过掉，再进事务
-    try:
-        access.ensure_asset(payload.asset_id, user, "write")
-    except HTTPException:
-        raise
-    return _decide(item_id, user,
-                   lambda: services.extraction_merge(item_id, payload.asset_id, user))
+    return _decide(lambda: services.extraction_merge(
+        item_id, payload.asset_id, user, seen_version=payload.seen_version))
 
 
 @router.post("/extract/items/{item_id}/reject", response_model=ExtractionDecisionOut)
 def reject_item(item_id: int, payload: ExtractRejectIn,
                 user=Depends(require_permission("doc:write"))) -> dict:
-    return _decide(item_id, user,
-                   lambda: services.extraction_reject(item_id, payload.reason, user))
+    return _decide(lambda: services.extraction_reject(item_id, payload.reason, user))
 
 
-def _decide(item_id: int, user, action) -> dict:
+def _decide(action) -> dict:
     try:
         result = action()
     except services.ExtractMissing as exc:
@@ -181,8 +175,9 @@ def _decide(item_id: int, user, action) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except extraction.ExtractInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    out = {"item": services.extraction_item_view(
-        extraction_runs.get_item(item_id))}
+    out = {"item": services.extraction_item_view(result["item"])}
+    if "variant_id" in result:
+        out["variant_id"] = result["variant_id"]
     if result.get("asset") is not None:
         from models import AssetOut
         out["asset"] = AssetOut.from_row(result["asset"]).model_dump()

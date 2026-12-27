@@ -4,6 +4,44 @@ import json
 from db import get_conn
 
 
+def record_import(image: dict, artifact_index: int) -> None:
+    """与登记新文件复用同一事务，重复追加同一产物的两份拷贝分别记账。"""
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO asset_image_receipt(path, asset_id, variant_id, job_id, artifact_index)
+               VALUES (?, ?, ?, ?, ?)""",
+            (image["path"], image["asset_id"], image["variant_id"], image["source_job_id"], artifact_index),
+        )
+
+
+def current_imports(asset_id: int, project_id: int):
+    """只给当前基础图、形态图返回本项目中有入库凭据的作业。生成目标本身不构成凭据。"""
+    with get_conn() as conn:
+        return conn.execute(
+            """WITH registered(form, path) AS (
+                 SELECT 0, i.value FROM asset a, json_each(a.ref_images) i WHERE a.id=:aid
+                 UNION ALL
+                 SELECT v.id, i.value FROM asset_variant v, json_each(v.ref_images) i WHERE v.asset_id=:aid
+               ), receipts(form, path, job_id, idx) AS (
+                 SELECT coalesce(variant_id, 0), path, job_id, artifact_index
+                   FROM asset_image_receipt WHERE asset_id=:aid
+                 UNION ALL
+                 SELECT variant_key, path, job_id, artifact_index
+                   FROM asset_candidate_import WHERE asset_id=:aid
+                 UNION ALL
+                 SELECT coalesce(b.variant_id, 0), s.imported_path, s.job_id, NULL
+                   FROM asset_generation_batch b JOIN asset_generation_step s ON b.id=s.batch_id
+                  WHERE b.project_id=:pid AND b.asset_id=:aid AND s.status='imported'
+               )
+               SELECT r.path, NULLIF(r.form, 0) AS variant_id, j.id AS job_id,
+                      max(r.idx) AS artifact_index, j.model_code, j.created_at
+                 FROM registered a JOIN receipts r ON r.form=a.form AND r.path=a.path
+                 JOIN job j ON j.id=r.job_id AND j.project_id=:pid AND j.capability='image'
+                GROUP BY r.form, r.path, j.id ORDER BY j.id DESC, artifact_index""",
+            {"aid": asset_id, "pid": project_id},
+        ).fetchall()
+
+
 def review_states(asset_id: int, job_id: int) -> dict[int, str]:
     with get_conn() as conn:
         rows = conn.execute(

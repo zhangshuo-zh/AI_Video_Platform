@@ -10,14 +10,16 @@
  * `onchange`／`fillPicks` 一行都不用改。白天继续用原生控件。
  */
 import { composingKey, escapeHtml } from './util.js';
+import { visualArea, watchVisualArea } from './ui/visual-area.js';
 
 const MARK = 'fvPick';
 let active = null;
 let nextListId = 0;
-const observers = new WeakMap();
+const controls = new WeakMap();
 
 function closeActive() {
   if (!active) return;
+  active.stopWatching();
   active.list.hidden = true;
   active.btn.setAttribute('aria-expanded', 'false');
   active.btn.removeAttribute('aria-activedescendant');
@@ -83,16 +85,67 @@ export function listboxKeys(e, items, index, onMove, onPick) {
   }
 }
 
-// 点外面、滚动、改窗口大小都收起：浮层用 position:fixed，页面一动就会错位。
+// 只滚菜单。scrollIntoView 还可能卷动后方的页面或弹窗，导致触发按钮移位。
+function revealOption(list, option, center = false) {
+  if (!option) return;
+  const item = option.getBoundingClientRect();
+  const box = list.getBoundingClientRect();
+  const top = box.top + list.clientTop;
+  if (center && item.height <= list.clientHeight) {
+    list.scrollTop += item.top - top - (list.clientHeight - item.height) / 2;
+  } else if (item.top < top || item.height > list.clientHeight) list.scrollTop += item.top - top;
+  else if (item.bottom > top + list.clientHeight) list.scrollTop += item.bottom - top - list.clientHeight;
+}
+
+function placeList(area, opening = false) {
+  if (!active) return;
+  const { btn, list } = active;
+  const r = btn.getBoundingClientRect();
+  if (!btn.isConnected || (!opening && (r.top >= area.bottom || r.bottom <= area.top ||
+    r.left >= area.right || r.right <= area.left))) return closeActive();
+  const option = list.querySelector('.hi');
+  const item = option?.getBoundingClientRect();
+  const old = list.getBoundingClientRect();
+  // 用户在菜单内翻找时，不因工具栏变化把他强行拉回原先的选项。
+  const follow = opening || (item && item.top >= old.top && item.bottom <= old.bottom);
+  const scroll = list.scrollTop;
+  const gutter = 8;
+  const available = Math.max(0, area.width - 2 * gutter);
+  const minW = Math.min(Math.round(r.width), available);
+  list.style.minWidth = `${minW}px`;
+  list.style.width = 'max-content';
+  list.style.maxWidth = `${Math.max(minW, Math.min(440, available))}px`;
+  list.style.maxHeight = '';
+  const size = list.getBoundingClientRect();
+  list.style.left = `${Math.max(area.left + gutter, Math.min(r.left, area.right - gutter - size.width))}px`;
+  const below = area.bottom - r.bottom - gutter - 4;
+  const above = r.top - area.top - gutter - 4;
+  // 原方向不够三行且换边能多放一行才翻转，防止地址栏动画让菜单来回跳。
+  const row = list.firstElementChild?.offsetHeight || 0;
+  const current = active.up ? above : below;
+  if (opening || current < row + 2 * gutter ||
+      (current < Math.min(size.height, row * 3) && Math.abs(above - below) >= row)) {
+    active.up = size.height > below && above > below;
+  }
+  const room = Math.max(active.up ? above : below, row + 2 * gutter);
+  const height = Math.max(0, Math.min(size.height, room, area.height - 2 * gutter));
+  const y = active.up ? r.top - height - 4 : r.bottom + 4;
+  list.style.maxHeight = `${height}px`;
+  list.style.top = `${Math.max(area.top + gutter, Math.min(y, area.bottom - gutter - height))}px`;
+  list.scrollTop = scroll;
+  if (follow) revealOption(list, option, opening);
+}
+
+// 页面或父容器滚动时收起，菜单内部滚动和可见视口平移单独处理。
 document.addEventListener('click', (e) => {
   if (!active) return;
   if (active.wrap.contains(e.target) || active.list.contains(e.target)) return;
   closeActive();
 }, true);
 window.addEventListener('scroll', (e) => {
-  if (active && (!(e.target instanceof Node) || !active.list.contains(e.target))) closeActive();
+  if (active && e.target !== window.visualViewport &&
+      (!(e.target instanceof Node) || !active.list.contains(e.target))) closeActive();
 }, true);
-window.addEventListener('resize', closeActive);
 
 export function enhanceSelect(sel) {
   if (!sel || sel.dataset[MARK]) return;
@@ -144,7 +197,6 @@ export function enhanceSelect(sel) {
   // 挂载到所属 dialog（若在原生 top-layer 弹窗内）或 body，避免被 showModal() 遮罩压在下方或受 transform 影响
   const host = sel.closest('dialog') || document.body;
   host.appendChild(list);
-  wrap._fvList = list;
 
   const paint = () => {
     // 高亮项要用 id 被 aria-activedescendant 指认（键盘移动时读屏要念出来）；
@@ -173,13 +225,26 @@ export function enhanceSelect(sel) {
     if (opt?.textContent) btn.title = opt.textContent;
     else btn.removeAttribute('title');
     btn.disabled = sel.disabled;
-    const label = sel.getAttribute('aria-label') || sel.labels?.[0]?.textContent.trim();
-    if (label) btn.setAttribute('aria-label', label);
+    const associated = sel.labels?.[0];
+    const label = sel.getAttribute('aria-label') || (associated?.contains(sel)
+      ? [...associated.childNodes].filter(node => node !== wrap).map(node => node.textContent).join(' ').trim()
+      : associated?.textContent.trim());
+    if (label) btn.setAttribute('aria-label', label + (sel.getAttribute('aria-required') === 'true' ? '（必填）' : ''));
     else btn.removeAttribute('aria-label');
     btn.classList.toggle('is-blank', !sel.value);
     // 有些表单按分支隐藏原生 select（编辑时切成手填），外壳必须跟着藏。
     wrap.hidden = sel.hidden;
-    if (!list.hidden) paint();
+    if (active?.sel === sel) {
+      if (sel.disabled || sel.hidden || !sel.isConnected) { closeActive(); return; }
+      const current = sel.options[active.index];
+      if (!current || current.hidden || current.disabled) {
+        active.index = [...sel.options].findIndex(o => !o.hidden && !o.disabled);
+      }
+      paint();
+      if (active.index < 0) btn.removeAttribute('aria-activedescendant');
+      else btn.setAttribute('aria-activedescendant', `${list.id}-opt-${active.index}`);
+      placeList(visualArea());
+    }
   };
 
   const open = () => {
@@ -191,42 +256,26 @@ export function enhanceSelect(sel) {
     if (initIndex < 0 || sel.options[initIndex]?.hidden || sel.options[initIndex]?.disabled) {
       initIndex = [...sel.options].findIndex((o) => !o.hidden && !o.disabled);
     }
-    active = { sel, btn, list, wrap, index: initIndex };
+    active = { sel, btn, list, wrap, index: initIndex, stopWatching: watchVisualArea(area => placeList(area)) };
     paint();
     if (initIndex >= 0) btn.setAttribute('aria-activedescendant', `${list.id}-opt-${initIndex}`);
     list.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
-    // 先按宽度与方位摆好再量高度：放不下时向上翻。
-    const r = btn.getBoundingClientRect();
-    const gutter = 8;
-    // 列表至少与触发按钮等宽；遇到长模型名（如 ComfyUI Checkpoint）可适当放宽到 440px，避免在菜单里也被截断
-    const maxAllowed = document.documentElement.clientWidth - 2 * gutter;
-    const minW = Math.min(Math.round(r.width), maxAllowed);
-    const maxW = Math.max(minW, Math.min(440, maxAllowed));
-    list.style.minWidth = `${minW}px`;
-    list.style.width = 'max-content';
-    list.style.maxWidth = `${maxW}px`;
-    const actualW = Math.min(maxW, Math.max(minW, Math.round(list.getBoundingClientRect().width)));
-    list.style.left = `${Math.max(gutter, Math.min(r.left, document.documentElement.clientWidth - gutter - actualW))}px`;
-    list.style.maxHeight = '';
-    const below = window.innerHeight - r.bottom - gutter - 4;
-    const above = r.top - gutter - 4;
-    const upwards = list.offsetHeight > below && above > below;
-    list.style.maxHeight = `${Math.max(0, Math.min(list.offsetHeight, upwards ? above : below))}px`;
-    list.style.top = `${upwards ? r.top - list.offsetHeight - 4 : r.bottom + 4}px`;
-
+    placeList(visualArea(), true);
   };
 
+  function choose(index) {
+    closeActive();
+    sel.selectedIndex = index;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    sync();
+    btn.focus({ preventScroll: true });
+  }
   btn.addEventListener('click', open);
   list.addEventListener('click', (e) => {
     const hit = e.target.closest('.fv-pick-opt');
     if (!hit || hit.disabled) return;
-    sel.selectedIndex = Number(hit.dataset.i);
-    // 走原生事件，视图里既有的 onchange／fillPicks 照旧收到。
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    closeActive();
-    sync();
-    btn.focus();
+    choose(Number(hit.dataset.i));
   });
   btn.addEventListener('keydown', (e) => {
     if (composingKey(e)) return;
@@ -244,24 +293,23 @@ export function enhanceSelect(sel) {
       closeActive();
       return;
     }
-    const visibleOpts = [...sel.options].filter((o) => !o.hidden);
-    const visibleIndex = visibleOpts.findIndex((o) => o === sel.options[active.index]);
+    const visibleOpts = [...sel.options].filter(o => !o.hidden);
+    const visibleIndex = visibleOpts.indexOf(sel.options[active.index]);
     const handled = listboxKeys(e, visibleOpts, visibleIndex,
-      (idx) => {
-        const realIdx = [...sel.options].indexOf(visibleOpts[idx]);
-        active.index = realIdx;
-        paint();
-        active.list.querySelector(`[data-i="${realIdx}"]`)?.scrollIntoView({ block: 'nearest' });
-        btn.setAttribute('aria-activedescendant', `${list.id}-opt-${realIdx}`);
+      idx => {
+        // 键盘移动只改变高亮，真实选中项和列表内容均未改变。
+        const previous = list.querySelector('.hi');
+        previous?.classList.remove('hi');
+        previous?.removeAttribute('aria-current');
+        active.index = visibleOpts[idx].index;
+        const next = list.querySelector(`[data-i="${active.index}"]`);
+        if (!next) return;
+        next.classList.add('hi');
+        next.setAttribute('aria-current', 'true');
+        btn.setAttribute('aria-activedescendant', next.id);
+        revealOption(list, next);
       },
-      (idx) => {
-        const realIdx = [...sel.options].indexOf(visibleOpts[idx]);
-        sel.selectedIndex = realIdx;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-        closeActive();
-        sync();
-        btn.focus();
-      });
+      idx => choose(visibleOpts[idx].index));
     if (handled) e.preventDefault();
   });
 
@@ -299,7 +347,7 @@ export function enhanceSelect(sel) {
   syncAccessor('selectedIndex');
 
   const observer = new MutationObserver(sync);
-  observers.set(sel, observer);
+  controls.set(sel, { observer, wrap, list });
   observer.observe(sel, {
     childList: true, subtree: true, attributes: true,
     attributeFilter: ['selected', 'disabled', 'hidden', 'label', 'aria-label'],
@@ -313,23 +361,63 @@ export function applyPicks(root = document) {
   root.querySelectorAll(scope + 'select.ctl:not([data-fv-pick])').forEach(enhanceSelect);
 }
 
+function restoreSelect(sel) {
+  const control = controls.get(sel);
+  if (!control) return;
+  const { observer, wrap, list } = control;
+  if (active?.sel === sel) closeActive();
+  observer.disconnect();
+  controls.delete(sel);
+  list.remove();
+  if (sel.parentNode === wrap) wrap.replaceWith(sel);
+  else wrap.remove();
+  delete sel.value;
+  delete sel.selectedIndex;
+  delete sel.dataset[MARK];
+}
+
 export function restorePicks(root = document) {
   closeActive();
-  root.querySelectorAll('[data-fv-pick]').forEach((sel) => {
-      if (sel.closest('.ui-dialog')) return;
-      observers.get(sel)?.disconnect();
-      observers.delete(sel);
-      const wrap = sel.closest('.fv-pick');
-      if (wrap) {
-        wrap._fvList?.remove();
-        wrap.parentNode.insertBefore(sel, wrap);
-        wrap.remove();
+  root.querySelectorAll('[data-fv-pick]').forEach(sel => {
+    if (!sel.closest('.ui-dialog')) restoreSelect(sel);
+  });
+}
+
+// 浮层位于 body 或 dialog，按钮随视图移除时它不会自动消失。
+// 同一批变更中移动的控件按最终位置处理，避免误拆路由当帧已增强的 select。
+export function watchPicks() {
+  function collect(node, selector, found) {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.matches(selector)) found.add(node);
+    if (node.childElementCount) node.querySelectorAll(selector).forEach(el => found.add(el));
+  }
+  new MutationObserver(records => {
+    const removed = new Set();
+    const added = new Set();
+    for (const record of records) {
+      for (const node of record.removedNodes) collect(node, 'select[data-fv-pick]', removed);
+      for (const node of record.addedNodes) collect(node, 'select.ctl', added);
+    }
+    for (const sel of removed) {
+      const control = controls.get(sel);
+      if (!control) continue;
+      if (sel.parentNode !== control.wrap) restoreSelect(sel);
+      else if (!sel.isConnected) {
+        if (active?.sel === sel) closeActive();
+        control.list.remove();
       }
-      // 切回白天主题时这个 select 要变回"没有额外行为的原生控件"。
-      // 上面那两条实例级访问器必须撤掉：留着它等于把"每次设值都重画一个
-      // 已经被删掉的按钮"带进下一个主题，白跑一遍 sync()。
-      delete sel.value;
-      delete sel.selectedIndex;
-      delete sel.dataset[MARK];
-    });
+    }
+    const night = document.documentElement.dataset.theme === 'night';
+    for (const sel of added) {
+      if (!sel.isConnected) continue;
+      const control = controls.get(sel);
+      if (!night && !sel.closest('.ui-dialog')) {
+        if (control) restoreSelect(sel);
+      } else if (!control) enhanceSelect(sel);
+      else {
+        const host = sel.closest('dialog') || document.body;
+        if (control.list.parentNode !== host) host.appendChild(control.list);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
 }

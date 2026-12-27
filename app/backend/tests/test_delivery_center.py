@@ -210,3 +210,21 @@ def test_failed_database_commit_removes_only_new_package(ready, monkeypatch):
     assert list(original.parent.iterdir()) == [original] and original.read_bytes() == saved
     assert [p["revision"] for p in inspect(c, url)["history"]] == [1]
     assert c.post(url + "/deliveries", json=dict(form, label="补交")).json()["revision"] == 2
+
+
+def test_caption_end_uses_shorter_video_or_container_and_keeps_legacy(film, monkeypatch):
+    c, _, _, url, _ = film
+    original = delivery_media.validators.inspect
+
+    def inspect_with_limits(*args, **kwargs):
+        info = original(*args, **kwargs)
+        if kwargs.get("timings"):
+            info.update(duration_ms=container, video_duration_ms=picture)
+        return info
+
+    monkeypatch.setattr(delivery_media.validators, "inspect", inspect_with_limits)
+    for picture, container, overflow in [(749, 750, True), (750, 749, True), (750, 750, False), (None, 750, False)]:
+        report = c.post(url + "/quality").json()["report"]
+        assert any(f["code"] == "overflow" for f in report["findings"]) is overflow
+        view = inspect(c, url)
+        assert view["caption_source"] == ("invalid" if overflow else "sidecar")

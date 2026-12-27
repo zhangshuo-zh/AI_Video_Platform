@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from image_previews import thumbnail_response
 
 import access
-from job_media import is_splice
+from job_media import is_composition, is_splice
 import pilots
 import error_catalog
 import job_state
@@ -297,13 +297,16 @@ def retry_job(job_id: int, confirm_uncertain: bool = False,
     if row["provider_code"] in ("sd-scripts", "lora-compare"):
         access.recheck_permission(user["id"], "system:config")
         access.ensure(user, row["project_id"], "write")
-    if is_splice(row):
+    if is_splice(row) or is_composition(row):
         access.ensure(user, row["project_id"], "write")
     reason = retry_reason(row)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
     # 新行复制参数快照，原行的日志/耗时/错误一个字段都不动
     try:
+        if is_composition(row):
+            from composition.service import retry_composition
+            return JobOut.from_row(retry_composition(row, user["id"]))
         return JobOut.from_row(jobs.retry(row, user["id"], confirm_uncertain=confirm_uncertain))
     except RetryConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

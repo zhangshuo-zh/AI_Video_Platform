@@ -850,6 +850,8 @@ def test_运行列表批量回显关联作业(as_role, clean_queue, plan_server,
     item = next(row for row in response.json()["items"] if row["id"] == run["id"])
     assert item["steps"][0]["job_id"] == run["plan_job_id"]
     assert item["steps"][0]["job_status"] == "queued"
+    assert item["current_step"]["job_id"] == item["plan_job"]["id"] == run["plan_job_id"]
+    assert item["current_step"]["job_progress"] == item["plan_job"]["progress"]
 
 
 def test_计划建单预校验在事务外且发布与运行绑定同事务(
@@ -908,7 +910,9 @@ def test_智能体成功产物核验保留路径类型(clean_queue, ag_scene):
     with get_conn() as conn:
         conn.execute("UPDATE job SET status = 'succeeded', result_paths_json = ? WHERE id = ?",
                      (json.dumps([jobfiles.relative(artifact)]), job["id"]))
-    _verify_and_succeed(run, step, job_repo.get(job["id"]))
+    assert _verify_and_succeed(run, step, job_repo.get(job["id"]))
+    assert not _verify_and_succeed(run, step, job_repo.get(job["id"]))
+    assert sum(e["event_type"] == "step_succeeded" for e in agent_runs.events(run["id"])) == 1
     verified = agent_runs.step(step["id"])
     assert verified["status"] == "succeeded"
     result = json.loads(verified["result_json"])
@@ -1039,3 +1043,203 @@ def test_expired_agent_execution_fences_late_result(ag_scene, monkeypatch):
     row = agent_runs.step(step["id"])
     assert (row["status"], row["error_code"]) == (STEP_FAILED, "lost")
     assert "step_succeeded" not in [e["event_type"] for e in agent_runs.events(run["id"])]
+
+
+def test_历史与审批都可按游标读到旧记录且插入不会串页(as_role, ag_scene):
+    c = as_role("admin")
+    pid = ag_scene["project_id"]
+
+    def append():
+        run = agent_runs.create({**ag_scene, "goal": GOAL})
+        step = agent_runs.add_step(run["id"], 1, tool_code="asset_register",
+                                   args={}, args_hash="page", risk="formal",
+                                   status=STEP_AWAITING)
+        return run["id"], step["id"]
+
+    from db import transaction
+    with transaction():
+        records = [append() for _ in range(51)]
+    runs = c.get("/api/agent/runs", params={"project_id": pid}).json()
+    pending = c.get(f"/api/projects/{pid}/agent-action-reviews").json()
+    assert len(runs["items"]) == pending["count"] == 50 and pending["total"] == 51
+    assert runs["next_before_id"] == records[1][0]
+    assert pending["next_before_id"] == records[1][1]
+    assert pending["needs_signature"] == 51
+    append()
+    agent_runs.update_step(records[-1][1], {"approval_expires_at": "2000-01-01 00:00:00"})
+    tail = c.get("/api/agent/runs", params={"project_id": pid,
+                                          "before_id": runs["next_before_id"]}).json()
+    assert [r["id"] for r in tail["items"]] == [records[0][0]]
+    assert tail["next_before_id"] is None
+    for url in (f"/api/projects/{pid}/agent-action-reviews", "/api/agent/pending"):
+        page = c.get(url, params={"before_id": pending["next_before_id"]}).json()
+        assert page["total"] == 52 and page["count"] == 1 and page["next_before_id"] is None
+        assert page["needs_signature"] == 51
+        assert page["items"][0]["id"] == records[0][1]
+        assert page["items"][0]["run_id"] == records[0][0]
+
+
+def test_概览先筛可见项目再取事件且精简轮询不读作业(as_role, ag_scene, fresh_project,
+                                              monkeypatch):
+    mine = agent_runs.create({**ag_scene, "goal": GOAL})
+    other = agent_runs.create({"project_id": fresh_project(), "goal": "隐藏任务"})
+    agent_runs.add_event("run_created", run_id=mine["id"])
+    for _ in range(21):
+        agent_runs.add_event("run_created", run_id=other["id"])
+    assert [e["run_id"] for e in agents.overview([ag_scene["project_id"]])["events"]] == [mine["id"]]
+    assert agents.overview([])["events"] == []
+    c = as_role("admin")
+    full = c.get("/api/agent/overview").json()
+    monkeypatch.setattr(agent_runs, "recent_events", lambda *a, **kw: pytest.fail("不应拉取事件"))
+    monkeypatch.setattr(job_repo, "get_many", lambda *a, **kw: pytest.fail("不应拉取作业"))
+    light = c.get("/api/agent/overview?summary=true").json()
+    assert light == {k: full[k] for k in ("counts", "status_labels", "caliber")}
+
+
+def test_签字核对版本并同步运行详情列表和审批队列(as_role, ag_scene):
+    c = as_role("admin")
+    run = agent_runs.create({**ag_scene, "goal": GOAL})
+    step = _add_step(run["id"], "asset_register", {"kind": "character", "name": "旧签字"})
+    agents.tick()
+    url = f"/api/agent-steps/{step['id']}/review"
+    body = {"anchor": "execute", "decision": "returned", "base_version": "old"}
+    assert c.post(url + "-sign", json=body).status_code == 409
+    assert c.get(url).json()["signed"] == []
+    initial = c.get("/api/agent/overview?summary=true").json()["counts"]
+    assert initial["awaiting_approval"] == initial["needs_signature"] == 1
+    body["base_version"] = step["args_hash"]
+    receipt = c.post(url + "-sign", json=body).json()
+    assert "退回" in receipt["note"] and "批准已记下" not in receipt["note"]
+    detail = c.get(url).json()
+    assert detail["decision"] == detail["step"]["decision"] == "returned"
+    pid = ag_scene["project_id"]
+    row = c.get("/api/agent/runs", params={"project_id": pid}).json()["items"][0]
+    queue = c.get(f"/api/projects/{pid}/agent-action-reviews").json()
+    counts = c.get("/api/agent/overview?summary=true").json()["counts"]
+    assert queue["total"] == counts["awaiting_approval"] == 1
+    assert queue["needs_signature"] == counts["needs_signature"] == 0
+    pending = queue["items"][0]
+    assert pending["decision"] == row["current_step"]["decision"] == "returned"
+    assert row["steps"][0]["decision"] == "returned" and row["current_step"]["id"] == step["id"]
+    assert row["step_counts"] == {"awaiting_approval": 1}
+    assert row["id"] == pending["run_id"] == detail["step"]["run_id"] == run["id"]
+
+
+def test_过期后即使还没到下一拍也拒签且不虚报完成(as_role, ag_scene):
+    c = as_role("admin")
+    run = agent_runs.create({**ag_scene, "goal": GOAL})
+    step = _add_step(run["id"], "asset_register", {"kind": "character", "name": "已过期"})
+    agents.tick()
+    agent_runs.update_step(step["id"], {"approval_expires_at": "2000-01-01 00:00:00"})
+    url = f"/api/agent-steps/{step['id']}/review"
+    assert c.post(url + "-sign", json={"anchor": "execute", "decision": "approved"}).status_code == 409
+    detail = c.get(url).json()
+    assert detail["approval_expired"] and detail["signed"] == []
+    queue = c.get("/api/agent/pending").json()
+    assert queue["total"] == 1 and queue["needs_signature"] == 0
+    agents.tick()
+    path = f"/api/agent/runs/{run['id']}"
+    result = c.get(path).json()
+    assert result["status"] == "failed" and result["failure"]["code"] == "approval_expired"
+    assert result["current_step"] is None
+    for control in ("pause", "resume", "cancel"):
+        assert c.post(path + "/" + control).status_code == 409
+    assert c.get(path).json()["status"] == "failed"
+
+    # 人已签、worker 已接收，但在实际领取前被暂停，也不能跨过截止时间。
+    other = agent_runs.create({**ag_scene, "goal": GOAL})
+    waiting = _add_step(other["id"], "asset_register", {"kind": "character", "name": "迟到的执行"})
+    agents.tick()
+    signed = c.post(f"/api/agent-steps/{waiting['id']}/review-sign",
+                    json={"anchor": "execute", "decision": "approved"})
+    assert signed.status_code == 200
+    assert agents._advance(other, agent_runs.step(waiting["id"]))
+    assert agent_runs.step(waiting["id"])["status"] == "approved"
+    agent_runs.set_will(other["id"], paused=True)
+    agent_runs.update_step(waiting["id"], {"approval_expires_at": "2000-01-01 00:00:00"})
+    agents.tick()
+    agent_runs.set_will(other["id"], paused=False)
+    agents.tick()
+    assert agent_runs.step(waiting["id"])["status"] == "expired"
+    assert not assets.exists_name(ag_scene["project_id"], "character", "迟到的执行")
+
+
+def test_暂停优先于规划和待审批且重复控制不重复记事件(as_role, ag_scene):
+    c = as_role("admin")
+    run = agent_runs.create({**ag_scene, "goal": GOAL})
+    url = f"/api/agent/runs/{run['id']}"
+    for _ in range(2):
+        assert c.post(url + "/pause").json()["run"]["status"] == "paused"
+    agents._tick_run(run)
+    assert not agent_runs.get(run["id"])["finished_at"]
+    step = _add_step(run["id"], "asset_register", {"kind": "character", "name": "暂停待签"})
+    for _ in range(2):
+        assert c.post(url + "/resume").status_code == 200
+    agents.tick()
+    paused = c.post(url + "/pause").json()["run"]
+    assert paused["status"] == "paused" and paused["current_step"]["status"] == "awaiting_approval"
+    assert c.get(f"/api/agent-steps/{step['id']}/review").json()["paused"]
+    assert c.get("/api/agent/pending").json()["needs_signature"] == 1
+    for reason in ("第一次", "第二次"):
+        assert c.post(url + "/cancel", params={"reason": reason}).json()["run"]["cancel_reason"] == "第一次"
+    events = [e["event_type"] for e in agent_runs.events(run["id"])]
+    assert events.count("run_paused") == 2
+    assert events.count("run_resumed") == events.count("run_cancelled") == 1
+
+
+def test_多任务节拍累计统计同一轮新待批和失败(ag_scene):
+    for name in ("甲", "乙"):
+        run = agent_runs.create({**ag_scene, "goal": GOAL})
+        _add_step(run["id"], "asset_register", {"kind": "character", "name": name})
+        agent_runs.create({**ag_scene, "goal": "没有计划作业"})
+    stats = agents.tick()
+    assert stats["awaiting"] == stats["failed"] == 2
+    assert stats["runs"] == 4 and not stats["errors"]
+
+
+def test_计划第二步写入失败全部回滚且重放不重复落步骤(
+        as_role, clean_queue, plan_server, ag_scene, monkeypatch):
+    plan_server.reply = json.dumps(json.loads(_fix_episode(PLAN_READ, ag_scene["episode_id"]))
+                                   + json.loads(PLAN_WRITE))
+    run = _start(as_role("admin"), ag_scene)
+    assert worker.run_once("w-agent-atomic") == run["plan_job_id"]
+    run = agent_runs.get(run["id"])
+    job = job_repo.get(run["plan_job_id"])
+    saved = agent_runs.add_step
+
+    def fail_second(run_id, seq, **kw):
+        if seq == 2:
+            raise RuntimeError("模拟中断")
+        return saved(run_id, seq, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(agent_runs, "add_step", fail_second)
+        with pytest.raises(RuntimeError, match="模拟中断"):
+            agents._ingest_plan(run, job)
+    assert not agent_runs.steps(run["id"]) and agent_runs.get(run["id"])["plan_status"] == "pending"
+    for _ in range(2):
+        agents._ingest_plan(run, job)
+    assert len(agent_runs.steps(run["id"])) == 2
+    assert sum(e["event_type"] == "plan_ready" for e in agent_runs.events(run["id"])) == 1
+
+
+def test_并发发起在事务内再判重且同键不同目标不串单(
+        as_role, clean_queue, plan_server, ag_scene, monkeypatch):
+    import services
+
+    c = as_role("admin")
+    body = {**ag_scene, "goal": GOAL, "user_confirmed_cloud": True, "idempotency_key": uuid.uuid4().hex}
+    prepare = services.prepare_job
+    other = {}
+
+    def concurrent_request(payload, user_id):
+        prepared = prepare(payload, user_id)
+        monkeypatch.setattr(services, "prepare_job", prepare)
+        other.update(c.post("/api/agent/runs", json=body).json())
+        return prepared
+
+    monkeypatch.setattr(services, "prepare_job", concurrent_request)
+    result = c.post("/api/agent/runs", json=body).json()
+    assert result["reused"] and not other["reused"]
+    assert result["plan_job_id"] == other["plan_job_id"] == result["run"]["plan_job_id"]
+    assert c.post("/api/agent/runs", json={**body, "goal": "另一个任务"}).status_code == 422

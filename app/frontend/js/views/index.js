@@ -25,6 +25,7 @@ const LOADERS = {
   review: () => import('./review.js'),
   knowledge: () => import('./knowledge.js'),
   agents: () => import('./agents.js'),
+  monitor: () => import('./monitor.js'),
   models: () => import('./models.js'),
   'system-config': () => import('./system-config.js'),
 };

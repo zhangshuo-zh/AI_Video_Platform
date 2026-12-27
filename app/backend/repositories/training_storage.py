@@ -5,6 +5,31 @@ import re
 from db import get_conn
 
 
+# 历史资产、首尾帧和跨项目快照中可能直接保存输出路径，外键无法覆盖这些引用。
+_OUTPUT_REF = re.compile(r'\b(\d{1,19})(?=/outputs/)|"[^"]*job_id"\s*:\s*"?(\d{1,19})\b')
+_LEGACY_REF = re.compile(r'(?:^|/|jobs/)(\d{1,19})/')
+
+
+def referenced_outputs(conn, *, legacy_prefix=False):
+    ids: set[int] = set()
+    for row in conn.execute("""
+            SELECT params_json,input_refs_json,source_inputs_json,segment_source_json FROM job
+            UNION ALL SELECT timeline_json,params_json,output_path,NULL FROM composition"""):
+        for text in row:
+            if text and ('job_id' in text or '/outputs/' in text):
+                ids.update(int(a or b) for a, b in _OUTPUT_REF.findall(text))
+    for row in conn.execute("""
+            SELECT first_frame_image,last_frame_image FROM shot
+            UNION ALL SELECT ref_images,NULL FROM asset
+            UNION ALL SELECT ref_images,NULL FROM asset_variant"""):
+        for text in row:
+            if text:
+                ids.update(int(a or b) for a, b in _OUTPUT_REF.findall(text))
+                if legacy_prefix:
+                    ids.update(int(n) for n in _LEGACY_REF.findall(text))
+    return ids
+
+
 def protection(conn, project):
     protected: set[int] = set()
     # Include cross-project dependencies and future tables with job_id columns.
@@ -15,12 +40,7 @@ def protection(conn, project):
             protected.update(r[0] for r in conn.execute(
                 f'SELECT DISTINCT "{column}" FROM "{table}" WHERE "{column}" IS NOT NULL'))
     protected.update(row[0] for row in conn.execute("SELECT target_id FROM review_item WHERE target_kind='job'"))
-    for row in conn.execute("""SELECT params_json,input_refs_json,source_inputs_json,segment_source_json
-                                FROM job UNION ALL SELECT timeline_json, params_json, output_path, NULL FROM composition"""):
-        for text in row:
-            if text:
-                protected.update(int(i) for i in re.findall(r'(?:\b(\d+)(?=/outputs/))', text))
-                protected.update(int(i) for i in re.findall(r'"[^"]*job_id"\s*:\s*"?(\d+)', text))
+    protected.update(referenced_outputs(conn))
     return protected
 
 
@@ -29,7 +49,9 @@ def storage_snapshot(project):
         saved = {(r['job_id'], r['name']): r for r in c.execute(
             'SELECT s.* FROM storage_record s JOIN job j ON j.id=s.job_id WHERE j.project_id=?', (project,))}
         return protection(c, project), saved, c.execute(
-            'SELECT * FROM job WHERE project_id=? ORDER BY id DESC', (project,)).fetchall()
+            """SELECT id,provider_code,capability,created_at,status,result_paths_json,shot_id,
+               rework_of_job_id,rework_issue_id FROM job WHERE project_id=? ORDER BY id DESC""",
+            (project,)).fetchall()
 
 
 def item(c, project, jid, name):
@@ -40,13 +62,26 @@ def item(c, project, jid, name):
 def record(c, jid, name, action, archive, digest, actor):
     c.execute("""INSERT OR REPLACE INTO storage_record
         (job_id,name,pinned,archive,proof,actor) VALUES(?,?,?,?,?,?)""",
-              (jid, name, int(action == 'pin'), archive, digest, actor))
+              (jid, name, int(action in ('pin', 'restore')), archive, digest, actor))
 
 
 def assets(project):
     with get_conn() as c:
         return {row['id']: (row['name'], json.loads(row['ref_images'] or '[]'))
                 for row in c.execute('SELECT id,name,ref_images FROM asset WHERE project_id=?', (project,))}
+
+
+def reference_files(project):
+    owners: dict[int, dict] = {}
+    with get_conn() as c:
+        for aid, name, kind, raw in c.execute("""
+            SELECT id,name,kind,ref_images FROM asset WHERE project_id=?
+            UNION ALL SELECT a.id,a.name,a.kind,v.ref_images FROM asset_variant v
+                      JOIN asset a ON a.id=v.asset_id WHERE a.project_id=?""", (project,project)):
+            row = owners.setdefault(aid, dict(id=aid, name=name, kind=kind, refs=set()))
+            refs = json.loads(raw or '[]')
+            row['refs'].update(ref for ref in refs if isinstance(ref, str))
+    return [dict(row, refs=sorted(row['refs'])) for row in owners.values()]
 
 
 def subjects(project):
@@ -63,8 +98,16 @@ def tasks(project, provider):
            json_extract(j.params_json, '$.plan') AS recipe, j.resources_json
            FROM job j WHERE j.project_id=? AND j.provider_code=?
            AND (j.id IN (SELECT id FROM job WHERE project_id=? AND provider_code=? ORDER BY id DESC LIMIT 40)
-                OR EXISTS (SELECT 1 FROM training_review r WHERE r.job_id=j.id))
-           ORDER BY j.id DESC""", (project, provider, project, provider))]
+                OR j.status IN ('queued','starting','running','cancel_requested','needs_attention')
+                OR EXISTS (SELECT 1 FROM training_review r WHERE r.job_id=j.id)
+                -- 对照可能针对很早的权重。保留近期对照的训练轮次，结束时仍能读到结果。
+                OR j.id IN (
+                    SELECT CAST(substr(source_version,1,instr(source_version,':')-1) AS INTEGER)
+                    FROM job WHERE project_id=? AND provider_code='lora-compare'
+                    AND (status IN ('queued','starting','running','cancel_requested','needs_attention')
+                         OR id IN (SELECT id FROM job WHERE project_id=? AND provider_code='lora-compare'
+                                   ORDER BY id DESC LIMIT 40))))
+           ORDER BY j.id DESC""", (project, provider, project, provider, project, project))]
 
 
 def evidence(project, ids, versions):
@@ -75,7 +118,7 @@ def evidence(project, ids, versions):
             """SELECT r.* FROM training_review r JOIN job j ON j.id=r.job_id
                WHERE j.project_id=? AND r.job_id IN (SELECT value FROM json_each(?))""", (project, json.dumps(ids)))}
         latest_rows = {r['source_version']: dict(r) for r in c.execute("""
-            SELECT id,status,error_message,source_version,json_extract(resources_json,'$.audit') AS audit,
+            SELECT id,status,progress,error_message,source_version,json_extract(resources_json,'$.audit') AS audit,
                    json_extract(params_json, '$.audit') AS spec FROM job WHERE id IN (
               SELECT MAX(id) FROM job WHERE project_id=? AND provider_code='lora-compare'
                 AND source_version IN (SELECT value FROM json_each(?)) GROUP BY source_version)""",

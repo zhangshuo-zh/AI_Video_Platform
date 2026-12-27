@@ -142,14 +142,14 @@ def _nodes(view: dict) -> dict:
     return {n["node_key"]: n for n in view["nodes"]}
 
 
-def _sign_doc(setup, people, decision="approved"):
+def _sign_doc(setup, people, decision="approved", *, anchor="document"):
     """给剧本当前那一版签一个字——产线的 human_gate 等的就是它。"""
     doc = setup["document"]
     version = services.read_content(doc)["version"]
     return reviews.upsert_sign(
         project_id=setup["project_id"], target_kind=reviews.DOCUMENT,
         target_id=doc["id"], gate_id=None, base_version=version,
-        anchor="document", decision=decision, note="测试签字",
+        anchor=anchor, decision=decision, note="测试签字",
         user_id=people["editor"]["id"])
 
 
@@ -252,11 +252,19 @@ def test_没有镜头时不建运行_没有正文时人工确认那格失败(moc
     # 没有正文不拦建运行（展开节点用不着它），但人工确认那一格必须明确失败：
     # 不能说"没有稿子要确认，那就当确认过了"。
     setup = _project(people, n_shots=1, with_doc=False)
+    preview = precheck.episode_precheck(setup["project_id"], setup["episode_id"], tid)
+    missing = next(i for i in preview["items"] if "缺少剧本或小说正文" in i["text"])
+    assert preview["can_start"] and missing["level"] == "警告"
+    assert missing["locate"] == {"module": "writing", "sub": 1, "episode_id": setup["episode_id"]}
     view = pipeline.create_run(setup["project_id"], setup["episode_id"],
                                _template(FULL), people["editor"]["id"])
     gate = _nodes(view)["gate"]
     assert gate["status"] == "failed"
     assert gate["error_code"] == "document_missing"
+    assert not gate["retryable"] and "重新编排" in gate["retry_hint"]
+    assert "重新编排" in gate["diagnosis"]["action"]
+    with pytest.raises(pipeline.PipelineConflict, match="重新编排"):
+        pipeline.retry_node(gate["id"], people["editor"]["id"])
     assert view["status"] == "failed"
 
     # 集不属于该项目：不是"看不见"，是请求本身不成立
@@ -485,6 +493,63 @@ def test_失败收尾之后同一集能再起一条(mock_route, people, clean_qu
     again = pipeline.create_run(setup["project_id"], setup["episode_id"],
                                 _template(FULL), people["editor"]["id"])
     assert again["id"] != run_id
+
+
+@pytest.mark.parametrize("local,whole,expected", [
+    ("approved", "rejected", "failed"),
+    ("rejected", "approved", "completed"),
+])
+def test_文稿局部批注不能代替整份签字(mock_route, people, local, whole, expected):
+    setup = _project(people, n_shots=1)
+    tid = _template({"nodes": [{"key": "gate", "type": "human_gate", "depends_on": []}]})
+    run = pipeline.create_run(setup["project_id"], setup["episode_id"], tid, people["editor"]["id"])
+    _sign_doc(setup, people, local, anchor="c1")
+    pipeline.advance_run(run["id"])
+    gate = _nodes(pipeline.run_view(run["id"]))["gate"]
+    assert gate["status"] == "waiting_review" and not gate["review_id"]
+    sign = _sign_doc(setup, people, whole)
+    pipeline.advance_run(run["id"])
+    gate = _nodes(pipeline.run_view(run["id"]))["gate"]
+    assert gate["status"] == expected and gate["review_id"] == sign["id"]
+
+
+@pytest.mark.parametrize("needs_gate", [True, False])
+def test_缺稿时按后续签字所需的快照决定能否重试(mock_route, people, needs_gate):
+    setup = _project(people, n_shots=1, with_doc=False)
+    steps = [{"key": "read", "type": "document_input", "depends_on": []}]
+    if needs_gate:
+        steps.append({"key": "gate", "type": "human_gate", "depends_on": ["read"]})
+    pid, eid, uid = setup["project_id"], setup["episode_id"], people["editor"]["id"]
+    run = pipeline.create_run(pid, eid, _template({"nodes": steps}), uid)
+    node = _nodes(run)["read"]
+    assert node["error_code"] == "document_missing"
+    assert node["retryable"] is (not needs_gate)
+    services.create_document(pid, eid, "script", "补稿", "一盏灯亮起。", "测试账号")
+    if needs_gate:
+        assert "重新编排" in node["diagnosis"]["action"]
+        with pytest.raises(pipeline.PipelineConflict, match="重新编排"):
+            pipeline.retry_node(node["id"], uid)
+        assert pipeline_repo.get_node(node["id"])["retry_count"] == 0
+    else:
+        assert _nodes(pipeline.retry_node(node["id"], uid))["read"]["status"] == "completed"
+
+
+def test_旧确认不能重试新一轮失败(as_role, mock_route, people):
+    setup = _project(people, n_shots=1, prompts=False)
+    run = pipeline.create_run(setup["project_id"], setup["episode_id"],
+                              _template(FULL), people["editor"]["id"])
+    node = _nodes(run)["check_shots"]
+    path = f"/api/pipeline/nodes/{node['id']}/retry"
+    client = as_role("editor")
+    request = {"expected_retry_count": node["retry_count"]}
+    first = client.post(path, json=request)
+    assert first.status_code == 200 and _nodes(first.json())["check_shots"]["status"] == "failed"
+    stale = client.post(path, json=request)
+    assert stale.status_code == 409 and "刷新" in stale.json()["detail"]
+    assert client.post(path, json={"expected_retry_count": -1}).status_code == 422
+    assert pipeline_repo.get_node(node["id"])["retry_count"] == 1
+    assert client.post(path, json={"expected_retry_count": 1}).status_code == 200
+    assert pipeline_repo.get_node(node["id"])["retry_count"] == 2
 
 
 def test_驳回的审核节点不给重试(mock_route, people, clean_queue):
@@ -1410,7 +1475,8 @@ def test_concurrent_episode_start(as_role, people, monkeypatch, same_key):
     assert [r["id"] for r in pipeline_repo.list_by_project(setup["project_id"])] == list(ids)
 
 
-def test_reopen_respects_active_episode_index(as_role, mock_route, people):
+@pytest.mark.parametrize("code", ["test_failure", "shots_incomplete"])
+def test_reopen_respects_active_episode_index(as_role, mock_route, people, code):
     import sqlite3
 
     setup = _project(people, n_shots=1)
@@ -1418,16 +1484,24 @@ def test_reopen_respects_active_episode_index(as_role, mock_route, people):
     tid, uid = _template(FULL), people["editor"]["id"]
     first = pipeline.create_run(pid, eid, tid, uid)
     node = _nodes(first)["gate"]
-    pipeline_repo.finish_node(node["id"], "failed", expect="waiting_review", error_code="test_failure")
+    pipeline_repo.finish_node(node["id"], "failed", expect="waiting_review", error_code=code)
     pipeline_repo.finish(first["id"])
     second = pipeline.create_run(pid, eid, tid, uid)
     pipeline.pause_run(second["id"])
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         pipeline_repo.reopen(first["id"])
+    path = f"/api/pipeline/runs/{first['id']}"
+    blocked = _nodes(as_role("editor").get(path).json())["gate"]
+    assert not blocked["retryable"] and not blocked["diagnosis"]["retryable"]
     response = as_role("editor").post(f"/api/pipeline/nodes/{node['id']}/retry")
     assert response.status_code == 409 and str(second["id"]) in response.json()["detail"]
+    assert blocked["retry_hint"] == response.json()["detail"]
     assert pipeline_repo.get_node(node["id"])["retry_count"] == 0
     pipeline.cancel_run(second["id"])
+    ready = _nodes(as_role("editor").get(path).json())["gate"]
+    assert ready["retryable"] and not ready["retry_hint"]
+    # 未登记的诊断码继续保留保守建议，已知可复查的错误才重新开放直接重试。
+    assert ready["diagnosis"]["retryable"] is (code == "shots_incomplete")
     response = as_role("editor").post(f"/api/pipeline/nodes/{node['id']}/retry")
     assert response.status_code == 200
     assert pipeline_repo.unfinished_for_episode(pid, eid)["id"] == first["id"]

@@ -15,6 +15,7 @@ from services import vision_ollama
 from . import quality_scan, timing, validators, visual_inference, visual_plan, visual_report, visual_references, visual_regions
 from . import visual_feedback, visual_fusion
 from .encoding import snapshot_digest
+from .subtitles import end_limit
 from .quality_rules import LIMIT, Report
 from .service import CompositionConflict, CompositionInvalid
 
@@ -121,7 +122,7 @@ def _inspect(row, path):
     else:
         if any(params.get(k) and info[k] != params[k] for k in ("width", "height")):
             report.add("integrity", "size", "画幅与合成设置不符", "请核对目标分辨率。", error=True)
-        report.subtitles(timeline, info.get("video_duration_ms") or info["duration_ms"])
+        report.subtitles(timeline, end_limit(info))
         report.media(timeline, params, info, quality_scan.scan(path, info))
     return report.export()
 

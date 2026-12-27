@@ -1,0 +1,79 @@
+/* 本次改编只衔接当前分集，不改变常规剧本页的布局。 */
+.asset-reference-dialog:has(.novel-script-options) {
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100dvh - 28px);
+}
+.novel-script-options, .novel-script-source, .novel-script-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.novel-script-source {
+  padding: 12px;
+  gap: 4px;
+  margin-bottom: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 8px;
+}
+.novel-script-options p { margin: 0; color: var(--ink-2); }
+.novel-script-options p[role=alert], .novel-script-return [role=status] { color: var(--bad); }
+.novel-script-options small, .novel-script-return small { font-size: 12px; color: var(--ink-3); }
+.novel-script-options [data-new-script] { min-height: 40px; }
+.novel-script-list { gap: 6px; }
+.novel-script-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-align: start;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.novel-script-list button:is(:hover, :focus-visible) { border-color: var(--accent); background: var(--hover); }
+.novel-script-list small, #nd-head.novel-script-heading small {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-3);
+  font-weight: 400;
+  font-size: 12px;
+}
+.novel-script-list button > span:last-child { color: var(--accent); font-weight: 600; }
+.novel-script-return {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  padding: 4px 5px 4px 12px;
+  min-width: 0;
+  align-self: center;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.novel-script-return strong { color: var(--ink); }
+.novel-script-return button { margin-inline-start: auto; }
+.novel-script-return [role=status] { flex-basis: 100%; }
+#nd-head.novel-script-heading { display: block; font-size: 15px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+@media (min-width: 1101px) {
+  .novel-script-return strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(18vw, 280px); }
+}
+@media (max-width: 1100px) {
+  .novel-script-return { order: 9; flex: 1 1 100%; }
+}
+@media (max-width: 600px) {
+  .novel-script-return button.btn { min-height: 36px; }
+  .novel-script-list button { gap: 6px; }
+  #nd-head.novel-script-heading { max-height: 18dvh; overflow-y: auto; }
+}

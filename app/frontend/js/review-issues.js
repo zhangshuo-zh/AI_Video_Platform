@@ -1,7 +1,9 @@
+import { bindMarkerTools, markerTools } from './review-markers.js';
 import { cueLabel, spatial } from './ui/review-cues.js';
 import { seekMedia } from './media-playback.js';
 import { pictureBox } from './video-frames.js';
 /** 单镜与审核详情共用。坐标只属于当前作业、清单摘要和实际播放的那件产物。 */
+import { tabDraft, textDraft } from './studio/drafts.js';
 import { api } from './api.js';
 import { store } from './store.js';
 import { escapeHtml as esc } from './util.js';
@@ -16,11 +18,12 @@ export function issuePanelHtml(job, { preview = false, expanded = false } = {}) 
   if (!store.pilotEnabled('review_issues') || !store.can('review:read')
     || !['image', 'video'].includes(job?.capability) || reviewMediaIndex(job) < 0) return '';
   return `<details class="ri-panel" ${expanded ? 'open' : ''}>
-    <summary>${expanded ? '问题批注' : '画面问题'} <span class="ri-count"></span></summary>
+    <summary>${expanded || job.capability === 'video' ? '问题批注' : '画面问题'} <span class="ri-count">加载中…</span></summary>
     ${preview ? `<div data-issue-screen>${artifactPreview(job, true)}</div>` : ''}
-    <div class="ri-toolbar"><button type="button" class="btn sm" data-ri-add hidden>＋ 标记问题</button>
+    <div class="ri-toolbar"><button type="button" class="btn sm" data-ri-add hidden><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-add"/></svg>标记问题</button>
       <button type="button" class="btn sm" data-ri-back hidden>退出定位</button>
       <span class="hint">解决问题不会改变签字</span></div>
+    ${markerTools}
     <div class="ri-editor"></div>
     <div role="status" class="ri-message"></div>
     <div class="ri-list"></div>
@@ -39,17 +42,17 @@ function issueRow(item, { names, video, source, canLocate, writable, tracking, r
   const title = item.current ? status : '历史版本';
   const action = item.resolved_at ? 'reopen' : 'resolve';
   const canEdit = writable && !source && canLocate;
-  return `<article class="ri-row" data-ri-id="${item.id}">
-    <div class="ri-toolbar">
+  return `<article class="ri-row" data-state="${item.resolved_at ? 'done' : item.dispatched ? 'work' : 'open'}" data-ri-id="${item.id}">
+    <div class="ri-toolbar ri-meta">
       ${canLocate ? `<button type="button" class="btn xs" data-ri-locate>${source ? '看原版' : '定位'} · ${time}</button>`
         : `<span>${time} · 产物 ${item.artifact_index + 1}</span>`}
       ${replay && canLocate && !source && item.end_ms ? `<button type="button" class="btn xs" data-rv-replay="${item.id}">回放区间</button>` : ''}
       <span class="chip plain">${cueLabel(item)}</span>
-      <span class="chip ${item.resolved_at ? 'plain' : 'gray'}">${title}</span>
+      <span class="chip ${item.resolved_at ? 'green' : item.dispatched ? 'blue' : 'amber'}">${title}</span>
       <span class="hint">${esc(item.creator || '已注销')} · #${item.id}${item.source_issue_id ? ' ← #' + item.source_issue_id : ''}</span>
     </div>
     <p>${esc(item.note)}</p>
-    <div class="ri-toolbar">
+    <div class="ri-toolbar ri-actions">
       ${canEdit ? `<select class="ri-owner" aria-label="问题 ${item.id} 处理人" data-ri-owner>
         ${item.assignee_id && !(item.assignee_id in names) ? `<option selected disabled>${esc(item.assignee || '原处理人')}（已离开）</option>` : ''}
         ${options(names, item.assignee_id)}</select>
@@ -72,15 +75,19 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
   const video = job.capability === 'video';
   const index = reviewMediaIndex(job);
   const version = job.artifact_version || job.base_version;
-  const writable = () => store.can('review:sign') && job.can_sign !== false && !!version && data?.base_version === version;
-  const active = () => panel.isConnected && media.isConnected && !signal?.aborted;
+  const project = store.currentId, user = store.user?.id;
+  const here = item => !!item && item.current && item.job_id === job.job_id && item.artifact_index === index;
+  const writable = () => !conflict && store.can('review:sign') && job.can_sign !== false && !!version && data?.base_version === version;
+  const active = () => panel.isConnected && media.isConnected && !signal?.aborted
+    && project === store.currentId && user === store.user?.id && store.can('review:read') && store.pilotEnabled('review_issues');
   const list = panel.querySelector('.ri-list');
   const editor = panel.querySelector('.ri-editor');
   const count = panel.querySelector('.ri-count');
   const message = panel.querySelector('.ri-message');
   const add = panel.querySelector('[data-ri-add]');
   const back = panel.querySelector('[data-ri-back]');
-  let data, point, selected, busy = false, needsPoint = true;
+  let data, point, selected, busy = false, needsPoint = true, conflict = false;
+  const finder = bindMarkerTools(panel, { here, locate, clearSelection });
   const hasDraft = () => !!editor.childElementCount;
   const canEdit = () => active() && !busy && writable() && !hasDraft();
   const pin = document.createElement('span');
@@ -94,13 +101,14 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
   screen.append(layer, pin);
   function clearSelection() {
     selected = null;
-    list.querySelector('.ri-selected')?.classList.remove('ri-selected');
+    finder.select(null);
     draw();
   }
   function draw() {
     back.hidden = !selected;
     // 暂停定位时移开浏览器的控制条，便于检查靠近画面下沿的细节。
-    if (video) media.controls = !panel.open || (!selected || !spatial(selected)) && (!hasDraft() || !needsPoint);
+    if (video) media.controls = !screen.closest('.rv-wipe')
+      && (!panel.open || (!selected || !spatial(selected)) && (!hasDraft() || !needsPoint));
     if (!panel.open || (!point && !selected)) { pin.hidden = true; return; }
     const box = pictureBox(media);
     const p = editor.childElementCount ? point : selected;
@@ -130,7 +138,10 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     layer.hidden = !panel.open || !needsPoint || !hasDraft();
     draw();
   });
+  let issueDraft;
   function closeEditor() {
+    issueDraft?.clear();
+    issueDraft = null;
     point = null;
     layer.hidden = true;
     editor.replaceChildren();
@@ -140,7 +151,7 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     draw();
   }
   function locate(item) {
-    if (!item?.current || data.base_version !== version) return;
+    if (!active() || conflict || hasDraft() || !item?.current || data.base_version !== version) return;
     if (item.job_id !== job.job_id) {
       selectReviewVersion?.(item.job_id, { issueId: item.id }, fileChoice(item));
       return;
@@ -154,18 +165,24 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
       media.pause();
       seekMedia(media, item.start_ms / 1000, signal);
     }
-    for (const row of list.querySelectorAll('.ri-row')) row.classList.toggle('ri-selected', Number(row.dataset.riId) === item.id);
-    screen.scrollIntoView({ block: 'nearest' });
+    finder.select(item);
+    const viewer = screen.closest('[data-rv-screen]');
+    if (viewer) {
+      const detail = viewer.parentElement.querySelector('.ri-locator');
+      if (viewer.getBoundingClientRect().top < 68 || detail?.getBoundingClientRect().bottom > innerHeight)
+        viewer.scrollIntoView({ block: 'start' });
+    } else screen.scrollIntoView({ block: 'nearest' });
     draw();
   }
   function render(next) {
     data = next;
     const fresh = next.base_version === version;
     const editable = writable();
-    const here = row => row.current && row.artifact_index === index;
     const current = next.items.filter(row => row.current);
-    const pending = current.filter(row => !row.resolved_at).length;
-    count.textContent = fresh ? (pending ? `${pending} 待处理` : current.length ? '已处理' : '暂无') : '画面已更新';
+    const local = current.filter(here);
+    const pending = local.filter(row => !row.resolved_at).length;
+    count.textContent = fresh ? (pending ? `本件 ${pending} 待处理` : local.length ? '本件已处理' : '暂无') : '画面已更新';
+    if (current.length > local.length) count.textContent += ` · 其他件 ${current.length - local.length}`;
     if (next.items.length > current.length) count.textContent += ` · 历史 ${next.items.length - current.length}`;
     if (next.source.length) count.textContent += ` · 原版 ${next.source.length}`;
     const row = (item, source) => issueRow(item, {
@@ -176,7 +193,9 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     onItems?.(fresh ? current : [], editable, fresh);
     list.innerHTML = next.items.map(item => row(item, false)).join('') +
       (next.source.length ? `<h4>原版 #${next.source[0].job_id} · 只读</h4>${next.source.map(item => row(item, true)).join('')}` : '');
-    if (selected && fresh) list.querySelector(`[data-ri-id="${selected.id}"]`)?.classList.add('ri-selected');
+    if (selected) selected = local.find(item => item.id === selected.id);
+    finder.update(next, fresh, selected);
+    draw();
     if (!fresh) {
       clearSelection();
       message.textContent = '产物已变更，请重新打开此版本。';
@@ -185,14 +204,16 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
   async function request(send, saved = false) {
     if (busy || !active()) return;
     busy = true;
-    editor.inert = list.inert = true;
+    editor.inert = list.inert = panel.querySelector('.ri-finder').inert = true;
     panel.setAttribute('aria-busy', 'true');
     message.textContent = '';
     try {
       const next = await send();
       if (!active()) return;
+      conflict = false;
       if (saved) {
         selected = null;
+        finder.reset();
         closeEditor();
         message.textContent = '问题已保存';
         add.focus({ preventScroll: true });
@@ -204,12 +225,13 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
       }
     } catch (error) {
       if (!active()) return;
+      if (error.status === 409) conflict = true;
       if (data) render(data);
       else count.textContent = '读取失败';
       message.innerHTML = `${esc(error.message)} <button type="button" class="btn xs" data-ri-reload>刷新问题</button>`;
     } finally {
       busy = false;
-      editor.inert = list.inert = false;
+      editor.inert = list.inert = panel.querySelector('.ri-finder').inert = false;
       panel.removeAttribute('aria-busy');
     }
   }
@@ -244,16 +266,41 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     list.hidden = add.hidden = true;
     editor.innerHTML = `<form>
       <div class="ri-toolbar"><strong>${cueLabel({subject, mix_revision:mixRevision})}</strong>
-        <span class="ri-position" role="status">${needsPoint ? '在画面上点选位置，或用方向键移动' : '按时间定位，无需点选画面'}</span></div>
+        <span class="ri-position" role="status">${needsPoint ? '在画面上点选位置，或用方向键移动' : '按时间定位，无需点选画面'}</span>
+        ${needsPoint ? '<button type="button" class="btn xs" data-ri-adjust>调整位置</button>' : ''}</div>
       <textarea class="ctl" name="note" maxlength="500" required rows="2" placeholder="描述这里需要修改的地方" aria-label="问题描述">${esc(note)}</textarea>
       <div class="ri-toolbar">
         ${video ? `<label>起点（秒）<input class="ctl" type="number" required min="0" step="0.001" name="start" value="${startMs != null ? seconds(startMs) : media.currentTime.toFixed(3)}"></label>
         <label>终点（可选）<input class="ctl" type="number" min="0" step="0.001" name="end" placeholder="秒" value="${endMs != null ? seconds(endMs) : ''}"></label>` : ''}
         <label>处理人<select name="owner" class="ri-owner">${options(data.assignees)}</select></label>
       </div>
-      <div class="ri-toolbar"><button type="submit" class="btn sm primary">保存问题</button>
+      <div class="ri-toolbar"><span class="hint ri-limit"></span>
+      <button type="submit" class="btn sm primary">保存问题</button>
       <button type="button" class="btn sm" data-ri-cancel>取消</button></div>
     </form>`;
+    const text = editor.querySelector('textarea');
+    const length = editor.querySelector('.ri-limit');
+    const countNote = () => { length.textContent = `${text.value.length} / ${text.maxLength}`; };
+    text.oninput = countNote;
+    countNote();
+    if (needsPoint) {
+      editor.querySelector('[data-ri-adjust]').onclick = () => {
+        layer.scrollIntoView({ block: 'center' });
+        layer.focus({ preventScroll: true });
+      };
+      if (video) {
+        const start = editor.querySelector('[name=start]');
+        start.onchange = () => {
+          if (start.validity.valid && start.valueAsNumber <= media.duration)
+            seekMedia(media, start.valueAsNumber, signal);
+        };
+      }
+    }
+    issueDraft = textDraft({
+      box: tabDraft('issue', store.currentId, episodeId, job.job_id, index, version, subject, mixRevision, source?.id),
+      fields: [text], host: editor.querySelector('form'), signal,
+      restored: () => { countNote(); message.textContent = '已恢复描述，请核对定位、时间和处理人。'; },
+    });
     layer.hidden = !needsPoint;
     onDraft?.(true);
     draw();
@@ -262,6 +309,11 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     else editor.scrollIntoView({ block: 'nearest' });
     editor.querySelector('form').onsubmit = e => {
       e.preventDefault();
+      if (busy || !active() || conflict) return;
+      if (!writable()) {
+        message.textContent = '权限或产物版本已变化，请先保留描述，再重新打开审核。';
+        return;
+      }
       if (needsPoint && !point) {
         message.textContent = '请先在画面内标出位置。';
         layer.focus();
@@ -274,6 +326,21 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
         end_ms: video && inputs.end.value ? Math.round(inputs.end.valueAsNumber * 1000) : null,
         assignee_id: Number(inputs.owner.value) || null, source_issue_id: source?.id || null,
       };
+      if (!payload.note.trim()) {
+        message.textContent = '请简要描述需要修改的地方。';
+        inputs.note.focus();
+        return;
+      }
+      if (video && payload.end_ms != null && payload.end_ms <= payload.start_ms) {
+        message.textContent = '终点应晚于起点。单帧问题可留空终点。';
+        inputs.end.focus();
+        return;
+      }
+      if (video && Number.isFinite(media.duration) && (payload.end_ms ?? payload.start_ms) > Math.round(media.duration * 1000)) {
+        message.textContent = `时间超出视频长度（${media.duration.toFixed(3)} 秒）。`;
+        (payload.start_ms > media.duration * 1000 ? inputs.start : inputs.end).focus();
+        return;
+      }
       // 手动修改秒数后也要留在这一次实际试听的窗口内。
       if (video && annotationSource) {
         try {
@@ -294,7 +361,7 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     return edit(null, { startMs, subject, endMs: stop > startMs ? stop : null, note });
   }
   layer.onclick = event => {
-    if (busy) return;
+    if (busy || conflict || !active()) return;
     const box = pictureBox(media);
     if (!box) { message.textContent = '媒体尚未就绪，请稍后再试。'; return; }
     const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
@@ -302,16 +369,18 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     else if (x >= 0 && x <= 1 && y >= 0 && y <= 1) setPoint({ x, y });
     else { message.textContent = '请点在画面内，黑边不参与定位。'; return; }
     message.textContent = '';
-    editor.querySelector('textarea').focus({ preventScroll: true });
+    const text = editor.querySelector('textarea');
+    text.focus({ preventScroll: true });
+    if (text.getBoundingClientRect().bottom > innerHeight) editor.scrollIntoView({ block: 'nearest' });
   };
   layer.onkeydown = event => {
     const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[event.key];
     if (!delta) return;
     event.preventDefault();
-    if (busy || !pictureBox(media)) return;
+    if (busy || conflict || !active() || !pictureBox(media)) return;
     setPoint({ x: clamp((point?.x ?? 0.5) + delta[0] / 100), y: clamp((point?.y ?? 0.5) + delta[1] / 100) });
   };
-  const cancel = () => { closeEditor(); message.textContent = ''; add.focus(); };
+  const cancel = () => { closeEditor(); if (!conflict) message.textContent = ''; add.focus(); };
   host.addEventListener('keydown', event => {
     if (busy || event.defaultPrevented || event.key !== 'Escape') return;
     if (hasDraft()) { event.preventDefault(); cancel(); }
@@ -323,6 +392,7 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     return data && [...data.items, ...data.source].find(item => item.id === id);
   };
   function patch(item, action, params = {}) {
+    if (!canEdit() || !here(item) || (action === 'resolve' && item.dispatched)) return;
     request(() => api.updateReviewIssue(job.job_id, item.id, { revision: item.revision, action, ...params }));
   }
   panel.addEventListener('change', event => {
@@ -336,10 +406,13 @@ export function bindReviewIssues(host, job, { signal, selectReviewVersion, initi
     if (btn.hasAttribute('data-ri-reload')) return load();
     if (btn === back) { clearSelection(); media.focus(); return; }
     if (btn.hasAttribute('data-ri-cancel')) return cancel();
-    if (btn === add) return edit();
+    if (btn === add) {
+      try { edit(); } catch (error) { message.textContent = error.message; }
+      return;
+    }
     const item = find(btn);
     if (!item) return;
-    if (btn.hasAttribute('data-ri-work') && !hasDraft()) {
+    if (btn.hasAttribute('data-ri-work') && !hasDraft() && here(item) && data.base_version === version) {
       openIssueWork(host, { episodeId, issueId: item.id, jobId: job.job_id, signal,
         onChange: (id, next) => {
           if (active() && !busy && !hasDraft() && id === job.job_id) render(next);

@@ -4,7 +4,7 @@ import sqlite3
 import uuid
 from enum import Enum
 
-from job_media import is_splice
+from job_media import is_composition, is_splice
 from .common import JobStateConflict
 from db import get_conn, transaction
 
@@ -43,6 +43,7 @@ class JobsRetryMixin:
 
     def retry(self, original: sqlite3.Row, created_by: int | None,
               *, confirm_uncertain: bool = False,
+              composition_prompt: str | None = None,
               engine_instance_id: int | None | _InstanceDefault = _InstanceDefault.KEEP) -> sqlite3.Row:
         """重试＝新建一行，原行的日志／成本／错误一个字段都不动。
 
@@ -87,11 +88,15 @@ class JobsRetryMixin:
                     ORDER BY id DESC LIMIT 1""",
                 (original["id"],)).fetchone()
             if existing is not None:
+                if composition_prompt:
+                    raise JobStateConflict("重试作业关联异常，请回成片中心核对")
                 if existing["project_id"] != original["project_id"] or existing["id"] <= original["id"]:
                     raise JobStateConflict("重试记录关联异常，请先核实原作业")
                 return existing
             if original["superseded_by_job_id"] is not None:
                 raise JobStateConflict("后续作业关联异常，请先核实原作业")
+            if is_composition(original) and not composition_prompt:
+                raise JobStateConflict("成片重试必须同时创建对应版本")
             if engine_instance_id is _InstanceDefault.KEEP:
                 orig_inst = original["engine_instance_id"] if "engine_instance_id" in original.keys() else None
                 if orig_inst is not None:
@@ -123,7 +128,7 @@ class JobsRetryMixin:
                     (original["project_id"], original["episode_id"], original["shot_id"],
                      original["capability"], original["kind"], original["execution_mode"],
                      original["provider_code"], original["model_code"],
-                     original["adapter_version"], original["prompt_snapshot"],
+                     original["adapter_version"], composition_prompt or original["prompt_snapshot"],
                      original["params_json"], original["input_refs_json"],
                      original["priority"], key, original["id"],
                      int(original["attempt"] or 1) + 1,

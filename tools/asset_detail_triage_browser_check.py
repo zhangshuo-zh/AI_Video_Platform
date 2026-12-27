@@ -84,7 +84,7 @@ window.addEventListener('unhandledrejection',
   e => window.__fvErrors.push('unhandled: ' + String(e.reason)));
 """
 
-DOC_BODY = "第一集开场，雨落在旧码头，阿雨撑伞而立"
+DOC_BODY = "第一集，雨落在旧码头，阿雨撑伞而立"
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
                     "890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082")
 
@@ -192,9 +192,14 @@ def seed_db() -> dict:
                      (int(job["id"]),))
     run = run_repo.create_run(
         project_id=project_id, doc_id=int(doc_row["id"]), job_id=int(job["id"]),
-        doc_title="第一集", base_version="v0", content_hash="h0",
+        doc_title=doc_row["title"], base_version=made["version"], content_hash=made["version"],
         model_code="seed-model", prompt_version="p1", created_by=admin)
     run_id = int(run["id"])
+
+    def evidence(quote: str) -> dict:
+        # 与抽取服务一样按正文中的字符位置定位，页面另有固定的 13—15 字断言。
+        start = made["content"].index(quote)
+        return {"quote": quote, "start": start, "end": start + len(quote)}
 
     items = [
         # ① 同名命中「空人物」，且目标两格都空 → mergePlan 说"会补：简介、
@@ -203,20 +208,20 @@ def seed_db() -> dict:
          "payload": {"name": "空人物", "summary": "补来的简介",
                      "consistency_prompt": "补来的提示词", "aliases": ["旧名"]},
          "confidence": 0.9,
-         "evidence": {"quote": "雨落在旧码头", "start": 3, "end": 8}},
+         "evidence": evidence("雨落在旧码头")},
         # ② 别名命中：候选名「小雨」是「阿雨」的别名，不是它的正名。
         #    名字本身已经在目标的别名里 → mergePlan 不该重复追加。
         {"kind": "character",
          "payload": {"name": "小雨", "summary": "另一个说法",
                      "consistency_prompt": "另一个说法", "aliases": []},
          "confidence": 0.7,
-         "evidence": {"quote": "阿雨撑伞而立", "start": 8, "end": 14}},
+         "evidence": evidence("阿雨撑伞而立")},
         # ③ 同名命中「阿雨」，目标两格都有内容 → "不动：简介、一致性提示词"
         {"kind": "character",
          "payload": {"name": "阿雨", "summary": "撑伞的人",
                      "consistency_prompt": "短发，米色风衣", "aliases": []},
          "confidence": 0.92,
-         "evidence": {"quote": "阿雨撑伞而立", "start": 9, "end": 15}},
+         "evidence": evidence("阿雨撑伞而立")},
         # ④ 没有任何原文证据 → 页面要明说"服务端不会让它进资产"
         {"kind": "scene",
          "payload": {"name": "码头", "summary": "旧码头", "consistency_prompt": "石阶"},
@@ -225,16 +230,16 @@ def seed_db() -> dict:
         {"kind": "prop",
          "payload": {"name": "油纸伞", "summary": "一把旧伞", "consistency_prompt": "竹骨"},
          "confidence": 0.8,
-         "evidence": {"quote": "撑伞", "start": 13, "end": 15}},
+         "evidence": evidence("撑伞")},
         # ⑥ 镜头候选：只给导出入口，不给「接受成新资产」
         {"kind": "shot",
          "payload": {"name": "镜1", "summary": "阿雨站在雨里"},
          "confidence": 0.6,
-         "evidence": {"quote": "阿雨撑伞而立", "start": 9, "end": 15}},
+         "evidence": evidence("阿雨撑伞而立")},
         # ⑦ 已经处理过的那条：终态不该再给任何按钮
         {"kind": "character",
          "payload": {"name": "已处理的人", "summary": "x", "consistency_prompt": "y"},
-         "confidence": 0.5, "evidence": {"quote": "雨", "start": 1, "end": 2}},
+         "confidence": 0.5, "evidence": evidence("雨")},
     ]
     run_repo.insert_items(run_id, items)
     run_repo.set_status(run_id, "done", "种子", materialized=True)

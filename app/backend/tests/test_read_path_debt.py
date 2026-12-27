@@ -131,7 +131,7 @@ def test_预检不发请求(app, seeded, draw_things_slot, monkeypatch):
     assert calls == [], f"预检替连了 {len(calls)} 次网：{calls}"
 
 
-def test_每个_health_调用点都自己写明要不要出网():
+def test_每个_health_调用点都自己写明要不要出网(backend_sources):
     """`adapters.health()` 的默认值是 False，但**不许靠默认值**。
 
     默认值翻面（2026-11-09）解决了「忘记传参就出网」，但它带出一个新债：
@@ -150,9 +150,9 @@ def test_每个_health_调用点都自己写明要不要出网():
 
     root = Path(__file__).resolve().parents[1]
     offenders = []
-    for f in sorted(root.rglob("*.py")):
+    for f in backend_sources:
         rel = f.relative_to(root).as_posix()
-        if rel.startswith("tests/") or rel == "adapters.py":
+        if rel == "adapters.py":
             continue
         try:
             tree = ast.parse(f.read_text())

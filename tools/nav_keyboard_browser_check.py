@@ -1,21 +1,5 @@
-#!/usr/bin/env python3
-"""导航与右侧监工浮窗的键盘可达性门禁（真浏览器、真键盘事件）。
-
-为什么单独一条：这两处是**壳**（`app.js` 的侧栏、`right-dock.js` 的浮窗），
-不是某个视图。视图的键盘问题有 `production_browser_check` 那几个脚本兜着，
-壳一直没有——2026-12-12 审查实测：一级导航是 `<div>`，键盘用户整页 Tab 下来
-一个入口都进不去；Dock 收起时整条侧栏在屏幕外却仍能被 Tab 到；右侧浮窗的
-感应条是 `aria-hidden` 的 `<div>`，键盘根本没有入口。
-
-这条门禁只做三件事，每件都必须是**正反两面**都能验：
-
-  1. 导航项是真 `<button>`，Tab 能停、Enter 能开；
-  2. 看不见的东西不可聚焦——Dock 收起（`inert`）、Dock 模式里那排二级项
-     （`visibility:hidden`）、右侧浮窗收起（`inert`）；
-  3. 键盘打开后焦点落在该落的地方，收起后还回入口；轮询重画不把焦点摘走。
-
-验收纪律：只读页面 + 临时库副本，写操作只发生在 `_harness.temp_dir()` 里；
-前端在**临时副本**上跑，变异只改副本，工作区一个字节都不动。
+"""常驻导航、模块抽屉与顶栏队列的真实键鼠门禁。
+使用空库和前端临时副本。变异仅更改副本，必须命中指定断言。
 
 用法：python3 tools/nav_keyboard_browser_check.py [--mutations]
 （缺后端依赖时会自动用 `app/backend/.venv` 的解释器重执行自己）
@@ -125,7 +109,7 @@ def wait_server() -> None:
             with urllib.request.urlopen(f"{BASE}/api/health", timeout=1) as resp:
                 if resp.status == 200:
                     return
-        except Exception:
+        except OSError:
             time.sleep(0.25)
     raise SystemExit("服务 30s 内没起来")
 
@@ -159,7 +143,7 @@ def press(cdp, name: str, times: int = 1) -> None:
 
 
 def go(cdp, url: str) -> None:
-    """换页必须整页重载：应用没有 hashchange 监听，改 hash 不会换视图。"""
+    """换页必须整页重载：变异副本须忽略浏览器缓存。"""
     cdp.cmd("Page.navigate", url=url)
     time.sleep(0.5)
     cdp.cmd("Page.reload", ignoreCache=True)
@@ -196,6 +180,7 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
             time.sleep(0.15)
         return False
 
+    cdp.cmd("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
     go(cdp, BASE)
     if not wait_for("!!document.querySelector('.nav-item')"):
         raise RuntimeError("侧栏没渲染出来")
@@ -211,33 +196,21 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
       return subs.length >= 6 && subs.every((el) => el.tagName === 'BUTTON');
     })()""")
 
-    # ---------- 二、Dock 收起：侧栏 inert，Tab 第一站是入口按钮 ----------
-    checks["dock_closed_sidebar_inert"] = ev(
-        "document.getElementById('sidebar').hasAttribute('inert')")
-    ev("document.activeElement && document.activeElement.blur()")
+    # 主栏常驻。Tab 首站直接切换栏宽，紧凑时仅保留一级项。
+    ev("document.activeElement?.blur()")
     press(cdp, "Tab")
-    checks["tab_lands_on_dock_entry"] = ev(
-        "document.activeElement && document.activeElement.id === 'dock-edge'")
-    checks["tab_skips_hidden_sidebar"] = ev(
-        "!document.getElementById('sidebar').contains(document.activeElement)")
-
-    # ---------- 三、回车打开 Dock，焦点送进当前项 ----------
+    checks["tab_lands_on_toggle"] = ev("document.activeElement.id==='sidebar-toggle'")
+    checks["compact_visible"] = ev("""document.querySelector('#sidebar').offsetWidth>0 &&
+      !document.querySelector('#sidebar').inert && document.documentElement.dataset.sidebar==='compact'""")
     press(cdp, "Enter")
-    checks["enter_opens_dock"] = wait_for("""(() => {
-      const s = document.getElementById('sidebar');
-      return s.classList.contains('dock-open') && !s.hasAttribute('inert');
-    })()""")
-    checks["dock_entry_aria_expanded"] = ev(
-        "document.getElementById('dock-edge').getAttribute('aria-expanded') === 'true'")
-    checks["focus_moved_into_nav"] = ev(
-        "!!document.activeElement.closest('.nav-item')")
-
-    # ---------- 三b、Dock 浮出时那排内联二级项仍不可聚焦 ----------
-    # 它们是 height:0 的展示位，真正的二级入口是浮卡。这条在 Dock 模式下量：
-    # `.nav-item.on + .nav-sub`（三个类）权重高过 `html[data-sidebar="dock"] .nav-sub`
-    # （属性＋类），会把 visibility 翻回 visible——高度仍是 0，眼睛看不见但 Tab 进得去。
-    # 先换到一个**有二级页**的模块：默认首屏是「项目工作台」，它没有二级项，
-    # 拿它量这条永远量不到东西（假绿）。
+    checks["enter_expands_sidebar"] = ev("""document.documentElement.dataset.sidebar==='pinned'
+      && document.querySelector('#sidebar-toggle').ariaExpanded==='true'""")
+    press(cdp, "Space")
+    checks["space_restores_compact"] = ev("""document.documentElement.dataset.sidebar==='compact'
+      && document.querySelector('#sidebar-toggle').ariaExpanded==='false'""")
+    press(cdp, "Tab")
+    checks["tab_reaches_nav"] = ev("document.activeElement.matches('#sidebar .nav-item')")
+    checks["no_edge_triggers"] = ev("!document.querySelector('#dock-edge,#right-dock-edge,.take-nav')")
     ev("""(() => {
       const item = document.querySelector('.nav-item[data-v="assets"]');
       item.focus(); item.click(); return true;
@@ -247,7 +220,7 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
       const on = document.querySelector('.nav-item.on');
       const sub = on?.parentElement.querySelector('.nav-sub .sub');
       const box = sub?.closest('.nav-sub');
-      const vis = box ? getComputedStyle(box).visibility : 'no-sub';
+      const vis = box ? getComputedStyle(box).display : 'no-sub';
       if (sub) sub.focus();
       return JSON.stringify({
         active: on?.dataset.v || null,
@@ -256,12 +229,12 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
       });
     })()""")
     info = json.loads(inline) if isinstance(inline, str) else {}
-    checks["dock_inline_subs_not_focusable"] = (
-        info.get("vis") == "hidden" and info.get("focused") is False)
-    if not checks["dock_inline_subs_not_focusable"]:
+    checks["compact_inline_subs_not_focusable"] = (
+        info.get("vis") == "none" and info.get("focused") is False)
+    if not checks["compact_inline_subs_not_focusable"]:
         print("    诊断：", inline, flush=True)
 
-    # ---------- 四、方向键移动，→ 进二级浮卡，回车切二级页 ----------
+    # ---------- 四、方向键移动，→ 进二级抽屉，回车切二级页 ----------
     before = ev("document.activeElement.dataset.v")
     press(cdp, "ArrowDown")
     after = ev("document.activeElement.dataset.v")
@@ -274,31 +247,20 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
       return true;
     })()""")
     press(cdp, "ArrowRight")
-    checks["arrow_right_enters_sub_flyout"] = wait_for(
-        "!!document.activeElement.classList?.contains('dock-fly-sub')")
+    checks["arrow_right_enters_sheet"] = wait_for(
+        "document.activeElement.matches('#module-sheet[open] .sub')")
     press(cdp, "Enter")
     checks["enter_opens_sub_page"] = wait_for(
         "location.hash.startsWith('#writing/1') || location.hash.startsWith('#writing/0')")
     time.sleep(0.4)
 
-    # ---------- 五、Esc 收起并把焦点还回入口 ----------
-    # 先把"Dock 开着且焦点在侧栏里"这个前提摆正：上一步可能已经让焦点停在入口上，
-    # 那样 Esc 收完焦点本来就在入口，这条断言会不验而绿（变异实测就这么假绿过一次）。
-    checks["escape_setup_focus_inside"] = ev("""(() => {
-      const sidebar = document.getElementById('sidebar');
-      if (!sidebar.classList.contains('dock-open')) document.getElementById('dock-edge').click();
-      const item = document.querySelector('.nav-item');
-      item.focus();
-      return sidebar.classList.contains('dock-open') && document.activeElement === item;
-    })()""")
+    # 从常驻栏指定的模块打开，Esc 关闭应将焦点交回同一按钮。
+    ev("document.querySelector('#nav .nav-item.on').focus()")
+    press(cdp, "ArrowRight")
+    checks["escape_setup_focus_inside"] = ev("document.activeElement.matches('#module-sheet[open] .sub')")
     press(cdp, "Escape")
-    checks["escape_returns_focus_to_entry"] = wait_for("""(() => {
-      const s = document.getElementById('sidebar');
-      return !s.classList.contains('dock-open')
-        && s.hasAttribute('inert')
-        && document.activeElement.id === 'dock-edge';
-    })()""")
-
+    checks["escape_returns_focus_to_entry"] = wait_for("""
+      !document.querySelector('#module-sheet').open && document.activeElement.matches('#sidebar .nav-item.on')""")
     # ---------- 六、固定展开：一级项与当前模块的二级项可聚焦，别的不可 ----------
     ev("document.getElementById('sidebar-toggle').click()")
     time.sleep(0.4)
@@ -312,7 +274,7 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
       const on = document.querySelector('.nav-item.on');
       if (!on) return false;
       const sub = on.parentElement.querySelector('.nav-sub .sub');
-      if (!sub) return true;      // 当前模块没有二级项，本条不适用
+      if (!sub) return false;
       sub.focus();
       return document.activeElement === sub;
     })()""")
@@ -325,7 +287,7 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
       return document.activeElement !== sub
         && getComputedStyle(sub).visibility === 'hidden';
     })()""")
-    # 还原成 Dock 模式，后面的用例按默认形态验
+    # 还原成紧凑模式，后面的用例按默认形态验
     ev("document.getElementById('sidebar-toggle').click()")
     time.sleep(0.4)
 
@@ -333,7 +295,7 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
     checks["right_dock_closed_inert"] = ev(
         "document.getElementById('right-dock').hasAttribute('inert')")
     checks["right_entry_is_focusable_button"] = ev("""(() => {
-      const e = document.getElementById('right-dock-edge');
+      const e = document.getElementById('queue-toggle');
       e.focus();
       return e.tagName === 'BUTTON' && !e.hasAttribute('aria-hidden')
         && document.activeElement === e && e.getAttribute('aria-expanded') === 'false';
@@ -405,59 +367,38 @@ def run_checks(cdp, report=lambda name, ok: None) -> dict:
     checks["right_escape_returns_focus"] = wait_for("""(() => {
       const d = document.getElementById('right-dock');
       return !d.classList.contains('open') && d.hasAttribute('inert')
-        && document.activeElement.id === 'right-dock-edge';
+        && document.activeElement.id === 'queue-toggle';
     })()""")
 
-    # ---------- 七b、鼠标那一路不能被键盘守卫拦死 ----------
-    # 真鼠标事件：划过右边缘打开（悬停），点一下页签（浏览器会把焦点留在按钮上），
-    # 再把鼠标移开——340ms 后照常收起。守卫如果只写"焦点在里面就不收"，
-    # 鼠标用户点一次面板就再也收不掉了。
-    # Escape 刚合起时面板还在平移，不能拿收起中的页签坐标点击展开后的面板。
-    cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1430, y=300)
-    hovered = wait_for("""(() => {
-      const dock = document.getElementById('right-dock');
-      return dock.classList.contains('open') && dock.getBoundingClientRect().right <= innerWidth
-        && !dock.getAnimations().some(a => a.playState === 'running');
-    })()""", timeout=3)
-    pos = ev("""(() => {
-      const dock = document.getElementById('right-dock');
-      const tab = dock.querySelector('#rd-tabs [data-rd-tab].on');
-      const t = tab.getBoundingClientRect();
-      const x = Math.round(t.x + t.width / 2), y = Math.round(t.y + t.height / 2);
-      return { x, y, hit: tab.contains(document.elementFromPoint(x, y)) };
-    })()""")
-    cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=pos["x"], y=pos["y"])
-    time.sleep(0.2)
-    cdp.cmd("Input.dispatchMouseEvent", type="mousePressed", x=pos["x"], y=pos["y"],
-            button="left", clickCount=1)
-    cdp.cmd("Input.dispatchMouseEvent", type="mouseReleased", x=pos["x"], y=pos["y"],
-            button="left", clickCount=1)
-    time.sleep(0.3)
-    clicked = pos["hit"] and ev("""document.getElementById('right-dock').classList.contains('open')
-        && document.activeElement.matches('#rd-tabs [data-rd-tab].on')""")
-    cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=300, y=420)
-    closed = wait_for("!document.getElementById('right-dock').classList.contains('open')", timeout=2)
-    checks["mouse_hover_opens_and_leaving_closes"] = bool(hovered and clicked and closed)
-    if not checks["mouse_hover_opens_and_leaving_closes"]:
-        print("右侧面板", {"hovered": hovered, "pos": pos, "clicked": clicked, "closed": closed}, flush=True)
+    # 两侧贴边都不能打断工作。点击顶栏打开、移动鼠标不会意外收起，点击外部会关闭。
+    def mouse(x, y):
+        for event in ("mousePressed", "mouseReleased"):
+            cdp.cmd("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1)
 
-    # 侧栏同一套（只量悬停开合，不点导航项——点了会换视图）
-    cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=6, y=300)
-    opened = wait_for("document.getElementById('sidebar').classList.contains('dock-open')")
-    cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=700, y=420)
-    time.sleep(0.9)
-    checks["sidebar_hover_opens_and_leaving_closes"] = bool(opened) and ev(
-        "!document.getElementById('sidebar').classList.contains('dock-open')")
+    for x in (1, 1439):
+        cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=300)
+        time.sleep(.4)
+    checks["edges_do_not_open_panels"] = ev("""document.querySelector('#right-dock').hidden
+        && !document.querySelector('#module-sheet').open && document.querySelector('#sidebar').offsetWidth>0""")
+    pos = ev("""(()=>{const r=document.querySelector('#queue-toggle').getBoundingClientRect();
+        return [r.x+r.width/2,r.y+r.height/2]})()""")
+    mouse(*pos)
+    cdp.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=100, y=220)
+    time.sleep(.5)
+    checks["mouse_click_opens_and_stays"] = ev("""!document.querySelector('#right-dock').hidden
+        && document.querySelector('#queue-toggle').ariaExpanded==='true'""")
+    mouse(100, 53)
+    checks["outside_click_closes"] = ev("document.querySelector('#right-dock').hidden")
 
     checks["no_js_errors"] = not (ev("window.__fvErrors || []") or [])
-    checks["modal_preserves_closed_docks"] = ev("""(async () => {
+    checks["modal_restores_sidebar_and_closed_queue"] = ev("""(async () => {
       const modal = document.createElement('div');
       modal.className = 'modal';
       document.querySelector('main').append(modal);
       await new Promise(resolve => setTimeout(resolve, 0));
       modal.remove();
       await new Promise(resolve => setTimeout(resolve, 0));
-      return document.getElementById('sidebar').inert
+      return !document.getElementById('sidebar').inert
         && document.getElementById('right-dock').inert;
     })()""")
     cookie = cdp.cmd("Network.getCookies", urls=[BASE])["cookies"]
@@ -484,28 +425,28 @@ MUTATIONS = {
         '<div class="nav-item" data-v=',
         "nav_items_are_buttons",
     ),
-    "drop_sidebar_inert": (
+    "drop_sidebar_toggle": (
         "js/app.js",
-        "setInert(sidebar, 'sidebar', closed);",
-        "setInert(sidebar, 'sidebar', false);",
-        "dock_closed_sidebar_inert",
+        "toggle.setAttribute('aria-expanded', String(expanded));",
+        "toggle.setAttribute('aria-expanded', 'false');",
+        "enter_expands_sidebar",
     ),
-    "drop_dockmode_sub_hidden": (
-        "css/app.css",
-        "html[data-sidebar=\"dock\"] .nav-item.on + .nav-sub{\n    visibility:hidden;pointer-events:none;transition:none;\n  }",
-        "",
-        "dock_inline_subs_not_focusable",
+    "drop_compact_sub_hidden": (
+        "css/navigation.css",
+        ".nav-section-t,.nav-lbl,.nav-sub) {display:none}",
+        ".nav-section-t,.nav-lbl) {display:none}",
+        "compact_inline_subs_not_focusable",
     ),
     "drop_right_dock_inert": (
         "js/right-dock.js",
-        "setInert(dock, 'right-dock', !open);",
-        "setInert(dock, 'right-dock', false);",
+        "  setInert(dock, 'right-dock', true);\n  edge.addEventListener",
+        "  edge.addEventListener",
         "right_dock_closed_inert",
     ),
     "drop_right_keyboard_entry": (
         "js/right-dock.js",
-        "    openDock();\n    (tabsEl?.querySelector('[data-rd-tab].on') || dock).focus({ preventScroll: true });",
-        "    openDock();",
+        "tabsEl.querySelector('.on').focus({ preventScroll: true });",
+        "",
         "right_enter_opens_panel",
     ),
     "drop_poll_focus_restore": (
@@ -515,9 +456,9 @@ MUTATIONS = {
         "poll_keeps_focus_on_item",
     ),
     "drop_escape_refocus": (
-        "js/app.js",
-        "    syncInert();\n    keep?.focus();",
-        "    syncInert();",
+        "js/ui/module-sheet.js",
+        "source.focus({ preventScroll:true })",
+        "trigger.focus()",
         "escape_returns_focus_to_entry",
     ),
 }
@@ -548,10 +489,7 @@ def main() -> int:
         # 无头浏览器默认把页面当成"后台"（document.hidden=true），而浮窗轮询与
         # 全站其它轮询一样，后台一拍都不发——"轮询重画不摘焦点"那条会因此空转。
         # 把页面生命周期显式置成 active，量的才是前台的真实行为。
-        try:
-            cdp.cmd("Page.setWebLifecycleState", state="active")
-        except Exception:
-            pass
+        cdp.cmd("Page.setWebLifecycleState", state="active")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS)
         cdp.cmd("Runtime.enable")
         cdp.cmd("Network.enable")

@@ -65,7 +65,7 @@
 }
 .view .form-grid > label:not(:where(.modal *,dialog *,.drawer *)) { font: var(--ui-dense) }
 .view table:not(:where(.modal *,dialog *,.drawer *)) {
-  font-size: .8125rem;
+  font-size: var(--ui-size-dense);
   line-height: 1.54;
 }
 .view :is(th,td):not(:where(.modal *,dialog *,.drawer *)) { padding-block: 6px }
@@ -83,6 +83,12 @@
 .view .asset-row-top .asset-title { max-width: min(220px,100%); overflow-wrap: anywhere }
 .view .asset-row-meta .asset-row-stat { white-space: normal; overflow-wrap: anywhere }
 .view .asset-row-meta .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
+/* 触屏表单保持可读的输入字号。紧凑按钮与桌面表格仍走原有密度。 */
+@media (max-width:640px), (pointer:coarse) {
+  .view.take :is(input:not([type=range],[type=color],[type=checkbox],[type=radio]),select,textarea) {
+    font-size:1rem;
+  }
+}
 @media (max-width: 860px) {
   .view { padding-inline: var(--ui-pad) }
   .view .page-head { align-items: flex-start; gap: var(--ui-gap) }

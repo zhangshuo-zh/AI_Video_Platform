@@ -11,13 +11,12 @@ import threading
 import time
 from pathlib import Path
 
+from desktop_composition_sample import PARTS, seed_cut
+from desktop_delivery_browser_check import DELIVERY, delivery_probe, seed_delivery
+from desktop_models_browser_check import MODELS, model_probe, seed_models
+from desktop_training_case import TRAINING, seed_training, training_probe
 from desktop_workspace_browser_check import LAP, SCRIPT, TIME, bc, seed
 from view_density_browser_check import MEASURE
-from desktop_composition_sample import PARTS, seed_cut
-from desktop_delivery_browser_check import DELIVERY, seed_delivery, delivery_probe
-from desktop_models_browser_check import MODELS, seed_models, model_probe
-from desktop_training_case import TRAINING, seed_training, training_probe
-
 
 REVIEW = ("screen", "linked", "monitor", "cues", "handback")
 
@@ -77,6 +76,7 @@ def prepare(tide, preparation, only_preparation, review_only=False, composition_
     (front / "js/safari-qa.js").write_text(
         mc.COLLECT_ERRORS
         + "\n"
+        + "\nconst savedPrefs = ['fv.sidebar','fv.theme','fv.sidebar.wide','fv.sidebar.laptop'].map(key=>[key,localStorage.getItem(key)]);\n"
         + SCRIPT
         + "\nconst qaSample="
         + constants

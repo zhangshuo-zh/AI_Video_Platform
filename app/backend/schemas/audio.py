@@ -15,6 +15,7 @@ class AudioClipIn(BaseModel):
 
 
 class AudioClipUpdateIn(BaseModel):
+    seen_version: str | None = Field(default=None, min_length=64, max_length=64)
     kind: AudioKind
     speaker: str = Field(default="", max_length=80)
     text: str = Field(min_length=1, max_length=4000)
@@ -24,6 +25,7 @@ class AudioClipUpdateIn(BaseModel):
 
 
 class AudioClipOut(BaseModel):
+    draft_version: str | None = None
     id: int
     project_id: int
     episode_id: int | None

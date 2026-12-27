@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { store } from '../store.js';
 import { CAPS } from '../enums.js';
 import { loadComfyCheckpoints, checkpointOptionsMarkup } from '../comfyui.js';
-import { bindModalDismiss, confirmDanger, escapeHtml, run, skeleton, errorBox } from '../util.js';
+import { bindModalDismiss, confirmDanger, escapeHtml, run, skeleton, errorBox, withBusy } from '../util.js';
 
 export function bindJobProfiles({
   root, state, profileModal, jobModal, optionsFor, refreshTemplateSelect, openJobModal, applyProfile,
@@ -10,6 +10,7 @@ export function bindJobProfiles({
   let editingProfile = null;
   let profileProjectId = null;
   let loadRevision = 0;
+  let session = 0;
 
   /* ---------- 参数模板 ---------- */
   function profileScope() {
@@ -72,13 +73,24 @@ export function bindJobProfiles({
     return true;
   }
 
+  function clearValidation() {
+    profileModal.querySelectorAll('[aria-invalid]').forEach(field => field.removeAttribute('aria-invalid'));
+    root.querySelector('#pf-error').textContent = '';
+  }
+  for (const field of profileModal.querySelectorAll('#pf-name,#pf-params')) {
+    field.setAttribute('aria-describedby', 'pf-error');
+    field.addEventListener('input', () => {
+      if (field.hasAttribute('aria-invalid')) clearValidation();
+    });
+  }
+
   function resetProfileForm() {
     editingProfile = null;
+    clearValidation();
     root.querySelector('#pf-form-title').textContent = '新建模板';
     root.querySelector('#pf-name').value = '';
     root.querySelector('#pf-params').value = '{}';
     root.querySelector('#pf-default').checked = false;
-    root.querySelector('#pf-error').textContent = '';
     root.querySelector('#pf-reset').hidden = true;
     root.querySelector('#pf-scope').disabled = false;
     root.querySelector('#pf-capability').disabled = false;
@@ -88,7 +100,7 @@ export function bindJobProfiles({
 
   function profileListHtml() {
     if (!state.profiles.length) {
-      return '<p class="hint">还没有模板。下面建一个：下次提交同一类镜头就不用重填参数。</p>';
+      return '<p class="hint">还没有模板。填写模板名和常用参数后保存，下次提交时就可以直接套用。</p>';
     }
     return state.profiles.map((p) => `
       <div class="pf-row" data-profile="${p.id}">
@@ -113,16 +125,35 @@ export function bindJobProfiles({
       </div>`).join('');
   }
 
-  async function reloadProfiles() {
+  async function reloadProfiles(receipt = '') {
     const revision = ++loadRevision;
-    const profiles = await api.generationProfiles(profileProjectId || undefined);
-    if (revision !== loadRevision || profileModal.hidden) return;
+    const list = root.querySelector('#pf-list');
+    const current = () => revision === loadRevision && !profileModal.hidden && list.isConnected;
+    list.innerHTML = (receipt ? `<p class="bar ok" role="status">${escapeHtml(receipt)}</p>` : '') + skeleton(3, 'card');
+    let profiles;
+    try {
+      profiles = await api.generationProfiles(profileProjectId || undefined);
+    } catch (err) {
+      if (!current()) return;
+      list.innerHTML = errorBox('参数模板', err);
+      if (receipt) {
+        list.insertAdjacentHTML('afterbegin', `<p class="bar ok" role="status">${escapeHtml(receipt)}，仅列表刷新失败。</p>`);
+        list.scrollIntoView({ block: 'nearest' });
+      }
+      list.querySelector('[data-retry]').addEventListener('click', () => {
+        if (current()) void reloadProfiles(receipt);
+      });
+      return;
+    }
+    if (!current()) return;
     state.profiles = profiles;
-    root.querySelector('#pf-list').innerHTML = profileListHtml();
+    list.innerHTML = profileListHtml();
+    if (receipt) window.dispatchEvent(new CustomEvent('app:toast', { detail: { kind: 'ok', text: receipt } }));
     refreshTemplateSelect();
   }
 
   async function openProfiles() {
+    session++;
     profileModal.hidden = false;
     resetProfileForm();
     // 列表跟着这一轮打开时的项目走；保存/删除后也回到同一个项目，
@@ -135,13 +166,8 @@ export function bindJobProfiles({
       `<option value="${p.id}" ${String(p.id) === String(pid) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`);
     if (store.isManager) scopes.unshift('<option value="global">全局（所有项目可见）</option>');
     root.querySelector('#pf-scope').innerHTML = scopes.join('');
-    root.querySelector('#pf-list').innerHTML = skeleton(3, 'card');
     refreshProfileRoute();
-    try {
-      await reloadProfiles();
-    } catch (err) {
-      root.querySelector('#pf-list').innerHTML = errorBox('参数模板', err, false);
-    }
+    await reloadProfiles();
   }
 
   function closeProfiles() {
@@ -151,6 +177,7 @@ export function bindJobProfiles({
 
   function editProfile(p) {
     editingProfile = p;
+    clearValidation();
     root.querySelector('#pf-form-title').textContent = `编辑：${p.name}`;
     root.querySelector('#pf-name').value = p.name;
     root.querySelector('#pf-capability').value = p.capability;
@@ -174,20 +201,32 @@ export function bindJobProfiles({
   }
 
   async function saveProfile() {
+    const opened = session;
+    const current = () => opened === session && !profileModal.hidden && profileModal.isConnected;
     const errEl = root.querySelector('#pf-error');
     errEl.textContent = '';
     const name = root.querySelector('#pf-name').value.trim();
-    if (!name) { errEl.textContent = '模板名不能为空。'; return; }
+    const invalid = (id, message) => {
+      const field = root.querySelector(id);
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+      errEl.textContent = message;
+      errEl.scrollIntoView({ block: 'nearest' });
+    };
+    if (!name) return invalid('#pf-name', '请填写模板名，方便下次查找。');
     let params;
     try {
       params = JSON.parse(root.querySelector('#pf-params').value || '{}');
     } catch {
-      errEl.textContent = '参数不是合法 JSON。'; return;
+      return invalid('#pf-params', '参数格式有误，请检查双引号、逗号和括号。没有参数时可填写 {}。');
     }
     if (!params || typeof params !== 'object' || Array.isArray(params)) {
-      errEl.textContent = '参数必须是一个对象。'; return;
+      return invalid('#pf-params', '请用 JSON 对象填写参数，最外层使用花括号 {}。');
     }
     const isDefault = root.querySelector('#pf-default').checked;
+    const draft = () => JSON.stringify([editingProfile?.id, ...Array.from(profileModal.querySelectorAll('.pf-edit input,.pf-edit textarea,.pf-edit select'),
+      field => field.type === 'checkbox' ? field.checked : field.value)]);
+    const submitted = draft();
 
     try {
       if (editingProfile) {
@@ -210,17 +249,24 @@ export function bindJobProfiles({
           params, is_default: isDefault,
         });
       }
-      resetProfileForm();
-      await reloadProfiles();
     } catch (err) {
-      errEl.textContent = err.message || '保存失败';
+      if (current()) {
+        errEl.textContent = err.message || '模板未保存，请检查参数后重试。';
+        errEl.scrollIntoView({ block: 'nearest' });
+      }
+      return;
     }
+    if (!current()) return;
+    // 写入期间可能已开始编辑下一份模板，不要用旧回执清除新输入。
+    if (draft() === submitted) resetProfileForm();
+    await reloadProfiles(`模板「${name}」已保存`);
   }
 
   root.querySelector('#gen-profiles').addEventListener('click', openProfiles);
   root.querySelector('#pf-close').addEventListener('click', closeProfiles);
   root.querySelector('#pf-reset').addEventListener('click', resetProfileForm);
-  root.querySelector('#pf-save').addEventListener('click', saveProfile);
+  const save = root.querySelector('#pf-save');
+  save.addEventListener('click', () => withBusy(save, '保存中…', saveProfile));
   root.querySelector('#pf-capability').addEventListener('change', refreshProfileRoute);
   root.querySelector('#pf-route').addEventListener('change', () => { void syncProfileComfyTools(); });
   root.querySelector('#pf-comfy-ckpt')?.addEventListener('change', (e) => {
@@ -283,13 +329,14 @@ export function bindJobProfiles({
     if (del) {
       const p = state.profiles.find((x) => String(x.id) === del.dataset.pfDel);
       if (!p) return;
+      const opened = session;
       const ok = await confirmDanger({
         title: '删除模板？', body: `「${escapeHtml(p.name)}」会被删掉；已经提交的作业不受影响。`,
         okText: '删除', danger: true,
       });
-      if (!ok) return;
-      if (await run('删除模板', () => api.deleteGenerationProfile(p.id))) {
-        await reloadProfiles();
+      if (!ok || opened !== session || profileModal.hidden) return;
+      if (await run('删除模板', () => api.deleteGenerationProfile(p.id)) && opened === session && !profileModal.hidden) {
+        await reloadProfiles('模板已删除');
       }
     }
   });

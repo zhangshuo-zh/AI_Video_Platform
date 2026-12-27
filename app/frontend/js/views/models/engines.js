@@ -1,4 +1,6 @@
-import { instanceFilters, nodeAttributes, bindInstances } from './instances.js';
+import { instanceFilters, nodeAttributes, bindInstances, endpointIssue, fieldError, nodeNumbers, replaceNode } from './instances.js';
+import { routeStrip, paintStrip, editValues, routeChanged, edited, routeProblem } from './engine-routes.js';
+import { setEditSession } from '../../edit-session.js';
 import { hostLabel } from '../../workspace/model-selection.js';
 /**
  * 模型中心 · 1 引擎管理（能力轨十行）＋ 1b 引擎实例（0040）。
@@ -6,23 +8,13 @@ import { hostLabel } from '../../workspace/model-selection.js';
  * 本文件由 models.js（2277 行）按子页拆出。共享底座见 ./shared.js：
  * 缓存、常量、跨子页的纯函数都在那边，这里只管本子页的渲染与交互。
  */
-import { paramChips, paramsCell, noteText, healthCell, validationCell, statusCell } from './engine-cells.js';
+import { parameterDetails, noteText, statusCell } from './engine-cells.js';
 export { paramChips, paramsCell, noteText, healthCell, badgeOf, validationCell, statusCell } from './engine-cells.js';
 import { api } from '../../api.js';
-import { store } from '../../store.js';
-import {
-  agoText, bindModalDismiss, bindSubChips, confirmDanger, escapeHtml, formatMoney, run, subChipRow,
-} from '../../util.js';
+import { agoText, confirmDanger, escapeHtml, formatMoney, run } from '../../util.js';
 import { gotoEntry } from '../../goto.js';
-import { enhanceSelect } from '../../pick.js';
-import { VAL_KIND_LABEL, alertLabel } from '../../validation.js';
-import { REG_SOURCES, unitLabel } from '../../enums.js';
-import {
-  SUBS, cache, stateChip, healthChip, manifestAxis, adapterOf, manifestProviders,
-  sourceLabels, sourceLabel, overviewCard, alertNotify, HISTORY_PAGE,
-  resolveSeq, bumpResolveSeq, showWorkerHistory, toggleWorkerHistory,
-  setupValidationModal,
-} from './shared.js';
+import { applyPicks } from '../../pick.js';
+import { cache, healthChip, adapterOf, alertNotify, setupValidationModal } from './shared.js';
 
 /* ================= 工作区 1 · 引擎管理 ================= */
 /* 下面这一段是原 system-config.js 的「模型与密钥」整页搬过来：
@@ -32,28 +24,47 @@ import {
 /* 展开态记在模块级：切走再切回来不该把人打开的行全关上，
    但也不写进地址——这不是"你在看哪一条"，只是临时视图状态。 */
 
-// 运行监控里"已离线的 worker 进程"默认收着。这是视图状态、不是业务状态：
-// 它不进地址栏、不进库，但必须活过轮询重绘——否则每 5 秒刷新一次，
-// 人刚点开历史就被折叠回去，等于这个开关白做（与 production.js 的结果条同一类坑）。
-
 const slotOpen = new Set();
 const emptyOpen = new Set();
+
+/** 交接要求精确命中；空轨可打开，但不自动启用、选默认或保存。 */
+export function locateEngine(root, {capability, backend, instance_id}) {
+  let row;
+  if (instance_id != null && instance_id !== '') {
+    if (!/^[1-9]\d*$/.test(String(instance_id))) return false;
+    row = root.querySelector(`.engine-inst[data-inst="${instance_id}"]`);
+    if (!row) return false;
+    root.querySelector('[data-eng-tab=instances]')?.click();
+    const search = root.querySelector('[data-find-node]');
+    if (search) search.value = '';
+    root.querySelector('[data-host=all]')?.click();
+  } else {
+    const r = cache.providers.find(it => it.capability === capability && it.backend === backend);
+    if (!r) return false;
+    root.querySelector('[data-eng-tab=slots]')?.click();
+    root.querySelector(`[data-route-cap="${r.capability}"]`)?.click();
+    root.querySelector(`[data-open-empty="${r.id}"]`)?.click();
+    row = root.querySelector(`tr.slot[data-id="${r.id}"]`);
+    if (!row) return false;
+    if (!slotOpen.has(r.id)) row.querySelector('.mc-param-badge')?.click();
+  }
+  root.querySelectorAll('[data-engine-located]').forEach(el => el.removeAttribute('data-engine-located'));
+  row.dataset.engineLocated = '';
+  row.tabIndex = -1;
+  row.focus({preventScroll:true});
+  row.scrollIntoView({block:'center'});
+  return true;
+}
 
 /* 展开态的细节行。两个按钮留在主行——"检查"是这一页最常用的动作，
    不该藏两层；这里只补主行为了密度而藏起来的那句长解释。 */
 export function slotDetail(r, adapter) {
-  const model = adapter?.models?.find((m) => m.code === r.model);
-  const params = model && model.params && model.params.length
-    ? `<div class="mc-params" style="display:flex;flex-wrap:wrap;gap:4px;align-self:center">
-         ${paramChips(model)}</div>`
-    : adapter && !adapter.params_known
-      ? '<span class="hint">参数未核验，平台不预填</span>'
-      : '<span class="hint">这一档没有可调参数</span>';
+  const params = parameterDetails(adapter, r.model, r.provider);
   // 密钥这一行：变量名可改 + **指纹**（2026-11-11）。
   //
   // 指纹解决的是"这台机器上配的是供应商后台里哪一把 key"——人不必去
   // `cat ~/.zshrc`（那等于给 shell）。它只有 sha256 前 8 位与长度，推不回原值。
-  const fp = r.secret_fingerprint || null;
+  const fp = r.provider && r.secret_fingerprint;
   const fpLine = (r.backend === 'cloud' && fp && fp.present)
     ? `<span class="hint" style="display:block;margin-top:2px">
          <code title="sha256 前 8 位，推不回原值">${escapeHtml(fp.preview)}</code>
@@ -62,27 +73,27 @@ export function slotDetail(r, adapter) {
        </span>` : '';
   const keyLine = r.backend === 'cloud'
     ? `<div class="mc-detail-actions" style="align-items:center;flex-wrap:wrap">
-         <input class="ctl sm mono" style="max-width:260px" data-f="key_env"
+         <input class="ctl sm mono" style="max-width:260px" data-f="key_env" aria-label="密钥环境变量名"
                 value="${escapeHtml(r.key_env_custom)}"
                 placeholder="${escapeHtml(r.key_env || 'FV_KEY_<PROVIDER>')}">
-         <span class="hint">实际读 <code>${escapeHtml(r.key_env || '按 provider 推')}</code> ·
+         <span data-key-saved><span class="hint">实际读 <code>${escapeHtml(r.key_env || '按 provider 推')}</code> ·
            ${r.has_key ? '<b>已配置</b>' : '未配置'}；值永远只从进程环境读</span>
          ${fpLine}
          ${(r.backend === 'cloud' && (!fp || !fp.present))
-           ? `<span class="hint">没有指纹可显示：这个变量在当前进程环境里没有值</span>` : ''}
+           ? `<span class="hint">没有指纹可显示：这个变量在当前进程环境里没有值</span>` : ''}</span>
        </div>`
-    : `<span class="hint">本机运行时不需要密钥；权重目录走
+    : `<span class="hint" data-local-key>本机运行时不需要密钥；权重目录走
          <code>${escapeHtml((adapter && adapter.home_env) || 'FASTVIDEO_<CODE>_HOME')}</code></span>`;
   return `<tr class="mc-detail" data-detail-for="${r.id}">
     <td colspan="6"><div class="form-grid">
-      <label class="top">清单</label>
+      <label class="top">适配器</label>
       <span class="hint mc-src">${noteText(adapter, r.provider)}</span>
       <label>允许参数</label><div class="mc-params">${params}</div>
       <label>密钥</label>${keyLine}
       <label>健康说明</label><div class="mc-detail-actions">
-        <span class="hint">${escapeHtml(r.health.detail || '没有健康检查记录')}</span></div>
-      <label>备注</label><input class="ctl" data-n="notes" value="${escapeHtml(r.notes)}"
-        placeholder="为什么选它、计价出处、哪天核过">
+        <span class="hint" data-health-detail>${escapeHtml(r.health?.detail || '没有健康检查记录')}</span></div>
+      <label>备注</label><textarea rows="1" class="ctl" data-n="notes" aria-label="能力轨备注"
+        placeholder="为什么选它、计价出处、哪天核过">${escapeHtml(r.notes)}</textarea>
     </div></td></tr>`;
 }
 
@@ -102,10 +113,6 @@ export function slotParamDisplay(r, adapter) {
   const paramCount = params.length;
   const isOpen = slotOpen.has(r.id);
 
-  if (!adapter && !r.provider) {
-    return `<div class="mc-param-flow"><span class="mc-flow-hint">选择引擎后配置</span></div>`;
-  }
-
   let pillHtml = '';
   if (paramCount > 0) {
     // 选出第 1 个最具代表性的核心参数，保证在保留的列宽内 100% 完整显示不截断
@@ -121,15 +128,8 @@ export function slotParamDisplay(r, adapter) {
     pillHtml = `<span class="mc-chip-mini" data-toggle-slot="${r.id}" title="${escapeHtml(title)}"><span class="k">${escapeHtml(shortName)}</span>${valStr ? `<span class="v">${escapeHtml(valStr)}</span>` : ''}</span>`;
   }
 
-  const badgeHtml = `<button type="button" class="btn xs ghost mc-param-badge" data-toggle-slot="${r.id}" title="${paramCount > 0 ? `支持 ${paramCount} 项参数配置，点击展开全部` : '点击查看配置与参数详情'}">${paramCount > 0 ? `⚙ ${paramCount}项 ${isOpen ? '▴' : '▾'}` : `⚙ 详情 ${isOpen ? '▴' : '▾'}`}</button>`;
-
-  if (paramCount === 0 && adapter) {
-    return `<div class="mc-param-flow">
-      <span class="mc-flow-hint" data-toggle-slot="${r.id}" style="cursor:pointer" title="该模型开箱即用；点击可查看密钥与环境详情">⚡ 开箱即用</span>
-      ${badgeHtml}
-    </div>`;
-  }
-
+  const badgeHtml = `<button type="button" class="btn xs ghost mc-param-badge" data-toggle-slot="${r.id}" aria-expanded="${isOpen}"
+      title="查看参数、密钥与备注">${paramCount ? `参数 ${paramCount}` : '详情'} ${isOpen ? '▴' : '▾'}</button>`;
   return `<div class="mc-param-flow">
     ${pillHtml}
     ${badgeHtml}
@@ -157,8 +157,8 @@ export function slotRow(r, providerLists) {
         <span class="mc-pick-extra">${slotParamDisplay(r, adapter)}</span>
       </div></td>
     <td>${statusCell(r)}</td>
-    <td class="c"><input type="checkbox" data-f="enabled" ${r.enabled ? 'checked' : ''}></td>
-    <td class="c"><input type="radio" name="def-${r.capability}" data-f="default"
+    <td class="c multi-check" data-field="启用"><input type="checkbox" aria-label="启用${escapeHtml(r.backend_label)}${escapeHtml(r.capability_label)}" data-f="enabled" ${r.enabled ? 'checked' : ''}></td>
+    <td class="c" data-field="默认"><input type="radio" aria-label="将${escapeHtml(r.backend_label)}${escapeHtml(r.capability_label)}设为默认" name="def-${r.capability}" data-f="default"
              ${r.is_default ? 'checked' : ''} ${videoCloud ? 'disabled' : ''}
              ${videoCloud ? 'title="云端视频只能逐镜头显式选择，不能设为默认"' : ''}></td>
   </tr>`;
@@ -258,7 +258,7 @@ export function slotCollapsed(r) {
   return `<tr class="mc-collapsed" data-empty-for="${r.id}">
     <td class="t-strong" title="能力标识：${escapeHtml(r.capability)}">${escapeHtml(r.capability_label)}</td>
     <td><span class="chip chip-backend plain">${r.backend_label}</span></td>
-    <td colspan="4">未配置 · <button class="mc-open" data-open-empty="${r.id}">去配置</button></td>
+    <td colspan="4"><span data-collapsed-default${r.is_default ? '' : ' hidden'}>默认 · </span>未配置 · <button class="mc-open" data-open-empty="${r.id}">去配置</button></td>
   </tr>`;
 }
 
@@ -305,12 +305,12 @@ export function pageEngines() {
       <td class="t-strong" title="引擎代码：${escapeHtml(code)}">${escapeHtml(list[0].label)}</td>
       <td>${backendChips}</td>
       <td><span class="hint">${[...new Set(list.map((a) => capLabel[a.capability] || a.capability))].join(' · ')}</span></td>
-      <td class="c">${tiers || '<span class="chip amber">只登记名字</span>'}</td>
+      <td class="c" data-field="模型档">${tiers || '<span class="chip amber">只登记名字</span>'}</td>
       <td>${list.every((a) => a.params_known)
           ? '<span class="chip green">已核验</span>'
           : '<span class="chip amber">未核验</span>'}</td>
-      <td><span class="hint">${conn || '—'}</span></td>
-      <td class="t-dim">${escapeHtml(checked || '没有记录')}</td>
+      <td data-field="连接方式"><span class="hint">${conn || '—'}</span></td>
+      <td class="t-dim" data-field="最近检查">${escapeHtml(checked || '没有记录')}</td>
     </tr>`;
   }).join('');
 
@@ -330,7 +330,7 @@ export function pageEngines() {
   const engineCount = Object.keys(byCode).length + (cache.catalog.unintegrated_engines || []).length;
   const engTabs = [
     { key: 'slots', label: '能力轨', count: configuredCount },
-    { key: 'instances', label: '引擎实例与连接检查', count: instCount },
+    { key: 'instances', label: '引擎实例', count: instCount },
     { key: 'catalog', label: '引擎清单', count: engineCount },
   ];
 
@@ -338,18 +338,18 @@ export function pageEngines() {
   <div class="ad-sec-tabs" role="tablist" aria-label="引擎管理板块切换">
     ${engTabs.map((t) => `<button type="button" class="ad-sec-tab${activeEngineTab === t.key ? ' on' : ''}" role="tab" aria-selected="${activeEngineTab === t.key ? 'true' : 'false'}" data-eng-tab="${t.key}">${escapeHtml(t.label)} <span class="ad-sec-cnt">${t.count}</span></button>`).join('')}
   </div>
-  <div data-eng-panel="slots"${activeEngineTab === 'slots' ? '' : ' hidden'}>
+  <div data-fluid-picks data-eng-panel="slots"${activeEngineTab === 'slots' ? '' : ' hidden'}>
   <div class="card" style="margin-bottom:12px">
     <div class="card-head">
       <div style="display:flex;align-items:center">
-        <h2>能力轨</h2>
+        <h2>默认路由</h2>
         <span class="help-tip">
           <span class="help-icon">?</span>
           <span class="tip-pop tip-right">
             <span class="tip-title">能力轨核心运行规则</span>
-            <div class="tip-desc">五类能力 × 本地/云端十行选型配置；打勾行即系统默认执行轨。</div>
+            <div class="tip-desc">五类能力可分别选择本地或云端作为默认轨。筛选只改变显示，保存会提交所有改动。</div>
             <ul class="tip-list">
-              <li><b>默认轨唯一来源</b>：打勾项为默认执行轨。云端视频只能逐镜头显式另选，不支持设为默认。</li>
+              <li><b>默认轨唯一来源</b>：勾选表示启用，圆形单选指定默认后端。云端视频只能逐镜头显式另选，不支持设为默认。</li>
               <li><b>绝不自动降级</b>：调用策略的建议轨与备用轨仅作参考；本地执行失败绝不会自动降级转云端，避免意外产生账单。</li>
               <li><b>健康与验证分离</b>：健康表明运行环境与密钥变量是否就绪；验证必须有真实调用或产物验收通过记录方达生产可用。</li>
               <li><b>点击单格展开</b>：点击「能力」单元格可展开查看出处清单、允许参数、密钥变量名及历史校验记录。</li>
@@ -358,13 +358,14 @@ export function pageEngines() {
         </span>
       </div>
       <span class="right">
-        <span class="chip plain" id="save-state" hidden>已保存</span>
+        <span role="status" class="chip plain" id="save-state" hidden>已保存</span>
         <button class="btn sm" id="slots-expand">${slotOpen.size ? '全部收起' : '展开全部细节'}</button>
         <button class="btn sm primary" id="save-providers">保存能力轨</button>
       </span>
     </div>
+    ${routeStrip(cache.providers)}
     <div class="table-wrap">
-      <table class="tbl-fixed mc-slot-table">
+      <table class="tbl-fixed mc-slot-table" data-ops="wide" aria-label="能力轨">
       <colgroup>
         <col style="width:84px">
         <col style="width:68px">
@@ -375,10 +376,10 @@ export function pageEngines() {
       </colgroup>
       <thead><tr>
         <th>能力</th><th>后端</th>
-        <th>选型（Provider / 模型）
+        <th>引擎与模型
           <span class="help-tip" data-tip="切换引擎后模型联动到新引擎第一档；也可选择「手动填写其他引擎…」直通自定义配置；右侧微标签展示首要参数规格">?</span>
         </th>
-        <th>状态（健康 · 验证）
+        <th>健康与验证
           <span class="help-tip" data-tip="健康（绿就绪/黄待查/红缺失）：反映运行环境齐备度；验证：必须具备真实调用或产物验收凭据方达生产可用">?</span>
         </th>
         <th class="c">启用</th><th class="c">默认</th>
@@ -408,7 +409,7 @@ export function pageEngines() {
         </span>
       </div>
     </div>
-    <div class="table-wrap"><table class="tbl-fixed mc-adapter-table">
+    <div class="table-wrap"><table class="tbl-fixed mc-adapter-table" data-ops="wide" aria-label="引擎清单">
       <colgroup>
         <col style="width:160px">
         <col style="width:100px">
@@ -550,12 +551,22 @@ export function openProbeHistory(data) {
 export async function probeAllConnections() {
   const initial = await api.engines();
   const targets = (initial?.items || []).filter((it) => it.enabled && !it.probe_unsupported);
-  const [probeRes] = await Promise.all([
+  const [probeRes,...results] = await Promise.all([
     api.probeModels(true),
     ...targets.map((it) => api.probeEngine(it.id).catch(() => null)),
   ]);
   const engineList = await api.engines();
-  return { engineList, cloudRows: probeRes?.cloud || [] };
+  if (!Array.isArray(engineList?.items)) throw Error('无法读取实例清单');
+  // 实例表是上次快照。网络失败、回执串号或探测途中新增的实例均不能沿用旧的绿色结果。
+  const checks = new Map(targets.map((r,i)=>[r.id,results[i]]));
+  engineList.items = engineList.items.map(r=>{
+    if (!r.enabled || r.probe_unsupported) return r;
+    const receipt = checks.get(r.id);
+    const valid = receipt?.id===r.id && !!receipt.state;
+    return {...r,health_state:valid ? receipt.state : 'unknown',
+      health_detail:valid ? receipt.detail : '本次未取得对应的探测结果，请重试。'};
+  });
+  return { engineList, cloudRows: probeRes?.cloud };
 }
 
 export function openProbeResults(payload, cloudRows) {
@@ -567,23 +578,17 @@ export function openProbeResults(payload, cloudRows) {
   // 弹窗就地平滑替换为真实内容，不闪不抖。
   const loading = payload === null || payload === undefined;
 
-  const inst = payload || {};
-  const items = inst.items || [];
-  const service = new Set(inst.service_engines || []);
-  const cloud = Array.isArray(cloudRows) ? cloudRows : [];
   // `cloud` 为空有两种完全不同的原因，不许用同一句话糊过去：
   //   · 这个后端根本不返回 `cloud` 键（服务没重启到带 cloud_probe 的那一版）——
   //     那是部署问题，必须说出来，否则人以为"云端都好好的、只是没显示"。
   //     真出过一次：前端与磁盘源码都含云端段，跑着的进程还是旧代码，
   //     结果窗安安静静少了一整段，底部却照旧宣称"真去网关发了一次 GET"。
   //   · 返回了空数组——云端一家都没登记，那是正常的"没有可查对象"。
-  const cloudMissing = cloudRows === undefined || cloudRows === null || !Array.isArray(cloudRows);
 
   // 这一整块派生逻辑必须在「启动服务之后重画」时能再跑一遍，所以包成函数：
   // 入参是新的 payload，出参是这一屏要的几段 HTML。
   function derive(inst2, cloudRows2) {
     const items = (inst2 || {}).items || [];
-    const service = new Set((inst2 || {}).service_engines || []);
     const cloud = Array.isArray(cloudRows2) ? cloudRows2 : [];
     const cloudMissing = cloudRows2 === undefined || cloudRows2 === null
       || !Array.isArray(cloudRows2);
@@ -601,19 +606,19 @@ export function openProbeResults(payload, cloudRows) {
       } else if (it.can_control || it.launch_ready) {
         if (ok) {
           actBtn = `<button type="button" class="btn-probe-action btn-stop-engine" data-probe-stop="${it.id}" title="关闭本机常驻服务物理进程（优雅退出）">
-            <span class="act-icon">🛑</span><span>关闭进程</span>
+            <span class="act-icon"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-stop"/></svg></span><span>关闭进程</span>
           </button>`;
         } else if (isEngineProbing(it.id)) {
           actBtn = `<button type="button" class="btn-probe-action btn-probing-engine" data-probe-probing="${it.id}" title="已拉起服务，后台正在持续自动探测中（最长3分钟）…点击可立即手动探测">
-            <span class="act-icon rotating-spin">⏳</span><span>自动探测中…</span>
+            <span class="act-icon rotating-spin"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-retry"/></svg></span><span>自动探测中…</span>
           </button>`;
         } else {
           actBtn = `<button type="button" class="btn-probe-action btn-launch-engine" data-act-launch="${it.id}" title="${escapeHtml(it.launch_note || '拉起本地常驻服务物理进程并等待端口就绪')}">
-            <span class="act-icon">🚀</span><span>拉起进程</span>
+            <span class="act-icon"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-play"/></svg></span><span>拉起进程</span>
           </button>`;
         }
       } else if (!it.probe_unsupported) {
-        actBtn = `<button type="button" class="btn sm" data-probe-single="${it.id}" title="立即探测该远程/外部实例连通性并同步状态">🔍 探测</button>`;
+        actBtn = `<button type="button" class="btn sm" data-probe-single="${it.id}" title="立即探测该远程/外部实例连通性并同步状态"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-search"/></svg>探测</button>`;
       }
       return `<tr>
         <td class="probe-col-name">
@@ -654,14 +659,14 @@ export function openProbeResults(payload, cloudRows) {
             <span class="stat-pill ${okN > 0 ? 'pill-green' : 'pill-gray'}">
               <span class="pill-dot"></span>${okN} 项正常在线
             </span>
-            ${badTotal > 0 ? `
+            ${!queried.length ? `<span class="stat-pill pill-gray">${inst2?.failed ? '本次检查失败' : '本轮未检查'}</span>` : badTotal > 0 ? `
               <span class="stat-pill pill-red">
                 <span class="pill-dot"></span>${badTotal} 项未连通
               </span>
             ` : `
               <span class="stat-pill pill-green-soft">全部就绪</span>
             `}
-            ${skipped > 0 ? `<span class="stat-pill pill-gray">${skipped} 项已暂停</span>` : ''}
+            ${skipped > 0 ? `<span class="stat-pill pill-gray">${skipped} 项跳过</span>` : ''}
           </div>
         </div>
         <div class="summary-divider"></div>
@@ -682,7 +687,7 @@ export function openProbeResults(payload, cloudRows) {
       <col style="width:20%">
     </colgroup>`;
 
-    const body = items.length ? `
+    const body = inst2?.failed ? '<p class="note">未能取得检查结果，请重新检查。</p>' : items.length ? `
       <div class="probe-section-head">
         <h3 class="probe-section-title"><span class="section-dot dot-local"></span>本地常驻引擎</h3>
         <span class="section-hint">管理本机服务物理进程与端点连通性</span>
@@ -729,7 +734,7 @@ export function openProbeResults(payload, cloudRows) {
       </tr>`;
     }).join('');
 
-    const cloudVerdict = cloudMissing
+    const cloudVerdict = !inst2?.failed && cloudMissing
       ? '<p class="note"><span class="chip red">没查</span> 后端没返回 <code>cloud</code> 段，请检查服务版本并重启。</p>'
       : '';
     const cloudBody = cloud.length
@@ -753,7 +758,7 @@ export function openProbeResults(payload, cloudRows) {
   host.innerHTML = `<div class="modal-box wide">
       <div class="modal-head neutral probe-modal-head">
         <div class="probe-head-title-wrap">
-          <div class="probe-head-badge-icon">⚡</div>
+          <div class="probe-head-badge-icon"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-pulse"/></svg></div>
           <div>
             <h2 class="probe-head-main-title">引擎连接检查</h2>
             <div class="probe-head-sub-title">实时探活本机常驻服务物理进程与云端供应商网关</div>
@@ -870,7 +875,11 @@ export function openProbeResults(payload, cloudRows) {
         status.textContent = '检查已更新';
         window.dispatchEvent(new CustomEvent('app:refresh'));
       }
-    } catch (err) { status.textContent = `检查失败：${err.message}`; }
+    } catch (err) {
+      payload = {items:[],failed:true}; cloudRows = null;
+      if (host.isConnected) paint();
+      status.textContent = `检查失败：${err.message}`;
+    }
     finally { btn.disabled = false; }
   });
 
@@ -879,7 +888,8 @@ export function openProbeResults(payload, cloudRows) {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.probeSingle;
         const status = host.querySelector('[data-probe-status]');
-        const prev = btn.textContent;
+        const prev = [...btn.childNodes];
+        btn.setAttribute('aria-busy', 'true');
         btn.disabled = true;
         btn.textContent = '探测中…';
         try {
@@ -907,7 +917,8 @@ export function openProbeResults(payload, cloudRows) {
         } finally {
           if (btn.isConnected) {
             btn.disabled = false;
-            btn.textContent = prev;
+            btn.removeAttribute('aria-busy');
+            btn.replaceChildren(...prev);
           }
         }
       });
@@ -918,7 +929,9 @@ export function openProbeResults(payload, cloudRows) {
     for (const btn of host.querySelectorAll('[data-probe-probing]')) {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.probeProbing;
+        const label = [...btn.childNodes];
         btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
         btn.textContent = '探测中…';
         try {
           const probe = await api.probeEngine(id);
@@ -931,17 +944,13 @@ export function openProbeResults(payload, cloudRows) {
             window.dispatchEvent(new CustomEvent('app:refresh'));
           } else {
             host.querySelector('[data-probe-status]').textContent = `尚未连通：${probe?.detail || '端口未就绪'}，后台看门狗继续探测中…`;
-            if (host.isConnected) {
-              btn.disabled = false;
-              btn.textContent = '⏳ 探测中…';
-            }
           }
         } catch (e) {
           host.querySelector('[data-probe-status]').textContent = `探测异常：${e.message}`;
-          if (host.isConnected) {
-            btn.disabled = false;
-            btn.textContent = '⏳ 探测中…';
-          }
+        } finally {
+          btn.disabled = false;
+          btn.removeAttribute('aria-busy');
+          btn.replaceChildren(...label);
         }
       });
     }
@@ -961,7 +970,8 @@ export function openProbeResults(payload, cloudRows) {
     for (const btn of host.querySelectorAll('[data-act-launch]')) {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.actLaunch;
-        const label = btn.textContent;
+        const label = [...btn.childNodes];
+        btn.setAttribute('aria-busy', 'true');
         btn.disabled = true;
         btn.textContent = '启动中…';   // 后端最多等 6 秒，必须有可见反馈
         let out = null;
@@ -977,7 +987,8 @@ export function openProbeResults(payload, cloudRows) {
         }
         if (!host.isConnected) return;
         btn.disabled = false;
-        btn.textContent = label;
+        btn.removeAttribute('aria-busy');
+        btn.replaceChildren(...label);
 
         if (out?.reachable) {
           stopEngineWatchdog(id);
@@ -1026,7 +1037,8 @@ export function openProbeResults(payload, cloudRows) {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.probeStop;
         stopEngineWatchdog(id);
-        const label = btn.textContent;
+        const label = [...btn.childNodes];
+        btn.setAttribute('aria-busy', 'true');
         btn.disabled = true;
         btn.textContent = '关闭中…';
         let out = null;
@@ -1038,7 +1050,8 @@ export function openProbeResults(payload, cloudRows) {
         }
         if (!host.isConnected) return;
         btn.disabled = false;
-        btn.textContent = label;
+        btn.removeAttribute('aria-busy');
+        btn.replaceChildren(...label);
 
         noticeLine = (err
           ? '关闭失败：' + (err && err.message ? err.message : String(err))
@@ -1088,11 +1101,11 @@ export function fmtGap(seconds) {
 let addInstOpen = false;
 
 export function engineInstStatusCell(it) {
-  const badge = it.enabled
-    ? (it.probe_unsupported
-        ? '<span class="chip amber">探测未实现</span>'
-        : healthChip({ state: it.health_state, detail: it.health_detail }))
-    : '<span class="chip gray">已暂停调度</span>';
+  const badge = !it.enabled ? '<span class="chip gray">已暂停调度</span>'
+    : it.probe_unsupported ? '<span class="chip amber">探测未实现</span>'
+    : it.health_state==='ok' ? '<span class="chip green">端点就绪</span>'
+    : ['missing','error','down'].includes(it.health_state) ? '<span class="chip red">连接异常</span>'
+    : '<span class="chip amber">待探测</span>';
 
   // 避免模型名称重复打印：如果 health_detail 已经包含 engine_model，则不单列模型行
   let modelLine = '';
@@ -1101,12 +1114,12 @@ export function engineInstStatusCell(it) {
   }
 
   let detailLine = '';
-  if (it.health_detail) {
+  if (it.enabled && it.health_detail) {
     const isErr = it.health_state === 'missing' || it.health_state === 'down' || it.health_detail.includes('Errno') || it.health_detail.includes('连不上');
     if (isErr) {
       detailLine = `<div class="inst-err-box" title="${escapeHtml(it.health_detail)}"><span class="warn-dot">⚠</span> ${escapeHtml(it.health_detail)}</div>`;
     } else {
-      detailLine = `<div class="hint t-wrap">${escapeHtml(it.health_detail)}</div>`;
+      detailLine = `<div class="hint t-wrap">${escapeHtml(it.health_detail.replace('请点击环境检查','请点击探测'))}</div>`;
     }
   }
 
@@ -1142,25 +1155,10 @@ function gpuSpecSummary(it) {
   if (it.gpu_name && it.gpu_name!==it.display_name) parts.push(it.gpu_name);
   if (it.vram_gb) parts.push(`${it.vram_gb}GB`);
   if (it.hourly_price_micros != null) {
-    parts.push(`${formatMoney(it.hourly_price_micros, it.currency)}/h`);
+    parts.push(`${formatMoney(it.hourly_price_micros, it.currency,{exact:true})}/h`);
   }
   if (it.idle_stop_minutes) parts.push(`闲置 ${it.idle_stop_minutes}m`);
   return parts.join(' · ');
-}
-
-function parseOptionalPosInt(raw) {
-  const t = String(raw ?? '').trim();
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-
-function parseOptionalHourlyMicros(raw) {
-  const t = String(raw ?? '').trim();
-  if (!t) return null;
-  const n = Number(t);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return Math.round(n * 1_000_000);
 }
 
 /** 引擎实例那一张卡（0040 端点表 ＋ 0042 探测留痕 ＋ P0 算力规格/时薪）。 */
@@ -1194,20 +1192,20 @@ export function engineInstancesCard() {
     const specText = gpuSpecSummary(it);
     return `<tr class="engine-inst" data-inst="${it.id}" ${nodeAttributes(it)}>
       <td class="t-strong" title="引擎标识：${escapeHtml(it.engine_code)}">
-        <div><span class="chip plain">${escapeHtml(hostLabel(it))}</span> ${escapeHtml(name)}${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;vertical-align:middle">非服务型</span>' : ''}</div>
+        <div><span class="chip plain">${escapeHtml(hostLabel(it))}</span> ${escapeHtml(name)} <small data-gpu-info>#${it.id} · ${escapeHtml(it.engine_code)}</small>${engine && !engine.served ? '<span class="chip xs gray" style="margin-left:5px;vertical-align:middle">非服务型</span>' : ''}</div>
         ${specText ? `<div class="t-dim t-meta" style="margin-top:3px">${escapeHtml(specText)}</div>` : ''}
       </td>
       <td>
         <div class="inst-endpoint-cell">
           <code class="mono endpoint-text">${escapeHtml(it.endpoint)}</code>
           <span class="inst-endpoint-btns">
-            <button type="button" class="btn-copy-mini" data-copy-endpoint="${escapeHtml(it.endpoint)}" title="复制端点地址">
+            <button type="button" class="btn-copy-mini" data-copy-endpoint="${escapeHtml(it.endpoint)}" aria-label="复制端点地址" title="复制端点地址">
               <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
                 <rect x="5" y="5" width="8" height="8" rx="1.5"></rect>
                 <path d="M3 11V3a1 1 0 0 1 1-1h8"></path>
               </svg>
             </button>
-            <button type="button" class="btn-copy-mini" data-act-replace-url="${it.id}" title="更换端点地址（保留显示名、密钥与备注，一键替换新链接）">
+            <button type="button" class="btn-copy-mini" data-act-replace-url="${it.id}" aria-label="更换端点地址" title="更换端点地址，保留名称、规格、密钥变量与备注">
               <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M13 4v4H9"></path>
                 <path d="M3 12V8h4"></path>
@@ -1216,7 +1214,7 @@ export function engineInstancesCard() {
               </svg>
             </button>
             ${it.endpoint.startsWith('http://127.0.0.1') || it.endpoint.startsWith('http://localhost') || it.endpoint.startsWith('https://')
-              ? `<a href="${escapeHtml(it.endpoint)}" target="_blank" rel="noopener noreferrer" class="link-open-mini" title="在浏览器新标签页打开此端点">↗</a>` : ''}
+              ? `<a href="${escapeHtml(it.endpoint)}" target="_blank" rel="noopener noreferrer" class="link-open-mini" aria-label="打开端点" title="在浏览器新标签页打开此端点">↗</a>` : ''}
           </span>
         </div>
       </td>
@@ -1229,25 +1227,25 @@ export function engineInstancesCard() {
             (it.is_running ?? (it.health_state === 'ok')) ? `
               <button type="button" class="btn-control-engine btn-stop-engine" data-act-stop="${it.id}"
                       title="关闭本机常驻服务物理进程（优雅退出）">
-                <span class="ctrl-icon">🛑</span>
+                <span class="ctrl-icon"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-stop"/></svg></span>
                 <span class="ctrl-label">关闭进程</span>
               </button>
             ` : isEngineProbing(it.id) ? `
               <button type="button" class="btn-control-engine btn-probing-engine" data-act-probing="${it.id}"
                       title="已拉起服务，后台正在持续自动探测中（最长 3 分钟）。连通后将自动点亮，点击可立即手动探测一次">
-                <span class="ctrl-icon rotating-spin">⏳</span>
+                <span class="ctrl-icon rotating-spin"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-retry"/></svg></span>
                 <span class="ctrl-label">自动探测中…</span>
               </button>
             ` : `
               <button type="button" class="btn-control-engine btn-launch-engine" data-act-launch="${it.id}"
                       title="${escapeHtml(it.launch_note || '拉起本地常驻服务物理进程并等待端口就绪')}">
-                <span class="ctrl-icon">🚀</span>
+                <span class="ctrl-icon"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-play"/></svg></span>
                 <span class="ctrl-label">拉起进程</span>
               </button>
             `
           ) : `
             <div class="btn-control-engine btn-ctrl-placeholder" title="该实例为远程或无控制配方服务，不支持本机进程启停">
-              <span class="ctrl-icon">☁</span>
+              <span class="ctrl-icon"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-globe"/></svg></span>
               <span class="ctrl-label">${it.enabled?'外部服务':'已停用'}</span>
             </div>
           `}
@@ -1284,7 +1282,7 @@ export function engineInstancesCard() {
             <span class="tip-title">引擎实例与端点管理规范</span>
             <div class="tip-desc">记录常驻服务运行的主机与端口（Draw Things、Ollama、ComfyUI 等）。</div>
             <ul class="tip-list">
-              <li><b>实例定义</b>：记录常驻服务运行的主机与端口。健康状态每次现查，不落库。</li>
+              <li><b>实例定义</b>：记录常驻服务运行的主机与端口。页面展示最近记录，点击探测可检查实时连接。</li>
               <li><b>端点不可修改</b>：端点是实例历史作业绑定的核心业务主键；换机器请新建实例再停用旧实例，确保审计留痕准确。</li>
               <li><b>连接协议支持</b>：当前仅开放 <code>local_http</code> 协议探测与调用；gRPC 与 CLI 分支建设中。</li>
               <li><b>现查探活与进程启停</b>：支持「🚀 拉起进程」与「🛑 关闭进程」直控本地服务；「探测」可实时探活；「暂停/恢复调度」用于控制平台是否派发任务给该实例，不影响后台物理进程。</li>
@@ -1293,7 +1291,7 @@ export function engineInstancesCard() {
         </span>
       </div>
       <span class="right">
-        <button class="btn sm ghost" id="btn-toggle-add-inst">${addInstOpen ? '✕ 收起登记面板' : '＋ 登记新实例'}</button>
+        <button class="btn sm ghost" id="btn-toggle-add-inst" aria-controls="panel-add-inst" aria-expanded="${addInstOpen}">${addInstOpen ? '✕ 收起登记面板' : '＋ 登记新实例'}</button>
       </span>
     </div>
     ${instanceFilters(items)}
@@ -1358,7 +1356,7 @@ export function engineInstancesCard() {
         <div class="field-item">
           <label>租赁单价 (/小时)</label>
           <div class="field-action-row">
-            <input class="ctl sm" id="eng-hourly-price" type="number" min="0" step="0.01" placeholder="如 2.78（免费填 0）">
+            <input class="ctl sm" id="eng-hourly-price" type="number" min="0" step="0.000001" placeholder="如 2.78（免费填 0）">
             <select class="ctl sm" id="eng-currency" style="max-width:84px">
               <option value="CNY">CNY ¥</option>
               <option value="USD">USD $</option>
@@ -1376,7 +1374,7 @@ export function engineInstancesCard() {
           <label>备注说明 <span class="help-tip" data-tip="记录此实例的用途、宿主机硬件型号或换机历史归档原因">?</span></label>
           <div class="field-action-row">
             <input class="ctl sm" id="eng-note" maxlength="300" placeholder="备注：这台是谁的、为什么换机、部署在哪台宿主机">
-            <button class="btn sm primary" id="eng-add">＋ 确认登记</button>
+            <button class="btn sm primary" id="eng-add"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-add"/></svg>确认登记</button>
           </div>
         </div>
       </div>
@@ -1385,7 +1383,7 @@ export function engineInstancesCard() {
 }
 
 /* ================= 工作区 1 交互（能力轨，功能原样搬自系统设置） ================= */
-export function mountEngines(root) {
+export function mountEngines(root, signal) {
   root.querySelectorAll('[data-eng-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeEngineTab = btn.dataset.engTab || 'slots';
@@ -1402,31 +1400,149 @@ export function mountEngines(root) {
   const saveBtn = root.querySelector('#save-providers');
   const saveStateChip = root.querySelector('#save-state');
   let rowsCache = cache.providers;
+  const manifest = cache.manifest;
+  const table = root.querySelector('.mc-slot-table') || root.querySelector('table');
+  const expand = root.querySelector('#slots-expand');
+  const notice = root.querySelector('.er-notice');
+  const alive = () => saveBtn.isConnected && !signal?.aborted;
+  const main = id => table.querySelector(`tr.slot[data-id="${id}"]`);
+  const detail = id => table.querySelector(`tr.mc-detail[data-detail-for="${id}"]`);
+  const empty = id => table.querySelector(`tr.mc-collapsed[data-empty-for="${id}"]`);
+  let selected = '', saving = false, dirty = false, discard = false;
+  const addFields = [...root.querySelectorAll('#panel-add-inst :is(input, select)')];
+  const registering = () => addFields.some(f => f.value !== f.dataset.initial || f.validity.badInput);
+  addFields.forEach(f => { f.dataset.initial = f.value; });
+  if (signal) setEditSession({
+    dirty: () => !discard && alive() && (dirty || saving || registering()),
+    matches: () => false,
+    confirmDiscard: async () => {
+      if (saving) { alertNotify('能力轨正在保存，请稍后再离开。'); return false; }
+      return confirmDanger({title:'还有未保存的设置',scope:root,
+        body:'离开会丢失当前未保存的能力轨或实例登记内容。取消可继续编辑。',
+        okText:'放弃改动'});
+    },
+    discard() { discard = true; },
+  },signal);
 
-  /* 展开/收起。整页重绘是唯一改 DOM 的路子，但会把正在输入的框和光标一起弄丢，
-     所以只在"展开态变了"时重绘；改 provider/model 走下面 refresh() 的局部更新。 */
-  /* 展开/收起要重画整页：这是全站切页与保存后共用的那一条路（app:refresh），
-     不另发明一套局部重绘。代价是此刻若有人正在输入框里打字会被打断——
-     所以只在"展开态变了"时走它，改 provider/model 走下面 refresh() 的局部更新。 */
-  const repaint = () => window.dispatchEvent(new CustomEvent('app:refresh'));
-  root.querySelectorAll('tr.slot td:first-child').forEach((td) => {
-    td.style.cursor = 'pointer';
-    td.title = '点开看清单出处、允许参数、密钥与验证动作';
-    td.addEventListener('click', () => {
-      const id = Number(td.closest('tr').dataset.id);
-      slotOpen.has(id) ? slotOpen.delete(id) : slotOpen.add(id);
-      repaint();
+  function values() {
+    const defaults = new Set([...table.querySelectorAll('[data-f=default]:checked')].map(el=>el.closest('tr').dataset.cap));
+    return rowsCache.map(r=>editValues(r, main(r.id), detail(r.id), defaults));
+  }
+
+  function message(text) {
+    if (notice) { notice.hidden = !text; notice.textContent = text; }
+  }
+
+  function paint({force=false, saved=false}={}) {
+    const rows = values();
+    const changed = new Set();
+    let count = 0;
+    rowsCache.forEach((r,index)=>{
+      const value = rows[index], tr = main(r.id);
+      const touched = edited(r,value);
+      if (touched) { count++; changed.add(r.capability); }
+      if (!tr) {
+        const badge = empty(r.id)?.querySelector('[data-collapsed-default]');
+        if (badge) badge.hidden = !value.is_default;
+        return;
+      }
+      tr.classList.toggle('er-changed', touched);
+      const stale = routeChanged(r,value);
+      const phase = stale ? 'pending' : r.provider ? 'saved' : 'empty';
+      if (force || tr.dataset.routeState !== phase) {
+        tr.dataset.routeState = phase;
+        const cell = tr.querySelector('.mc-status').parentElement;
+        if (stale) {
+          cell.innerHTML = `<div class="mc-status"><span class="mc-health"><span class="chip amber">待保存</span></span>
+            <span class="mc-validation hint">保存后再检查新配置</span></div>`;
+        } else {
+          cell.innerHTML = r.provider ? statusCell(r) : `<div class="mc-status">
+            <span class="mc-health hint">选择引擎并保存后可检查</span>
+            <span class="mc-validation"><span class="mc-acts">
+              <button class="btn xs" data-env-check="${r.id}" disabled>环境检查</button>
+              <button class="btn xs" data-val-history="${r.id}">验证记录</button></span></span></div>`;
+          bindValidationActions(tr);
+        }
+        tr.querySelector('.chip-backend')?.classList.toggle('local-ready',
+          !stale && !!r.provider && r.backend==='local' && !!(r.health?.state==='ok' || r.health?.ok));
+      }
+      const extra = detail(r.id);
+      if (!extra) return;
+      const key = extra.querySelector('[data-key-saved]');
+      if (key) key.hidden = stale || !r.provider;
+      extra.querySelector('[data-health-detail]').textContent = stale ? '配置已改动，保存后更新检查结果。'
+        : !r.provider ? '尚未配置' : r.health?.detail || '没有健康检查记录';
     });
+    dirty = count > 0;
+    if (saveStateChip) {
+      saveStateChip.hidden = !dirty && !saved && !saving;
+      saveStateChip.textContent = saving ? '保存中…' : dirty ? `${count} 处待存` : '已保存';
+    }
+    paintStrip(root,rows.map((v,i)=>({...rowsCache[i],...v})),changed,selected);
+    const active = [...table.querySelectorAll('tr.slot:not([hidden])')];
+    if (expand) {
+      expand.disabled = !active.length;
+      expand.textContent = active.some(tr=>slotOpen.has(Number(tr.dataset.id))) ? '全部收起' : '展开全部细节';
+    }
+  }
+
+  // 仅替换与选型相关的只读信息，备注和密钥输入框保持原节点、焦点与光标。
+  function updateInfo(r, value, accepted=false) {
+    const adapter = adapterOf(manifest,r.capability,r.backend,value.provider);
+    const tr = main(r.id), extra = detail(r.id);
+    if (!tr) return;
+    tr.querySelector('.mc-pick-extra').innerHTML = slotParamDisplay(value,adapter);
+    if (!extra) return;
+    extra.querySelector('.mc-src').innerHTML = noteText(adapter,value.provider);
+    extra.querySelector('.mc-params').innerHTML = parameterDetails(adapter,value.model,value.provider);
+    const key = extra.querySelector('[data-f=key_env]');
+    if (key) {
+      key.placeholder = r.provider === value.provider ? r.key_env || 'FV_KEY_<PROVIDER>' : adapter?.key_env || 'FV_KEY_<PROVIDER>';
+      if (accepted) {
+        const copy = document.createElement('tbody');
+        copy.innerHTML = slotDetail(r,adapter);
+        extra.querySelector('[data-key-saved]').replaceWith(copy.querySelector('[data-key-saved]'));
+      }
+    } else {
+      extra.querySelector('[data-local-key] code').textContent = adapter?.home_env || 'FASTVIDEO_<CODE>_HOME';
+    }
+  }
+
+  function fold(r, open) {
+    const tr = main(r.id);
+    if (!tr) return;
+    open ? slotOpen.add(r.id) : slotOpen.delete(r.id);
+    if (!detail(r.id) && open) {
+      tr.insertAdjacentHTML('afterend',slotDetail(r,adapterOf(manifest,r.capability,r.backend,r.provider)));
+    }
+    if (detail(r.id)) detail(r.id).hidden = tr.hidden || !open;
+    updateInfo(r,values()[rowsCache.indexOf(r)]);
+  }
+
+  function filter(cap) {
+    selected = cap;
+    for (const r of rowsCache) {
+      const tr = main(r.id) || empty(r.id);
+      tr.hidden = !!cap && cap !== r.capability;
+      if (detail(r.id)) detail(r.id).hidden = tr.hidden || !slotOpen.has(r.id);
+    }
+    paint();
+  }
+  root.querySelectorAll('[data-route-cap]').forEach(b=>b.onclick=()=>filter(b.dataset.routeCap));
+  expand?.addEventListener('click',()=>{
+    const visible = rowsCache.filter(r=>main(r.id) && !main(r.id).hidden);
+    const open = !visible.some(r=>slotOpen.has(r.id));
+    visible.forEach(r=>fold(r,open));
+    paint();
   });
+
   /* 密钥「测试连接」（2026-11-11）：真出网打一次供应商网关，回答"这把到底能不能用"。
      与「探测」不是一回事：那个问的是引擎端点通不通，这个问的是**密钥被不被接受**
      （401 钥匙问题／402 欠费／429 限流 各有各的处理）。
      用 root 委托而不是逐按钮绑：这一块会随展开/收起重画，逐绑会漏新的那颗。 */
-  if (!root.__secretTestBound) {
-    root.__secretTestBound = true;
-    root.addEventListener('click', async (e) => {
+  table.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-secret-test]');
-      if (!btn || btn.disabled) return;
+      if (!btn || btn.disabled || btn.closest('[hidden]')) return;
       const provider = btn.dataset.secretTest;
       btn.disabled = true;
       const old = btn.textContent;
@@ -1446,218 +1562,135 @@ export function mountEngines(root) {
         btn.disabled = false;
         btn.textContent = old;
       }
-    });
-  }
+  });
 
-  root.querySelectorAll('[data-open-empty]').forEach((b) => b.addEventListener('click', (e) => {
-    e.stopPropagation();
-    emptyOpen.add(Number(b.dataset.openEmpty));
-    slotOpen.add(Number(b.dataset.openEmpty));   // 去配置的人下一步就是要填细节
-    repaint();
-  }));
-  root.querySelectorAll('[data-toggle-slot]').forEach((btn) => btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const id = Number(btn.dataset.toggleSlot);
-    if (slotOpen.has(id)) slotOpen.delete(id);
-    else slotOpen.add(id);
-    repaint();
-  }));
-  root.querySelector('#slots-expand')?.addEventListener('click', () => {
-    if (slotOpen.size) {
-      slotOpen.clear();
-    } else {
-      cache.providers.filter((r) => r.provider).forEach((r) => slotOpen.add(r.id));
+  table.addEventListener('click', e=>{
+    const open = e.target.closest('[data-open-empty]');
+    if (open) {
+      const id = Number(open.dataset.openEmpty);
+      const index = rowsCache.findIndex(r=>r.id===id);
+      const r = rowsCache[index], key = `${r.capability}|${r.backend}`;
+      const providers = (manifest?.adapters||[]).filter(a=>a.capability===r.capability && a.backend===r.backend);
+      emptyOpen.add(id); slotOpen.add(id);
+      empty(id).outerHTML = slotRow({...r,is_default:values()[index].is_default},{[key]:providers});
+      applyPicks(main(id));
+      paint();
+      main(id).querySelector('.fv-pick-btn,[data-f=provider]:not([data-fv-pick])')?.focus();
+      return;
     }
-    repaint();
+    const tr = e.target.closest('tr.slot');
+    if (!tr) return;
+    const r = rowsCache.find(row=>row.id===Number(tr.dataset.id));
+    if (e.target.closest('[data-toggle-slot],td:first-child')) {
+      fold(r,!slotOpen.has(r.id)); paint();
+      if (e.target.closest('button')) tr.querySelector('.mc-param-badge').focus({preventScroll:true});
+    } else if (e.target.closest('[data-act-revert-provider]')) {
+      const opts = slotProviderOptions(r.capability,r.backend,'');
+      tr.querySelector('.mc-manual-provider').outerHTML = `<select class="ctl sm" data-f="provider" aria-label="引擎">${opts}</select>`;
+      refresh(tr,true);
+    }
   });
 
-  root.querySelectorAll('input[data-f="default"]').forEach((radio) => {
-    radio.addEventListener('change', () => {
-      radio.closest('tr').querySelector('[data-f="enabled"]').checked = true;
-    });
+  function refresh(tr,resetModel) {
+    const index = rowsCache.findIndex(row=>row.id===Number(tr.dataset.id));
+    const r = rowsCache[index];
+    let provider = tr.querySelector('[data-f=provider]');
+    if (resetModel) {
+      if (provider.tagName==='SELECT' && provider.value==='__manual__') {
+        (provider.closest('.fv-pick') || provider).outerHTML = `<div class="mc-manual-provider">
+          <input class="ctl sm" data-f="provider" aria-label="引擎" placeholder="自定义引擎标识">
+          <button type="button" class="btn-revert-pick" data-act-revert-provider>切回选择</button></div>`;
+        provider = tr.querySelector('[data-f=provider]');
+        provider.focus();
+      }
+      const adapter = adapterOf(manifest,r.capability,r.backend,provider.value.trim());
+      const previous = tr.querySelector('[data-f=model]');
+      (previous.closest('.fv-pick')||previous).outerHTML = slotModelPick(adapter, adapter?.models?.[0]?.code || '');
+      applyPicks(tr);
+    }
+    updateInfo(r,values()[index]);
+    paint();
+  }
+  table.addEventListener('change', e=>{
+    const el = e.target, tr = el.closest('tr.slot');
+    if (!tr) return;
+    if (el.matches('select[data-f]')) refresh(tr,el.dataset.f==='provider');
+    if (el.matches('[data-f=default]')) tr.querySelector('[data-f=enabled]').checked = true;
+    paint();
+  });
+  table.addEventListener('input',e=>{
+    const el = e.target;
+    if (el.matches('input[data-f=model],input[data-f=provider]')) refresh(el.closest('tr.slot'),false);
+    else if (el.matches('input,textarea')) paint();
   });
 
-  // 改 provider/model 只刷新这一行的提示，不重绘整页——重绘会丢输入框焦点
-  root.querySelectorAll('tr.slot').forEach((tr) => {
-    const refresh = (providerChanged = false) => {
-      const provider = tr.querySelector('[data-f="provider"]').value;
-      const adapter = adapterOf(cache.manifest, tr.dataset.cap, tr.dataset.backend, provider);
-      if (providerChanged) {
-        const provSel = tr.querySelector('select[data-f="provider"]');
-        if (provSel && provSel.value) {
-          provSel.querySelector('option[value=""]')?.remove();
-        }
-        const previous = tr.querySelector('[data-f="model"]');
-        // 夜间控件有自绘外壳；一并换掉，避免旧按钮仍显示上一家的模型。
-        (previous.closest('.fv-pick') || previous).outerHTML = slotModelPick(adapter, adapter?.models?.[0]?.code || '');
-      }
-      const model = tr.querySelector('[data-f="model"]').value;
-      const extra = tr.querySelector('.mc-pick-extra');
-      if (extra) {
-        extra.innerHTML = slotParamDisplay({ id: Number(tr.dataset.id), model }, adapter);
-        extra.querySelectorAll('[data-toggle-slot]').forEach((el) => el.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const id = Number(tr.dataset.id);
-          if (slotOpen.has(id)) slotOpen.delete(id);
-          else slotOpen.add(id);
-          repaint();
-        }));
-      }
-      // 展开态才有细节行；没展开就只等下一次重绘
-      const detail = root.querySelector(`tr.mc-detail[data-detail-for="${tr.dataset.id}"]`);
-      if (detail) {
-        detail.querySelector('.mc-src').innerHTML = noteText(adapter, provider);
-        detail.querySelector('.mc-params').innerHTML = paramsCell(adapter, model, provider);
-        const keyInput = detail.querySelector('[data-f="key_env"]');
-        if (keyInput) keyInput.placeholder = adapter?.key_env || 'FV_KEY_<PROVIDER>';
-      }
-      // 健康是服务端按"已保存的 provider"算的；这一行还没保存时先别摆旧结论，
-      // 否则改完 provider 还亮着"未配置"，看着像输入没生效。
-      tr.querySelector('.mc-health').innerHTML =
-        '<span class="chip gray">待保存</span><span class="hint">保存后按新 provider 重新检查</span>';
-    };
-    tr.addEventListener('change', (e) => {
-      if (e.target.matches('[data-f="provider"], [data-f="model"]')) {
-        if (e.target.dataset.f === 'provider' && e.target.value === '__manual__') {
-          const previous = e.target;
-          (previous.closest('.fv-pick') || previous).outerHTML = `
-            <div class="mc-manual-provider">
-              <input class="ctl sm" data-f="provider" aria-label="引擎" placeholder="自定义 provider 标识">
-              <button type="button" class="btn-revert-pick" data-act-revert-provider title="切回下拉选择已有引擎">
-                <svg class="revert-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M2.5 7.5A5.5 5.5 0 1 1 8 13.5c-2.4 0-4.5-1.5-5.3-3.8"></path>
-                  <polyline points="2.5 3.5 2.5 7.5 6.5 7.5"></polyline>
-                </svg>
-                <span>切回选择</span>
-              </button>
-            </div>`;
-          tr.querySelector('input[data-f="provider"]').focus();
-        }
-        if (e.target.dataset.f === 'model' && e.target.value) {
-          e.target.querySelector('option[value=""]')?.remove();
-        }
-        refresh(e.target.dataset.f === 'provider');
-      }
-    });
-    tr.addEventListener('click', (e) => {
-      const revertBtn = e.target.closest('[data-act-revert-provider]');
-      if (revertBtn) {
-        const wrap = tr.querySelector('.mc-manual-provider') || revertBtn.closest('.mc-manual-provider');
-        if (wrap) {
-          const cap = tr.dataset.cap;
-          const backend = tr.dataset.backend;
-          const opts = slotProviderOptions(cap, backend, '');
-          wrap.outerHTML = `<select class="ctl sm artifact-reveal" data-f="provider" aria-label="引擎">${opts}</select>`;
-          const newSelect = tr.querySelector('select[data-f="provider"]');
-          if (newSelect && document.documentElement.dataset.theme === 'night') {
-            enhanceSelect(newSelect);
-          }
-          refresh(true);
-        }
-      }
-    });
-    tr.addEventListener('input', (e) => {
-      if (e.target.matches('input[data-f="model"], input[data-f="provider"]')) {
-        if (e.target.dataset.f === 'model' && e.target.value) {
-          e.target.querySelector('option[value=""]')?.remove();
-        }
-        refresh(e.target.dataset.f === 'provider');
-      }
-    });
-  });
-
-  saveBtn.addEventListener('click', async () => {
-    // 必须以**服务端那十行**为骨架，不能只扫 DOM 里的 tr.slot：
-    // 密度收口之后，没填 provider 的槽位折成 tr.mc-collapsed（不带输入框），
-    // 只扫 tr.slot 就只提交 3 行，而 PUT /api/providers 要求"每类能力恰好一个默认"
-    // ——图像／配音／音乐三类的默认行恰好都在折叠行里，于是整批被拒：
-    // 「每类能力都要选一个默认后端：图像、配音、音乐」。按钮点了没反应，
-    // 界面只会弹一句像是自己填错的话。
-    const rows = (rowsCache.length ? rowsCache : cache.providers).map((saved) => {
-      const tr = root.querySelector(`tr.slot[data-id="${saved.id}"]`);
-      const detail = root.querySelector(`tr.mc-detail[data-detail-for="${saved.id}"]`);
-      if (!tr) {
-        // 折叠行：原样回读服务端那份。把这一槽的 provider／model／启用／默认
-        // 一起丢了，等于"整批保存成功、顺带把没展开的槽位清空"
-        return {
-          id: saved.id, provider: saved.provider, model: saved.model,
-          enabled: saved.enabled, is_default: saved.is_default,
-          key_env: saved.key_env_custom ?? saved.key_env ?? '',
-          notes: saved.notes ?? '',
-          // 折叠行也要带令牌：这一行同样可能被别人改过，漏掉它就等于
-          // 只给"看得见的那三行"上闸，另外七行照样能被静默盖掉。
-          seen_version: saved.version || '',
-        };
-      }
-      return {
-        id: saved.id,
-        provider: tr.querySelector('[data-f="provider"]').value,
-        model: tr.querySelector('[data-f="model"]').value,
-        enabled: tr.querySelector('[data-f="enabled"]').checked,
-        is_default: tr.querySelector('[data-f="default"]').checked,
-        key_env: detail
-          ? (detail.querySelector('[data-f="key_env"]')?.value ?? saved.key_env_custom ?? saved.key_env ?? '')
-          : (saved.key_env_custom ?? saved.key_env ?? ''),
-        notes: detail ? detail.querySelector('[data-n="notes"]').value : (saved.notes ?? ''),
-        // 弱版本闸：带回"我打开时看到的那一版"。服务端一比就知道有没有人插进来改过——
-        // 这一页是整批覆盖，没这道闸时后保存的人会把前一个人改的那一行静默盖回旧值。
-        seen_version: saved.version || '',
-      };
-    });
-    saveBtn.disabled = true;
-    let ok = true;
+  saveBtn.addEventListener('click',async()=>{
+    if (saving || !alive()) return;
+    const rows = values();
+    for (const [i,value] of rows.entries()) {
+      const error = routeProblem(value);
+      if (!error) continue;
+      const r = rowsCache[i];
+      filter(r.capability);
+      fold(r,true);
+      paint();
+      const el = (main(r.id)?.querySelector(`[data-f="${error[0]}"]`) ||
+        detail(r.id)?.querySelector(`[data-f="${error[0]}"],[data-n="${error[0]}"]`));
+      message(`${r.capability_label} · ${r.backend_label}　${error[1]}`);
+      el?.focus();
+      return;
+    }
+    saving = saveBtn.disabled = true;
+    message('');
+    paint();
+    let accepted = false;
     try {
-      await api.saveProviders(rows);
-    } catch (err) {
-      ok = false;
-      if (err.status === 401) return;
-      // 409 ＝ 这十行里有人被改过（弱版本闸）。不能当成普通失败弹一句就完：
-      // 人手上还留着刚填的东西，得给一条出路。再点一次「保存」仍然会 409
-      // （令牌没变），所以唯一的出路是回读最新、丢失格之后重新对一遍。
-      if (err.status === 409) {
-        const yes = await confirmDanger({
-          title: '保存被挡下了',
-          body: err.message + '。这次整批没有写入。重新读一遍会把最新的读进来，'
-                + '你现在填的内容会丢——需要对着变化重新对一遍。',
-          okText: '重新读一遍',
-        });
-        if (yes) window.dispatchEvent(new CustomEvent('app:refresh'));
+      const reply = await api.saveProviders(rows);
+      if (!alive()) return;
+      // GET 或 PUT 后的回读可能已被他人改写。用原对象的身份和提交值逐行核对，再采纳版本号。
+      const fresh = rowsCache.map(r=>Array.isArray(reply) && reply.find(v=>v?.id===r.id));
+      if (reply?.length !== rows.length || fresh.some((v,i)=>!v?.version || v.capability!==rowsCache[i].capability ||
+          v.backend!==rowsCache[i].backend || edited(v,rows[i]))) {
+        message('保存回执与提交内容不一致。已保留输入，请刷新核对后再修改。');
         return;
       }
-      // 走统一出口（`run` 只认抛出的错）：这一页原来不许直接 alert，
-      // 全站错误出口只有 util.js 那一处——守卫用例会红。
-      await run('保存', () => { throw err; });
-      return;
+      rowsCache = cache.providers = fresh;
+      const latest = values();
+      fresh.forEach((r,i)=>updateInfo(r,latest[i],true));
+      const count = root.querySelector('[data-eng-tab=slots] .ad-sec-cnt');
+      if (count) count.textContent = fresh.filter(r=>r.provider).length;
+      accepted = true;
+    } catch (err) {
+      if (!alive() || err.status===401) return;
+      if (err.status===409) {
+        const yes = await confirmDanger({title:'保存被挡下了',scope:root,
+          body:escapeHtml(err.message)+'。重新读取会丢失当前未保存的能力轨和实例登记内容。',
+          okText:'重新读一遍'});
+        if (yes && alive()) {
+          discard = true;
+          window.dispatchEvent(new CustomEvent('app:refresh'));
+        }
+      } else {
+        message('未能保存，输入已保留。请检查连接和配置后重试。');
+        await run('保存',()=>{throw err;});
+      }
     } finally {
-      saveBtn.disabled = false;
+      saving = saveBtn.disabled = false;
+      if (alive()) paint({force:accepted,saved:accepted});
     }
-    if (!ok) return;      // 上面每一条失败分支都已经说过话，这里只负责成功那一路
-    saveStateChip.hidden = false;
-    setTimeout(() => { saveStateChip.hidden = true; }, 2000);
-    try {
-      // 回读一份最新：**新令牌必须跟着刷新**。不刷新的话，这一页从此带着一个
-      // 过期令牌，用户接着改第二次就必然撞 409——一次成功之后整页再也存不进去，
-      // 那比没有闸还糟。
-      const fresh = await api.providers();
-      rowsCache = fresh;
-      cache.providers = fresh;
-      fresh.forEach(paintRow);
-      bindValidationActions(root);
-    } catch { /* 回读失败不影响保存本身 */ }
   });
 
-  function paintRow(r) {
-    const tr = root.querySelector(`tr.slot[data-id="${r.id}"]`);
-    if (!tr) return;
-    tr.querySelector('.mc-health').innerHTML = healthCell(r.health);
-    tr.querySelector('.mc-validation').innerHTML = validationCell(r);
-  }
-
   async function reloadRows() {
-    const fresh = await api.providers();
-    rowsCache = fresh; cache.providers = fresh;
-    fresh.forEach(paintRow);
-    bindValidationActions(root);
+    const before = rowsCache;
+    const reply = await api.providers();
+    if (!alive() || before!==rowsCache) return rowsCache;
+    const fresh = before.map(r=>reply.find(v=>v.id===r.id));
+    if (fresh.some((v,i)=>!v?.version || v.version!==before[i].version)) {
+      message('配置已在其他地方修改。已保留当前输入和原版本，请刷新后核对。');
+      return before;
+    }
+    rowsCache = cache.providers = fresh;
+    paint({force:true});
     return fresh;
   }
 
@@ -1676,10 +1709,10 @@ export function mountEngines(root) {
     scope.querySelectorAll('[data-env-check]').forEach((btn) => {
       btn.onclick = async () => {
         const slot = rowsCache.find((r) => String(r.id) === btn.dataset.envCheck);
-        if (!slot) return;
+        if (!slot?.provider || !btn.isConnected) return;
         const ok = await run('环境检查', () => api.validateProvider({
           capability: slot.capability, backend: slot.backend,
-          provider: slot.provider, kind: 'env_check',
+          provider: slot.provider, model: slot.model || '', match_target: true, kind: 'env_check',
         }), { btn });
         if (ok) await reloadRows().catch(() => {});
       };
@@ -1687,12 +1720,13 @@ export function mountEngines(root) {
     scope.querySelectorAll('[data-val-history]').forEach((btn) => {
       btn.onclick = () => {
         const slot = rowsCache.find((r) => String(r.id) === btn.dataset.valHistory);
-        if (slot) val.open(slot);
+        if (slot && btn.isConnected) val.open(slot);
       };
     });
   }
 
-  bindValidationActions(root);
+  paint();
+  return reloadRows;
 }
 
 /* ================= 工作区 1b 交互 · 引擎实例 ================= */
@@ -1717,29 +1751,27 @@ export function mountEngineInstances(root) {
     if (toggleBtn) toggleBtn.textContent = open ? '✕ 收起登记面板' : '＋ 登记新实例';
   };
 
-  toggleBtn?.addEventListener('click', () => updatePanelState(!addInstOpen));
-  closeBtn?.addEventListener('click', () => updatePanelState(false));
+  toggleBtn?.addEventListener('click', () => {
+    updatePanelState(!addInstOpen);
+    toggleBtn.setAttribute('aria-expanded',String(addInstOpen));
+    if (addInstOpen) {
+      panel.scrollIntoView({block:'start'});
+      panel.querySelector('#eng-endpoint')?.focus({preventScroll:true});
+    }
+  });
+  closeBtn?.addEventListener('click', () => {
+    updatePanelState(false);
+    toggleBtn.setAttribute('aria-expanded','false');
+    toggleBtn.focus();
+  });
 
   const addBtn = root.querySelector('#eng-add');
   addBtn?.addEventListener('click', async () => {
-    const rawPrice = root.querySelector('#eng-hourly-price')?.value ?? '';
-    const hourlyMicros = parseOptionalHourlyMicros(rawPrice);
-    if (String(rawPrice).trim() && hourlyMicros == null) {
-      alertNotify('小时单价必须是大于等于 0 的数字。', 'err');
-      return;
-    }
-    const rawVram = root.querySelector('#eng-vram-gb')?.value ?? '';
-    const vramGb = parseOptionalPosInt(rawVram);
-    if (String(rawVram).trim() && vramGb == null) {
-      alertNotify('显存必须是正整数（单位 GB）。', 'err');
-      return;
-    }
-    const rawIdle = root.querySelector('#eng-idle-stop')?.value ?? '';
-    const idleMin = parseOptionalPosInt(rawIdle);
-    if (String(rawIdle).trim() && idleMin == null) {
-      alertNotify('闲置关机分钟数必须是正整数。', 'err');
-      return;
-    }
+    const numbers = nodeNumbers(panel.querySelector('#eng-hourly-price'),panel.querySelector('#eng-vram-gb'),panel.querySelector('#eng-idle-stop'));
+    if (!numbers) return;
+    const endpoint = panel.querySelector('#eng-endpoint');
+    const issue = endpointIssue(endpoint.value);
+    if (issue) return fieldError(endpoint,issue);
     const body = {
       engine_code: root.querySelector('#eng-code').value,
       endpoint: root.querySelector('#eng-endpoint').value.trim(),
@@ -1748,19 +1780,22 @@ export function mountEngineInstances(root) {
       note: root.querySelector('#eng-note').value.trim(),
       cloud_provider: root.querySelector('#eng-cloud-provider')?.value || 'manual',
       gpu_name: root.querySelector('#eng-gpu-name')?.value.trim() || '',
-      vram_gb: vramGb,
-      hourly_price_micros: hourlyMicros,
+      ...numbers,
       currency: root.querySelector('#eng-currency')?.value || 'CNY',
       external_instance_id: root.querySelector('#eng-ext-id')?.value.trim() || '',
-      idle_stop_minutes: idleMin,
     };
     if (!body.engine_code) { alertNotify('先选一个引擎：清单里现在没有可选的一档。', 'err'); return; }
-    if (!body.endpoint) { alertNotify('端点不能空——这一行的全部意义就是「这一档引擎在哪个地址」。', 'err'); return; }
-    addBtn.disabled = true;
+    panel.inert = true;
     let out = null;
-    const ok = await run('加实例', async () => { out = await api.createEngine(body); });
-    addBtn.disabled = false;
-    if (!ok) return;
+    const ok = await run('加实例', async () => {
+      out = await api.createEngine(body);
+      if (!Number.isSafeInteger(out?.id) || out.id<=0) throw Error('未能核对实例编号，请刷新后查看。');
+    },{btn:addBtn});
+    panel.inert = false;
+    if (!ok || !addBtn.isConnected) return;
+    panel.querySelectorAll('input,select').forEach(f=>{f.value=f.dataset.initial??'';});
+    updatePanelState(false);
+    toggleBtn.setAttribute('aria-expanded','false');
     // 新建时顺手探过一次；连不上不回 4xx（登记一个"还没启动的服务"是合法动作），
     // 那句 warning 必须让人看到，否则人以为加完就通了。
     if (out && out.warning) alertNotify(out.warning);
@@ -1778,7 +1813,8 @@ export function mountEngineInstances(root) {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.actLaunch;
       btn.disabled = true;
-      const label = btn.innerHTML;
+      const label = [...btn.childNodes];
+      btn.setAttribute('aria-busy', 'true');
       btn.textContent = '拉起中…';   // 后端最多等 6 秒，必须有可见反馈
       let out = null;
       const ok = await run('拉起进程', async () => {
@@ -1788,7 +1824,8 @@ export function mountEngineInstances(root) {
         });
       });
       if (!root.isConnected || !btn.isConnected) return;
-      btn.innerHTML = label;
+      btn.removeAttribute('aria-busy');
+      btn.replaceChildren(...label);
       btn.disabled = false;
       if (!ok || !out) { repaint(); return; }
 
@@ -1808,12 +1845,10 @@ export function mountEngineInstances(root) {
   root.querySelectorAll('[data-act-probing]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.actProbing;
-      btn.disabled = true;
       let out = null;
       const ok = await run('即时探测', async () => {
         out = await api.probeEngine(id);
-      });
-      btn.disabled = false;
+      }, { btn });
       if (!ok || !out) return;
       if (out.state === 'ok' || out.ok) {
         stopEngineWatchdog(id);
@@ -1830,14 +1865,16 @@ export function mountEngineInstances(root) {
       const id = btn.dataset.actStop;
       stopEngineWatchdog(id);
       btn.disabled = true;
-      const label = btn.innerHTML;
+      const label = [...btn.childNodes];
+      btn.setAttribute('aria-busy', 'true');
       btn.textContent = '关闭中…';
       let out = null;
       const ok = await run('关闭进程', async () => {
         out = await api.stopEngine(id);
       });
       if (!root.isConnected || !btn.isConnected) return;
-      btn.innerHTML = label;
+      btn.removeAttribute('aria-busy');
+      btn.replaceChildren(...label);
       btn.disabled = false;
       if (!ok || !out) { repaint(); return; }
       alertNotify(out.message, out.stopped ? 'info' : 'warn');
@@ -1883,9 +1920,9 @@ export function mountEngineInstances(root) {
       const item = (cache.engines?.items || []).find((x) => Number(x.id) === id);
       if (!item) return;
       const dlg = document.createElement('dialog');
-      dlg.className = 'dlg';
+      dlg.className = 'dlg er-gpu';
       const priceVal = item.hourly_price_micros != null ? String(Number(item.hourly_price_micros) / 1_000_000) : '';
-      dlg.innerHTML = `<form method="dialog" class="dlg-body" style="min-width:360px;max-width:480px;display:grid;gap:10px">
+      dlg.innerHTML = `<form method="dialog" class="dlg-body">
         <h3 style="margin:0">算力规格与租赁单价 · ${escapeHtml(item.display_name || item.engine_code)}</h3>
         <label style="display:grid;gap:4px"><span>算力来源</span>
           <select class="ctl sm" data-gpu-provider>
@@ -1904,7 +1941,7 @@ export function mountEngineInstances(root) {
         </div>
         <div style="display:grid;grid-template-columns:1fr 90px;gap:8px">
           <label style="display:grid;gap:4px"><span>小时单价（留空清空）</span>
-            <input class="ctl sm" data-gpu-price type="number" min="0" step="0.01" value="${escapeHtml(priceVal)}" placeholder="如 2.78">
+            <input class="ctl sm" data-gpu-price type="number" min="0" step="0.000001" value="${escapeHtml(priceVal)}" placeholder="如 2.78">
           </label>
           <label style="display:grid;gap:4px"><span>币种</span>
             <select class="ctl sm" data-gpu-currency>
@@ -1928,38 +1965,26 @@ export function mountEngineInstances(root) {
       </form>`;
       document.body.appendChild(dlg);
       dlg.showModal();
+      dlg.oncancel = e=>{if (dlg.querySelector('form').inert) e.preventDefault();};
       dlg.addEventListener('close', () => dlg.remove());
       dlg.querySelector('[data-gpu-cancel]').addEventListener('click', () => dlg.close());
       dlg.querySelector('[data-gpu-save]').addEventListener('click', async () => {
-        const rawP = dlg.querySelector('[data-gpu-price]').value;
-        const pMicros = parseOptionalHourlyMicros(rawP);
-        if (String(rawP).trim() && pMicros == null) {
-          alertNotify('小时单价必须是大于等于 0 的数字。', 'err');
-          return;
-        }
-        const rawV = dlg.querySelector('[data-gpu-vram]').value;
-        const vGb = parseOptionalPosInt(rawV);
-        if (String(rawV).trim() && vGb == null) {
-          alertNotify('显存必须是正整数。', 'err');
-          return;
-        }
-        const rawI = dlg.querySelector('[data-gpu-idle]').value;
-        const idleM = parseOptionalPosInt(rawI);
-        if (String(rawI).trim() && idleM == null) {
-          alertNotify('闲置关机分钟数必须是正整数。', 'err');
-          return;
-        }
+        const numbers = nodeNumbers(dlg.querySelector('[data-gpu-price]'),dlg.querySelector('[data-gpu-vram]'),dlg.querySelector('[data-gpu-idle]'));
+        if (!numbers) return;
         const saveBtn = dlg.querySelector('[data-gpu-save]');
-        const ok = await run('更新算力规格', () => api.patchEngine(id, {
-          cloud_provider: dlg.querySelector('[data-gpu-provider]').value,
-          gpu_name: dlg.querySelector('[data-gpu-name]').value.trim(),
-          vram_gb: vGb,
-          hourly_price_micros: pMicros,
-          currency: dlg.querySelector('[data-gpu-currency]').value,
-          external_instance_id: dlg.querySelector('[data-gpu-ext]').value.trim(),
-          idle_stop_minutes: idleM,
-        }), { btn: saveBtn });
-        if (ok) {
+        dlg.querySelector('form').inert = true;
+        const ok = await run('更新算力规格', async () => {
+          const result = await api.patchEngine(id, {
+            cloud_provider: dlg.querySelector('[data-gpu-provider]').value,
+            gpu_name: dlg.querySelector('[data-gpu-name]').value.trim(),
+            ...numbers,
+            currency: dlg.querySelector('[data-gpu-currency]').value,
+            external_instance_id: dlg.querySelector('[data-gpu-ext]').value.trim(),
+          });
+          if (result?.id!==id) throw Error('规格回执未匹配当前实例，请刷新后核对。');
+        }, { btn: saveBtn });
+        dlg.querySelector('form').inert = false;
+        if (ok && btn.isConnected) {
           dlg.close();
           repaint();
         }
@@ -1981,48 +2006,51 @@ export function mountEngineInstances(root) {
       const id = Number(btn.dataset.actReplaceUrl);
       const item = (cache.engines?.items || []).find((x) => Number(x.id) === id);
       if (!item) return;
-      const raw = window.prompt(
-        `为「${item.display_name || item.engine_label || item.engine_code}」粘贴新的服务地址（将保留原名称与配置并自动清理旧地址）：`,
-        item.endpoint || '',
-      );
-      if (raw === null) return;
-      const nextUrl = raw.trim().replace(/\/+$/, '');
-      if (!nextUrl || nextUrl === String(item.endpoint || '').replace(/\/+$/, '')) return;
-      let created = null;
-      let probe = null;
-      const ok = await run('更换地址', async () => {
-        created = await api.createEngine({
-          engine_code: item.engine_code,
-          endpoint: nextUrl,
-          display_name: item.display_name || '',
-          shared_secret_env: item.shared_secret_env || '',
-          note: item.note || '',
-          cloud_provider: item.cloud_provider || 'manual',
-          gpu_name: item.gpu_name || '',
-          vram_gb: item.vram_gb ?? null,
-          hourly_price_micros: item.hourly_price_micros ?? null,
-          currency: item.currency || 'CNY',
-          external_instance_id: item.external_instance_id || '',
-          idle_stop_minutes: item.idle_stop_minutes ?? null,
-        });
-        if (!item.enabled && created?.id) {
-          await api.patchEngine(created.id, { enabled: false });
+      const dlg = document.createElement('dialog');
+      dlg.className = 'dlg er-gpu';
+      dlg.innerHTML = `<form class="dlg-body">
+        <h3>更换服务端点 · #${id} ${escapeHtml(item.display_name || item.engine_code)}</h3>
+        <span class="hint">保留名称、规格与密钥变量，另建登记后撤销旧地址。${item.enabled ?
+          '新地址须先探测成功，再启用调度。探测失败将保留原实例并暂停新登记。' : '新登记保持暂停，不发起探测。'}</span>
+        <label>新地址<input class="ctl" data-node-url value="${escapeHtml(item.endpoint)}" required></label>
+        <div role="alert"></div>
+        <div class="ml-line"><button type="button" class="btn" data-node-cancel>取消</button>
+          <button class="btn primary" type="submit" data-node-confirm>${item.enabled?'探测并更换':'更换已暂停地址'}</button></div>
+      </form>`;
+      const form = dlg.querySelector('form'), field = dlg.querySelector('[data-node-url]');
+      let touched = false;
+      document.body.append(dlg);
+      dlg.showModal();
+      field.select();
+      dlg.oncancel = e=>{ if (form.inert) e.preventDefault(); };
+      dlg.onclose = ()=>{
+        dlg.remove();
+        if (touched && btn.isConnected) repaint();
+      };
+      dlg.querySelector('[data-node-cancel]').onclick=()=>dlg.close();
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        const issue=endpointIssue(field.value);
+        if (issue) return fieldError(field,issue);
+        const url=field.value.trim().replace(/\/+$/,'');
+        if (url===item.endpoint) return fieldError(field,'请输入不同于当前端点的新地址。');
+        if (touched || !btn.isConnected) return;
+        touched = form.inert = true;
+        const status = form.querySelector('[role=alert]');
+        status.textContent = '正在核对新登记…';
+        try {
+          const result=await replaceNode(api,item,url,()=>btn.isConnected && dlg.open);
+          stopEngineWatchdog(id);
+          alertNotify(`已更换为 #${result.id}，${result.enabled?'探测成功':'保持暂停'}。`,'info');
+          dlg.close();
+        } catch (err) {
+          status.textContent = err.message || '更换未完成，请核对实例列表。';
+          form.inert = false;
+          field.readOnly = true;
+          form.querySelector('[data-node-confirm]').disabled = true;
+          form.querySelector('[data-node-cancel]').textContent = '返回实例列表';
         }
-        await api.removeEngine(item.id);
-        if (item.enabled && created?.id) {
-          probe = await api.probeEngine(created.id).catch(() => null);
-        }
-      }, { btn });
-      if (!ok) return;
-      stopEngineWatchdog(id);
-      if (probe && (probe.state === 'ok' || probe.ok)) {
-        alertNotify(`已更换为新地址并连通就绪：${nextUrl}`, 'info');
-      } else if (probe) {
-        alertNotify(`已更换为新地址（${nextUrl}），当前探测：${probe.detail || '未连上'}`, 'warn');
-      } else {
-        alertNotify(`已更换为新地址：${nextUrl}`, 'info');
-      }
-      repaint();
+      };
     });
   });
 

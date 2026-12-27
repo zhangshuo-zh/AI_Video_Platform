@@ -1,11 +1,34 @@
+import { visualArea, watchVisualArea } from './ui/visual-area.js';
+
+// 先给操作按钮让位。两侧都不够高时，用较宽裕的一侧并允许菜单内部滚动。
+function place(button, menu, area) {
+  const r = button.getBoundingClientRect();
+  const edge = 8, gap = 4;
+  const right = Math.min(area.right, document.documentElement.clientWidth) - edge;
+  const left = area.left + edge, top = area.top + edge, bottom = area.bottom - edge;
+  const below = bottom - r.bottom - gap;
+  const above = r.top - top - gap;
+  menu.style.maxWidth = `${Math.max(0, right - left)}px`;
+  menu.style.maxHeight = `${Math.max(0, bottom - top)}px`;
+  const up = menu.offsetHeight > below && above > below;
+  const room = up ? above : below;
+  // 极矮的可见区至少保留一个可点的选项。
+  menu.style.maxHeight = `${Math.min(bottom - top, Math.max(room, 56))}px`;
+  const y = up ? r.top - gap - menu.offsetHeight : r.bottom + gap;
+  menu.style.top = `${Math.max(top, Math.min(y, bottom - menu.offsetHeight))}px`;
+  menu.style.left = `${Math.max(left, Math.min(r.right, right) - menu.offsetWidth)}px`;
+}
+
 /** 每个列表只挂一个行菜单。采用项目中心的 .row-menu，避免被滚动表格与卡片裁切。 */
 export function bindRowMenu(list, menu, { trigger, items, choose, signal }) {
-  let owner;
+  let owner, stopWatching;
 
   function close(restore = false) {
     if (!owner) return;
     const button = owner;
     owner = null;
+    stopWatching?.();
+    stopWatching = null;
     button.setAttribute('aria-expanded', 'false');
     menu.hidden = true;
     menu.replaceChildren();
@@ -24,13 +47,12 @@ export function bindRowMenu(list, menu, { trigger, items, choose, signal }) {
     menu.setAttribute('aria-label', button.getAttribute('aria-label'));
     menu.innerHTML = html;
     menu.hidden = false;
-    const r = button.getBoundingClientRect();
-    const edge = 8;
-    menu.style.maxHeight = `${innerHeight - 2 * edge}px`;
-    menu.style.left = `${Math.max(edge, Math.min(r.right - menu.offsetWidth, innerWidth - edge - menu.offsetWidth))}px`;
-    const y = r.bottom + edge + menu.offsetHeight <= innerHeight - edge
-      ? r.bottom + edge : r.top - edge - menu.offsetHeight;
-    menu.style.top = `${Math.max(edge, Math.min(y, innerHeight - edge - menu.offsetHeight))}px`;
+    place(button, menu, visualArea());
+    stopWatching = watchVisualArea(area => {
+      if (!button.isConnected || !button.getClientRects().length) return close();
+      place(button, menu, area);
+    }, signal);
+    menu.scrollTop = last ? menu.scrollHeight : 0;
     enabled().at(last ? -1 : 0)?.focus({ preventScroll: true });
   }
 
@@ -80,7 +102,7 @@ export function bindRowMenu(list, menu, { trigger, items, choose, signal }) {
   document.addEventListener('focusin', dismiss, { signal });
   window.addEventListener('resize', () => close(true), { signal });
   window.addEventListener('scroll', (e) => {
-    if (owner && e.target !== menu) close(true);
+    if (owner && e.target !== window.visualViewport && !menu.contains(e.target)) close(true);
   }, { capture: true, signal });
   signal.addEventListener('abort', () => close(), { once: true });
 }

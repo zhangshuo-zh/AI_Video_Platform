@@ -1,0 +1,62 @@
+/* 与窄屏勾选栏共用收放和安全高度，核对与并入各占一个操作位。 */
+#shot-batch-fields #shot-batch-preview,
+#shot-plan .sb-plan-filter button[aria-pressed=true] {
+  color:var(--take-signal,var(--accent));
+  background:var(--take-tint,var(--accent-soft));
+  border-color:var(--take-border,var(--accent-line));
+}
+#shot-batch-fields > .field-issue { grid-column:1/-1; flex-basis:100%; order:2 }
+#shot-batch-report { max-height:30dvh; overflow:auto; overflow-wrap:anywhere }
+#shot-batch-report summary { cursor:pointer; font-weight:600; padding-block:4px }
+#shot-batch-report details > div { display:flex; align-items:center; gap:8px; margin-top:4px }
+#shot-batch-report .btn { flex:none }
+@media (min-width:1200px) and (pointer:fine) {
+  #shot-batch-fields #shot-batch-style { flex:1 1 170px; min-width:120px; max-width:300px }
+}
+@container selection (width < 620px) {
+  #shot-batch-fields #shot-batch-merge-spec { grid-column:auto }
+}
+@container selection (min-width:620px) {
+  #shot-batch-fields.selection-fields { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto auto auto }
+}
+
+.modal#shot-plan { padding:12px }
+#shot-plan .modal-box.wide { width:min(860px,100%); max-height:min(85dvh,calc(var(--dialog-height,100dvh) - 24px)); padding:0 }
+#shot-plan .modal-head, .sb-plan-filter, .sb-plan-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+#shot-plan .modal-head { justify-content:space-between; flex:none; padding:14px 20px }
+.sb-plan-filter { padding:10px 20px; border-bottom:1px solid var(--line); flex:none }
+#shot-plan .modal-body { padding:0; min-height:0; overscroll-behavior:contain }
+#shot-plan .modal-body p { background:var(--panel-2); padding:10px 20px; margin:0; color:var(--ink-2); font:var(--ui-meta) }
+#shot-plan ol { list-style:none; padding:0; margin:0 }
+#shot-plan li:not([hidden]) {
+  display:grid; grid-template-columns:52px minmax(0,1fr) auto; gap:12px;
+  padding:16px 20px; border-top:1px solid var(--line);
+}
+#shot-plan li:focus-within, #shot-plan li:hover { background:var(--panel-2) }
+.sb-plan-no { display:grid; align-content:start; text-align:center; gap:4px; color:var(--ink-2); font:var(--ui-meta) }
+.sb-plan-no b { color:var(--take-signal,var(--accent)); font-size:16px; padding-block:3px; background:var(--take-tint,var(--accent-soft)); border-radius:6px }
+.sb-plan-info { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; line-height:1.6; color:var(--ink-2) }
+.sb-plan-info strong { color:var(--ink); font-size:15px }
+.sb-plan-draft { display:flex; flex-wrap:wrap; gap:4px 16px }
+.sb-plan-draft > span { padding:2px 6px; background:var(--panel-2); border-radius:4px }
+.sb-plan-info details div { white-space:pre-wrap }
+.sb-plan-info summary { cursor:pointer; width:fit-content; color:var(--take-signal,var(--accent)); padding-block:4px }
+.sb-plan-alert { color:var(--warn) }
+.sb-plan-add { color:var(--ink); border-inline-start:3px solid var(--take-signal,var(--accent)); padding-inline-start:8px }
+.sb-plan-actions { align-self:start; justify-content:end; max-width:180px }
+.sb-plan-actions [data-plan-action=gen] { color:var(--take-signal,var(--accent)); background:var(--take-tint,var(--accent-soft)); border-color:transparent }
+.sb-plan-actions [data-plan-action=job] { color:var(--ink-2); border-color:transparent; background:transparent }
+@media (max-width:700px), (any-pointer:coarse) {
+  #shot-plan .btn, #shot-batch-report .btn { min-height:40px; padding-inline:9px }
+  #shot-plan summary { padding-block:9px }
+}
+@media (max-width:660px) {
+  #shot-plan .modal-head, .sb-plan-filter, #shot-plan .modal-body p { padding:10px 12px; gap:6px }
+  #shot-plan li:not([hidden]) { grid-template-columns:42px minmax(0,1fr); padding:12px; gap:10px }
+  .sb-plan-actions { grid-column:1/-1; max-width:none }
+  #shot-plan-title { font-size:15px }
+}
+@media (max-height:520px) {
+  #shot-plan .modal-box.wide { overflow:auto; max-height:calc(var(--dialog-height,100dvh) - 24px) }
+  #shot-plan .modal-body { flex:none }
+}

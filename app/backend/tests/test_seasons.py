@@ -193,6 +193,27 @@ def pipeline_repo_shots(setup):
             for row in shots.list_by_episode(setup["episodes"][0]["episode_id"])]
 
 
+def test_批次扫描后已重试过的失败节点不再重复执行(mock_route, people, clean_queue, monkeypatch):
+    setup = _project(people, n_episodes=1)
+    sid, = pipeline_repo_shots(setup)
+    with get_conn() as conn:
+        conn.execute("UPDATE shot SET prompt='' WHERE id=?", (sid,))
+    body = seasons.create(setup["project_id"], _template(GATE), setup["user_id"])
+    run_id = body["items"][0]["run_id"]
+    node = next(n for n in pipeline.run_view(run_id)["nodes"] if n["status"] == "failed")
+    real_retry = pipeline.retry_node
+
+    def competing_retry(node_id, uid, **options):
+        # 整季扫描后、写事务前，另一窗口单独重试并再次失败。
+        real_retry(node_id, uid, expected_retry_count=0)
+        return real_retry(node_id, uid, **options)
+
+    monkeypatch.setattr(pipeline, "retry_node", competing_retry)
+    receipt = seasons.retry_failed(body["id"], setup["user_id"])["retry"]
+    assert receipt["nodes"] == 0 and "刷新" in receipt["problems"][0]
+    assert pipeline.pipeline_repo.get_node(node["id"])["retry_count"] == 1
+
+
 def test_取消整季会取消未结束的单集运行(mock_route, people, clean_queue):
     setup = _project(people, n_episodes=2)
     body = seasons.create(setup["project_id"], _template(GATE), setup["user_id"])

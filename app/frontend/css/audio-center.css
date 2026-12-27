@@ -113,3 +113,116 @@
   .au-side .au-voices { max-height:170px }
   .au-clip { grid-template-columns:90px minmax(0,1fr) }
 }
+
+/* 声线与片段共用对话框，编辑区独立滚动，保留底部确认操作。 */
+.au-modal > .modal-box { display:flex; flex-direction:column; max-height:calc(100dvh - 32px) }
+.au-modal > .modal-box > .modal-body { min-height:0; overflow:auto; grid-auto-rows:max-content; overscroll-behavior:contain }
+.au-modal > .modal-box > :is(.modal-head,.modal-actions) { flex:none }
+
+
+.au-desk { --prep-gap:clamp(12px,1.2vw,22px); font-variant-numeric:tabular-nums }
+.au-desk .au-layout { align-items:stretch }
+.au-jump { display:none }
+.au-main header h2,.au-rail header h2 { display:flex; align-items:center; gap:8px }
+.au-main header h2:before { content:""; width:4px; height:1em; background:var(--accent); border-radius:2px }
+.au-desk .au-rail>.au-tools { gap:5px; padding-inline:10px }
+.au-desk .au-rail>.au-tools .btn { flex:1; padding-inline:5px }
+.au-desk .au-lenses button { row-gap:4px }
+.au-lenses [data-missing=true] em { font-weight:600 }
+.au-lenses [data-missing=true] em:before { content:""; display:inline-block; width:6px; height:6px; margin:0 5px 2px 0; background:currentColor; border-radius:50% }
+.au-desk .au-main .finish-caption { display:flex; flex-wrap:wrap; align-items:center; gap:3px 8px; margin:0 0 7px; font-size:12px; color:var(--ink-2) }
+.au-main .finish-caption b { color:var(--ink) }
+.au-main .finish-caption span:last-child { margin-left:auto }
+.au-desk .audio-batch-bar { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px }
+.au-desk .audio-batch-bar:has(input:checked) .hint { color:var(--warn) }
+.au-find { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel-2) }
+.au-find input.ctl { width:auto; flex:1 1 156px; min-width:0 }
+.au-find>div { display:flex; gap:3px; flex:auto }
+.au-find button.btn { flex:1; padding-inline:7px; border-color:transparent; background:transparent; color:var(--ink-2) }
+.au-find button.btn:hover,.au-find button.btn[aria-pressed=true] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
+.au-desk .au-records { scroll-padding-block:6px }
+.au-desk [data-take=in] .au-mixed { color:var(--ok) }
+.au-desk .au-clip[data-take=out] { background:color-mix(in srgb,var(--panel-2) 58%,var(--panel)) }
+.au-desk footer b { margin-right:10px; color:var(--ink) }
+:is([data-record],[data-au-row]):focus { outline:2px solid var(--accent); outline-offset:-3px }
+#gen-drawer [data-return-audio] { margin-top:5px }
+@media (min-width:1061px) {
+  .au-rail .au-lenses { max-height:calc(var(--board) - 18px) }
+  .au-main .au-records { max-height:clamp(206px,26dvh,385px) }
+  .au-desk .au-rail header { gap:3px; padding-inline:12px }
+}
+@media (max-width:1060px) {
+  .au-desk { --prep-gap:10px }
+  .au-desk .page-head { margin-bottom:8px }
+  .au-jump { position:sticky; z-index:4; top:52px; display:flex; padding:3px; margin:0 0 9px; border:1px solid var(--line); background:var(--panel); border-radius:10px }
+  .au-jump button { font:inherit; font-size:13px; font-weight:600; flex:1; color:var(--ink); border:none; background:transparent; border-radius:7px; min-height:38px; padding:0; cursor:pointer }
+  .au-jump button:is(:hover,:focus-visible),.au-jump [data-au-jump=timeline] { color:var(--accent); background:var(--accent-soft) }
+  .au-layout :is(.au-rail,.au-main,.au-side,.au-cast,.au-find,.au-timeline) { scroll-margin-top:110px }
+  .au-layout .au-rail header,.au-rail>.au-tools { padding:7px 10px }
+  .au-desk .au-rail .au-lenses { gap:7px; overscroll-behavior:auto }
+  .au-desk .au-lenses button { padding:6px 9px; gap:1px }
+  .au-desk .au-main header { gap:5px; padding:9px 12px }
+  .au-desk .au-main header .au-tools { gap:5px }
+  .au-find :is(.ctl,button.btn),.au-desk .au-rail>.au-tools .btn { min-height:40px }
+  .au-main .au-records { max-height:clamp(292px,48dvh,500px); overscroll-behavior:auto }
+}
+@media (max-width:660px) {
+  .au-desk .au-layout { display:flex; flex-direction:column }
+  .au-desk .au-rail { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
+  .au-desk .au-rail .au-lenses { grid-column:1/-1; padding-bottom:7px }
+  .au-layout .au-rail header { display:block; min-width:0; padding:6px 0 6px 10px }
+  .au-rail header span { display:block; font-size:12px }
+  .au-desk .au-rail>.au-tools { padding:7px 9px 7px 3px; flex-wrap:nowrap }
+  .au-desk .au-rail>.au-tools .btn { flex:auto; font-size:12px; padding-inline:6px }
+  .au-desk .au-main :is(.audio-new,.au-find,.au-direction) { padding:9px 10px }
+  .au-desk .au-main header .au-tools { margin:0; flex:1 1 100% }
+  .au-desk .au-main header .au-tools .btn { flex:auto; padding-inline:5px; min-height:40px }
+  .au-desk .audio-batch-bar { margin-top:8px }
+  .au-main .au-find input { flex-basis:100% }
+  .au-desk .au-direction>span { flex-basis:130px }
+  .au-clip .audio-text { margin:0; max-height:95px }
+  .au-clip>div:first-child>span { overflow-wrap:anywhere }
+}
+
+
+.audio-new textarea#audio-text { resize:none }
+.view .audio-new textarea#audio-text.ctl { line-height:20px; min-height:0; height:34px; padding-block:6px; scroll-margin-top:116px }
+@media (max-width:860px) {
+  .view .audio-new textarea#audio-text.ctl { height:40px; padding-block:9px }
+}
+@media (max-width:1060px) {
+  .au-main.au-populated { display:flex; flex-direction:column }
+  .au-main.au-populated .audio-new { order:1; border-top:1px solid var(--line); border-bottom:none }
+  .au-main.au-populated .au-records { flex:auto; align-content:start }
+  .au-main .audio-new { scroll-margin-top:110px }
+}
+
+
+.au-coverage { padding:0 13px 12px; border-top:1px solid var(--line) }
+.au-coverage header { padding-inline:0 }
+.au-span { position:relative; height:10px; overflow:hidden; border-radius:5px; margin-bottom:6px; background:var(--line) }
+.au-span i { position:absolute; inset-block:0; background:var(--accent) }
+.au-coverage p { font-size:13px; color:var(--ink-2); margin:6px 0 10px }
+.au-cuts { display:grid; gap:6px; margin-top:6px; overflow:auto; max-height:clamp(162px,24dvh,360px) }
+.au-cuts button { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; min-width:0; background:var(--panel-2); text-align:left; color:var(--ink); font:inherit; font-size:13px; border:1px solid var(--line); border-radius:8px; padding:9px; cursor:pointer }
+.au-cuts button:is(:focus-visible,:hover) { color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
+.au-cuts b { flex:1; min-width:64px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.au-cuts small { flex-basis:100% }
+@media (min-width:661px) and (max-width:1200px) {
+  .au-desk .au-main .audio-new>.row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+  .au-desk .au-main :is(#audio-text,#audio-add) { grid-column:1/-1 }
+}
+@media (max-width:860px) {
+  .au-desk .au-main :is(.btn,.fv-pick-btn),.au-desk .au-jump button { min-height:40px }
+}
+@media (max-width:660px) {
+  .au-desk.view .page-head .wr-tabs,.au-desk.view .page-head .right { width:100%; flex-wrap:nowrap; gap:4px }
+  .au-desk.view .page-head :is(.wr-tabs,.right)>button { flex:1 1 auto; padding-inline:5px; min-width:0; min-height:40px }
+  .au-main .au-find input.ctl { max-width:none; width:100% }
+  .au-desk .au-clip { grid-template-columns:104px minmax(0,1fr); gap:7px }
+}
+@media (max-width:375px) {
+  .au-desk.view .page-head :is(.wr-tabs,.right)>button { font-size:12px; padding-inline:3px }
+  [data-audio-project] .au-audit-prefix,.au-desk.view .page-head .bridge-arrow { display:none }
+  .au-desk .au-main header .au-tools .btn { padding-inline:3px; font-size:12px }
+}

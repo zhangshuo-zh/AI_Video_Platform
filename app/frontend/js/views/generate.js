@@ -1,15 +1,25 @@
-import { preparation } from '../workspace/preparation.js';
+import { mountAudioReturn } from '../workspace/audio-links.js';
+import { mountAgentReturn } from '../workspace/agent-links.js';
+import { openModelTarget } from '../workspace/model-links.js';
+import { mountPipelineJob } from '../workspace/pipeline-links.js';
+import { cutBreakdown, cutIcon, cutSwitches, bindCutSwitches } from './generate-cut.js';
+import { bindQueueLive } from './generate-live.js';
+import { localPosition, preparation } from '../workspace/preparation.js';
+import { jobDraft } from './generate-draft.js';
 import { bindGenerationPlan } from '../workspace/generation-plan.js';
 import { bindGenerationDesk, queueTabs, jobLocation, inFlight } from '../workspace/generation-desk.js';
 import { kv, jobCostsHtml, jobErrorHtml, confirmJobRetry } from '../job-detail.js';
 import { amountText, jobCostCell, pageCounts, countText } from '../job-money.js';
 import { canRetry, canBatchRetry, recoveryHelp, recoveryOptions, recoveryTrail } from '../job-recovery.js';
 import { readJobArtifacts, artifactSection, bindArtifactRetry } from '../job-artifacts.js';
-import { machineTime, logMetaHtml, timeText, statusChip } from './generate-job-display.js';
+import { taskBanner, taskNav, bindTaskSections, rowReadout } from './generate-task.js';
+import { machineTime, timeText, statusChip } from './generate-job-display.js';
 import { bindJobScenes } from './generate-scenes.js';
 import { bindJobProfiles } from './generate-profiles.js';
-import { batchSelectMode, selectedJobIds, bindJobBatch, syncBatchBar } from './generate-batch.js';
+import { batchSelectMode, selectedJobIds, bindJobBatch, syncBatchBar, resetJobBatch } from './generate-batch.js';
 import { createJobSubmit } from './generate-submit.js';
+import { bindImageEditPresets, imageEditMarkup } from './image-edit-presets.js';
+import { bindGenerationJumps, parameterLabel } from '../ui/generation-jumps.js';
 import { canTrackIssues, openIssueWork } from '../issue-work.js';
 import { episodeDrafts, workflowDraftPrefill, issueReworkPrefill, readReworkDraft, reworkDraftKey, reworkPrefill,
   writeReworkDraft } from '../episode-work.js';
@@ -34,12 +44,12 @@ import {
   checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
   loadComfyInstances, loraOptionsMarkup, rememberInstanceId, rememberedInstanceId,
 } from '../comfyui.js';
-import { duration, escapeHtml, run, errorBox, emptyBox, confirmDanger, bindModalDismiss,
-         animateRows, skeleton } from '../util.js';
-import { modelSpec, paramValue } from '../model-submission.js';
+import { duration, elapsed, escapeHtml, run, errorBox, emptyBox, confirmDanger, bindModalDismiss,
+         animateRows, openModal, setDrawerOpen, skeleton } from '../util.js';
+import { modelSpec, paramHint, paramValue } from '../model-submission.js';
 import { renderJobQuote } from '../job-quote.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
-import { workerAlerts, markMonitorTarget, progressText, RUNNING_STATUS } from '../job-alerts.js';
+import { workerAlerts, markMonitorTarget, RUNNING_STATUS } from '../job-alerts.js';
 import { ORPHAN, rememberQueue, reflectQueue, queueQuery } from '../job-queue-scope.js';
 import { HEALTH_LABEL, JOB_ACTIVE }
   from '../validation.js';
@@ -79,8 +89,6 @@ const state = {
   scenes: [],
   optionsError: '',
 };
-let pollTimer = null;
-let searchTimer = null;
 /* 无主作业（所属项目已删除）默认折叠。
  * 为什么默认可折叠：管理员在「全部项目」视图里，这类行可能占绝大多数——实测
  * 本地库 16 条作业里 13 条是孤儿（81%），而且它们都是旧作业（入队时间早），
@@ -91,6 +99,7 @@ let searchTimer = null;
  * （作业是花钱的记录）。所以这里只是**收起来**，一行入口随时展开审计。 */
 let showOrphanJobs = false;
 let scopeOwner = null;
+let batchProject;
 let alertOrigin = null;
 let showSupersededJobs = false;
 
@@ -103,7 +112,7 @@ function projectName(id) {
 }
 
 
-function rowHtml(job, signal) {
+function rowHtml(job, live) {
   const cap = CAPS[job.capability] || job.capability;
   const link = jobLocation(job);
   // 行内三个动作按接口要的权限点显隐（与抽屉里同一套口径）：列表只要 job:read
@@ -139,27 +148,25 @@ function rowHtml(job, signal) {
   return `
     <tr data-job="${job.id}"${orphan ? ' data-orphan="1"' : ''}${batchSelectMode && checked ? ' class="is-selected"' : ''}>
       ${selCell}
-      <td>
+      <td class="take-job">
+        ${preparation() ? '' : `<span class="cq-icon">${cutIcon(job.capability)}</span>`}
         ${preparation() ? `<button class="job-id" data-inspect-job="${job.id}" aria-label="预览作业 #${job.id}">#${job.id}</button>` : `<b class="job-id">#${job.id}</b>`}
-        <span class="t-desc" title="${escapeHtml(job.prompt_preview || '')}">${escapeHtml(job.prompt_preview || '（无提示词）')}</span>
+        <span class="t-desc" aria-label="提示词摘要" title="提示词摘要 · ${escapeHtml(job.prompt_preview || '')}">${escapeHtml(job.prompt_preview || '（无提示词）')}</span>
       </td>
       <td>${escapeHtml(projectName(job.project_id))}
         ${link ? `<span class="t-desc">${escapeHtml(link)}</span>` : ''}</td>
-      <td><span class="chip plain">${escapeHtml(cap)}</span>
-        <span class="t-desc">${escapeHtml(job.kind)}</span></td>
+      <td><span class="chip plain" title="${escapeHtml(job.kind)}">${escapeHtml(cap)}</span></td>
       <td>${escapeHtml(job.execution_mode_label || MODES[job.execution_mode] || job.execution_mode)}
         <span class="t-desc" title="${escapeHtml(job.provider_code + '/' + job.model_code)}">${escapeHtml(job.provider_code)} / ${escapeHtml(job.model_code)}</span></td>
       <td>${statusChip(job.status, job.status_label)}
-        ${job.status === 'needs_attention' ? '<span class="t-desc">结果待核对</span>' : ''}
-        ${['starting', 'running', 'cancel_requested'].includes(job.status)
-          ? `<span class="t-desc">${escapeHtml(progressText(signal))}</span>` : ''}
+        ${rowReadout(job, live)}
         ${job.retry_of_job_id ? `<span class="t-desc">重试 #${job.retry_of_job_id}</span>` : ''}
         ${job.retry_count ? `<span class="t-desc">已被重试 ${job.retry_count} 次</span>` : ''}</td>
       <td class="r">${jobCostCell(job)}</td>
-      <td class="r">${duration(job.elapsed_ms)}</td>
+      <td class="r">${live?.started_seconds != null ? elapsed(live.started_seconds) : duration(job.elapsed_ms)}</td>
       <td class="t-dim">${timeText(job.queued_at)}</td>
       <td class="r job-actions">
-        <button class="btn xs" data-open="${job.id}">详情</button>
+        <button class="btn xs" data-open="${job.id}" aria-label="详情 · 作业 #${job.id}">详情</button>
         ${actionReconcile}${actionCancel}${actionRetry}
       </td>
     </tr>`;
@@ -247,16 +254,21 @@ function statsHtml() {
   const costs = state.costs;
   const extra = state.projectId === ORPHAN || !costs ? '' : `
     <span class="gen-stat"><b>${machineTime(costs.local?.elapsed_ms)}</b> 本地机时</span>`;
-  const current = state.error || !state.jobs.length ? '' :
-    `<span class="note" data-page-costs>当前页 · ${escapeHtml(countText(pageCounts(state.jobs)))}</span>`;
+  const summary = state.jobs.length ? countText(pageCounts(state.jobs)) : '暂无作业';
+  const current = state.error || (preparation() && !state.jobs.length) ? '' :
+    `<span class="note" data-page-costs>当前页 · ${escapeHtml(summary)}</span>`;
   return `
-    <span class="gen-stat"><b>${q?.queued ?? '—'}</b> 全机等待</span>
-    <span class="gen-stat"><b>${q?.running ?? '—'}</b> 全机运行</span>
-    <span class="gen-stat" title="符合当前筛选条件的作业总数"><b>${state.error ? '—' : state.total}</b> 当前匹配</span>${extra}${current}`;
+    <button type="button" class="gen-stat" data-queue-filter="queued" title="打开有权查看的等待作业">
+      <b>${q?.queued ?? '—'}</b> 全机等待</button>
+    <button type="button" class="gen-stat" data-queue-filter="${RUNNING_STATUS}" title="打开有权查看的进行中作业">
+      <b>${q?.running ?? '—'}</b> 全机运行</button>
+    <span class="gen-stat" title="符合当前筛选条件的作业总数"><b>${state.error ? '—' : state.total}</b> 当前匹配</span>${extra}
+    ${state.error || preparation() ? '' : cutBreakdown(state.jobs)}${current}`;
 }
 
 function alertsHtml() {
-  const alerts = workerAlerts(state.worker?.alerts || [], {
+  const feed = [...(state.worker?.alerts || [])].sort((a,b) => Number(b.level === 'bad') - Number(a.level === 'bad'));
+  const alerts = workerAlerts(feed, {
     readJobs: store.can('job:read'), monitor: canVisit('models'),
   });
   return alerts.length ? `<div class="gen-alerts">${alerts.join('')}</div>` : '';
@@ -333,35 +345,42 @@ function filtersHtml() {
 
 export default {
   async render() {
-    const listStatus = takeJobListStatus();
+    const entry = takeJobListStatus();
+    const listStatus = entry?.monitor || entry?.logId ? entry.status : entry;
+    this.logTarget = entry?.logId;
     // 换账号或收回管理权限时，不能沿用旧列表、费用、告警和返回位置。
-    const owner = String(store.user?.id) + '/' + store.isManager;
+    const canSubmit = store.can('job:submit');
+    const owner = [store.user?.id, store.isManager, canSubmit].join('/');
+    if (scopeOwner !== owner || batchProject !== store.currentId || !canSubmit) resetJobBatch();
+    batchProject = store.currentId;
     if (scopeOwner !== owner || listStatus) {
+      const fromQueue = entry?.monitor && scopeOwner === owner;
+      alertOrigin = fromQueue ? alertOrigin || rememberQueue(state, showSupersededJobs, showOrphanJobs) : null;
       scopeOwner = owner;
-      alertOrigin = null;
       Object.assign(state, { projectId: '', status: '', mode: '', capability: '', q: '', page: 1,
         costs: null, worker: null });
-      selectedJobIds.clear();
+      if (listStatus) resetJobBatch(false);
       showSupersededJobs = false;
       showOrphanJobs = false;
       Object.assign(state, { anchorId: null, jobs: [], total: 0, paging: false, error: null });
     }
-    if (listStatus?.recovery) {
-      Object.assign(state, { status: `recovery-${listStatus.recovery}`, projectId: String(listStatus.projectId),
+    if (listStatus?.projectId) {
+      Object.assign(state, { status: listStatus.recovery ? `recovery-${listStatus.recovery}` : '', projectId: String(listStatus.projectId),
         capability: '', mode: '', q: '', page: 1 });
     } else if (listStatus) {
       const normalized = listStatus === 'queued,starting,running,cancel_requested'
         ? RUNNING_STATUS : listStatus;
       Object.assign(state, { status: normalized, projectId: '', capability: '', mode: '', q: '', page: 1 });
     }
-    const canSubmit = store.can('job:submit');
     return `
     <section class="view on gen-view${preparation() ? ' gen-desk' : ''}">
       <div class="page-head">
         <h1>生成中心</h1>
-        <p>${preparation() ? '任务队列 · 结果对比' : '唯一队列 · 本地优先 · 云端逐条确认成本'}</p>
+        <p>${preparation() ? '任务队列 · 结果对比' : '本地优先 · 云端逐条确认费用'}</p>
         <div class="right">
-          <span class="gen-worker" id="gen-worker"><span class="dot idle"></span> 正在读取 worker 状态</span>
+          <button type="button" class="gen-worker" data-task-monitor>
+            <span id="gen-worker"><span class="dot idle"></span> 正在读取</span>
+            <span>运行监控 ↗</span></button>
           <span class="sse-live-badge" id="gen-sse-badge"><span class="sse-dot"></span> 实时待命</span>
           <button class="btn" id="gen-profiles">参数模板</button>
           ${canSubmit ? `<button class="btn${batchSelectMode ? ' primary' : ''}" id="gen-batch-toggle">${batchSelectMode ? '退出批量' : '批量重试'}</button>` : ''}
@@ -369,33 +388,41 @@ export default {
         </div>
       </div>
 
-      <div class="asset-stats gen-stats" id="gen-stats"></div>
+      ${preparation() ? '<div class="asset-stats gen-stats" id="gen-stats"></div>' : ''}
 
       <div id="gen-alerts"></div>
       <div class="queue-origin" id="gen-alert-return" ${alertOrigin ? '' : 'hidden'}>
-        <span>告警定位 · 仅列出有权限查看的作业，全机数量可能更高。</span>
+        <span>临时筛选 · 只列出有权查看的作业，全机数量可能更高。</span>
         <button type="button" class="btn xs" data-return-queue>返回原筛选</button>
       </div>
       <div id="gen-rework-drafts"></div>
 
-      ${preparation() ? '<div class="gd-layout">' : ''}
+      ${preparation() ? '<div class="gd-layout">' : `<div class="cq-layout">
+        <aside class="cq-rail" aria-label="作业分布与筛选">
+          <div class="asset-stats gen-stats" id="gen-stats"></div>
+          ${cutSwitches(inFlight)}
+        </aside>`}
       <div class="card">
         ${preparation() ? queueTabs() : ''}
-        <div class="gen-filters">${filtersHtml()}</div>
+        <div class="gen-filters"${preparation() ? '' : ' data-fluid-picks'}>
+          ${preparation() ? '' : '<button class="btn sm take-filter" aria-expanded="false" type="button">筛选</button>'}
+          ${filtersHtml()}
+        </div>
         <div class="gen-recovery" hidden><span></span><button class="btn xs" data-back-production>返回项目工作台</button></div>
-        ${canSubmit ? `<div class="card-body" id="gen-batch-bar" style="padding:8px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap"${batchSelectMode ? '' : ' hidden'}>
-          <b id="gen-batch-selected-count" style="font-size:var(--ui-size-dense)">已选 ${selectedJobIds.size} 项</b>
-          <button type="button" class="btn xs" id="gen-batch-select-shown">全选当前页可重试</button>
-          <button type="button" class="btn xs" id="gen-batch-clear-sel">清空选择</button>
-          <button type="button" class="btn xs primary" id="gen-batch-retry-btn"${selectedJobIds.size ? '' : ' disabled'}>${selectedJobIds.size ? `🔄 批量重试所选 (${selectedJobIds.size})` : '🔄 批量重试所选'}</button>
-          <span class="t-dim" style="font-size:var(--ui-size-aux)">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span>
+        ${canSubmit ? `<div class="card-body" id="gen-batch-bar"${batchSelectMode ? '' : ' hidden'}>
+          <b id="gen-batch-selected-count" role="status">已选 ${selectedJobIds.size} 项</b>
+          <button type="button" class="btn xs" id="gen-batch-select-shown" aria-label="全选本页可重试作业">全选<span class="gen-wide">当前页可重试</span><span class="gen-touch">本页</span></button>
+          <button type="button" class="btn xs" id="gen-batch-clear-sel" aria-label="清空选择">清空<span class="gen-wide">选择</span></button>
+          <button type="button" class="btn xs primary" id="gen-batch-retry-btn" aria-describedby="gen-batch-selected-count"${selectedJobIds.size ? '' : ' disabled'}><svg class="action-icon gen-wide" width="16" height="16" aria-hidden="true"><use href="#ic-retry"/></svg><span class="gen-wide">${selectedJobIds.size ? `批量重试所选 (${selectedJobIds.size})` : '批量重试所选'}</span><span class="gen-touch">重试</span></button>
+          <button type="button" class="btn xs gen-touch" id="gen-batch-exit" aria-label="退出批量并清空选择">退出</button>
+          <span class="t-dim" style="font-size:var(--ui-size-aux)"><span class="gen-wide">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span><span class="gen-touch">仅限未重投的本地失败作业，云端逐条确认。</span></span>
         </div>` : ''}
         <div id="gen-error"></div>
         <div class="table-wrap">
-          <table class="gen-table">
+          <table class="gen-table" data-records="queue">
             <thead><tr>
               <th class="gen-sel-col" style="width:36px"${batchSelectMode ? '' : ' hidden'}></th>
-              <th>作业</th><th>项目</th><th>能力</th><th>执行</th>
+              <th>${preparation() ? '作业' : '作业 / 提示词摘要'}</th><th>项目</th><th>能力</th><th>执行</th>
               <th>状态</th><th class="r">成本</th><th class="r">耗时</th>
               <th>入队</th><th class="r">操作</th>
             </tr></thead>
@@ -409,8 +436,9 @@ export default {
         <!-- 无主作业（所属项目已删除）的折叠入口：默认收着，一行按钮展开审计 -->
         <div id="gen-orphan-bar" class="gen-orphan-bar"></div>
       </div>
-      ${preparation() ? '<aside class="card gd-inspector" aria-label="作业预览" data-job-inspector></aside></div>' : ''}
+      ${preparation() ? '<aside class="card gd-inspector" aria-label="作业预览" data-job-inspector></aside>' : ''}
 
+      </div>
       <div class="card mt-card" >
         <div class="card-head"><h2>成本账</h2>
           <span class="sub" id="gen-cost-scope"></span></div>
@@ -423,6 +451,7 @@ export default {
             <div><h2 id="gen-drawer-title">作业</h2><div id="gen-drawer-sub"></div></div>
             <button class="btn ghost" id="gen-drawer-close" aria-label="关闭">关闭</button>
           </div>
+          ${taskNav}
           <div class="drawer-body" id="gen-drawer-body"></div>
         </div>
       </div>
@@ -432,8 +461,8 @@ export default {
           <div class="modal-head neutral">提交作业</div>
           <div class="modal-body">
             <div class="form-grid gen-form">
-              <label for="jm-project">项目</label>
-              <select id="jm-project" class="ctl"></select>
+              <label for="jm-project" class="field-required">项目</label>
+              <select id="jm-project" aria-required="true" class="ctl"></select>
               <label for="jm-scene">任务场景</label>
               <select id="jm-scene" class="ctl"></select>
               <div class="gen-scene-panel" id="jm-scene-panel" hidden></div>
@@ -467,13 +496,13 @@ export default {
               <div class="gen-input-review" id="jm-effective">
                 <details><summary>本次生成输入</summary><p class="hint"></p><dl></dl></details>
               </div>
-              <label class="top" for="jm-prompt">提示词</label>
+              <label class="field-required top" for="jm-prompt">提示词</label>
               <div class="stack">
                 <div id="jm-affix-bar" class="gen-affix-bar" hidden></div>
-                <textarea id="jm-prompt" rows="4" maxlength="8000"
-                          placeholder="这次要生成什么；参数在上一栏，不要写成命令行"></textarea>
+                <textarea id="jm-prompt" aria-required="true" rows="4" maxlength="8000"
+                          placeholder="描述这次要生成的画面和动作，参数请在对应字段填写"></textarea>
               </div>
-              <div id="jm-forecast" role="status" style="grid-column:1/-1" class="hint" hidden></div>
+              <div id="jm-forecast" role="status" class="hint" hidden></div>
               <span class="pf-label top" id="jm-cost-label" hidden>预计成本</span>
               <div id="jm-cost" class="gen-cost" hidden></div>
             </div>
@@ -492,13 +521,13 @@ export default {
         <div class="modal-box wide">
           <div class="modal-head neutral">参数模板</div>
           <div class="modal-body">
-            <p class="modal-meta u-mt-0">模板只预填下一次提交，不改已经落库的 Job 参数快照。</p>
+            <p class="modal-meta u-mt-0">模板只预填下次提交的参数，已提交的作业不受影响。</p>
             <div id="pf-list" class="pf-list"></div>
             <div class="pf-edit">
               <h3 id="pf-form-title">新建模板</h3>
               <div class="form-grid">
-                <label for="pf-name">模板名</label>
-                <input id="pf-name" maxlength="60" placeholder="例如 竖屏 704×1280 · 4 步">
+                <label for="pf-name" class="field-required">模板名</label>
+                <input id="pf-name" aria-required="true" maxlength="60" placeholder="例如 竖屏 704×1280 · 4 步">
                 <label for="pf-capability">能力</label>
                 <select id="pf-capability" class="ctl"></select>
                 <label for="pf-scope">范围</label>
@@ -519,7 +548,7 @@ export default {
                 <span class="pf-label">默认</span>
                 <label class="pf-check"><input type="checkbox" id="pf-default"> 同类能力默认用这一套</label>
               </div>
-              <p class="modal-err" id="pf-error"></p>
+              <p class="modal-err" id="pf-error" role="alert"></p>
             </div>
           </div>
           <div class="modal-actions">
@@ -570,11 +599,30 @@ export default {
     const empty = root.querySelector('#gen-empty');
     const orphanBar = root.querySelector('#gen-orphan-bar');
     const stats = root.querySelector('#gen-stats');
+    const syncScope = bindCutSwitches(root);
+    let syncFilter = () => {};
+    const fold = root.querySelector('.take-filter');
+    if (fold) {
+      const box=fold.parentElement;
+      syncFilter = () => {
+        syncScope();
+        const n=[...box.querySelectorAll('select')].filter(s=>s.value).length +
+          Number(box.querySelector('#gen-show-superseded').checked);
+        fold.textContent = (fold.getAttribute('aria-expanded')==='true'?'收起':'筛选')+(n?' · '+n:'');
+      };
+      fold.addEventListener('click',()=>{
+        fold.setAttribute('aria-expanded',String(fold.getAttribute('aria-expanded')!=='true'));
+        syncFilter();
+      });
+      box.addEventListener('change',syncFilter);
+      syncFilter();
+    }
     const alerts = root.querySelector('#gen-alerts');
     const cost = root.querySelector('#gen-cost');
     const costScope = root.querySelector('#gen-cost-scope');
     const returnBar = root.querySelector('#gen-alert-return');
     const returnButton = returnBar.querySelector('button');
+    root.querySelector('[data-task-monitor]').addEventListener('click', () => gotoEntry({ module:'monitor' }));
     let alertSource = null;
 
     function focusAlert(key) {
@@ -590,6 +638,16 @@ export default {
     const errorHost = root.querySelector('#gen-error');
     const drawer = root.querySelector('#gen-drawer');
     const drawerBody = root.querySelector('#gen-drawer-body');
+    const library = localPosition('library');
+    const origin = library.origin;
+    delete library.origin;
+    function assetLink(job) {
+      if (!store.can('asset:read') || job.project_id !== store.currentId) return '';
+      if (origin?.studio && origin.id === job.id) return '<button type="button" class="btn" data-back-studio>返回资产创作</button>';
+      if (origin?.id === job.id) return '<button type="button" class="btn" data-back-library>返回资产库</button>';
+      const asset = job.target_asset_id;
+      return Number.isSafeInteger(asset) && asset > 0 ? `<button type="button" class="btn" data-target-asset="${asset}">查看目标资产 #${asset}</button>` : '';
+    }
     const jobModal = root.querySelector('#job-modal');
     const profileModal = root.querySelector('#profile-modal');
     const reconcileModal = root.querySelector('#reconcile-modal');
@@ -608,10 +666,10 @@ export default {
     showRecoveryScope();
     bindArtifactRetry(drawerBody, () => openJobId);
     let drawerRequest = null;
-    // 提交中标志：挡住"从点击到按钮变灰"之间的第二下点击（云端重复计费）。
-    // 与 `drawerRequest` 同层，都是这个视图的互斥位。
-    // 上一次挂到 document 上的 visibilitychange 闭包（用来成对解绑，见下面轮询段）
-    let visHandler = null;
+    const sections = bindTaskSections(drawer, () => {
+      if (openJobId && !drawerRequest) void loadDrawer(openJobId, true);
+    }, paintDrawerPart);
+    let searchTimer;
     let filterRevision = 0;
     let refreshController;
     let costError = '';
@@ -660,9 +718,6 @@ export default {
       } catch { /* 可选参照读取失败仍可填写本次报价 */ }
     }
 
-    if (pollTimer) clearInterval(pollTimer);
-    if (searchTimer) clearTimeout(searchTimer);
-
     /** 这一轮挂载还挂在页面上吗？
      *
      * `root` 是 `#view-root`，换页时它**仍然在 document.body 里**，只是里面的内容
@@ -671,10 +726,13 @@ export default {
      * `#gen-worker` 上写 innerHTML，控制台每轮一条未捕获 TypeError。
      * 判活要看自己抓到的那个节点，`isConnected` 才说真话。
      */
-    const alive = () => stats.isConnected;
+    const alive = () => !signal.aborted && stats.isConnected && store.user?.id === userId;
+    const syncStream = bindQueueLive(root.querySelector('#gen-sse-badge'), signal,
+      () => alive() && jobModal.hidden && profileModal.hidden && reconcileModal.hidden, refresh);
     const desk = bindGenerationDesk(root, signal, { openDrawer, openJobModal, projectName });
 
     const lastHtmlMap = new WeakMap();
+    let previousRows = [];
     function setHtmlIfChanged(el, html) {
       if (!el) return false;
       if (lastHtmlMap.get(el) === html) return false;
@@ -693,14 +751,20 @@ export default {
 
     function paintError() {
       if (!state.error) { setHtmlIfChanged(errorHost, ''); return; }
-      setHtmlIfChanged(errorHost, `<div class="gen-inline-err">${escapeHtml(state.error)}
+      setHtmlIfChanged(errorHost, `<div class="gen-inline-err" role="status">暂时读不到作业队列：${escapeHtml(state.error)}
         <button class="btn xs" data-retry-load>重试</button></div>`);
     }
 
     function paint() {
+      syncFilter();
       if (!alive()) return;
       paintWorker();
-      setHtmlIfChanged(stats, statsHtml());
+      const focusedFilter = stats.contains(document.activeElement) && document.activeElement.dataset.queueFilter;
+      if (setHtmlIfChanged(stats, statsHtml()) && focusedFilter) {
+        stats.querySelector(`[data-queue-filter="${focusedFilter}"]`)?.focus({ preventScroll:true });
+      }
+      stats.style.removeProperty('min-height');
+      stats.removeAttribute('aria-busy');
       const active = document.activeElement?.closest?.('#gen-alerts [data-alert-key]');
       setHtmlIfChanged(alerts, alertsHtml());
       if (active && !active.isConnected) focusAlert(active.dataset.alertKey);
@@ -745,13 +809,34 @@ export default {
         setHtmlIfChanged(empty, '');
         // 走 animateRows：仅当列表 HTML 真实发生变化时才重画与播淡入动画，
         // 避免每 3 秒轮询在内容未变化时无谓闪烁跳动。
-        const signals = new Map((state.worker?.running_jobs || []).map(j => [j.id, j.progress_signal]));
-        const nextRowsHtml = shown.map(job => rowHtml(job, signals.get(job.id))).join('');
+        const signals = new Map((state.worker?.running_jobs || []).map(j => [j.id, j]));
+        const rendered = shown.map(job => rowHtml(job, signals.get(job.id)));
+        const nextRowsHtml = rendered.join('');
         if (lastHtmlMap.get(rows) !== nextRowsHtml) {
           lastHtmlMap.set(rows, nextRowsHtml);
-          animateRows(rows, () => { rows.innerHTML = nextRowsHtml; }, 'data-job');
+          const focused = rows.contains(document.activeElement) ? document.activeElement : null;
+          const key = focused && ['open','reason','cancel','retry','reconcile','openLog','selectJob','inspectJob'].find(k => focused.dataset[k]);
+          // 只有阶段或耗时改变时，避免重建其余作业和批选控件。
+          const existing = [...rows.rows];
+          const sameOrder = existing.length === shown.length && existing.every((tr,i) =>
+            !tr.classList.contains('row-leave') && Number(tr.dataset.job) === shown[i].id);
+          if (sameOrder) {
+            rendered.forEach((html,i) => {
+              if (html !== previousRows[i]) existing[i].outerHTML = html;
+            });
+          } else {
+            animateRows(rows, () => { rows.innerHTML = nextRowsHtml; }, 'data-job');
+          }
+          previousRows = rendered;
+          rows.querySelectorAll('.row-leave').forEach(tr => { tr.inert = true; });
+          if (key) {
+            const current = rows.querySelector(`tr:not(.row-leave)[data-job="${Number(focused.dataset[key])}"]`);
+            const peer = current && [...current.querySelectorAll('button,input')].find(b => b.dataset[key] === focused.dataset[key]);
+            (peer || current?.querySelector('[data-open]') || root.querySelector('#gen-refresh')).focus({ preventScroll:true });
+          }
         }
       }
+      syncAttempts();
       desk?.sync(state.error ? [] : shown, state);
       // 翻页条就地更新文字与页码按钮，避免销毁重建 <select id="gen-page-size"> 引起闪烁抽搐。
       if (moreHost) {
@@ -796,7 +881,12 @@ export default {
      *  轮询**不能**走这一条（它每 3 秒跑一次，走一次就把翻页打回原点）。
      */
     function resetPaging() {
-      selectedJobIds.clear();
+      // 窄屏统计栏在筛选按钮上方。清除旧数据时保留原高度，避免触点在响应前后错位。
+      if (fold && stats.childElementCount && matchMedia('(max-width: 1209px)').matches) {
+        stats.style.minHeight = `${stats.getBoundingClientRect().height}px`;
+        stats.setAttribute('aria-busy', 'true');
+      }
+      resetJobBatch(false);
       filterRevision++;
       refreshController?.abort();
       pagingError = '';
@@ -818,9 +908,14 @@ export default {
       costScope.textContent = '';
     }
 
-    async function refresh({ quiet = false } = {}) {
+    async function refresh({ poll = false } = {}) {
       if (!alive()) return;
-      if (refreshing) { pendingRefresh = true; return; }
+      syncStream(state.projectId);
+      // 例行轮询与现有读取重叠时等下一拍；手动操作、筛选和新推送仍要补读。
+      if (refreshing) {
+        if (!poll) pendingRefresh = true;
+        return;
+      }
       refreshing = true;
       const revision = filterRevision;
       const controller = new AbortController();
@@ -875,6 +970,9 @@ export default {
         if (!alive() || revision !== filterRevision) return;
         state.error = err?.message || '队列读取失败';
         paint();
+        if (openJobId && !drawer.hidden && jobModal.hidden && profileModal.hidden && reconcileModal.hidden) {
+          void loadDrawer(openJobId, true);
+        }
       } finally {
         if (refreshController === controller) refreshController = undefined;
         refreshing = false;
@@ -886,9 +984,36 @@ export default {
     }
 
     /* ---------- 抽屉 ---------- */
+    function trainingJob(job){
+      return store.can('system:config') && !!job?.project_id && job.project_id===store.currentId &&
+        ['sd-scripts','lora-compare'].includes(job.provider_code);
+    }
+    function modelActions(job) {
+      if(trainingJob(job)) return [[4,job.provider_code==='sd-scripts'?'查看训练轮次':'定位对照版本']];
+      if (!store.can('system:config') || !job.project_id || job.project_id!==store.currentId
+        || !['local','cloud'].includes(job.execution_mode) || ['ffmpeg','mock'].includes(job.provider_code)
+        || !job.model_code || !job.provider_code) return [];
+      return [[0,'查看模型'],[3,'验证记录'],...(job.engine_instance_id ? [[1,'查看实例']] : [])];
+    }
+    drawerBody.addEventListener('click', e=>{
+      const btn=e.target.closest('[data-mh-job]');
+      if (!btn || !alive() || !drawerJob || drawerJob.id!==openJobId || Number(btn.dataset.mhJob)!==openJobId) return;
+      const sub=Number(btn.dataset.subpage);
+      if (!modelActions(drawerJob).some(([id])=>id===sub)) return;
+      if(sub===4)return gotoEntry({module:'models',sub:4,param:'j'+drawerJob.id});
+      const {capability,execution_mode:backend,provider_code:provider,model_code,engine_instance_id}=drawerJob;
+      openModelTarget({sub,capability,backend,provider,model_code,instance_id:engine_instance_id},
+        {module:'generate',job_id:openJobId});
+    },{signal});
+
     function drawerLoading(id) {
       if (!alive()) return;
       root.querySelector('#gen-drawer-title').textContent = `作业 #${id}`;
+      sections.reset();
+      root.querySelector('#gen-drawer [data-return-audio]')?.remove();
+      mountAudioReturn(root, 'generate', id);
+      mountAgentReturn(root, 'generate', id);
+      mountPipelineJob(root, id);
       root.querySelector('#gen-drawer-sub').innerHTML = '';
       drawerBody.innerHTML = skeleton(3, 'text');
     }
@@ -956,7 +1081,20 @@ export default {
       </details>`;
     }
 
-    function drawerHtml(job, logs, arts, diag) {
+    // 日志与产物使用各自的固定容器。重画一个分区时只恢复其中仍存在的展开项。
+    function paintDrawerPart(drawerBody, drawerHtml) {
+      const key = d => d.querySelector('summary')?.textContent;
+      const opened = [...drawerBody.querySelectorAll('details')].filter(d => d.open).map(key);
+      const focused = drawerBody.contains(document.activeElement) && document.activeElement.closest('summary');
+      const title = focused?.textContent;
+      drawerBody.innerHTML = drawerHtml();
+      for (const d of drawerBody.querySelectorAll('details')) {
+        if (opened.includes(key(d))) d.open = true;
+        if (title && key(d) === title) d.querySelector('summary').focus({ preventScroll:true });
+      }
+    }
+
+    function drawerParts(job, arts, diag) {
       const res = job.resources || {};
       const canMarkAttention = job.execution_mode === 'cloud'
         && ['succeeded', 'failed'].includes(job.status);
@@ -972,6 +1110,10 @@ export default {
       const retryable = canRetry(job);
       const retryTitle = job.retry_hint ? ` title="${escapeHtml(job.retry_hint)}"` : '';
       const actions = [
+        assetLink(job),
+        ...modelActions(job).map(([sub,label])=>`<button class="btn" type="button" data-mh-job="${job.id}" data-subpage="${sub}">${label}</button>`),
+        job.status === 'succeeded' && ['image','video'].includes(job.capability) && job.project_id === store.currentId && store.can('review:read')
+          ? `<button class="btn" type="button" data-gen-review>${localPosition('reviewSource').context?.jobId === job.id ? '返回审核' : '审核产物'}</button>` : '',
         job.segment_source && canAct && job.project_id && job.episode_id
           ? `<button type="button" class="btn" data-segment-return>返回局部返工 · 第 ${job.segment_source.start_frame + 1}–${job.segment_source.end_frame} 帧</button>` : '',
         canOpenIssue(job)
@@ -981,7 +1123,7 @@ export default {
         job.status === 'needs_attention' && job.execution_mode === 'cloud' && canAct
           ? `<button class="btn primary" id="gen-drawer-reconcile-${job.id}" data-reconcile="${job.id}">核对账单</button>` : '',
         retryable && canAct
-          ? `<button class="btn" id="gen-drawer-retry-${job.id}" data-retry="${job.id}"${retryTitle}>重试（新建一行）</button>` : '',
+          ? `<button class="btn" id="gen-drawer-retry-${job.id}" data-retry="${job.id}"${retryTitle}>查看重试预览</button>` : '',
         canMarkAttention && canAct
           ? `<button class="btn" id="gen-drawer-attention-${job.id}" data-attention="${job.id}">标记待核对</button>` : '',
       ].filter(Boolean).join('');
@@ -991,27 +1133,33 @@ export default {
         (cancelable && !canCancel)
         || ((retryable || job.status === 'needs_attention') && !canAct));
       const actionsHint = blocked
-        ? '这里没有你能按的钮：取消要 job:cancel，重试／核对要 job:submit。'
-        : '已结束，可关闭。';
+        ? '当前账号只能查看此作业，无法执行对应操作。'
+        : JOB_ACTIVE.includes(job.status) ? '等待执行器确认状态。' : '作业已结束。';
 
 
-      return `
+      const guidance = diag?.failed
+        ? '<p class="bar warn">处理建议暂时无法读取。<button class="btn xs" data-reload-diagnosis>重读建议</button></p>'
+        : diagnosisHtml(diag);
+      const live = JOB_ACTIVE.includes(job.status);
+      return {
+        summary: () => `${jobErrorHtml(job)}
+        ${taskBanner(job,state.worker,diag)}
         <div class="drawer-actions">${actions || `<span class="hint">${actionsHint}</span>`}
           ${job.provider_code === 'comfyui'
-            ? `<button type="button" class="btn" data-open-comfy-graph="${job.id}">🧩 工作流节点图</button>` : ''}
+            ? `<button type="button" class="btn" data-open-comfy-graph="${job.id}"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-network"/></svg>工作流节点图</button>` : ''}
           ${job.rework_of_job_id && job.capability === 'video' && job.shot_id
             && job.project_id === store.currentId && job.status === 'succeeded'
             ? `<button type="button" class="btn" data-compare-rework="${job.id}"
                 data-shot="${job.shot_id}" data-episode="${job.episode_id ?? ''}">对比返工前后</button>` : ''}
         </div>
         ${recoveryTrail(job)}
-        ${jobErrorHtml(job)}
-        ${diagnosisHtml(diag)}
-        <div class="kv-grid">
+        ${live ? '' : guidance}`,
+        facts: `${live ? guidance : ''}<h3 class="drawer-h">作业信息</h3><div class="kv-grid">
           ${kv('状态', statusChip(job.status, job.status_label, true))}
           ${kv('项目', escapeHtml(projectName(job.project_id)))}
           ${kv('关联', jobLocation(job) || '—')}
           ${kv('能力', escapeHtml(job.capability_label))}
+          ${kv('作业类型', escapeHtml(job.kind || '—'))}
           ${kv('执行', `${escapeHtml(job.execution_mode_label)} · ${escapeHtml(job.provider_code)} / ${escapeHtml(job.model_code)}${job.engine_instance_id ? ` · 实例 #${job.engine_instance_id}` : ''}`)}
           ${kv('入队', timeText(job.queued_at))}
           ${kv('开始', timeText(job.started_at))}
@@ -1020,70 +1168,50 @@ export default {
           ${kv('第几次尝试', `第 ${job.attempt || 1} 次`)}
           ${kv('重试自', job.retry_of_job_id ? `#${job.retry_of_job_id}` : '—')}
           ${kv('adapter 版本', escapeHtml(job.adapter_version || '—'))}
-        </div>
-        <h3 class="drawer-h">成本</h3>
+        </div>`,
+        cost: `<h3 class="drawer-h">成本</h3>
         <div class="kv-grid">${jobCostsHtml(job)}</div>
-        ${providerHtml(job, res)}
-        <h3 class="drawer-h">提示词</h3>
+        ${providerHtml(job, res)}`,
+        params: `<h3 class="drawer-h">提示词</h3>
         <pre class="code-block">${escapeHtml(job.prompt_snapshot || '（无）')}</pre>
         <h3 class="drawer-h">参数快照</h3>
         <pre class="code-block">${escapeHtml(JSON.stringify(job.params || {}, null, 2))}</pre>
         ${metricsHtml(res)}
-        ${commandHtml(res)}
-        <h3 class="drawer-h">日志</h3>
-        ${logMetaHtml(job, logs)}
-        <pre class="code-block log-block">${escapeHtml(logs?.text || '还没有日志。')}</pre>
-        ${artifactSection(job.id, arts)}`;
+        ${commandHtml(res)}`,
+        outputs: artifactSection(job.id, arts),
+      };
     }
 
     async function loadDrawer(id, keepScroll = false) {
       // 轮询让位于在途请求。显式打开始终接管，包含关闭后重开同一个作业。
       if (keepScroll && drawerRequest) return;
-      const request = Symbol();
+      drawerRequest?.abort();
+      const request = new AbortController();
       drawerRequest = request;
-      const scroll = drawerBody.scrollTop;
+      const opts = { signal:request.signal };
       try {
         const [job, logs, arts, diag] = await Promise.all([
-          api.job(id), api.jobLogs(id).catch(() => ({ text: '' })),
-          readJobArtifacts(id),
-          // 读不到诊断不影响看详情：这一栏是辅助信息，不能反过来把主信息挡掉
-          api.jobDiagnosis(id).catch(() => null),
+          api.job(id, opts), api.jobLogs(id, opts).catch(() => null),
+          readJobArtifacts(id, opts),
+          api.jobDiagnosis(id, opts).catch(() => ({ failed:true })),
         ]);
         if (drawerRequest !== request || openJobId !== id) return;
         if (!alive()) return;
         drawerJob = job;
         root.querySelector('#gen-drawer-title').textContent = `作业 #${job.id}`;
+        mountPipelineJob(root, id, job, signal);
         root.querySelector('#gen-drawer-sub').innerHTML =
           `${statusChip(job.status, job.status_label, true)}
            <span class="t-dim">${escapeHtml(job.capability_label)} · ${escapeHtml(job.provider_code)}/${escapeHtml(job.model_code)}</span>`;
-        // **重画前记住哪些 `<details>` 是展开的，画完恢复**（2026-11-10 审计）。
-        //
-        // 抽屉每 3 秒跟着队列刷新一次（`paint()` 之后那句 `loadDrawer`），
-        // 每次都是整块 `innerHTML = drawerHtml(...)`。而抽屉里的
-        // 「实际命令（argv 数组…）」（`commandHtml` 的 `<details class="cmd-details">`）
-        // 是**展开态住在 DOM 属性里**的——整块换掉，人就看着自己刚点开的那一节
-        // 每 3 秒自动缩回去。作业跑得越久（本地视频要几分钟）越像界面抽风。
-        //
-        // 只恢复展开态、不做签名比对：抽屉里没有输入框（只有 `<pre>` 与
-        // `<details>`），所以"重画会不会冲掉用户正在输入的东西"这个更麻烦的
-        // 问题在这里不存在；而签名比对要保证不漏字段（`elapsed_ms`、
-        // `running_seconds` 这类每拍都变的），漏一个就变成"该更新的时候不更新"，
-        // 那是比多做一次重画更坏的 bug。用**下标**做键：详情面板每拍结构一致。
-        const openDetails = [...drawerBody.querySelectorAll('details')]
-          .map((d, i) => (d.open ? i : -1)).filter((i) => i >= 0);
-        // 确认期间也会轮询。稳定 ID 让公用回焦逻辑找到同一作业的同一操作。
-        const activeId = drawerBody.contains(document.activeElement) ? document.activeElement.id : '';
-        drawerBody.innerHTML = drawerHtml(job, logs, arts, diag);
-        if (activeId.startsWith('gen-drawer-') && document.activeElement === document.body) {
-          const back = document.getElementById(activeId);
-          if (back && drawerBody.contains(back)) back.focus({ preventScroll: true });
-        }
-        if (openDetails.length) {
-          const again = drawerBody.querySelectorAll('details');
-          for (const i of openDetails) {
-            if (again[i]) again[i].open = true;
-          }
-        }
+        sections.paint(job, drawerParts(job, arts, diag), logs);
+        syncAttempts();
+        drawerBody.querySelector('[data-gen-review]')?.addEventListener('click', () => {
+          if (!alive() || openJobId !== job.id || job.project_id !== store.currentId || !store.can('review:read')) return;
+          const source = localPosition('reviewSource');
+          const resume = source.context?.jobId === job.id ? source.context : null;
+          gotoEntry({module:'review',sub:1,job_id:job.id,project_id:job.project_id,reviewReturn:resume,
+            onEnter:()=>{ delete source.context; }});
+        });
         drawerBody.querySelector('[data-segment-return]')?.addEventListener('click', () => {
           if (openJobId !== job.id) return;
           const src = job.segment_source;
@@ -1104,36 +1232,59 @@ export default {
             },
           });
         });
-        if (keepScroll) drawerBody.scrollTop = scroll;
+
       } catch (err) {
-        if (drawerRequest === request && openJobId === id && alive()) drawerBody.innerHTML = errorBox('作业详情', err, false);
+        if (drawerRequest === request && openJobId === id && alive()) {
+          drawerJob = null;
+          sections.reset();
+          root.querySelector('#gen-drawer-sub').textContent = '';
+          drawerBody.innerHTML = errorBox('作业详情', err);
+          drawerBody.querySelector('[data-retry]').addEventListener('click', e => {
+            // 抽屉还委托了「重试作业」。这里只重读详情，绝不提交作业。
+            e.stopPropagation();
+            if (openJobId === id && alive()) void openDrawer(id);
+          });
+        }
       } finally {
         if (drawerRequest === request) drawerRequest = null;
       }
     }
 
+    let sourceJob, sourceLog;
     async function openDrawer(id, showLog = false) {
+      if (drawer.hidden) {
+        sourceJob = Number(id);
+        sourceLog = showLog;
+      }
       openJobId = id;
       drawerJob = null;
       drawerBody.scrollTop = 0;
-      drawer.hidden = false;
-      drawer.focus();
+      setDrawerOpen(drawer, true);
       drawerLoading(id);
       await loadDrawer(id);
       if (showLog && alive() && openJobId === id) {
-        const log = drawerBody.querySelector('.log-block');
-        if (log) drawerBody.scrollTop += log.getBoundingClientRect().top - drawerBody.getBoundingClientRect().top - 60;
+        sections.jump('log');
       }
     }
 
     function closeDrawer() {
-      drawer.hidden = true;
+      drawerRequest?.abort();
+      drawerRequest = null;
+      drawerJob = null;
+      sections.reset();
+      setDrawerOpen(drawer, false);
+      drawerBody.replaceChildren();
       openJobId = null;
       if (alertSource) {
         focusAlert(alertSource);
         alertSource = null;
       }
       if (getParam('generate')) closeDetail('generate');
+      else if(sourceJob && (document.activeElement===document.body || drawer.contains(document.activeElement))) {
+        const button = sourceLog && rows.querySelector(`[data-open-log="${sourceJob}"]`);
+        (button || rows.querySelector(`.job-actions [data-open="${sourceJob}"]`))?.focus({preventScroll:true});
+      }
+      sourceJob=null;
     }
 
     /* ---------- 取消失败重试 ---------- */
@@ -1151,33 +1302,58 @@ export default {
       }
     }
 
-    const previewing = new Set();
+    // 单条锁覆盖预览、费用确认和提交。轮询替换按钮后仍按原作业号保护。
+    const attempts = new Map();
+    function syncAttempts() {
+      for (const [id, label] of attempts) {
+        for (const button of root.querySelectorAll(`button[data-retry="${id}"]`)) {
+          if (label) {
+            button.setAttribute('aria-busy','true');
+            button.textContent = label;
+          } else {
+            button.removeAttribute('aria-busy');
+            button.textContent = drawer.contains(button) ? '查看重试预览' : '重试';
+          }
+        }
+      }
+    }
     async function askRetry(id, origin) {
-      if (previewing.has(id)) return;
+      if (attempts.has(id) || !store.can('job:submit')) return;
       const inDrawer = drawer.contains(origin);
       const revision = filterRevision;
-      previewing.add(id);
-      // 先取预览：云端重试会多一笔预计计费，不弹这一屏，重试就只是"再点一次"
-      let preview;
-      try {
-        const ready = await run('读取重试预览', async () => { preview = await api.retryPreview(id); });
-        if (!ready || !alive() || revision !== filterRevision || signal.aborted) return;
-        if (inDrawer ? openJobId !== id || drawer.hidden : !state.jobs.some(job => job.id === id)) return;
-      } finally {
-        previewing.delete(id);
-      }
-      const ok = await confirmJobRetry(preview, inDrawer ? drawer : rows, origin);
-      if (!ok || !alive() || signal.aborted || revision !== filterRevision) return;
-      const current = inDrawer ? (openJobId === id && !drawer.hidden ? drawerJob : null)
+      const current = () => inDrawer ? (openJobId === id && !drawer.hidden ? drawerJob : null)
         : state.jobs.find(job => job.id === id);
-      if (!current || current.id !== id || !canRetry(current) || !store.can('job:submit')) return;
-      let submitted;
-      if (!(await run('重试', async () => {
-        submitted = await api.retryJob(id, { confirmUncertain: !!preview.submission_uncertain });
-      }))) return;
-      await refresh();
-      // 失败筛选会立刻排除新入队的行，直接打开服务端回执中的作业。
-      if (alive() && submitted?.id) openDrawer(submitted.id);
+      const valid = () => alive() && revision === filterRevision && store.can('job:submit')
+        && current()?.id === id && canRetry(current());
+      if (!valid()) return;
+      attempts.set(id,'读取中…');
+      syncAttempts();
+      try {
+        let preview;
+        const ready = await run('读取重试预览', async () => { preview = await api.retryPreview(id, { signal }); });
+        if (!ready || !valid()) return;
+        attempts.set(id,'');
+        syncAttempts();
+        const ok = await confirmJobRetry(preview, inDrawer ? drawer : rows, origin);
+        if (!ok || !valid()) return;
+        attempts.set(id,'提交中…');
+        syncAttempts();
+        let submitted;
+        const sent = await run('重试', async () => {
+          submitted = await api.retryJob(id, { confirmUncertain: !!preview.submission_uncertain });
+        });
+        if (!alive()) return;
+        await refresh();
+        // 失败筛选会排除新作业。若期间已换行或关掉详情，不抢回抽屉。
+        if (sent && alive() && submitted?.id && revision === filterRevision
+          && (inDrawer ? openJobId === id : !openJobId)) void openDrawer(submitted.id);
+      } finally {
+        if (alive()) {
+          attempts.set(id,'');
+          syncAttempts();
+        }
+        attempts.delete(id);
+      }
     }
 
     /* ---------- 云端账单核对 ---------- */
@@ -1360,13 +1536,19 @@ export default {
           ? '该 provider 的参数尚未核验，不接受额外参数。'
           : '还没有选中可用的槽位，参数暂不可填。'}</p>`;
       }
-      return `<div class="param-grid">${params.map((p) => {
+      return `<div class="param-grid">${params.map((p, index) => {
+        const label = escapeHtml(parameterLabel(p.name));
+        const required = p.type === 'image' && p.required !== false;
+        const hint = [paramHint(p), p.note].filter(Boolean).join('。');
+        const info = hint ? `<i id="jm-info-${index}">${escapeHtml(hint)}</i>` : '';
+        const attrs = `aria-label="${label}"${required ? ' aria-required="true"' : ''}`
+          + (hint ? ` aria-describedby="jm-info-${index}"` : '');
         const value = Object.prototype.hasOwnProperty.call(values, p.name)
           ? values[p.name] : (p.default ?? '');
         if (p.type === 'bool') {
-          return `<label class="param"><span>${escapeHtml(p.name)}</span>
-            <input type="checkbox" data-param="${escapeHtml(p.name)}" data-type="bool"
-                   ${value ? 'checked' : ''}></label>`;
+          return `<label class="param"><span>${label}</span>
+            <input type="checkbox" ${attrs} data-param="${escapeHtml(p.name)}" data-type="bool"
+                   ${value ? 'checked' : ''}>${info}</label>`;
         }
         if (p.name === 'workflow_json' && option?.provider === 'comfyui') {
           return `<div class="param u-full">
@@ -1377,24 +1559,26 @@ export default {
               <button type="button" class="btn xs" data-ltx>加载 LTX-2.5 有声模板</button>
               <button type="button" class="btn xs" data-wan>恢复内置 Wan</button>
               <p class="hint" data-workflow-hint>模板会替换当前节点图和规格，保留提示词、种子和参考图。</p>
-            </div>` : ''}
+            </div>` : option.model === 'comfyui-workflow' && !modelTrial?.release ? imageEditMarkup() : ''}
           </div>`;
         }
         if (p.choices?.length) {
           // 枚举参数不给自由文本框：清单里写死的那几个值就是供应商接受的集合
-          return `<label class="param"><span>${escapeHtml(p.name)}</span>
-            <select class="ctl" data-param="${escapeHtml(p.name)}" data-type="${escapeHtml(p.type)}">
+          return `<label class="param"><span>${label}</span>
+            <select class="ctl" ${attrs} data-param="${escapeHtml(p.name)}" data-type="${escapeHtml(p.type)}">
               ${p.choices.map((c) => `<option value="${escapeHtml(c)}"
                 ${String(c) === String(value) ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
             </select>
-            ${p.note ? `<i>${escapeHtml(p.note)}</i>` : ''}</label>`;
+            ${info}</label>`;
         }
-        return `<label class="param"><span>${escapeHtml(p.name)}</span>
-          <input class="ctl" data-param="${escapeHtml(p.name)}"
+        const keypad = p.min >= 0 && p.min != null && ['int', 'float'].includes(p.type)
+          ? `inputmode="${p.type === 'int' ? 'numeric' : 'decimal'}"` : '';
+        return `<label class="param"><span${required ? ' class="field-required"' : ''}>${label}</span>
+          <input class="ctl" ${attrs} ${keypad} data-param="${escapeHtml(p.name)}"
                  data-type="${escapeHtml(p.type)}"
                  ${p.type === 'image' ? 'placeholder="输入引用路径"' : ''}
                  value="${escapeHtml(String(value ?? ''))}">
-          ${p.note ? `<i>${escapeHtml(p.note)}</i>` : ''}</label>`;
+          ${info}</label>`;
       }).join('')}</div>`;
     }
 
@@ -1406,8 +1590,9 @@ export default {
     let rework = null;
     let draftState = null;
     let referenceMarkup = null;
+    let imageEditor = null;
 
-    function renderReferencePreview() {
+    function renderReferencePreview(event) {
       const host = root.querySelector('#jm-reference-preview');
       const params = readParams();
       const frames = root.querySelector('#jm-capability').value === 'video' ? [
@@ -1425,13 +1610,14 @@ export default {
             && relative.split('/').every((part) => part !== '.' && part !== '..');
           const msg = !supported ? '当前模型未开放此输入' : path ? '随作业提交' : '尚未填写';
           return `<div class="gen-frame"><span>${label} · ${msg}</span>
-            ${supported && thumbnail ? `<img alt="${label}" src="/files/${escapeHtml(relative)}">` : ''}
+            ${supported && thumbnail ? `<img data-reference="${key}" alt="${label}" src="/files/${escapeHtml(relative)}">` : ''}
             ${path || (!supported && pendingPrefillParams?.[key]) ? `<span class="hint">${escapeHtml(path || pendingPrefillParams[key])}</span>` : ''}</div>`;
         }).join('');
       if (markup !== referenceMarkup) {
         host.innerHTML = markup;
         referenceMarkup = markup;
       }
+      if (event?.target?.id !== 'jm-prompt') imageEditor?.sync();
 
       const option = selectedOption();
       const prompt = root.querySelector('#jm-prompt').value.trim();
@@ -1457,6 +1643,8 @@ export default {
       const model = modelSpec(option);
       const merged = values !== undefined ? values : (pendingPrefillParams || {});
       root.querySelector('#jm-params').innerHTML = paramFields(model, merged || {}, option);
+      imageEditor = bindImageEditPresets(jobModal);
+      syncJumps();
       if (option?.provider === 'comfyui') {
         void upgradeComfyCheckpointField();
       }
@@ -1465,6 +1653,7 @@ export default {
     }
 
     async function upgradeComfyCheckpointField() {
+      const editor = imageEditor;
       const paramsHost = root.querySelector('#jm-params');
       const input = paramsHost?.querySelector('[data-param="checkpoint"]');
       const wf = paramsHost?.querySelector('#jm-workflow');
@@ -1538,6 +1727,7 @@ export default {
       const syncCheckpoints = async () => {
         if (!input) return;
         const request = ++checkpointRequest;
+        editor?.setCatalog(null);
         const data = await loadComfyCheckpoints({ instanceId: currentInstance() });
         if (!select.isConnected || request !== checkpointRequest) return;
         select.innerHTML = checkpointOptionsMarkup(data, select.value);
@@ -1546,6 +1736,7 @@ export default {
         if (loraSelect?.isConnected) {
           loraSelect.innerHTML = loraOptionsMarkup(data, loraSelect.value || '', { allowAuto: false });
         }
+        editor?.setCatalog(data);
       };
 
       let preflightRequest = 0;
@@ -1655,6 +1846,7 @@ export default {
     let unavailableProfile = false;
     function applyProfile(p) {
       if (!p) return;
+      clearScenePrefillTrace();
       unavailableProfile = false;
       const capSel = root.querySelector('#jm-capability');
       capSel.value = p.capability;
@@ -1830,7 +2022,14 @@ export default {
       };
     }
 
+    let independent;
+    function startDraft() {
+      independent?.close();
+      independent = jobDraft(jobModal, { selectedOption, applyProfile, refreshRouteSelect,
+        renderParams, renderCostSection, linked: () => linked?.shotId, signal });
+    }
     function saveDraft() {
+      independent?.save();
       if (!draftState || jobModal.hidden) return;
       const params = { ...pendingPrefillParams, ...readParams({ rawValues: true }) };
       pendingPrefillParams = params;
@@ -1855,7 +2054,13 @@ export default {
       await providerReady;
       if (!alive() || !jobModal.hidden) return;
       unavailableProfile = false;
-      jobModal.hidden = false;
+      const sample = root.querySelector('.take.gen-view');
+      if (sample) {
+        const heading=jobModal.querySelector('.modal-head');
+        heading.tabIndex=-1;
+        openModal(jobModal,heading);
+      }
+      else jobModal.hidden = false;
       root.querySelectorAll('[data-trial-only]').forEach(el=>el.remove());
       root.querySelector('#jm-error').textContent = state.optionsError
         ? '加载模型路线失败，请刷新页面后重试。' : '';
@@ -1969,6 +2174,7 @@ export default {
       }
       renderReferencePreview();
       // 场景由调用方带过来（分镜点「生成」＝分镜生成），没有就停在"不按场景"。
+      clearScenePrefillTrace();
       refreshSceneSelect(prefill?.sceneKey || '', !prefill?.template && !segment);
       saveDraft();
       paintDrafts();
@@ -1976,20 +2182,27 @@ export default {
       void loadModalAffixes(projectSel.value);
       void refreshForecast(projectSel.value);
       plan?.start(prefill);
+      if (!prefill) startDraft();
       if (modelTrial) {
         projectSel.disabled=true;
         context.hidden=false;
         context.textContent=`试用 ${modelTrial.letter} · ${modelTrial.name}${modelTrial.location?' · '+modelTrial.location:''}。仅创建独立作业，请核对参数与费用。`;
         root.querySelectorAll('#jm-mode,#jm-engine,#jm-route').forEach(el=>el.disabled=true);
       }
-      root.querySelector(fixed ? '#jm-prompt' : '#jm-project').focus();
+      // 触屏先呈现任务归属与模型，让用户点选输入项时再弹键盘。
+      if (!sample || !matchMedia('(pointer:coarse), (max-width:760px)').matches) {
+        root.querySelector(fixed ? '#jm-prompt' : '#jm-project').focus();
+      }
     }
 
     const { refreshSceneSelect, clearScenePrefillTrace } = bindJobScenes({
-      root, state, modeChoices, refreshRouteSelect, optionsFor, renderParams, renderCostSection,
+      root, state, modeChoices, refreshRouteSelect, optionsFor, renderParams, renderCostSection, readParams,
     });
 
     function closeJobModal() {
+      clearScenePrefillTrace();
+      independent?.close();
+      independent = null;
       if (modelTrial) {
         root.querySelectorAll('#jm-project,#jm-mode,#jm-engine,#jm-route').forEach(el=>el.disabled=false);
         modelTrial=null;
@@ -2036,13 +2249,18 @@ export default {
       },
     });
 
-    const { submitJob, busy: isSubmitting } = createJobSubmit({
+    const syncJumps = bindGenerationJumps(jobModal, signal);
+    const { submitJob: submitCurrentJob, busy: isSubmitting } = createJobSubmit({
       plan,
       root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts, refresh, openDrawer,
       budgetReady: videoBudget.ready,
       context: () => ({ linked, rework, draftState, requireReferenceImage, requireLastFrame, modelTrial }),
-      clearDraft: () => { draftState = null; },
+      clearDraft: () => { independent?.submitted(); draftState = null; },
     });
+    function submitJob() {
+      if (imageEditor?.blocksSubmit()) return;
+      return submitCurrentJob();
+    }
 
     /* ---------- 翻页 ---------- */
     async function goToPage(targetPage) {
@@ -2058,6 +2276,21 @@ export default {
     }
 
     /* ---------- 事件绑定 ---------- */
+    function locateQueue(jobStatus, source) {
+      alertOrigin ??= { ...rememberQueue(state, showSupersededJobs, showOrphanJobs), source };
+      resetPaging();
+      Object.assign(state, { projectId: '', status: jobStatus, capability: '', mode: '', q: '' });
+      showOrphanJobs = showSupersededJobs = false;
+      reflectQueue(root, state, showSupersededJobs);
+      syncFilter();
+      returnBar.hidden = false;
+      returnButton.focus();
+      refresh();
+    }
+    stats.addEventListener('click', e => {
+      const filter = e.target.closest('[data-queue-filter]')?.dataset.queueFilter;
+      if (filter && store.can('job:read')) locateQueue(filter);
+    });
     alerts.addEventListener('click', e => {
       const button = e.target.closest('button');
       if (!button) return;
@@ -2072,14 +2305,7 @@ export default {
         alertSource = source;
         void openDrawer(Number(gotoJob), button.hasAttribute('data-show-log'));
       } else if (jobStatus) {
-        alertOrigin ??= { ...rememberQueue(state, showSupersededJobs, showOrphanJobs), source };
-        resetPaging();
-        Object.assign(state, { projectId: '', status: jobStatus, capability: '', mode: '', q: '' });
-        showOrphanJobs = showSupersededJobs = false;
-        reflectQueue(root, state, showSupersededJobs);
-        returnBar.hidden = false;
-        returnButton.focus();
-        refresh();
+        locateQueue(jobStatus, source);
       }
     });
     returnButton.addEventListener('click', () => {
@@ -2091,8 +2317,10 @@ export default {
       showOrphanJobs = showOrphans;
       showSupersededJobs = showHistory;
       reflectQueue(root, state, showHistory);
+      syncFilter();
       returnBar.hidden = true;
-      focusAlert(source);
+      if (source) focusAlert(source);
+      else root.querySelector('#gen-q').focus({ preventScroll:true });
       refresh();
     });
     root.querySelector('#gen-refresh')?.addEventListener('click', () => refresh());
@@ -2177,7 +2405,9 @@ export default {
     });
 
     rows.addEventListener('click', (e) => {
-      if (e.target.closest('[data-select-job]')) return;
+      if (e.target.closest('[data-select-job],.row-leave')) return;
+      const log = e.target.closest('[data-open-log]');
+      if (log) { openDrawer(Number(log.dataset.openLog),true); return; }
       const cancel = e.target.closest('[data-cancel]');
       if (cancel) { e.stopPropagation(); askCancel(Number(cancel.dataset.cancel)); return; }
       const reconcile = e.target.closest('[data-reconcile]');
@@ -2189,8 +2419,8 @@ export default {
       }
       const retry = e.target.closest('[data-retry]');
       if (retry) { e.stopPropagation(); askRetry(Number(retry.dataset.retry), retry); return; }
-      const open = e.target.closest('[data-open]');
-      if (open) { openDrawer(Number(open.dataset.open)); return; }
+      const open = e.target.closest('[data-open],[data-reason]');
+      if (open) { openDrawer(Number(open.dataset.open || open.dataset.reason)); return; }
       const tr = e.target.closest('tr[data-job]');
       if (tr) (desk?.inspect || openDrawer)(Number(tr.dataset.job));
     });
@@ -2203,6 +2433,7 @@ export default {
         showOrphanJobs = false;
         showSupersededJobs = false;
         reflectQueue(root, state, showSupersededJobs);
+        syncFilter();
         root.querySelector('#gen-q').focus();
         refresh();
       }
@@ -2219,6 +2450,23 @@ export default {
       if (e.target === drawer) closeDrawer();
     });
     drawerBody.addEventListener('click', (e) => {
+      if (origin?.studio && e.target.closest('[data-back-studio]') && library === localPosition('library')) {
+        gotoEntry({module:'assets', studioTarget:{assetId:origin.asset,tab:origin.tab}});
+        return;
+      }
+      if (origin && e.target.closest('[data-back-library]') && library === localPosition('library')) {
+        gotoEntry({ module:'assets', sub:0, onEnter:() => { library.restore = origin.asset; } });
+        return;
+      }
+      const target = e.target.closest('[data-target-asset]');
+      if (target && store.can('asset:read')) {
+        gotoEntry({ module:'assets', sub:0, asset_id:Number(target.dataset.targetAsset) });
+        return;
+      }
+      if (e.target.closest('[data-reload-diagnosis]') && openJobId) {
+        void loadDrawer(openJobId,true);
+        return;
+      }
       const attempt = e.target.closest('[data-attempt]');
       if (attempt) { openDrawer(Number(attempt.dataset.attempt)); return; }
       const compare = e.target.closest('[data-compare-rework]');
@@ -2238,7 +2486,7 @@ export default {
       const attention = e.target.closest('[data-attention]');
       if (attention) { askAttention(Number(attention.dataset.attention)); return; }
       const retry = e.target.closest('[data-retry]');
-      if (retry) askRetry(Number(retry.dataset.retry), retry);
+      if (retry?.dataset.retry) askRetry(Number(retry.dataset.retry), retry);
     });
     drawer.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && jobModal.hidden && profileModal.hidden
@@ -2246,7 +2494,7 @@ export default {
     });
 
     root.querySelector('#gen-new')?.addEventListener('click', () => { if (!isSubmitting()) openJobModal(); });
-    bindJobBatch({ root, rows, state, paint, refresh });
+    bindJobBatch({ root, rows, state, paint, refresh, signal });
     root.querySelector('#jm-cancel').addEventListener('click', () => { if (!isSubmitting()) closeJobModal(); });
     root.querySelector('#jm-submit').addEventListener('click', submitJob);
     root.querySelector('#jm-append-issue').addEventListener('click', () => {
@@ -2292,6 +2540,12 @@ export default {
     });
     // 改分辨率/时长时，官方价档跟着变（720P 与 1080P 是两条价）
     root.querySelector('#jm-params').addEventListener('input', renderReferencePreview);
+    for (const event of ['load', 'error']) {
+      root.querySelector('#jm-reference-preview').addEventListener(event, () => imageEditor?.sync(), true);
+    }
+    root.querySelector('#jm-params').addEventListener('change', event => {
+      if (imageEditor && event.target.matches('[data-type="image"]')) renderReferencePreview();
+    });
     root.querySelector('#jm-params').addEventListener('input', () => {
       showForecast();
       const confirm = root.querySelector('#jm-confirm');
@@ -2307,6 +2561,13 @@ export default {
     });
     root.querySelector('#jm-project').addEventListener('change', (e) => {
       plan?.changeProject();
+      if (independent) {
+        if (!plan) {
+          root.querySelector('#jm-prompt').value = '';
+          refreshModeSelect();
+        }
+        startDraft();
+      }
       void loadJobTemplates();
       void loadModalAffixes(e.target.value);
       void refreshForecast(e.target.value);
@@ -2322,9 +2583,9 @@ export default {
         modalAffixes.filter((a) => a.is_default).forEach((a) => applySingleAffix(a, true));
       }
     });
-    root.querySelector('#jm-prompt').addEventListener('input', () => {
+    root.querySelector('#jm-prompt').addEventListener('input', event => {
       syncAffixPillStates();
-      renderReferencePreview();
+      renderReferencePreview(event);
     });
 
     bindJobProfiles({
@@ -2336,6 +2597,7 @@ export default {
     });
     jobModal.addEventListener('change', (event) => {
       if (event.target.matches('#jm-mode, #jm-engine, #jm-route, [data-param]')) saveDraft();
+      else if (event.target.matches('#jm-capability, #jm-template, #jm-scene')) independent?.save();
     });
     paintDrafts();
     bindModalDismiss(jobModal, () => { if (!isSubmitting()) closeJobModal(); });
@@ -2347,15 +2609,15 @@ export default {
     /* ---------- 首次加载与轮询 ---------- */
     const prefill = takeJobPrefill();
     const linkedJobId = Number(getParam('generate'));
-    if (linkedJobId > 0) openDrawer(linkedJobId);
+    if (linkedJobId > 0) openDrawer(linkedJobId, this.logTarget === linkedJobId);
     const providerReady = (async () => {
-      await refresh({ quiet: true });
+      await refresh();
       if (!alive()) return;
       try {
         const [options, current, scenes] = await Promise.all([
-          api.providerOptions(), api.currentProviders(),
+          api.providerOptions({ signal }), api.currentProviders({ signal }),
           // 场景骨架读不到不该让整页读失败：它只是提交框里多一格提示。
-          api.modelScenes().catch(() => ({ items: [] })),
+          api.modelScenes({ signal }).catch(() => ({ items: [] })),
         ]);
         if (!alive()) return;
         state.optionsError = '';
@@ -2374,88 +2636,11 @@ export default {
     // 分镜预填先于手动点击登记，同一轮只消费一次。
     if (prefill) void openJobModal(prefill);
 
-    pollTimer = setInterval(() => {
-      if (!alive()) { clearInterval(pollTimer); pollTimer = null; return; }
-      // 弹窗开着时用户正在填，不重画列表；抽屉开着时只更新抬头
-      if (!jobModal.hidden || !profileModal.hidden || !reconcileModal.hidden) return;
-      // 标签页在后台时不发请求（2026-11-10 审计补的纪律，与 `monitor.js:642`
-      // 和 `app.js:797` 同一套）。这里原来是**无条件**每 3 秒一发，一轮三请求
-      // （队列＋成本账＋worker 状态）；人切到别的标签页干活时，这些请求
-      // 照跑不误，而屏幕上没有"让人知道"的对象。
-      //
-      // 注意浏览器对后台定时器的节流是**另一个**变量（Chrome 对隐藏标签页
-      // 最低 1 次/分钟），所以这条改动的收益不是"省掉全部后台请求"，
-      // 而是"隐藏期间不再有请求"，二者实测频率见设计稿修订行。
-      if (document.hidden) return;
-      refresh({ quiet: true });
-    }, 3000);
-
-    // 回到前台补一拍：光跳过不够——人切回来时看到的是**离开那一刻**的队列，
-    // 而作业可能已经跑完了。补这一下才让"回来看到的就是现在"。
-    // 只在标签页重新可见时触发，不额外加轮询。
-    // `visibilitychange` 只在 `document` 上派发，**不冒泡到普通元素**，
-    // 所以只能挂 document。但 `router.js:147` 每次切页都重跑 `mount()`，
-    // 挂 document 的监听不随视图回收——切十个来回就叠十份，一次切标签页
-    // 触发十轮 `refresh()`。这里**成对解绑**：模块级变量记住这一次挂的那个
-    // 闭包，下次 mount 开头先解掉上一份（`test_视图里的_window_监听必须成对解绑`
-    // 这条门禁就是为这种情形立的，它抓到了这一处，按它的要求改成解绑而不是
-    // 靠 `isConnected` 兜——`root` 是 `#view-root`，换页时它仍在 body 里，
-    // `isConnected` 永远为真，挡不住）。
-    if (visHandler) document.removeEventListener('visibilitychange', visHandler);
-    visHandler = () => {
-      if (!alive() || document.hidden) return;
-      if (!jobModal.hidden || !profileModal.hidden || !reconcileModal.hidden) return;
-      refresh({ quiet: true });
-    };
-    document.addEventListener('visibilitychange', visHandler);
-    let genEs = null;
-    let sseLastSig = null;
-    const sseBadge = root.querySelector('#gen-sse-badge');
-    const closeGenEs = () => {
-      if (genEs) { genEs.close(); genEs = null; }
-    };
-    if (typeof EventSource !== 'undefined') {
-      genEs = new EventSource(api.eventsStreamUrl(state.projectId === ORPHAN ? '' : state.projectId || store.currentId || ''));
-      genEs.addEventListener('open', () => {
-        if (!alive()) { closeGenEs(); return; }
-        if (sseBadge) {
-          sseBadge.classList.add('on');
-          sseBadge.innerHTML = '<span class="sse-dot"></span> 实时推流已连接';
-        }
-      });
-      genEs.addEventListener('snapshot', (ev) => {
-        if (!alive()) { closeGenEs(); return; }
-        try {
-          const snap = JSON.parse(ev.data || '{}');
-          if (sseBadge) {
-            sseBadge.classList.add('on');
-            sseBadge.innerHTML = `<span class="sse-dot"></span> 实时同步 (${snap.active_jobs ?? 0} 活跃)`;
-          }
-          const sig = JSON.stringify({ j: snap.jobs || [], r: snap.pipeline_runs || [] });
-          if (sseLastSig !== null && sig !== sseLastSig
-              && jobModal.hidden && profileModal.hidden && reconcileModal.hidden && !document.hidden) {
-            refresh({ quiet: true });
-          }
-          sseLastSig = sig;
-        } catch { /* ignore invalid sse chunk */ }
-      });
-      genEs.addEventListener('error', () => {
-        if (!alive()) { closeGenEs(); return; }
-        if (sseBadge) {
-          sseBadge.classList.remove('on');
-          sseBadge.innerHTML = '<span class="sse-dot"></span> 实时推流重连中';
-        }
-      });
-    }
-
     return () => {
+      sections.reset();
+      drawerRequest?.abort();
       refreshController?.abort();
       clearTimeout(searchTimer);
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = null;
-      closeGenEs();
-      if (visHandler) document.removeEventListener('visibilitychange', visHandler);
-      visHandler = null;
     };
   },
 };
