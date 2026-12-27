@@ -103,6 +103,7 @@ window.tickSample=async (n,mode='active',faultAt='')=>{
 )
 
 MUTATIONS = (
+    ("monitor.js", "if (el.dataset.mhInstance)", "if (false)", "刷新保留原实例焦点"),
     (
         "monitor-trends.js",
         "line.at(-1).at > 10",
@@ -295,7 +296,9 @@ def run(frontend=None, screens=None, before=False):
             "超长名称与转义",
             "!q('[data-instance] i') && q('[data-instance=\"12\"]').innerText.includes('<i>') && document.documentElement.scrollWidth<=innerWidth",
         )
-        c.eval("tickSample(61,'paused')")
+        c.eval("""q('[data-mh-instance="12"]').focus();tickSample(61,'paused')""")
+        test("刷新保留原实例焦点", """document.activeElement.dataset.mhInstance==='12'
+             && !q('[data-instance="12"]').innerText.includes('<i>')""")
         test(
             "并发零值表示暂停",
             "q('.run-state').innerText.includes('暂停') && q('[data-total=limit] strong').textContent==='0'",

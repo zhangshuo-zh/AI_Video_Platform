@@ -28,7 +28,7 @@ def seed(token):
 
 def check(c, token, data):
     def wait(expr):
-        assert bc.wait_for(c, expr), expr
+        assert bc.wait_for(c, expr) is True, expr
 
     shot = data["shots"][-1]
     episode = data["episodes"][-1]
@@ -58,8 +58,8 @@ def check(c, token, data):
     # Page.reload 可在旧文档销毁前返回。只允许新页面的分集、镜头控件满足等待。
     previous = c.eval("performance.timeOrigin")
     c.cmd("Page.reload", ignoreCache=True)
-    wait(f"""performance.timeOrigin !== {previous} && document.readyState==='complete'
-          && !!document.querySelector('#audio-ep') && !!document.querySelector('#audio-shot')""")
+    mc.wait_document(c, f"audio/0/a{shot}", "body:has(#audio-ep):has(#audio-shot)", previous, timeout=5)
+    checks["reloadLink"] = c.eval("location.hash") == f"#audio/0/a{shot}"
     checks["reload"] = c.eval("""[+document.querySelector('#audio-ep').value,
                                     +document.querySelector('#audio-shot').value]""") == [episode, shot]
     c.eval("""document.querySelector('#audio-text').value='潮水回来了';

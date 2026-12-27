@@ -56,7 +56,7 @@ export function queueFilters() {
       <button class="btn sm" data-rq-episode aria-pressed="false" ${store.currentEpisodeId?'':'disabled'}>仅本集</button>
       <button class="btn sm ghost" data-rq-reset>重置</button>
     </div>
-    <p class="hint" data-rv-pinned hidden></p>
+    <button class="btn sm ghost" type="button" data-rv-pinned hidden></button>
   </div>`;
 }
 
@@ -175,7 +175,23 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
     const visibleJobs = new Set(visible);
     const keep = picked.size ? queue.filter(q=>picked.has(q.job_id) && !visibleJobs.has(q)) : [];
     pinned.hidden = !keep.length;
-    pinned.textContent = keep.length ? `另保留 ${keep.length} 条已选产物` : '';
+    pinned.textContent = keep.length ? `定位保留项 · ${keep.length} 条 ↓` : '';
+    pinned.onclick = () => {
+      const box = rail.querySelector(`[data-pick="${keep[0]?.job_id}"]`);
+      box?.focus({ preventScroll:true });
+      box?.scrollIntoView({ block:'center', inline:'nearest' });
+    };
+    const summary = root.querySelector('[data-rq-scope]');
+    if (summary) {
+      const matches = list && keep.length ? new Set(rows) : null;
+      const offPage = matches ? keep.filter(q => matches.has(q)).length : 0;
+      const outside = keep.length - offPage;
+      const counts = [outside && `筛选外 ${outside} 条`, offPage && `其他页 ${offPage} 条`].filter(Boolean);
+      const ids = keep.slice(0, 4).map(q => '#' + q.job_id).join('、');
+      summary.hidden = !keep.length;
+      summary.textContent = keep.length
+        ? `本批含${counts.join('、')}（${ids}${keep.length > 4 ? ' 等' : ''}），请核对保留项。` : '';
+    }
     if (table) {
       const shown = new Set([...keep,...visible].map(q=>q.job_id));
       for (const [id,tr] of tableRows) tr.hidden=!shown.has(id);

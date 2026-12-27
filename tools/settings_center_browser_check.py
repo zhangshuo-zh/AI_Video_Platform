@@ -191,6 +191,12 @@ def verify(c, key):
         "仅列真实差异",
         """qa('[data-ss-permission]:not([hidden])').length===1&&q('[data-ss-delta]:not([hidden]) span')?.textContent.length>1""",
     )
+    js("set('[data-ss-perms]','不存在的权限')")
+    check(c, "本列提示筛选外权限", """q('[data-ss-reveal]').getClientRects().length
+       && q('th:has(.primary) small').textContent.includes('筛选外 1 项')""")
+    js("hit('[data-ss-reveal]')")
+    check(c,"找回所有权限差异","""!q('[data-ss-perms]').value && q('[data-ss-reveal]').hidden
+        && qa('[data-ss-permission]:not([hidden])').length===1 && !writes.length""")
     js("hit('[data-ss-delta]:not([hidden]) [data-ss-undo]')")
     check(
         c,
@@ -252,6 +258,7 @@ def mutations(c, front):
     for n, (filename, needle, replacement, label) in enumerate(
         [
             ("users", "u => !u.is_active", "u => u.is_active", "停用筛选"),
+            ("roles", "excluded += hidden;", "excluded += 0;", "本列提示筛选外权限"),
             (
                 "users",
                 "duConfirm.value = '';\n        validate();",
@@ -372,6 +379,13 @@ def exercise(c, out, token):
         "差异筛选不改变权限", "qa('[data-ss-permission]:not([hidden])').length===2&&!writes.length"
     )
     snap("权限差异")
+    js("set('[data-ss-perms]','没有匹配的权限')")
+    expect("保存前标明两项隐藏变更", """save.closest('th').querySelector('small').textContent.includes('筛选外 2 项')
+        && q('[data-ss-reveal]').getClientRects().length && !writes.length""")
+    snap("筛选外权限")
+    js("hit('[data-ss-reveal]')")
+    expect("恢复改动没有写请求", """qa('[data-ss-permission]:not([hidden])').length===2
+        && q('[data-ss-diff]').ariaPressed==='true' && !writes.length""")
     js("hit('[data-settings-to=engines]')")
     wait(c, "q('.ui-confirm:not([hidden])')")
     js("hit('[data-d-cancel]')")

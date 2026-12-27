@@ -1490,8 +1490,8 @@ def go(cdp, url):
     wait_document(cdp, fragment, ready, previous)
 
 
-def wait_document(cdp, fragment, ready, previous):
-    deadline = time.monotonic()+8
+def wait_document(cdp, fragment, ready, previous, *, timeout=8):
+    deadline = time.monotonic() + timeout
     probe = f"""performance.timeOrigin!=={previous} && document.readyState==='complete'
                 && !!document.querySelector({json.dumps(ready)})"""
     while time.monotonic() < deadline:

@@ -26,6 +26,7 @@ const periods = `<div class="run-period" role="group" aria-label="资源趋势�
 
 // 使用业务键保留当前交互项。变化的秒数不能打断键盘操作或收起已展开的费用。
 function focusKey(el) {
+  if (el.dataset.mhInstance) return 'instance:' + el.dataset.mhInstance;
   return el.closest('[data-alert-key]')?.dataset.alertKey
     || (el.dataset.runLink ? el.dataset.runLink + (el.dataset.job || '') : el.closest('details')?.dataset.fold);
 }

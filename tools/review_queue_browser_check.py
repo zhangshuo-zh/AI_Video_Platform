@@ -202,6 +202,21 @@ def exercise(frontend=None, old=False, shots=None):
             "筛选保留勾选",
             "visible(q('[data-rv-pinned]')) && visible(q('[data-pick=\"4\"]')) && qa('tr[data-rq-id]:not([hidden])').length===2",
         )
+        test(
+            "批签处明确筛选外原单",
+            """visible(q('[data-rq-scope]')) && q('[data-rq-scope]').innerText.includes('筛选外 1 条（#4）')
+            && !q('[data-rq-scope]').innerText.includes('#7') && q('[data-pick="4"]').checked""",
+        )
+        if shots:
+            js("q('[data-rq-scope]').scrollIntoView({block:'center'})")
+            snap("跨筛选批签")
+        click("[data-rv-pinned]")
+        test("定位保留项不签字不改勾选", """document.activeElement.dataset.pick==='4'
+             && document.activeElement.checked && q('[data-rv-search]').value==='#7'
+             && !sent.some(x=>String(x).includes('batch'))""")
+        setval("[data-rv-search]", "#4", "input")
+        test("回到匹配集清除提醒", "q('[data-rq-scope]').hidden")
+        setval("[data-rv-search]", "#7", "input")
         click("[data-batch=clear]")
         test(
             "清空后撤销置顶",
@@ -326,6 +341,7 @@ def exercise(frontend=None, old=False, shots=None):
 
 
 MUTATIONS = [
+    ("js/workspace/review-desk.js", "summary.hidden = !keep.length;", "summary.hidden = true;", "批签处明确筛选外原单"),
     (
         "js/views/review.js",
         "if (project?.id !== pickedProject) selectedFile = null;",

@@ -28,17 +28,20 @@ export function versionRail(list, current, target) {
       <button type="button" class="btn xs" data-sv-target aria-pressed="false" title="仅看符合项目交付目标的版本">仅${purpose(target)}</button>
       <button type="button" class="btn xs ghost" data-sv-reset>重置</button>
     </section>
+    <p class="sv-outside" data-sv-outside hidden role="status">当前 v${current.version} 在筛选外，选择版本后才会切换。</p>
     <div class="sv-list">${versionButtons(list,current.id,target)}</div>
     <p class="sv-caption">v 为成片版本，D 为交付批次</p>
   </aside>`;
 }
 
-export function bindVersions(page, target) {
+export function bindVersions(page, target, onScope) {
   const q=s=>page.querySelector(s);
   let rows=[...page.querySelectorAll('.sv-list [data-ship-version]')];
   let selected=rows.find(el=>el.getAttribute('aria-pressed')==='true');
   const filter=q('[data-sv-target]'), search=q('[data-sv-search]');
-  let byVersion = null;
+  let byVersion = null, failed = false;
+  const outside = q('[data-sv-outside]');
+  const recover = q('[data-sv-recover]');
   function apply() {
     const term=search.value.trim().toLowerCase().replace(/\s/g,'');
     const match=/^([vd#]?)(\d+)$/.exec(term);
@@ -52,8 +55,13 @@ export function bindVersions(page, target) {
       el.hidden=!hit || (only && d.svMode!==target);
       if (!el.hidden) count++;
     }
-    q('[data-sv-count]').textContent=!byVersion && match?.[1]==='d'?'等待批次核对'
+    q('[data-sv-count]').textContent=!byVersion && match?.[1]==='d'?(failed?'批次未读取，请重新核对':'等待批次核对')
       : count?`${count} / ${rows.length} 版`:'未找到版本';
+    const excluded = !selected || selected.hidden;
+    if (excluded !== !outside.hidden) {
+      outside.hidden = recover.hidden = !excluded;
+      onScope(excluded);
+    }
   }
   function reset() {
     filter.setAttribute('aria-pressed','false');
@@ -68,6 +76,11 @@ export function bindVersions(page, target) {
   search.oninput=apply;
   filter.onclick=()=>{filter.setAttribute('aria-pressed',String(filter.getAttribute('aria-pressed')!=='true'));apply();};
   q('[data-sv-reset]').onclick=()=>{reset();search.focus({preventScroll:true});};
+  recover.onclick=()=>{
+    reset();
+    selected?.focus({preventScroll:true});
+    q('.ship-versions').scrollIntoView({block:'nearest'});
+  };
   reset();
   return (desk,versions)=>{
     if (versions) {
@@ -75,6 +88,7 @@ export function bindVersions(page, target) {
       rows=[...page.querySelectorAll('.sv-list [data-ship-version]')];
       selected=rows.find(el=>Number(el.dataset.shipVersion)===desk.composition_id);
     }
+    failed=!desk;
     byVersion=desk?new Map():null;
     for (const item of desk?.history || []) {
       const m=item.manifest;

@@ -15,6 +15,7 @@ import { readJobArtifacts, artifactSection, bindArtifactRetry } from '../job-art
 import { taskBanner, taskNav, bindTaskSections, rowReadout } from './generate-task.js';
 import { machineTime, timeText, statusChip } from './generate-job-display.js';
 import { bindJobScenes } from './generate-scenes.js';
+import { bindAffixes } from './generate-affixes.js';
 import { bindJobProfiles } from './generate-profiles.js';
 import { batchSelectMode, selectedJobIds, bindJobBatch, syncBatchBar, resetJobBatch } from './generate-batch.js';
 import { createJobSubmit } from './generate-submit.js';
@@ -1645,6 +1646,7 @@ export default {
       const merged = values !== undefined ? values : (pendingPrefillParams || {});
       root.querySelector('#jm-params').innerHTML = paramFields(model, merged || {}, option);
       imageEditor = bindImageEditPresets(jobModal);
+      affixes.sync();
       syncJumps();
       if (option?.provider === 'comfyui') {
         void upgradeComfyCheckpointField();
@@ -1871,108 +1873,30 @@ export default {
       }
       renderParams(p.params || {});
       renderCostSection();
-      syncAffixPillStates?.();
     }
 
-    let modalAffixes = [];
-    let affixSeq = 0;
-
-    function toggleCsvSegment(raw, seg) {
-      const target = String(seg || '').trim();
-      if (!target) return raw;
-      const parts = String(raw || '').split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-      const idx = parts.indexOf(target);
-      if (idx >= 0) parts.splice(idx, 1);
-      else parts.push(target);
-      return parts.join(', ');
-    }
-
-    function hasCsvSegment(raw, seg) {
-      const target = String(seg || '').trim();
-      if (!target) return false;
-      return String(raw || '').split(/[,，]/).map((s) => s.trim()).includes(target);
-    }
-
-    function syncAffixPillStates() {
-      const bar = root.querySelector('#jm-affix-bar');
-      if (!bar) return;
-      const posVal = root.querySelector('#jm-prompt')?.value || '';
-      const negEl = root.querySelector('#jm-params [data-param="negative_prompt"]');
-      const negVal = negEl ? negEl.value : '';
-      bar.querySelectorAll('[data-affix-id]').forEach((btn) => {
-        const a = modalAffixes.find((x) => String(x.id) === btn.dataset.affixId);
-        if (!a) return;
-        const onPos = a.positive ? hasCsvSegment(posVal, a.positive) : true;
-        const onNeg = a.negative ? (negEl ? hasCsvSegment(negVal, a.negative) : true) : true;
-        const active = Boolean((a.positive || a.negative) && onPos && onNeg);
-        btn.classList.toggle('on', active);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      });
-    }
-
-    function renderAffixBar() {
-      const bar = root.querySelector('#jm-affix-bar');
-      if (!bar) return;
-      if (!modalAffixes.length) {
-        bar.hidden = true;
-        bar.innerHTML = '';
-        return;
-      }
-      bar.hidden = false;
-      const hasDefault = modalAffixes.some((a) => a.is_default);
-      bar.innerHTML = '<span class="t-dim">画风词缀：</span>'
-        + modalAffixes.map((a) => `
-          <button type="button" class="gen-affix-pill" data-affix-id="${a.id}"
-                  title="${escapeHtml([a.positive && '+ ' + a.positive, a.negative && '- ' + a.negative].filter(Boolean).join(' | '))}">
-            ${a.is_default ? '★ ' : ''}${escapeHtml(a.name)}
-          </button>`).join('')
-        + (hasDefault
-          ? '<button type="button" class="btn xs" id="jm-affix-apply-default">注入默认词缀</button>'
-          : '');
-      syncAffixPillStates();
-    }
-
-    function applySingleAffix(affix, forceOn = null) {
-      const promptEl = root.querySelector('#jm-prompt');
-      const negEl = root.querySelector('#jm-params [data-param="negative_prompt"]');
-      const currentlyOn = Boolean(
-        (affix.positive ? hasCsvSegment(promptEl?.value || '', affix.positive) : true)
-        && (affix.negative && negEl ? hasCsvSegment(negEl.value || '', affix.negative) : true),
-      );
-      const wantOn = forceOn === null ? !currentlyOn : forceOn;
-      if (promptEl && affix.positive) {
-        if (wantOn && !hasCsvSegment(promptEl.value, affix.positive)) {
-          promptEl.value = toggleCsvSegment(promptEl.value, affix.positive);
-        } else if (!wantOn && hasCsvSegment(promptEl.value, affix.positive)) {
-          promptEl.value = toggleCsvSegment(promptEl.value, affix.positive);
-        }
-      }
-      if (negEl && affix.negative) {
-        if (wantOn && !hasCsvSegment(negEl.value, affix.negative)) {
-          negEl.value = toggleCsvSegment(negEl.value, affix.negative);
-        } else if (!wantOn && hasCsvSegment(negEl.value, affix.negative)) {
-          negEl.value = toggleCsvSegment(negEl.value, affix.negative);
-        }
-      }
-      syncAffixPillStates();
+    const affixes = bindAffixes(root, () => {
+      const confirm = root.querySelector('#jm-confirm');
+      if (confirm) confirm.checked = false;
       renderReferencePreview();
       saveDraft();
-    }
+    });
+    let affixSeq = 0;
 
     async function loadModalAffixes(pid) {
       const seq = ++affixSeq;
-      modalAffixes = [];
-      renderAffixBar();
+      affixes.render([]);
       if (!pid) return;
       try {
         const list = await api.knowledgeAffixes(pid);
         if (!alive() || seq !== affixSeq) return;
-        modalAffixes = Array.isArray(list) ? list : [];
-        renderAffixBar();
+        affixes.render(Array.isArray(list) ? list : []);
       } catch {
         if (!alive() || seq !== affixSeq) return;
-        modalAffixes = [];
-        renderAffixBar();
+        const bar = root.querySelector('#jm-affix-bar');
+        bar.hidden = false;
+        bar.innerHTML = '<span class="hint">未能读取画风词缀</span><button type="button" class="btn xs">重试</button>';
+        bar.querySelector('button').onclick = () => loadModalAffixes(pid);
       }
     }
 
@@ -2540,7 +2464,10 @@ export default {
       renderCostSection();
     });
     // 改分辨率/时长时，官方价档跟着变（720P 与 1080P 是两条价）
-    root.querySelector('#jm-params').addEventListener('input', renderReferencePreview);
+    root.querySelector('#jm-params').addEventListener('input', event => {
+      if (event.target.dataset.param === 'negative_prompt') affixes.sync();
+      renderReferencePreview(event);
+    });
     for (const event of ['load', 'error']) {
       root.querySelector('#jm-reference-preview').addEventListener(event, () => imageEditor?.sync(), true);
     }
@@ -2573,19 +2500,8 @@ export default {
       void loadModalAffixes(e.target.value);
       void refreshForecast(e.target.value);
     });
-    root.querySelector('#jm-affix-bar')?.addEventListener('click', (e) => {
-      const pill = e.target.closest('[data-affix-id]');
-      if (pill) {
-        const affix = modalAffixes.find((a) => String(a.id) === pill.dataset.affixId);
-        if (affix) applySingleAffix(affix, null);
-        return;
-      }
-      if (e.target.closest('#jm-affix-apply-default')) {
-        modalAffixes.filter((a) => a.is_default).forEach((a) => applySingleAffix(a, true));
-      }
-    });
     root.querySelector('#jm-prompt').addEventListener('input', event => {
-      syncAffixPillStates();
+      affixes.sync();
       renderReferencePreview(event);
     });
 

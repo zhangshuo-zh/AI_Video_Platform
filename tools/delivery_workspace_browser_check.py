@@ -189,6 +189,25 @@ def inspect(c, token, fixture, old, shots, run):
     snap("按批次查找")
     setval("[data-sv-search]", "D01", "input")
     test("D01 指向原版", f"{shown}.length===1 && {shown}[0].dataset.shipVersion==='{first}'")
+    test(
+        "筛选外版本禁止打包",
+        """q('[data-ship-build]').disabled && visible(q('[data-sv-recover]'))
+        && q('[data-sv-outside]').innerText.includes('v2') && q('[data-ship-build]').textContent.includes('筛选外')""",
+    )
+    js("q('.ship-form').requestSubmit()")
+    test("看片与打包提示一致", "q('[data-ship-next]').textContent.includes('请找回本版')")
+    snap("筛选外版本")
+    for width, height in ((390, 844), (820, 1180), (320, 568)):
+        lib.size(c, width, height)
+        test(f"{width} 宽找回目标", "visible(q('[data-sv-recover]')) && document.documentElement.scrollWidth<=innerWidth+1")
+    lib.size(c, 1440, 900)
+    click("[data-sv-recover]")
+    test(
+        "找回原版不换片不封包",
+        """document.activeElement.dataset.svNumber==='2' && !q('[data-sv-search]').value
+        && q('[data-sv-outside]').hidden && !q('[data-ship-build]').disabled
+        && !sent.some(([path])=>path.endsWith('/deliveries'))""",
+    )
     setval("[data-sv-search]", f"#{fixture['job']}", "input")
     test("精确查作业号", f"{shown}.length===1 && {shown}[0].dataset.shipVersion==='{version}'")
     setval("[data-sv-search]", "v11", "input")
@@ -218,12 +237,16 @@ def inspect(c, token, fixture, old, shots, run):
         "核对断网禁用旧凭据",
         """!q('[data-ship-refresh]').disabled && q('[data-ship-build]').disabled && q('[data-quality-open]').disabled && q('[data-ship-review]').disabled && !q('[data-ship-download]') && !q('[data-ship-checks]').children.length && q('[data-ship-next]').textContent.includes('请重新核对')""",
     )
+    setval("[data-sv-search]", "D03", "input")
+    test("离线批次不误报等待", "q('[data-sv-count]').innerText.includes('请重新核对')")
     js("window.offline=''")
     click("[data-ship-refresh]")
     test(
         "断网重试保留配置和时刻",
         f"{js_ready} && q('[name=label]').value==='校样' && !q('[data-ship-build]').disabled && Math.abs({video}.currentTime-7.8)<0.035",
     )
+    test("恢复后批次重新匹配", f"{shown}.length===1 && {shown}[0].dataset.shipVersion==='{version}'")
+    click("[data-sv-reset]")
     js(f"window.mismatch='{path}'")
     click("[data-ship-refresh]")
     test(
@@ -352,6 +375,7 @@ def inspect(c, token, fixture, old, shots, run):
 
 
 MUTATIONS = [
+    ("js/views/delivery.js", "busy || outside ||", "busy ||", "筛选外版本禁止打包"),
     ("js/workspace/delivery-versions.js", "match[1]==='d'", "false", "D03 指向第二版"),
     ("js/views/delivery.js", "comp.sha256!==data.sha256", "false", "摘要错配禁止打包"),
     (

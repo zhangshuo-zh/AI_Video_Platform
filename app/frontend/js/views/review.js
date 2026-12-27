@@ -213,6 +213,7 @@ export default {
           <span class="chip plain" role="status">已选 ${picked.size} 条</span>
           ${desktop ? '' : selectionTools('review-batch-fields', '批量签字')}
           <div class="selection-fields" id="review-batch-fields">
+            <span data-rq-scope role="status" hidden></span>
             <input id="batch-review-note" class="ctl u-maxw-360" maxlength="500" placeholder="本批签字备注（可空）" aria-label="本批签字备注" value="${escapeHtml(pickedNote)}">
             <button class="btn sm primary" data-batch="approved">批量通过</button>
             <button class="btn sm danger" data-batch="rejected">批量驳回</button>

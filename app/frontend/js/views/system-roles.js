@@ -106,6 +106,7 @@ export default {
         <div class="ss-tools">
           <input type="search" class="ctl" data-ss-perms aria-label="搜索权限" placeholder="搜索权限名称、分组或代码">
           ${canWrite ? '<button class="btn sm" aria-pressed="false" data-ss-diff>只看改动</button>' : ''}
+          ${canWrite ? '<button class="btn sm" data-ss-reveal hidden>查看全部改动</button>' : ''}
           <span role="status" data-ss-found></span>
         </div>
         <div class="ss-deltas" role="status">${canWrite ? roles.filter(r => r.code !== 'admin').map(r =>
@@ -161,6 +162,11 @@ export default {
     const busy = () => !!matrix.querySelector('[data-save-role][aria-busy]');
     const query = root.querySelector('[data-ss-perms]');
     const diff = root.querySelector('[data-ss-diff]');
+    const reveal = root.querySelector('[data-ss-reveal]');
+    const columns = [...matrix.querySelectorAll('[data-save-role]')].map(button => ({
+      state: button.closest('th').querySelector('small'),
+      boxes: fields.filter(input => input.dataset.role === button.dataset.saveRole),
+    }));
     const rows = [...matrix.tBodies[0].rows];
     function filter() {
       const term = query.value.trim().toLowerCase();
@@ -178,7 +184,24 @@ export default {
         if (!row.hidden) { count++; group.hidden = false; }
       }
       root.querySelector('[data-ss-found]').textContent = count ? `${count} 项` : '无匹配项';
+      let excluded = 0;
+      for (const { state, boxes } of columns) {
+        const pending = boxes.filter(changed);
+        const hidden = pending.filter(input => input.closest('tr').hidden).length;
+        state.textContent = pending.length ? `${pending.length} 项待存` + (hidden ? ` · 筛选外 ${hidden} 项` : '') : '未改动';
+        excluded += hidden;
+      }
+      if (reveal) {
+        reveal.hidden = !excluded;
+        reveal.textContent = `查看全部改动（筛选外 ${excluded} 项）`;
+      }
     }
+    if (reveal) reveal.onclick = () => {
+      query.value = '';
+      diff.setAttribute('aria-pressed', 'true');
+      filter();
+      diff.focus({ preventScroll: true });
+    };
     query.oninput = filter;
     if (diff) diff.onclick = () => {
       diff.setAttribute('aria-pressed', String(diff.getAttribute('aria-pressed') !== 'true'));
@@ -208,7 +231,6 @@ export default {
           input.closest('td').classList.toggle('ops-modified', changed);
           if (changed) changes++;
         });
-        btn.closest('th').querySelector('small').textContent = changes ? `${changes} 项待存` : '未改动';
         btn.classList.toggle('primary', changes > 0);
         delta.hidden = changes === 0;
         delta.querySelector('span').textContent = inputs.filter(changed)

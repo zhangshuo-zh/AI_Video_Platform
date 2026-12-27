@@ -292,7 +292,12 @@ def inspect(c, token, d, shots, old=False, run="main", classic=False):
     change("#audio-kind", "narration")
     change("#audio-text", "第4镜的旁白草稿", "input")
     test("旁白锚点", "q('[data-au-hint]').innerText.includes('旁白从本镜')")
+    test("登记按钮锁定第四镜", "q('#audio-add').textContent.includes('第 4 镜')")
+    if shots:
+        js("q('#audio-add').scrollIntoView({block:'center'})")
+        shot("登记镜号")
     cue(other)
+    test("登记按钮随浏览切镜", "q('#audio-add').textContent.includes('第 2 镜')")
     test("浏览空草稿不携带上一镜", "!q('#audio-text').value && !q('#audio-speaker').value")
     change("#audio-text", "第2镜对白草稿", "input")
     change("#audio-shot", sid)
@@ -496,6 +501,7 @@ def inspect(c, token, d, shots, old=False, run="main", classic=False):
 
 
 MUTATIONS = [
+    ("views/audio-target.js", "登记 · ${dest}", "登记素材", "登记按钮锁定第四镜"),
     (
         "views/audio.js",
         "selection.shot = audioShotFor(project.id,episode?.id);",

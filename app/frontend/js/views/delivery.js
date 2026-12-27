@@ -53,10 +53,11 @@ function workspace(row, list, target) {
       </div>
     </section>
     <form class="card ship-form multi-check" tabindex="-1">
-      <header><h2>交付设置</h2><small data-ship-mode></small></header>
+      <header><h2>交付设置 · v${row.version}</h2><small data-ship-mode></small></header>
       <div data-options></div>
       <footer><small data-ship-estimate></small>
         <div data-ship-reason hidden></div>
+        <button type="button" class="btn sm" data-sv-recover hidden>清除筛选，找回 v${row.version}</button>
         <button class="btn" type="submit" data-ship-build disabled>正在核对…</button></footer>
     </form>
   </div>
@@ -158,7 +159,6 @@ export default {
     q('[data-compose]')?.addEventListener('click',()=>go('composition',{sub:0,param:id,
       reviewReturn:exportPosition(row,video)}));
     const source=q('.ship-layout').dataset;
-    const updateVersions = bindVersions(page,source.target);
     if (video) signal.addEventListener('abort',()=>releaseMedia(video),{once:true});
     const canBuild = store.can('job:submit') || store.can('review:sign');
     let row, desk, working = false, loading = false, epoch = 0, reveal = 0, bound = false;
@@ -170,6 +170,11 @@ export default {
     reopen.onclick=()=>go('delivery',{param:id});
     const reviewButton=q('[data-ship-review]');
     const qualityButton=q('[data-quality-open]');
+    let outside = false;
+    const updateVersions = bindVersions(page,source.target,excluded=>{
+      outside=excluded;
+      update();
+    });
     function message(text, bad=false) {
       status.classList.toggle('ship-alert',bad);
       status.textContent = text;
@@ -188,15 +193,19 @@ export default {
         if (reviewButton) reviewButton.disabled=busy || !desk;
         if (qualityButton) qualityButton.disabled=busy || !desk;
       }
-      build.disabled = busy || !desk?.proof || !canBuild || !!desk.blockers.length || (!!older && !opts.allow_older);
+      build.disabled = busy || outside || !desk?.proof || !canBuild || !!desk.blockers.length || (!!older && !opts.allow_older);
       build.classList.toggle('primary', !build.disabled);
       if (desk && !loading) {
-        q('[data-ship-next]').textContent = deliveryNotice(desk, row, canBuild, opts.allow_older)
-          + (build.disabled ? '' : '请看片确认字幕安全区和口型。');
+        const ready = desk.proof && canBuild && !desk.blockers.length && (!older || opts.allow_older);
+        q('[data-ship-next]').textContent = working ? `正在打包 v${row.version}，请等待回执。`
+          : outside && ready ? `当前播放 v${row.version}。请找回本版或选择筛选结果中的版本后再打包。`
+          : deliveryNotice(desk, row, canBuild, opts.allow_older)
+            + (build.disabled ? '' : '请看片确认字幕安全区和口型。');
       }
       page.dataset.deliveryStep = working || !build.disabled ? 'pack' : 'check';
       build.textContent = working ? '正在生成交付包…' : loading ? '正在核对…'
         : !canBuild ? '仅可查看交付包' : !desk?.proof ? '暂不可打包'
+        : outside ? `v${row.version} 在筛选外，暂不可打包`
         : `生成交付包 · v${row.version}`;
       q('[data-ship-estimate]').textContent = desk?.proof ? estimate(opts, row.duration_ms) : '';
     }

@@ -184,6 +184,28 @@
 .lib-knowledge .kn-panel :is(.kn-card-top,.kn-card-title,.actions) { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere }
 .lib-knowledge .kn-affix-card { overflow-wrap: anywhere }
 .lib-knowledge .kn-form .kn-check { min-height: 36px; cursor: pointer }
+.kn-panel .kn-collection,.kn-panel .kn-form,.kn-panel .kn-card-title { min-width:0; overflow-wrap:anywhere }
+.kn-collection [data-affix-card][hidden],.gen-affix-bar[hidden],.gen-affix-bar [data-affix-note]:empty { display:none }
+.kn-collection .kn-search,.kn-collection .kn-affix-total {
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-bottom:10px
+}
+.kn-collection .kn-search .ctl { min-width:0;flex:1 1 200px;scroll-margin-top:84px }
+.kn-panel .kn-form { scroll-margin-top:80px }
+.kn-collection .kn-check { display:flex;align-items:center;gap:6px;cursor:pointer }
+.kn-collection .kn-check input { width:16px;height:16px;accent-color:var(--accent) }
+.kn-collection [data-cat][aria-pressed="true"] { background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent) }
+.kn-affix-total { justify-content:space-between;color:var(--ink-2);font-size:var(--fs-aux);line-height:1.6 }
+.kn-affix-total summary { cursor:pointer;color:var(--accent);font-weight:600 }
+.kn-affix-total details[open] { flex-basis:100% }
+.kn-affix-total [data-affix-preview] { max-height:200px;overflow:auto;background:var(--panel-2);padding:6px 10px;margin-top:6px;border-radius:8px }
+.kn-affix-total [data-affix-preview] p { margin:4px 0 }
+.gen-affix-bar .gen-affix-pill { white-space:normal;overflow-wrap:anywhere;max-width:100%;min-height:28px }
+.gen-affix-bar [data-affix-note] { flex-basis:100%;color:var(--warn);line-height:1.5 }
+@media (max-width:760px) {
+  .kn-collection .kn-search .ctl { font-size:16px;min-height:42px;flex-basis:100% }
+  .kn-collection .kn-search .btn { margin-left:auto }
+  .kn-collection :is(.btn,.kn-check),.gen-affix-bar :is(.gen-affix-pill,.btn) { min-height:36px }
+}
 @media (min-width: 1120px) {
   .lib-knowledge .kn-panel:has(#kn-affix-form) {
     display: grid; gap: 12px 24px; align-items: start; grid-template-columns: minmax(380px,36%) minmax(0,1fr);

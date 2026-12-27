@@ -101,6 +101,9 @@
 /* 本集选版与批次查找。窄屏用独立横向镜条，配置区保留自己的滚动位置。 */
 .ship-jumps { display:none }
 .ship-desk .sv-list button[hidden],.ship-desk [data-ship-sub][hidden] { display:none }
+.ship-desk [data-sv-recover][hidden] { display:none }
+.ship-desk .sv-outside { grid-column:1/-1;margin:0;padding:7px 11px;background:var(--warn-soft);color:var(--warn);font-size:var(--fs-aux);line-height:1.55 }
+.ship-desk .ship-form [data-sv-recover] { border-color:var(--warn-line);background:var(--warn-soft);color:var(--warn);white-space:normal }
 .ship-desk .sv-filter { display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 9px;border-bottom:1px solid var(--line) }
 .sv-filter .ctl { min-width:0;width:100%;font-size:13px;height:34px;padding:6px 8px }
 .sv-filter .btn { min-height:29px;justify-content:center;font-size:12px;padding-inline:6px }

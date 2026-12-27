@@ -96,6 +96,11 @@ export function bindAudioTarget(root, signal, tabs) {
   }
   function sync() {
     const disabled = !target();
+    const add = q('#audio-add');
+    if (add && !add.hasAttribute('aria-busy')) {
+      const dest = shot.value ? shot.selectedOptions[0]?.textContent.split(' · ')[0] : '不挂镜头';
+      add.textContent = disabled ? '请确认登记目标' : `登记 · ${dest}`;
+    }
     const scope = q('#audio-scope');
     if (scope) scope.textContent = disabled ? '请确认目标' : shot.value
       ? '单镜 · ' + shot.selectedOptions[0].textContent.split(' · ')[0] : '整集环境音';
