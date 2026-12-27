@@ -20,9 +20,9 @@ window.fetch=async(input, options={})=>{
   if(url.pathname==='/api/jobs' && method==='GET'){
     const scope=Number(url.searchParams.get('project_id'));
     const jobs=[101,102,103,104].map((id,i)=>({
-      id,project_id:i===1?2:1,capability:'video',kind:'video_local',
+      id,project_id:i===1?2:window.thirdProject&&i===2?3:1,capability:'video',kind:'video_local',
       provider_code:'mock',model_code:'mock',status:'failed',retryable:true,
-      retry_count:window.settled && id===101 ? 1 : 0,
+      retry_count:(window.settled && id===101) || (window.received && id===102) ? 1 : 0,
       execution_mode:i===3?'cloud':'local',prompt_preview:'隔离预览 '+id,
     })).filter(j=>!scope || j.project_id===scope);
     return Response.json(jobs,{headers:{'X-Total-Count':String(jobs.length)}});
@@ -31,7 +31,10 @@ window.fetch=async(input, options={})=>{
   if(retry && method==='POST'){
     const ids=JSON.parse(options.body).job_ids;
     sent.push([Number(retry[1]),...ids]);
-    return new Promise(resolve=>pending.push(()=>resolve(Response.json({retried_count:ids.length}))));
+    return new Promise((resolve,reject)=>pending.push((receipt={retried_count:ids.length})=>{
+        if(receipt===null) reject(new TypeError('Network connection lost'));
+        else resolve(Response.json(receipt));
+    }));
   }
   if(method!=='GET' && method!=='HEAD'){
     blocked.push([method,url.pathname]);throw Error('禁止写入');

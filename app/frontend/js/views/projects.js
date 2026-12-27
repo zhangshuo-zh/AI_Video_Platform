@@ -6,7 +6,8 @@ import { bindProjectMembers } from './project-members.js';
 import { preparation, preparationScope } from '../workspace/preparation.js';
 import { projectMark, archiveImpact } from '../workspace/project-strip.js';
 import { projectArt, coverDialog } from '../workspace/project-cover.js';
-import { continueProject, directoryTools, projectIndex, rowActions } from '../workspace/project-directory.js';
+import { continueProject, directoryTools, projectIndex, projectNeighbor, rowActions } from '../workspace/project-directory.js';
+import { directoryFocus } from '../workspace/directory-return.js';
 import { bindProjectCards } from '../workspace/project-center.js';
 import { modeSwitch, bindModes, retainVisible, scopeHint } from '../ui/collection.js';
 import { projectCostText } from '../job-money.js';
@@ -258,6 +259,10 @@ export default {
         <span><b>项目列表刷新失败</b> · ${escapeHtml(loadError.replace(/[。！？]$/, ''))}${projects.length ? '。当前显示上次读取的项目。' : ''}</span>
         <button class="btn xs" id="proj-reload">重试</button>
       </div>` : ''}
+      ${store.fallbackToSave ? `<div class="project-load-error" role="status" data-pc-unsaved>
+        <span>项目状态已更新。${cur ? '当前项目《' + escapeHtml(cur.name) + '》' : '清空当前项目的选择'}尚未保存，刷新后可能改变。</span>
+        <button type="button" class="btn sm">重新保存选择</button>
+      </div>` : ''}
       ${cards ? continueProject(cur, writing) : `<div class="proj-stats" ${loadError && !projects.length ? 'hidden' : ''}>
         <div class="stat"><span class="stat-n">${activeCount}</span><span class="stat-l">在产项目</span></div>
         <div class="stat"><span class="stat-n">${archivedCount}</span><span class="stat-l">已归档</span></div>
@@ -318,14 +323,14 @@ export default {
               <h3>项目资料</h3>
               <label for="np-name" class="top">项目名 <span class="req">必填</span></label>
               <div class="pf-ctl">
-                <input id="np-name" aria-required="true" aria-describedby="np-err np-name-hint np-duplicate" placeholder="例如 梦华录" autocomplete="off" maxlength="60">
+                <input id="np-name" enterkeyhint="next" aria-required="true" aria-describedby="np-err np-name-hint np-duplicate" placeholder="例如 梦华录" autocomplete="off" maxlength="60">
                 <span class="pf-hint-inline" id="np-name-hint">1—60 字，前后空格会自动去掉</span>
                 <span id="np-duplicate" role="status" hidden></span>
               </div>
 
               <label for="np-tags" class="top">标签</label>
               <div class="pf-ctl">
-                <input id="np-tags" placeholder="逗号分隔，例如 神话,短剧">
+                <input id="np-tags" enterkeyhint="next" placeholder="逗号分隔，例如 神话,短剧">
                 <span class="pf-hint-inline" id="np-tag-hint">最多 10 个，每个 20 字</span>
               </div>
 
@@ -340,6 +345,7 @@ export default {
               <div class="pf-ctl pc-invite">
                 <input type="search" id="np-find" aria-label="查找协作人" autocomplete="off" placeholder="搜索姓名或账号" hidden>
                 <div id="np-members" class="role-pick"></div>
+                <div id="np-chosen" role="group" aria-label="已选协作人，点击取消邀请" hidden></div>
                 <span class="pf-hint-inline"><b id="np-count" role="status"></b> · 创建后也可以在「成员」中邀请</span>
               </div>
             </div>
@@ -539,6 +545,17 @@ export default {
   mount(root, signal) {
     const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
     root.querySelector('#proj-reload')?.addEventListener('click', refresh);
+    const unsaved = root.querySelector('[data-pc-unsaved]');
+    const fallback = store.fallbackToSave;
+    unsaved?.querySelector('button').addEventListener('click', async event => {
+      if (signal.aborted || event.currentTarget.disabled) return;
+      let saved = false;
+      await run('保存选择', async () => { saved = await store.saveFallback(fallback); }, { btn: event.currentTarget });
+      if (saved && !signal.aborted && !store.fallbackToSave) {
+        unsaved.remove();
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: '当前选择已保存', kind: 'ok' } }));
+      }
+    });
     const goWriting = () => gotoEntry({ module: 'writing' });
     root.querySelector('[data-pc-map]')?.addEventListener('click', () => gotoEntry({ module: 'overview' }));
     // 页面级提示（新建成功、归档／恢复完成）：说一句话就够，不打断操作
@@ -788,7 +805,7 @@ export default {
         const active = selected.filter(p => eligible(p, 'archive')).length;
         const archived = selected.filter(p => eligible(p, 'restore')).length;
         bar.innerHTML = `
-          <span>已选 <b>${ids.length}</b> 个</span>
+          <span>已选 <b>${ids.length}</b> 个${issueOnly ? ' · 点击项目可增减' : ''}</span>
           <span class="bd-names">${escapeHtml(names.join('、'))}</span>
           <span class="right">
             ${active ? `<button class="btn sm" data-batch="archive">归档 ${active}</button>` : ''}
@@ -876,7 +893,11 @@ export default {
       focusResult = null;
       locate(id);
     }
-    if (issueOnly) bindProjectCards(root, store.projects, signal, refresh, applyFilter);
+    if (issueOnly) {
+      const restoreDirectory = directoryFocus(root, signal);
+      const cards = bindProjectCards(root, store.projects, signal, refresh, applyFilter);
+      restoreDirectory?.(cards);
+    }
     if (filters) {
       // 只重画筛选条这一小段 + 重新筛行。原来这里走的是整页 refresh，两个毛病：
       // 搜索框会被重绘清空（词悄悄丢了），而且筛选本来就是纯前端的，不该为它重建表格
@@ -993,6 +1014,11 @@ export default {
     };
 
     root.querySelectorAll('#proj-rows tr[data-id]').forEach((tr) => {
+      const activateRow = () => {
+        const box = tr.querySelector('.row-pick');
+        if (issueOnly && picked.size && box) box.click();
+        else selectRow(tr);
+      };
       tr.addEventListener('click', (e) => {
         const id = Number(tr.dataset.id);
         if (e.target.closest('[data-pc-members]')) return openMembers(id, tr.dataset.name);
@@ -1000,23 +1026,19 @@ export default {
         // 复选框那一下是"选不选"，不是"切不切当前项目"，两件事不能同时发生
         if (e.target.closest('.row-pick')) return;
         if (e.target.closest('button')) return;
-        selectRow(tr);
+        activateRow();
       });
-      // 行可以 Tab 到、Enter／空格选中：没有「打开」按钮后，这是键盘用户切项目的那条路
+      // 批选中点项目或按回车、空格只增减勾选。行内各个按钮仍各自生效。
       tr.addEventListener('keydown', (e) => {
         if (e.target !== tr) return;          // 焦点在行内控件上时不抢它的按键
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || composingKey(e)) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          selectRow(tr);
+          if (!e.repeat) activateRow();
           return;
         }
-        // ↑↓／Home／End 在可见行之间移焦点：整张表只占一个 Tab 停靠点
-        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-        const rows = visibleRows();
-        const i = rows.indexOf(tr);
-        const next = e.key === 'ArrowDown' ? rows[i + 1]
-          : e.key === 'ArrowUp' ? rows[i - 1]
-            : e.key === 'Home' ? rows[0] : rows[rows.length - 1];
+        if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        const next = projectNeighbor(visibleRows(), tr, e.key);
         if (!next) return;
         e.preventDefault();
         tr.tabIndex = -1;
@@ -1129,9 +1151,16 @@ export default {
       // Escape 统一走 util 里那一个实现：绑在弹窗元素上时，打开弹窗后没把焦点
       // 送进去就永远收不到 keydown（另外四个弹窗最早都是这么漏的）
       bindModalDismiss(newModal, closeNew);
-      [npName, npTags].forEach((el) => {
-        el.addEventListener('keydown', (e) => { if (!composingKey(e) && !e.repeat && e.key === 'Enter') npCreate.click(); });
-      });
+      // 手机的“下一项”和输入法确认不应直接邀请成员。桌面保留显式的组合键提交。
+      for (const [el, next] of [[npName, npTags], [npTags, npDesc]]) {
+        el.addEventListener('keydown', e => {
+          if (e.key !== 'Enter' || composingKey(e)) return;
+          e.preventDefault();
+          if (e.repeat || npCreate.disabled) return;
+          if (e.ctrlKey || e.metaKey) npCreate.click();
+          else next.focus();
+        });
+      }
     }
 
     /* ---------- 项目管理：修改（名称／介绍／标签） ----------
@@ -1225,14 +1254,19 @@ export default {
     const summaryEl = root.querySelector('#del-summary');
     let pending = null;
 
+    const cancelDelete = root.querySelector('#del-cancel');
+    const updateDelete = () => {
+      okBtn.disabled = !pending?.ready || confirmEl.disabled || confirmEl.value.trim() !== pending.name;
+    };
     const closeModal = () => {
+      if (confirmEl.disabled) return;
       modal.hidden = true;
       pending = null;
       confirmEl.value = '';
     };
 
     async function openDelete(id, name) {
-      pending = { id, name };
+      const request = pending = { id, name, ready: false };
 
       summaryEl.textContent = '正在清点……';
       confirmEl.value = '';
@@ -1242,7 +1276,11 @@ export default {
 
       try {
         const s = await api.projectSummary(id);
-        if (modal.hidden || pending?.id !== id) return;
+        if (modal.hidden || pending !== request) return;
+        if (s.name !== name) {
+          summaryEl.textContent = '项目名称已更改，请刷新列表后重新核对。';
+          return;
+        }
         // 同名项目删的是哪一条要能看出来：不重名的行不掺噪音
         const dup = store.projects.filter((p) => p.name === name).length > 1;
         const mine = store.projects.find((p) => p.id === id);
@@ -1251,8 +1289,10 @@ export default {
         summaryEl.innerHTML = `将删除《<b>${escapeHtml(s.name)}</b>》${which}，以及它下面的 `
           + `<b>${s.episodes}</b> 集、<b>${s.shots}</b> 条镜头、<b>${s.assets}</b> 个资产、`
           + `<b>${s.documents}</b> 份文档和 <b>${s.image_files}</b> 张已上传的定妆图。`;
+        request.ready = true;
+        updateDelete();
       } catch (err) {
-        if (modal.hidden || pending?.id !== id) return;
+        if (modal.hidden || pending !== request) return;
         summaryEl.textContent = '清点失败：' + err.message;
       }
     }
@@ -1314,32 +1354,37 @@ export default {
       refresh();
     }
 
-    confirmEl.addEventListener('input', () => {
-      okBtn.disabled = !pending || confirmEl.value.trim() !== pending.name;
-    });
+    confirmEl.addEventListener('input', updateDelete);
     confirmEl.addEventListener('keydown', (e) => {
       // 只管 Enter：Escape 归下面那一句 bindModalDismiss，同一个弹窗不留两套关法
       if (!composingKey(e) && !e.repeat && e.key === 'Enter' && !okBtn.disabled) okBtn.click();
     });
-    root.querySelector('#del-cancel').addEventListener('click', closeModal);
+    cancelDelete.addEventListener('click', closeModal);
     bindOverlayDismiss(modal, closeModal);
     bindModalDismiss(modal, closeModal);
 
     okBtn.addEventListener('click', async () => {
-      if (!pending) return;
-      okBtn.disabled = true;
+      if (!pending?.ready || okBtn.disabled || confirmEl.disabled || confirmEl.value.trim() !== pending.name) return;
       const gone = pending;
-      const ok = await run('删除', async () => {
-        await api.deleteProject(gone.id, confirmEl.value.trim());
-        // 当前项目被删后的回退交给 store.load()：它现在优先退到在产的第一个，
-        // 这里再自己挑一次 projects[0] 等于绕过那条规则
-        await store.load();
-      });
-      if (!ok) return;
+      const wasCurrent = gone.id === store.currentId;
+      let ok;
+      confirmEl.disabled = cancelDelete.disabled = true;
+      try {
+        ok = await run('删除', () => api.deleteProject(gone.id, gone.name), { btn: okBtn });
+      } finally {
+        confirmEl.disabled = cancelDelete.disabled = false;
+      }
+      if (signal.aborted || pending !== gone) return;
+      if (!ok) {
+        confirmEl.value = '';
+        updateDelete();
+        confirmEl.focus();
+        return;
+      }
+      // 删除已获确认，刷新列表失败也不能让旧卡片再次发出删除请求。
+      store.forgetDeletedProject(gone.id);
       closeModal();
-      // 新建、归档、恢复、批量都有提示条，删除原来没有——删掉的东西本来就该
-      // 有最响的反馈；而且它可能因为当前筛选根本不在这一屏里，"那行不见了"看不见
-      setNote(`已删除《${gone.name}》${gone.id === store.currentId ? '，当前项目已换掉' : ''}`);
+      setNote(`已删除《${gone.name}》${wasCurrent ? '，已更新当前项目' : ''}`);
       keepOrder = false;
       refresh();
     });

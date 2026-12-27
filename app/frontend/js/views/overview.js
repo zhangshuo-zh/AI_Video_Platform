@@ -1,3 +1,4 @@
+import { directoryFocus, directoryOrigin } from '../workspace/directory-return.js';
 import { preparation } from '../workspace/preparation.js';
 import { moduleMap, bindModuleMap, homeShortcuts } from '../workspace/module-map.js';
 import { amountText } from '../job-money.js';
@@ -244,7 +245,7 @@ export default {
     });
     const details = root.querySelector('.map-more');
     if (details) {
-      bindModuleMap(root, signal);
+      bindModuleMap(root, signal, directoryFocus(root, signal));
       // 导出看板可能需要读取大量清单，仅在首次展开时加载。失败后可折叠重试。
       const pid = store.currentId;
       const report = details.querySelector('[data-map-report]');
@@ -268,7 +269,7 @@ export default {
     }
     root.querySelectorAll('[data-recent]').forEach(button => button.onclick = () => {
       const pid = Number(button.dataset.recent);
-      if (!signal.aborted && !store.switchingProject && !store.pendingEpisodeWrite && store.activeProjects.some(p => p.id === pid)) gotoEntry({ module: 'production', project_id: pid, switchProject: true });
+      if (!signal.aborted && !store.switchingProject && !store.pendingEpisodeWrite && store.activeProjects.some(p => p.id === pid)) gotoEntry({ module: 'production', project_id: pid, switchProject: true }, details ? directoryOrigin(button) : null);
     });
     root.querySelectorAll('.gen-alerts').forEach(group => group.addEventListener('click', e => {
       const button = e.target.closest('button');

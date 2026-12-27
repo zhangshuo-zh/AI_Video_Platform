@@ -168,3 +168,16 @@
   border:1px solid var(--line); padding:5px 8px; border-radius:var(--r-ctl)
 }
 #job-modal:not(:has(#jm-cost:not([hidden]))) [data-field="cost"] { display:none }
+
+.gen-batch-groups {
+  display:grid; gap:6px; padding:0; margin:10px 0; list-style:none;
+  max-height:min(32dvh,290px); overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
+}
+.gen-batch-groups li {padding:8px 12px; border-radius:8px; background:var(--panel-2); color:var(--ink)}
+.gen-batch-groups small {display:block; font:var(--ui-meta); color:var(--ink-2); margin-top:3px}
+#gen-batch-receipt {padding:12px 16px; border-left:3px solid var(--warn); overflow-wrap:anywhere}
+#gen-batch-receipt strong {color:var(--warn)}
+#gen-batch-receipt p {margin:5px 0; color:var(--ink-2)}
+@media (max-width:680px) {
+  #gen-batch-receipt button.btn.sm {min-height:44px}
+}

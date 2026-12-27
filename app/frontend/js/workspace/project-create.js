@@ -11,6 +11,8 @@ export function bindProjectCreate(modal, signal) {
   const get = sel => modal.querySelector(sel);
   const list = get('#np-members');
   const filter = get('#np-find');
+  const chosen = get('#np-chosen');
+  const submit = get('#np-create');
   const name = get('#np-name');
   const tags = get('#np-tags');
   let candidates = [];
@@ -37,7 +39,29 @@ export function bindProjectCreate(modal, signal) {
     });
     const matched = list.querySelector('[data-none]');
     if (matched) matched.hidden = !!count;
-    get('#np-count').textContent = `已选 ${list.querySelectorAll(':checked').length} 人`;
+  }
+
+  // 以勾选框为唯一来源。搜索只隐藏候选项，不能隐藏实际要邀请的账号。
+  function showChosen() {
+    const selected = [...list.querySelectorAll('input:checked')];
+    const count = selected.length;
+    get('#np-count').textContent = `已选 ${count} 人`;
+    submit.textContent = count ? `创建并邀请 ${count} 人` : '新建项目';
+    chosen.hidden = !count;
+    chosen.replaceChildren(...selected.map((input, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      const label = input.closest('label').textContent.trim();
+      button.textContent = label + ' ×';
+      button.setAttribute('aria-label', '取消邀请 ' + label);
+      button.onclick = () => {
+        if (submit.disabled || !button.isConnected) return;
+        input.checked = false;
+        showChosen();
+        (chosen.children[index] || chosen.lastElementChild || filter).focus();
+      };
+      return button;
+    }));
   }
   async function load() {
     cancel();
@@ -46,7 +70,7 @@ export function bindProjectCreate(modal, signal) {
     filter.hidden = true;
     filter.value = '';
     list.innerHTML = '<span class="t-dim">读取中…</span>';
-    find();
+    showChosen();
     preview();
     try {
       const rows = await api.memberCandidates({ signal: request.signal });
@@ -66,7 +90,7 @@ export function bindProjectCreate(modal, signal) {
     }
   }
   filter.addEventListener('input', find);
-  list.addEventListener('change', find);
+  list.addEventListener('change', showChosen);
   for (const input of [name, tags]) input.addEventListener('input', preview);
   return { load, cancel, preview };
 }

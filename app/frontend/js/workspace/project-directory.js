@@ -65,3 +65,21 @@ export function phaseOf(card) {
   if (card.delivered === card.episodes) return 'done';
   return card.delivered > 0 ? 'partial' : 'making';
 }
+
+// 按当前可见卡片实际排布移动。只在按键时量首行，筛选、缩放或转屏后不沿用旧列数。
+export function projectNeighbor(rows, row, key) {
+  if (key === 'Home') return rows[0];
+  if (key === 'End') return rows.at(-1);
+  const i = rows.indexOf(row);
+  if (i < 0) return;
+  const grid = row.closest('.prep-projects-grid');
+  const split = grid ? rows.findIndex(item => item.offsetTop !== rows[0].offsetTop) : 1;
+  const columns = split < 0 ? rows.length : split;
+  if (key === 'ArrowLeft') return i % columns ? rows[i - 1] : null;
+  if (key === 'ArrowRight') return (i + 1) % columns ? rows[i + 1] : null;
+  if (key === 'ArrowUp') return rows[i - columns];
+  // 最后一排不足一行时落到最近的一张，已经在末排则不横跳。
+  if (key === 'ArrowDown' && i - i % columns + columns < rows.length) {
+    return rows[Math.min(i + columns, rows.length - 1)];
+  }
+}

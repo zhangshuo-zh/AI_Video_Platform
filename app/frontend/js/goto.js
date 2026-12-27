@@ -25,7 +25,7 @@ function reject(text) {
  * 业务入口只描述目标。缺省留在当前项目，显式跨项目跳转须来自可信的用户操作。
  * 同步返回能否受理，页面落地、取消和失败由路由管理。草稿与回跳位置不进入地址栏。
  */
-export function gotoEntry(entry) {
+export function gotoEntry(entry, directoryOrigin) {
   const id = entry?.module;
   if (!hasView(id)) return false;
   if (!canVisit(id)) return reject('没有访问该页面的权限。');
@@ -47,6 +47,7 @@ export function gotoEntry(entry) {
   }
   if ((prefill || agent) && !store.can('job:submit')) return reject('没有提交生成作业的权限。');
   const target = { project, episode, param: entry.param };
+  if (directoryOrigin && (id === 'generate' || id === 'production')) target.directoryOrigin = directoryOrigin;
   if (entry.taskOrigin) {
     target.taskOrigin = entry.taskOrigin;
     target.productionTab = entry.productionTab ?? getParam('production');

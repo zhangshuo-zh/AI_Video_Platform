@@ -1,6 +1,7 @@
 /** 首页复用工作台的同一次项目快照和跨项目汇总，不逐项目拉取分集。 */
 import { store } from '../store.js';
 import { canVisit, refreshView } from '../router.js';
+import { directoryOrigin } from './directory-return.js';
 import { gotoEntry } from '../goto.js';
 import { escapeHtml as esc } from '../util.js';
 import { openPlanStep, boardLead } from '../production-plan.js';
@@ -251,7 +252,7 @@ function bindTasks(root, projects, signal) {
   };
 }
 
-export function bindModuleMap(root, signal) {
+export function bindModuleMap(root, signal, restoreDirectory) {
   bindProjectArt(root, signal);
   const pid = store.currentId;
   const episode = store.currentEpisodeId;
@@ -274,13 +275,14 @@ export function bindModuleMap(root, signal) {
   if (alertCount) root.querySelector('[data-map-alert-count]').textContent = ` · ${alertCount} 条告警`;
   const projects = canVisit('production') ? store.activeProjects : [];
   const update = bindTasks(root, projects, signal);
-  bindPortfolio(root, projects, signal, active, update);
-  bindActivity(root, projects, signal, active);
+  const cards = bindPortfolio(root, projects, signal, active, update);
+  const history = bindActivity(root, projects, signal, active);
+  restoreDirectory?.(cards, history);
   root.addEventListener('click', event => {
     if (!active()) return;
     const button = event.target.closest('[data-map-link],[data-map-jump]');
     if (!button) return;
-    if (button.dataset.mapLink) return gotoEntry(JSON.parse(button.dataset.mapLink));
+    if (button.dataset.mapLink) return gotoEntry(JSON.parse(button.dataset.mapLink), directoryOrigin(button));
     const target = root.querySelector(button.dataset.mapJump);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'start' });

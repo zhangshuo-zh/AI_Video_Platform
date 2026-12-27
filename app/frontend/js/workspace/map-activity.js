@@ -77,5 +77,5 @@ export function bindActivity(root, projects, signal, active) {
       list.querySelector('button').onclick = load;
     }
   }
-  void load();
+  return load();
 }

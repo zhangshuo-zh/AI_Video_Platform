@@ -3,6 +3,7 @@ import { store } from '../store.js';
 import { phaseOf } from './project-directory.js';
 import { issues, readProjectCards } from './project-cards.js';
 import { canVisit } from '../router.js';
+import { directoryOrigin } from './directory-return.js';
 import { gotoEntry } from '../goto.js';
 import { escapeHtml as esc } from '../util.js';
 import { fraction, progressTrack } from './stage-progress.js';
@@ -18,7 +19,8 @@ function action(entry, cls, body, title) {
 function summary(p, card) {
   const stage = param => ({ module: 'production', param });
   const alerts = recoveryActions(store.can('job:read') ? card.recovery : null).map(r =>
-    action(r.entry, 'pc-alert', `${r.label} ${r.count}`, '在生成中心查看该组作业'));
+    action(r.entry, r.key === 'failed' ? 'pc-alert' : 'pc-alert pc-check', `${r.label} ${r.count}`,
+      r.key === 'failed' ? '查看当前失败的作业' : '先核对原单和重试记录，避免重复提交'));
   for (const [key, count] of Object.entries(card.issues)) {
     if (count > 0 && issues[key]) alerts.push(action(stage(key), 'pc-alert',
       `${issues[key]} ${count}`, '查看对应阶段'));
@@ -93,7 +95,7 @@ export function bindProjectCards(root, projects, signal, refresh, filter) {
     if (!link || !alive()) return;
     const project_id = Number(link.closest('[data-pc-for]')?.dataset.pcFor || link.closest('tr')?.dataset.id);
     if (store.switchingProject || store.pendingEpisodeWrite || !store.activeProjects.some(p => p.id === project_id)) return;
-    gotoEntry({ ...JSON.parse(link.dataset.pcLink), project_id, switchProject: true });
+    gotoEntry({ ...JSON.parse(link.dataset.pcLink), project_id, switchProject: true }, directoryOrigin(link));
   });
-  load();
+  return load();
 }

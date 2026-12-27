@@ -6,6 +6,7 @@ import { mountPipelineLinks } from './workspace/pipeline-links.js';
 import { mountPreparation, resetPreparation, preparation } from './workspace/preparation.js';
 import { desktopRoute, commitDesktop, resetDesktop } from './workspace/session.js';
 import { takeNav } from './take.js';
+import { mountDirectoryReturn } from './workspace/directory-return.js';
 import { mountTaskTrail } from './task-trail.js';
 import { api } from './api.js';
 import { guardEdit, hasUnsavedEdits, resumeEditSession } from './edit-session.js';
@@ -429,6 +430,7 @@ async function renderTarget(id, options, seq, project, signal, started) {
   mountPipelineLinks(root, id);
   mountAgentReturn(root, id);
   mountSettingsReturn(root, id);
+  mountDirectoryReturn(root, id, options, renderView);
   mountView(view, root, id);
   clearModelTarget(id);
   mountAudioReturn(root, id);
@@ -437,7 +439,7 @@ async function renderTarget(id, options, seq, project, signal, started) {
   applyPicks(root);
 
   // 从长审核页回到待办时，让当前建议出现在屏内。同页保存/刷新仍保持原位置。
-  if (!sameView && (id === 'production' || options.taskOrigin)) window.scrollTo(0, 0);
+  if (!sameView && (id === 'production' || options.taskOrigin || options.directoryOrigin)) window.scrollTo(0, 0);
   root.scrollTop = innerTop;
   root.scrollLeft = innerLeft;
   restoreFocus(root, focusSnap);

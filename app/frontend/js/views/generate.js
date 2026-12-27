@@ -408,7 +408,7 @@ export default {
           ${preparation() ? '' : '<button class="btn sm take-filter" aria-expanded="false" type="button">筛选</button>'}
           ${filtersHtml()}
         </div>
-        <div class="gen-recovery" hidden><span></span><button class="btn xs" data-back-production>返回项目工作台</button></div>
+        <div class="gen-recovery" hidden><span></span><button class="btn xs" data-back-production>项目工作台 ↗</button></div>
         ${canSubmit ? `<div class="card-body" id="gen-batch-bar"${batchSelectMode ? '' : ' hidden'}>
           <b id="gen-batch-selected-count" role="status">已选 ${selectedJobIds.size} 项</b>
           <button type="button" class="btn xs" id="gen-batch-select-shown" aria-label="全选本页可重试作业">全选<span class="gen-wide">当前页可重试</span><span class="gen-touch">本页</span></button>
@@ -417,6 +417,7 @@ export default {
           <button type="button" class="btn xs gen-touch" id="gen-batch-exit" aria-label="退出批量并清空选择">退出</button>
           <span class="t-dim" style="font-size:var(--ui-size-aux)"><span class="gen-wide">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span><span class="gen-touch">仅限未重投的本地失败作业，云端逐条确认。</span></span>
         </div>` : ''}
+        <div id="gen-batch-receipt" role="alert" hidden></div>
         <div id="gen-error"></div>
         <div class="table-wrap">
           <table class="gen-table" data-records="queue">
@@ -2494,7 +2495,7 @@ export default {
     });
 
     root.querySelector('#gen-new')?.addEventListener('click', () => { if (!isSubmitting()) openJobModal(); });
-    bindJobBatch({ root, rows, state, paint, refresh, signal });
+    bindJobBatch({ root, rows, state, paint, refresh, openDrawer, signal });
     root.querySelector('#jm-cancel').addEventListener('click', () => { if (!isSubmitting()) closeJobModal(); });
     root.querySelector('#jm-submit').addEventListener('click', submitJob);
     root.querySelector('#jm-append-issue').addEventListener('click', () => {

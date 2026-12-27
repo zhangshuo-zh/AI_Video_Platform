@@ -79,5 +79,5 @@ export function bindPortfolio(root, projects, signal, active, applyRecovery) {
     root.querySelector('[data-map-delivered]').textContent = missing.size ? `${missing.size} 项未读` : `交付 ${delivered} / ${episodes} 集`;
   }
   retry.onclick = load;
-  void load();
+  return load();
 }
