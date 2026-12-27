@@ -19,12 +19,13 @@ localStorage.setItem('fv.theme','day');
 window.change=(sel,v,e='change')=>{const input=q(sel);input.value=v;input.dispatchEvent(new Event(e,{bubbles:true}));};
 window.fit=sel=>qa(sel).length>0&&qa(sel).every(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth+1);
 window.playable=()=>qa('.wb-ab-pane video').length===4&&qa('.wb-ab-pane video').every(v=>v.readyState>=2);
+window.takeNote=side=>q('[data-pane='+side+'] [data-take-review]');
 window.pair=()=>qa('.still-screen img').length===2&&qa('.still-screen img').every(i=>i.naturalWidth>0&&!i.hidden);
 """
 )
 
 
-def seed(token):
+def seed(token, *, trace_reviews=False):
     import jobfiles
     import services
     from repositories.jobs import jobs
@@ -107,10 +108,24 @@ def seed(token):
         [Path("notes.txt"), pictures / "05-警觉回眸定稿.png", pictures / "05-警觉回眸复测.png"],
         "artifact:1",
     )
-    take("video", "试拍", [videos / "tide0.mp4"])
+    pair = (take("video", "试拍", [videos / "tide0.mp4", videos / "tide1.mp4"], "artifact:1")
+            if trace_reviews else take("video", "试拍", [videos / "tide0.mp4"]))
     base = take("video", "复核", [videos / "tide1.mp4"], "artifact")
-    take("video", "候选", [videos / "tide2.mp4"])
-    take("video", "返工", [videos / "tide2.mp4"], parent=base)
+    other = take("video", "候选", [videos / "tide2.mp4"])
+    redo = take("video", "返工", [videos / "tide2.mp4"], parent=base)
+    if not trace_reviews:
+        return sid
+    for jid, anchor, note in (
+        (pair, "artifact:0", "仅退回首件"),
+        (other, "artifact", "复查浪花 <b>边缘</b>"),
+        (redo, "artifact", "同版本但凭据无效"),
+    ):
+        reviews.upsert_sign(
+            project_id=pid, target_kind=reviews.JOB, target_id=jid, gate_id=None,
+            base_version=services.artifact_version(jobs.get(jid)), anchor=anchor,
+            decision="returned", note=note, user_id=uid,
+            artifact_sha256_json="[]" if jid == redo else None,
+        )
     return sid
 
 
@@ -127,7 +142,7 @@ def size(c, w, h, theme):
 
 def exercise(frontend=None, old=False, shots=None):
     with bc.isolated_browser(RECORD, frontend=frontend) as (c, token), closing(c.s):
-        sid = seed(token)
+        sid = seed(token, trace_reviews=True)
         js = c.eval
 
         def test(name, cond, timeout=6):
@@ -156,12 +171,32 @@ def exercise(frontend=None, old=False, shots=None):
         click("[data-open-cut]")
         test("四路实片可读", "playable() && visible(q('#sw-ab-modal'))")
         snap("多候选")
+        if not old:
+            test("两侧意见长短不同仍对齐剪辑按钮", """(()=>{
+              const [a,b]=qa('#sw-ab-modal [data-cut-focus]').map(el=>el.getBoundingClientRect());
+              return a.width>0 && b.left>a.left && Math.abs(a.top-b.top)<1;
+            })()""")
         size(c, 390, 844, "night")
         snap("手机多候选")
         if old:
             return
         checks(js, c, click, test, snap)
         conflicting_signs(c, sid, click, test, snap)
+        compare_item(c, click, test, snap)
+
+
+def compare_item(c, click, test, snap):
+    js = c.eval
+    js("change('#sw-review-version',4)")
+    test("进入多件视频", "q('#sw-review-target')?.dataset.reviewJob==='4' && q('[data-review-file]')?.value==='1'")
+    js("change('[data-review-file]',0)")
+    test("选择退回件", """q('#sw-review-target video')?.src.endsWith('/artifacts/0') &&
+        visible(q('#sw-ab-review'))""")
+    click("#sw-ab-review")
+    test("退回件不继承同作业其他件通过", """q('#sw-ab-vid-a').src.endsWith('/artifacts/0') &&
+        takeNote('a')?.dataset.index==='0' && takeNote('a').dataset.decision==='returned' &&
+        takeNote('a').innerText.includes('仅退回首件') && q('[data-pane=a] [data-adopt]').disabled""")
+    snap("对比退回意见")
 
 
 def conflicting_signs(c, sid, click, test, snap):
@@ -203,6 +238,27 @@ def checks(js, c, click, test, snap):
         q('.take-info').textContent.includes('返工自 #5') && q('.take-info').textContent.includes('tide2.mp4') &&
         qa('[data-adopt]')[0].disabled && !qa('[data-adopt]')[1].disabled""",
     )
+    test("对比只标明确来源", """takeNote('b')?.dataset.relation==='source' &&
+        takeNote('b').dataset.job==='5' && takeNote('b').dataset.decision==='approved' &&
+        takeNote('b').innerText.includes('隔离库签字') && q('#sw-ab-modal').dataset.comparesSource==='true'""")
+    test("历史签字凭据无效不作当前意见", """takeNote('a')?.dataset.job==='7' &&
+        takeNote('a').dataset.decision==='pending' && !takeNote('a').textContent.includes('同版本但凭据无效')""")
+    test("通过件不显示另一件的退回", """takeNote('d')?.dataset.index==='1' &&
+        takeNote('d').dataset.decision==='approved' && !takeNote('d').innerText.includes('仅退回首件')""")
+    js("change('#sw-ab-sel-b',6)")
+    test("换片后退回候选不是返工来源", """takeNote('b')?.dataset.job==='6' && takeNote('b').dataset.relation==='candidate' &&
+        takeNote('b').dataset.decision==='returned' && takeNote('b').innerText.includes('复查浪花 <b>边缘</b>') &&
+        !takeNote('b').querySelector('[data-take-note] b') && q('#sw-ab-modal').dataset.comparesSource==='false'""")
+    js("change('#sw-ab-sel-b',5); change('#sw-ab-sel-a',6)")
+    test("切换 A 后更新 B 来源", """takeNote('b')?.dataset.relation==='candidate' &&
+        !takeNote('b').innerText.includes('复查浪花') && takeNote('a').dataset.decision==='returned'""")
+    js("""(async()=>{const {store}=await import('/js/store.js');window.perms=store.permissions;
+        store.permissions=perms.filter(x=>x!=='review:read'); change('#sw-ab-sel-a',7)})()""")
+    test("撤销审核读取后清空意见", """qa('[data-take-review]').length===4 &&
+        qa('[data-take-review]').every(el=>el.hidden && !el.textContent && !el.dataset.decision)""")
+    js("""(async()=>{const {store}=await import('/js/store.js');store.permissions=perms;
+        change('#sw-ab-sel-a',7)})()""")
+    test("重新核对授权及原件", "playable() && takeNote('b')?.dataset.relation==='source'")
     test("图片关闭无解码", "qa('.still-screen img').length===0")
     test("手机夜间播放条无横溢", "fit('.wb-ab-bar') && visible(q('.wb-ab-bar .fv-pick-btn'))")
     lib.tap(c, "[data-jump-take=d]")
@@ -397,6 +453,10 @@ MUTATIONS = [
         ".sd-version:has(.review-file-picker) { display: flex;",
         "多件版本与文件入口可读",
     ),
+    ("js/shot-comparison.js", "r.current === true && ", "", "历史签字凭据无效不作当前意见"),
+    ("js/shot-comparison.js", "job.job_id === first.rework_of_job_id", "true", "换片后退回候选不是返工来源"),
+    ("js/shot-comparison.js", "const item = 'artifact:' + index;", "const item = 'artifact:0';", "通过件不显示另一件的退回"),
+    ("js/shot-comparison.js", "if (!store.can('review:read'))", "if (false)", "撤销审核读取后清空意见"),
 ]
 
 

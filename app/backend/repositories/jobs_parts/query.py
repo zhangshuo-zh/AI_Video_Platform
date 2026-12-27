@@ -87,7 +87,8 @@ class JobsQueryMixin:
             ).fetchall()
 
 
-    def working_videos(self, episode_id: int | list[int], *, review_only: bool = False
+    def working_videos(self, episode_id: int | list[int], *, review_only: bool = False,
+                       shot_id: int | None = None
                        ) -> dict[int, sqlite3.Row]:
         """手动合成、分镜与字幕的选片，显式采用优先，未选择的镜头沿用最新成功。"""
         ids = sorted(set(episode_id)) if isinstance(episode_id, list) else [episode_id]
@@ -95,18 +96,21 @@ class JobsQueryMixin:
             return {}
         fields = (f"j.id, j.project_id, j.shot_id, j.status, j.capability, j.result_paths_json, {ARTIFACT_RECEIPT_SQL}"
                   if review_only else "j.*")
+        # 单镜预检和切镜只读取当前镜，仍沿用同一条采用及归属校验。
+        scope = "shot_id = ?" if shot_id is not None else "shot_id IS NOT NULL"
+        params = [*ids, shot_id] if shot_id is not None else ids
         with get_conn() as conn:
             rows = conn.execute(f"""
                 WITH grouped AS (
                     SELECT shot_id, MAX(id) AS media_id FROM job
-                    WHERE episode_id IN ({','.join('?' for _ in ids)}) AND shot_id IS NOT NULL
+                    WHERE episode_id IN ({','.join('?' for _ in ids)}) AND {scope}
                       AND capability='video' AND status='succeeded' GROUP BY shot_id
                 )
                 SELECT {fields}, s.adopted_video_json AS cut_binding
                 FROM grouped g JOIN shot s ON s.id=g.shot_id JOIN episode e ON e.id=s.episode_id
                 JOIN job j ON j.id={_WORKING_VIDEO} AND j.shot_id=s.id AND j.episode_id=e.id
                           AND j.project_id=e.project_id AND j.capability='video' AND j.status='succeeded'
-            """, ids).fetchall()
+            """, params).fetchall()
         return {row["shot_id"]: row for row in rows}
 
 

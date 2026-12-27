@@ -279,6 +279,9 @@ jobs:
           python tools/workbench_references_browser_check.py --mutations
           python tools/workbench_compare_browser_check.py --mutations
           python tools/review_queue_browser_check.py --mutations
+          python tools/review_selection_browser_check.py
+          python tools/review_selection_browser_check.py --count 100 --desk
+          python tools/review_batch_sign_browser_check.py
           python tools/review_stage_browser_check.py --mutations
           python tools/review_wall_browser_check.py --mutations
           python tools/review_annotation_browser_check.py --mutations

@@ -60,8 +60,8 @@ MUTATIONS = [
     ),
     (
         "js/views/review.js",
-        "batchReceipt(batchRefresh?.response)",
-        "batchReceipt(null)",
+        "batchReceipt(batchRefresh?.response)}${canSign ?",
+        "batchReceipt(null)}${canSign ?",
         "刷新后就地查看批签结果",
     ),
     ("css/selection-touch.css", "position:sticky;", "position:static;", "批量栏必须就地可达"),
@@ -194,7 +194,9 @@ def flow(c, token, eid, review, w, h, old, out, theme):
     def select(row):
         c.eval(f"window.previous=q('{row}');void 0")
         tap(c, row)
-        wait(c, f"q('{row}')?.checked" + ("&&!previous.isConnected" if review else ""))
+        # 原布局用整页重挂表示完成。新版只有拉回队列并核过版本后才同步勾选和签字工具栏。
+        ready = "!previous.isConnected" if old else "!q('[data-rq-verifying]') && !!q('#batch-review-note')"
+        wait(c, f"q('{row}')?.checked" + (f" && {ready}" if review else ""))
         settle(c)
 
     def expanded():

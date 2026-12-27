@@ -38,6 +38,12 @@ window.readArea = sel => {
 )
 
 MUTATIONS = [
+    (
+        "js/workspace/shot-selection.js",
+        "style.value ||= state.style || '';",
+        "style.value = '';",
+        "切页后批量输入值",
+    ),
     ("css/selection-touch.css", "top:var(--selection-top,52px)", "top:52px", "偏移后的输入"),
     (
         "js/ui/selection-tools.js",
@@ -76,7 +82,7 @@ def snapshot(c, path, name):
         c.eval("q('#test-overlay').remove()")
 
 
-def run_case(c, w, h, review, theme, output, before):
+def run_case(c, w, h, review, theme, output, before, previous_style):
     tc.route(c, review)
     name = f"{theme}-{w}-" + ("review" if review else "shots")
     attr = "data-pick" if review else "data-pick-shot"
@@ -86,15 +92,26 @@ def run_case(c, w, h, review, theme, output, before):
     tc.reveal(c, row)
     c.eval(f"window.previous=q('{row}');void 0")
     tc.tap(c, row)
-    tc.wait(c, f"q('{row}')?.checked" + ("&&!previous.isConnected" if review else ""))
+    ready = (
+        "!previous.isConnected" if before else "!q('[data-rq-verifying]') && !!q('#batch-review-note')"
+    )
+    tc.wait(c, f"q('{row}')?.checked" + (f" && {ready}" if review else ""))
     tc.settle(c)
     tc.tap(c, ".selection-toggle")
     tc.tap(c, field)
+    # 同一集切换页面会恢复批量风格，取消审核勾选则应清空备注。先验证触控聚焦
+    # 和上一轮的值，再全选替换，避免把本轮文字追加在已保留的风格后。
+    saved = c.eval(f"readArea('{field}')")
+    assert saved["inside"] and saved["active"], ("输入框触控定位", name, saved)
+    expected = "" if review else previous_style
+    assert saved["value"] == expected, ("切页后批量输入值", name, saved, expected)
+    if expected:
+        c.eval(f"q('{field}').select()")
     text = f"春雨 {w} {theme}"
     c.cmd("Input.insertText", text=text)
     initial = c.eval(f"readArea('{field}')")
-    assert initial["inside"] and initial["active"] and initial["value"] == text
-    result = {"case": name, "initial": initial}
+    assert initial["inside"] and initial["active"] and initial["value"] == text, (name, initial)
+    result = {"case": name, "saved": saved, "initial": initial}
 
     def point(label, top, height, event="resize"):
         area(c, top, height, event)
@@ -208,6 +225,7 @@ def main():
                 assert altered in target.read_text()
                 result = subprocess.run(
                     [sys.executable, __file__, "--frontend", str(copy)],
+                    check=False,
                     capture_output=True,
                     text=True,
                 )
@@ -225,11 +243,17 @@ def main():
         c.cmd("Page.navigate", url=tc.bc.BASE + "/#review/1")
         tc.wait(c, "window.q && q('[data-pick]')")
         c.eval(f"document.documentElement.dataset.theme='{args.theme}'")
+        previous_style = ""
         for w, h in tc.VIEWS:
             tc.size(c, w, h)
             area(c, 0, h)
             for review in [True, False]:
-                rows.append(run_case(c, w, h, review, args.theme, args.out, bool(args.before)))
+                row = run_case(
+                    c, w, h, review, args.theme, args.out, bool(args.before), previous_style
+                )
+                rows.append(row)
+                if not review:
+                    previous_style = row["initial"]["value"]
         print("通过", len(rows), c.cmd("Browser.getVersion")["product"])
     if args.out:
         (args.out / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2))

@@ -164,3 +164,66 @@ def test_proof_is_required_even_when_short_version_still_matches(candidate):
     assert not state.approved and len(state.history) == 1 and not state.current
     assert "历史" in state.block_reason
     assert _sign(c, job, "artifact:1").json()["media_index"] == 1
+
+
+@pytest.mark.skipif(not _has_ffmpeg(), reason="需要真实 FFmpeg")
+def test_未齐清单复用单件原片探测且可签前重新检查(as_role, clean_queue, monkeypatch):
+    import reviewkit
+    from composition import validators
+    from repositories.content import shots
+
+    c = as_role("editor")
+    pid, eid, (sid,) = _setup(c)
+    sample = _real_video(c, pid, eid, sid)
+    media = jobfiles.artifact_at(sample["result_paths_json"], 0).read_bytes()
+    saved = c.post(f"/api/shots/{sid}/media", data={"expected_revision": shots.get(sid)["revision"]},
+                   files={"file": ("video.mp4", media, "video/mp4")})
+    assert saved.status_code == 201, saved.text
+    job = jobs.get(saved.json()["job_id"])
+    path = jobfiles.artifact_at(job["result_paths_json"], 0)
+    url = f"/api/jobs/{job['id']}/review-checklist"
+    inspect = validators.inspect
+    calls = []
+    fail = False
+
+    def counted(target):
+        calls.append(target)
+        if fail:
+            raise validators.MediaInvalid("模拟媒体探测失败")
+        return inspect(target)
+
+    monkeypatch.setattr(validators, "inspect", counted)
+    initial = c.get(url).json()
+    required = [h["code"] for h in initial["human"] if h["required"]]
+
+    def fill(code):
+        return c.post(url, json={"base_version": initial["version"],
+                                 "items": [{"code": code, "state": "pass"}]}).json()
+
+    for i, code in enumerate(required[:-1], 1):
+        data = fill(code)
+        assert not data["can_approve"] and data["counts"]["human_done"] == i
+        assert not data["counts"]["auto_blocking"]
+    assert calls == [path]
+    with monkeypatch.context() as limited:
+        limited.setattr(reviewkit, "MAX_PENDING_PROBE_BYTES", len(media)-1)
+        assert not c.get(url).json()["can_approve"]
+        assert calls == [path] * 2
+    fail = True
+    last = fill(required[-1])
+    assert not last["can_approve"] and last["counts"]["auto_blocking"] == 1
+    batch = c.post("/api/jobs/review-batch", json={
+        "items": [{"job_id": job["id"], "anchor": "artifact", "base_version": initial["version"]}],
+        "decision": "approved"}).json()
+    assert batch["refused"] == 1 and not reviews.signs("job", job["id"])
+    fail = False
+    assert c.get(url).json()["can_approve"]
+    assert calls == [path] * 5
+
+    stamp = path.stat()
+    path.write_bytes(b"x" * len(media))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    changed = c.get(url).json()
+    assert changed["version"] != initial["version"] and changed["counts"]["auto_blocking"] == 1
+    assert not changed["can_approve"] and not changed["counts"]["human_done"]
+    assert len(calls) == 6

@@ -489,3 +489,36 @@ def test_episode_shot_tasks_follow_latest_video_and_current_decision(as_role, cl
             replacement["replacement_ready"]) == ("rework", replacement_id, source["id"], True)
     sign(replacement_id, "approved")
     assert [item["group"] for item in tasks()] == ["assets"]
+
+
+def test_逐镜审核只读取本镜工作版且无效采用不得回退(as_role, clean_queue, monkeypatch):
+    from db import get_conn
+    from repositories.jobs import jobs
+
+    client = as_role("editor")
+    pid, eid, (first, second) = _setup(client, n_shots=2)
+    old = _video_job(pid, eid, first, client)["id"]
+    latest = _video_job(pid, eid, first, client)["id"]
+    other = _video_job(pid, eid, second, client)["id"]
+    read = jobs.working_videos
+    assert {sid: row["id"] for sid, row in read(eid).items()} == {first: latest, second: other}
+    observed = []
+
+    def track(*args, **kwargs):
+        selected = read(*args, **kwargs)
+        observed.append(set(selected))
+        return selected
+
+    monkeypatch.setattr(jobs, "working_videos", track)
+    info = production.shot_workbench(first, job_id=old)
+    assert info["compose_ready"]["job_id"] == latest
+    assert observed and all(ids == {first} for ids in observed), observed
+    assert {s["id"] for s in info["shot_index"]} == {first, second}
+
+    for job_id in (old, other):
+        with get_conn() as conn:
+            conn.execute("UPDATE shot SET adopted_video_json = ? WHERE id = ?",
+                         (json.dumps({"job_id": job_id}), first))
+        selected = read([eid], shot_id=first)
+        assert {sid: r["id"] for sid, r in selected.items()} == ({first: old} if job_id == old else {})
+        assert read(eid, shot_id=second, review_only=True)[second]["id"] == other

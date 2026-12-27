@@ -152,6 +152,78 @@ def test_清单看齐后批量签通过落一条签字(as_role, fresh_project, c
         assert signs[0]["base_version"] == services.artifact_version(j), "签的是当前产物那一版"
 
 
+def test_批量勾选待签不覆盖同版并发退回和单件签字(as_role, fresh_project, clean_queue, monkeypatch):
+    from models import ReviewSignIn
+    from services import artifact_review
+    from test_shots import _episode, _shot
+
+    c = as_role("editor")
+    pid, eid = _episode(fresh_project)
+    jobs = [_video_job(c, pid, eid, _shot(c, eid)["id"]) for _ in range(3)]
+    items = [{"job_id": job["id"], "base_version": services.artifact_version(job),
+              "pending_only": True} for job in jobs]
+    for job in jobs:
+        assert _fill_all(c, job["id"]).json()["can_approve"]
+    signed = c.post(f"/api/jobs/{jobs[1]['id']}/review-sign", json={
+        "anchor": "artifact:0", "decision": "approved", "note": "仅签这一件"})
+    assert signed.status_code == 200, signed.text
+
+    # 第一镜已检查文件和清单，但尚未取得写锁。此刻另一窗口完成退回。
+    original = artifact_review.transaction
+
+    def return_before_lock():
+        monkeypatch.setattr(artifact_review, "transaction", original)
+        services.job_review_sign(jobs[0], ReviewSignIn(
+            anchor="artifact", base_version=items[0]["base_version"],
+            decision="returned", note="第 6 帧重修"), {"id": as_role.id("editor")})
+        return original()
+
+    monkeypatch.setattr(artifact_review, "transaction", return_before_lock)
+    response = c.post("/api/jobs/review-batch", json={"items": items, "decision": "approved"})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["signed"] == 1 and result["refused"] == 2
+    assert all("已有签字" in item["reason"] for item in result["results"][:2])
+    assert result["results"][2]["ok"]
+    assert [[(s["anchor"], s["decision"], s["note"]) for s in reviews.signs("job", job["id"])]
+            for job in jobs] == [[("artifact", "returned", "第 6 帧重修")],
+                                 [("artifact:0", "approved", "仅签这一件")],
+                                 [("artifact", "approved", "")]]
+    # 原来的手工选中没有 pending_only，核对后仍可显式改判。
+    del items[0]["pending_only"]
+    explicit = c.post("/api/jobs/review-batch", json={"items": items[:1], "decision": "approved"})
+    assert explicit.json()["signed"] == 1
+    assert [s["decision"] for s in reviews.signs("job", jobs[0]["id"])] == ["approved"]
+
+
+def test_批量勾选待签须带版本且不签有待解决问题的作业(as_role, fresh_project, clean_queue):
+    from test_shots import _episode, _shot
+
+    c = as_role("editor")
+    pid, eid = _episode(fresh_project)
+    job = _video_job(c, pid, eid, _shot(c, eid)["id"])
+    jid = job["id"]
+    item = {"job_id": jid, "base_version": services.artifact_version(job), "pending_only": True}
+
+    def submit(row):
+        r = c.post("/api/jobs/review-batch", json={"items": [row], "decision": "rejected"})
+        assert r.status_code == 200, r.text
+        return r.json()["results"][0]
+
+    for invalid in (item | {"base_version": ""}, item | {"anchor": "artifact:0"}):
+        assert "指定整条" in submit(invalid)["reason"]
+    url = f"/api/jobs/{jid}/review-issues"
+    issue = c.post(url, json={"base_version": item["base_version"], "artifact_index": 0,
+                              "start_ms": 420, "x": 0.3, "y": 0.7, "note": "核对手部"})
+    assert issue.status_code == 201, issue.text
+    assert "待解决问题" in submit(item)["reason"]
+    assert reviews.signs("job", jid) == []
+    target = issue.json()["items"][0]
+    resolved = c.patch(f"{url}/{target['id']}", json={"action": "resolve", "revision": target["revision"]})
+    assert resolved.status_code == 200, resolved.text
+    assert submit(item)["ok"]
+
+
 def test_驳回不需要先填清单(as_role, fresh_project, clean_queue):
     """这个不对称是有意的：一眼看出不行就该能立刻驳回，不能被表单卡住。"""
     c = as_role("editor")

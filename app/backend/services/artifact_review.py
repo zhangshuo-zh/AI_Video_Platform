@@ -18,7 +18,7 @@ from .artifact_state import (
     ArtifactState, _artifact_anchors, _job_id_of, _job_reviewable, resolve_artifact_state,
     artifact_version as artifact_version, artifact_version_of_manifest, load_artifact_states, media_index,
 )
-from .errors import JobInvalid, ReviewNotReviewable
+from .errors import ARTIFACT_ANCHOR, JobInvalid, ReviewNotReviewable
 from .jobs import job_source_stale
 from .review import _review_signature_view
 
@@ -316,7 +316,8 @@ def job_review_batch(items, decision: str, note: str, user, sign_one) -> dict:
 
 
 
-def job_review_sign(job, payload, user, *, require_checklist: bool = False) -> dict:
+def job_review_sign(job, payload, user, *, require_checklist: bool = False,
+                    pending_only: bool = False) -> dict:
     """给一条作业的产物签字。锚点必须在当前产物清单里，版本必须对得上。
 
     产线的 `image_review`／`shot_review` 节点就调这里——**审核结论只有这一个
@@ -333,6 +334,13 @@ def job_review_sign(job, payload, user, *, require_checklist: bool = False) -> d
     proof = fingerprint(manifest, verify=True)
     if payload.base_version and payload.base_version != proof.version:
         raise ReviewNotReviewable("产物版本已变化，请重新打开并核对后再签字")
+    if pending_only:
+        if not payload.base_version or payload.anchor != ARTIFACT_ANCHOR:
+            raise ReviewNotReviewable("勾选待签时须指定整条作业的产物版本")
+        # 只在写锁外核对媒体本身。签字与问题是否仍为空必须留到写入前再查。
+        candidate = resolve_artifact_state(job, manifest, [])
+        if candidate.version != proof.version or not candidate.usable or candidate.block_reason:
+            raise ReviewNotReviewable("产物需要复核，无法按待签范围签字")
     if payload.decision == "approved":
         index = int(payload.anchor.split(":")[1]) if ":" in payload.anchor else None
         if (None in proof.digests if index is None else not proof.digests[index]):
@@ -358,6 +366,14 @@ def job_review_sign(job, payload, user, *, require_checklist: bool = False) -> d
         if (fresh["status"] != "succeeded" or fresh["result_paths_json"] != job["result_paths_json"]
                 or not proof.matches(jobfiles.artifacts(fresh["result_paths_json"]))):
             raise ReviewNotReviewable("产物版本已变化，请重新打开并核对后再签字")
+        if pending_only:
+            # 同一版的退回、单件签字不会改变版本号。失配的历史签字也要人工复核。
+            if any(fresh[key] != job[key] for key in ("episode_id", "shot_id", "capability")):
+                raise ReviewNotReviewable("作业已变更，请重新核对待签范围")
+            if reviews.signs(reviews.JOB, fresh["id"]):
+                raise ReviewNotReviewable("作业已有签字，请单独核对后再改判")
+            if review_issues.has_pending(fresh["project_id"], fresh["id"], proof.version):
+                raise ReviewNotReviewable("本版仍有待解决问题，请单独核对")
         reviews.upsert_sign(
             project_id=job["project_id"], target_kind=reviews.JOB,
             target_id=_job_id_of(job),

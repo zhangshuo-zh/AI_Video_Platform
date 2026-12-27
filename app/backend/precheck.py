@@ -348,7 +348,7 @@ def shot_precheck(shot_id: int, *, capability: str = "video",
     #   判定不另写一份：用 `services.job_source_stale`，与时间线取片同一个出处。
     from repositories.jobs import jobs as job_repo
     latest = job_repo.working_videos(
-        int(shot["episode_id"])).get(int(shot_id))
+        int(shot["episode_id"]), shot_id=int(shot_id)).get(int(shot_id))
     if latest is not None and services.job_source_stale(latest, shot=shot):
         items.append(_item("artifact.source_stale", WARN,
                            f"第 {shot['seq']} 镜当前选用的视频（作业 #{latest['id']}）"

@@ -38,6 +38,8 @@ class ReviewBatchItemIn(BaseModel):
     base_version: str = Field(default="", max_length=100)
     # 默认签整条作业的产物清单；一件一件签走原来的单条接口
     anchor: str = Field(default="artifact", min_length=1, max_length=40)
+    # 按待签范围勾选时只能首次签字。手动逐条选中仍可明确改判。
+    pending_only: bool = False
 
 
 

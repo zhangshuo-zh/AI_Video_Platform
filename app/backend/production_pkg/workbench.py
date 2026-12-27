@@ -109,7 +109,7 @@ def shot_workbench(shot_id: int, *, job_id: int | None = None, include_frame_ref
     target = job_repo.get(job_id) if job_id is not None else None
     include_job(target)
     # 成功视频可能被 50 条较新的失败记录挤出列表，仍要核验实际取片的作业。
-    latest_video = job_repo.working_videos(int(shot["episode_id"])).get(shot_id)
+    latest_video = job_repo.working_videos(int(shot["episode_id"]), shot_id=shot_id).get(shot_id)
     adopted = json.loads(shot["adopted_video_json"] or "null")
     # 候选读取原始审核状态，采用凭据单独核对，避免失效后无法重新选择同一作业的其他件。
     if adopted and latest_video:

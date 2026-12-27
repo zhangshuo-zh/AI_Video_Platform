@@ -3,7 +3,7 @@ import { api, send } from './api.js';
 import { getShotEntry, setShotEntry } from './navstate.js';
 import { store } from './store.js';
 import { bindModalDismiss, escapeHtml, confirmDanger, openModal } from './util.js';
-import { videoArtifactIndex, mediaLabel } from './review-media.js';
+import { videoArtifactIndex, mediaFiles, mediaLabel } from './review-media.js';
 import { boundedTrim, clipControls, clipSeconds, clipSource, sequencePlayer } from './cut-player.js';
 import { shotDraft } from './shot-desk.js';
 import { bindStills, closeComparison, stillCandidates, stillComparison } from './workbench-stills.js';
@@ -13,6 +13,32 @@ export { stillCandidates };
 function candidatesFor(d, target) {
   return d.videos.jobs.map(j => j.job_id === target?.job_id ? target : j)
     .filter(j => videoArtifactIndex(j) >= 0);
+}
+
+// 只读展示当前作业、当前版本和当前件的签字。单件结论不代表整组可采用。
+function describeReview(box, d, job, index, signed, first) {
+  if (!store.can('review:read')) {
+    box.hidden = true;
+    box.querySelector('b').textContent = box.querySelector('[data-take-note]').textContent = '';
+    for (const key of ['job', 'index', 'decision', 'relation']) delete box.dataset[key];
+    return;
+  }
+  const item = 'artifact:' + index;
+  const multi = mediaFiles(job).length > 1;
+  const anchor = multi || job.sign?.anchor === item ? item : 'artifact';
+  const sign = job.artifact_version && d.review.signs?.find(r =>
+    r.job_id === job.job_id && r.current === true && r.base_version === job.artifact_version && r.anchor === anchor);
+  const status = { approved: signed ? '已通过' : '通过，需复核', returned: '已退回', rejected: '已驳回' };
+  // 上传的第二版不一定是第一版的返工件。只有明确的作业关联才标来源。
+  const source = job.job_id === first.rework_of_job_id;
+  const label = box.closest('[data-pane]').dataset.pane === 'a' ? 'A 版' : source ? 'A 版返工来源' : '对照候选';
+  box.hidden = false;
+  Object.assign(box.dataset, { job: job.job_id, index, decision: sign?.decision || 'pending', relation: source ? 'source' : 'candidate' });
+  box.querySelector('b').textContent = label + ' #' + job.job_id + ' · 第 ' + (index + 1) + ' 件 · ' +
+    (status[sign?.decision] || '本件未签');
+  const note = box.querySelector('[data-take-note]');
+  note.textContent = sign?.note || '';
+  note.hidden = !sign?.note;
 }
 
 function historyControls(d) {
@@ -64,6 +90,7 @@ export function comparisonHtml(d, target) {
     </div>
     <div class="cut-inspect"><video id="sw-ab-vid-${side}" controls muted playsinline preload="none"
       src="${api.jobArtifactUrl(initial.job_id, videoArtifactIndex(initial))}"></video></div>
+    <div data-take-review hidden><b></b><span data-take-note></span></div>
     <details class="take-info"><summary></summary><div></div></details>
     <button type="button" class="btn sm" data-take-retry hidden>视频读取失败，重新加载</button>
     <div class="cut-row">
@@ -216,10 +243,15 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   };
   // 拖动剪点也会触发 paint。只在换片或元数据就绪时重建详情。
   function describeTake(s, job, signed) {
-    if (s.described === job && s.duration === s.total) return;
+    const first = sides[0].job;
+    const canRead = store.can('review:read');
+    if (s.described === job && s.duration === s.total && s.first === first && s.canRead === canRead) return;
     s.described = job;
     s.duration = s.total;
+    s.first = first;
+    s.canRead = canRead;
     const index = videoArtifactIndex(job);
+    describeReview(s.el.querySelector('[data-take-review]'), d, job, index, signed, first);
     const meta = s.el.querySelector('.take-info');
     const from = job.rework_of_job_id ? '返工自 #' + job.rework_of_job_id
       : job.retry_of_job_id ? '重试自 #' + job.retry_of_job_id : '';
@@ -232,6 +264,7 @@ export function bindComparison(root, d, target, signal, autoCompare) {
   }
   function paint() {
     if (signal.aborted || modal.hidden) return;
+    modal.dataset.comparesSource = String(Boolean(sides[1] && sides[0].job.rework_of_job_id === sides[1].job.job_id));
     for (const s of sides) {
       const picked = adopted?.job_id === s.job.job_id && adopted.artifact_index === videoArtifactIndex(s.job)
         && adopted.artifact_version === s.job.artifact_version && adopted.review_id === s.job.review_id;

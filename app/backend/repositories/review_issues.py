@@ -45,6 +45,15 @@ def _entries(project_id: int, job_id: int | None, *, episode_id: int | None = No
         return result
 
 
+def has_pending(project_id: int, job_id: int, base_version: str) -> bool:
+    """批签写事务内只核对本作业、本版的未解决问题，含已派发但未结案的标注。"""
+    with get_conn() as conn:
+        return conn.execute("""
+            SELECT 1 FROM review_issue
+            WHERE project_id=? AND job_id=? AND base_version=? AND resolved_at IS NULL
+            LIMIT 1""", (project_id, job_id, base_version)).fetchone() is not None
+
+
 def pending_by_media(project_id: int) -> list:
     """按原清单版本和文件计数。审核队列只查一次，失效的文件由调用者过滤。"""
     with get_conn() as conn:

@@ -30,6 +30,10 @@ export function flags(q) {
 }
 
 const PAGE = 40;
+// 与服务端 ReviewBatchIn 同一上限。只在本页明确勾选，不自动拆批或签字。
+export const REVIEW_BATCH_LIMIT = 50;
+export const batchCandidate = q => q.base_version && needsSign(q) && !q.stale && !q.block_reason
+  && !q.signatures.length && !q.pending_issues;
 
 function jobCard(q, selected, picked, badge, canSign) {
   return `<article class="rv-job" data-id="${q.job_id}" ${q.job_id === selected ? 'data-current' : ''}>
@@ -56,6 +60,11 @@ export function queueFilters() {
       <button class="btn sm" data-rq-episode aria-pressed="false" ${store.currentEpisodeId?'':'disabled'}>仅本集</button>
       <button class="btn sm ghost" data-rq-reset>重置</button>
     </div>
+    ${store.can('review:sign') ? `<div class="rq-mark">
+      <button class="btn sm" type="button" data-rq-mark disabled>勾选待签</button>
+      <span class="hint" data-rq-room role="status"></span>
+      <span data-rq-feedback role="alert" hidden></span>
+    </div>` : ''}
     <button class="btn sm ghost" type="button" data-rv-pinned hidden></button>
   </div>`;
 }
@@ -109,6 +118,8 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
   const prev = rail.querySelector('[data-rv-prev]');
   const next = rail.querySelector('[data-rv-next]');
   const pinned = rail.querySelector('[data-rv-pinned]');
+  const mark = rail.querySelector('[data-rq-mark]');
+  let candidates = [];
   const canSign = store.can('review:sign');
   const order = new Map(queue.map((q,i)=>[q,i]));
   const match = queue.map(q => [reviewWhere(q), q.episode_title, '#' + q.job_id, q.shot_seq + '镜',
@@ -148,6 +159,18 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
     const pages = Math.ceil(rows.length / PAGE);
     page = Math.max(0,Math.min(page ?? Math.floor(rows.indexOf(current) / PAGE),pages-1));
     const visible = list ? rows.slice(page*PAGE,(page+1)*PAGE) : rows;
+    if (mark) {
+      rail.querySelector('[data-rq-feedback]').hidden = true;
+      const eligible = visible.filter(q=>!picked.has(q.job_id) && batchCandidate(q));
+      const room = REVIEW_BATCH_LIMIT - picked.size;
+      candidates = eligible.slice(0, room);
+      mark.disabled = !candidates.length;
+      const scope = list ? '本页' : '筛选中';
+      mark.textContent = !room ? '本批已满' : !eligible.length ? '无可增选项'
+        : `勾选${scope}${eligible.length>room?'前':''}${candidates.length} 条待签`;
+      mark.title = '按队列顺序，只勾选当前范围中未签、无待解决问题且无需复核的作业。签字另行确认。';
+      rail.querySelector('[data-rq-room]').textContent = `待选 ${eligible.length} 条 · 本批剩余 ${room} / ${REVIEW_BATCH_LIMIT}`;
+    }
     const back = root.querySelector('[data-rq-back]');
     if (back) back.onclick=()=>{
       search.focus({preventScroll:true});
@@ -194,7 +217,11 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
     }
     if (table) {
       const shown = new Set([...keep,...visible].map(q=>q.job_id));
-      for (const [id,tr] of tableRows) tr.hidden=!shown.has(id);
+      for (const [id,tr] of tableRows) {
+        tr.hidden=!shown.has(id);
+        const box = tr.querySelector('[data-pick]');
+        if (box) box.checked=picked.has(id);
+      }
       table.parentElement.hidden = !shown.size;
     } else {
       list.innerHTML = [...keep,...visible].map(q=>jobCard(q,selected,picked,badge,canSign)).join('');
@@ -242,5 +269,6 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
     apply(position.page);
   }
   update.sync = () => apply(position.page);
+  update.candidates = () => candidates;
   return update;
 }

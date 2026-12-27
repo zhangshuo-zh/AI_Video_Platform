@@ -11,7 +11,8 @@
    这里存的是"你看过哪几项、分别判了什么"；清单和签字绑**同一个** `base_version`，
    产物一换两者一起失配，不会出现"清单是新的、结论是旧的"。
 2. **自动项不入库**。文件在不在、时长对不对、源版本变没变——每次都从
-   `jobfiles` / `composition.validators.inspect` / `services.job_source_stale` 现算。
+   `jobfiles` / `composition.validators` / `services.job_source_stale` 现算。
+   必看项未齐时，小型单件导入视频只有在逐次强读摘要并匹配原件后才可复用探测结果。
    存下来就是养第二份事实，而它一定会过期。
 3. **判据只有一条新增**：`通过` 要求人工清单的必选项都有结论。
    这是 §8 的本意（不许没看就盖章）；但**驳回永远不需要先填清单**——
@@ -80,10 +81,32 @@ STATE_LABELS = {"pass": "合格", "issue": "不合格", "na": "不适用"}
 DURATION_TOLERANCE = 0.25
 # 小于这个字节数的视频／图像基本是坏文件（纯色 1 秒 mp4 也有几十 KB）。
 MIN_ARTIFACT_BYTES = 1024
+# 控制待审阶段额外的全文件读取量。较大片段仍按原流程直接调用 ffprobe。
+MAX_PENDING_PROBE_BYTES = 8 * 1024 * 1024
+
+
+def _inspect_pending(job, target):
+    """人工项未齐时，仅对导入时已经解码的单件 MP4 原件复用媒体元数据。"""
+    from artifact_fingerprint import original_matches
+    from file_state import file_sha256, unchanged
+
+    if (job["capability"] != "video" or "provider_code" not in job.keys()
+            or job["provider_code"] != "local-import" or target.name != "original.mp4"):
+        return validators.inspect(target)
+    before = target.stat()
+    if before.st_size > MAX_PENDING_PROBE_BYTES:
+        return validators.inspect(target)
+    digest = file_sha256(target, verify=True)
+    if not original_matches(job, digest, 0):
+        return validators.inspect(target)
+    info = validators.inspect_bound(target, digest)
+    if not unchanged(before, target.stat()):
+        raise validators.MediaInvalid("核对时文件已变更")
+    return info
 
 
 def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict],
-                artifact_index: int | None = None) -> list[dict]:
+                artifact_index: int | None = None, *, incomplete: bool = False) -> list[dict]:
     """自动项：每次现算，一条都不入库。"""
     import services
 
@@ -125,7 +148,10 @@ def _auto_items(job, shot, clips, stale: bool, checked_exists: list[dict],
             target = jobfiles.resolve_artifact(target_item["path"])
             if target is None:
                 raise validators.MediaInvalid("产物文件已不在磁盘上")
-            info = validators.inspect(target)
+            if incomplete and artifact_index is None and len(artifacts) == 1:
+                info = _inspect_pending(job, target)
+            else:
+                info = validators.inspect(target)
         except (validators.MediaInvalid, OSError, ValueError) as exc:                      # 读不出来就是不合格，别猜
             items.append({"code": "media.readable", "level": "block",
                           "label": "媒体读得出来",
@@ -182,9 +208,7 @@ def checklist(job, *, shot=None, clips=None, stale: bool = False,
     clips = clips or []
     items = HUMAN_ITEMS.get(job["capability"], [])
     version = services.artifact_version(job) if job["status"] == "succeeded" else ""
-    auto = _auto_items(job, shot, clips, stale, artifacts or [], artifact_index)
     checks = {code: row for code, row in checks.items() if row.get("base_version") == version}
-    blocking = [i for i in auto if i["level"] == "block"]
 
     human: list[dict] = []
     missing: list[str] = []
@@ -207,6 +231,9 @@ def checklist(job, *, shot=None, clips=None, stale: bool = False,
                       "checked_at": (stored or {}).get("checked_at") or "",
                       "checked_by": (stored or {}).get("checked_by_name") or ""})
 
+    # 同一份缺项列表决定能否复用探测和能否签字。清单一旦齐全就重新现场探测。
+    auto = _auto_items(job, shot, clips, stale, artifacts or [], artifact_index, incomplete=bool(missing))
+    blocking = [i for i in auto if i["level"] == "block"]
     issues = [h["code"] for h in human if h["state"] == "issue"]
     decision = "可签字" if not blocking and not missing else (
         "先补清单" if missing and not blocking else "有阻塞项")

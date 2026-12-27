@@ -153,7 +153,7 @@ def job_review_batch_view(payload: ReviewBatchIn,
         job = _job(int(one.job_id), user, "write")
         return services.job_review_sign(
             job, ReviewSignIn(anchor=one.anchor, decision=payload.decision, base_version=one.base_version,
-                              note=payload.note), user, require_checklist=True)
+                              note=payload.note), user, require_checklist=True, pending_only=one.pending_only)
 
     return services.job_review_batch(payload.items, payload.decision,
                                      payload.note, user, sign_one)

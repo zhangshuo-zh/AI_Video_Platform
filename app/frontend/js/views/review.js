@@ -1,6 +1,6 @@
 import { reviewWallButton, bindReviewWall } from '../review-wall.js';
 import { localPosition, preparation } from '../workspace/preparation.js';
-import { bindReviewRail, flags, needsSign, preferredJob, queueFilters, reviewDesk, reviewNavigator, reviewWhere } from '../workspace/review-desk.js';
+import { batchCandidate, bindReviewRail, flags, needsSign, preferredJob, queueFilters, reviewDesk, reviewNavigator, reviewWhere, REVIEW_BATCH_LIMIT } from '../workspace/review-desk.js';
 import { bindReviewStage, reviewStage } from '../workspace/review-stage.js';
 import { sectionTabs } from '../ui/section-tabs.js';
 import { bindSelectionTools, selectionTools } from '../ui/selection-tools.js';
@@ -34,9 +34,8 @@ import { frameUrl } from '../ui/media-url.js';
 import { takeFrame } from '../take.js';
 
 let openDocId = null;
-// 批量签字的选中集：只活在这一页，换项目就清空——
-// 选中的是「这一屏的这几条」，不是一次跨页的授权
-let picked = new Map();
+// 筛选或翻页保留已见的作业与版本。快捷增选还须在签字时满足「待签」条件。
+const picked = new Map();
 let pickedNote = '';
 let pickedProject;
 let batchRefresh;
@@ -46,6 +45,21 @@ let signNote = '';
 let selectedFile = null;
 const fileNotes = new Map();
 let reviewOwner;
+
+// 保留同一张 Map 给筛选、分页和工具栏，确保写入只使用勾选时见到的版本。
+function checkSelection(queue, requested) {
+  const pickedBefore = requested.size;
+  picked.clear();
+  for (const q of queue) {
+    const item = requested.get(q.job_id);
+    if (!item || !q.base_version || item.version !== q.base_version
+        || item.shot !== q.shot_id || item.episode !== q.episode_id) continue;
+    if (item.pendingOnly && !batchCandidate(q)) continue;
+    picked.set(q.job_id, item);
+  }
+  if (!picked.size || picked.size < pickedBefore) pickedNote = '';
+  return picked.size < pickedBefore;
+}
 
 // 签字后要重新拉队列。回执跟随这次刷新展示，不能写到即将卸载的列表里。
 function batchReceipt(out) {
@@ -196,20 +210,15 @@ export default {
     const linkedJobId = Number(getParam('review')) || (desktop && preferredJob(queue)) || null;
     if (openJobId !== linkedJobId) selectedFile = null;
     openJobId = linkedJobId;
-    // 选中的作业一不在这一屏就丢掉：批量签的是「这一批看得见的」，
-    // 留着跨项目、跨筛选的幽灵条目会在下一次点「批量通过」时打到不该打的作业
+    // 跨筛选保留的勾选在列表中置顶。切项目、撤权、版本变化均不可沿用。
     const canSign = store.can('review:sign');
     if (pickedProject !== project.id || !canSign) {
       picked.clear();
       batchRefresh = null;
     }
     pickedProject = project.id;
-    const pickedBefore = picked.size;
-    picked = new Map(queue.filter(q => q.base_version && picked.get(q.job_id) === q.base_version)
-      .map(q => [q.job_id, q.base_version]));
-    // 批量备注只随这一批的显式增减保留，版本校验剔除作业后要求重新确认。
-    if (!picked.size || picked.size < pickedBefore) pickedNote = '';
-    const bulk = `${batchReceipt(batchRefresh?.response)}${canSign && picked.size ? `<div class="row u-gap-8 u-my-8 review-batch-actions selection-tools">
+    const changed = checkSelection(queue, new Map(picked));
+    const bulk = `${batchReceipt(batchRefresh?.response)}${canSign ? `<template data-rq-tools><div class="row u-gap-8 u-my-8 review-batch-actions selection-tools">
           <span class="chip plain" role="status">已选 ${picked.size} 条</span>
           ${desktop ? '' : selectionTools('review-batch-fields', '批量签字')}
           <div class="selection-fields" id="review-batch-fields">
@@ -220,8 +229,8 @@ export default {
             <span class="t-desc">批量签整条作业。通过前逐条核对人工质量清单。未完成的作业不会通过，回执会列出原因。</span>
           </div>
           <button class="btn sm ghost" data-batch="clear" aria-label="清空批量选择">清空<span>选择</span></button>
-        </div>` : ''}
-        ${picked.size < pickedBefore ? '<p class="bar warn">清单或文件发生变化，已取消勾选受影响的作业，请重新核对。</p>' : ''}`;
+        </div></template>` : ''}
+        ${changed || batchRefresh?.changed ? '<p class="bar warn">清单、签字或文件发生变化，已取消勾选受影响的作业，请重新核对。</p>' : ''}`;
     if (desktop) return reviewDesk(queue,openJobId,bulk);
     const pending = queue.filter(needsSign).length;
 
@@ -451,10 +460,21 @@ export default {
     const episode = store.currentEpisodeId;
     const generation = store.contextGeneration;
     const identities = root.querySelectorAll(`.finish-identity[data-episode-key="${episode}"]:not([data-shot-key=""])`);
-    if (episode && identities.length && identities.length <= 96 && store.can('doc:read')) {
+    if (episode && identities.length && store.can('doc:read')) {
       api.shots(episode, { signal }).then(shots => {
         if (!current() || generation !== store.contextGeneration || episode !== store.currentEpisodeId || !store.can('doc:read')) return;
         const byId = new Map(shots.filter(s => s.episode_id === episode).map(s => [s.id, s]));
+        // 所有可见的同集镜头都可查摘要。长清单只在参考图接近视口时才创建图片。
+        const images = identities.length > 96 && window.IntersectionObserver ? new IntersectionObserver(entries=>{
+          for (const {target,isIntersecting} of entries) {
+            if (!isIntersecting) continue;
+            images.unobserve(target);
+            if (current() && target.isConnected && generation===store.contextGeneration
+                && episode===store.currentEpisodeId && store.can('doc:read'))
+              takeFrame(target, {url:target.dataset.src}, '分镜首帧参考');
+          }
+        }, {rootMargin:'350px'}) : null;
+        if (images) signal.addEventListener('abort',()=>images.disconnect(),{once:true});
         for (const node of identities) {
           const shot = byId.get(Number(node.dataset.shotKey));
           if (!shot || shot.seq !== Number(node.dataset.seq) || !node.isConnected) continue;
@@ -468,12 +488,17 @@ export default {
           ref.className = 'finish-reference';
           ref.textContent = '首帧参考';
           node.prepend(ref);
-          takeFrame(ref, {url}, '分镜首帧参考');
+          if (images) {
+            ref.dataset.src = url;
+            images.observe(ref);
+          } else takeFrame(ref, {url}, '分镜首帧参考');
         }
       }, () => {}); // 无分镜权限或读取失败时保留服务端队列原始标识。
     }
-    const batchBar = root.querySelector('.review-batch-actions');
-    if (!desktop) bindSelectionTools(batchBar, root.querySelector('[data-records=jobs]'), '[data-pick]', signal);
+    const slot = root.querySelector('[data-rq-tools]');
+    const batchBar = slot?.content.firstElementChild;
+    if (picked.size && batchBar) slot.after(batchBar);
+    const collapse = !desktop && bindSelectionTools(batchBar, root.querySelector('[data-records=jobs]'), '[data-pick]', signal);
     const batchRerender = batchRefresh;
     batchRefresh = null;
     const receipt = root.querySelector('.selection-receipt');
@@ -483,6 +508,13 @@ export default {
     });
     const queue = reviewQueue;
     const updateQueue = bindReviewRail(root,queue,picked,openJobId,jobBadge);
+    // 连续警告堆在屏顶会遮住批签按钮。就地说明原因，保留当前预览与选择。
+    function warnSelection(text) {
+      const feedback = root.querySelector('[data-rq-feedback]');
+      if (!feedback) return;
+      feedback.textContent = text;
+      feedback.hidden = false;
+    }
     const work = root.querySelector('#review-issue-work');
     const openWork = (issueId) => openIssueWork(root, { episodeId: Number(work?.dataset.episode), issueId, signal,
       onChange: (id,next) => {
@@ -496,35 +528,83 @@ export default {
     });
     root.addEventListener('click', event => {
       if ((saving() || issues?.hasDraft()) &&
-          event.target.closest('[data-pick],[data-batch],[data-open-job],[data-goto-shot],[data-rq-hop],[data-rq-job],[data-rq-shot],[data-rq-retry],[data-return-composition],[data-go-delivery],[data-jsign],#review-issue-work')) {
-        window.dispatchEvent(new CustomEvent('app:toast', {detail:{kind:'warn',text:saving()?'正在保存，请稍候。':'请先保存或取消当前批注。'}}));
+          event.target.closest('[data-pick],[data-rq-mark],[data-batch],[data-open-job],[data-goto-shot],[data-rq-hop],[data-rq-job],[data-rq-shot],[data-rq-retry],[data-return-composition],[data-go-delivery],[data-jsign],#review-issue-work')) {
+        if (slot?.hasAttribute('data-rq-verifying')) warnSelection('正在核对待签范围，请稍候。');
+        else window.dispatchEvent(new CustomEvent('app:toast', {detail:{kind:'warn',text:saving()?'正在保存，请稍候。':'请先保存或取消当前批注。'}}));
         event.preventDefault();
         event.stopPropagation();
       }
     }, {capture:true,signal});
+    function syncSelection() {
+      receipt?.remove();
+      batchBar.querySelector('[data-selection-error]')?.remove();
+      if (collapse) collapse();
+      if (!picked.size) pickedNote = '';
+      batchBar.querySelector('#batch-review-note').value = pickedNote;
+      batchBar.querySelector('.chip').textContent = `已选 ${picked.size} 条`;
+      if (picked.size && !batchBar.isConnected) slot.after(batchBar);
+      if (!picked.size) batchBar.remove();
+      updateQueue?.sync();
+    }
+    async function addSelection(rows, group) {
+      if (!batchBar || !rows.length || saving() || issues?.hasDraft() || !maySign()) return;
+      const next = new Map(picked);
+      for (const row of rows) next.set(row.job_id, {
+        version: row.base_version, shot: row.shot_id, episode: row.episode_id, pendingOnly: group,
+      });
+      if (next.size>REVIEW_BATCH_LIMIT) return warnSelection('每批最多 50 条，请先处理或取消部分勾选。');
+      // 一次增选只回读一次，沿用原来的版本检验，不重挂播放器或重置批注时间。
+      batchSigning = true;
+      slot.dataset.rqVerifying = '';
+      try {
+        const fresh = await api.jobReviews(project,{signal});
+        if (!maySign() || !slot.isConnected || issues?.hasDraft()) return;
+        if (group) {
+          const visible = updateQueue.candidates();
+          if (visible.length!==rows.length || rows.some((row,i)=>row!==visible[i]))
+            return warnSelection('当前待签范围已变化，请核对后重新勾选。');
+        }
+        if (checkSelection(fresh, next)) {
+          batchRefresh = {detail:openJobId,changed:true};
+          return refresh();
+        }
+        syncSelection();
+      } catch (error) {
+        if (maySign()) warnSelection('未能核对作业版本，本次未增选。请刷新后重试。');
+      } finally {
+        delete slot.dataset.rqVerifying;
+        batchSigning = false;
+      }
+    }
+    root.querySelector('[data-rq-mark]')?.addEventListener('click',()=>addSelection(updateQueue.candidates(), true),{signal});
     root.addEventListener('change', event => {
       const box = event.target.closest('[data-pick]');
-      if (!box || saving() || !maySign()) return;
+      if (!box) return;
       const id = Number(box.dataset.pick);
-      if (box.checked) picked.set(id, box.dataset.version); else picked.delete(id);
-      if (!picked.size) pickedNote = '';
-      batchRefresh = { detail: openJobId };
-      refresh();
+      const checked = box.checked;
+      box.checked = picked.has(id);
+      if (!batchBar || saving() || !maySign() || issues?.hasDraft()) return;
+      if (!checked) {
+        picked.delete(id);
+        return syncSelection();
+      }
+      const row = queue.find(q=>q.job_id===id && q.base_version && q.base_version===box.dataset.version);
+      if (row) addSelection([row], false);
     }, {signal});
-    const batchControls = root.querySelectorAll('[data-batch], [data-pick], #batch-review-note, .selection-toggle, .selection-jump');
-    root.querySelectorAll('[data-batch]').forEach((btn) => {
+    batchBar?.querySelectorAll('[data-batch]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (saving() || !maySign()) return;
         const action = btn.dataset.batch;
         if (action === 'clear') {
           picked.clear();
-          pickedNote = '';
-          batchRefresh = { detail: openJobId };
-          return refresh();
+          return syncSelection();
         }
-        const items = [...picked].map(([job_id, base_version]) => ({ job_id, base_version }));
-        if (!items.length) return;
+        const items = [...picked].map(([job_id, item]) => ({
+          job_id, base_version: item.version, ...(item.pendingOnly ? { pending_only: true } : {}),
+        }));
+        if (!items.length || items.length>REVIEW_BATCH_LIMIT) return;
         batchSigning = true;
+        const batchControls = root.querySelectorAll('[data-batch], [data-pick], #batch-review-note, .selection-toggle, .selection-jump');
         const enabled = [...batchControls].filter(el => !el.disabled);
         enabled.forEach(el => { el.disabled = true; });
         let out = null, err = null;

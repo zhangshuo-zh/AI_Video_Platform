@@ -382,7 +382,9 @@ function nextBatchVideo(batch, d, target) {
 
 /** ⑦ 审核这一段：待签作业、就地签字、以及共用的质量清单面板。 */
 function reviewBlock(d, target, checklist, missing, comparisons) {
-  const next = nextBatchVideo(getShotEntry()?.batchReview, d, target);
+  const batch = getShotEntry()?.batchReview;
+  const next = nextBatchVideo(batch, d, target);
+  const position = batchPosition(batch, d, target);
   const candidates = [...d.videos.jobs, ...d.keyframes.jobs].filter((job) => job.status === 'succeeded');
   const note = target && store.can('review:sign') ? shotDraft(store.user?.id, d, target).read() || '' : '';
   const canSign = store.can('review:sign');
@@ -437,8 +439,13 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
           <button class="btn sm primary" data-jsign="approved" ${checklist?.can_approve ? '' : 'disabled'}>通过</button>
           <button class="btn sm" data-jsign="returned">退回</button>
           <button class="btn sm danger" data-jsign="rejected">驳回</button>
-          ${next ? `<button type="button" class="btn sm" id="sw-approve-next" ${checklist?.can_approve ? '' : 'disabled'}>
-            通过本镜，继续审第 ${next.seq} 镜 →</button>` : ''}
+          ${position >= 0 ? `<div class="sd-batch-step">
+            <span class="hint">本批位置 ${position + 1} / ${batch.rows.length}${next ? ' · 只签当前镜' : ''}</span>
+            ${next ? `<button type="button" class="btn sm" id="sw-approve-next" ${checklist?.can_approve ? '' : 'disabled'}>
+              通过，审第 ${next.seq} 镜 →</button>
+              <button type="button" class="btn sm" id="sw-return-next" disabled
+                title="核对必看项并填写退回意见后，退回本镜并继续">退回，审第 ${next.seq} 镜 →</button>` : ''}
+          </div>` : ''}
         </div>`
         : '<p class="hint">当前账号可查看版本，无签字权限。</p>'}
       </div>
@@ -891,7 +898,7 @@ export default {
         return false;
       }
       note.setRangeText(mark, 0, 0, 'end');
-      saveDraft();
+      note.dispatchEvent(new Event('input', { bubbles: true }));
       note.focus();
       return true;
     };
@@ -907,6 +914,12 @@ export default {
     // 只刷新清单，播放位置、未提交意见和正在标记的区间都属于当前版本。
     const checks = reviewHost?.querySelector('#sw-checks');
     const advance = reviewHost?.querySelector('#sw-approve-next');
+    const returnNext = reviewHost?.querySelector('#sw-return-next');
+    const syncReturn = () => {
+      if (returnNext) returnNext.disabled = advance.disabled || !note.value.trim();
+    };
+    note?.addEventListener('input', syncReturn);
+    syncReturn();
     bindScreen(reviewHost, signal);
     locateUnchecked(checks, cl);
     const syncExplanations = bindChecklistNotes(checks);
@@ -933,14 +946,16 @@ export default {
       if (passedOpen && checks.querySelector('.sd-passed')) checks.querySelector('.sd-passed').open = true;
       reviewHost.querySelector('[data-jsign=approved]').disabled = !next.can_approve;
       if (advance) advance.disabled = !next.can_approve;
+      syncReturn();
       if (focus) [...checks.querySelectorAll('[data-check]')]
         .find((b) => b.dataset.check === check && b.dataset.state === state)?.focus({ preventScroll: true });
     });
-    advance?.addEventListener('click', async () => {
+    async function signAndContinue(button, decision) {
       const batchReview = entry.batchReview;
       const next = nextBatchVideo(batchReview, currentShotData, reviewTarget);
       const here = navigationCheckpoint();
-      if (!next || !here() || !current() || !canLeaveReview() || advance.disabled
+      if (!next || !here() || !current() || !canLeaveReview() || button.disabled || advance.disabled
+          || (decision === 'returned' && !note.value.trim())
           || reviewHost.querySelector('[data-jsign=approved]').disabled) return;
       saving = true;
       reviewHost.inert = true;
@@ -950,17 +965,22 @@ export default {
         const ok = await run('签字', async () => {
           receipt = await api.jobReviewSign(jobId, {
             base_version: reviewTarget.artifact_version, anchor: reviewTarget.anchor,
-            decision: 'approved', note: signingNote.trim(),
+            decision, note: signingNote.trim(),
           });
-        }, { btn: advance });
+        }, { btn: button });
         if (!here() || !current() || getShotEntry()?.batchReview !== batchReview
             || nextBatchVideo(batchReview, currentShotData, reviewTarget) !== next) return;
         // 只信本镜本版的明确回执。已签不代表已覆盖手动采用，也不能代签下一镜。
+        // 整条退回必有阻塞提示。只接受同一媒体上唯一的退回签字，冲突时停在本镜。
+        const validDecision = decision === 'approved'
+          ? receipt?.whole_approved === true && !receipt.block_reason
+          : receipt?.whole_approved === false && receipt.media_index === videoArtifactIndex(reviewTarget)
+            && receipt.signatures?.length === 1 && receipt.counts?.returned === 1;
         if (!ok || receipt?.project_id !== projectId || receipt.episode_id !== episodeId
             || receipt.shot_id !== currentShotData.shot_id || receipt.job_id !== jobId
-            || receipt.base_version !== reviewTarget.artifact_version || receipt.block_reason
-            || !receipt.whole_approved || !Array.isArray(receipt.signatures) || !receipt.signatures.some(s => s?.anchor === reviewTarget.anchor
-              && s.decision === 'approved' && s.note === signingNote.trim())) {
+            || receipt.base_version !== reviewTarget.artifact_version || !validDecision
+            || !Array.isArray(receipt.signatures) || !receipt.signatures.some(s => s?.anchor === reviewTarget.anchor
+              && s.decision === decision && s.note === signingNote.trim())) {
           if (ok) shotToast('签字结果与本镜不一致，请重新核对。');
           // 回执丢失时签字可能已经写入，只重读当前镜，不重发写入。
           await renderView('shot');
@@ -975,7 +995,9 @@ export default {
         saving = false;
         reviewHost.inert = false;
       }
-    });
+    }
+    advance?.addEventListener('click', () => signAndContinue(advance, 'approved'));
+    returnNext?.addEventListener('click', () => signAndContinue(returnNext, 'returned'));
     reviewHost?.querySelectorAll('[data-jsign]').forEach((b) => b.addEventListener('click', async () => {
       if (!current() || !canLeaveReview()) return;
       saving = true;

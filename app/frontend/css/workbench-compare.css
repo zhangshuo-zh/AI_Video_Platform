@@ -43,6 +43,8 @@
 #sw-ab-modal .wb-ab-pane {
   align-content:start;
   grid-template-columns:minmax(0,1fr);
+  /* 一边多一行退回意见时，左右版本详情与剪辑操作仍对齐。 */
+  grid-template-rows:auto auto 1fr;
   gap:5px;
   padding:8px;
 }
@@ -54,6 +56,24 @@
   white-space:nowrap;
 }
 #sw-ab-modal .take-signed[data-cut-label] {color:var(--ok);background:var(--ok-soft)}
+#sw-ab-modal [data-take-review] {
+  font-size:12px;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+  color:var(--ink-2);
+}
+#sw-ab-modal [data-take-review]:is([data-decision=returned],[data-decision=rejected]) {
+  border-inline-start:3px solid var(--warn);
+  padding-inline-start:8px;
+}
+#sw-ab-modal [data-take-note]:not([hidden]) {
+  display:block;
+  white-space:pre-wrap;
+  max-height:5.5em;
+  overflow:auto;
+  color:var(--ink);
+  font-size:13px;
+}
 #sw-ab-modal .take-info {
   font-size:12px;
   color:var(--ink-2);
