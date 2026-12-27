@@ -15,6 +15,7 @@ SCRIPT = (
 window.hit=s=>q(s).click();
 window.set=(s,v)=>{const el=q(s); el.value=v; el.dispatchEvent(new Event(el.matches('textarea')?'input':'change',{bubbles:true}))};
 window.agPosts=[]; window.cgPosts=[]; window.imports=[]; window.blocked=[];
+window.projectVisits=[];
 window.routes=0; window.models=0; window.sim=''; window.draft=null;
 const pass=window.fetch;
 const prefix='/api/agent/chatgpt/';
@@ -26,6 +27,10 @@ const fail=message=>Response.json({detail:message},{status:409});
 window.fetch=async function(u,opt={}){
   const url=new URL(u.url||u,location), path=url.pathname, method=opt.method||'GET';
   if(url.origin!==location.origin){blocked.push('外部地址');throw Error('禁止外连')}
+  if(method==='POST' && path===projectVisits[0]){
+    projectVisits.shift();
+    return pass.apply(this,arguments);
+  }
   if(path==='/api/agent/plan-options'){
     routes++;
     const local={ok:true,model:'本地测试模型',backend:'local',data_out:'不外发'};
@@ -64,6 +69,7 @@ window.fetch=async function(u,opt={}){
 
 
 def visit(c, name):
+    clear = c.cmd("Page.addScriptToEvaluateOnNewDocument", source="sessionStorage.clear()")
     c.cmd("Page.navigate", url=bc.BASE + f"/?editor={name}#agents/0")
     assert bc.wait_for(
         c,
@@ -71,6 +77,104 @@ def visit(c, name):
         q('[data-cg-account]')?.textContent.includes('测试用户')""",
         timeout=15,
     ), c.eval("[document.body.innerText.slice(-350),__errs]")
+    c.cmd("Page.removeScriptToEvaluateOnNewDocument", identifier=clear["identifier"])
+
+
+def replan_samples(token, project, first, second):
+    import config
+    from repositories.agents import agent_runs
+
+    assert config.DB_PATH.resolve().is_relative_to(bc.mc.TMP.resolve())
+    other = bc.api("/api/projects", token, "POST", {"name": "其他作品"})["id"]
+    rows = []
+    for pid, eid in [(project, first), (project, first), (project, second), (other, None)]:
+        rid = agent_runs.create({
+            "project_id": pid, "episode_id": eid, "goal": "同名任务复查",
+            "created_by": bc.mc._admin_id(),
+        })["id"]
+        agent_runs.set_plan_status(rid, "failed")
+        agent_runs.finish(rid)
+        rows.append(rid)
+    return rows, other
+
+
+def replan_drafts(c, samples, pid):
+    (a, b, second, foreign), other = samples
+    js = c.eval
+
+    def check(name, expr):
+        assert js(f"Boolean({expr})"), (name, expr, js("[location.hash,__errs,blocked]"))
+        print("通过 ·", name, flush=True)
+
+    def open_run(rid, project=pid):
+        js(f"""(async()=>{{
+          if(q('#ag-modal'))hit('[data-ag-close]');
+          const {{gotoEntry}}=await import('/js/goto.js');
+          return gotoEntry({{module:'agents',sub:0,param:{rid},project_id:{project},switchProject:true}});
+        }})()""")
+        selector = f'#ag-run-detail[data-run-id="{rid}"] [data-ag-replan]'
+        assert bc.wait_for(c, f"!!q('{selector}')") is True, selector
+        js(f"hit('{selector}')")
+        assert bc.wait_for(c, "!!q('#ag-goal') && !q('[data-ag-submit]').disabled") is True
+
+    def resume():
+        js("hit('#ag-modal [data-draft-action=resume]')")
+        assert bc.wait_for(c, "!q('[data-ag-submit]').disabled") is True
+
+    open_run(a)
+    js("set('#ag-goal','任务甲未提交草稿');set('#ag-ep',ep2);set('#ag-valid','1600')")
+    assert bc.wait_for(c, "!q('[data-ag-submit]').disabled") is True
+    js("hit('#ag-cloud')")
+    open_run(b)
+    check("同集同名任务独立草稿", "!q('#ag-modal .draft-offer') && +q('#ag-ep').value===ep1")
+    js("set('#ag-goal','任务乙单独保留')")
+    open_run(second)
+    check("重新规划不串其他集", "!q('#ag-modal .draft-offer') && +q('#ag-ep').value===ep2")
+    js(f"projectVisits=['/api/projects/{other}/open','/api/projects/{pid}/open']")
+    open_run(foreign, other)
+    check("重新规划不串其他项目", "!q('#ag-modal .draft-offer') && !q('#ag-ep').value")
+    open_run(a)
+    resume()
+    check(
+        "跨项目往返恢复甲的目标与有效期，重新授权",
+        f"""q('#ag-title').textContent.includes('任务 #{a}') && q('#ag-goal').value==='任务甲未提交草稿'
+        && +q('#ag-ep').value===ep2 && q('#ag-valid').value==='1600' && !q('#ag-cloud').checked""",
+    )
+    open_run(b)
+    resume()
+    check("乙的目标未被甲覆盖", "q('#ag-goal').value==='任务乙单独保留' && +q('#ag-ep').value===ep1")
+    js("""(async()=>{
+        const {store}=await import('/js/store.js'), {tabDraft}=await import('/js/studio/drafts.js');
+        window.oldRun=tabDraft('agent-goal',store.currentId,String(ep2),'replan');
+        oldRun.write({'ag-goal':'旧版重新规划草稿',episode:String(ep1),valid:'1600'});
+    })()""")
+    open_run(second)
+    check(
+        "旧版重新规划明确提示来源不明且不自动填入",
+        """q('#ag-modal .draft-offer')?.textContent.includes('来源任务不明')
+        && q('#ag-goal').value==='同名任务复查' && +q('#ag-ep').value===ep2 && oldRun.read()""",
+    )
+    js("hit('#ag-cloud')")
+    resume()
+    check(
+        "主动恢复旧版重新规划，撤销旧授权",
+        """q('#ag-goal').value==='旧版重新规划草稿' && +q('#ag-ep').value===ep1
+        && q('#ag-valid').value==='1600' && !q('#ag-cloud').checked && !oldRun.read()""",
+    )
+    check("恢复不发起任务", "!projectVisits.length && !agPosts.length && !blocked.length && !__errs.length")
+    js("hit('[data-ag-close]')")
+    before = js("performance.timeOrigin")
+    c.cmd("Page.reload", ignoreCache=True)
+    bc.mc.wait_document(c, "agents", f'#ag-run-detail[data-run-id="{second}"] [data-ag-replan]', before)
+    js("hit('[data-ag-replan]')")
+    assert bc.wait_for(c, "!!q('#ag-modal [data-draft-action=resume]')") is True
+    check("重载后仅提供已迁移的本任务草稿", "!q('.draft-offer').innerText.includes('来源任务不明')")
+    resume()
+    check(
+        "重载后保留迁移内容与分集",
+        """q('#ag-goal').value==='旧版重新规划草稿' && +q('#ag-ep').value===ep1
+        && !q('#ag-cloud').checked && !agPosts.length && !blocked.length && !__errs.length""",
+    )
 
 
 def exercise(c):
@@ -259,6 +363,8 @@ MUTATIONS = [
     ("chatgpt-plan", " || consentFor !== target()", "", "未经 change 事件回填的模型也须重新授权"),
     ("chatgpt-plan", " || out.project_id !== projectId", "", "不导入项目不匹配的草案"),
     ("chatgpt-plan", "out.request_id !== id || ", "", "不导入请求编号不匹配的草案"),
+    ("agent-editor", "id: `replan-${run}`", "id: 'replan'", "同集同名任务独立草稿"),
+    ("agent-editor", "if (replan) restoreScope(previous);", "", "主动恢复旧版重新规划，撤销旧授权"),
 ]
 
 
@@ -272,10 +378,11 @@ def main(mutations):
                 bc.api(f"/api/projects/{pid}/episodes", token, "POST", {"title": name})["id"]
                 for name in ("书房", "海边")
             ]
+            samples = replan_samples(token, pid, ep1, ep2)
             bc.api("/api/context", token, "PUT", {"project_id": pid, "episode_id": ep1})
             c.cmd(
                 "Page.addScriptToEvaluateOnNewDocument",
-                source=f"sessionStorage.clear();window.ep1={ep1};window.ep2={ep2};",
+                source=f"window.ep1={ep1};window.ep2={ep2};",
             )
             c.cmd("Network.setCacheDisabled", cacheDisabled=True)
             for n, (file, needle, change, target) in enumerate(MUTATIONS if mutations else []):
@@ -287,6 +394,8 @@ def main(mutations):
                     bc.viewport(c, 1440, 900)
                     visit(c, f"mutate{n}")
                     exercise(c)
+                    visit(c, f"replan{n}")
+                    replan_drafts(c, samples, pid)
                 except AssertionError as e:
                     if e.args[0][0] != target:
                         raise
@@ -298,6 +407,8 @@ def main(mutations):
             bc.viewport(c, 1440, 900)
             visit(c, "normal")
             exercise(c)
+            visit(c, "replan")
+            replan_drafts(c, samples, pid)
             print("编排与草案隔离回归通过")
 
 

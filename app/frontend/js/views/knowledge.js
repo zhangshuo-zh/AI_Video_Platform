@@ -15,6 +15,7 @@ import { api } from '../api.js';
 import { MODULES } from '../modules.js';
 import { currentSubTab } from '../navstate.js';
 import { gotoEntry } from '../goto.js';
+import { refreshView } from '../router.js';
 import { store } from '../store.js';
 import { bindRetryButtons, bindSubChips, subChipRow, confirmDanger, emptyBox, errorBox, escapeHtml, run } from '../util.js';
 
@@ -64,7 +65,7 @@ function affixCard(a, canWrite) {
       </div>
       ${canWrite ? `<div class="actions">
         <button class="btn sm" type="button" data-affix-toggle-default="${a.id}">
-          ${a.is_default ? '取消默认' : '设为默认'}
+          ${editingAffix === a.id ? '在编辑区设置默认' : a.is_default ? '取消默认' : '设为默认'}
         </button>
         <button class="btn sm" type="button" data-affix-edit="${a.id}">编辑</button>
         <button class="btn sm danger" type="button" data-affix-del="${a.id}">删除</button>
@@ -279,6 +280,29 @@ export default {
 
     const form = root.querySelector('#kn-affix-form');
     let text, submitting = false;
+    // 卡片和表单均会写入整条词缀并重绘同一清单。重读完成前，旧卡片不能再提交。
+    async function changeAffix(action) {
+      if (submitting || !form || !alive() || !store.can('asset:write')) return;
+      const controls = [...root.querySelectorAll(
+        '#kn-affix-save, #kn-affix-cancel, [data-affix-card] button',
+      )].filter(el => !el.disabled);
+      submitting = true;
+      try {
+        controls.forEach(el => { el.disabled = true; });
+        if (!await action() || !alive()) return;
+        form.inert = true;
+        await refreshView();
+      } finally {
+        submitting = false;
+        form.inert = false;
+        controls.forEach(el => { el.disabled = false; });
+      }
+    }
+    function focusDefault() {
+      const box = form.querySelector('#kn-affix-default');
+      box.scrollIntoView({ block: 'center' });
+      box.focus({ preventScroll: true });
+    }
     if (form) {
       const fields = [...form.querySelectorAll('input,select,textarea')];
       const key = field => field.type === 'checkbox' ? 'checked' : 'value';
@@ -302,12 +326,11 @@ export default {
         form.scrollIntoView({ block: 'nearest' });
       }
     }
-    root.querySelector('#kn-affix-cancel')?.addEventListener('click', () => {
-      if (submitting) return;
+    root.querySelector('#kn-affix-cancel')?.addEventListener('click', () => changeAffix(() => {
       text?.close();
       editingAffix = affixDraft = null;
-      refresh();
-    });
+      return true;
+    }));
 
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -332,27 +355,32 @@ export default {
       };
       const editingId = editingAffix;
       const submitted = affixDraft;
-      submitting = true;
-      const ok = await run(editingId ? '保存词缀' : '新增词缀', async () => {
-        if (editingId) await api.updateKnowledgeAffix(pid, editingId, payload);
-        else await api.createKnowledgeAffix(pid, payload);
-      }, { btn: root.querySelector('#kn-affix-save') }).finally(() => { submitting = false; });
-      if (!ok || !alive()) return;
-      if (submitted === affixDraft) {
-        text?.clear();
-        editingAffix = affixDraft = null;
-      }
-      toast(editingId ? '词缀已更新' : '词缀已创建');
-      refresh();
+      await changeAffix(async () => {
+        const ok = await run(editingId ? '保存词缀' : '新增词缀', async () => {
+          if (editingId) await api.updateKnowledgeAffix(pid, editingId, payload);
+          else await api.createKnowledgeAffix(pid, payload);
+        }, { btn: root.querySelector('#kn-affix-save') });
+        if (!ok || !alive()) return false;
+        if (submitted === affixDraft) {
+          text?.clear();
+          editingAffix = affixDraft = null;
+        }
+        toast(editingId ? '词缀已更新' : '词缀已创建');
+        return true;
+      });
     });
 
     root.querySelectorAll('[data-affix-edit]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (submitting || !alive()) return;
-        affixDraft = null;
-        editingAffix = Number(btn.dataset.affixEdit);
-        localPosition('affixes').edit = editingAffix;
-        refresh();
+        const id = Number(btn.dataset.affixEdit);
+        if (id === editingAffix) return form.querySelector('#kn-affix-name').focus();
+        void changeAffix(() => {
+          affixDraft = null;
+          editingAffix = id;
+          localPosition('affixes').edit = id;
+          return true;
+        });
       });
     });
 
@@ -360,16 +388,16 @@ export default {
       btn.addEventListener('click', async () => {
         const id = Number(btn.dataset.affixToggleDefault);
         const target = affixes.find((a) => a.id === id);
-        if (!target) return;
-        const ok = await run('切换默认词缀', () => api.updateKnowledgeAffix(pid, id, {
+        if (!target || submitting || !alive()) return;
+        if (id === editingAffix) return focusDefault();
+        await changeAffix(() => run('切换默认词缀', () => api.updateKnowledgeAffix(pid, id, {
           name: target.name,
           category: target.category,
           positive: target.positive,
           negative: target.negative,
           is_default: !target.is_default,
           sort_order: target.sort_order || 0,
-        }), { btn });
-        if (ok && alive()) refresh();
+        }), { btn }));
       });
     });
 
@@ -381,12 +409,13 @@ export default {
           body: '删除后生成中心弹窗将不再展示该快捷词缀模板。',
           okText: '删除',
         })) || !alive()) return;
-        const ok = await run('删除词缀', () => api.deleteKnowledgeAffix(pid, id), { btn });
-        if (ok && alive()) {
+        await changeAffix(async () => {
+          const ok = await run('删除词缀', () => api.deleteKnowledgeAffix(pid, id), { btn });
+          if (!ok || !alive()) return false;
           if (editingAffix === id) editingAffix = affixDraft = null;
           toast('词缀已删除');
-          refresh();
-        }
+          return true;
+        });
       });
     });
 

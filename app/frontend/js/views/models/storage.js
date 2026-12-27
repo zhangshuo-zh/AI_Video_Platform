@@ -126,6 +126,8 @@ export function mountStorage(root,signal){
     for(const el of all('[data-read]'))el.textContent=pid?'正在核对文件…':'请先选择项目。';
     for(const el of all('[data-files-list],[data-archive-list]'))el.hidden=true;
     if(!pid)return;
+    const references=q('[data-op=references]');
+    references.disabled=true;
     try{
       const data=await get(endpoint,opts);
       if(!valid()||mark!==revision)return;
@@ -147,13 +149,16 @@ export function mountStorage(root,signal){
       const d=data.days;
       q('[data-days]').textContent=`临时 ${d.temp} 天 · 预览 ${d.preview} 天 · 中间版本 ${d.intermediate} 天。隔离可恢复，仍占空间。`;
       const missing=refs.some(r=>r.files.some(f=>f.bytes==null));
-      q('[data-op=references]').textContent=`资产参考图 · ${missing?'已核实 ':''}${bytes(total(refs))}`;
+      references.textContent=`资产参考图 · ${missing?'已核实 ':''}${bytes(total(refs))}`;
       files.replace([...working,...refs]);
       archive.replace(held);
       for(const el of all('[data-read]'))el.textContent='';
       for(const el of all('[data-files-list],[data-archive-list]'))el.hidden=false;
+      references.disabled=false;
     }catch(e){
       if(!valid()||mark!==revision)return;
+      references.textContent='资产参考图';
+      q('[data-days]').textContent='';
       for(const el of all('[data-files],[data-eligible],[data-archive],[data-restores]'))el.textContent='—';
       for(const el of all('[data-read]'))el.textContent='读取失败，请刷新重试。'+e.message;
     }

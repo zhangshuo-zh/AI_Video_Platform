@@ -244,6 +244,8 @@ def snapshots(c, out, old):
 
 MUTATIONS = [
     ("storage-list.js", "const PAGE=24;", "const PAGE=240;", "分页上限"),
+    ("storage.js", "references.disabled=true;", "references.disabled=false;", "失败撤下参考图容量与隔离规则"),
+    ("storage.js", "references.disabled=false;", "references.disabled=true;", "盘点恢复参考图及规则"),
     (
         "storage.js",
         "if(key==='weights')models.show();",
@@ -302,9 +304,9 @@ def exercise(c, d, token, out, negative=False):
     js = c.eval
 
     def check(label, expr, secs=5):
-        if not bc.wait_for(
+        if bc.wait_for(
             c, "!q('#wb-panel[aria-busy=true]') && Boolean(" + expr + ")", timeout=secs
-        ):
+        ) is not True:
             raise AssertionError(
                 (
                     label,
@@ -350,6 +352,19 @@ def exercise(c, d, token, out, negative=False):
         "!calls.some(p=>/weights=true|gc-preview|downloads\\/parts/.test(p))",
         0.4,
     )
+    js("window.failPath='/storage';hit('[data-op=refresh]')")
+    check(
+        "断网后旧清单不可操作",
+        "q('[data-read]').textContent.includes('读取失败') && q('[data-files-list]').hidden && q('[role=meter]') && !q('[data-op=refresh]').disabled",
+    )
+    check("失败撤下参考图容量与隔离规则", """q('[data-op=references]').disabled
+        && q('[data-op=references]').textContent==='资产参考图' && !q('[data-days]').textContent
+        && q('[data-files]').textContent==='—' && !writes.length""", 1)
+    snap("文件盘点失败")
+    js("window.failPath='';hit('[data-op=refresh]')")
+    check("盘点恢复参考图及规则", """!q('[data-op=references]').disabled
+        && q('[data-op=references]').textContent.includes('·') && q('[data-days]').textContent.includes('临时')
+        && !q('[data-files-list]').hidden && !q('[data-op=refresh]').disabled""", 12)
     check("分页上限", "qa('[data-files-list] .sg-row').length===24", 0.4)
     click("[data-files-list] [data-sg-next]")
     check("分页换页", "q('[data-files-list] [data-sg-total]').textContent.includes('25–')")

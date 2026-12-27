@@ -280,6 +280,64 @@ def open_run(c, which):
     wait(c, f"Number(q('#ag-run-detail')?.dataset.runId)===ctx.{which}")
 
 
+def approval_focus(c):
+    # 两个项目的入口都标记为审核中心第 2 页。只改变读取结果，不发送签字请求。
+    js = c.eval
+    js("""(async()=>{
+      const {api}=await import('/js/api.js'), read=api.agentPending;
+      window.order='localLast';
+      api.agentPending=async opts=>{
+        const data=await read(opts);
+        const local=data.items.find(s=>s.id===ctx.waitingStep);
+        const other=data.items.find(s=>s.id===ctx.foreignStep);
+        if(order==='rename') other.goal+=' · 已更新';
+        data.items=order==='reverse' ? [local,other] : order==='removed' ? [other] : [other,local];
+        data.total=data.needs_signature=data.items.length;
+        return data;
+      };
+      hit('[data-ax-mode=pending]');
+    })()""")
+
+    def refresh(order):
+        js(f"order='{order}';document.dispatchEvent(new Event('visibilitychange'))")
+        wait(c, "!q('.ax-bar [data-ax-refresh]').disabled")
+
+    def enter():
+        key = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}
+        c.cmd("Input.dispatchKeyEvent", type="keyDown", text="\r", **key)
+        c.cmd("Input.dispatchKeyEvent", type="keyUp", **key)
+
+    refresh("localLast")
+    js("qa('.ax-sign [data-goto-review]')[1].focus()")
+    same = """+document.activeElement.dataset.stepId===ctx.waitingStep &&
+      +document.activeElement.dataset.runId===ctx.waiting && +document.activeElement.dataset.projectId===ctx.pid"""
+    expect(c, "第二项为当前项目待签步骤", same)
+    refresh("rename")
+    expect(c, "审批刷新仍聚焦原步骤", "q('.ax-sign').innerText.includes('已更新') && " + same)
+    refresh("reverse")
+    expect(c, "审批换序追踪同一对象", "document.activeElement===q('.ax-sign [data-goto-review]') && " + same)
+    refresh("removed")
+    expect(
+        c,
+        "审批离队后聚焦列表入口",
+        """qa('.ax-sign').length===1 && +q('.ax-sign [data-goto-review]').dataset.stepId===ctx.foreignStep
+        && document.activeElement===q('[data-ax-mode=pending]')""",
+    )
+    enter()
+    refresh("localLast")
+    expect(c, "审批恢复不抢焦点", "document.activeElement===q('[data-ax-mode=pending]')")
+    js("qa('.ax-sign [data-goto-review]')[1].focus()")
+    refresh("rename")
+    enter()
+    wait(c, "q('#action-detail [data-sign=approved]')")
+    expect(
+        c,
+        "键盘进入原审批且不签字",
+        """+q('[data-agent-step].sel')?.dataset.agentStep===ctx.waitingStep
+        && !writes.length && !blocked.length && !__errs.length""",
+    )
+
+
 def verify(c, key):
     visit(c, key)
     wait(c, "!q('.ax-bar [data-ax-refresh]').disabled")
@@ -311,6 +369,8 @@ def verify(c, key):
         "终态禁操作",
         "!q('[data-ax-action]') && q('#ag-run-detail').textContent.includes('缺少参考图')",
     )
+    wait(c, "!q('.ax-bar [data-ax-refresh]').disabled")
+    approval_focus(c)
     visit(c, key + "scope", "agents/0/a" + str(c.eval("ctx.foreign")))
     wait(c, "q('.ag-detail-row .ax-error')||q('#ag-run-detail')")
     expect(
@@ -331,6 +391,8 @@ def mutations(c, d, front):
             ("Math.max(n,0)", "0", "关联作业进度"),
             ("!store.can('job:cancel') || ended(d);", "!store.can('job:cancel');", "终态禁操作"),
             ("d.project_id !== pid || d.id !== wanted", "d.id !== wanted", "跨项目深链不展示详情"),
+            ("active && active.matches('[data-goto-review]')", "false", "审批刷新仍聚焦原步骤"),
+            ("same || el.closest('.ax-queue')", "same || el", "审批离队后聚焦列表入口"),
         ]
     ):
         assert clean.count(source) == 1, source

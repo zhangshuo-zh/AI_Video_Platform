@@ -51,6 +51,8 @@ def seed(token):
     create(SHOTS, summary="纸船停在台阶下。", prompt="潮" * 1999, shot_size="近景")
     create(SHOTS, summary="一束光映亮她的侧脸。")
     create(SHOTS, summary="远处海面升起一盏灯。", prompt="🌅" * 1994, shot_size="近景")
+    assert create("/api/projects/1/episodes", title="回航") == 2
+    assert create("/api/episodes/2/shots", summary="海岸线逐渐消失。") == 6
     bc.api("/api/context", token, "PUT", {"project_id": 1, "episode_id": 1})
     # 仅存一条历史记录供最近作业跳转，不向任务队列发送请求。
     with get_conn() as db:
@@ -73,7 +75,7 @@ def exercise(frontend=None, old=False, shots=None):
             return bc.api(SHOTS, token)
 
         def test(name, cond, timeout=6):
-            if not bc.wait_for(c, f"Boolean({cond})", timeout=timeout):
+            if bc.wait_for(c, f"Boolean({cond})", timeout=timeout) is not True:
                 raise AssertionError(
                     (
                         name,
@@ -287,18 +289,39 @@ def exercise(frontend=None, old=False, shots=None):
             "重读后再确认",
             "!qa('[data-pick-shot]:checked').length && edits().length===5 && edits().at(-1)[0]==='/api/shots/3'",
         )
+        test(
+            "追加绑定只清除资产选择",
+            "q('#shot-batch-style').value==='电影写实' && !q('#shot-batch-asset').value",
+        )
         final = rows()
         assert [s["asset_ids"] for s in final] == [[1]] * 5
         assert final[2]["style"] == "已在别处更新"
         assert final[1] == before[1]
         js("window.store.pilots.desktop_preparation=false")
         # 只给第 2 镜写入。合成 503 后必须保留风格和勾选，且不能自动再投。
-        click('[data-pick-shot="2"]')
-        js("sent=[];offline='/api/shots/2';q('#shot-batch-style').value='🌅'.repeat(60)")
+        select_all()
+        js("""q('#prep-query').value='#2';
+            q('#prep-query').dispatchEvent(new Event('input',{bubbles:true}))""")
+        test(
+            "筛选后批量条只计仍可见的勾选",
+            """q('#prep-results').textContent.includes('已取消 4 镜')
+            && q('#shot-batch-count').innerText==='已选 1 镜'
+            && qa('[data-pick-shot]:checked').length===1 && q('[data-pick-shot="2"]').checked""",
+        )
+        click("#shot-batch-preview")
+        test(
+            "筛选后核对清单排除隐藏镜头",
+            """qa('#shot-plan [data-plan-id]').length===1 && visible(q('[data-plan-id="2"]'))""",
+        )
+        click("[data-plan-close]")
+        js("""sent=[];offline='/api/shots/2';q('#shot-batch-style').value='🌅'.repeat(60);
+            q('#shot-batch-style').dispatchEvent(new Event('input',{bubbles:true}));
+            q('#shot-batch-asset').value='1';q('#shot-batch-asset').dispatchEvent(new Event('change',{bubbles:true}))""")
         refresh("q('#shot-batch-apply-style').click()")
         test(
             "网络失败原样保留批次",
-            "edits().length===1 && q('#shot-batch-style').value==='🌅'.repeat(60) && q('[data-pick-shot=\"2\"]').checked && visible(q('#shot-batch-report'))",
+            """edits().length===1 && q('#shot-batch-style').value==='🌅'.repeat(60)
+            && q('#shot-batch-asset').value==='1' && q('[data-pick-shot="2"]').checked && visible(q('#shot-batch-report'))""",
         )
         assert rows() == final
         # 故意停住提交之后的 GET。旧列表仍在，不能再次点旧镜头、改选或调序。
@@ -318,6 +341,32 @@ def exercise(frontend=None, old=False, shots=None):
         assert rows()[1]["style"] == "🌅" * 60
         final = rows()
         print("通过 60 码点风格手动重试，未重复操作")
+        test(
+            "设置风格只清除风格输入",
+            """!qa('[data-pick-shot]:checked').length && !q('#shot-batch-style').value
+            && q('#shot-batch-asset').value==='1'""",
+        )
+        click("[data-query-clear]")
+        test("清除筛选不会重新勾选", """visible(q('[data-pick-shot="4"]')) && !qa('[data-pick-shot]:checked').length""")
+        # 第 4 镜没有已保存的景别、运镜或风格。合并时应跳过，不消耗另外两项的草稿。
+        click('[data-pick-shot="4"]')
+        js("""q('#shot-batch-style').value='海风';
+            q('#shot-batch-style').dispatchEvent(new Event('input',{bubbles:true}))""")
+        refresh("q('#shot-batch-merge-spec').click()")
+        test(
+            "并入提示词保留风格和资产",
+            """edits().length===2 && !qa('[data-pick-shot]:checked').length
+            && q('#shot-batch-style').value==='海风' && q('#shot-batch-asset').value==='1'""",
+        )
+        click('[data-pick-shot="4"]')
+        for episode, sid in [(2, 6), (1, 4)]:
+            click(f'#shot-episodes [data-pick="{episode}"]')
+            lib.wait(c, f"""!!q('[data-pick-shot="{sid}"]')""")
+            test(
+                f"切到第 {episode} 集不带入批量输入或勾选",
+                """!qa('[data-pick-shot]:checked').length && !q('#shot-batch-style').value
+                && !q('#shot-batch-asset').value && edits().length===2""",
+            )
         select_all()
         click("#shot-batch-preview")
         click('[data-plan-id="1"] [data-plan-action=job]')
@@ -355,6 +404,17 @@ MUTATIONS = [
         "if (preparation() && !await batchPreview(kind, plan, bar, button)) return;",
         "if (preparation()) { busy=true; const ok=await batchPreview(kind, plan, bar, button); busy=false; if (!ok) return; }",
         "取消后可立即重开",
+    ),
+    (
+        "delete saved[kind];",
+        "delete saved.style; delete saved.asset;",
+        "追加绑定只清除资产选择",
+    ),
+    ("delete saved[kind];", "delete saved.asset;", "设置风格只清除风格输入"),
+    (
+        "if (kind === 'style' || kind === 'asset') delete saved[kind];",
+        "if (kind === 'prompt') delete saved.style; else delete saved[kind];",
+        "并入提示词保留风格和资产",
     ),
 ]
 

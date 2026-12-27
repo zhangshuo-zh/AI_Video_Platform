@@ -374,6 +374,8 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
   const history = (d.review.signs || []).filter((item) => item.current === false
     || !(item.job_id === target?.job_id && item.anchor === sign?.anchor && item.signed_at === sign?.signed_at));
   const decisions = { approved: '通过', returned: '退回', rejected: '驳回' };
+  // 文件菜单展示单件签字。整组没有唯一可用件时，状态与版本列表一致。
+  const needsReview = sign?.decision === 'approved' && target.block_reason;
   const rework = ['returned', 'rejected'].includes(sign?.decision) && store.can('job:submit');
   const savedDraft = rework && readReworkDraft(d.project_id, d.episode_id, d.shot_id, target.job_id);
   const sourceUnavailable = target?.rework_of_job_id && target.capability === 'video'
@@ -390,7 +392,7 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
     </select></label>` : '<p class="hint">还没有可审核的产物。</p>'}
     ${mediaPicker(target)}
     ${target?.anchor ? chip(sign?.decision === 'approved' && !target.block_reason ? 'green' : 'amber',
-      (target.multi ? `第 ${target.itemIndex + 1} 件 · ` : '') + (decisions[sign?.decision] || '待审核')) : ''}
+      (target.multi ? `第 ${target.itemIndex + 1} 件 · ` : '') + (needsReview ? '需复核' : decisions[sign?.decision] || '待审核')) : ''}
     ${target?.block_reason && target.current.length && store.can('review:read') ? `<button type="button" class="btn xs"
       data-goto="${escapeHtml(JSON.stringify({ module: 'review', sub: 1, job_id: target.job_id }))}">核对全部签字</button>` : ''}
     </div>

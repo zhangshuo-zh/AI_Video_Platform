@@ -118,7 +118,7 @@ def seed(token, after=True):
 
 
 def wait(c, expr):
-    assert bc.wait_for(c, "Boolean(" + expr + ")", timeout=12), (
+    assert bc.wait_for(c, "Boolean(" + expr + ")", timeout=12) is True, (
         expr,
         c.eval("[location.hash,document.body.innerText.slice(-260),__errs,bad]"),
     )
@@ -226,6 +226,24 @@ def verify(c, key):
         "游标分页",
         """qa('[data-ss-event]').length===20&&!q('[data-ss-next]').disabled&&q('[data-ss-prev]').disabled""",
     )
+    js("""window.firstPage=qa('[data-ss-event]').map(el=>el.dataset.ssEvent);
+        set('[data-ss-kind]','role');set('[data-ss-query]','角色');
+        fail='/api/system/operations';hit('[data-ss-next]')""")
+    wait(c, "q('[data-ss-message]').innerText.includes('读取失败')")
+    js("fail='';hit('[data-ss-refresh]')")
+    wait(c, "q('[data-ss-event]')")
+    check(c, "重试原页并保留本页筛选", """q('[data-ss-range]').innerText.includes('第 2 页')
+        && q('[data-ss-kind]').value==='role' && q('[data-ss-query]').value==='角色'
+        && qa('[data-ss-event]').every(el=>!firstPage.includes(el.dataset.ssEvent))""")
+    js("set('[data-ss-kind]','');set('[data-ss-query]','');hit('[data-ss-refresh]')")
+    wait(c, "q('[data-ss-event]')")
+    check(c, "常规刷新回到最新页", "q('[data-ss-prev]').disabled && firstPage.includes(q('[data-ss-event]').dataset.ssEvent)")
+    js("set('[data-ss-kind]','role');set('[data-ss-query]','角色');fail='/api/system/operations';hit('[data-ss-source=config]')")
+    wait(c, "q('[data-ss-message]').innerText.includes('读取失败')")
+    check(c, "配置来源隔离", "q('[data-ss-source=config]').getAttribute('aria-pressed')==='true'")
+    check(c, "切源失败不保留旧类型", """q('[data-ss-kind]').disabled && !q('[data-ss-kind] option[value=role]')
+        && !q('[data-ss-query]').value && !q('[data-ss-event]')""")
+    js("fail=''")
     js("hit('[data-ss-source=config]')")
     wait(c, "q('[data-ss-event]')")
     check(
@@ -234,6 +252,8 @@ def verify(c, key):
         """qa('[data-ss-event]').length===1&&q('[data-ss-event]').innerText.includes('调用策略')&&!document.body.innerText.includes('TEST-PAYLOAD')""",
     )
     check(c, "无意外写入或脚本错误", "!__errs.length&&!bad.length&&!writes.length")
+    check(c, "切源成功恢复类型", """!q('[data-ss-kind]').disabled && q('[data-ss-kind]').selectedIndex===0
+        && q('[data-ss-kind] option[value=worker]')""")
 
 
 def create_once(c, key):
@@ -285,6 +305,8 @@ def mutations(c, front):
             ),
             ("maintenance", "report.format_version === 2", "true", "区分文件计数与内容校验"),
             ("maintenance", "confirming = true;", "confirming = false;", "快照只创建一次"),
+            ("maintenance", "page ? [null] : stack", "[null]", "重试原页并保留本页筛选"),
+            ("maintenance", "kind.replaceChildren(new Option('全部类型', ''));", "kind.value = '';", "切源失败不保留旧类型"),
         ]
     ):
         path = front / ("js/views/system-" + filename + ".js")

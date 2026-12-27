@@ -32,7 +32,7 @@ export function overview(w, permissions, error = false) {
   }
   return `<div class="run-summary" data-state="${tint}">
     <div class="run-state"><span class="run-beacon"><svg width="26" height="26" aria-hidden="true"><use href="#ic-sub-pulse"/></svg></span>
-      <div><strong>${title}</strong><span>${info}</span></div></div>
+      <div><strong>${title}</strong><span>${info}</span><time data-read-time="workers"></time></div></div>
     ${tile('运行中',number(q?.running),'running','running')}
     ${tile('排队中',number(q?.queued),'queued','queued')}
     ${tile('最长等待',q?.queued ? elapsed(w.oldest_queued_seconds) : '—','wait')}

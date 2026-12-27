@@ -218,8 +218,8 @@ export function bindStoryboardBatch(root, cache, selected, refresh, signal) {
         state.batchReport = { summary, failures, styleValue: style.value, assetValue: asset.value };
       } else {
         const saved = localPosition('editShots');
-        delete saved.style;
-        delete saved.asset;
+        // 风格和资产需分别应用。并入提示词只读已保存的镜头设定，两个输入都保留。
+        if (kind === 'style' || kind === 'asset') delete saved[kind];
       }
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: { text: summary, kind: retry.size ? 'warn' : 'ok' },

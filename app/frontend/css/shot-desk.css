@@ -200,6 +200,9 @@
   .sd-rail { gap: 5px; }
   .sd-inspector,.shot-desk .sw-other-sections,.shot-desk .wb-trim-scrubber { padding: 10px; }
   .sd-version { flex-wrap: nowrap; }
+  /* 多件审核时让两个文件选择入口占满首行，状态与复核操作另起一行。 */
+  .sd-version:has(.review-file-picker) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sd-version:has(.review-file-picker) :is(.chip,.btn) { justify-self: start; }
   .sd-version label { flex: 1; min-width: 0; gap: 0; }
   .sd-version .review-field-label {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;

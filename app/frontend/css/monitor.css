@@ -37,6 +37,8 @@
 .run-panel{min-width:0;background:var(--panel);border:1px solid var(--line);padding:var(--run-pad);border-radius:15px}
 .run-head,.run-head h2,.run-line,.run-legend,.run-amount{display:flex;align-items:center;gap:8px}
 .run-head{min-height:30px;flex-wrap:wrap;margin-bottom:12px}
+.run-page [data-read-time]{display:block;white-space:nowrap;font-size:var(--fs-aux);line-height:1.5;font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.run-page [data-read-time].t-warn{color:var(--warn)}
 .run-head h2{margin-right:auto;font-size:16px;font-weight:650;line-height:1.5;color:var(--ink)}
 .run-head h2 svg{color:var(--take-signal);flex:none}
 .run-line,.run-legend{justify-content:space-between;flex-wrap:wrap}

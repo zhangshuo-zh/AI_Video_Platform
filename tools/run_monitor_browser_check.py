@@ -69,7 +69,7 @@ window.fetch=(input,init={})=>{
     if(variant==='paused'){w.alerts=[];w.concurrency.effective.global=0;}
     if(variant==='idle'){w.alerts=[];w.queue.running=0;w.queue.queued=0;w.oldest_queued_seconds=null;}
     if(variant==='offline'){w.alerts=[{code:'worker_offline',level:'bad',text:'执行器离线，任务等待接入。'}];w.online=false;w.live_count=0;w.workers=[];}
-    if(variant==='busy')w.alerts=[{code:'queue_stalled',level:'warn',text:'等待队列未推进'}];
+    if(variant==='busy'||variant==='removed')w.alerts=[{code:'queue_stalled',level:'warn',text:'等待队列未推进'}];
     if(variant==='long'){
       w.alerts.push({code:'lease_expired',level:'warn',text:'请检查作业租约'});
       w.running_jobs[0].started_seconds++;
@@ -84,6 +84,7 @@ window.fetch=(input,init={})=>{
   if(p==='/api/jobs/costs')return reply(variant==='long'?{...bill,pending_cloud:4}:bill);
   if(p==='/api/engines'){
     const data=structuredClone(machines);
+    if(variant==='removed')data.items=data.items.filter(row=>row.id!==12);
     if(variant==='long')data.items[1].display_name='<i>不能注入</i>'+('X'.repeat(106));
     return reply(data);
   }
@@ -128,6 +129,8 @@ MUTATIONS = (
         "const limit = w.concurrency.effective.global;",
         "分类上限",
     ),
+    ("monitor.js", "stamp(el,true);", "stamp(el);", "失败保留上次读取时间"),
+    ("monitor.js", "active.startsWith('instance:')", "false", "实例移除回到管理入口"),
 )
 
 
@@ -135,7 +138,7 @@ def run(frontend=None, screens=None, before=False):
     with bc.isolated_browser(FIXTURE, frontend=frontend) as (c, token), closing(c.s):
 
         def test(name, expr, seconds=1.2):
-            if not bc.wait_for(c, expr, timeout=seconds):
+            if bc.wait_for(c, "Boolean(" + expr + ")", timeout=seconds) is not True:
                 raise AssertionError(
                     (
                         name,
@@ -166,6 +169,10 @@ def run(frontend=None, screens=None, before=False):
             "reads.some(([p])=>p==='/api/jobs/costs') && q('[data-sample=cost]').innerText.includes('183.270001')",
         )
         if not before:
+            test("分区时间来源", """qa('[data-read-time]').length===6 &&
+                qa('[data-read-time]').every(el=>!!el.dateTime && el.innerText.includes(':'))
+                && new Set(qa('[data-read-time=workers]').map(el=>el.dateTime)).size===1
+                && q('[data-read-time=engines]').innerText.includes('缓存')""")
             test(
                 "首个采样不伪造趋势",
                 "!q('.run-curve') && q('[data-metric=cpu] strong').innerText==='48%' && q('[data-plot=cpu] i').style.width==='48%'",
@@ -318,7 +325,9 @@ def run(frontend=None, screens=None, before=False):
             "离线保留积压",
             "q('.run-state').innerText.includes('离线') && q('[data-total=queued] strong').innerText==='8'",
         )
-        c.eval("tickSample(65,'busy','/api/worker/status')")
+        c.eval("window.workerStamp=q('[data-read-time=workers]').dateTime;tickSample(65,'busy','/api/worker/status')")
+        test("失败保留上次读取时间", """qa('[data-read-time=workers]').every(el=>
+            el.dateTime===workerStamp && el.textContent.includes('上次'))""")
         test(
             "断线不冒充空闲",
             """q('[data-sample=workers]').dataset.error && !q('[data-alert-key]') &&
@@ -328,6 +337,7 @@ def run(frontend=None, screens=None, before=False):
             "window.fault='';q('[data-sample=workers] [data-run-link=retry]').click()"
         )
         test("局部重读", "!!q('[data-job-status=queued]') && !q('[data-error]')")
+        test("局部成功清除过期提示", """qa('[data-read-time=workers]').every(el=>!el.textContent.includes('上次'))""")
         assert c.eval(
             """(async()=>{for(let i=66;i<=126;i++)if(!await tickSample(i))return false;return true})()"""
         )
@@ -353,6 +363,9 @@ def run(frontend=None, screens=None, before=False):
         )
         c.eval("tickSample(129,'busy')")
         test("账本恢复", "!!q('.run-bills') && !q('[data-error]')")
+        c.eval("""q('[data-mh-instance="12"]').focus();tickSample(130,'removed')""")
+        test("实例移除回到管理入口", """!q('[data-instance="12"]')
+            && document.activeElement===q('[data-run-link=instances]')""")
         test(
             "只读无探测",
             """!reads.some(([p,m])=>m!=='GET' && p!=='/api/context'||p.includes('/probe')) && !window.__errs.length""",

@@ -131,7 +131,7 @@ def exercise(frontend=None, old=False, shots=None):
         js = c.eval
 
         def test(name, cond, timeout=6):
-            if not bc.wait_for(c, f"Boolean({cond})", timeout=timeout):
+            if bc.wait_for(c, f"Boolean({cond})", timeout=timeout) is not True:
                 raise AssertionError(
                     (
                         name,
@@ -161,6 +161,39 @@ def exercise(frontend=None, old=False, shots=None):
         if old:
             return
         checks(js, c, click, test, snap)
+        conflicting_signs(c, sid, click, test, snap)
+
+
+def conflicting_signs(c, sid, click, test, snap):
+    """同一作业两张图分别通过，单件签字依然有效，但整组没有唯一可用件。"""
+    import services
+    from repositories.jobs import jobs
+    from repositories.reviews import reviews
+
+    job = jobs.get(3)
+    reviews.upsert_sign(
+        project_id=job["project_id"], target_kind=reviews.JOB, target_id=3, gate_id=None,
+        base_version=services.artifact_version(job), anchor="artifact:2",
+        decision="approved", note="隔离库第二件通过", user_id=bc.mc._admin_id(),
+    )
+    bc.mc.go(c, bc.BASE + f"/#shot/0/a{sid}")
+    test("重读多件签字", "visible(q('[data-panel=review]'))")
+    click("[data-panel=review]")
+    test("重进审核", "!!q('#sw-review-version')")
+    c.eval("change('#sw-review-version',3)")
+    test("整组通过冲突未自动选件", """q('[data-review-file]')?.value==='' &&
+        q('[data-review-reason]')?.textContent.includes('多件')""")
+    c.eval("change('[data-review-file]',2)")
+    test("保留单件签字", """q('#sw-review-target img')?.src.endsWith('/artifacts/2') &&
+        q('[data-review-file]').selectedOptions[0].textContent.includes('通过')""")
+    test("多件通过不能标为整组可用", """q('.sd-version .chip')?.textContent==='第 3 件 · 需复核' &&
+        q('[data-review-reason]')?.textContent.includes('多件') && !window.__errs.length""")
+    for width, height, theme in [(390, 844, "day"), (320, 568, "night")]:
+        size(c, width, height, theme)
+        test("多件版本与文件入口可读", """fit('.sd-version') && qa('.sd-version label').length===2 &&
+            qa('.sd-version label').every(el=>el.querySelector('.fv-pick-btn,select:not([hidden])')?.offsetWidth>=116)
+            && document.documentElement.scrollWidth<=innerWidth+1""")
+        snap(f"多件签字冲突-{width}")
 
 
 def checks(js, c, click, test, snap):
@@ -351,6 +384,18 @@ MUTATIONS = [
         "if (current > 0) files.unshift",
         "if (false) files.unshift",
         "审核临时选件排首位且不继承签字",
+    ),
+    (
+        "js/views/shot-workbench.js",
+        "const needsReview = sign?.decision === 'approved' && target.block_reason;",
+        "const needsReview = false;",
+        "多件通过不能标为整组可用",
+    ),
+    (
+        "css/shot-desk.css",
+        ".sd-version:has(.review-file-picker) { display: grid;",
+        ".sd-version:has(.review-file-picker) { display: flex;",
+        "多件版本与文件入口可读",
     ),
 ]
 

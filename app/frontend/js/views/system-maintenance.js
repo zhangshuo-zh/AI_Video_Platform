@@ -247,6 +247,7 @@ export const operationsPanel = {
     const list = q('[data-ss-list]');
     const prev = q('[data-ss-prev]');
     const next = q('[data-ss-next]');
+    const refresh = q('[data-ss-refresh]');
     let source = host.dataset.ssLog || 'settings';
     let page;
     let stack = [null];
@@ -277,9 +278,12 @@ export const operationsPanel = {
       if (!active()) return;
       const seq = ++request;
       if (source !== nextSource) {
-        kind.value = query.value = '';
+        query.value = '';
+        kind.replaceChildren(new Option('全部类型', ''));
         source = nextSource;
       }
+      kind.disabled = refresh.disabled = true;
+      refresh.textContent = '读取中…';
       q('.ss-config-links').hidden = source !== 'config';
       for (const el of host.querySelectorAll('[data-ss-source]')) {
         el.setAttribute('aria-pressed', String(el.dataset.ssSource === source));
@@ -299,7 +303,9 @@ export const operationsPanel = {
           .filter(([key]) => (source === 'config') === ['worker', 'model'].includes(key)
             && (result.members_visible || !['user', 'role'].includes(key)))
           .map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
-        kind.value = filter;
+        kind.value = [...kind.options].some(option => option.value === filter) ? filter : '';
+        kind.disabled = false;
+        refresh.textContent = '刷新';
         message.textContent = source === 'settings'
           ? '从本次升级起记录设置变更与备份校验。口令、密钥和路径值不展示。'
           : '沿用配置变更记录。仅显示对象和动作，不展示参数内容。';
@@ -308,8 +314,11 @@ export const operationsPanel = {
         draw();
       } catch (err) {
         if (!active() || seq !== request) return;
-        message.textContent = '读取失败，点击刷新重试。' + err.message;
+        refresh.textContent = '重试第 ' + path.length + ' 页';
+        message.textContent = '读取失败，点击「' + refresh.textContent + '」继续。' + err.message;
         stack = path;
+      } finally {
+        if (active() && seq === request) refresh.disabled = false;
       }
     }
     host.querySelectorAll('[data-ss-source]').forEach(el => {
@@ -322,7 +331,8 @@ export const operationsPanel = {
     }
     prev.onclick = () => turn(stack.slice(0, -1));
     next.onclick = () => turn([...stack, page.next_before_id]);
-    q('[data-ss-refresh]').onclick = () => load(source);
+    // 成功后刷新查看最新记录，失败后保留这次翻页的游标链。
+    refresh.onclick = () => load(source, page ? [null] : stack);
     load(source);
     // 仅补充有权查看的当前名称。历史已移除的账号保留编号，名称读取失败仍能浏览日志。
     if (store.can('user:read')) {

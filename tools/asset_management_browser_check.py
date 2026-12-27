@@ -382,8 +382,11 @@ def exercise(frontend=None, shots=None, tide=None, before=False):
             "取消隐藏勾选",
             "qa('[data-select-asset]:checked').length===1 && q('#asset-batch-selected-count').innerText.startsWith('已选 1 项') && q('#asset-batch-delete-btn').disabled",
         )
+        test("明确本次取消数量", "q('#asset-batch-selected-count').innerText.includes('已取消 1 项勾选')")
+        snap("筛选反馈")
         click('[data-kind=""]')
         test("重现不复选", "qa('[data-select-asset]:checked').length===1")
+        test("还原筛选移除旧通知", "!q('#asset-batch-selected-count').innerText.includes('已取消')")
         click('[data-select-asset="1"]')
         click("#asset-batch-delete-btn")
         test(
@@ -471,6 +474,7 @@ MUTATIONS = [
         "void visiblePage;",
         "取消隐藏勾选",
     ),
+    ("js/views/assets.js", "before - selectedAssetIds.size;", "0;", "明确本次取消数量"),
 ]
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -41,6 +41,7 @@ window.fetch=async(input,init)=>{
  if(path.startsWith('/api/models/') && init?.method==='PATCH' && window.pausePatch){
    window.patchCount=(window.patchCount||0)+1;
    await new Promise(r=>window.resumePatch=r);
+   if(window.failPatch) return mock({detail:'模拟登记保存失败'},422);
    return mock({ok:true});
  }
  return priorFetch(input,init);
@@ -358,7 +359,7 @@ def functional(c, cap=None):
     )
 
 
-def registration(c):
+def registration(c, folder=None):
     js = c.eval
     js(
         "window.pausePatch=true;openGuide(localRow());q('[data-setup-action=form]').click()"
@@ -367,11 +368,27 @@ def registration(c):
         c,
         "visible(q('#mc-form')) && q('#mf-be').value==='local' && q('#mf-be').disabled",
     )
-    js("q('#mf-submit').click();q('#mf-submit').click()")
+    js("put('#mf-note','本地备注');q('#mf-submit').click();q('#mf-submit').click()")
     wait(c, "!!window.resumePatch")
-    js(
-        "q('[data-close=mc-form]').click();openGuide(remoteRow());q('[data-setup-action=form]').click();put('#mf-name','远程速写');resumePatch()"
+    # 输入必须经浏览器派发，直接写 value 即使控件被锁也能改掉。
+    js("q('#mf-note').focus()")
+    c.cmd("Input.insertText", text="追加内容")
+    assert js(
+        "q('#mf-note').value==='本地备注' && document.activeElement!==q('#mf-note')"
+    ), "保存中不能继续改动登记"
+    assert js("""q('#mf-submit').getAttribute('aria-busy')==='true'
+        && q('#mf-submit').textContent.includes('保存中') && q('[data-close=mc-form]').textContent==='关闭'
+        && !q('[data-close=mc-form]').closest('[inert],:disabled')"""), (
+        "保存中可关闭登记"
     )
+    bc.capture(c, folder, "仓库-保存中")
+    js(
+        "q('[data-close=mc-form]').click();openGuide(remoteRow());q('[data-setup-action=form]').click()"
+    )
+    assert js("!q('#mf-name').closest('[inert]') && q('#mf-submit').disabled"), (
+        "新登记不继承正文锁"
+    )
+    js("put('#mf-name','远程速写');resumePatch()")
     wait(c, "!q('#mf-submit').disabled")
     # 覆盖原表单 150ms 退场动画结束后，仍须保留快速打开的新登记。
     js("new Promise(r=>setTimeout(r,260))")
@@ -381,6 +398,19 @@ def registration(c):
         )
         is True
     ), "过期保存不能关闭新表单"
+    js("window.failPatch=true;put('#mf-note','远程备注');q('#mf-submit').click()")
+    wait(c, "window.patchCount===2")
+    js("resumePatch()")
+    wait(c, "q('#mf-error').textContent.includes('模拟登记保存失败')")
+    js("q('#mf-note').focus()")
+    assert js("""document.activeElement===q('#mf-note') && q('#mf-note').value==='远程备注'
+        && q('#mf-name').value==='远程速写' && q('#mf-be').value==='remote'
+        && ['cap','be','prov','model','model-free'].every(key=>q('#mf-'+key).disabled)
+        && q('[data-close=mc-form]').textContent==='取消' && !q('#mf-submit').disabled
+        && !q('#mf-submit').hasAttribute('aria-busy')"""), (
+        "保存失败恢复编辑并保留登记主键"
+    )
+    print("PASS 保存中保护登记、失败恢复输入且保留锁定主键")
     js("window.pausePatch=false;q('#mf-submit').click()")
     wait(
         c,
@@ -444,6 +474,13 @@ MUTATIONS = [
         "过期保存不能关闭新表单",
     ),
     ("selection.js", "btn.disabled=true;", "btn.disabled=false;", "刷新阻止旧路线试用"),
+    ("repo.js", "setInert(fields, 'model-save', true);", "", "保存中不能继续改动登记"),
+    (
+        "repo.js",
+        "if (submit.onclick === save) {",
+        "if (false) {",
+        "保存失败恢复编辑并保留登记主键",
+    ),
 ]
 
 
@@ -475,7 +512,11 @@ def main():
                     try:
                         path.write_text(source.replace(old, new))
                         launch(c, "mut" + str(i))
-                        if reason == "过期保存不能关闭新表单":
+                        if reason in (
+                            "过期保存不能关闭新表单",
+                            "保存中不能继续改动登记",
+                            "保存失败恢复编辑并保留登记主键",
+                        ):
                             registration(c)
                         else:
                             functional(c)
@@ -491,7 +532,7 @@ def main():
                 functional(c)
                 print("PASS 恢复后复测")
             if not args.before:
-                registration(c)
+                registration(c, args.screenshots)
                 cross_links(c)
             print("PASS 模型仓库")
 

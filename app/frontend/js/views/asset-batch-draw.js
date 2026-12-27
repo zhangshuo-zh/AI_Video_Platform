@@ -541,16 +541,6 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
   const themeInput = dialog.querySelector('#bd-theme');
   const withExprsChk = dialog.querySelector('#bd-with-exprs');
   const exprListEl = dialog.querySelector('#bd-expr-list');
-  const mainComfyBox = dialog.querySelector('#bd-main-comfy');
-  const mainComfyHint = dialog.querySelector('#bd-main-comfy-hint');
-  const mainInstSel = dialog.querySelector('#bd-main-inst');
-  const mainCkptSel = dialog.querySelector('#bd-main-ckpt');
-  const mainLoraSel = dialog.querySelector('#bd-main-lora');
-  const leadComfyBox = dialog.querySelector('#bd-lead-comfy');
-  const leadComfyHint = dialog.querySelector('#bd-lead-comfy-hint');
-  const leadInstSel = dialog.querySelector('#bd-lead-inst');
-  const leadCkptSel = dialog.querySelector('#bd-lead-ckpt');
-  const leadLoraSel = dialog.querySelector('#bd-lead-lora');
   const summaryEl = dialog.querySelector('#bd-summary');
   const cloudConfirmEl = dialog.querySelector('#bd-cloud-confirm');
   const cloudConfirmText = dialog.querySelector('#bd-cloud-confirm-text');
@@ -575,49 +565,107 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
     engineAriaLabel: '批量抽卡首卡生图引擎',
   });
 
-  const savedInst = rememberedInstanceId();
-  const instMarkup = instanceOptionsMarkup(comfyInstances, savedInst);
-  mainInstSel.innerHTML = instMarkup;
-  leadInstSel.innerHTML = instMarkup;
+  const instMarkup = instanceOptionsMarkup(comfyInstances, rememberedInstanceId());
+  let running = false;
+  let pendingKey = null;
 
-  let mainComfyData = null;
-  let leadComfyData = null;
+  // 主力和首卡各自拥有当前请求。即使实例切回原值，旧请求也不能修改新一轮选择。
+  function bindComfyControls(side, modelSel) {
+    const isLead = side === 'lead';
+    const label = isLead ? '首卡' : '主力';
+    const field = (key) => dialog.querySelector(`#bd-${side}-${key}`);
+    const box = field('comfy');
+    const hint = field('comfy-hint');
+    const inst = field('inst');
+    const ckpt = field('ckpt');
+    const lora = field('lora');
+    inst.innerHTML = instMarkup;
+    const retry = document.createElement('button');
+    retry.className = 'btn xs bd-field-wide';
+    retry.type = 'button';
+    retry.textContent = `重新读取${label}权重`;
+    retry.hidden = true;
+    box.appendChild(retry);
+    let current = null;
 
-  const refreshComfyControls = async (isLead) => {
-    const modelSel = isLead ? leadSel : mainSel;
-    const box = isLead ? leadComfyBox : mainComfyBox;
-    const hintEl = isLead ? leadComfyHint : mainComfyHint;
-    const instSel = isLead ? leadInstSel : mainInstSel;
-    const ckptSel = isLead ? leadCkptSel : mainCkptSel;
-    const loraSel = isLead ? leadLoraSel : mainLoraSel;
-    const parsed = parseModelVal(modelSel.value);
-    const isComfy = parsed?.provider_code === 'comfyui';
-    box.classList.toggle('is-disabled', !isComfy);
-    [instSel, ckptSel, loraSel].forEach((el) => { el.disabled = !isComfy; });
-    if (hintEl) hintEl.textContent = isComfy ? '' : '（仅选 ComfyUI 时可用）';
-    if (!isComfy) {
-      if (!ckptSel.options.length) ckptSel.innerHTML = '<option value="">仅 ComfyUI 可选</option>';
-      if (!loraSel.options.length) loraSel.innerHTML = '<option value="">仅 ComfyUI 可选</option>';
-      return;
+    function syncDisabled() {
+      inst.disabled = running || !current;
+      ckpt.disabled = lora.disabled = running || !current?.data;
+      retry.disabled = running;
     }
-    const instId = instSel.value ? Number(instSel.value) : null;
-    try {
-      const data = await loadComfyCheckpoints({ instanceId: instId });
-      if (isLead) leadComfyData = data;
-      else mainComfyData = data;
-      const base = isLead && allComfyModels(data).find((name) => /z[-_]image[-_]bf16\.safetensors$/i.test(name));
-      const rec = base || pickRecommendedComfyCheckpoint(data, { artStyle }) || rememberedCheckpoint();
-      ckptSel.innerHTML = checkpointOptionsMarkup(data, ckptSel.value || rec, { artStyle });
-      loraSel.innerHTML = loraOptionsMarkup(data, loraSel.value || (isLead ? '' : rememberedLora() || 'auto'), { allowAuto: !isLead });
-    } catch {
-      ckptSel.innerHTML = '<option value="">（无法读取权重列表）</option>';
-      loraSel.innerHTML = '<option value="">不使用 LoRA</option>';
+
+    function issue() {
+      if (parseModelVal(modelSel.value)?.provider_code !== 'comfyui') return '';
+      if (!current || current.instance !== inst.value || current.model !== modelSel.value) {
+        return `请重新选择${label}实例。`;
+      }
+      if (current.failed) return `无法读取${label}实例权重，请重试或更换实例。`;
+      return current.data ? '' : `正在读取${label}实例权重，请稍候…`;
     }
-  };
+
+    async function refresh(force = false) {
+      if (running || !dialog.open || stale()) return;
+      invalidateQuote();
+      const model = modelSel.value;
+      const enabled = parseModelVal(model)?.provider_code === 'comfyui';
+      const previous = current?.data && current.instance === inst.value
+        ? [ckpt.value, lora.value] : null;
+      const request = enabled ? { model, instance: inst.value } : null;
+      current = request;
+      box.classList.toggle('is-disabled', !enabled);
+      retry.hidden = true;
+      hint.textContent = enabled ? '（读取中…）' : '（仅选 ComfyUI 时可用）';
+      const placeholder = enabled ? '读取中…' : '仅 ComfyUI 可选';
+      ckpt.replaceChildren(new Option(placeholder, ''));
+      lora.replaceChildren(new Option(placeholder, ''));
+      syncDisabled();
+      updateSummary();
+      if (!enabled) return;
+
+      const instanceId = Number(request.instance) || null;
+      const data = await loadComfyCheckpoints({ instanceId, force }).catch(() => ({ ok: false }));
+      if (current !== request || inst.value !== request.instance || modelSel.value !== model
+          || !dialog.open || stale()) return;
+      // 未指定实例时仍允许节点按原有默认值调度。显式实例失败必须重试，不能复用旧权重。
+      if (instanceId && !data.ok) {
+        request.failed = true;
+        hint.textContent = '（读取失败）';
+        retry.hidden = false;
+        ckpt.replaceChildren(new Option('无法读取权重', ''));
+        lora.replaceChildren(new Option('无法读取 LoRA', ''));
+      } else {
+        request.data = data;
+        hint.textContent = '';
+        const base = isLead && allComfyModels(data).find((name) => /z[-_]image[-_]bf16\.safetensors$/i.test(name));
+        const rec = base || pickRecommendedComfyCheckpoint(data, { artStyle }) || (!instanceId ? rememberedCheckpoint() : '');
+        const saved = rememberedLora();
+        const useSaved = saved && (!instanceId || allComfyLoras(data).includes(saved));
+        ckpt.innerHTML = checkpointOptionsMarkup(data, rec, { artStyle });
+        lora.innerHTML = loraOptionsMarkup(data, isLead ? '' : (useSaved ? saved : 'auto'), { allowAuto: !isLead });
+        // 同一实例换模型可保留手选值，前提是新清单仍提供该选项。
+        if (previous) [ckpt, lora].forEach((select, i) => {
+          if ([...select.options].some((o) => o.value === previous[i])) select.value = previous[i];
+        });
+      }
+      syncDisabled();
+      if (!running && (isLead || usesMainModel())) updateSummary();
+    }
+
+    modelSel.addEventListener('change', () => refresh());
+    inst.addEventListener('change', () => refresh());
+    retry.addEventListener('click', () => refresh(true));
+    ckpt.addEventListener('change', updateSummary);
+    lora.addEventListener('change', updateSummary);
+    return { inst, ckpt, lora, issue, refresh, syncDisabled, get data() { return current?.data; } };
+  }
 
   const selectedExprs = () => (withExprsChk.checked
     ? EXPRESSION_PRESETS.filter((e) => dialog.querySelector(`[data-bd-expr="${e.key}"]`)?.checked)
     : []);
+
+  // 单独试抽首卡时主力不参与，角色表情差分除外。
+  const usesMainModel = () => !leadSel.value || modeSel.value === 'full'
+    || (cntChar.valueAsNumber > 0 && selectedExprs().length > 0);
 
   // 同一种资产只规划一次，每张图的模型、参数和报价与提交共用。随机设定只提供提示词。
   function readPlan() {
@@ -629,14 +677,17 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
     const textModel = parseModelVal(textSel.value);
     const mainModel = parseModelVal(mainSel.value);
     if (!textModel || !mainModel) return { error: '请先选择文字和图像模型。' };
-    const config = {
-      project, imageOptions, mode: modeSel.value, mainModel, leadModel: parseModelVal(leadSel.value),
-      mainInstanceId: Number(mainInstSel.value) || null, leadInstanceId: Number(leadInstSel.value) || null,
-      mainCheckpoint: mainCkptSel.value, leadCheckpoint: leadCkptSel.value,
-      mainRawLora: mainLoraSel.value, leadRawLora: leadLoraSel.value,
-      mainComfyData, leadComfyData,
-    };
+    const leadModel = parseModelVal(leadSel.value);
     const exprs = selectedExprs();
+    const instanceIssue = leadComfy.issue() || (usesMainModel() && mainComfy.issue());
+    if (totalAssets && instanceIssue) return { error: instanceIssue };
+    const config = {
+      project, imageOptions, mode: modeSel.value, mainModel, leadModel,
+      mainInstanceId: Number(mainComfy.inst.value) || null, leadInstanceId: Number(leadComfy.inst.value) || null,
+      mainCheckpoint: mainComfy.ckpt.value, leadCheckpoint: leadComfy.ckpt.value,
+      mainRawLora: mainComfy.lora.value, leadRawLora: leadComfy.lora.value,
+      mainComfyData: mainComfy.data, leadComfyData: leadComfy.data,
+    };
     const build = (kind, draft) => buildStepsForAsset({
       ...config, kind, draft, exprs: kind === 'character' ? exprs : [],
     });
@@ -704,12 +755,9 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
   exprListEl.addEventListener('change', updateSummary);
   [cntChar, cntScene, cntProp, modeSel, textSel].forEach((el) => el.addEventListener('change', updateSummary));
   [cntChar, cntScene, cntProp].forEach((el) => el.addEventListener('input', updateSummary));
-  mainSel.addEventListener('change', () => { refreshComfyControls(false); updateSummary(); });
-  leadSel.addEventListener('change', () => { refreshComfyControls(true); updateSummary(); });
-  mainInstSel.addEventListener('change', () => refreshComfyControls(false));
-  leadInstSel.addEventListener('change', () => refreshComfyControls(true));
+  const mainComfy = bindComfyControls('main', mainSel);
+  const leadComfy = bindComfyControls('lead', leadSel);
 
-  let running = false;
   let abortCtl = null;
   let createdCount = 0;
 
@@ -726,18 +774,11 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
   dialog.addEventListener('close', closeDialog, { once: true });
   cancelBtn.addEventListener('click', closeDialog);
   closeX.addEventListener('click', closeDialog);
-  let pendingKey = null;
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
     if (pendingKey) cancelQuote();
     else closeDialog();
   });
-
-  startBtn.disabled = true;
-  await Promise.all([refreshComfyControls(false), refreshComfyControls(true)]);
-  if (!dialog.isConnected || stale()) return closeDialog();
-  startBtn.disabled = false;
-  updateSummary();
 
   const appendLog = (html) => {
     logEl.style.display = 'block';
@@ -764,7 +805,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
     const { counts, textModel, theme, stepsFor, totalAssets } = plan;
     running = true;
     abortCtl = new AbortController();
-    const controls = dialog.querySelectorAll('input, select');
+    const controls = dialog.querySelectorAll('input:enabled, select:enabled, .bd-comfy-grid button:enabled');
     controls.forEach((el) => { el.disabled = true; });
     startBtn.textContent = '中止剩余抽卡';
     startBtn.classList.remove('primary');
@@ -850,7 +891,8 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
     abortCtl = null;
     if (!dialog.open || stale()) return;
     controls.forEach((el) => { el.disabled = false; });
-    await Promise.all([refreshComfyControls(false), refreshComfyControls(true)]);
+    mainComfy.syncDisabled();
+    leadComfy.syncDisabled();
     cancelBtn.disabled = false;
     cancelBtn.textContent = '完成并关闭';
     startBtn.textContent = '再抽一批';
@@ -893,5 +935,7 @@ export async function openBatchDrawDialog({ projectId, project, onComplete, sign
     }
     void executeBatch(plan);
   });
+  void mainComfy.refresh();
+  void leadComfy.refresh();
   return dialog;
 }

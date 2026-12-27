@@ -13,7 +13,7 @@ import { getParam } from '../../navstate.js';
 import { gotoEntry } from '../../goto.js';
 import { api, get } from '../../api.js';
 import { store } from '../../store.js';
-import { cancelModalClose, confirmDanger, escapeHtml, run, softFilter } from '../../util.js';
+import { cancelModalClose, confirmDanger, escapeHtml, run, setInert, softFilter, withBusy } from '../../util.js';
 import { HEALTH, VAL_KIND_LABEL } from '../../validation.js';
 import { unitLabel } from '../../enums.js';
 import {
@@ -485,6 +485,13 @@ export function openDetail(root, it, val) {
 export function openForm(regId, preset) {
   const modal = document.querySelector('#mc-form');
   if (!modal) return;
+  const fields = modal.querySelector('.form-grid');
+  const submit = modal.querySelector('#mf-submit');
+  const cancel = modal.querySelector('[data-close=mc-form]');
+  // 多份登记共用一个弹窗。上一份仍在保存时允许编辑新表单，但保持一次只提交一份。
+  setInert(fields, 'model-save', false);
+  cancel.textContent = '取消';
+  if (submit.disabled) submit.textContent = '上一份保存中…';
   const err = modal.querySelector('#mf-error');
   err.textContent = '';
   modal.querySelector('#mc-form-title').textContent = regId ? '编辑登记' : '登记模型';
@@ -551,7 +558,6 @@ export function openForm(regId, preset) {
   cancelModalClose(modal);
   modal.hidden = false;
 
-  const submit = modal.querySelector('#mf-submit');
   const save = async () => {
     if (submit.disabled) return;
     err.textContent = '';
@@ -583,19 +589,19 @@ export function openForm(regId, preset) {
       license_scope: (modal.querySelector('#mf-license-scope')?.value || '').trim(),
       enabled: modal.querySelector('#mf-enabled').checked,
     };
-    submit.disabled = true;
+    setInert(fields, 'model-save', true);
+    cancel.textContent = '关闭';
     try {
-      if (regId) {
+      await withBusy(submit, '保存中…', () => {
+        if (!regId) return api.createModel(body);
         const patch = { ...body };
         delete patch.provider; delete patch.model_code;
         delete patch.capability; delete patch.backend;
         // source 跟着这四个键一起固定：界面没有独立的"人话运行位置"输入，
         // 放它进 patch 会把接口侧手工标的 remote 静默改回本地。
         delete patch.source;
-        await api.patchModel(regId, patch);
-      } else {
-        await api.createModel(body);
-      }
+        return api.patchModel(regId, patch);
+      });
     } catch (e) {
       // 表单里的错就写在表单里。全局 `run()` 用 alert，headless 下会被自动
       // 关掉、人只看到"点了没反应"；而 422 的文案本来就是写给填表人看的
@@ -603,11 +609,15 @@ export function openForm(regId, preset) {
       // 401 不贴：那是"会话过期"，由统一闸门去弹登录，不该混进表单错误。
       if (submit.onclick===save && !(e && e.status === 401)) {
         err.textContent = (e && e.message) ? e.message : String(e);
+        err.scrollIntoView({ block: 'nearest' });
       }
-      submit.disabled = false;
       return;
+    } finally {
+      if (submit.onclick === save) {
+        setInert(fields, 'model-save', false);
+        cancel.textContent = '取消';
+      }
     }
-    submit.disabled = false;
     // 上一次请求结束时，用户可能已打开另一份登记，不能覆盖或关闭它。
     if (submit.onclick!==save || !modal.isConnected) return;
     modal.hidden = true;

@@ -42,6 +42,24 @@ MUTATIONS = {
         "",
         "同条处理互斥",
     ),
+    "default": (
+        KN,
+        "if (id === editingAffix) return focusDefault();",
+        "",
+        "编辑中从卡片定位默认框且不写入",
+    ),
+    "writing": (
+        KN,
+        "controls.forEach(el => { el.disabled = true; });",
+        "",
+        "切换默认中表单不能抢写",
+    ),
+    "reopen": (
+        "js/workspace/evidence.js",
+        '[data-issue-resolve]:not([data-issue-resolve$=":reopen"])',
+        "[data-issue-resolve]",
+        "旧证据仍可重新打开审阅",
+    ),
 }
 
 
@@ -196,6 +214,74 @@ def check(c, token, baseline, shots):
         if w == 390:
             snap("手机默认范围")
     bc.viewport(c, 1280, 800)
+    js(f"""window.editId={both}; window.otherId={neg};
+        window.affixButton=(action,id=editId)=>q('[data-affix-'+action+'="'+id+'"]');
+        window.affixWrites=[]; window.affixFetch=window.fetch;
+        window.fetch=async(i,o)=>{{
+          if((o?.method || i.method)==='PUT' && String(i.url||i).includes('/knowledge/affixes/')){{
+            affixWrites.push([Number(String(i.url||i).split('/').at(-1)),JSON.parse(o.body)]);
+            if(window.failToggle)return Response.json({{}},{{status:503}});
+            if(window.holdAffix)await new Promise(r=>window.resumeAffix=r);
+          }}
+          return affixFetch(i,o);
+        }};
+        affixButton('edit').click()""")
+    wait("q('#kn-affix-cancel') && q('#kn-affix-name').value==='海岸暮色'")
+    js("""setValue('#kn-affix-pos','海风，斜阳');
+        affixButton('toggle-default').click()""")
+    test(
+        "编辑中从卡片定位默认框且不写入",
+        """document.activeElement===q('#kn-affix-default') && q('#kn-affix-default').checked
+        && !affixWrites.length && q('#kn-affix-pos').value==='海风，斜阳'""",
+    )
+    js("q('#kn-affix-default').click();affixButton('edit').click()")
+    test(
+        "同条编辑保持草稿并定位名称",
+        """document.activeElement===q('#kn-affix-name') && !q('#kn-affix-default').checked
+        && q('#kn-affix-pos').value==='海风，斜阳'""",
+    )
+    js("window.failToggle=true;affixButton('toggle-default',otherId).click()")
+    wait("affixWrites.length===1 && !affixButton('toggle-default',otherId).disabled")
+    test(
+        "其他词缀切换失败后解锁且保留输入",
+        """affixWrites[0][0]===otherId && !q('#kn-affix-save').disabled
+        && !q('#kn-affix-default').checked && q('#kn-affix-pos').value==='海风，斜阳'""",
+    )
+    js("""window.failToggle=false;window.holdAffix=true;
+        window.oldForm=q('#kn-affix-form');affixButton('toggle-default',otherId).click()""")
+    wait("typeof window.resumeAffix==='function'")
+    js("oldForm.requestSubmit()")
+    test(
+        "切换默认中表单不能抢写",
+        """affixWrites.length===2 && q('#kn-affix-save').disabled
+        && affixButton('del',otherId).disabled && !q('[data-affix-query]').disabled""",
+    )
+    js("resumeAffix();window.resumeAffix=null")
+    wait("!oldForm.isConnected && q('#kn-affix-cancel')")
+    test(
+        "其他词缀独立切换成功且保留当前输入",
+        """affixWrites[1][0]===otherId && affixButton('toggle-default',otherId).innerText.includes('设为默认')
+        && q('#kn-affix-pos').value==='海风，斜阳' && !q('#kn-affix-default').checked""",
+    )
+    js("window.oldForm=q('#kn-affix-form');q('#kn-affix-save').click()")
+    wait("typeof window.resumeAffix==='function'")
+    test(
+        "词缀保存中禁止重复提交和冲突操作",
+        """affixButton('toggle-default').disabled && affixButton('del').disabled
+        && q('#kn-affix-save').disabled && q('#kn-affix-cancel').disabled""",
+    )
+    js("""affixButton('toggle-default').click();oldForm.requestSubmit();
+        window.holdAffix=false;resumeAffix()""")
+    wait("!oldForm.isConnected && !q('#kn-affix-cancel')")
+    saved = {a["id"]: a for a in bc.api(path, token)}
+    assert (
+        js("affixWrites.length===3 && affixWrites[2][0]===editId && !__errs.length")
+        and saved[both]["positive"] == "海风，斜阳"
+        and not saved[both]["is_default"]
+        and not saved[neg]["is_default"]
+    )
+    print("通过 两条记录按各自的目标和默认状态入库")
+    js("window.fetch=affixFetch")
     part = bc.api(f"/api/projects/{pid}/episodes", token)[0]["id"]
     asset = bc.api(
         f"/api/projects/{pid}/assets",
@@ -239,25 +325,84 @@ def check(c, token, baseline, shots):
     wait("!card.isConnected && q('#kn-scan-btn')")
     test("真实写入仅一次", "sent.length===1 && !__errs.length")
 
-    def linked():
+    def current_shot():
         return next(
-            s["asset_ids"]
-            for s in bc.api(f"/api/episodes/{part}/shots", token)
-            if s["id"] == shot
+            s for s in bc.api(f"/api/episodes/{part}/shots", token) if s["id"] == shot
         )
 
-    assert linked() == [asset]
+    adopted = current_shot()
+    assert adopted["asset_ids"] == [asset]
     js("q('[data-kn-filter=adopted]').click()")
     wait(f"""q('[data-issue-id="{rid}"]')?.innerText.includes('已绑定的资产会保留')""")
-    js(f"""window.fetch=pass;q('[data-issue-resolve="{rid}:reopen"]').click()""")
+
+    def inspect_old_source():
+        js(f"""q('[data-proof-for="{rid}"]').click()""")
+        wait("q('[data-proof] [role=alert]')?.textContent.includes('旧版证据')")
+
+    pilot = js("!!q('[data-proof]')")
+    js(f"""window.reopen=q('[data-issue-resolve="{rid}:reopen"]')""")
+    if pilot:
+        inspect_old_source()
+        test("旧证据仍可重新打开审阅", "!reopen.disabled")
+    js("""(async()=>{
+        const {store}=await import('/js/store.js');
+        const original=store.permissions;
+        store.permissions=original.filter(p=>p!=='doc:write');
+        try { reopen.click(); } finally { store.permissions=original; }
+    })()""")
+    test("撤销编辑权限后不能重开", "sent.length===1 && !reopen.disabled")
+    js("window.finish=null;reopen.click()")
+    wait("window.finish && reopen.disabled")
+    if pilot:
+        inspect_old_source()
+    js("reopen.click()")
+    test("证据更新不解锁在途操作", "reopen.disabled && sent.length===2")
+    js("window.fetch=pass;finish()")
     wait(
         f"""!q('[data-issue-id="{rid}"]') && q('[data-kn-filter=adopted]')?.ariaPressed==='true'"""
     )
     assert (
-        linked() == [asset]
+        current_shot() == adopted
         and next(i["status"] for i in bc.api(issues, token) if i["id"] == rid) == "open"
     )
     print("通过 重新打开保留资产关联")
+    js("q('[data-kn-filter=open]').click()")
+    wait(f"""q('[data-issue-resolve="{rid}:adopt"]')""")
+    if pilot:
+        inspect_old_source()
+    js(f"""window.repeatStatuses=[];
+        window.fetch=async(i,o)=>{{
+          const r=await pass(i,o);
+          if(String(i.url||i).endsWith('/{rid}/resolve'))repeatStatuses.push(r.status);
+          return r;
+        }};
+        window.repeat=q('[data-issue-resolve="{rid}:adopt"]');repeat.click()""")
+    if pilot:
+        test(
+            "旧证据仍拦截再次采纳与忽略",
+            f"""repeat.disabled && q('[data-issue-resolve="{rid}:ignore"]').disabled
+            && !repeatStatuses.length && !__errs.length""",
+        )
+        js(f"""window.fetch=(i,o)=>String(i.url||i).endsWith('/shots/{shot}/workbench')
+            ? Promise.resolve(Response.json({{}},{{status:503}})) : pass(i,o);
+            q('[data-proof-for="{rid}"]').click()""")
+        wait("q('[data-proof]').innerText.includes('服务暂时不可用，请稍后重试')")
+        test(
+            "证据读取失败不解禁旧证据",
+            f"""repeat.disabled && q('[data-issue-resolve="{rid}:ignore"]').disabled""",
+        )
+    else:
+        wait("repeatStatuses.length && !repeat.disabled")
+        test(
+            "再次采纳过期证据时提示重扫",
+            """repeatStatuses.join()==='409' && document.body.innerText.includes('重新扫描后核对')
+            && repeat.isConnected && !__errs.length""",
+        )
+    assert current_shot() == adopted and adopted["revision"] > 0
+    js("window.fetch=pass;q('#kn-scan-btn').click()")
+    wait("!repeat.isConnected && q('#kn-scan-btn')")
+    assert current_shot() == adopted and all(i["id"] != rid for i in bc.api(issues, token))
+    print("通过 重扫清除已修复项，镜头版本和资产引用未重复写入")
 
 
 if __name__ == "__main__":
@@ -272,7 +417,7 @@ if __name__ == "__main__":
         raise SystemExit("请启用断言")
     os.environ.update(
         FASTVIDEO_AUTO_START_WORKER="0",
-        FASTVIDEO_PILOT_DESKTOP_PREPARATION=str(int(args.pilot)),
+        FASTVIDEO_PILOT_DESKTOP_PREPARATION=str(int(args.pilot or args.mutation == "reopen")),
     )
     patch = (
         bc.mutated_frontend(*MUTATIONS[args.mutation][:3])

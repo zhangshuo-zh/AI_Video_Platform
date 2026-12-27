@@ -15,11 +15,12 @@ import { accounting, alerts, engines, failures, overview, workers } from './moni
 
 const button = (target, label) =>
   `<button class="btn sm" type="button" data-run-link="${target}">${esc(label)}</button>`;
-const sectionTitle = (icon, label, actions = '') => `<header class="run-head"><h2>
-  <svg aria-hidden="true" width="18" height="18"><use href="#ic-${icon}"/></svg>${label}</h2>${actions}</header>`;
+const sectionTitle = (icon, label, actions, source) => `<header class="run-head"><h2>
+  <svg aria-hidden="true" width="18" height="18"><use href="#ic-${icon}"/></svg>${label}</h2>
+  ${source==='hardware' ? '' : `<time data-read-time="${source}"></time>`}${actions}</header>`;
 const sample = key => `<div data-sample="${key}">正在读取…</div>`;
 const panel = (key, title, icon, actions = '') =>
-  `<section class="run-panel run-${key}" tabindex="-1">${sectionTitle(icon, title, actions)}${sample(key)}</section>`;
+  `<section class="run-panel run-${key}" tabindex="-1">${sectionTitle(icon, title, actions, key)}${sample(key)}</section>`;
 const periods = `<div class="run-period" role="group" aria-label="资源趋势时间范围">
   <button type="button" data-span="60" aria-pressed="false">1 分钟</button>
   <button type="button" data-span="300" aria-pressed="true">5 分钟</button></div>`;
@@ -47,7 +48,8 @@ function panelWriter(host) {
     if (top) el.scrollTop = top;
     if (active) {
       const next = [...el.querySelectorAll(controls)].find(node => focusKey(node) === active);
-      (next || host.querySelector('[data-run-link=refresh]')).focus({ preventScroll:true });
+      const fallback = active.startsWith('instance:') ? host.querySelector('[data-run-link=instances]') : null;
+      (next || fallback || host.querySelector('[data-run-link=refresh]')).focus({ preventScroll:true });
     }
   };
 }
@@ -74,7 +76,7 @@ export default {
     const training=origin?.id==='models' && this.back.sub===4;
     const queueLinks = jobs ? button('jobs','生成中心') + (store.currentId && !run ? button('pipeline','项目产线') : '') : '';
     return `<section class="view on run-page">
-      <div class="page-head"><h1>运行监控</h1><p>资源与队列每 5 秒${jobs || admin ? ' · 其余每 30 秒' : ''} · <span id="run-time">等待更新</span></p>
+      <div class="page-head"><h1>运行监控</h1><p>资源与队列每 5 秒${jobs || admin ? ' · 其余每 30 秒' : ''} · 资源采样 <span id="run-time">等待更新</span></p>
         <div class="right">${origin ? button('back', run ? '返回产线 #' + run.id : agent ? '返回智能体 #' + this.back.param
           : training?'返回训练中心':origin.id==='models'&&this.back.sub===5?'返回存储管理':'返回' + origin.label) : ''}
           ${button('refresh','刷新')}${admin ? button('operations','进程与日志') : ''}</div></div>
@@ -89,9 +91,9 @@ export default {
       <div class="run-grid">
         ${panel('hardware','本机资源','sub-cpu',periods + (admin ? (store.currentId?button('training','训练队列'):'')+button('storage','存储管理') : ''))}
         <section class="run-panel run-incidents" tabindex="-1">
-          ${sectionTitle('bell','队列告警')}
+          ${sectionTitle('bell','队列告警','','workers')}
           <div data-alerts>正在读取…</div>
-          ${jobs ? sectionTitle('sub-timeline','最近失败',button('failures','全部失败')) + sample('failed') : ''}
+          ${jobs ? sectionTitle('sub-timeline','最近失败',button('failures','全部失败'),'failed') + sample('failed') : ''}
         </section>
         ${panel('workers','全机任务队列','sub-queue',queueLinks)}
         ${admin ? panel('engines','云端实例','sub-globe',button('instances','引擎管理')) : ''}
@@ -139,6 +141,21 @@ export default {
         instance=null;
       }],
     };
+    // 标注浏览器成功读到各分区的时刻。云实例的实际探测时间仍取自服务端。
+    const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+    function stamp(el, failed=false) {
+      const key = el.dataset.sample;
+      if (key === 'hardware') return;
+      if (!failed) el.dataset.readAt = new Date().toISOString();
+      const last = el.dataset.readAt;
+      const source = key === 'engines' ? '缓存' : '读取';
+      for (const time of host.querySelectorAll(`[data-read-time="${key}"]`)) {
+        time.dateTime = last || '';
+        time.textContent = last ? (failed ? '上次' : '') + source + ' ' + clock.format(new Date(last)) : '未读到';
+        time.title = last ? '上次成功读取于 ' + new Date(last).toLocaleString('zh-CN') : '';
+        time.classList.toggle('t-warn',failed);
+      }
+    }
     async function read(el, manual) {
       const key = el.dataset.sample;
       if (pending.has(key)) return;
@@ -150,6 +167,7 @@ export default {
         const data = await load({ signal:controller.signal }, manual);
         if (!valid()) return;
         paint(el, data);
+        stamp(el);
         delete el.dataset.error;
       } catch {
         if (!valid()) return;
@@ -160,6 +178,7 @@ export default {
           write(summary, overview(null, permissions, true));
           write(issues, '<p class="run-caution">暂时无法获取告警，请重试任务队列。</p>');
         }
+        stamp(el,true);
       } finally {
         if (pending.get(key) === controller) pending.delete(key);
         if (!pending.size && active()) refresh.removeAttribute('aria-busy');

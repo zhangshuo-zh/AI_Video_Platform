@@ -110,8 +110,10 @@ export function mountAgentEditor(root, signal, projectId, templates) {
     const source = event.target.closest('[data-ag-new],[data-ag-tpl],[data-ag-replan]');
     if (!source || source.disabled) return;
     if (source.hasAttribute('data-ag-replan')) {
+      const run = Number(source.closest('#ag-run-detail')?.dataset.runId);
+      if (!Number.isSafeInteger(run) || run <= 0) return;
       const episode = source.dataset.agEpisode ?? store.currentEpisodeId;
-      open({goal: source.dataset.agReplan, episode_id: episode, title: '重新规划', id: 'replan'}, source);
+      open({goal: source.dataset.agReplan, episode_id: episode, title: `重新规划 · 任务 #${run}`, id: `replan-${run}`}, source);
       return;
     }
     const tpl = templates.find(t => t.id === source.dataset.agTpl);
@@ -142,6 +144,12 @@ function bindModal(modal, {projectId, signal, valid, options, initialQuery, kind
   // 保留模板各自的文字与范围，恢复时路线重新预览，绝不保存授权。
   const originalGoal = goal.value;
   const saved = tabDraft('agent-goal', projectId, episode.value, kind);
+  function restoreScope(value) {
+    if (value?.episode !== undefined) selectScope(episode, value.episode);
+    for (const [el, target] of [[scene, value?.scene], [period, value?.valid]]) {
+      if ([...el.options].some(o => o.value === target)) el.value = target;
+    }
+  }
   const draft = textDraft({
     box: {
       read: saved.read,
@@ -149,25 +157,27 @@ function bindModal(modal, {projectId, signal, valid, options, initialQuery, kind
     },
     fields: [goal], signal, host: modal.querySelector('.modal-body'),
     restored() {
-      const value = saved.read();
-      if (value?.episode !== undefined) selectScope(episode, value.episode);
-      for (const [el, target] of [[scene, value?.scene], [period, value?.valid]]) {
-        if ([...el.options].some(o => o.value === target)) el.value = target;
-      }
+      restoreScope(saved.read());
       update(180);
     },
   });
-  // 旧版模板没有单独的标识。只在空白表单提供主动恢复入口，避免误归到某个模板。
-  if (kind === 'new' && !saved.read()) {
-    const legacy = tabDraft('agent-goal', projectId, episode.value, 'preset');
-    const text = legacy.read()?.[goal.id];
+  // 旧版模板、重新规划均未区分来源。保留手动恢复入口，不自动归到某条任务。
+  const replan = kind.startsWith('replan-');
+  if ((kind === 'new' || replan) && !saved.read()) {
+    const legacy = tabDraft('agent-goal', projectId, episode.value, replan ? 'replan' : 'preset');
+    const previous = legacy.read();
+    const text = previous?.[goal.id];
     if (typeof text === 'string' && text) {
+      const message = replan
+        ? '旧版重新规划草稿来源任务不明。恢复后请核对目标、分集和审批时限。'
+        : '本标签页有旧版模板的文字，恢复后请重新核对作用范围。';
       const offer = offerDraft(modal.querySelector('.modal-body'), () => {
+        if (replan) restoreScope(previous);
         goal.value = text;
         goal.dispatchEvent(new Event('input'));
         if (saved.read()?.[goal.id] === text) legacy.write(null);
         goal.focus();
-      }, () => { legacy.write(null); }, '本标签页有旧版模板的文字，恢复后请重新核对作用范围。');
+      }, () => { legacy.write(null); }, message);
       goal.addEventListener('input', () => offer.remove(), {once: true});
     }
   }

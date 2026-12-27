@@ -40,6 +40,16 @@ export function mountWorkbench(root) {
   mountAtlas(host,endpoint,opts,valid,()=>data?.subjects||[]);
   const $ = sel => host.querySelector(sel);
   const note = msg => { if(valid()) $('#wb-note').textContent=msg; };
+  let checkHint='', checkRevision=0;
+  // 预检凭据、提交按钮和页首提示同步更新。筛选与费用试算不改变训练方案。
+  function setCheck(hint, signature='', cloud=null) {
+    checkRevision++;
+    proof=signature;
+    checkedCloud=cloud;
+    checkHint=hint;
+    $('[data-op=train]').disabled=!proof;
+    $('[data-next]').textContent=hint;
+  }
   function enter(stage) {
     const hint=$('[data-stage-tip]');
     $('[data-next]').hidden=stage!==0;
@@ -86,9 +96,8 @@ export function mountWorkbench(root) {
     const first=grid.querySelector('[data-img]');
     if(first) first.dispatchEvent(new Event('input',{bubbles:true}));
     else {
-      proof='';
+      setCheck('下一步 · 选训练图');
       $('[data-op=check]').disabled=true;
-      $('[data-op=train]').disabled=true;
       $('#wb-count').textContent='已选 0 张';
       $('#wb-report').replaceChildren();
     }
@@ -104,9 +113,8 @@ export function mountWorkbench(root) {
       const banner=$('[data-read-error]');
       banner.hidden=false;
       banner.textContent=(data?'更新中断，正在显示上一次记录。':'读取失败。')+err.message+' · 可点刷新重试';
-      proof=''; checkedCloud=null;
       if(desk){
-        $('[data-op=train]').disabled=true;
+        setCheck('更新中断 · 请刷新后重新预检');
         $('#wb-confirm').textContent='请刷新并重新预检。';
         scheduleRefresh();
       }
@@ -122,7 +130,7 @@ export function mountWorkbench(root) {
       selectedAssets=data.assets;
       $('#wb-main').innerHTML=trainer(data);
       diagnostics=createDiagnostics(host,endpoint,opts,valid,()=>data.supplements);
-      desk=manageDataset(host,controller.signal,()=>data,enter,Number(getParam('models'))||0);
+      desk=manageDataset(host,controller.signal,()=>data,enter,Number(getParam('models'))||0,()=>checkHint);
       results=resultDesk(host,()=>data,enter,endpoint,controller.signal);
       draftCache=planDraft(host,pid,desk,()=>data,controller.signal);
     } else {
@@ -137,13 +145,11 @@ export function mountWorkbench(root) {
         banner.textContent=(banner.textContent||'')+'执行节点已变化，已切回本机，请重新选择执行位置。';
       }
       if(JSON.stringify([previous.cloud,previous.bases,previous.issues])!==JSON.stringify([data.cloud,data.bases,data.issues])){
-        proof='';checkedCloud=null;
-        $('[data-op=train]').disabled=true;
+        setCheck('环境变化 · 请重新预检');
         $('#wb-confirm').textContent='环境配置已变化，请重新预检。';
       }
     }
     desk.init(first,savedId);
-    if(proof)$('[data-next]').textContent='预检通过 · 可以提交';
     const inbox=JSON.stringify(data.supplements);
     if(lastInbox!==inbox){updateInbox($('#wb-inbox'),data.supplements);lastInbox=inbox;}
     diagnostics.sync();
@@ -199,10 +205,9 @@ export function mountWorkbench(root) {
     }
     if(!event.target.closest('#wb-plan') && !event.target.matches('#wb-prop,#wb-vision')) return;
     if(!event.target.matches('#wb-vision'))draftCache.edit();
+    setCheck('');
     desk.sync();
-    $('[data-op="train"]').disabled=true;
     $('#wb-confirm').textContent='';
-    proof='';
   };
   async function action(b) {
     const {op,id,compare,step='0',set}=b.dataset;
@@ -314,18 +319,27 @@ export function mountWorkbench(root) {
       const payload=sweepRequest(host,draft,selectedAssets);
       const signature=JSON.stringify(payload);
       if(op==='check'){
-        proof='';checkedCloud=null;
-        $('[data-op="train"]').disabled=true;
+        setCheck('正在预检…');
+        const revision=checkRevision;
         $('#wb-confirm').textContent=payload.cloud?'正在核对底模、独立留出图和节点显存…':'';
-        const r=await post(endpoint+'/check',payload);
-        if(!valid() || signature!==JSON.stringify(request())) return;
-        checkedCloud=payload.cloud?r:null;
+        let r;
+        try { r=await post(endpoint+'/check',payload); }
+        catch(err){
+          if(!valid() || revision!==checkRevision) return;
+          setCheck('预检失败 · 请重试');
+          throw err;
+        }
+        if(!valid() || revision!==checkRevision) return;
+        if(signature!==JSON.stringify(request())){
+          setCheck('参数变化 · 请重新预检');
+          $('#wb-confirm').textContent='';
+          return;
+        }
         $('#wb-confirm').textContent=payload.cloud?`${r.gpu} · 可用 ${(r.free_mib/1024).toFixed(1)} GiB · ${r.count} 张训练 / 3 张本机留出`:r.count+' 张图片通过校验 · '+(r.issues.join(' · ')||'环境就绪');
         $('[data-source-note]').hidden=true;
         $('[data-source-note]').textContent='';
-        proof=r.issues.length?'':signature;
-        $('[data-next]').textContent=proof?'预检通过 · 可以提交':'请检查训练环境';
-        $('[data-op="train"]').disabled=!proof;
+        if(r.issues.length) setCheck('请检查训练环境');
+        else setCheck('预检通过 · 可以提交',signature,payload.cloud?r:null);
         return;
       }
       if(proof!==signature) throw Error('参数有变化，请重新检查');
@@ -333,17 +347,15 @@ export function mountWorkbench(root) {
         if(!checkedCloud || !await confirmDanger({title:'云端训练与自动评测',body:esc(confirmUpload(payload,checkedCloud)),okText:'确认上传并训练'}) || !valid()) return;
         if(proof!==signature || signature!==JSON.stringify(request())) throw Error('请重新检查云端方案');
         payload.confirm=checkedCloud.confirm;
-        proof=''; b.disabled=true;
       }
-      proof=''; b.disabled=true;
+      setCheck('正在提交训练…');
       const r=await post(endpoint,payload);
       if(!valid()) return;
       enter(3);
-      $('[data-next]').textContent='已提交 #'+r.id;
-      proof=''; b.disabled=true;
+      setCheck('已提交 #'+r.id);
       $('#wb-confirm').textContent='已提交，进度见训练与复核。';
     } else if(op==='vision'){
-      if($('[data-cloud]')?.value) {proof='';$('[data-op=train]').disabled=true;}
+      if($('[data-cloud]')?.value) setCheck('请重新预检');
       const result=await get(endpoint+'?vision=true',opts);
       if(!valid()) return;
       const select=$('#wb-vision');
@@ -389,6 +401,8 @@ export function mountWorkbench(root) {
     if(!b || busy || !valid()) return;
     busy=true;note('处理中…');
     try { await action(b); note(''); } catch(err) {
+      if(!valid()) return;
+      if(b.dataset.op==='train') setCheck('提交未确认 · 请核对任务记录');
       if(b.dataset.op==='check'||b.dataset.op==='train') $('#wb-confirm').textContent=err.message;
       note(err.message);
     } finally {busy=false;}

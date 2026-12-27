@@ -96,7 +96,9 @@ export function bindEvidence(root, signal, items, run = null, related = null) {
         ${proof.html}`;
       if (stale) {
         const row = b.closest('[data-issue-id],[data-item]');
-        row?.querySelectorAll('[data-issue-resolve],[data-accept],[data-merge],[data-accept-variant]').forEach(el => { el.disabled = true; });
+        // 重新打开只恢复审阅状态，不会应用旧证据。保留按钮原有的权限和忙碌状态。
+        row?.querySelectorAll('[data-issue-resolve]:not([data-issue-resolve$=":reopen"]),[data-accept],[data-merge],[data-accept-variant]')
+          .forEach(el => { el.disabled = true; });
       }
       link(proof.entry, source.type === 'document' ? (stale ? '查看当前稿' : '定位原文') : '打开来源', 'source');
     } catch (error) {

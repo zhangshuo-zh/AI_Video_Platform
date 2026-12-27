@@ -67,6 +67,7 @@ let batchProject = null;
 let purpose = '';
 let assetOwner = null;
 let visiblePage = [];
+let removedFromSelection = 0;
 let batchSelectMode = false;
 let filtersExpanded = false;
 const selectedAssetIds = new Set();
@@ -270,7 +271,9 @@ function gridHtml(shown, total, filtering, canWrite) {
   if (query !== state.query) { state.page = 1; state.query = query; }
   const result = pageSlice(shown, state, preparation() ? 48 : Math.max(shown.length, 1));
   visiblePage = result.items;
+  const before = selectedAssetIds.size;
   retainVisible(selectedAssetIds, visiblePage.map(a => a.id));
+  removedFromSelection = before - selectedAssetIds.size;
   if (lastError) {
     return `<div class="empty err" role="status">
       <div class="empty-t">暂时读不到资产</div>
@@ -357,6 +360,8 @@ function syncBatchBar(root) {
     pair.textContent = pair.disabled ? '对照所选 · 选两项有图资产' : '对照所选';
   }
   if (countEl) countEl.textContent = `已选 ${n} 项`;
+  if (countEl && removedFromSelection) countEl.textContent += ` · 已取消 ${removedFromSelection} 项勾选`;
+  removedFromSelection = 0;
   if (delBtn) {
     const allowed = removableAssets(chosen).length;
     delBtn.disabled = !allowed || allowed > 200 || delBtn.getAttribute('aria-busy') === 'true';

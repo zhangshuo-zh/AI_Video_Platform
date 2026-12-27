@@ -98,7 +98,7 @@ export function trainer(data) {
     <section data-pane="3" hidden><div id="wb-jobs"></div></section>`;
 }
 
-export function manageDataset(host,signal,current,enter,assetId) {
+export function manageDataset(host,signal,current,enter,assetId,checkHint) {
   const q=selector=>host.querySelector(selector);
   const form=q('#wb-plan'), owner=q('[data-owner-filter]'), saved=q('[data-saved]');
   const caption=c=>c.querySelector('[data-caption]').value;
@@ -186,7 +186,7 @@ export function manageDataset(host,signal,current,enter,assetId) {
     const disabled=total<2 || total>100 || !intervals.length || !!issue || !!state.invalid;
     q('[data-op=check]').disabled=disabled || !!state.mismatch;
     q('[data-set=save]').disabled=disabled;
-    q('[data-next]').textContent=total<2?'下一步 · 选训练图':issue?'核对样本':state.invalid||state.mismatch?'核对训练参数':owners.size>1?'核对选图范围':!intervals.length?'调整间隔':'下一步 · 诊断或预检';
+    q('[data-next]').textContent=checkHint() || (total<2?'下一步 · 选训练图':issue?'核对样本':state.invalid||state.mismatch?'核对训练参数':owners.size>1?'核对选图范围':!intervals.length?'调整间隔':'下一步 · 诊断或预检');
     budget(plan);
   }
   function init(first=false,selectKey=null) {

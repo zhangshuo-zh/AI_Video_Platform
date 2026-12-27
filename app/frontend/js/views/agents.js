@@ -341,6 +341,14 @@ function replace(el, html) {
   el.innerHTML = html;
   el.sourceText = html;
   for (const n of el.querySelectorAll('[data-fold]')) n.open = open.includes(n.dataset.fold);
+  // 审批按钮都指向同一页。刷新后按项目、任务和步骤找回原项，离队时回到当前列表入口。
+  if (active && active.matches('[data-goto-review]')) {
+    const { projectId, runId, stepId } = active.dataset;
+    const same = [...el.querySelectorAll('[data-goto-review]')].find(({ dataset }) =>
+      dataset.projectId === projectId && dataset.runId === runId && dataset.stepId === stepId);
+    (same || el.closest('.ax-queue')?.querySelector('[data-ax-mode][aria-pressed="true"]'))?.focus({preventScroll:true});
+    return;
+  }
   const focus = folded ? `[data-fold="${folded}"] summary` : selector && `[${selector.name}="${CSS.escape(selector.value)}"]`;
   if (focus) el.querySelector(focus)?.focus({preventScroll:true});
 }

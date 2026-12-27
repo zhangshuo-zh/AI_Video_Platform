@@ -44,6 +44,10 @@ window.fetch=async function(url, opts={}){
     if(path===window.trainingPath+'/datasets') writes.push(JSON.parse(opts.body));
     else if(path===window.trainingPath+'/check'){
       tries.push(JSON.parse(opts.body));
+      if(window.pauseCheck) {
+        await new Promise(resolve=>window.finishCheck=resolve);
+        if(window.failCheck) return Response.json({detail:'预检模拟中断'},{status:503});
+      }
       return Response.json({count:2,issues:[]});
     }else {forbidden.push(path);throw Error('不允许写入 '+path);}
   }
@@ -318,8 +322,26 @@ def exercise(c, s, out=None):
     snap("版本差异")
     js("hit('[data-op=check]')")
     check("通过预检仅解锁提交", "tries.length===1&&!q('[data-op=train]').disabled")
+    js("set('[data-find-sample]','未命中')")
+    check("筛选不改变预检凭据", """!q('[data-op=train]').disabled
+        && q('[data-next]').textContent.includes('预检通过') && tries.length===1""")
+    js("set('[data-find-sample]','');window.pauseCheck=true;window.failCheck=true;hit('[data-op=check]')")
+    check("重新预检撤下通过提示", """typeof finishCheck==='function' && q('[data-op=train]').disabled
+        && !q('[data-next]').textContent.includes('可以提交')""")
+    js("window.pauseCheck=false;finishCheck()")
+    check("断网预检不能报告可提交", """q('[data-op=train]').disabled && q('#wb-confirm').textContent
+        && q('[data-next]').textContent.includes('预检失败') && !forbidden.length""")
+    snap("预检中断")
+    js("hit('[data-op=check]')")
+    check("预检恢复仅解锁", "tries.length===3&&!q('[data-op=train]').disabled && !forbidden.length")
     js("set('[name=seed]',107)")
     check("改种子使预检失效", "q('[data-op=train]').disabled && !q('#wb-confirm').textContent")
+    check("改参数撤下可提交提示", "!q('[data-next]').textContent.includes('可以提交')")
+    js("window.pauseCheck=true;window.failCheck=false;window.finishCheck=null;hit('[data-op=check]')")
+    check("旧预检等待中", "typeof finishCheck==='function' && tries.length===4")
+    js("set('[name=seed]',108);set('[name=seed]',107);window.pauseCheck=false;finishCheck()")
+    check("改回原数值也不接收旧预检", """!q('#wb-note').textContent && !q('#wb-confirm').textContent
+        && !q('[data-next]').textContent.includes('可以提交') && q('[data-op=train]').disabled""")
     js("hit('[data-tracking]');hit('[data-task-scope=live]')")
     check(
         "仅进行中的训练轮次",
@@ -467,6 +489,10 @@ def exercise(c, s, out=None):
 
 
 MUTATIONS = [
+    ("training-studio.js", "checkHint() ||", "false ||", "筛选不改变预检凭据"),
+    ("training.js", "setCheck('预检失败 · 请重试');", "void 0;", "断网预检不能报告可提交"),
+    ("training.js", "if(!valid() || revision!==checkRevision) return;\n        if(signature",
+     "if(!valid()) return;\n        if(signature", "改回原数值也不接收旧预检"),
     ("training-queue.js", "Math.round(ratio*100)", "Math.round(ratio*10)", "进度关联到具体轮次"),
     (
         "training-queue.js",
