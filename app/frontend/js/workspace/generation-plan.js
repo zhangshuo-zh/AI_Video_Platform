@@ -9,7 +9,6 @@ function composeLayout(modal) {
   const q = sel => modal.querySelector(sel);
   const form = q('.gen-form');
   modal.classList.add('gp-modal');
-  q('.modal-head').textContent = '编排生成任务';
   form.insertAdjacentHTML('beforebegin', `<aside class="gp-shots">
     <strong>任务范围</strong><div id="gp-project"></div>
     <select id="gp-episode" aria-label="浏览分集" class="ctl"></select>
@@ -64,7 +63,7 @@ export function bindGenerationPlan(modal, signal, hooks) {
     }).join('') || '<p class="hint">暂无可用镜头</p>';
     cost();
   }
-  function focus(row) {
+  function focus(row, shotInHeading = false) {
     activeId = row?.id || 0;
     invalidate();
     if (!locked) {
@@ -73,7 +72,7 @@ export function bindGenerationPlan(modal, signal, hooks) {
       prompt.value = drafts.get(activeId) ?? (row?.prompt || row?.summary || '');
       prompt.dispatchEvent(new Event('input', { bubbles:true }));
     }
-    modal.querySelector('[for="jm-prompt"]').textContent = row ? `第 ${row.seq} 镜提示词` : '提示词';
+    modal.querySelector('[for="jm-prompt"]').textContent = row && !shotInHeading ? `第 ${row.seq} 镜提示词` : '提示词';
     tools.related(row);
     paint();
   }
@@ -108,7 +107,11 @@ export function bindGenerationPlan(modal, signal, hooks) {
       const shots = await api.shots(eid, { signal:request.signal });
       if (!active() || epoch !== version) return;
       rows = locked ? shots.filter(s => s.id === source?.shotId) : shots;
-      if (locked) { selected = rows.slice(); focus(rows[0]); }
+      if (locked && source?.shotSource && rows[0]?.revision !== source.shotSource.revision) {
+        list.textContent = '分镜已变化，请返回原镜重新核对。';
+        return;
+      }
+      if (locked) { selected = rows.slice(); focus(rows[0], !!source?.shotSource); }
       else paint();
     } catch { if (active() && epoch === version) list.textContent = '分镜暂时不可用，请重新选择分集。'; }
   }

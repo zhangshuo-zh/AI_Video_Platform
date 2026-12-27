@@ -403,10 +403,14 @@ def exercise(frontend=None, old=False, shots=None):
             "草稿退出批量池",
             "!q('#as-item-9 [data-pick]') && q('#as-item-9').innerText.includes('继续校对')",
         )
+        # 等新文档挂载，旧页的草稿文案在 reload 刚发出时仍可见。
+        js("window.previousDraftPage=true")
         c.cmd("Page.reload", ignoreCache=True)
         test(
             "硬刷新草稿仍在",
-            "q('#as-item-9')?.innerText.includes('继续校对') && !q('#as-item-9 [data-pick]')",
+            """!window.previousDraftPage && document.readyState==='complete' && window.q &&
+            q('#as-item-9')?.innerText.includes('继续校对') && !q('#as-item-9 [data-pick]') &&
+            visible(q('[data-accept="9"]'))""",
         )
         click('[data-accept="9"]')
         test("草稿字段恢复", "q('dialog[open] [name=name]')?.value==='陆小舟'")
@@ -468,11 +472,36 @@ def exercise(frontend=None, old=False, shots=None):
             "!q('#as-items button[data-accept]') && visible(q('#as-import-shots')) && visible(q('#as-shots-md'))",
         )
         click("#as-import-shots")
+        test("导入确认标明分集和集名", f"""q('{dialog}')?.innerText.includes('第 1 集 · 雾港来信')""")
         click(ok)
         test(
             "分镜写入准确",
-            "q('[data-receipt]')?.innerText.includes('新建 1 镜') && q('#as-item-18').innerText.includes('已导入分镜') && !q('#as-import-shots')",
+            """q('[data-receipt]')?.innerText.includes('新建 1 镜') && q('[data-receipt]').innerText.includes('第 1 集 · 雾港来信')
+            && q('#as-item-18').innerText.includes('已导入分镜') && !q('#as-import-shots')""",
         )
+        snap("导入回执")
+        test("资产回执有分镜入口", "visible(q('[data-receipt] [data-imported-shots]'))")
+        lib.size(c, 390, 844, "night")
+        test("手机回执入口不横溢", """q('[data-imported-shots]').getBoundingClientRect().right<=innerWidth &&
+            document.documentElement.scrollWidth<=innerWidth+1""")
+        snap("手机导入回执")
+        click("[data-imported-shots]")
+        test(
+            "资产回执到新增镜头",
+            """location.hash==='#writing/2' && document.activeElement.dataset.shotWb==='1' &&
+            q('#cur-episode').innerText==='第 1 集' && !qa('[data-pick-shot]:checked').length""",
+        )
+        click("#shot-ref-toggle")
+        test(
+            "对照精确定位提取来源小说",
+            """q('#ref-drawer-doc')?.value==='7' && q('#ref-drawer-body').value.includes('墨蓝')
+            && q('#shot-ref-toggle').innerText==='对照来源' && q('#ref-drawer-panel h2').innerText==='小说对照'
+            && sent.filter(([p])=>p.endsWith('/import-shots')).length===1""",
+        )
+        js("""(async()=>{ const {gotoEntry}=await import('/js/goto.js');
+            gotoEntry({module:'assets',sub:2}); })()""")
+        test("回到原批次与筛选", "q('#xc-run')?.value==='7' && q('[data-filter=shot]').getAttribute('aria-pressed')==='true'")
+        lib.size(c, 1440, 900)
         click('[data-filter=""]')
         copy = bc.api("/api/documents/7/content", token)
         bc.api(
@@ -607,6 +636,13 @@ MUTATIONS = [
         "每条带库内防重",
     ),
     (TRIAGE, "          break;", "          continue;", "断网停队并重读"),
+    (
+        "js/views/script-shots.js",
+        "['script', 'novel'].includes(doc.kind)",
+        "['script'].includes(doc.kind)",
+        "资产回执有分镜入口",
+    ),
+    (TRIAGE, "esc(destination(target))", "target", "导入确认标明分集和集名"),
 ]
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

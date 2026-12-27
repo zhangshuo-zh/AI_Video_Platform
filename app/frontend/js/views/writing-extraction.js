@@ -2,7 +2,7 @@ import { localPosition } from '../workspace/preparation.js';
 import { tabDraft } from '../studio/drafts.js';
 import { extractionImportHtml, bindExtractionImport } from '../extraction-import.js';
 import { shotImportHtml, bindShotImport } from './writing-shot-import.js';
-import { sameSource, shotBoard, bindShotBoard, orderedShots } from './script-shots.js';
+import { sameSource, shotBoard, bindShotBoard, orderedShots, importedShotsTarget, openImportedShots } from './script-shots.js';
 import { getSub } from '../navstate.js';
 import { episodeTarget } from './writing-episode-target.js';
 import { gotoEntry } from '../goto.js';
@@ -40,7 +40,7 @@ function bindExtraction(root, docId, save) {
       if (!exModal.isConnected || !exModal.hidden || docId !== editor.draftFor) return;
       closeEx();
       const title = root.querySelector('#doc-editor-title');
-      const doc = { id: docId, title: title.textContent, episode_id: Number(title.dataset.docEp) || null,
+      const doc = { id: docId, kind: script ? 'script' : 'novel', title: title.textContent, episode_id: Number(title.dataset.docEp) || null,
         base_version: editor.draftVersion };
       ex = {
         docId, doc, script, modal: exModal, pid: store.currentId, options: null, run: null,
@@ -420,6 +420,7 @@ function paintEx(root) {
   }
 
   const board = ex.script && ex.kind === 'shot';
+  const imported = importedShotsTarget(run, ex.receipt, ex.doc);
   const kinds = ex.script ? ['shot', 'character', 'scene', 'prop'] : ['character', 'scene', 'prop', 'shot'];
   // 资产类型译名从 enums.js 取；`shot` 不是资产类型（只是这一屏的分组维度），留本地。
   const labels = { ...ASSET_KIND_LABELS, shot: '镜头' };
@@ -470,13 +471,13 @@ function paintEx(root) {
     <button class="btn" id="ex-close">关闭</button>${exportBtn}
     ${store.can('asset:read') ? `<button type="button" class="btn sm" id="ex-goto-assets">去资产中心</button>
       <button type="button" class="btn sm ${board ? '' : 'primary'}" id="ex-check-batch">校对这批资产</button>` : ''}
-    ${ex.importedEpisode ? '<button type="button" class="btn sm" id="ex-goto-shots">查看本集分镜</button>' : ''}
+    ${imported ? '<button type="button" class="btn sm" id="ex-goto-shots">定位新增分镜</button>' : ''}
     ${importShotsBtn}`;
   body.querySelector('#ex-prev')?.addEventListener('click', () => { ex.page--; paintEx(root); });
   body.querySelector('#ex-next')?.addEventListener('click', () => { ex.page++; paintEx(root); });
   ex.refreshPicker = ex.kind === 'shot' ? null : bindMergePicker(body.querySelector('.ex-list'), ex.assets, ex.kind);
   actions.querySelector('#ex-goto-shots')?.addEventListener('click', () => {
-    gotoEntry({ module: 'writing', sub: 2, episode_id: ex.importedEpisode, project_id: ex.pid, onEnter: closeEx });
+    openImportedShots(imported, closeEx);
   });
   body.querySelector('#ex-force-rerun')?.addEventListener('click', () => {
     ex.run = null;

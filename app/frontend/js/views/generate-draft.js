@@ -1,6 +1,28 @@
-/** 只记录独立作业的可编辑部分。附件、工作流、授权和计费确认始终重新选择。 */
+/** 独立作业与关联分镜使用不同的草稿。附件、工作流、授权和计费确认始终重新选择。 */
 import { watchUnload } from '../edit-session.js';
-import { tabDraft, offerDraft, draftNotice } from '../studio/drafts.js';
+import { tabDraft, textDraft, offerDraft, draftNotice } from '../studio/drafts.js';
+
+// 原镜更新后仍可手动找回编辑过的文字。版本、参考图、参数与费用确认不随草稿恢复。
+export function shotPromptDraft(modal, { projectId, episodeId, shotId }, signal) {
+  const prompt = modal.querySelector('#jm-prompt');
+  const box = tabDraft('shot-prompt', projectId, episodeId, shotId);
+  const draft = textDraft({
+    box, fields: [prompt], host: modal.querySelector('.gen-form'), signal,
+    restored() {
+      const check = modal.querySelector('#jm-confirm');
+      if (check) check.checked = false;
+      prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+  });
+  return {
+    close: draft.close,
+    submitted() {
+      // 提交新版本原文时，不删除尚未采用的旧稿。
+      if (box.read()?.[prompt.id] === prompt.value) draft.clear();
+      else draft.dispose();
+    },
+  };
+}
 
 function safeField(el) {
   return ['int', 'float', 'number', 'bool'].includes(el.dataset.type)

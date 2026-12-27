@@ -80,6 +80,18 @@ export function createJobSubmit({
           body.segment_source = linked.segment;
         }
         if (linked?.shotId) body.shot_id = linked.shotId;
+        const shotChanged = () => linked?.shotSource && (linked !== context().linked
+          || projectId !== linked.projectId || projectId !== store.currentId || linked.episodeId !== store.currentEpisodeId
+          || store.switchingProject || store.pendingEpisodeWrite);
+        if (linked?.shotSource) {
+          const { revision } = linked.shotSource;
+          if (shotChanged() || !Number.isSafeInteger(revision) || revision <= 0) {
+            errEl.textContent = '镜头来源已变化，请返回原镜重新核对。';
+            errEl.scrollIntoView({ block: 'nearest' });
+            return;
+          }
+          body.expected_shot_revision = revision;
+        }
         if (mode !== 'default') {
           const option = selectedOption();
           if (!option) { errEl.textContent = '这一轨没有可用槽位。'; return; }
@@ -176,6 +188,7 @@ export function createJobSubmit({
             ? { key: submittingDraft.data.attemptKey } : await attemptFor(body);
           body.idempotency_key = attempt.key;
           if (!alive() || (modelTrial && context().modelTrial !== modelTrial)) return;
+          if (shotChanged()) throw new Error('预检期间已切换项目或分集，请重新选择镜头。');
           const job = await api.submitJob(body);
           if (!job?.id) throw Object.assign(new Error('未收到作业号'), { outcomeUnknown: true });
           attempt.clear?.();
@@ -195,6 +208,7 @@ export function createJobSubmit({
           errEl.textContent = err.outcomeUnknown
             ? '提交结果尚未确认，服务端可能已创建作业。请先关闭弹窗，在作业列表核对本次任务，避免重复提交。'
             : (err.message || '提交失败');
+          if (alive() && linked?.shotSource) errEl.scrollIntoView({ block: 'nearest' });
         }
       } finally {
         // **必须在这里复位**：上面有 6 处提前 return（没选项目、没写提示词、

@@ -1,4 +1,4 @@
-import { generationCheckpoint, precheckProblem } from './workbench-generation.js';
+import { generationCheckpoint, precheckProblem, workbenchSource } from './workbench-generation.js';
 import { fluteAction, loadBoard } from './flute-board.js';
 import { api, get, send } from './api.js';
 import { readReworkDraft } from './episode-work.js';
@@ -123,6 +123,7 @@ export function bindShotWorkflow(root, data, { current, signal, go }) {
       throw new Error('这次返工已有本机草稿。请先在生成中心继续或删除草稿，再带入新方案。');
     }
     go({ module: 'generate', jobPrefill: { projectId, episodeId, shotId, capability: route.capability,
+      shotSource: id ? null : workbenchSource(data.setting),
       sceneKey: route.capability === 'video' ? 'shot_video' : '', requireReferenceImage: route.capability === 'video',
       requireLastFrame: Boolean(params.last_frame_image), prompt, params, template: { ...route, params },
       rework: id ? { id, workflow: true, note: '组合工作流 · ' + stage().title, inputRefs: [] } : null } });

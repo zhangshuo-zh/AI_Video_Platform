@@ -62,6 +62,7 @@ export function gotoEntry(entry, directoryOrigin) {
       reviewReturn: entry.reviewReturn, work: entry.work };
     if (entry.strictChoice) target.shotEntry.strictChoice = true;
     if (entry.sourceMedia) target.shotEntry.sourceMedia = entry.sourceMedia;
+    if (entry.generationOrigin) target.shotEntry.generationOrigin = entry.generationOrigin;
     if (entry.seat?.id === shot) {
       target.shotEntry.seat = entry.seat;
       if (entry.focus === 'review' && entry.seat.choice) target.shotEntry.artifactChoice = entry.seat.choice;
@@ -107,7 +108,7 @@ export function bindPreflightLinks(modal, closeModal) {
     if (!btn) return;
     let entry;
     try { entry = JSON.parse(btn.dataset.goto); } catch { return; }
-    closeModal();
-    gotoEntry(entry);
+    // 项目检查、离开提醒或读取目标镜头都可能失败。路由确认进入后才清理原表单。
+    gotoEntry({ ...entry, onEnter: closeModal });
   });
 }

@@ -347,7 +347,6 @@ def check(c, token, port, calls, out, close_pending=False):
     })""")
     click("[data-dq-code=visual_prop] [data-dq-mark]")
     wait("visible(q('[data-dq-target] [data-dq-mark]')) && q('[data-issue-screen] video')?.readyState>=2")
-    click("[data-dq-target] [data-dq-mark]")
     assert c.eval("typeof window.releaseIssues==='function' && q('.dq-dialog').innerText.includes('正在核对画面问题')"), "等待问题列表"
     if close_pending:
         click("[data-dq-close]")

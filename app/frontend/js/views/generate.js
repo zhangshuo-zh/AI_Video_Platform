@@ -5,7 +5,7 @@ import { mountPipelineJob } from '../workspace/pipeline-links.js';
 import { cutBreakdown, cutIcon, cutSwitches, bindCutSwitches } from './generate-cut.js';
 import { bindQueueLive } from './generate-live.js';
 import { localPosition, preparation } from '../workspace/preparation.js';
-import { jobDraft } from './generate-draft.js';
+import { jobDraft, shotPromptDraft } from './generate-draft.js';
 import { bindGenerationPlan } from '../workspace/generation-plan.js';
 import { bindGenerationDesk, queueTabs, jobLocation, inFlight } from '../workspace/generation-desk.js';
 import { kv, jobCostsHtml, jobErrorHtml, confirmJobRetry } from '../job-detail.js';
@@ -25,7 +25,7 @@ import { canTrackIssues, openIssueWork } from '../issue-work.js';
 import { episodeDrafts, workflowDraftPrefill, issueReworkPrefill, readReworkDraft, reworkDraftKey, reworkPrefill,
   writeReworkDraft } from '../episode-work.js';
 import { gotoEntry } from '../goto.js';
-import { canVisit, closeDetail } from '../router.js';
+import { canVisit, closeDetail, renderView } from '../router.js';
 import { newSubmissionKey } from '../submission.js';
 
 /**
@@ -460,7 +460,7 @@ export default {
 
       <div class="modal ui-panel" id="job-modal" hidden>
         <div class="modal-box wide">
-          <div class="modal-head neutral">提交作业</div>
+          <div class="modal-head neutral"><span id="jm-heading">提交作业</span></div>
           <div class="modal-body">
             <div class="form-grid gen-form">
               <label for="jm-project" class="field-required">项目</label>
@@ -513,6 +513,7 @@ export default {
             <p class="modal-err" id="jm-error"></p>
           </div>
           <div class="modal-actions">
+            <button class="btn" type="button" id="jm-back-shot" hidden></button>
             <button class="btn" id="jm-cancel">取消</button>
             <button class="btn primary" id="jm-submit">提交</button>
           </div>
@@ -1947,7 +1948,26 @@ export default {
       };
     }
 
-    let independent;
+    let independent, shotPrompt;
+    const sourceButton = jobModal.querySelector('#jm-back-shot');
+    sourceButton.onclick = () => {
+      if (!alive() || isSubmitting() || jobModal.hidden || !linked?.shotSource) return;
+      const { projectId, episodeId, shotId, shotSource } = linked;
+      if (projectId !== store.currentId || episodeId !== store.currentEpisodeId
+          || store.switchingProject || store.pendingEpisodeWrite) return;
+      if (shotSource.from === 'writing') {
+        gotoEntry({ module: 'writing', sub: 2, project_id: projectId, episode_id: episodeId,
+          onEnter() {
+            localPosition('editShots').workbenchReturn = shotId;
+            closeJobModal();
+          } });
+      } else {
+        // 还原原有审核版本、来源和待办记录。普通直达工作台也要固定到发起镜。
+        const entry = shotSource.entry?.shotId === shotId ? shotSource.entry : { shotId };
+        void renderView('shot', { project: projectId, episode: episodeId, param: shotId,
+          shotEntry: { ...entry, pendingFocus: true }, onEnter: closeJobModal });
+      }
+    };
     function startDraft() {
       independent?.close();
       independent = jobDraft(jobModal, { selectedOption, applyProfile, refreshRouteSelect,
@@ -2030,13 +2050,20 @@ export default {
         jobModal.hidden = true;
         return;
       }
+      const shotSource = prefill?.shotSource;
+      jobModal.querySelector('#jm-heading').textContent = (plan ? '编排生成任务' : '提交作业')
+        + (shotSource ? ` · 第 ${shotSource.seq} 镜` : '');
       linked = (prefill?.episodeId || prefill?.shotId)
-        ? { episodeId: prefill.episodeId || null, shotId: prefill.shotId || null, segment } : null;
+        ? { projectId: prefill.projectId, episodeId: prefill.episodeId || null, shotId: prefill.shotId || null,
+          shotSource, segment } : null;
+      sourceButton.hidden = !shotSource;
+      if (shotSource) sourceButton.textContent = shotSource.from === 'writing' ? '返回分镜' : '返回工作台';
       const linkEl = root.querySelector('#jm-link');
       linkEl.textContent = rework?.issue ? '提交会创建新作业，原签字保留。完成后需审核新版并复核原问题。' : linked
         ? `关联：${linked.episodeId ? `集 ID ${linked.episodeId}` : ''}${linked.episodeId && linked.shotId ? ' · ' : ''}${linked.shotId ? `镜 ID ${linked.shotId}` : ''}（提交后不改镜头内容）`
         : '';
       const context = root.querySelector('#jm-rework-context');
+      if (shotSource) linkEl.textContent = `第 ${shotSource.seq} 镜 · ${linkEl.textContent}`;
       context.hidden = !rework;
       context.textContent = rework?.issue ? `${rework.title}\n${rework.note}\n意见仅供核对。需要参考图时请重新选择。`
         : rework ? `返工作业 #${rework.id}${rework.note ? ` · ${rework.note}` : ''}` : '';
@@ -2047,7 +2074,7 @@ export default {
         linkEl.textContent = '只生成片段。完成后从作业详情返回局部返工，确认拼接后再审核整镜。';
       }
       const projectSel = root.querySelector('#jm-project');
-      projectSel.disabled = fixed;
+      projectSel.disabled = fixed || !!shotSource;
       const preferred = prefill?.projectId || state.projectId || store.currentId || '';
       projectSel.innerHTML = store.projects.map((p) =>
         `<option value="${p.id}" ${String(p.id) === String(preferred) ? 'selected' : ''}>${escapeHtml(p.name)}${p.status === 'archived' ? '（已归档）' : ''}</option>`).join('');
@@ -2108,6 +2135,7 @@ export default {
       void refreshForecast(projectSel.value);
       plan?.start(prefill);
       if (!prefill) startDraft();
+      if (shotSource) shotPrompt = shotPromptDraft(jobModal, linked, signal);
       if (modelTrial) {
         projectSel.disabled=true;
         context.hidden=false;
@@ -2116,7 +2144,7 @@ export default {
       }
       // 触屏先呈现任务归属与模型，让用户点选输入项时再弹键盘。
       if (!sample || !matchMedia('(pointer:coarse), (max-width:760px)').matches) {
-        root.querySelector(fixed ? '#jm-prompt' : '#jm-project').focus();
+        root.querySelector(fixed || shotSource ? '#jm-prompt' : '#jm-project').focus();
       }
     }
 
@@ -2128,6 +2156,9 @@ export default {
       clearScenePrefillTrace();
       independent?.close();
       independent = null;
+      shotPrompt?.close();
+      shotPrompt = null;
+      sourceButton.hidden = true;
       if (modelTrial) {
         root.querySelectorAll('#jm-project,#jm-mode,#jm-engine,#jm-route').forEach(el=>el.disabled=false);
         modelTrial=null;
@@ -2180,7 +2211,12 @@ export default {
       root, readParams, selectedOption, isCloud, alive, closeJobModal, paintDrafts, refresh, openDrawer,
       budgetReady: videoBudget.ready,
       context: () => ({ linked, rework, draftState, requireReferenceImage, requireLastFrame, modelTrial }),
-      clearDraft: () => { independent?.submitted(); draftState = null; },
+      clearDraft: () => {
+        independent?.submitted();
+        shotPrompt?.submitted();
+        shotPrompt = null;
+        draftState = null;
+      },
     });
     function submitJob() {
       if (imageEditor?.blocksSubmit()) return;

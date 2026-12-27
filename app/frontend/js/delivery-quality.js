@@ -181,6 +181,12 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
   const active = () => !signal?.aborted && modal.isConnected && store.user===owner &&
     store.can('job:read') && store.currentId === comp.project_id;
   let current, pending, visual, marking, saved, closed = true;
+  function cancelMark() {
+    if (!marking) return;
+    marking.abort();
+    marking = null;
+    showStatus(status, '可从本版提示再次选择标记问题。');
+  }
   // 只在本次页面挂载期间保留。报告令牌变化时，理由和定位都不能带给新报告。
   function remember(index) {
     const token = current?.report?.token;
@@ -207,6 +213,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
   }
   function inspect(initial, library = false) {
     if (pending || (!library && !current?.report) || visual) return;
+    cancelMark();
     remember();
     visual = new AbortController();
     q('[data-vq-back]').hidden = false;
@@ -227,7 +234,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
   function close() {
     remember();
     closed = true;
-    marking = null;
+    cancelMark();
     leaveVisual();
     modal.hidden = true;
     pending?.abort();
@@ -247,6 +254,7 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       q('[data-dq-reason]').focus();
       return;
     }
+    cancelMark();
     const request = pending = new AbortController();
     const token = current?.report?.token;
     current = null;
@@ -261,7 +269,10 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       if (pending !== request || !active()) return;
       accept(data);
       if (saved?.token!==data.report?.token) saved=null;
-      const focus = context?.token && context.token === data.report?.token ? context.index : saved?.index;
+      const source = context?.mark;
+      const sameFile = !source || (source.episodeId === data.episode_id && source.jobId === data.job_id
+        && source.version === data.version && source.sha256 === data.sha256);
+      const focus = sameFile && context?.token && context.token === data.report?.token ? context.index : saved?.index;
       body.innerHTML = resultHtml(data, issues, mark, focus);
       filterReport(body, data.report);
       const field=q('[data-dq-reason]');
@@ -271,10 +282,18 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       showStatus(status, '复核不替代签字。口型、动作衔接和字幕安全区请看片确认。');
       if (data.report?.confirmed_at) status.textContent += ' 重检会替换本次复核。';
       else if (field?.value) showStatus(status,'已保留本版复核理由，核对后再确认。');
-      if (context?.token && context.token!==data.report?.token)
+      if (!sameFile || (context?.token && context.token!==data.report?.token))
         showStatus(status,'质检报告已更换，未沿用旧定位。请重新核对本版问题。','warn');
       const target = q('[data-dq-target]');
       if (target) target.scrollIntoView({ block: 'center' });
+      // 仅「去审核标记」携带本次点击意图。普通查报告、重读或重开都不代为编辑。
+      if (source && sameFile && context.token && context.token === data.report?.token && issues) {
+        const button = target?.querySelector('[data-dq-mark]');
+        const back = source.delivery && host.querySelector('[data-go-delivery]');
+        if (back) back.textContent = '返回交付中心 →';
+        if (button) startDraft(button, true);
+        else showStatus(status, '当前不能标记，请核对本版问题与审核权限。', 'warn');
+      }
     } catch (err) {
       if (pending !== request || !active()) return;
       showStatus(status, '未能取得最新结论，可重读报告或重新检查。', 'bad');
@@ -294,11 +313,17 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
       showStatus(status, '请先保存或取消正在编辑的画面问题。', 'warn');
       return;
     }
-    if (draft && (!store.can('review:sign') || !store.can('review:read'))) return;
+    if (draft && (!store.can('review:sign') || !store.can('review:read') || !store.pilotEnabled('review_issues')
+        || store.pendingEpisodeWrite)) {
+      showStatus(status, '当前不能标记，请核对分集与审核权限。', 'warn');
+      return;
+    }
     if (draft && !issues) {
       if (gotoEntry({ module: 'review', sub: 1, project_id: comp.project_id, episode_id: comp.episode_id,
         job_id: comp.job_id, reviewReturn: { origin: 'quality', projectId: comp.project_id,
-          compositionId: comp.id, token: current.report.token, index } })) close();
+          compositionId: comp.id, token: current.report.token, index,
+          mark: { episodeId: comp.episode_id, jobId: comp.job_id, version: comp.version,
+            sha256: comp.sha256, delivery: host.matches('.ship-desk') } } })) close();
       return;
     }
     if (!player?.isConnected || player.readyState < 1 || !comp.artifact_url ||
@@ -315,43 +340,66 @@ export function bindDeliveryQuality(host, comp, { player, issues, signal, resume
     const fps = current?.report?.metrics?.fps;
     // FFmpeg 的帧起点按最近毫秒写入报告。24 fps 的 2083.333 ms 写为 2083，
     // 直接 seek 会显示上一帧。仅校准逐帧检测的回放，不改字幕、声音或问题标注。
-    if (!draft && ['black','freeze'].includes(f.code) && fps>0) {
+    if (['black','freeze'].includes(f.code) && fps>0) {
       const frameMs = Math.round(requested * fps / 1000) * 1000 / fps;
       if (Math.round(frameMs)===requested) requested = Math.ceil(frameMs);
     }
-    const startMs = Math.min(requested, Math.max(0, Math.floor(player.duration * 1000) - (draft ? 100 : 1)));
+    const durationMs = Math.floor(player.duration * 1000);
+    const startMs = Math.min(requested, Math.max(0, durationMs - 1));
     remember(index);
     if (draft) {
       const note = f.pair ? `视觉质检 · 第 ${f.shots.join('、')} 镜 · ${f.title} · ${f.detail} `
         : `交付质检 · ${f.title} · ${f.detail} `;
-      if (!issues.openAt({ startMs, endMs: f.end_ms, note })) {
+      const annotationMs = Math.min(f.start_ms, Math.max(0, durationMs - 100));
+      if (!issues.openAt({ startMs: annotationMs, endMs: f.end_ms, note })) {
         showStatus(status, '暂时无法标记，请核对权限、版本和画面加载状态。', 'bad');
         return;
       }
+      // 编辑器按报告时间写入草稿。只校正播放器落在上一帧的情况，保留片尾最短区间。
+      if (annotationMs === f.start_ms && requested !== f.start_ms) seekMedia(player, requested / 1000, signal);
     } else {
       player.pause();
       seekMedia(player, startMs / 1000, signal);
     }
     close();
     (draft ? host.querySelector('.ri-layer') : player)?.scrollIntoView({ block: 'center' });
+    // 关闭弹窗后，等通用隔离逻辑移除背景 inert，键盘即可直接选点。
+    if (draft) queueMicrotask(() => {
+      if (active() && closed && issues.hasDraft()) host.querySelector('.ri-layer')?.focus({ preventScroll: true });
+    });
   }
 
-  async function startDraft(button) {
-    // 审核视频和问题列表并行加载。仅保留当前报告内最后一次有效点击。
-    if (issues?.ready) {
-      const source = current;
-      marking = button;
-      showStatus(status, '正在核对画面问题和审核版本…');
-      await issues.ready;
-      if (!active() || closed || marking !== button || current !== source || !modal.contains(button)) return;
-      marking = null;
+  async function startDraft(button, handoff = false) {
+    if (!issues) return locate(+button.dataset.dqMark, true);
+    // 问题列表与视频并行读取。换报告、关闭或再次操作都撤销前一次等待。
+    cancelMark();
+    const request = marking = new AbortController();
+    const source = current;
+    function finish() {
+      if (request.signal.aborted) return;
+      cancelMark();
+      if (!active() || closed || current !== source || !modal.contains(button)) return;
+      if (handoff && store.currentEpisodeId !== comp.episode_id) {
+        showStatus(status, '分集已变化，请重新核对本版问题。', 'warn');
+        return;
+      }
+      locate(+button.dataset.dqMark, true);
     }
-    locate(+button.dataset.dqMark, true);
+    showStatus(status, '正在核对画面问题和审核版本…');
+    await issues.ready;
+    if (request.signal.aborted) return;
+    if (player?.isConnected && !player.error && player.readyState < 1) {
+      showStatus(status, '正在等待本版视频，可关闭报告取消标记。');
+      player.addEventListener('loadedmetadata', finish, {signal: request.signal});
+      player.addEventListener('error', finish, {signal: request.signal});
+    } else finish();
   }
 
+  modal.addEventListener('input', cancelMark);
   modal.addEventListener('click', event => {
     const b = event.target.closest('button');
     if (!b || closed || !active()) return;
+    cancelMark();
     if (b.hasAttribute('data-dq-close')) close();
     else if (b.hasAttribute('data-vs-open')) inspect(null, true);
     else if (b.hasAttribute('data-vq-open')) inspect(b.dataset.vqOpen);

@@ -471,6 +471,14 @@ function readyBlock(d) {
     <p class="note">${d.videos.adopted ? '合成使用本集采用版。' : '合成取最新成功视频。'}整集提交前还会检查媒体能否解码、剪辑范围、音频和字幕。</p>`;
 }
 
+function generationBack(entry) {
+  const origin = entry?.generationOrigin;
+  if (!origin || origin.projectId !== store.currentId || origin.episodeId !== store.currentEpisodeId
+      || origin.shotId !== entry.shotId || !store.can('job:read')) return null;
+  return { module:'generate', project_id:origin.projectId, episode_id:origin.episodeId,
+    onEnter() { localPosition('generationDesk').resume = origin; } };
+}
+
 function filmBack(context) {
   if (!['film-work','film-export'].includes(context?.origin) ||
       context.projectId !== store.currentId || context.episodeId !== store.currentEpisodeId) return null;
@@ -505,7 +513,7 @@ export default {
     let d;
     let entry = getShotEntry()?.shotId === Number(shotId) ? getShotEntry() : null;
     const film = filmBack(entry?.reviewReturn);
-    const backLabel = film ? film.param ? '返回原成片' : '返回工作版' : '回到分镜列表';
+    const backLabel = () => generationBack(entry) ? '返回生成中心' : film ? film.param ? '返回原成片' : '返回工作版' : '回到分镜列表';
     if (!entry) {
       const episodeId = store.currentEpisodeId;
       const cursor = taskCursor(project.id, episodeId);
@@ -535,20 +543,30 @@ export default {
         <div class="card"><div class="empty"><div class="empty-t">读不到这一镜</div>
         <p>${escapeHtml(err.message || '')}</p>
         <button class="btn primary" id="sw-retry">重试</button>
-        <button class="btn" id="sw-back">${backLabel}</button></div></div></section>`;
+        <button class="btn" id="sw-back">${backLabel()}</button></div></div></section>`;
     }
     // ⑦ 就地审核（任务书 `12.1「视频结果直接提交审核」）：
     // 待签的产物就摆在镜头详情里，不用再跑一趟审核中心。清单读不到时只少一块面板，
     // 不挡住这一镜的其余七段。
     if (!entry && initialShot) {
       const restored = reloadSeat(d);
-      if (restored) { entry = restored; setShotEntry(restored); }
+      if (restored) {
+        entry = restored;
+        setShotEntry(restored);
+        // 默认清单只覆盖近期作业。原件在清单外时按编号再查一次，不改选其他候选。
+        if (entry.generationOrigin && ![...d.keyframes.jobs, ...d.videos.jobs].some(j => j.job_id === entry.jobId)) {
+          const exact = await api.shotWorkbench(shotId, entry.jobId, { signal }).catch(() => null);
+          if (signal?.aborted) return '';
+          if (exact?.project_id === d.project_id && exact.episode_id === d.episode_id && exact.shot_id === d.shot_id) d = exact;
+        }
+      }
     }
     const work = entry?.work?.episodeId === d.episode_id && entry.work.projectId === d.project_id
       && d.project_id === store.currentId && d.episode_id === store.currentEpisodeId ? entry.work : null;
     const wanted = entry?.jobId ?? d.review.pending[0]?.job_id;
     const wantedJob = [...d.videos.jobs, ...d.keyframes.jobs]
       .find((job) => job.job_id === wanted && job.status === 'succeeded');
+    const queue = generationBack(entry);
     const source = entry?.sourceMedia;
     const choice = source ? snapshotChoice(wantedJob, source)
       : fileChoice(entry?.segmentReturn) || entry?.artifactChoice || entry?.reviewReturn?.artifactChoice;
@@ -557,8 +575,9 @@ export default {
         (entry?.fromDesktop || entry?.seat || entry?.strictChoice) && choice &&
           !(entry?.reviewReturn?.origin === 'review-detail' ? matchesMediaChoice(reviewTarget, choice) : matchesVideoChoice(reviewTarget, choice))) {
       return `<section class="view on"><div class="card"><div class="empty" role="alert">
-        <p>${film ? '该镜的原文件已变化，未打开其他版本。请返回成片中心核对来源。' : '原工作台文件已变化，请回到分镜重新核对。'}</p>
-        <button class="btn" id="sw-back">${backLabel}</button></div></div></section>`;
+        <p>${queue ? '原产物已变化，未打开其他文件。请返回生成中心重新核对。'
+          : film ? '该镜的原文件已变化，未打开其他版本。请返回成片中心核对来源。' : '原工作台文件已变化，请回到分镜重新核对。'}</p>
+        <button class="btn" id="sw-back">${backLabel()}</button></div></div></section>`;
     }
     const comparisons = d.videos.jobs.map(j => j === wantedJob ? reviewTarget : j)
       .filter(j => videoArtifactIndex(j) >= 0);
@@ -575,7 +594,7 @@ export default {
     pendingShotData = { d, reviewTarget, cl };
     const screenFirst = !directed && Boolean(reviewTarget?.anchor || d.preview.formal_video || d.preview.formal_keyframe);
     const head = `<div class="page-head sd-head">
-      <button class="btn sm" id="sw-back">‹ ${work ? '返回本集待办' : entry?.reviewReturn?.origin === 'issue'
+      <button class="btn sm" id="sw-back">‹ ${queue ? '返回生成中心' : work ? '返回本集待办' : entry?.reviewReturn?.origin === 'issue'
         ? '返回问题返工' : entry?.reviewReturn?.origin === 'film-work'
         ? '返回工作版' : entry?.reviewReturn?.origin === 'film-export'
         ? '返回成片预览' : entry?.reviewReturn?.origin === 'composition'
@@ -686,7 +705,7 @@ export default {
       bindPicker(page, shots, openShot);
       root.querySelector('#sw-retry')?.addEventListener('click', () => renderView('shot'));
       const film = entry?.shotId === Number(getParam('shot')) && filmBack(entry.reviewReturn);
-      root.querySelector('#sw-back')?.addEventListener('click', () => go(film || { module: 'writing', sub: 2 }));
+      root.querySelector('#sw-back')?.addEventListener('click', () => go(generationBack(entry) || film || { module: 'writing', sub: 2 }));
       return;
     }
     bindInspector(page, currentShotData, signal);
@@ -715,6 +734,9 @@ export default {
     const jobId = reviewTarget?.job_id;
     const reviewVideo = reviewHost?.querySelector('video');
     const initialReview = entry?.reviewReturn;
+    if (reviewVideo && entry?.sourceMedia && entry.pendingFocus && generationBack(entry)) {
+      seekMedia(reviewVideo,entry.generationOrigin.time,signal);
+    }
     if (reviewVideo && initialReview?.origin === 'film-export' && entry.pendingFocus && entry.sourceMedia &&
         initialReview.projectId === projectId && initialReview.episodeId === episodeId &&
         initialReview.shot === currentShotData.shot_id && initialReview.sourceJobId === jobId) {
@@ -922,6 +944,15 @@ export default {
       go({ module: 'assets', sub: 0, asset_id: Number(b.dataset.asset) });
     }));
     root.querySelector('#sw-back')?.addEventListener('click', () => {
+      const queue = generationBack(getShotEntry());
+      if (queue) {
+        const origin = getShotEntry().generationOrigin;
+        if (reviewVideo?.readyState && matchesVideoChoice(reviewTarget, snapshotChoice(reviewTarget, origin.media || {}))) {
+          origin.time = reviewVideo.currentTime;
+        }
+        go(queue);
+        return;
+      }
       if (root.querySelector('#sw-next-task')) { go({ module: 'production', param: 'tasks' }); return; }
       const returnContext = getShotEntry()?.reviewReturn;
       if (returnContext?.origin === 'issue') go({ module: 'review', sub: 1, episode_id: returnContext.episodeId,

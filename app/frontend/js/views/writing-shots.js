@@ -55,6 +55,10 @@ const EP_STATUS = { draft: ['草稿', 'gray'], active: ['在产', 'blue'], done:
 
 async function renderShots(tab, subRow, { signal, clearDetail }) {
   const project = store.current;
+    // 只交给这一次导航。若读列表时已离开，下一次普通进入不能再抢走焦点。
+    const position = localPosition('editShots');
+    const imported = position.imported;
+    delete position.imported;
     if (!project) {
       return `<section class="view on"><div class="card"><div class="empty">
         <div class="empty-t">先选一个项目</div>
@@ -138,7 +142,8 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
     if (signal?.aborted || project.id !== store.currentId || current.id !== store.currentEpisodeId) return '';
     const jobErr = canReadJobs && shots.some((shot) => !shot.job_summary)
       ? new Error('作业摘要暂时不可用，请重试。') : null;
-    pendingShots = { episodeId: current.id, episode: current, project, shots, assets, assetError: !!assetErr };
+    pendingShots = { episodeId: current.id, episode: current, project, shots, assets, assetError: !!assetErr,
+      imported: imported?.episode === current.id && imported.project === project.id ? imported : null };
 
     const epList = episodes.map((e) => {
       const [label, tone] = EP_STATUS[e.status] || [escapeHtml(e.status), 'gray'];
@@ -481,9 +486,10 @@ function mountShots(root, signal) {
 
     // 保存后仍沿用筛选。如果这一镜刚好移出结果，让作者决定是否清除条件。
     const owner = preparationScope();
-    const revealShot = (id, saved) => {
+    const revealShot = (id, saved, imported = false) => {
       const row = root.querySelector(`[data-shot-list] [data-sid="${id}"]`);
       const status = root.querySelector('#shot-order-status');
+      if (!row && imported && status) status.textContent = '本次导入的首镜已不在列表，请核对分镜。';
       if (!row || !status) return;
       const locate = () => {
         // 后台标签页的 focus() 不保证派发 focusin，显式同步左侧预览。
@@ -493,7 +499,8 @@ function mountShots(root, signal) {
         row.scrollIntoView({ block:'nearest', behavior:'instant' });
       };
       if (!row.hidden) return locate();
-      status.textContent = saved ? '镜头已保存，当前筛选未显示这镜。' : '刚才查看的镜头不在当前筛选结果中。';
+      status.textContent = imported ? '本次导入的首镜在筛选外。'
+        : saved ? '镜头已保存，当前筛选未显示这镜。' : '刚才查看的镜头不在当前筛选结果中。';
       const show = document.createElement('button');
       show.className = 'btn sm';
       show.type = 'button';
@@ -506,11 +513,12 @@ function mountShots(root, signal) {
       status.scrollIntoView({ block:'nearest' });
     };
     const position = localPosition('editShots');
-    const returning = position.workbenchReturn;
+    const imported = shotCache.imported;
+    const returning = imported?.first || position.workbenchReturn;
     delete position.workbenchReturn;
     if (returning) delete position.focus;
     if (returning) requestAnimationFrame(() => {
-      if (!signal.aborted && owner === preparationScope()) revealShot(returning, false);
+      if (!signal.aborted && owner === preparationScope()) revealShot(returning, false, !!imported);
     });
     const newShot = bindShotEditor(root, async id => {
       if (!id || owner !== preparationScope() || signal?.aborted) return;
@@ -522,6 +530,7 @@ function mountShots(root, signal) {
       wrapSelector: '#shot-work-wrap',
       toggleSelector: '#shot-ref-toggle',
       preferredKind: 'script', signal, shotCache,
+      importedSource: imported && shotCache.shots.some(s => s.id === imported.first) ? imported.source : null,
       episodeId: shotCache.episodeId,
     });
 
@@ -635,6 +644,7 @@ function mountShots(root, signal) {
             projectId,
             episodeId: shotCache.episodeId,
             shotId: id,
+            shotSource: { from: 'writing', seq: shot.seq, revision: shot.revision },
             capability: 'video',
             // 镜头视频就是 `shot_video` 这个场景（键定死在 0035 的种子里）。
             // 带上它，提交框才会把"这个场景谁可能行、别的为什么不行"摆出来。

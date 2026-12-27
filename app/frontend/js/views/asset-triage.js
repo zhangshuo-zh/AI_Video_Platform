@@ -13,6 +13,7 @@ import { itemsOf, buildReview } from './extract-review.js';
 import { kinds, label, candidateCard, proofCard, mergePreview, handoff, targets } from './extract-cards.js';
 import { editCandidate } from './extract-editor.js';
 import { openExtracted } from './extract-links.js';
+import { importedShotsTarget, openImportedShots } from './script-shots.js';
 
 const sources = `<button class="btn sm" data-goto-extract="0">打开小说原文</button>
   <button class="btn sm" data-goto-extract="1">打开剧本改编</button>`;
@@ -361,12 +362,27 @@ function mountDesk(host, signal) {
     const batch = desk.batch;
     const ids = desk.rows.filter(r => r.kind === 'shot' && r.status === 'pending').map(r => r.id);
     const target = desk.doc.episode_id || store.currentEpisodeId;
-    if (!ids.length || !await confirmDecision(btn,'导入分镜',`将本批 ${ids.length} 个待导入镜头写入${target ? '分集 #' + target : '项目唯一分集'}，跳过重复镜头。`,'确认导入') || !live()) return;
+    const destination = id => {
+      const ep = store.episodes.find(item => item.id === id);
+      return ep ? `第 ${ep.seq} 集 · ${ep.title}` : id ? '分集 #' + id : '项目唯一分集';
+    };
+    if (!ids.length || !await confirmDecision(btn,'导入分镜',`将本批 ${ids.length} 个待导入镜头写入「${esc(destination(target))}」，跳过重复镜头。`,'确认导入') || !live()) return;
     await lock(async () => {
       const body = { item_ids:ids, episode_id:target || null };
       let res;
       const ok = await run('导入分镜', async () => { res = await api.extractImportShots(batch.id,body); }, { btn });
-      if (ok && live()) await load(batch.id, `已导入集 #${res.episode_id}，新建 ${res.created_shot_ids.length} 镜，跳过重复 ${res.skipped_item_ids.length} 条，匹配关联资产 ${res.matched_assets} 次。`);
+      if (!ok || !live()) return;
+      const imported = importedShotsTarget(batch, res, desk.doc);
+      await load(batch.id, `已导入「${destination(res.episode_id)}」，新建 ${res.created_shot_ids?.length ?? '—'} 镜，跳过重复 ${res.skipped_item_ids.length} 条，匹配关联资产 ${res.matched_assets} 次。`);
+      const result = q('[data-receipt] .xc-result');
+      if (!imported || !live() || !result || batch.id !== desk.batch.id) return;
+      const link = document.createElement('button');
+      link.className = 'btn sm';
+      link.type = 'button';
+      link.dataset.importedShots = '';
+      link.textContent = '定位新增分镜';
+      link.onclick = () => { if (live() && !busy) openImportedShots(imported); };
+      result.append(link);
     });
   }
   function filter(key,value) {

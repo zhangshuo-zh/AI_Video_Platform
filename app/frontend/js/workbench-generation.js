@@ -2,6 +2,12 @@ import { api } from './api.js';
 import { store } from './store.js';
 import { confirmDanger } from './util.js';
 import { renderView, navigationCheckpoint } from './router.js';
+import { getShotEntry } from './navstate.js';
+
+// 表单只带离开时已核实的版本。不能以随后异步读到的最新版本替旧提示词背书。
+export function workbenchSource(setting) {
+  return { from: 'shot', seq: setting.seq, revision: setting.revision, entry: getShotEntry() };
+}
 
 export function precheckProblem(check) {
   const items = check?.items;
@@ -71,6 +77,7 @@ export function bindWorkbenchGeneration(page, d, { readMotion, signal, current, 
       if (!plan && s.last_frame_image) params.last_frame_image = s.last_frame_image;
       go({ module:'generate', jobPrefill: {
         projectId:d.project_id, episodeId:d.episode_id, shotId, capability:'video', sceneKey:'shot_video',
+        shotSource:workbenchSource(s),
         requireReferenceImage:Boolean(plan || params.image || params.last_frame_image),
         requireLastFrame:Boolean(params.last_frame_image),
         prompt:plan ? plan.prompt : (s.prompt || '').trim() || s.summary,

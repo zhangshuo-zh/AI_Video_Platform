@@ -114,6 +114,7 @@ def seed(token):
             ),
         )
         assert result["id"] == result["doc_id"] == i
+    services.create_document(pid, 2, "script", "另一份本集剧本", "旧版稿件，不是本次导入来源。", "验收")
     bc.api(
         "/api/episodes/1/shots",
         token,
@@ -335,6 +336,20 @@ def exercise(frontend=None, shots=None, old=False):
             "location.hash==='#assets/0/a4' && q('#ad-name')?.value==='潮钟' && q('#cur-episode').innerText==='第 2 集'",
         )
         visit(2)
+        # 保留作者在该集的旧搜索，验证导入回执不会清空筛选或定位到旧稿。
+        js("""(async()=>{const {gotoEntry}=await import('/js/goto.js');
+            gotoEntry({module:'writing',sub:2})})()""")
+        test("先前浏览的分镜表", "visible(q('#prep-query')) && q('#cur-episode').innerText==='第 2 集'")
+        js("q('#prep-query').value='#1';q('#prep-query').dispatchEvent(new Event('input'))")
+        test("保留旧搜索", "q('#prep-results').innerText.includes('1 / 2')")
+        click("#shot-ref-toggle")
+        test("上一次分镜对照可选其他本集稿", """!!q('#ref-drawer-doc option[value="3"]')""")
+        js("q('#ref-drawer-doc').value='3';q('#ref-drawer-doc').dispatchEvent(new Event('change'))")
+        test("已读到其他本集稿", "q('#ref-drawer-body').value.includes('旧版稿件')")
+        click("#ref-drawer-close")
+        js("""(async()=>{const {gotoEntry}=await import('/js/goto.js');
+            gotoEntry({module:'writing',sub:1,param:2})})()""")
+        test("从分镜回共用剧本", "q('#doc-text')?.dataset.focusKey==='2' && !!q('[data-script-shots]:not([hidden])')")
         open_board()
         js("window.dropRefresh=true")
         click("#ex-import-shots")
@@ -343,7 +358,57 @@ def exercise(frontend=None, shots=None, old=False):
             """q('#ex-import-note')?.textContent.includes('已导入 2 镜') &&
           q('#ex-body .modal-err')?.textContent.includes('写入已完成') && !q('#ex-import-shots') && visible(q('#ex-goto-shots'))""",
         )
-        assert len(bc.api("/api/episodes/2/shots", token)) == 4
+        result = bc.api("/api/episodes/2/shots", token)
+        assert len(result) == 4
+        first = result[2]["id"]
+        click("#ex-goto-shots")
+        test("回执进入正确集且不丢搜索", """q('#prep-query')?.value==='#1' &&
+            q('#cur-episode').innerText==='第 2 集' && q('#prep-results').innerText.includes('1 / 4')""")
+        capture("导入筛选")
+        test("新增镜头在筛选外提供定位", "visible(q('#shot-order-status button')) && q('#shot-order-status').innerText.includes('本次导入')")
+        lib.size(c, 390, 844, "night")
+        test("窄屏导入定位可见", """visible(q('#shot-order-status button')) &&
+            q('#shot-order-status button').getBoundingClientRect().right<=innerWidth &&
+            document.documentElement.scrollWidth<=innerWidth+1""")
+        capture("手机导入筛选")
+        click("#shot-order-status button")
+        test("按回执首镜编号定位", f"""q('#prep-query').value==='' &&
+             document.activeElement?.dataset.shotWb==='{first}' && !qa('[data-pick-shot]:checked').length""")
+        lib.size(c, 1440, 900, "day")
+        click("#shot-ref-toggle")
+        test("本次来源优先于其他本集剧本", """q('#ref-drawer-doc')?.value==='2' &&
+            q('#ref-drawer-body').value.includes('海里倒飞') && writes().length===1""")
+        capture("本次来源")
+        copy = bc.api("/api/documents/2/content", token)
+        bc.api(
+            "/api/documents/2/content", token, "PUT",
+            {"content": copy["content"] + "后续修订。", "expected_version": copy["version"]},
+        )
+        click("[data-source-refresh]")
+        test("导入后改稿显示版本差异", """q('#ref-drawer-chars').innerText.includes('导入后原稿已更新') &&
+            q('#ref-drawer-body').value.includes('后续修订') && q('#ref-drawer-doc').value==='2'""")
+        js("""(async()=>{const {api}=await import('/js/api.js');
+            const read=api.documents;api.documents=async (...args)=>(await read(...args)).filter(d=>d.id!==2);
+            q('[data-source-refresh]').click()})()""")
+        test("来源不可见不替换为本集其他稿", """q('#ref-drawer-doc').value==='' &&
+            q('#ref-drawer-body').value.includes('不可见') && q('[data-open-manuscript]').disabled""")
+        # 单独核对回执解析边界。之前的定位、筛选与来源均通过真实页面操作验证。
+        guards = js("""(async()=>{
+          const {importedShotsTarget}=await import('/js/views/script-shots.js');
+          const {store}=await import('/js/store.js');
+          const source={id:2,kind:'script',episode_id:null};
+          const run={doc_id:2,project_id:1,base_version:'v1'};
+          const target=(ids,episode=2)=>importedShotsTarget(run,{episode_id:episode,created_shot_ids:ids},source);
+          const can=store.can;
+          const valid=target([7]);
+          const blocked=[target([]),target(),target(['7']),target([0]),target([7],null)];
+          try {
+            store.can=code=>code!=='doc:read' && can.call(store,code);
+            blocked.push(target([7]));
+          } finally {store.can=can}
+          return valid.first===7 && blocked.every(t=>!t)
+        })()""")
+        assert guards is True, "旧回执或权限撤销不得推测镜号"
         visit()
         open_board()
         js("window.dropReceipt=true")
@@ -432,6 +497,24 @@ MUTATIONS = [
         "pending.length !== submitted.size || pending.some",
         "pending.some",
         "其他窗口已处理的候选不能重导或新建空集",
+    ),
+    (
+        "script-shots.js",
+        "const first = receipt.created_shot_ids[0];",
+        "const first = receipt.created_shot_ids.at(-1);",
+        "按回执首镜编号定位",
+    ),
+    (
+        "writing-shots.js",
+        "importedSource: imported && shotCache.shots.some",
+        "importedSource: false && shotCache.shots.some",
+        "本次来源优先于其他本集剧本",
+    ),
+    (
+        "writing-references.js",
+        "data.version !== state.imported.version",
+        "false",
+        "导入后改稿显示版本差异",
     ),
 ]
 

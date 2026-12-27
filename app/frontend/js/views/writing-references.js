@@ -34,7 +34,7 @@ export function refDrawerHtml(title) {
   </aside>`;
 }
 
-export function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKind, episodeId, excludeDocId, signal, shotCache, newShot }) {
+export function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKind, episodeId, excludeDocId, signal, shotCache, newShot, importedSource }) {
   const wrap = root.querySelector(wrapSelector);
   const panel = wrap?.querySelector('#ref-drawer-panel');
   const compare = root.querySelector(toggleSelector);
@@ -43,6 +43,11 @@ export function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKi
   const scope = preparationScope();
   const tab = shotCache ? 2 : preferredKind === 'novel' ? 1 : 0;
   const state = localPosition('writing-ref-' + tab + '-' + preparation());
+  // 只在分镜对照中优先定位本次来源，不改稿件目录或强行展开抽屉。
+  if (shotCache && importedSource) Object.assign(state, {
+    docId: importedSource.id, episode: importedSource.episode, forDoc: excludeDocId,
+    manuscript: localPosition('manuscripts').script, imported: importedSource,
+  });
   const origin = tab === 1 ? localPosition('novel-script').source : null;
   const chapter = origin && origin.scriptId === excludeDocId ? origin : null;
   const libraryButton = root.querySelector('[data-open-library]');
@@ -58,6 +63,8 @@ export function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKi
   const params = { episodeId, state, signal, reload:() => load() };
   const board = tab === 2 ? mountStoryboardSource(panel, params) : null;
   const sourcePane = board || (tab === 1 ? mountScriptSource(panel, params) : null);
+  if (board && state.imported && state.manuscript !== localPosition('manuscripts').script) delete state.imported;
+  if (board && state.imported) compare.textContent = '对照来源';
   const library = referenceLibrary(host, {
     signal, context: shotCache ? '本集引用' : '本文命中',
     visit: id => renderView('assets', { sub:0, param:id, evidenceOrigin:{
@@ -139,7 +146,8 @@ export function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKi
         const remembered = !switchedScript && state.forDoc === excludeDocId && docs.find(d => d.id === state.docId);
         const expected = chapter && state.docId === chapter.id ? chapter.episode : state.episode;
         if (sourcePane && !switchedScript && state.docId && state.forDoc === excludeDocId && (!remembered ||
-            remembered.episode_id !== expected || (state.docId === chapter?.id && remembered.kind !== 'novel'))) {
+            remembered.episode_id !== expected || (state.docId === chapter?.id && remembered.kind !== 'novel')
+            || (state.imported && remembered.kind !== state.imported.kind))) {
           return chooseManually(board ? '对照稿已移走或不可见，请重新选择。' :
             '原章已移走或不可见，请返回核对，或手动选择其他稿件。');
         }
@@ -155,6 +163,11 @@ export function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKi
       }
       const source = docs.find(d => d.id === id);
       if (!source) return;
+      if (fromMenu && state.imported && state.imported.id !== id) {
+        delete state.imported;
+        compare.textContent = '对照剧本';
+      }
+      if (board) panel.querySelector('h2').textContent = KIND_LABEL[source.kind] + '对照';
       // 手动切换时菜单可能已打开很久。记住用户点中的 ID，失败时刷新仍重试这一篇。
       if (sourcePane) Object.assign(state, { docId:id, forDoc:excludeDocId, episode:source.episode_id });
       if (board) state.manuscript = localPosition('manuscripts').script;
@@ -170,6 +183,7 @@ export function mountRefDrawer(root, { wrapSelector, toggleSelector, preferredKi
       chars.textContent = charCount(data.content || '') + ' 字 · 已保存';
       if (sourcePane) chars.textContent += ' · ' + data.version.replace(/^sha256:/, '').slice(0,8);
       if (chapter?.id === id && data.version !== chapter.version) chars.textContent += ' · 原章已更新，显示最新版';
+      if (state.imported?.id === id && data.version !== state.imported.version) chars.textContent += ' · 导入后原稿已更新，显示最新版';
       body.value = data.content || '（空文档）';
       body.setSelectionRange(0,0);
       body.scrollTop = 0;

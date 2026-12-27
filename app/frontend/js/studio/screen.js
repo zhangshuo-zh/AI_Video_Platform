@@ -13,6 +13,14 @@ export function reloadSeat(d) {
   const tab = shelf('reload',[uid],{tab:true}).read();
   if (tab?.pid !== d.project_id || tab.eid !== d.episode_id || tab.id !== d.shot_id ||
       !store.can('job:read') || !tab.choice?.version || !Number.isFinite(tab.time)) return null;
+  // 生成队列也能送来关键帧。恢复时只用编号，让工作台用最新清单重新核对文件。
+  if (tab.queue && tab.panel === 'review') {
+    const { jobId, index, version } = tab.choice;
+    if (!Number.isSafeInteger(jobId) || jobId <= 0 || !Number.isSafeInteger(index) || index < 0 || typeof version !== 'string') return null;
+    const media = { job_id:jobId, artifact_index:index, artifact_version:version };
+    return { shotId:tab.id, focus:'review', pendingFocus:true, jobId, sourceMedia:media,
+      generationOrigin:{ projectId:tab.pid, episodeId:tab.eid, shotId:tab.id, jobId, media, time:tab.time } };
+  }
   const job = tab.panel === 'review' ? d.videos.jobs.find(j => j.job_id === tab.choice.jobId) : d.preview.formal_video;
   if (!job || job.job_id !== tab.choice.jobId || job.artifact_version !== tab.choice.version ||
       !candidates(d).some(c => c.choice.jobId === job.job_id && c.choice.index === tab.choice.index)) return null;
@@ -60,9 +68,15 @@ export function bindScreening(page, d, target, entry, signal, { choose, busy, to
     // 仅在等待该播放器首次定位时沿用原值，加载后主动回到片头仍需记录。
     if (pendingSeek?.readyState) pendingSeek = null;
     const time = !choice ? 0 : pendingSeek === v ? prior.time : v.currentTime;
+    const media = entry?.generationOrigin?.media;
+    const queue = panel() === 'review' && media?.artifact_version && media.job_id === target?.job_id
+      && media.artifact_index === target.media_index && media.artifact_version === target.artifact_version;
     const seat = {id:d.shot_id,seq:d.setting.seq,panel:panel(),choice,time};
+    if (queue && v && !v.readyState && Number.isFinite(entry.generationOrigin.time)) seat.time = entry.generationOrigin.time;
     box.write(seat);
-    tab.write({...seat,pid:d.project_id,eid:d.episode_id});
+    // 不把文件名、路径和请求参数带入浏览器存储或通用的「继续审片」。
+    const selected = queue ? {jobId:media.job_id, index:media.artifact_index, version:media.artifact_version} : choice;
+    tab.write({...seat,choice:selected,queue:!!queue,pid:d.project_id,eid:d.episode_id});
   }
   if (prior?.id === d.shot_id && prior.panel === panel() && prior.choice) {
     const { v, choice } = source();

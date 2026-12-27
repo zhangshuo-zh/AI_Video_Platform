@@ -1,6 +1,32 @@
 /** 剧本校对沿用抽取 API。候选序号只说明导入顺序，实际镜头号以写入回执为准。 */
 import { escapeHtml as esc } from '../util.js';
 import { gotoEntry } from '../goto.js';
+import { localPosition } from '../workspace/preparation.js';
+import { store } from '../store.js';
+
+// 只认本次回执的首个新镜头。候选序号、导入前的镜头数都不能用于推断落点。
+export function importedShotsTarget(run, receipt, doc) {
+  if (!Array.isArray(receipt?.created_shot_ids)) return null;
+  const first = receipt.created_shot_ids[0];
+  if (!Number.isSafeInteger(first) || first <= 0 || !Number.isSafeInteger(receipt.episode_id)
+      || receipt.episode_id <= 0 || !Number.isSafeInteger(doc?.id) || doc.id <= 0 || !run || run.project_id !== store.currentId
+      || run.doc_id !== doc.id || !run.base_version || !['script', 'novel'].includes(doc.kind)
+      || (doc.episode_id != null && doc.episode_id !== receipt.episode_id)
+      || !store.can('doc:read')) return null;
+  return {
+    first, episode: receipt.episode_id, project: run.project_id,
+    source: { id: doc.id, kind: doc.kind, episode: doc.episode_id, version: run.base_version },
+  };
+}
+
+export function openImportedShots(target, close) {
+  if (!target || target.project !== store.currentId || !store.can('doc:read')) return;
+  gotoEntry({ module: 'writing', sub: 2, project_id: target.project, episode_id: target.episode, onEnter() {
+    // 共用稿可能导入到另一集，等路由完成分集切换和离开确认后再记位置。
+    localPosition('editShots').imported = target;
+    close?.();
+  } });
+}
 
 export function sameSource(state, run) {
   return run.project_id === state.pid && run.doc_id === state.docId && !run.stale
