@@ -224,6 +224,7 @@ jobs:
         run: |
           python tools/shot_edit_browser_check.py
           python tools/audio_target_browser_check.py
+          python tools/audio_file_browser_check.py --mutations
           python tools/audio_workspace_browser_check.py --mutations
           python tools/audio_workspace_browser_check.py --classic
           python tools/audio_cast_browser_check.py --mutations
@@ -287,6 +288,7 @@ jobs:
           python tools/film_preview_browser_check.py --mutations
           python tools/film_preview_browser_check.py --classic
           python tools/composition_workspace_browser_check.py --mutations
+          python tools/composition_poll_browser_check.py
           python tools/shot_desktop_browser_check.py
           python tools/generation_desktop_browser_check.py
           python tools/generation_desktop_browser_check.py --plan

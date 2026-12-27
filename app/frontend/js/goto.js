@@ -63,6 +63,7 @@ export function gotoEntry(entry, directoryOrigin) {
     if (entry.strictChoice) target.shotEntry.strictChoice = true;
     if (entry.sourceMedia) target.shotEntry.sourceMedia = entry.sourceMedia;
     if (entry.generationOrigin) target.shotEntry.generationOrigin = entry.generationOrigin;
+    if (entry.batchReview) target.shotEntry.batchReview = entry.batchReview;
     if (entry.seat?.id === shot) {
       target.shotEntry.seat = entry.seat;
       if (entry.focus === 'review' && entry.seat.choice) target.shotEntry.artifactChoice = entry.seat.choice;

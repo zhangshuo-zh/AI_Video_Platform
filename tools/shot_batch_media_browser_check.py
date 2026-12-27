@@ -10,13 +10,32 @@ import production_browser_check as bc
 
 RECORDER = bc.FORM_RECORDER + r"""
 window.uploads = [];
+window.signs = [];
 window.faults = ['disconnect', 'partial', 'empty'];
 const originalFetch = window.fetch;
 window.fetch = async (input, init) => {
+  const endpoint = new URL(input.url || input, location.href).pathname;
+  if (endpoint.endsWith('/review-sign')) {
+    signs.push({path:endpoint, body:JSON.parse(init.body)});
+    if (window.signFault==='conflict') return Response.json({detail:'原件已变更'}, {status:409});
+    if (window.signFault==='wrong') {
+      const report = await (await originalFetch(endpoint.replace('-sign',''))).json();
+      return Response.json({...report,base_version:'wrong',whole_approved:true,block_reason:'',
+        signatures:[{anchor:'artifact', decision:'approved', note:JSON.parse(init.body).note}]});
+    }
+    const result = await originalFetch(input, init);
+    if (window.signFault==='hold') await new Promise(resolve=>window.resumeSign=resolve);
+    if (window.signFault==='drop') {
+      await result.text();
+      throw new TypeError('模拟签字已入库但回执丢失');
+    }
+    return result;
+  }
   if (!/\/shots\/\d+\/media$/.test(new URL(input.url || input, location.href).pathname)) {
     return originalFetch(input, init);
   }
   const data = Object.fromEntries(init.body);
+  window.spareFile ||= data.file;
   data.file = data.file.name;
   uploads.push(data);
   const response = await originalFetch(input, init);
@@ -38,6 +57,16 @@ MUTATIONS = {
     "exclusive": ("shot-media-plan.js", "other.choice = false", "other.choice = true", "重号只能勾选一条"),
     "retry": ("views/writing-batch-media.js", "e.file, e.key,", "e.file, String(Date.now()),", "重试沿用原键"),
     "stale": ("views/writing-batch-media.js", "401, 403, 404, 409", "401, 403, 404", "调序后停止后续上传"),
+    "checklist": ("views/shot-workbench.js", "if (advance) advance.disabled = !next.can_approve;",
+                  "if (advance) advance.disabled = false;", "人工清单未完成不能连审"),
+    "receipt": ("views/shot-workbench.js", "receipt.base_version !== reviewTarget.artifact_version ||",
+                "", "签字版本不符不推进"),
+    "job": ("views/shot-workbench.js", "jobId: next.jobId, pendingFocus:", "jobId: null, pendingFocus:",
+            "本批下一件不被另一版本顶替"),
+    "permission": ("views/shot-workbench.js", "!store.can('review:sign') || d.videos.source_stale",
+                   "d.videos.source_stale", "无签字权限不提交"),
+    "back": ("views/shot-workbench.js", "batch?.active && batchPosition", "false && batchPosition",
+             "返回原镜仍显示本批已签作业"),
 }
 
 
@@ -69,6 +98,100 @@ def check_plan(c):
     assert [n for n, _, _ in result] == [1, 1, 0, 0, 0, 0, 1, 0], result
     assert "粗剪" in result[4][2][0] and "未核实" in result[7][2][0], result
     print("通过 · 非连续镜号、25% 边界、粗剪出入点及作业历史缺失", flush=True)
+
+
+def check_advance(c, token, shots, ids, wait, click, screenshots):
+    def verify_checks(job_id):
+        assert c.eval("q('#sw-approve-next')?.disabled && q('[data-jsign=approved]').disabled"), "初始清单不能连审"
+        codes = c.eval("qa('#sw-checks [data-state=pass]').map(b=>b.dataset.check)")
+        original = bc.api(f"/api/jobs/{job_id}/review-checklist", token)
+        required = {h["code"] for h in original["human"] if h["required"]}
+        assert set(codes) == {h["code"] for h in original["human"]} and len(required) >= 2
+        for i, code in enumerate(codes):
+            selector = f'[data-check="{code}"][data-state=pass]'
+            click(selector)
+            wait(f"q('{selector}').classList.contains('primary')", code)
+            if required.difference(codes[:i+1]):
+                assert c.eval("q('#sw-approve-next').disabled"), "人工清单未完成不能连审"
+        wait("visible(q('#sw-approve-next'))", "完成逐项核对后允许连审")
+
+    verify_checks(ids[1])
+    c.eval("""q('#sw-review-note').value='第二镜观察记录';
+        q('#sw-review-note').dispatchEvent(new Event('input',{bubbles:true}))""")
+    for width, height in [(320, 640), (390, 844), (820, 1024), (1440, 960)]:
+        bc.viewport(c, width, height)
+        wait("""(()=>{const b=q('#sw-approve-next'); b.scrollIntoView({block:'center'});
+          const r=b.getBoundingClientRect();
+          return b.innerText.includes('第 3 镜') && b.scrollWidth<=b.clientWidth+1 &&
+            document.documentElement.scrollWidth<=innerWidth+1 &&
+            b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()""", f"{width}px 连审按钮可触达")
+        bc.capture(c, screenshots, f"approve-next-{width}")
+    c.eval("""(async()=>{
+        window.signFault='conflict';
+        const {store}=await import('/js/store.js');
+        const saved=store.permissions;
+        store.permissions=saved.filter(p=>p!=='review:sign');
+        try {q('#sw-approve-next').click()} finally {store.permissions=saved}
+    })()""")
+    assert c.eval("signs.length===0"), "无签字权限不提交"
+    c.eval("window.oldHost=q('#sw-review-target')")
+    click("#sw-approve-next")
+    wait("signs.length===1 && !oldHost.isConnected && visible(q('#sw-approve-next'))", "冲突停留本镜")
+    assert c.eval(f"+q('#sw-review-target').dataset.reviewJob==={ids[1]} && q('#sw-review-note').value==='第二镜观察记录'")
+    c.eval("window.signFault='wrong';window.oldHost=q('#sw-review-target')")
+    click("#sw-approve-next")
+    wait("oldHost!==q('#sw-review-target') && !!q('#sw-review-target')", "重读签字结果")
+    assert c.eval(f"+q('#sw-review-target').dataset.reviewJob==={ids[1]} && q('#sw-review-note').value==='第二镜观察记录'"), (
+        "签字版本不符不推进"
+    )
+    print("通过 · 逐项门槛、四档视口、409 与签字回执版本异常均停留原镜", flush=True)
+    alternate = c.eval(f"""(async()=>{{
+      const {{api}} = await import('/js/api.js');
+      return (await api.importShotMedia({shots[2]},1,spareFile,'alternate-video')).job_id;
+    }})()""")
+    assert alternate not in ids
+    assert bc.api(f"/api/shots/{shots[2]}/workbench", token)["review"]["pending"][0]["job_id"] == alternate
+    c.eval("window.signFault='hold';q('#sw-approve-next').click();q('#sw-approve-next').click()")
+    wait("!!window.resumeSign", "暂缓签字回执")
+    assert c.eval("signs.length===3 && q('#sw-review-target').inert"), "提交中拦截连点"
+    c.eval("window.signFault='';resumeSign()")
+    wait(f"!!q('[data-jump=\"{shots[2]}\"][aria-current]')", "进入本批第三镜")
+    assert c.eval(f"+q('#sw-review-target').dataset.reviewJob==={ids[2]}"), "本批下一件不被另一版本顶替"
+    assert c.eval("!q('#sw-review-note').value && q('#sw-approve-next').disabled")
+    second = bc.api(f"/api/jobs/{ids[1]}/review", token)
+    assert second["whole_approved"] and second["signatures"][0]["note"] == "第二镜观察记录"
+    assert not bc.api(f"/api/jobs/{ids[2]}/review", token)["signatures"]
+    click("[data-step=prev]")
+    wait(f"!!q('[data-jump=\"{shots[1]}\"][aria-current]')", "手动返回第二镜")
+    assert c.eval(f"""!q('#sw-approve-next') && q('.sd-version .chip')?.textContent==='通过'
+        && +q('#sw-review-target').dataset.reviewJob==={ids[1]}"""), "返回原镜仍显示本批已签作业"
+    print("通过 · 连点只签一次，下一件保留未签状态，手动返回已签镜", flush=True)
+    click("[data-step=prev]")
+    wait(f"+q('#sw-review-target')?.dataset.reviewJob==={ids[0]}", "首镜")
+    verify_checks(ids[0])
+    c.eval("window.signFault='drop'")
+    click("#sw-approve-next")
+    wait("q('.sd-version .chip')?.textContent==='通过' && !q('#sw-approve-next')", "签字丢回执后只读本镜")
+    assert c.eval(f"signs.length===4 && +q('#sw-review-target').dataset.reviewJob==={ids[0]}")
+    click(f'[data-jump="{shots[3]}"]')
+    wait(f"+q('#sw-review-target')?.dataset.reviewJob==={ids[3]}", "末镜")
+    assert c.eval("!q('#sw-approve-next') && q('[data-jsign=approved]').disabled")
+    click("[data-step=prev]")
+    wait(f"+q('#sw-review-target')?.dataset.reviewJob==={ids[2]}", "手动定位本批第三镜")
+    verify_checks(ids[2])
+    c.eval("window.signFault='hold';window.resumeSign=null")
+    click("#sw-approve-next")
+    wait("!!window.resumeSign", "第三镜签字等待")
+    c.eval("""(async()=>{const {renderView}=await import('/js/router.js');
+        await renderView('writing',{sub:2});resumeSign()})()""")
+    wait("visible(q('#shot-batch-media'))", "签字等待期间已离开镜头")
+    assert c.eval("signs.length===5 && !q('#sw-review-target')")
+    assert bc.api(f"/api/jobs/{ids[2]}/review", token)["whole_approved"]
+    assert not bc.api(f"/api/jobs/{alternate}/review", token)["signatures"]
+    assert not bc.api(f"/api/jobs/{ids[3]}/review", token)["signatures"]
+    assert not c.eval("window.__errs"), c.eval("window.__errs")
+    print("通过 · 权限撤销不写入，签字丢回执不重投，末镜不越界，已离开不抢回页面", flush=True)
+    return alternate
 
 
 def check(frontend=None, screenshots=None):
@@ -201,6 +324,7 @@ def check(frontend=None, screenshots=None):
         click("[data-panel=review]")
         assert c.eval("!!q('#sw-panel-review .sd-rail') && qa('.sd-rail').length===1")
         print("通过 · 暂停、重入保护、丢失响应、仅重试失败、四镜回读文件哈希与审核版本", flush=True)
+        alternate = check_advance(c, token, shots, ids, wait, click, screenshots)
 
         bc.mc.go(c, bc.BASE + "/#writing/2")
         click("#shot-batch-media")
@@ -215,7 +339,7 @@ def check(frontend=None, screenshots=None):
         click("#bm-submit")
         wait("!q('#bm-body').inert", "等待调序后响应")
         assert c.eval(f"uploads.length==={count + 1} && q('#bm-submit').hidden"), "调序后停止后续上传"
-        assert set(jobs.ids_for_project(pid)) == set(ids)
+        assert set(jobs.ids_for_project(pid)) == {*ids, alternate}
         assert not c.eval("window.__errs"), c.eval("window.__errs")
         print("通过 · 已有作业默认不选、预览后调序拦截整条剩余队列", flush=True)
 

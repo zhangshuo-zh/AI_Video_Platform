@@ -480,12 +480,17 @@ def test_资产影响按批量读_回库次数不随引用镜头数增长(as_rol
 
 
 def _measure_selects(monkeypatch, operation):
-    """计真实调用链的 SQL，不替换仓储结果。"""
+    """只计同步调用链的真实 SQL，排除并发的队列守护等独立线程。"""
+    import threading
+
     import db
+    owner = threading.current_thread()
     original = db._connect
     statements = []
     def connect():
         conn = original()
+        if threading.current_thread() is not owner:
+            return conn
         conn.set_trace_callback(lambda sql: statements.append(sql)
                                 if sql.lstrip().upper().startswith(("SELECT", "WITH")) else None)
         return conn
@@ -493,6 +498,41 @@ def _measure_selects(monkeypatch, operation):
         patch.setattr(db, "_connect", connect)
         result = operation()
     return result, len(statements)
+
+
+def test_项目概览查询计数隔离守护检查且不漏业务查询(as_role, fresh_project, clean_queue, monkeypatch):
+    """强制守护的队列和通知查询落在计数窗口内，不靠偶发的 15 秒定时器。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import db
+    import worker_daemon
+    from repositories.compositions import compositions
+
+    pid = fresh_project("editor")
+    eid = _episode(as_role("editor"), pid)
+    current = _succeeded_video_job(pid, eid, None)
+    compositions.create(project_id=pid, episode_id=eid, pipeline_run_id=None,
+                        version=1, timeline={}, params={}, job_id=current["id"], created_by=None)
+
+    def overview():
+        return production.project_overview(pid)
+
+    def with_background():
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(worker_daemon._notify_state, 0).result(timeout=5)
+        return overview()
+
+    def with_extra_read():
+        with db.get_conn() as conn:
+            conn.execute("WITH probe AS (SELECT 1) SELECT * FROM probe").fetchall()
+        return overview()
+
+    first, baseline = _measure_selects(monkeypatch, overview)
+    second, background = _measure_selects(monkeypatch, with_background)
+    third, extra = _measure_selects(monkeypatch, with_extra_read)
+    assert first == second == third
+    assert 0 < baseline == background <= 6, (baseline, background)
+    assert extra == baseline + 1, (baseline, extra)
 
 
 def test_项目概览批量汇总保留口径且查询不随集数增长(as_role, fresh_project, clean_queue, monkeypatch):

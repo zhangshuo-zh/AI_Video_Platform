@@ -186,6 +186,25 @@
 
 
 .audio-new textarea#audio-text { resize:none }
+.audio-add-actions {display:flex;align-items:stretch;gap:6px;flex-wrap:wrap;min-width:0}
+.audio-add-actions .btn {min-height:34px;flex:1 1 auto}
+@media (max-width:1250px) {
+  .au-main .audio-add-actions {grid-column:1/-1}
+}
+@media (max-width:1400px) and (min-width:961px) {
+  .take:not(.au-desk) .audio-new>.row:has(.audio-add-actions) {
+    grid-template-columns:90px minmax(0,1fr) minmax(0,1fr) 150px;
+  }
+  .take:not(.au-desk) .audio-new>.row:has(.audio-add-actions) #audio-text {grid-column:1/3}
+  .take:not(.au-desk) .audio-add-actions {grid-column:3/-1}
+}
+@media (max-width:960px) {
+  .audio-add-actions {grid-column:1/-1}
+  .audio-add-actions .btn {min-height:40px}
+}
+@media (min-width:581px) and (max-width:960px) {
+  .take:not(.au-desk) .audio-new>.row:has(.audio-add-actions) #audio-text {grid-column:2/-1}
+}
 .view .audio-new textarea#audio-text.ctl { line-height:20px; min-height:0; height:34px; padding-block:6px; scroll-margin-top:116px }
 @media (max-width:860px) {
   .view .audio-new textarea#audio-text.ctl { height:40px; padding-block:9px }

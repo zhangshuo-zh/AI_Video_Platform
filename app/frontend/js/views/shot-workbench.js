@@ -28,7 +28,7 @@ import { store } from '../store.js';
 import { bindModalDismiss, escapeHtml, run } from '../util.js';
 import { bindWorkbenchReferences, refsBlock, refsModalHtml } from './workbench-references.js';
 import { getParam, getShotEntry, setShotEntry } from '../navstate.js';
-import { renderView } from '../router.js';
+import { navigationCheckpoint, renderView } from '../router.js';
 import { jobLabel, jobTone, publicStatus } from '../validation.js';
 import { gotoEntry } from '../goto.js';
 import { bindChecklistNotes, checklistHtml } from './review-checklist.js';
@@ -364,8 +364,25 @@ function reviewNoteHtml(note, sign) {
   return html + escapeHtml(note.slice(cursor));
 }
 
+// 只沿本批上传回执前进。缺镜、调序或改选其他作业时由用户重新选镜，不用预览图猜测。
+function batchPosition(batch, d, target) {
+  if (!batch || !d || !target || store.switchingProject || store.pendingEpisodeWrite
+      || batch.userId !== store.user?.id || batch.generation !== store.contextGeneration
+      || !store.can('job:read') || !store.can('review:sign') || d.videos.source_stale) return -1;
+  return batch.rows.findIndex(r => r.shotId === d.shot_id && r.seq === d.setting.seq && r.jobId === target.job_id);
+}
+
+function nextBatchVideo(batch, d, target) {
+  const index = batchPosition(batch, d, target);
+  if (index < 0 || target.anchor !== 'artifact' || target.sign || target.current.length || target.block_reason
+      || !target.artifact_version || videoArtifactIndex(target) < 0) return null;
+  const next = batch.rows[index + 1];
+  return next && d.shot_index?.some(s => s.id === next.shotId && s.seq === next.seq) ? next : null;
+}
+
 /** ⑦ 审核这一段：待签作业、就地签字、以及共用的质量清单面板。 */
 function reviewBlock(d, target, checklist, missing, comparisons) {
+  const next = nextBatchVideo(getShotEntry()?.batchReview, d, target);
   const candidates = [...d.videos.jobs, ...d.keyframes.jobs].filter((job) => job.status === 'succeeded');
   const note = target && store.can('review:sign') ? shotDraft(store.user?.id, d, target).read() || '' : '';
   const canSign = store.can('review:sign');
@@ -420,6 +437,8 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
           <button class="btn sm primary" data-jsign="approved" ${checklist?.can_approve ? '' : 'disabled'}>通过</button>
           <button class="btn sm" data-jsign="returned">退回</button>
           <button class="btn sm danger" data-jsign="rejected">驳回</button>
+          ${next ? `<button type="button" class="btn sm" id="sw-approve-next" ${checklist?.can_approve ? '' : 'disabled'}>
+            通过本镜，继续审第 ${next.seq} 镜 →</button>` : ''}
         </div>`
         : '<p class="hint">当前账号可查看版本，无签字权限。</p>'}
       </div>
@@ -698,8 +717,15 @@ export default {
     const episodeId = Number(page?.dataset.shotEpisode);
     const current = () => !signal.aborted && page.isConnected && projectId === store.currentId
       && episodeId === store.currentEpisodeId && Number(getParam('shot')) === currentShotData?.shot_id;
-    const openShot = (shotId) => go({ module: 'shot', project_id: projectId || store.currentId,
-      episode_id: episodeId || store.currentEpisodeId, shot_id: shotId, pendingFocus: true });
+    const openShot = (shotId) => {
+      const batch = entry?.batchReview;
+      // 用户主动连审后才沿用同批作业。手动返回不换成该镜最新的另一份待审文件。
+      const item = batch?.active && batchPosition(batch, currentShotData, reviewTarget) >= 0
+        && batch.rows.find(r => r.shotId === shotId && currentShotData.shot_index.some(s => s.id === shotId && s.seq === r.seq));
+      go({ module: 'shot', project_id: projectId || store.currentId,
+        episode_id: episodeId || store.currentEpisodeId, shot_id: shotId, pendingFocus: true,
+        ...(item ? { job_id: item.jobId, batchReview: batch } : {}) });
+    };
     // 切集后的选镜列表与读取失败页都没有镜头快照，不挂载剪辑、审核和返工。
     if (!currentShotData) {
       bindPicker(page, shots, openShot);
@@ -880,6 +906,7 @@ export default {
     });
     // 只刷新清单，播放位置、未提交意见和正在标记的区间都属于当前版本。
     const checks = reviewHost?.querySelector('#sw-checks');
+    const advance = reviewHost?.querySelector('#sw-approve-next');
     bindScreen(reviewHost, signal);
     locateUnchecked(checks, cl);
     const syncExplanations = bindChecklistNotes(checks);
@@ -905,8 +932,49 @@ export default {
       if (expanded) checks.querySelector('details').open = true;
       if (passedOpen && checks.querySelector('.sd-passed')) checks.querySelector('.sd-passed').open = true;
       reviewHost.querySelector('[data-jsign=approved]').disabled = !next.can_approve;
+      if (advance) advance.disabled = !next.can_approve;
       if (focus) [...checks.querySelectorAll('[data-check]')]
         .find((b) => b.dataset.check === check && b.dataset.state === state)?.focus({ preventScroll: true });
+    });
+    advance?.addEventListener('click', async () => {
+      const batchReview = entry.batchReview;
+      const next = nextBatchVideo(batchReview, currentShotData, reviewTarget);
+      const here = navigationCheckpoint();
+      if (!next || !here() || !current() || !canLeaveReview() || advance.disabled
+          || reviewHost.querySelector('[data-jsign=approved]').disabled) return;
+      saving = true;
+      reviewHost.inert = true;
+      try {
+        const signingNote = note.value;
+        let receipt;
+        const ok = await run('签字', async () => {
+          receipt = await api.jobReviewSign(jobId, {
+            base_version: reviewTarget.artifact_version, anchor: reviewTarget.anchor,
+            decision: 'approved', note: signingNote.trim(),
+          });
+        }, { btn: advance });
+        if (!here() || !current() || getShotEntry()?.batchReview !== batchReview
+            || nextBatchVideo(batchReview, currentShotData, reviewTarget) !== next) return;
+        // 只信本镜本版的明确回执。已签不代表已覆盖手动采用，也不能代签下一镜。
+        if (!ok || receipt?.project_id !== projectId || receipt.episode_id !== episodeId
+            || receipt.shot_id !== currentShotData.shot_id || receipt.job_id !== jobId
+            || receipt.base_version !== reviewTarget.artifact_version || receipt.block_reason
+            || !receipt.whole_approved || !Array.isArray(receipt.signatures) || !receipt.signatures.some(s => s?.anchor === reviewTarget.anchor
+              && s.decision === 'approved' && s.note === signingNote.trim())) {
+          if (ok) shotToast('签字结果与本镜不一致，请重新核对。');
+          // 回执丢失时签字可能已经写入，只重读当前镜，不重发写入。
+          await renderView('shot');
+          return;
+        }
+        if (signingNote === draft.read()) draft.write(null);
+        // 跳转期间继续阻止连点。路由沿用原有编辑提醒与分集核对。
+        await renderView('shot', { project: projectId, episode: episodeId, param: next.shotId,
+          shotEntry: { shotId: next.shotId, jobId: next.jobId, pendingFocus: true, focus: 'review',
+            batchReview: { ...batchReview, active: true } } });
+      } finally {
+        saving = false;
+        reviewHost.inert = false;
+      }
     });
     reviewHost?.querySelectorAll('[data-jsign]').forEach((b) => b.addEventListener('click', async () => {
       if (!current() || !canLeaveReview()) return;

@@ -20,6 +20,7 @@ import { loadReworkSource, repeatEditor } from '../composition-rework.js';
 import { copyEditor, mountVersions } from '../cut-versions.js';
 import { compositionPurpose, playbackBlocks, timelineMedia } from '../timeline-media.js';
 import { api } from '../api.js';
+import { bindPollVisibility } from '../ui/visible-poll.js';
 import { requestKey } from '../request-key.js';
 import { bindCompositionSubtitles } from './composition-subtitles.js';
 import { store } from '../store.js';
@@ -438,15 +439,20 @@ export default {
     const host = root.querySelector('#cp-detail-host');
     const returnTo = takeReviewReturn();
     const openId = Number(host?.dataset.comp);
-    let timer;
+    let timer, quickReads = 0, waiting = false;
     let lastStatus = '';
-    const schedule = () => {
-      timer = setTimeout(() => {
-        if (!present() || !host.isConnected) return;
-        if (document.hidden) schedule();
-        else loadDetail();
-      }, 1800);
-    };
+    // 短片常在头几秒完成。只在详情可见时做有限次数的快查，长任务沿用原间隔。
+    // 上一轮读取返回后才会预约下一次。后台不轮询，回到本页补读一次。
+    function resumeDetail() {
+      if (!waiting || !present() || !host.isConnected || document.hidden) return;
+      waiting = false;
+      quickReads++;
+      loadDetail();
+    }
+    if (host && openId) bindPollVisibility(signal, () => {
+      clearTimeout(timer);
+      resumeDetail();
+    }, () => clearTimeout(timer));
     signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
     async function loadDetail() {
       try {
@@ -455,7 +461,10 @@ export default {
         if (d.id !== openId || d.project_id !== projectId || d.episode_id !== Number(host.dataset.episode)) {
           throw new Error('成片与当前项目或分集不符，请刷新列表');
         }
-        if (active.has(d.status)) schedule();
+        if (active.has(d.status)) {
+          waiting = true;
+          if (!document.hidden) timer = setTimeout(resumeDetail, quickReads < 5 ? 600 : 1800);
+        }
         if (lastStatus === d.status) return;
         const review = d.status === 'succeeded' && d.job_id && store.can('review:read')
           ? await api.jobReview(d.job_id, { signal }).catch(() => null) : null;
@@ -525,6 +534,7 @@ export default {
       } catch (e) {
         if (!present() || !host.isConnected) return;
         clearTimeout(timer);
+        waiting = false;
         lastStatus = '';
         host.innerHTML = errorBox('成片详情', e);
         host.querySelector('[data-retry]')?.addEventListener('click', loadDetail, { once: true });

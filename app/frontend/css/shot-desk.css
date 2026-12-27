@@ -107,6 +107,7 @@
 .sd-inspector .actions,.sd-secondary .actions { margin: 0; gap: 6px; flex-wrap: wrap; }
 .sd-inspector .sd-decisions { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
 .sd-inspector .sd-decisions button { justify-content: center; min-height: 33px; }
+.sd-inspector #sw-approve-next { grid-column: 1 / -1; }
 .sd-inspector .sd-note-tools { padding-top: 10px; border-top: 1px solid var(--line); }
 .sd-note-tools label { margin-right: auto; font-weight: 600; }
 .sd-note-tools [role=status]:empty { display: none; }

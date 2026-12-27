@@ -1,3 +1,16 @@
+/** 路由释放时移除全局监听。一次性预约可在切入后台时撤销定时器。 */
+export function bindPollVisibility(signal, onVisible, onHidden) {
+  if (!signal || signal.aborted) return;
+  const resume = () => {
+    if (document.hidden) return onHidden?.();
+    onVisible();
+  };
+  document.addEventListener('visibilitychange', resume);
+  signal.addEventListener('abort', () => {
+    document.removeEventListener('visibilitychange', resume);
+  }, { once:true });
+}
+
 /** Refresh visible views and recheck on return. The caller owns the abort signal. */
 export function pollWhileVisible(task, delay, signal) {
   if (!signal || signal.aborted) return;
@@ -12,13 +25,6 @@ export function pollWhileVisible(task, delay, signal) {
     if (document.hidden) return;
     check();
   }, delay);
-  const resume = () => {
-    if (document.hidden) return;
-    check();
-  };
-  document.addEventListener('visibilitychange', resume);
-  signal.addEventListener('abort', () => {
-    clearInterval(timer);
-    document.removeEventListener('visibilitychange', resume);
-  }, { once:true });
+  bindPollVisibility(signal, check);
+  signal.addEventListener('abort', () => clearInterval(timer), { once:true });
 }

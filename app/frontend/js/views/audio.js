@@ -25,7 +25,7 @@ const TABS = [
   { key: 'voice', label: '配音管理', kinds: ['dialogue', 'narration'],
     hint: '台词与旁白。台词挂到镜头，旁白可以只挂到集。' },
   { key: 'music', label: '音乐管理', kinds: ['music'],
-    hint: '先登记曲目，再在对应行导入已有音频或送进队列。' },
+    hint: '填写曲目说明后可直接导入音频，也可以先登记，稍后补传。' },
   { key: 'viseme', label: '口型对齐', kinds: ['dialogue'],
     hint: '使用已入混的台词和对应镜头画面。提交时由服务端核对实际取用的文件。' },
   { key: 'sfx', label: '音效管理', kinds: ['sfx'],
@@ -159,6 +159,7 @@ export default {
           <thead><tr><th>素材</th><th>文本</th><th>状态</th>
             <th>${tab === 2 ? '对齐准备' : '产物'}</th><th class="r"></th></tr></thead>
           <tbody>${items.map(c=>renderRow(c)).join('')}</tbody></table></div>`;
+    const add = '<button class="btn sm primary" id="audio-add" disabled>登记素材</button>';
     const form = `${canWrite && episodes.length ? `
         <div class="card-body audio-new">
           <div class="finish-caption"><b>${['单条登记','登记曲目','补录台词','登记音效'][tab]}</b>
@@ -173,7 +174,10 @@ export default {
                    placeholder="${[1,3].includes(tab)?'素材名称':'说话人（旁白可空）'}" style="width:150px">
             <textarea id="audio-text" rows="1" aria-required="true" aria-label="台词或素材描述" class="ctl sm" maxlength="4000"
                    placeholder="${[1,3].includes(tab)?'音乐或音效描述':'输入台词或旁白'}（必填）" style="flex:1;min-width:220px"></textarea>
-            <button class="btn sm primary" id="audio-add" disabled>登记素材</button>
+            ${[1,3].includes(tab) ? `<div class="audio-add-actions">${add}
+              <button type="button" class="btn sm" id="audio-add-file" disabled>登记并导入音频</button>
+              <input id="audio-add-file-input" type="file" accept=".mp3,.wav,.ogg,.flac,.m4a" hidden>
+            </div>` : add}
           </div>
           <p class="hint" ${workspace?'hidden':''} style="text-align:left;margin:8px 0 0">
             ${tab === 1 ? '导入音频支持 MP3、WAV、OGG、FLAC、M4A。' : '登记后可编辑草稿或导入音频。'}${canSubmit ? '送进队列才会调用生成服务。' : ''}
@@ -268,7 +272,11 @@ export default {
       layout().write(!(layout().read() ?? preparation()));
       refresh();
     };
-    const {target,register} = bindAudioTarget(root, signal, TABS);
+    const {target,register} = bindAudioTarget(root, signal, TABS, (clip, uploaded) => {
+      audioNoticeKey = key;
+      audioNotice = uploaded ? '' : `已登记 #${clip.id}，尚未确认导入成功。请核对该条状态，若仍为草稿，请在原条目点「导入音频」补传，无需重新登记。`;
+      if (!uploaded) localPosition('audio').reveal = clip.id;
+    });
     root.querySelector('[data-add-dialogue]')?.addEventListener('click', () => root.querySelector('#audio-text')?.focus());
     root.querySelectorAll('[data-lip-shot]').forEach(button => button.addEventListener('click', () => {
       if (!signal?.aborted && !store.pendingEpisodeWrite) gotoEntry({ module: 'shot', shot_id: Number(button.dataset.lipShot), episode_id: Number(button.dataset.ep) });

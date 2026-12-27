@@ -262,10 +262,17 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
       const entry = entries.find(e => e.result?.job_id === Number(bmReview));
       const shot = shots.find(s => s.seq === entry?.seq);
       if (!shot) return;
+      // 只交接本次已收到回执的作业编号。预览图、未完成的上传和用户文件均不参与审核定位。
+      const batchReview = !stale && store.can('review:sign') ? {
+        userId: store.user.id, generation: store.contextGeneration,
+        rows: planMedia(shots, entries).rows
+          .filter(r => r.shot && r.entry.result?.capability === 'video')
+          .map(r => ({ seq: r.shot.seq, shotId: r.shot.id, jobId: r.entry.result.job_id })),
+      } : null;
       rememberReel(project.id, episode.id, shots, entries);
       release();
       gotoEntry({ module: 'shot', project_id: project.id, episode_id: episode.id,
-        shot_id: shot.id, job_id: Number(bmReview), focus: 'review' });
+        shot_id: shot.id, job_id: Number(bmReview), focus: 'review', batchReview });
     }
   });
   body.onchange = event => {
