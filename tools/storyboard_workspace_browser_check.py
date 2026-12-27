@@ -218,7 +218,9 @@ def exercise(frontend=None, old=False, shots=None):
         )
         test(
             "定位器只列可见镜头",
-            "qa('[data-cs-index]').map(b=>b.textContent).join()==='03,05' && qa('.cs-address option:enabled').length===2",
+            """qa('[data-cs-index]').map(b=>b.textContent).join()==='003,005'
+                && qa('.cs-address option:enabled').map(o=>o.value).join()===order()
+                && qa('.cs-address option:enabled').map(o=>o.textContent.split(' · ')[0]).join()==='003,005'""",
         )
         click('[data-cs-step="1"]')
         test(

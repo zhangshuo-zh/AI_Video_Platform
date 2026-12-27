@@ -63,7 +63,17 @@ def run(frontend=None, old=False, shots=None, classic=False):
 
         lib.size(c, 1440, 900)
         bc.mc.go(c, bc.BASE + "/#review/1/a7")
-        test("视频可读", "A()?.readyState>=2&&visible(q('[data-rv-compare]'))")
+        test("视频可读", "A()?.readyState>=2")
+        # 下拉框增强后，原生 select 仅保存值，用户操作的是紧邻的按钮。
+        test(
+            "对照版本可选",
+            """(() => {
+                const select = q('[data-rv-compare]');
+                const control = select?.dataset.fvPick
+                    ? q('[data-rv-compare] + .fv-pick-btn') : select;
+                return visible(control) && select.options.length > 1;
+            })()""",
+        )
         if old:
             js("pickB('5.0')")
         else:

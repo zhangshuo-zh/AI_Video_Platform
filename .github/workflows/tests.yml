@@ -17,18 +17,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pytest:
+  # 各组在独立 runner 中串行执行，避免浏览器端口、临时库和性能采样互相影响。
+  backend:
     runs-on: ubuntu-latest
-    # 全量测试与浏览器验收串行执行，模型中心之后还有 50 多条检查命令。
     timeout-minutes: 40
-    defaults:
+    defaults: &defaults
       run:
         working-directory: app/backend
     steps:
-      - name: 检出
+      - &checkout
+        name: 检出
         uses: actions/checkout@v6
 
-      - name: Python 3.12
+      - &python
+        name: Python 3.12
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -39,7 +41,8 @@ jobs:
             app/backend/requirements-shot-detail.txt
             app/backend/constraints.txt
 
-      - name: 安装依赖
+      - &install
+        name: 安装依赖
         run: |
           python -m pip install --upgrade pip
           # `-c constraints.txt`：把版本收窄到"本机验证过的那一代"。
@@ -70,7 +73,8 @@ jobs:
       # 合成与产线的成片节点要真跑 FFmpeg 造产物、真合成、真验时长。
       # runner 默认不带 ffmpeg，所以这两条自 v0.93 起在 CI 上一直红、在开发机上一直绿
       # ——红得"合理"反而把门禁本身废掉了：谁都不再看那条红线。
-      - name: FFmpeg
+      - &media
+        name: FFmpeg
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
@@ -111,6 +115,16 @@ jobs:
           python tools/test_navigation_contract.py
           python tools/test_stage4_trial.py
           python tools/make_release_baseline.py --check --pytest-log /tmp/pytest.log
+
+  platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: *defaults
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - *media
 
       # 第三道门：前端 JS 能不能加载。无构建链的项目改完 JS 没有任何本地
       # 解析器兜底，模板字符串被拆断只会在浏览器控制台留一句不带文件名的
@@ -219,6 +233,16 @@ jobs:
           python tools/agent_links_browser_check.py --mutations
           python tools/agent_links_browser_check.py --classic
 
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: *defaults
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - *media
+
       - name: 分镜写入、真实截帧与音频定位（空库）
         working-directory: .
         run: |
@@ -241,7 +265,7 @@ jobs:
           python tools/pipeline_links_browser_check.py --classic
           python tools/pipeline_season_browser_check.py --mutations
 
-      - name: 工作台签字、预演交付、作业清单与跨集导航（空库）
+      - name: 费用、作业恢复、平台布局与分镜桌面（空库）
         working-directory: .
         run: |
           python tools/production_money_browser_check.py
@@ -254,6 +278,20 @@ jobs:
           python tools/view_density_browser_check.py --desktop --extra-widths --subpages
           python tools/desktop_workspace_browser_check.py
           python tools/board_desktop_browser_check.py
+
+  writing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: *defaults
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - *media
+
+      - name: 资产、原稿、剧本与分镜（空库，含故障注入）
+        working-directory: .
+        run: |
           python tools/asset_desktop_browser_check.py
           python tools/asset_management_browser_check.py --mutations
           python tools/asset_creation_browser_check.py --mutations
@@ -274,6 +312,20 @@ jobs:
           python tools/storyboard_source_browser_check.py --mutations
           python tools/storyboard_editor_browser_check.py --mutations
           python tools/storyboard_batch_browser_check.py --mutations
+
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: *defaults
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - *media
+
+      - name: 镜头工作台、审核放映与合成（空库，含故障注入）
+        working-directory: .
+        run: |
           python tools/workbench_workspace_browser_check.py --mutations
           python tools/workbench_settings_browser_check.py --mutations
           python tools/workbench_references_browser_check.py --mutations
@@ -292,6 +344,20 @@ jobs:
           python tools/film_preview_browser_check.py --classic
           python tools/composition_workspace_browser_check.py --mutations
           python tools/composition_poll_browser_check.py
+
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: *defaults
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - *media
+
+      - name: 镜头、生成、制作与交付桌面（空库，含故障注入）
+        working-directory: .
+        run: |
           python tools/shot_desktop_browser_check.py
           python tools/generation_desktop_browser_check.py
           python tools/generation_desktop_browser_check.py --plan
@@ -322,6 +388,20 @@ jobs:
           python tools/delivery_inspection_browser_check.py --mutations
           python tools/delivery_specs_browser_check.py --mutations
           python tools/delivery_history_browser_check.py --mutations
+
+  interaction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: *defaults
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - *media
+
+      - name: 首帧、跨页导航、触控与权限（空库）
+        working-directory: .
+        run: |
           python tools/desktop_first_frame_browser_check.py --count 2
           python tools/test_desktop_first_frame.py
           python tools/ui_sample_browser_check.py
@@ -360,6 +440,16 @@ jobs:
           python tools/operations_browser_check.py --mutations
           python tools/review_permission_browser_check.py --mutations
           python tools/shot_job_summary_browser_check.py
+
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: *defaults
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - *media
 
       - name: 镜头工作区、分镜调序与资产按需加载（空库）
         working-directory: .
@@ -424,3 +514,15 @@ jobs:
       - name: 文档结构门禁
         working-directory: .
         run: python tools/doc_structure_check.py
+
+  # 保留原有的 pytest 检查名，只有所有分组都成功才放行。
+  pytest:
+    needs: [backend, platform, pipeline, writing, review, desktop, interaction, media]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 确认所有分组通过
+        env:
+          PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'cancelled') }}
+        run: test "$PASSED" = true

@@ -55,9 +55,11 @@ def layout(c, screens):
               const b = get('.modal-body'), title = get('.modal-head'), action = get('.modal-actions');
               const rect = el => el.getBoundingClientRect();
               const label = get('.form-grid > label'), pick = get('#np-art-style').nextElementSibling;
+              // 「项目资料」和「制作设定」是两张独立网格，带桌面第二列定位的提示在后者。
+              const grids = [...box.querySelectorAll('.pc-create > .form-grid')];
               const info = {width: innerWidth, height: innerHeight, top:rect(title).top,
                 bottom:rect(action).bottom, label:rect(label).width, overflow:b.scrollWidth-b.clientWidth,
-                grid:getComputedStyle(get('.form-grid')).gridTemplateColumns, body:b.clientHeight,
+                grids:grids.map(grid=>getComputedStyle(grid).gridTemplateColumns), body:b.clientHeight,
                 heading:getComputedStyle(title).fontSize, size:getComputedStyle(label).fontSize,
                 button:rect(get('#np-create')).height, pick:pick.scrollWidth-pick.clientWidth,
                 lines:pick.scrollHeight-pick.clientHeight, initial:b.scrollTop};
@@ -67,8 +69,9 @@ def layout(c, screens):
               return info;
             })()""")
             print(theme, w, h, data, flush=True)
+            assert len(data["grids"]) == 2, "项目资料与制作设定两组字段"
             if w <= 640:
-                assert len(data["grid"].split()) == 1 and data["label"] > 45, "移动表单单列"
+                assert all(len(cols.split()) == 1 for cols in data["grids"]) and data["label"] > 45, "移动表单单列"
             assert data["width"] == w and data["height"] == h
             assert data["top"] >= -1 and data["bottom"] <= h + 1 and data["body"] > 60, "首尾与滚动区"
             assert max(data["overflow"], data["pick"], data["lines"]) <= 1, "长选项不裁切"

@@ -17,10 +17,21 @@ MEASURE = r"""(() => {
   const records=all('tbody>tr,[role="row"],[data-job-id],.asset-card');
   const visible=records.filter(el=>rect(el).bottom<=innerHeight && rect(el).top>0);
   const labels=all('h1,h2,h3,.page-title,.card-title,th,td,p,label,button,.hint,small');
-  const text=labels.filter(el=>el.innerText.trim()&&[...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()));
-  const sizes={};
-  for(const el of text) {const px=getComputedStyle(el).fontSize; sizes[px]=(sizes[px]||0)+1;}
-  const small=text.filter(el=>parseFloat(getComputedStyle(el).fontSize)<12);
+  const settingsTab='.ss-page .page-head button.sub-chip';
+  const text=labels.filter(el=>el.matches(settingsTab) ||
+    (el.innerText.trim()&&[...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())));
+  const sizes={},small=[];
+  for(const el of text) {
+    let px=getComputedStyle(el).fontSize;
+    // 设置窄屏以 ::before 展示短名称。只有匹配且可见时才用其字号，否则按原来的 0px 报错。
+    if(px==='0px' && el.matches(settingsTab)) {
+      const short=el.dataset.shortLabel?.trim(), before=getComputedStyle(el,'::before');
+      if(short && before.content===JSON.stringify(short) && before.display!=='none' &&
+        before.visibility==='visible' && Number(before.opacity)>0) px=before.fontSize;
+    }
+    sizes[px]=(sizes[px]||0)+1;
+    if(parseFloat(px)<12) small.push(el);
+  }
   const table=all('table').length;
   const final=all('h1,h2,.page-title')[0];
   const edge=all('*').filter(el=>{
@@ -99,8 +110,17 @@ def measure(output, frontend=None, widths=False, desktop=False, subpages=False):
         ]
         pages = [(theme, w, h, modules) for theme, w, h in viewports]
         if subpages:
-            assert len(targets) == 34, targets
-            assert {t["sub"] for t in targets if t["id"] == "knowledge"} == set(range(5))
+            # 按模块校验，避免某页丢失、另一模块多一页时总数碰巧不变。
+            expected = {
+                "writing": 3, "assets": 3, "knowledge": 5, "generate": 1,
+                "pipeline": 3, "audio": 4, "review": 3, "composition": 1,
+                "models": 6, "agents": 2, "system-config": 5,
+            }
+            actual = {(t["id"], t["sub"]) for t in targets}
+            wanted = {(name, i) for name, count in expected.items() for i in range(count)}
+            assert actual == wanted and len(targets) == len(wanted), (
+                "具名子页覆盖", wanted - actual, actual - wanted, len(targets)
+            )
             pages += [(theme, 1440, 900, targets) for theme in ("day", "night")]
         for theme, w, h, group in pages:
             bc.viewport(c, w, h)
@@ -171,7 +191,7 @@ def measure(output, frontend=None, widths=False, desktop=False, subpages=False):
     header = [
         "# 字号与布局采样",
         "",
-        f"临时项目含 1 集、5 镜和 1 个角色，未调用模型。每组视口打开 {len(modules)} 个默认入口。小字为采到的标题、表头、说明和操作等直接文本中小于 12px 的元素数，包含部分非关键元数据。可见行只统计表体与带有明确行标记的元素，卡片类页面可能为 0。外溢取页面及内容根节点超出可用宽度的最大值，内层横滚与浮层需结合截图复核。本表用于同条件比较，不作为完整业务或无障碍验收。",
+        f"临时项目含 1 集、5 镜和 1 个角色，未调用模型。每组视口打开 {len(modules)} 个默认入口。小字为采到的标题、表头、说明和操作等直接文本中小于 12px 的元素数，包含部分非关键元数据。系统设置的窄屏标签按实际显示的短名称测量。可见行只统计表体与带有明确行标记的元素，卡片类页面可能为 0。外溢取页面及内容根节点超出可用宽度的最大值，内层横滚与浮层需结合截图复核。本表用于同条件比较，不作为完整业务或无障碍验收。",
         "",
         "| 入口 | 主题 | 首个标题 | 可见行 / 总行 | 小字 / 文本 | 外溢像素 |",
         "|---|---|---|---|---|---|",
