@@ -29,15 +29,15 @@ function summary(p, card) {
   const delivered = { done: card.delivered, total: card.episodes };
   const target = p.delivery_mode === 'animatic' ? '动态故事板' : '正式成片';
   const finished = card.episodes > 0 && card.delivered === card.episodes;
-  const heading = finished ? '<b>已全部交付</b><span>查看交付 ↗</span>'
+  const heading = finished ? '<b>目标版全部已签</b><span>查看分集 ↗</span>'
     : card.episodes ? `<b>${esc(card.label)}</b><span>${fraction(card, card.focus)} ↗</span>` : '';
   const focus = card.episodes
     ? action(stage(finished ? 'deliver' : card.focus), 'pc-stage', heading, '查看全项目阶段统计')
     : action({ module: 'writing', sub: 0 }, 'pc-stage', '<b>尚未建集</b><span>去创作中心 ↗</span>', '进入创作中心');
   const progress = card.episodes
     ? action(stage('deliver'), 'pc-delivery',
-      `<span>${target}交付</span><b>${fraction(delivered, 'deliver')}</b>
-        ${progressTrack(delivered)}`, '查看各集交付')
+      `<span>${target}已签</span><b>${fraction(delivered, 'deliver')}</b>
+        ${progressTrack(delivered)}`, '查看各集目标版签字')
     : `<span class="pc-empty">${target} · 暂无分集</span>`;
   return { alert: !!alerts.length, html: `${focus}${progress}${alerts.length
     ? `<div class="pc-alerts">${alerts.join('')}</div>` : ''}` };

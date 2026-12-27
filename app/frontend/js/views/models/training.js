@@ -15,6 +15,7 @@ import { resultDesk, tryReleased } from './training-results.js';
 import { showInstances } from './instances.js';
 import { JOB_ACTIVE } from '../../validation.js';
 import { store } from '../../store.js';
+import { projectLabel } from '../../project-label.js';
 import { confirmDanger, escapeHtml as esc } from '../../util.js';
 
 const button = (op, label, extra='') => `<button type="button" class="btn" data-op="${op}" ${extra}>${label}</button>`;
@@ -31,7 +32,7 @@ export function mountWorkbench(root) {
   let desk, results, data, draftCache, lastInbox,  checkedCloud, proof='', timer, busy=false, generation=0;
   host.classList.add('ls-studio');
   const target=String(getParam('models')??'');
-  host.innerHTML = `<div class="wb-line ls-toolbar"><strong>${esc(store.current?.name || '当前项目')}</strong>
+  host.innerHTML = `<div class="wb-line ls-toolbar"><strong>${esc(projectLabel(store.current, store.projects) || '当前项目')}</strong>
     <button type="button" class="btn" data-tracking>进度与入库</button><button type="button" class="btn" data-hq-open aria-expanded="false">手部质检</button><button type="button" class="btn" data-atlas-open aria-expanded="false" aria-controls="ls-atlas">道具标准库</button>${button('models','版本库 ↗','title="打开模型仓库中本项目的试验版和正式版"')+button('monitor','平台监控 ↗')}${button('refresh','刷新')}<span id="wb-note" role="status">正在读取…</span></div>
     <section class="card hq-box" data-hand-check hidden></section><section class="card ls-atlas" id="ls-atlas" data-atlas hidden></section>
     <div class="ts-warning" data-read-error role="status" hidden></div>

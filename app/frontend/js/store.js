@@ -152,6 +152,11 @@ export const store = {
 
   readWorker,
 
+  // 失败时旧快照只供诊断。当前在线状态和队列计数必须来自最近一次成功读取。
+  get confirmedWorker() {
+    return !this.workerError && typeof this.worker?.online === 'boolean' ? this.worker : null;
+  },
+
   clearWorkerStatus() {
     resetWorkerRead();
     this.worker = null;
@@ -162,7 +167,7 @@ export const store = {
   async loadWorker(options) {
     const session = this.user;
     try {
-      const value = await readWorker(options);
+      const value = await this.readWorker(options);
       if (this.user !== session || options?.signal?.aborted) return;
       this.worker = value;
       this.workerError = null;
@@ -170,7 +175,8 @@ export const store = {
       if (this.user !== session || options?.signal?.aborted) return;
       this.workerError = err.message || '无法读取运行状态';
     }
-    return this.worker;
+    window.dispatchEvent(new Event('app:worker'));
+    return this.confirmedWorker;
   },
 
   /** 拉一次列表和类型字典；首次加载/新建项目后调用 */
@@ -404,3 +410,9 @@ export const store = {
     return true;
   },
 };
+
+
+// 视图订阅必须绑定本次挂载的生命期。全局顶栏由 app.js 自行维护。
+export function watchWorker(signal, update) {
+  if (signal) window.addEventListener('app:worker', update, { signal });
+}

@@ -52,7 +52,7 @@ def production_boards(project_id: int, episode_rows: list, deliveries: dict[int,
             current = board
         if project_scope:
             for stage in board["stages"]:
-                row = {k: stage[k] for k in ("status", "done", "total", "pending", "failed", "blocked", "note")}
+                row = {k: stage[k] for k in ("status", "done", "total", "pending", "failed", "blocked", "note", "entry")}
                 groups[stage["key"]].append({"episode_id": eid, **row})
     if not project_scope:
         return current, []
@@ -84,17 +84,21 @@ def _build_board(episode, docs: dict, runs: dict, progress: EpisodeProgress, che
     attention = len(checks)
     total_shots = progress.total
 
-    # 1) 剧本创作：有文档就算起步，有剧本正文才算能往下走
+    # 1) 原稿准备只统计是否建稿，不断言已改编或正文已定稿。
     script_done = 1 if doc_total else 0
+    source = {"module": "writing", "sub": 1 if docs.get("script") and not docs.get("novel") else 0}
     stages = [_stage("script", status=DONE if script_done else PENDING,
-                     done=script_done, total=1,
+                     done=script_done, total=1, entry=source,
                      note=("、".join(f"{DOC_KINDS.get(k, k)} {v}" for k, v in sorted(docs.items()))
                            if doc_total else "这一集还没有文档"))]
 
     # 2) 内容解析：区分待处理 / 排队或运行中 / 解析失败 / 成功无候选 / 待处置 / 已处置
+    novel_only = bool(docs.get("novel") and not docs.get("script"))
     if runs["runs"] == 0:
-        parse = _stage("parse", status=PENDING, total=0,
-                       note="先有剧本再解析")
+        hint = ("可从小说或剧本提取候选" if docs.get("novel") and docs.get("script") else
+                "可从小说提取候选，也可先改编为剧本" if docs.get("novel") else
+                "可从剧本提取分镜与资产" if docs.get("script") else "先导入小说或新建剧本")
+        parse = _stage("parse", status=PENDING, total=0, entry=source, note=hint)
     elif runs["pending"]:
         parse = _stage("parse", status=NEEDS, total=runs["items"],
                        pending=runs["pending"],
@@ -156,7 +160,7 @@ def _build_board(episode, docs: dict, runs: dict, progress: EpisodeProgress, che
             "episode_title": episode["title"] or "",
             "shots": total_shots, "stages": stages,
             "next_tasks": next_tasks(stages),
-            "handoffs": (production_handoffs(progress, stages, comp, checks, audio)
+            "handoffs": (production_handoffs(progress, stages, comp, checks, audio, novel_only=novel_only)
                          if include_shot_tasks else []),
             "shot_tasks": progress.tasks if include_shot_tasks else [],
             "counts": {"documents": doc_total, "extraction_pending": runs["pending"],
@@ -211,6 +215,8 @@ def project_overview(project_id: int, *, current_episode_id: int | None = None,
             "status": ep["status"], **progress.get(eid, {"shots": 0, "videos_succeeded": 0}),
             "composition_versions": delivery["versions"], "delivery_mode": delivery["delivery_mode"],
             "preview_confirmed": delivery["preview_confirmed"], "delivered": delivery["delivered"],
+            "target_version": delivery["latest_version"], "target_composition_id": delivery.get("composition_id"),
+            "quality_status": delivery["quality_status"], "package_revision": delivery.get("package_revision"),
         })
     total_eps = len(per_episode)
     delivered = sum(1 for e in per_episode if e["delivered"])

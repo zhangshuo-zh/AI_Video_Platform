@@ -216,7 +216,8 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
     <div class="page-head">
       <h1>创作中心</h1>
       <p>${KIND_LABEL[kind]}${current?.title === project.name ? '' : ' · ' + escapeHtml(project.name)}</p>
-      <div class="right">${canWrite ? '<button class="btn sm primary" type="button" id="doc-import">导入原稿</button>' : ''}${subRow}</div>
+      <div class="right">${canWrite ? `<button class="btn sm primary" type="button" id="doc-import">${store.episodes.length ? '导入原稿' : '导入原稿并建集'}</button>
+        ${store.episodes.length ? '' : '<button class="btn sm" type="button" data-first-episode>先建空白集</button>'}` : ''}${subRow}</div>
     </div>
 
     ${writingPath(tab, { shared:current && current.episode_id == null, empty:!docs.some(d => d.episode_id === store.currentEpisodeId) })}
@@ -548,11 +549,11 @@ function mountDocs(root, tab, signal) {
     const enSave = root.querySelector('#en-save');
     const close = () => { epNewModal.hidden = true; if (enSave) enSave.disabled = false; if (enTitle) enTitle.value = ''; };
 
-    root.querySelector('#doc-ep-new')?.addEventListener('click', () => {
+    root.querySelectorAll('#doc-ep-new,[data-first-episode]').forEach(btn => btn.addEventListener('click', () => {
       if (enTitle) enTitle.value = '';
       epNewModal.hidden = false;
       enTitle?.focus();
-    });
+    }));
 
     const saveNewEpisode = async () => {
       const title = enTitle?.value.trim() || '';

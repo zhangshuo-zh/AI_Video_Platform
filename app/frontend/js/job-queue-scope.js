@@ -2,13 +2,16 @@
 import { recoveryKey } from './job-recovery.js';
 
 export const ORPHAN = '__orphan__';
+export const ACTIVE_PROJECTS = '__active__';
 
 export function queueQuery(state, includeHistory) {
   const orphan = state.projectId === ORPHAN;
+  const active = state.projectId === ACTIVE_PROJECTS;
   const recovery = recoveryKey(state.status);
   return {
-    project_id: orphan ? undefined : state.projectId,
+    project_id: orphan || active ? undefined : state.projectId,
     orphan_only: orphan || undefined,
+    active_only: active || undefined,
     status: recovery ? undefined : state.status, recovery,
     capability: state.capability, execution_mode: state.mode,
     q: state.q, limit: state.pageSize,

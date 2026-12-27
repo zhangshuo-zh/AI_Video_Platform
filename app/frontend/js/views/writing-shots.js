@@ -25,7 +25,9 @@ import { writingPath, bindRowKeys } from '../workspace/writing-path.js';
 import { refDrawerHtml, mountRefDrawer } from './writing-references.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { shotModalHtml, bindShotEditor } from './writing-shot-editor.js';
-import { renameEpisodeModal } from './writing-modals.js';
+import { newDocModal, renameEpisodeModal } from './writing-modals.js';
+import { bindNewDocument } from './writing-draft.js';
+import { clearEditor } from './writing-state.js';
 import { bindRenameEpisodeModal } from './writing-shared.js';
 
 let selectedShotIds = new Set();
@@ -101,27 +103,32 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
     // 建一集要 doc:write（POST /projects/{id}/episodes 声明的就是这一条）。
     // 只有 doc:read 的人原来也会拿到这一行输入框和按钮，点下去吃 403——
     // 这一页其余的写动作都已经按同一口径收过一遍了，这一行是最开始漏的。
-    const createEp = store.can('doc:write') ? `
+    const canWrite = store.can('doc:write');
+    const createEp = canWrite ? `
       <div class="card-body u-bt u-pad-8">
         <div class="row u-gap-6">
-          <input id="ep-title" class="ctl sm u-flex-1" aria-label="新集标题" aria-required="true" placeholder="新集标题（必填）">
-          <button class="btn sm primary" id="ep-create">建一集</button>
+          <input id="ep-title" class="ctl sm u-flex-1" aria-label="新集标题" aria-required="true" placeholder="${episodes.length ? '新集标题' : '新集标题（必填）'}">
+          <button class="btn sm${episodes.length ? ' primary' : ''}" id="ep-create">${episodes.length ? '建一集' : '先建空白集'}</button>
         </div>
       </div>` : '';
 
     store.updateEpisodes(project.id, episodes);
     if (!episodes.length) {
       pendingShots = { episodeId: null, shots: [], assets: [] };
-      return `<section class="view on">
-        <div class="page-head"><h1>创作中心</h1><p>分镜表</p></div>
+      return `<section class="view on writing-start">
+        <div class="page-head"><h1>创作中心</h1><p>分镜表 · ${escapeHtml(project.name)}</p>
+          ${preparation() ? '' : `<div class="right">${subRow}</div>`}</div>
         ${writingPath(tab)}
         <div class="card">
           <div class="empty">
             <div class="empty-t">还没有集</div>
-            <p>分镜挂在集下面，一集一套剧本与分镜。先建第一集。</p>
+            ${canWrite ? `<p>粘贴小说正文或导入 .txt、.md 文件，保存时再建集。已有剧本可切到「剧本改编」导入。</p>
+              <button class="btn primary" type="button" id="doc-import">导入原稿并建集</button>`
+              : '<p>有创作权限的成员建集后，就可以在这里查看分镜。</p>'}
           </div>
           ${createEp}
         </div>
+        ${canWrite ? newDocModal(project.id) : ''}
       </section>`;
     }
 
@@ -133,7 +140,6 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
     }
     if (signal?.aborted || project.id !== store.currentId) return '';
     if (focus) clearDetail?.();
-    const canWrite = store.can('doc:write');
     const canSubmit = store.can('job:submit');
 
     const canReadJobs = store.can('job:read');
@@ -149,9 +155,9 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
       const [label, tone] = EP_STATUS[e.status] || [escapeHtml(e.status), 'gray'];
       return `
       <div class="t ${e.id === current.id ? 'on' : ''}" data-pick="${e.id}">
-        第 ${e.seq} 集 · ${escapeHtml(e.title)}
+        <span class="shot-episode-title">第 ${e.seq} 集 · ${escapeHtml(e.title)}</span>
         <span class="chip ${tone}" title="本集状态，改它用右侧的下拉">${label}</span>
-        <span class="t-dim u-float-r">${e.shot_count} 镜
+        <span class="t-dim shot-episode-tools">${e.shot_count} 镜
           ${canWrite ? `<button class="btn sm danger" data-del-ep="${e.id}"
                   data-label="第 ${e.seq} 集「${escapeHtml(e.title)}」"
                   data-shots="${e.shot_count}">删</button>` : ''}
@@ -206,7 +212,7 @@ async function renderShots(tab, subRow, { signal, clearDetail }) {
     const promptNote = (shot, gallery = false) => {
       const prompt = shot.prompt?.trim();
       if (!prompt) return '<span class="sb-use-summary">沿用内容生成</span>';
-      if (!pilot && !gallery && prompt === shot.summary) return '';
+      if (!gallery && prompt === shot.summary) return '';
       const text = `<div class="t-desc shot-prompt">${escapeHtml(shot.prompt)}</div>`;
       if (!gallery && prompt.length <= 68 && !prompt.includes('\n')) return text;
       return `<details class="sb-prompt-detail"><summary>提示词 · ${[...prompt].length} 字</summary>${text}</details>`;
@@ -404,6 +410,8 @@ function mountShots(root, signal) {
 
     // 页内切换器与侧栏二级标签写同一个下标，两处永远同步
     bindSubChips(root, sub => gotoEntry({ module: 'writing', sub }));
+    // 空分镜沿用小说导入弹窗与草稿。新集和原稿均在用户确认保存时才写入。
+    if (root.querySelector('.writing-start #doc-import')) bindNewDocument(root, 0, clearEditor, signal);
 
     root.querySelectorAll('[data-pick]').forEach((el) => {
       bindRowKeys(el);

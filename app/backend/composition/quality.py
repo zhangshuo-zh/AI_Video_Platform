@@ -29,6 +29,11 @@ def _snapshot(row):
         "timeline_json", "params_json")}})
 
 
+def report_matches(row, snapshot, output_sha256):
+    """工作台摘要与打开报告时使用同一版规则和源片快照。"""
+    return output_sha256 == row["sha256"] and snapshot == _snapshot(row)
+
+
 def verified_output(row):
     job = jobs.get(row["job_id"]) if row["job_id"] else None
     if (not job or job["status"] != "succeeded" or not row["sha256"] or not row["output_path"]
@@ -53,7 +58,7 @@ def _output(row):
 def checked_report(row, record):
     if not record:
         return None
-    if record["snapshot"] != _snapshot(row) or record["output_sha256"] != row["sha256"]:
+    if not report_matches(row, record["snapshot"], record["output_sha256"]):
         raise CompositionConflict("成片快照或质检规则已更新，请重新检查")
     return {**json.loads(record["report_json"]),
             **{k: record[k] for k in ("checked_at", "confirmed_at", "reason", "token")}}

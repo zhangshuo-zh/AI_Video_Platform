@@ -384,15 +384,20 @@ class ProjectRepository:
                 (project_id,),
             ).fetchone()
 
-    def active_subset(self, ids: list[int], user_id: int, manager: bool) -> list[int]:
-        if not ids:
+    def active_subset(self, ids: list[int] | None, user_id: int, manager: bool) -> list[int]:
+        """只取可见的在产项目 ID。None 表示不限项目，空列表仍返回空。"""
+        if ids == []:
             return []
-        marks = ",".join("?" for _ in ids)
-        visible = "1" if manager else self._VISIBLE
-        args = ids if manager else [*ids, user_id, user_id]
+        conditions = [self._STATUS_COND["active"]]
+        args = list(ids or [])
+        if ids:
+            conditions.append("p.id IN (" + ",".join("?" for _ in ids) + ")")
+        if not manager:
+            conditions.append(self._VISIBLE)
+            args.extend([user_id, user_id])
         with get_conn() as conn:
             return [r["id"] for r in conn.execute(
-                f"SELECT p.id FROM project p WHERE p.status='active' AND p.id IN ({marks}) AND {visible}", args)]
+                "SELECT p.id FROM project p WHERE " + " AND ".join(conditions), args)]
 
     def cover_sources(self, ids: list[int], *, assets: bool) -> list[sqlite3.Row]:
         """一次查询这批可见项目的帧和资产引用。只读路径与显示名。"""

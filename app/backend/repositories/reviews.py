@@ -73,7 +73,7 @@ class ReviewRepository:
                 "SELECT * FROM review_gate WHERE doc_id = ? ORDER BY id DESC LIMIT 1",
                 (doc_id,)).fetchone()
 
-    def document_queue_summaries(self, versions: dict[int, str]) -> dict[int, sqlite3.Row]:
+    def document_queue_summaries(self, versions: dict[int, str], whole_anchor: str) -> dict[int, sqlite3.Row]:
         """一次读取队列所需的最新报告摘要，以及当前磁盘版本的签字计数。"""
         if not versions:
             return {}
@@ -83,6 +83,7 @@ class ReviewRepository:
                        SELECT CAST(key AS INTEGER), value FROM json_each(?)
                    )
                    SELECT d.doc_id, g.base_version, g.status, g.created_at, g.summary_json,
+                          COUNT(CASE WHEN r.anchor = ? THEN 1 END) AS whole_signed,
                           COUNT(CASE WHEN r.decision = 'approved' THEN 1 END) AS approved,
                           COUNT(CASE WHEN r.decision = 'rejected' THEN 1 END) AS rejected,
                           COUNT(CASE WHEN r.decision = 'returned' THEN 1 END) AS returned
@@ -92,7 +93,7 @@ class ReviewRepository:
                           ORDER BY id DESC LIMIT 1)
                      LEFT JOIN review_item r ON r.target_kind = 'document'
                           AND r.target_id = d.doc_id AND r.base_version = d.version
-                    GROUP BY d.doc_id""", (json.dumps(versions),)).fetchall()
+                    GROUP BY d.doc_id""", (json.dumps(versions), whole_anchor)).fetchall()
         return {row["doc_id"]: row for row in rows}
 
     def get_gate(self, gate_id: int) -> sqlite3.Row | None:

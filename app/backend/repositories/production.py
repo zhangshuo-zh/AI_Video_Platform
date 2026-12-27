@@ -224,10 +224,32 @@ class ProductionRepository:
                                AND r.target_id=j.id AND r.anchor='artifact' AND r.decision='approved')
                  ORDER BY c.version DESC""", (project_id, episode_id)).fetchall()
 
-    def delivery_candidates(self, project_id: int, episode_id: int | None = None) -> list[sqlite3.Row]:
+    def delivery_candidates(self, project_id: int, episode_id: int | None = None, *,
+                            with_evidence: bool = True) -> list[sqlite3.Row]:
         """每集按用途只取最新版本。没有合成记录的集也返回项目目标。"""
         scope = "AND e.id = ?" if episode_id is not None else ""
         args = (project_id, episode_id) if episode_id is not None else (project_id,)
+        # 跨项目卡只数签字。工作台在排序后才取目标版报告的必要字段，不读归档文件。
+        fields = joins = ""
+        if with_evidence:
+            fields = """, q.snapshot AS quality_snapshot, q.output_sha256 AS quality_source,
+                     q.confirmed_at, q.errors AS quality_errors, q.warnings AS quality_warnings,
+                     json_extract(q.report_json, '$.truncated') AS truncated,
+                     json_extract(q.report_json, '$.metrics.decoded') AS decoded,
+                     source.bytes, source.timeline_json, source.params_json AS source_params,
+                     (SELECT MAX(d.revision) FROM delivery_package d
+                       WHERE r.mode = r.delivery_mode AND d.composition_id = r.composition_id
+                         AND d.project_id = r.project_id AND d.episode_id = r.episode_id
+                         AND json_extract(d.manifest_json, '$.project_id') = r.project_id
+                         AND json_extract(d.manifest_json, '$.episode_id') = r.episode_id
+                         AND json_extract(d.manifest_json, '$.composition_id') = r.composition_id
+                         AND json_extract(d.manifest_json, '$.revision') = d.revision
+                         AND json_extract(d.manifest_json, '$.version') = r.version
+                         AND json_extract(d.manifest_json, '$.source_sha256') = r.sha256
+                         AND json_extract(d.manifest_json, '$.mode') = r.mode) AS package_revision"""
+            joins = """LEFT JOIN composition_quality q ON q.composition_id = r.composition_id
+                         AND r.mode = r.delivery_mode
+                       LEFT JOIN composition source ON source.id = q.composition_id"""
         with get_conn() as conn:
             return conn.execute(
                 f"""WITH candidates AS (
@@ -243,12 +265,11 @@ class ProductionRepository:
                             PARTITION BY episode_id, mode ORDER BY version DESC) AS rn
                           FROM candidates
                      )
-                     SELECT r.*, j.id, j.status, j.capability, j.result_paths_json, {ARTIFACT_RECEIPT_SQL},
-                            q.errors AS quality_errors, q.warnings AS quality_warnings
+                     SELECT r.*, j.id, j.status, j.capability, j.result_paths_json, {ARTIFACT_RECEIPT_SQL}
+                            {fields}
                        FROM ranked r LEFT JOIN job j ON j.id = r.job_id
                         AND j.project_id = r.project_id AND j.episode_id = r.episode_id
-                      LEFT JOIN composition_quality q ON q.composition_id = r.composition_id
-                        AND q.output_sha256 = r.sha256 AND q.confirmed_at IS NULL
+                      {joins}
                       WHERE r.rn = 1""", args).fetchall()
 
     def episode_progress(self, project_id: int) -> dict[int, dict]:

@@ -8,7 +8,7 @@ import { gotoEntry } from '../goto.js';
  *   0 模型仓库   清单 x 登记 的联表：这台机器上到底有哪些档、各是什么状态
  *   1 引擎管理   能力轨十行（从系统设置搬来，一行功能没减）＋ 按引擎分组的健康
  *   2 调用策略   九个任务场景 -> 必需能力 / 建议轨 / 偏好 / 备用轨
- *   3 运行监控   队列、worker、成本、最近失败——全部现读，不复制 Job 的事实
+ *   3 进程验证   队列、worker、成本、最近失败——全部现读，不复制 Job 的事实
  *   4 训练中心和 5 存储管理由独立工作台挂载
  *
  * 三条贯穿全模块的边界，都是为了让「模型中心」不长出第二个执行系统：
@@ -24,7 +24,7 @@ import { gotoEntry } from '../goto.js';
  *   repo.js       0 模型仓库
  *   engines.js    1 引擎管理 ＋ 1b 引擎实例
  *   policies.js   2 调用策略
- *   monitor.js    3 运行监控
+ *   monitor.js    3 进程验证
  */
 import { api } from '../api.js';
 import { store } from '../store.js';
@@ -136,12 +136,12 @@ export default {
     <section class="view on ml-center" data-ml-sub="${sub}" ${load.blocked ? 'data-mh-blocked' : ''}>
       <div class="page-head">
         <div class="page-title-wrap">
-          <h1>${sub === 3 ? '运行监控' : '模型中心'}</h1>
+          <h1>${sub === 3 ? SUBS[3] : '模型中心'}</h1>
           <span class="help-tip lg">
             <span class="help-icon">?</span>
             <span class="tip-pop tip-right">
               <span class="tip-title">模型中心定位与核心硬边界</span>
-              <div class="tip-desc">模型登记、引擎真相、调用策略与运行概览；选路、排队与作业事实仍归生成中心。</div>
+              <div class="tip-desc">登记模型，设置引擎和调用策略。在「进程验证」中管理 Worker 进程，查看日志与模型验证记录。</div>
               <ul class="tip-list">
                 <li><b>四层信息架构</b>：规格住代码（清单只读）、登记管机器实例、选型定默认轨（能力轨打勾）、证据重验证（真实调用）。</li>
                 <li><b>默认轨唯一来源</b>：引擎管理中打勾项为默认执行轨；调用策略的建议轨与备用轨仅作参考，不改默认。</li>
@@ -154,7 +154,7 @@ export default {
         </div>
         <div class="right">
           ${subChipRow(SUBS, sub)}
-          <!-- 「查看运行异常」原来在这儿，做的事只是跳到运行监控。
+          <!-- 「查看运行异常」原来在这儿，做的事只是跳到进程验证。
                跳转不该占页头一等位置，已挂到概览卡「任务」那格的可点数字上。 -->
           <button class="btn" id="mc-sync-cloud">同步云端模型</button>
           <button class="btn" id="mc-check-all">检查引擎连接</button>
@@ -227,7 +227,7 @@ export default {
         // 不挡冒泡的话，点徽章会连点整格——attention 筛完又立刻被
         // available 覆掉，徽章等于白做。只有**最深的那一层**响应。
         if (e.target.closest('[data-stlink]') !== el) return;
-        // 「任务」格里那颗「运行监控 →」按钮自己已经绑了同一条跳转：
+        // 「任务」格里那颗「进程验证 →」按钮自己已经绑了同一条跳转：
         // 它冒泡上来会再派发一次 app:refresh，白跑一趟装载。让按钮自己走。
         if (e.target.closest('#mc-goto-monitor')) return;
         const kind = el.dataset.stlink;

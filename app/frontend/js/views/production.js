@@ -39,14 +39,14 @@ function headCard(ov, board) {
   <div class="card" style="margin-bottom:12px">
     <div class="mc-strip">
       <span class="st">总集数 <b>${ov.episodes}</b></span>
-      <span class="st" title="交付需要目标用途最新版成功、产物可用且当版审核通过">已交付
+      <span class="st" title="目标用途的最新版已合成、产物可用且整片审核通过">目标版已签
         <b>${ov.delivered_episodes}</b>
         <span class="hint">${ov.progress}%</span></span>
       <span class="st">当前集 <b>${cur ? `第 ${cur.seq} 集` : '未选'}</b></span>
       <span class="st">本集有片 <b>${cur ? `${cur.videos_succeeded} / ${cur.shots} 镜` : '在顶栏选一集'}</b></span>
 
       <details class="st-caliber"><summary>统计口径</summary>有片统计有过成功视频的镜头。本集待办看每镜最新作业与当前产物的签字。
-        交付看项目目标对应的最新版，需合成成功、产物可用且当版审核通过。</details>
+        签字按项目目标对应最新版的整片审核统计。出包记录只列本版最近批次，打包和下载条件以交付中心核验为准。</details>
     </div>
   </div>`;
 }
@@ -93,6 +93,18 @@ function bindShipmentReturn(root) {
   anchor.append(btn);
 }
 
+function targetSummary(e) {
+  const type = e.delivery_mode === 'animatic' ? '故事板' : '正式片';
+  if (!e.target_version) return e.preview_confirmed ? '<span class="chip amber">预演已确认</span>'
+    : '<span class="chip gray">在产</span>';
+  const state = e.delivered ? '已签字' : e.quality_status === 'unavailable' ? '暂无可用成片' : '未签字';
+  const quality = { unchecked: '尚未质检', stale: '质检已失效', failed: '质检异常或未完成',
+    pending: '质检待复核', passed: '质检通过' }[e.quality_status];
+  const batch = e.package_revision ? '出包记录 D' + String(e.package_revision).padStart(2, '0') : '暂无批次';
+  return `<span class="chip ${e.delivered ? 'green' : 'gray'}">${type} v${Number(e.target_version)} ${state}</span>
+    <small class="t-desc">${escapeHtml([quality, batch].filter(Boolean).join(' · '))}</small>`;
+}
+
 function episodeTable(ov) {
   const rows = (ov.per_episode || []).map((e) => `
     <tr>
@@ -101,15 +113,14 @@ function episodeTable(ov) {
       <td class="c">${e.shots}</td>
       <td class="c">${e.videos_succeeded}</td>
       <td class="c">${e.composition_versions}</td>
-      <td>${e.delivered ? `<span class="chip green">${e.delivery_mode === 'animatic' ? '故事板' : '正式片'}已交付</span>`
-        : e.preview_confirmed ? '<span class="chip amber">预演已确认</span>' : '<span class="chip gray">在产</span>'}</td>
+      <td>${targetSummary(e)}</td>
       <td><button class="btn xs" data-ep="${e.episode_id}" aria-label="设为当前集 · 第 ${e.seq} 集">设为当前集</button>
-        ${store.can('job:read')?`<button class="btn xs" data-episode-delivery="${e.episode_id}" aria-label="第 ${e.seq} 集交付中心">交付中心</button>`:''}</td>
+        ${store.can('job:read')?`<button class="btn xs" data-episode-delivery="${e.episode_id}" data-target-id="${Number(e.target_composition_id) || ''}" aria-label="第 ${e.seq} 集交付中心">交付中心</button>`:''}</td>
     </tr>`).join('');
   if (!rows) return '<div class="card-body"><p class="hint flush" >这个项目还没有集。</p></div>';
   return `<div class="table-wrap"><table data-records="episodes">
     <thead><tr><th>集</th><th>状态</th><th class="c">镜头</th><th class="c">有片</th>
-      <th class="c">成片版本</th><th>交付</th><th>操作</th></tr></thead>
+      <th class="c">成片版本</th><th>目标版签字与出包</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
 
@@ -374,7 +385,7 @@ export default {
     bindShipmentReturn(root);
     root.querySelectorAll('[data-episode-delivery]').forEach(btn=>{
       btn.onclick=()=>gotoEntry({module:'delivery',project_id:store.currentId,
-        episode_id:Number(btn.dataset.episodeDelivery),param:null});
+        episode_id:Number(btn.dataset.episodeDelivery),param:Number(btn.dataset.targetId)||null});
     });
     directorEntry(root, signal);
     bindProductionTools(root, signal);

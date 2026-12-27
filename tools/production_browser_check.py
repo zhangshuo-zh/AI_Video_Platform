@@ -671,7 +671,7 @@ def main():
         percent = overview['progress']
         if float(percent).is_integer():
             percent = int(percent)
-        expected = [f"总集数 {overview['episodes']}", f"已交付 {overview['delivered_episodes']} {percent}%",
+        expected = [f"总集数 {overview['episodes']}", f"目标版已签 {overview['delivered_episodes']} {percent}%",
                     f"当前集 第 {current['seq']} 集", f"本集有片 {current['videos_succeeded']} / {current['shots']} 镜"]
         check("概览四个数是现算的（与接口同一份）", head == expected,
               f"{head} 对照接口 {expected}")

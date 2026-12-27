@@ -8,6 +8,7 @@ import { openPlanStep, boardLead } from '../production-plan.js';
 import { projectStages, fraction, labels, progressPercent } from './stage-progress.js';
 import { localPosition } from './preparation.js';
 import { recoveryActions } from './recovery-actions.js';
+import { projectLabel } from '../project-label.js';
 import { projectMark, bindProjectArt } from './project-strip.js';
 import { bindPortfolio, portfolio } from './map-portfolio.js';
 import { bindActivity, calendarDay, recentActivity } from './map-activity.js';
@@ -38,7 +39,7 @@ function suggestion(board, pid) {
     <p>进入创作中心，查看文稿和分集。</p></div>
     ${can('doc:read') ? link({ module: 'writing', sub: 0, project_id: pid }, '打开创作中心', 'primary') : ''}</div>`;
   const lead = boardLead(board, pid, can);
-  const status = { wait: '进行中', optional: '可选', done: '已交付' }[lead?.lane] || '建议先做';
+  const status = { wait: '进行中', optional: '可选', done: '目标版已签' }[lead?.lane] || '建议先做';
   const episode = `第 ${board.episode_seq} 集${board.episode_title ? ' · ' + board.episode_title : ''}`;
   return `<div class="map-next"><div>
     <span>${esc(episode)}${lead ? '　/　' + esc(lead.category) : ''}</span>
@@ -56,7 +57,7 @@ function currentProject(project, data) {
     <button class="btn primary" data-go="projects">${!project && can('project:write') ? '去项目中心新建' : '打开项目中心'}</button></div></section>`;
   return `<section class="card map-project" data-map-project="${project.id}">
     <div class="map-project-head">${projectMark(project)}
-      <div><small>当前项目${data ? '　共 ' + data.overview.episodes + ' 集' : ''}</small><h2 title="${esc(project.name)}">${esc(project.name)}</h2></div>
+      <div><small>当前项目${data ? '　共 ' + data.overview.episodes + ' 集' : ''}</small><h2 title="${esc(projectLabel(project, store.projects))}">${esc(projectLabel(project, store.projects))}</h2></div>
       <button class="btn sm" data-recent="${project.id}">项目工作台 →</button>
     </div>
     ${data ? suggestion(data.board, project.id) + progress(data, project.id)
@@ -67,9 +68,9 @@ function currentProject(project, data) {
 // 先展示工作台已有的结果。其他项目补齐重试链之前，不能将累计失败当作当前失败。
 function task(p, row, current) {
   const entry = { ...row.entry, project_id: p.id, switchProject: true };
-  return `<button type="button" data-map-task="${row.key}" data-map-owner="${p.id}" data-current="${current}"
-    data-map-link="${encode(entry)}" title="${esc(p.name)} · ${row.label}">
-    <span>${row.label}</span><span>${esc(p.name)}</span><b>${row.count}</b><span aria-hidden="true">→</span></button>`;
+  return `<button type="button" data-map-task="${row.key}" data-map-amount="${row.count}" data-map-owner="${p.id}" data-current="${current}"
+    data-map-link="${encode(entry)}" title="${esc(projectLabel(p, store.projects))} · ${row.label}">
+    <span>${row.label}</span><span>${esc(projectLabel(p, store.projects))}</span><b>${row.count}</b><span aria-hidden="true">→</span></button>`;
 }
 
 function tasks(todo, projects, recovery, day) {
@@ -118,19 +119,19 @@ function pulse(worker, size) {
   const queue = worker?.queue;
   const queueLink = (status, label, value) => `<button type="button" data-map-queue="${status}"
     data-map-link="${encode({ module: 'generate', job_status: status })}"
-    title="打开有权查看的${label}作业">${label} ${value ?? '—'}</button>`;
+    title="打开有权查看的${label}作业">${label} <span data-map-queue-count="${status === 'queued' ? 'queued' : 'running'}">${value ?? '—'}</span></button>`;
   const metric = (icon, attr, title, content) => `<button type="button" ${attr}>
     <svg aria-hidden="true"><use href="#ic-${icon}"/></svg><span><small>${title}</small>${content}</span></button>`;
-  const status = !worker ? '状态未知' : worker.online ? '在线' : '离线';
+  const status = !worker ? '待更新' : worker.online ? '在线' : '离线';
   return `<nav class="map-pulse" aria-label="生产概览">
-    ${canVisit('projects') ? metric('projects', 'data-go="projects"', `在产项目 · ${size}`, `<b data-map-delivered>${size ? '核对交付中…' : '项目中心 ↗'}</b>`) : ''}
+    ${canVisit('projects') ? metric('projects', 'data-go="projects"', `在产项目 · ${size}`, `<b data-map-delivered>${size ? '核对签字中…' : '项目中心 ↗'}</b>`) : ''}
     ${read && size ? metric('bell', 'data-map-jump=".map-tasks" data-map-critical title="按项目和异常类别分组，查看所有待核对、重试关联待查和当前失败的作业"', '紧急异常 · 作业', '<b>正在核对…</b>') : ''}
     ${read ? `<div class="map-queue">
       <svg aria-hidden="true"><use href="#ic-generate"/></svg>
       <div><small>全机队列 · 生成中心</small><div>
         ${queueLink('queued', '等待', queue?.queued)}<span>·</span>${queueLink(RUNNING_STATUS, '运行', queue?.running)}
       </div></div></div>` : ''}
-    ${metric('sub-pulse', 'data-go="monitor"', '运行监控<span data-map-alert-count></span>', `<b>Worker ${status}</b>`)}
+    ${metric('sub-pulse', 'data-go="monitor"', '平台监控<span data-map-alert-count></span>', `<b data-map-worker>Worker ${status}</b>`)}
   </nav>`;
 }
 
@@ -240,6 +241,7 @@ function bindTasks(root, projects, signal) {
           old?.remove();
           nodes[i].delete(id);
         } else if (old) {
+          old.dataset.mapAmount = row.count;
           old.querySelector('b').textContent = row.count;
         } else {
           const here = pid === id;

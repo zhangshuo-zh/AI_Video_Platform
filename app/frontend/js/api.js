@@ -305,8 +305,8 @@ export const api = {
   jobDiagnosis: (id, opts) => get(`/api/jobs/${id}/diagnosis`, opts),
   // 产物走浏览器直连（图片/视频能直接预览）；它不是 JSON，不能过 toJson
   jobArtifactUrl: (id, index) => `/api/jobs/${id}/artifacts/${index}`,
-  jobCosts: (projectId, opts) => get('/api/jobs/costs'
-    + (projectId ? `?project_id=${projectId}` : ''), opts),
+  jobCosts: (projectId, { activeOnly, ...opts } = {}) => get('/api/jobs/costs'
+    + (projectId ? `?project_id=${projectId}` : activeOnly ? '?active_only=true' : ''), opts),
   providerOptions: (opts = {}) => get('/api/providers/available'
     + (opts?.includeUnregistered ? '?include_unregistered=true' : ''), opts),
   fetchFileBlob: (url, signal) => request(url, { signal }, { blob: true, timeoutMs: 60000 }),

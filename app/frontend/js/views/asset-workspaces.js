@@ -1,4 +1,5 @@
-import { store } from '../store.js';
+import { escapeHtml } from '../util.js';
+import { store, watchWorker } from '../store.js';
 import { gotoEntry } from '../goto.js';
 import { getSub } from '../navstate.js';
 
@@ -29,24 +30,35 @@ export function setWsIndex(sub) { gotoEntry({ module: 'assets', sub }); }
 
 export { takeStudioTarget } from '../navstate.js';
 
-/**
- * 「现在有没有人在推队列」那一枚 chip。资产库与资产创作共用一份写法：
- * 同一件事在两个工作区说两种话，人就又开始猜了。
- *
- * 读的是 `store.worker`（app.js 每 20 秒刷一次、顶栏也是它），不在这里再发一次请求。
- * 读不到就明说读不到——这一格宁可空着，也不演一个"在线"出来。
- */
+// 只更新执行器及队列说明，不刷新整页，避免打断资产编辑。
+function workerInfo() {
+  const w = store.confirmedWorker;
+  if (!w) return ['gray', '状态待更新', ''];
+  if (!w.online) return ['red', 'Worker 离线', '作业会排着等它，不会自己开跑'];
+  const { queued, running } = w.queue || {};
+  const counted = Number.isFinite(queued) && Number.isFinite(running);
+  return ['green', 'Worker 在线', counted && (queued || running) ? `排队 ${queued} · 运行 ${running}` : ''];
+}
+
 export function workerChip() {
-  const w = store.worker;
-  if (!w) return '<span class="chip gray">Worker 状态未知</span>';
-  if (w.online) {
-    const q = w.queue || {};
-    return `<span class="chip green">Worker 在线</span>`
-      + (q.queued || q.running
-        ? `<span class="t-dim">排队 ${q.queued ?? 0} · 运行 ${q.running ?? 0}</span>` : '');
-  }
-  return '<span class="chip red">Worker 离线</span>'
-    + '<span class="t-dim">作业会排着等它，不会自己开跑</span>';
+  const [tone, label, note] = workerInfo();
+  return `<span class="chip ${tone}" data-asset-worker>${label}</span>`
+    + `<span class="t-dim" data-asset-queue ${note ? '' : 'hidden'}>${escapeHtml(note)}</span>`;
+}
+
+export function bindWorkerChip(root, signal) {
+  const chip = root.querySelector('[data-asset-worker]');
+  const queue = root.querySelector('[data-asset-queue]');
+  if (!chip || !queue) return;
+  const sync = () => {
+    const [tone, label, note] = workerInfo();
+    chip.className = 'chip ' + tone;
+    chip.textContent = label;
+    queue.textContent = note;
+    queue.hidden = !note;
+  };
+  watchWorker(signal, sync);
+  sync();
 }
 
 /**

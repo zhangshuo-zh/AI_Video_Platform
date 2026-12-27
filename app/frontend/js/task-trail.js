@@ -2,7 +2,7 @@
 import { store } from './store.js';
 
 let trail;
-const destinations = new Set(['writing', 'assets', 'shot', 'generate', 'audio', 'review', 'composition']);
+const destinations = new Set(['writing', 'assets', 'shot', 'generate', 'audio', 'review', 'composition', 'delivery']);
 
 export function mountTaskTrail(root, id, options, back) {
   const episode = store.currentEpisode;

@@ -15,6 +15,7 @@ import { canChangeAsset as canEditAsset } from './asset-readiness.js';
 import { openAssetGallery, referenceActions, bindReferenceActions } from './asset-reference-actions.js';
 import { assignReferenceSlots } from './asset-reference-slots.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { api } from '../api.js';
 import { bindModalDismiss, openModal, escapeHtml, formatMoney, run, safeOpenUrl } from '../util.js';
 import { jobTone, publicStatus } from '../validation.js';
@@ -809,7 +810,7 @@ export async function renderDetail(id, { signal, fromExtract } = {}) {
                   return `
                   <div class="ad-ref">
                     <div>
-                      <div class="t-strong">${escapeHtml(s.project_name)}
+                      <div class="t-strong">${escapeHtml(projectLabel({id: s.project_id, name: s.project_name}, store.projects))}
                         <span class="t-dim">第 ${s.episode_seq} 集 · ${escapeHtml(s.episode_title)}</span> ${impBadge}</div>
                       <p class="t-dim">镜 ${s.seq} · ${escapeHtml(s.summary)}
                         ${s.variant_names && s.variant_names.length

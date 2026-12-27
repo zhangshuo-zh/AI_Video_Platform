@@ -138,10 +138,14 @@ def check(cdp: CDP, directory: Path | None) -> dict:
       api.dashboard=async()=>{called++;return null};
       api.workbench=async()=>{called++;return {counts:{review_documents:1,review_artifacts:4,
         jobs_failed:2,needs_attention:1,signed_ready:12,runs_active:0}}};
+      const limited=overview.render();resolveWorker();const restricted=await limited;
+      const noReview=!restricted.includes('data-summary-card="review"');
+      store.permissions.push('review:read','doc:read','project:read');
+      called=0;
       const rendering=overview.render();await tick();checks.parallel=called===2;resolveWorker();
       root.innerHTML=await rendering;overview.mount(root);
       checks.moduleNav=!!q('button.mod[data-go="writing"]') && !!q('.mod-icon use[href="#ic-writing"]');
-      checks.cards=root.querySelectorAll('.wb-card').length===5 && q('.wb-card b').textContent==='5';
+      checks.cards=noReview && root.querySelectorAll('.wb-card').length===5 && q('.wb-card b').textContent==='5';
       Array.from(root.querySelectorAll('.wb-card')).find(el=>el.textContent.includes('结果待核对')).click();
       const {renderView}=await import('/js/router.js');
       store.loadWorker=async()=>store.worker;

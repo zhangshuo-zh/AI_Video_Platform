@@ -81,6 +81,7 @@ class ReviewGateOut(BaseModel):
 
 
 class ReviewQueueItem(BaseModel):
+    map_pending: bool
     doc_id: int
     doc_title: str
     doc_kind: str

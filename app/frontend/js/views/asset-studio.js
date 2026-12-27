@@ -11,6 +11,7 @@ import { studioReferences, mountStudioReferences } from '../workspace/asset-insp
 import { canChangeAsset } from './asset-readiness.js';
 import { openAssetGallery, openReferenceImage, referenceActions, bindReferenceActions } from './asset-reference-actions.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { api } from '../api.js';
 import {
   allComfyLoras, checkpointOptionsMarkup, instanceOptionsMarkup, loadComfyCheckpoints,
@@ -862,7 +863,7 @@ export default {
       <div class="page-head">
         <h1>资产创作</h1>
         <div class="right">${subChipRow(WS_LABELS, wsIndex())}</div>
-        <p>${escapeHtml(project.name)} · 设定、定妆与选图</p>
+        <p>${escapeHtml(projectLabel(project, store.projects))} · 设定、定妆与选图</p>
       </div>
       ${statusBar()}
       <div id="as-notice">${noticeHtml(d)}</div>

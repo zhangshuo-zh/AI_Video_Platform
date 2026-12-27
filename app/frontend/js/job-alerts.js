@@ -9,13 +9,13 @@ const statuses = new Map([
   ['needs_attention', ['needs_attention', '核对原单']],
 ]);
 
-function actionFor(a, { readJobs, monitor, inMonitor, jobDetail }) {
+function actionFor(a, { readJobs, monitor, inMonitor, monitorTarget, jobDetail }) {
   if (a.code === 'worker_offline' || a.code?.startsWith('concurrency_')) {
     if (!monitor) return '';
     const process = a.code === 'worker_offline';
     const target = process ? 'mc-process-card' : 'mc-concurrency-card';
     const label = process ? '查看 Worker 进程' : '查看并发设置';
-    return `<button type="button" class="btn xs" data-monitor-target="${target}">${inMonitor ? label : '打开运行监控'}</button>`;
+    return `<button type="button" class="btn xs" data-monitor-target="${target}">${inMonitor || monitorTarget ? label : '打开平台监控'}</button>`;
   }
   if (!readJobs) return '';
   if (['log_silent', 'run_timeout', 'progress_stalled', 'engine_queue_impact'].includes(a.code)) {

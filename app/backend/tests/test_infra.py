@@ -498,25 +498,20 @@ def test_网格重画后辅助按钮重新绑上():
         "[data-retry] 不止绑了一处"
 
 
-def test_模型中心的二级页与模块清单一致():
-    """modules.js 的 subs 与视图里的 SUBS 必须是同一个数组。
-
-    这条不是洁癖：router 会把越界的二级下标钳回 0（router.js:39），
-    所以两处不一致的后果是"最后一个页签永远打不开"，
-    而且不报错——阶段 E 的整季页签就是这么悄悄哑掉的（产线中心有同类注释）。
-    只钉模型中心这一个模块：别的模块各用 WORKSPACES／TABS 等不同名字，
-    现在写一个通用解析器会比页面更容易错。
-    """
+def test_模型与产线二级页沿用地址下标且直接引用模块清单():
+    """侧栏、页内切换器和旧深链必须指向同一页；浏览器另验旧通知与搜索别名。"""
     import re
 
     modules = (FRONTEND / "js" / "modules.js").read_text()
-    # 2026-11-08 拆分后 SUBS 住在 models/shared.js（入口只 import 不声明）。
-    view = (FRONTEND / "js" / "views" / "models" / "shared.js").read_text()
-    block = re.search(r"id: 'models'.*?subs: \[([^\]]*)\]", modules, re.S)
-    assert block, "modules.js 里找不到模型中心的 subs"
-    listed = re.findall(r"'([^']+)'", block.group(1))
-    declared = re.findall(r"'([^']+)'", re.search(r"const SUBS = \[([^\]]*)\]", view).group(1))
-    assert listed == declared, f"侧栏写的是 {listed}，页内切换器是 {declared}"
+    for key, filename, symbol, expected in (
+        ("models", "models/shared.js", "SUBS", ["模型仓库", "引擎管理", "调用策略", "进程验证", "训练中心", "存储管理"]),
+        ("pipeline", "pipeline.js", "TABS", ["产线运行", "产线模板", "整季排产"]),
+    ):
+        block = re.search(rf"id: '{key}'.*?subs: \[([^\]]*)\]", modules, re.S)
+        assert block, f"模块清单缺少 {key} 的二级页"
+        assert re.findall(r"'([^']+)'", block.group(1)) == expected
+        view = (FRONTEND / "js" / "views" / filename).read_text()
+        assert f"const {symbol} = MODULES.find(m => m.id === '{key}').subs;" in view
 
 
 # ---------------------------------------------------------------- 口径单一来源
@@ -773,7 +768,8 @@ def test_队列行数超过一页时说出真实总数():
     scope = (FRONTEND / "js/job-queue-scope.js").read_text()
     assert "const query = queueQuery(state, showSupersededJobs)" in src and "api.jobs(query, options)" in src
     assert "q: state.q, limit: state.pageSize" in scope and "offset: Math.max(" in scope
-    assert "orphan_only: orphan || undefined" in scope and "project_id: orphan ? undefined" in scope
+    assert "orphan_only: orphan || undefined" in scope and "active_only: active || undefined" in scope
+    assert "project_id: orphan || active ? undefined" in scope
     assert "query.orphan_only ? null : api.jobCosts(" in src
     assert "const page = jobsResult.value" in src and "Number(page.total" in src
     assert "state.total = total || state.jobs.length" in src

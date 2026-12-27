@@ -50,14 +50,15 @@ let keyNavHandler = null;
  *  1. `link_page` 与 `modules.js` 的 id 一致（服务端只存页面 id，不存 URL——
  *     端口与域名会变，路径不会）。
  *  2. `link_params.sub` 是**子页名**（人读的），而路由里的子页是**下标**：
- *     `#models/3` 才是运行监控。名字→下标要在这里换一次，因为 `MODULES`
+ *     `#models/3` 是进程验证，历史通知可能仍写运行监控。名字→下标要在这里换一次，因为 `MODULES`
  *     是前端才知道的东西，服务端不该存数字（它一改顺序就全错）。
  */
 function navigate(item) {
   const page = item.link_page || 'overview';
   const { sub, job_id, project_id, episode_id, shot_id, asset_id } = item.link_params || {};
   if (!canVisit(page)) return;
-  const index = MODULES.find(m => m.id === page)?.subs.indexOf(sub);
+  const entry = MODULES.find(m => m.id === page);
+  const index = entry?.subs.findIndex(label => label === sub || entry.subAliases?.[label]?.includes(sub));
   gotoEntry({ module: page, sub: index >= 0 ? index : undefined, job_id, project_id,
     episode_id, shot_id, asset_id, switchProject: project_id != null });
 }

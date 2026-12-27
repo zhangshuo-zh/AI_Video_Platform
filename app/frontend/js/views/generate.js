@@ -36,7 +36,8 @@ import { newSubmissionKey } from '../submission.js';
  *   * 成本只汇总 Job 的成本列，界面不做第二本账；
  *   * 参数模板只预填下一次提交，不改已经落库的 Job 快照。
  */
-import { store } from '../store.js';
+import { store, watchWorker } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { api } from '../api.js';
 import { bindVideoBudget } from '../video-budget.js';
 import { loadForecast, jobHint } from '../video-forecast.js';
@@ -51,7 +52,7 @@ import { modelSpec, paramHint, paramValue } from '../model-submission.js';
 import { renderJobQuote } from '../job-quote.js';
 import { uniqueEnginesFromOptions } from '../engine-model-picker.js';
 import { workerAlerts, markMonitorTarget, RUNNING_STATUS } from '../job-alerts.js';
-import { ORPHAN, rememberQueue, reflectQueue, queueQuery } from '../job-queue-scope.js';
+import { ACTIVE_PROJECTS, ORPHAN, rememberQueue, reflectQueue, queueQuery } from '../job-queue-scope.js';
 import { HEALTH_LABEL, JOB_ACTIVE }
   from '../validation.js';
 import { CAPS, MODES } from '../enums.js';
@@ -80,7 +81,7 @@ function loadSavedPageSize() {
 // 筛选条件和模块级状态放在外面：轮询重画、切走再回来都还在
 const state = {
   projectId: '', status: '', capability: '', mode: '', q: '',
-  jobs: [], costs: null, worker: null, error: null,
+  jobs: [], costs: null, error: null,
   // 分页：total 是**与当前筛选同口径**的总数（响应头 X-Total-Count），
   // page 与 pageSize 放在 state 里，保证 3 秒轮询不会把用户打回第一页。
   total: 0, page: 1, pageSize: loadSavedPageSize(), anchorId: null, paging: false,
@@ -109,9 +110,20 @@ const money = (value, cur) => escapeHtml(amountText(value, cur));
 function projectName(id) {
   const p = store.projects.find((x) => x.id === id);
   if (id === null || id === undefined) return '已删除项目';
-  return p ? p.name : `项目 #${id}`;
+  return p ? projectLabel(p, store.projects) : `项目 #${id}`;
 }
 
+function projectOptions(selected) {
+  return store.projects.map(p => {
+    const label = projectLabel(p, store.projects) + (p.status === 'archived' ? '（已归档）' : '');
+    return `<option value="${p.id}" ${p.id === Number(selected) ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+}
+
+function costScopeLabel() {
+  if (state.projectId === ACTIVE_PROJECTS) return '在产项目';
+  return state.projectId ? '所选项目' : '全部可见作业';
+}
 
 function rowHtml(job, live) {
   const cap = CAPS[job.capability] || job.capability;
@@ -136,11 +148,7 @@ function rowHtml(job, live) {
   // 所属项目已被删除的作业：这类行只增不减，一屏能排七八条一模一样的。
   // 打一个标记交给 CSS 做视觉降级——不是藏起来（它们是孤儿数据，
   // 人正要看"哪些作业没了归属"），而是让它退到背景，别和正常作业抢注意力。
-  //
-  // 判据直接用 projectName() 的结论，不另外比 store.projects：
-  // 界面上写「已删除项目」的那句话和这里的标记必须同源，否则会出现
-  // "写着已删除项目、却没被弱化"或反过来。
-  const orphan = projectName(job.project_id) === '已删除项目';
+  const orphan = job.project_id == null;
   const selectable = canBatchRetry(job);
   const checked = selectedJobIds.has(job.id);
   const selCell = batchSelectMode
@@ -251,7 +259,7 @@ function pagerHtml() {
 }
 
 function statsHtml() {
-  const q = state.worker?.queue;
+  const q = store.confirmedWorker?.queue;
   const costs = state.costs;
   const extra = state.projectId === ORPHAN || !costs ? '' : `
     <span class="gen-stat"><b>${machineTime(costs.local?.elapsed_ms)}</b> 本地机时</span>`;
@@ -268,9 +276,9 @@ function statsHtml() {
 }
 
 function alertsHtml() {
-  const feed = [...(state.worker?.alerts || [])].sort((a,b) => Number(b.level === 'bad') - Number(a.level === 'bad'));
+  const feed = [...(store.confirmedWorker?.alerts || [])].sort((a,b) => Number(b.level === 'bad') - Number(a.level === 'bad'));
   const alerts = workerAlerts(feed, {
-    readJobs: store.can('job:read'), monitor: canVisit('models'),
+    readJobs: store.can('job:read'), monitor: canVisit('models'), monitorTarget: true,
   });
   return alerts.length ? `<div class="gen-alerts">${alerts.join('')}</div>` : '';
 }
@@ -308,7 +316,7 @@ function costHtml() {
       </div>
       <p class="cost-note">数字来自 worker 的 getrusage；峰值内存是进程生命周期峰值，不是单条作业独占。</p>
     </div>` : '';
-  return `<p class="note cost-caliber" data-ledger-counts>${state.projectId ? '所选项目' : '全部可见作业'} · ${escapeHtml(countText(costs))}</p>
+  return `<p class="note cost-caliber" data-ledger-counts>${costScopeLabel()} · ${escapeHtml(countText(costs))}</p>
     ${tiles || localTile ? `<div class="cost-grid">${tiles}${localTile}</div>` : '<p class="note cost-caliber">没有可汇总金额，请查看原单。</p>'}
     <p class="note cost-caliber">同币种优先计入实付，其余采用已登记的报价。不计费和未定价的作业不计入合计。
       结果、费用和缺价分别统计，同一笔可以同时出现。本地作业只统计机时。</p>`;
@@ -317,8 +325,9 @@ function costHtml() {
 function filtersHtml() {
   const orphanOpt = store.isManager
     ? `<option value="${ORPHAN}" ${state.projectId === ORPHAN ? 'selected' : ''}>无主（项目已删除）</option>` : '';
-  const projectOpts = [`<option value="">全部项目</option>`, orphanOpt]
-    .concat(store.projects.map((p) => `<option value="${p.id}" ${String(p.id) === state.projectId ? 'selected' : ''}>${escapeHtml(p.name)}${p.status === 'archived' ? '（已归档）' : ''}</option>`));
+  const projectOpts = `<option value="">全部项目</option>
+    <option value="${ACTIVE_PROJECTS}" ${state.projectId === ACTIVE_PROJECTS ? 'selected' : ''}>在产项目</option>
+    ${orphanOpt}${projectOptions(state.projectId)}`;
   const statusOpts = [
     ['', '全部状态'],
     ['queued', '等待中'],
@@ -335,7 +344,7 @@ function filtersHtml() {
   const modeOpts = [['', '全部执行方式'], ['local', '本地'], ['cloud', '云端']]
     .map(([v, l]) => `<option value="${v}" ${v === state.mode ? 'selected' : ''}>${l}</option>`);
   return `
-    <select id="gen-project" aria-label="按项目筛选" class="ctl">${projectOpts.join('')}</select>
+    <select id="gen-project" aria-label="按项目筛选" class="ctl">${projectOpts}</select>
     <select id="gen-status" aria-label="按状态筛选" class="ctl">${statusOpts.join('')}</select>
     <select id="gen-capability" aria-label="按能力筛选" class="ctl">${capOpts.join('')}</select>
     <select id="gen-mode" aria-label="按执行方式筛选" class="ctl">${modeOpts.join('')}</select>
@@ -359,13 +368,17 @@ export default {
       alertOrigin = fromQueue ? alertOrigin || rememberQueue(state, showSupersededJobs, showOrphanJobs) : null;
       scopeOwner = owner;
       Object.assign(state, { projectId: '', status: '', mode: '', capability: '', q: '', page: 1,
-        costs: null, worker: null });
+        costs: null });
       if (listStatus) resetJobBatch(false);
       showSupersededJobs = false;
       showOrphanJobs = false;
       Object.assign(state, { anchorId: null, jobs: [], total: 0, paging: false, error: null });
     }
-    if (listStatus?.projectId) {
+    if (listStatus?.activeHistory) {
+      state.projectId = ACTIVE_PROJECTS;
+      state.status = listStatus.status;
+      showSupersededJobs = state.status === 'failed';
+    } else if (listStatus?.projectId) {
       Object.assign(state, { status: listStatus.recovery ? `recovery-${listStatus.recovery}` : '', projectId: String(listStatus.projectId),
         capability: '', mode: '', q: '', page: 1 });
     } else if (listStatus) {
@@ -381,14 +394,19 @@ export default {
         <div class="right">
           <button type="button" class="gen-worker" data-task-monitor>
             <span id="gen-worker"><span class="dot idle"></span> 正在读取</span>
-            <span>运行监控 ↗</span></button>
+            <span>平台监控 ↗</span></button>
           <span class="sse-live-badge" id="gen-sse-badge"><span class="sse-dot"></span> 实时待命</span>
           <button class="btn" id="gen-profiles">参数模板</button>
           ${canSubmit ? `<button class="btn${batchSelectMode ? ' primary' : ''}" id="gen-batch-toggle">${batchSelectMode ? '退出批量' : '批量重试'}</button>` : ''}
-          ${canSubmit ? `<button class="btn primary" id="gen-new">${preparation() ? '编排任务' : '提交作业'}</button>` : ''}
+          ${canSubmit ? `<button class="btn primary" id="gen-new" aria-describedby="gen-target-label">${preparation() ? '编排任务' : '提交作业'}</button>` : ''}
         </div>
       </div>
 
+      <div class="gen-target" hidden>
+        <span id="gen-target-label" role="status"><span></span><strong></strong></span>
+        ${canSubmit ? '<button type="button" class="btn sm" id="gen-new-filtered" aria-describedby="gen-target-label" hidden>为筛选项目新建</button>' : ''}
+        <button type="button" class="btn sm" id="gen-failure-scope" hidden></button>
+      </div>
       ${preparation() ? '<div class="asset-stats gen-stats" id="gen-stats"></div>' : ''}
 
       <div id="gen-alerts"></div>
@@ -635,7 +653,7 @@ export default {
 
     function showCostScope() {
       costScope.textContent = state.projectId === ORPHAN ? '单条查阅'
-        : (state.projectId ? '所选项目' : '全部可见作业') + ' · 不随状态、搜索或分页变化';
+        : costScopeLabel() + ' · 不随状态、搜索或分页变化';
     }
     showCostScope();
     const errorHost = root.querySelector('#gen-error');
@@ -659,6 +677,46 @@ export default {
     const recoveryBox = root.querySelector('.gen-recovery');
     const back = recoveryBox.querySelector('[data-back-production]');
     back.addEventListener('click', () => gotoEntry({ module: 'production' }));
+    const target = root.querySelector('.gen-target');
+    const targetLabel = root.querySelector('#gen-target-label');
+    const newFiltered = root.querySelector('#gen-new-filtered');
+    const failureScope = root.querySelector('#gen-failure-scope');
+    function filteredProject() {
+      return store.projects.find(p => p.id === Number(state.projectId) && p.id !== store.currentId);
+    }
+    function showQueueTarget() {
+      // 手机收起筛选时仍需看得出队列和普通新建的两个项目。
+      const show = state.projectId && state.projectId !== String(store.currentId);
+      target.hidden = !show;
+      if (!show) {
+        root.querySelector('#gen-new')?.removeAttribute('aria-describedby');
+        return;
+      }
+      root.querySelector('#gen-new')?.setAttribute('aria-describedby', targetLabel.id);
+      const active = state.projectId === ACTIVE_PROJECTS;
+      const filtered = filteredProject();
+      const cumulative = state.status === 'failed' && (showSupersededJobs || state.q);
+      const current = state.status === 'recovery-failed';
+      const scope = active ? '在产项目' : state.projectId === ORPHAN ? '无主作业'
+        : projectName(Number(state.projectId)) + (filtered?.status === 'archived' ? '（已归档）' : '');
+      const detail = active && cumulative ? ' · 累计失败（含已重投旧记录）' : active && current ? ' · 当前失败' : '';
+      const source = `队列 · ${scope}${detail}`;
+      const destination = !newFiltered ? '' : store.currentId ? `默认新建 · ${projectName(store.currentId)}` : '新建时请选择项目';
+      const [view, create] = targetLabel.children;
+      if (view.textContent !== source) view.textContent = source;
+      if (create.textContent !== destination) create.textContent = destination;
+      if (newFiltered) newFiltered.hidden = !filtered || filtered.status === 'archived';
+      failureScope.hidden = !active || !(cumulative || current);
+      const action = current ? '查看累计失败' : '只看当前失败';
+      if (failureScope.textContent !== action) failureScope.textContent = action;
+    }
+    failureScope.addEventListener('click', () => {
+      const status = root.querySelector('#gen-status');
+      showSupersededJobs = state.status === 'recovery-failed';
+      root.querySelector('#gen-show-superseded').checked = showSupersededJobs;
+      status.value = showSupersededJobs ? 'failed' : 'recovery-failed';
+      status.dispatchEvent(new Event('change', { bubbles:true }));
+    });
     function showRecoveryScope() {
       const hint = recoveryHelp(state.status);
       recoveryBox.hidden = !hint;
@@ -747,9 +805,10 @@ export default {
     function paintWorker() {
       const el = root.querySelector('#gen-worker');
       if (!el) return;
-      const online = !!state.worker?.online;
+      const worker = store.confirmedWorker;
+      const online = !!worker?.online;
       setHtmlIfChanged(el, `<span class="dot ${online ? 'live' : 'idle'}"></span>
-        ${!state.worker ? 'worker 状态读取失败' : online ? 'worker 在线' : 'worker 未接入'}`);
+        ${!worker ? 'Worker 状态读取失败' : online ? 'Worker 在线' : 'Worker 离线'}`);
     }
 
     function paintError() {
@@ -758,19 +817,27 @@ export default {
         <button class="btn xs" data-retry-load>重试</button></div>`);
     }
 
-    function paint() {
-      syncFilter();
+    function paintSignals(event) {
       if (!alive()) return;
       paintWorker();
+      const active = document.activeElement?.closest?.('#gen-alerts [data-alert-key]');
+      setHtmlIfChanged(alerts, alertsHtml());
+      if (active && !active.isConnected) focusAlert(active.dataset.alertKey);
+      // 首次读取或刚切换筛选时，Worker 可能先返回，需等队列给出当前匹配总数。
+      if (event && !stats.childElementCount) return;
       const focusedFilter = stats.contains(document.activeElement) && document.activeElement.dataset.queueFilter;
       if (setHtmlIfChanged(stats, statsHtml()) && focusedFilter) {
         stats.querySelector(`[data-queue-filter="${focusedFilter}"]`)?.focus({ preventScroll:true });
       }
+    }
+    watchWorker(signal, paintSignals);
+
+    function paint() {
+      syncFilter();
+      if (!alive()) return;
+      paintSignals();
       stats.style.removeProperty('min-height');
       stats.removeAttribute('aria-busy');
-      const active = document.activeElement?.closest?.('#gen-alerts [data-alert-key]');
-      setHtmlIfChanged(alerts, alertsHtml());
-      if (active && !active.isConnected) focusAlert(active.dataset.alertKey);
       paintError();
       // 按「有没有所属项目」拆两批：
       //   有项目的 —— 日常要看的那批，默认全显示；
@@ -812,7 +879,7 @@ export default {
         setHtmlIfChanged(empty, '');
         // 走 animateRows：仅当列表 HTML 真实发生变化时才重画与播淡入动画，
         // 避免每 3 秒轮询在内容未变化时无谓闪烁跳动。
-        const signals = new Map((state.worker?.running_jobs || []).map(j => [j.id, j]));
+        const signals = new Map((store.confirmedWorker?.running_jobs || []).map(j => [j.id, j]));
         const rendered = shown.map(job => rowHtml(job, signals.get(job.id)));
         const nextRowsHtml = rendered.join('');
         if (lastHtmlMap.get(rows) !== nextRowsHtml) {
@@ -913,6 +980,7 @@ export default {
 
     async function refresh({ poll = false } = {}) {
       if (!alive()) return;
+      showQueueTarget();
       syncStream(state.projectId);
       // 例行轮询与现有读取重叠时等下一拍；手动操作、筛选和新推送仍要补读。
       if (refreshing) {
@@ -928,13 +996,12 @@ export default {
       showCostScope();
       const query = queueQuery(state, showSupersededJobs);
       try {
-        const [jobsResult, costsResult, workerResult] = await Promise.allSettled([
+        const [jobsResult, costsResult] = await Promise.allSettled([
           api.jobs(query, options),
-          query.orphan_only ? null : api.jobCosts(state.projectId || undefined, options),
-          store.readWorker(options),
+          query.orphan_only ? null : api.jobCosts(query.project_id || undefined, { ...options, activeOnly: query.active_only }),
+          store.loadWorker(options),
         ]);
         if (!alive() || revision !== filterRevision) return;
-        state.worker = workerResult.status === 'fulfilled' ? workerResult.value : null;
         state.costs = costsResult.status === 'fulfilled' ? costsResult.value : null;
         costError = costsResult.status === 'rejected' ? (costsResult.reason?.message || '连接失败') : '';
         if (jobsResult.status === 'rejected') throw jobsResult.reason;
@@ -1146,7 +1213,7 @@ export default {
       const live = JOB_ACTIVE.includes(job.status);
       return {
         summary: () => `${jobErrorHtml(job)}
-        ${taskBanner(job,state.worker,diag)}
+        ${taskBanner(job,store.confirmedWorker,diag)}
         <div class="drawer-actions">${actions || `<span class="hint">${actionsHint}</span>`}
           ${job.provider_code === 'comfyui'
             ? `<button type="button" class="btn" data-open-comfy-graph="${job.id}"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-sub-network"/></svg>工作流节点图</button>` : ''}
@@ -1994,7 +2061,7 @@ export default {
       draftState.status.textContent = stored ? '返工草稿已保存在本机浏览器' : '存储不可用，本次页面内可继续编辑';
     }
 
-    async function openJobModal(prefill) {
+    async function openJobModal(prefill, defaultProjectId = store.currentId) {
       // 列表先于引擎选项绘制。首屏立即点击也要等当前视图的路线就绪。
       await providerReady;
       if (!alive() || !jobModal.hidden) return;
@@ -2075,12 +2142,11 @@ export default {
       }
       const projectSel = root.querySelector('#jm-project');
       projectSel.disabled = fixed || !!shotSource;
-      const preferred = prefill?.projectId || state.projectId || store.currentId || '';
-      projectSel.innerHTML = store.projects.map((p) =>
-        `<option value="${p.id}" ${String(p.id) === String(preferred) ? 'selected' : ''}>${escapeHtml(p.name)}${p.status === 'archived' ? '（已归档）' : ''}</option>`).join('');
-      if (!store.projects.length) {
-        projectSel.innerHTML = '<option value="">还没有项目</option>';
-      }
+      // 只有显式点击“为筛选项目新建”才传入筛选项目，分镜与返工始终以来源为准。
+      const preferred = prefill?.projectId || defaultProjectId;
+      const chosen = store.projects.some(p => p.id === Number(preferred));
+      const placeholder = store.projects.length ? '请选择项目' : '还没有项目';
+      projectSel.innerHTML = (chosen ? '' : `<option value="">${placeholder}</option>`) + projectOptions(preferred);
       root.querySelector('#jm-capability').innerHTML = Object.entries(CAPS)
         .map(([v, l]) => `<option value="${v}" ${v === (prefill?.capability || 'video') ? 'selected' : ''}>${l}</option>`).join('');
       root.querySelector('#jm-capability').disabled = fixed;
@@ -2455,6 +2521,10 @@ export default {
     });
 
     root.querySelector('#gen-new')?.addEventListener('click', () => { if (!isSubmitting()) openJobModal(); });
+    newFiltered?.addEventListener('click', () => {
+      const project = filteredProject();
+      if (project && project.status !== 'archived' && !isSubmitting()) openJobModal(undefined, project.id);
+    });
     bindJobBatch({ root, rows, state, paint, refresh, openDrawer, signal });
     root.querySelector('#jm-cancel').addEventListener('click', () => { if (!isSubmitting()) closeJobModal(); });
     root.querySelector('#jm-submit').addEventListener('click', submitJob);

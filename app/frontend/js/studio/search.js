@@ -1,7 +1,8 @@
 import { store } from '../store.js';
 import { api } from '../api.js';
 import { SHOT_TASK_GROUPS, shotTasks, openShotTask } from '../episode-work.js';
-import { moduleOrder, rememberAction, preferences } from './preferences.js';
+import { projectLabel } from '../project-label.js';
+import { moduleOrder, preferences } from './preferences.js';
 import { gotoEntry } from '../goto.js';
 
 const normalize = s => String(s || '').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
@@ -31,13 +32,14 @@ export function commandSearch(visible,draw,status) {
     const seq = ++generation, {signal} = session, pid = store.currentId, eid = store.currentEpisodeId;
     const modules = moduleOrder(visible(),key);
     const rows = modules.map(m => ({id:m.id,label:m.label,run:() => {
-      if (visible().some(item => item.id === m.id)) gotoEntry({module:m.id,onEnter:() => rememberAction(m.id)});
+      if (visible().some(item => item.id === m.id)) gotoEntry({module:m.id});
     }}));
     const add = (label,run,terms = '') => {
       if (normalize(label+' '+terms).includes(key)) rows.push({id:'hit-'+rows.length,label,run});
     };
     const entitled = pid && store.can('project:read');
     const docs = entitled && store.can('doc:read'), jobs = entitled && store.can('job:read');
+    const exact = /^#(\d+)$/.exec(key);
     const shortcuts = key === '最近' || key === '常用';
     if (key && !shortcuts) {
       add('个人工作区 · 偏好与常用入口',() => preferences(visible()),'设置 布局');
@@ -49,22 +51,25 @@ export function commandSearch(visible,draw,status) {
         if (context() === origin && page?.isConnected) openDirector(root);
       },'生产成本 计时');
       if (entitled) {
-        for (const p of store.activeProjects) add('项目 · '+p.name,() => gotoEntry({module:'production',project_id:p.id,switchProject:true}));
+        if (!exact) for (const p of store.activeProjects) add('项目 · '+projectLabel(p,store.projects),
+          () => gotoEntry({module:'production',project_id:p.id,switchProject:true}));
         if (docs) for (const ep of store.episodes) add('第 '+ep.seq+' 集 · '+ep.title,() =>
           gotoEntry({module:'writing',sub:2,episode_id:ep.id,project_id:pid}));
       }
       for (const m of visible()) (m.subs || []).forEach((name,sub) => {
-        if (normalize(name).includes(key)) add(m.label+' / '+name,() => gotoEntry({module:m.id,sub}));
+        const aliases = m.subAliases?.[name] || [];
+        if ([name,...aliases].some(s => normalize(s).includes(key))) {
+          add(m.label+' / '+name,() => gotoEntry({module:m.id,sub}),aliases.join(' '));
+        }
       });
     }
     const publish = () => draw(rows.slice(0,60));
     publish();
     status.textContent = '';
-    if (!key || !entitled || modules.some(m => normalize(m.label) === key) || shortcuts) return;
+    if (!key || !entitled || modules.some(m => normalize(m.label) === key || m.aliases?.includes(key)) || shortcuts) return;
     timer = setTimeout(async () => {
       if (scope !== context() || signal.aborted || seq !== generation) return;
       status.textContent = '搜索本项目…';
-      const exact = /^#(\d+)$/.exec(key);
       const options = {signal};
       const tasks = eid && docs && /待审|补分镜|返工|缺素材|作业异常|失败|待做视频/.test(key);
       const group = [];

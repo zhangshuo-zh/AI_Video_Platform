@@ -1,0 +1,147 @@
+/* 标题与二级入口在前，范围说明利用余宽，常用操作靠右。
+   沿用 studio-chrome 的标题基线，不干预单镜、详情和媒体工作区。 */
+.view.on > .page-head.section-head,
+.view.take.gen-view > .page-head {
+  align-items:center;
+  row-gap:8px;
+}
+.view.on > .page-head.section-head > p,
+.view.take.gen-view > .page-head > p {
+  flex:1 1 11em;
+  margin:0;
+  min-width:0;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+.view.on > .section-head > :is(div.row,.right) {
+  margin-left:auto;
+  align-items:center;
+  flex-wrap:wrap;
+  min-width:0;
+}
+.view.on > .page-head.section-head > :is(div.row,.right):not(:has(*)) {display:none}
+.view.on > .section-head > .section-tabs {
+  display:flex;
+  gap:4px;
+  align-items:center;
+  flex-wrap:wrap;
+  max-width:100%;
+}
+/* 试点页也需要在侧栏收起时提供分区入口。
+   模型页保留独立的六列导航与 #ts-links 折叠逻辑，只恢复按钮本身。 */
+.view.prep-page[data-prep=models] > .page-head .sub-chip,
+.view.prep-page > .section-head > .wr-tabs .sub-chip {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border-radius:8px;
+}
+.view.prep-page > .section-head > .wr-tabs .sub-chip {min-height:32px}
+.view.prep-page > .section-head > .wr-tabs .sub-chip.plain:not(:hover) {background:transparent}
+@media(min-width:861px) {
+  .view.take > .section-head > .section-tabs:not(.wr-tabs) {min-height:var(--heading-height)}
+  .view.prep-page > .page-head.section-head {column-gap:16px}
+  .view.on > .section-head > .right > .btn {min-height:32px}
+}
+@media(min-width:861px) and (pointer:fine) {
+  .view.prep-page[data-prep=models] > .page-head .sub-chip {min-height:32px}
+}
+@media(min-width:861px) and (max-width:1040px) {
+  .view.prep-page.ml-center > .page-head > .right {
+    display:grid;
+    width:100%;
+    grid-template-columns:repeat(6,minmax(0,1fr));
+  }
+  .view.prep-page.ml-center > .page-head > .right .btn {grid-column:span 2}
+}
+
+/* 选中态使用工作区的青绿色与底线，暖色实心留给提交、新建和导入。 */
+.view :is(.page-head,.wr-path) .wr-tabs button[aria-current],
+.view.prep-page[data-prep=models] > .page-head .sub-chip[aria-current],
+.view .gd-tabs button[aria-current],
+.view :is(.asset-view-toggle,.section-head) .btn.primary[aria-pressed=true],
+.view.prep-page :is(.prep-modes,.asset-filters,.ac-forms,.rv-filters,.st-index,.ref-library) button[aria-pressed=true],
+.view.prep-page button:is([data-cat],[data-proof-for],[data-read-mode])[aria-pressed=true] {
+  color:var(--take-signal);
+  background:var(--take-tint);
+  border-color:transparent;
+  box-shadow:inset 0 -2px currentColor;
+}
+
+/* 试点表单未使用 .ctl，保留原生选择器与现有焦点样式。 */
+.prep-page .kn-form :is(input[type=text],select,textarea) {
+  min-width:0;
+  width:100%;
+  min-height:36px;
+  padding:7px 10px;
+  font:inherit;
+  color:var(--ink);
+  background:var(--field);
+  border:1px solid var(--line-strong);
+  border-radius:8px;
+}
+.prep-page .kn-form textarea {line-height:1.55;resize:vertical}
+
+@media(max-width:860px) {
+  .view.on > .page-head.section-head > :is(h1,p) {order:-1}
+  .view.on > .page-head.section-head > p {flex-basis:8em}
+  .view.on > .page-head.section-head > .section-tabs {
+    display:grid;
+    grid-template-columns:none;
+    grid-auto-flow:column;
+    grid-auto-columns:minmax(0,1fr);
+    width:100%;
+    gap:4px;
+  }
+  .view.on > .page-head.section-head > .section-tabs > button[data-sub] {
+    padding-inline:1px;
+    min-width:0;
+    min-height:40px;
+    font-size:clamp(12px,3.5vw,13px);
+    justify-content:center;
+  }
+  .view.on > .page-head.section-head > :is(div.row,.right) {
+    margin:0;
+    gap:6px;
+  }
+  .view.on > .page-head.section-head > .right .btn {min-height:40px}
+  /* 孤立的读数、导出入口和短操作无需另占一行。 */
+  .view.on > .section-head:has(> .right > .chip:only-child) > p {flex-basis:5em}
+  .view.on > .section-head > .right:has(> .chip:only-child),
+  .view.on > .section-head:not(:has(> p)) > .right:has(> .btn:only-child) {
+    order:-1;
+    width:auto;
+    margin-left:auto;
+  }
+  .view.on > .section-head:has(> .right > :is(#doc-import:only-child,.xc-mobile)) > .section-tabs {
+    flex:1 1 192px;
+  }
+  .view.on > .section-head > .right:has(> :is(#doc-import:only-child,.xc-mobile)) {
+    width:auto;
+  }
+  .view.on > .section-head > .right #doc-import {padding-inline:7px}
+  .view.prep-page:has(> .wr-path) > .page-head {align-items:center;gap:8px}
+  .view.prep-page:has(> .wr-path) > .page-head > p {flex:1 1 6em;min-width:0;margin:0}
+  .view.prep-page:has(> .wr-path) > .page-head > .right {width:auto;margin:0 0 0 auto}
+  .view.prep-page .wr-path .wr-tabs button,
+  .view.prep-page .page-head #doc-import,
+  .view.prep-page .kn-form :is(input[type=text],select,.btn) {min-height:40px}
+}
+@media(max-width:540px) {
+  .view.flow-desk > .section-head > .right :is(.btn,.sse-live-badge) {
+    padding-inline:7px;
+    font-size:12px;
+  }
+  .view.ac-page > .section-head > .right:has(#btn-new-asset),
+  .view[data-audio-project] > .section-head > .right {
+    display:flex;
+    flex-wrap:wrap;
+    width:100%;
+  }
+  .view.ac-page > .section-head > .right:has(#btn-new-asset) > .btn,
+  .view[data-audio-project] > .section-head > .right > .btn {
+    flex:1 0 auto;
+    padding-inline:3px;
+    font-size:12px;
+  }
+}

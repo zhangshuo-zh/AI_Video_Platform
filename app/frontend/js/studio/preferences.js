@@ -32,15 +32,17 @@ export function applyPreferences() {
 
 export function rememberAction(id) {
   const box = recent();
-  box.write([id,...safeList(box.read()).filter(key => key !== id)].slice(0,8));
+  const list = safeList(box.read());
+  if (list[0] !== id) box.write([id,...list.filter(key => key !== id)].slice(0,8));
 }
 
 export function moduleOrder(items,key) {
   const p = read();
   const keys = key === '最近' ? safeList(recent().read()) : [...new Set([...p.favorites,...presets[p.preset][1]])];
   const head = keys.map(id => items.find(m => m.id === id)).filter(Boolean);
-  const list = ['最近','常用'].includes(key) ? head : [...head,...items.filter(m => !head.includes(m) && m.label.toLowerCase().includes(key))];
-  return list.filter(m => !key || ['最近','常用'].includes(key) || m.label.toLowerCase().includes(key)).map(m => ({
+  const list = ['最近','常用'].includes(key) ? head : [...head,...items.filter(m => !head.includes(m))]
+    .filter(m => [m.label,...(m.aliases || [])].some(label => label.toLowerCase().includes(key)));
+  return list.map(m => ({
     ...m,label:(p.favorites.includes(m.id) ? '★ ' : '') + m.label,
   }));
 }
@@ -56,7 +58,7 @@ export function preferences(modules) {
     <p>工作模式调整快速跳转的优先顺序。宽度用于桌面工作台和选片，间距用于制作清单。触控设备保留原有点击区域。</p>
     <fieldset><legend>固定到快速跳转顶部 · 最多八项</legend>
       ${modules.map(m => `<label><input type="checkbox" value="${m.id}" ${p.favorites.includes(m.id) ? 'checked' : ''}> ${esc(m.label)}</label>`).join('')}
-    </fieldset><p>⌘ / Ctrl K 搜索镜号、标题、角色、#作业号、返工或最近。偏好仅保存在本机。</p>
+    </fieldset><p>⌘ / Ctrl K 搜索镜号、标题、角色、#作业号或返工。输入「最近」查看本项目最近访问的模块。偏好仅保存在本机。</p>
     <div class="r4-controls"><button class="btn" data-reset>恢复默认</button>
       <button class="btn primary" data-save>应用偏好</button><span role="status"></span></div>`;
   const status = body.querySelector('[role=status]');

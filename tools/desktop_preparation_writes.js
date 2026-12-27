@@ -696,15 +696,15 @@ window.prepWriteCheck = async (sample,part) => {
         batches.push([...ids]);
         if(batches.length===2)throw Error('第二批中断');
         return ids.map(project_id=>({project_id,episodes:1,delivered:1,focus:'deliver',
-          label:'最终交付',done:1,total:1,issues:{},recovery:null}));
+          label:'目标版签字',done:1,total:1,issues:{},recovery:null}));
       };
       store.can=code=>code==='project:read';
       await route('projects');
       await until(()=>visible(q('#pc-retry')));
       check(batches.length===2&&batches[0].length===12&&batches[1].length===1&&
         !batches.flat().includes(90012)&&!q('[data-project-cover]'),'分批限额、排除归档和只读权限');
-      check(q(row+' .pc-stage').innerText.includes('已全部交付')&&
-        q(row+' .pc-bar i').style.width==='100%','已交付批次不受漏项影响');
+      check(q(row+' .pc-stage').innerText.includes('目标版全部已签')&&
+        q(row+' .pc-bar i').style.width==='100%','已签项目进度不受漏项影响');
       click('#pc-retry');
       await until(()=>!visible(q('#pc-retry')));
       check(batches.length===3&&String(batches[2])===String(batches[1]),'仅重试未读批次');

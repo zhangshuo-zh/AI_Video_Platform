@@ -60,6 +60,7 @@ def test_文档待签绑当前正文版本(fresh_project, as_role):
 
     # 没签过 → 待签
     assert _row(c, pid)["review_documents"] == 1
+    assert c.get(f"/api/projects/{pid}/reviews").json()[0]["map_pending"] is True
 
     gate = c.post(f"/api/documents/{did}/review-gate")
     assert gate.status_code == 201
@@ -68,6 +69,7 @@ def test_文档待签绑当前正文版本(fresh_project, as_role):
                           "base_version": gate.json()["base_version"]})
     assert signed.status_code == 200
     assert _row(c, pid)["review_documents"] == 0
+    assert c.get(f"/api/projects/{pid}/reviews").json()[0]["map_pending"] is False
 
     # 正文一改，旧签字落在旧版本上：这一份又回到待签
     version = services.read_content(docs.get(did))["version"]
@@ -75,6 +77,7 @@ def test_文档待签绑当前正文版本(fresh_project, as_role):
                   json={"content": "改成第二句。", "expected_version": version})
     assert saved.status_code == 200
     assert _row(c, pid)["review_documents"] == 1
+    assert c.get(f"/api/projects/{pid}/reviews").json()[0]["map_pending"] is True
 
 
 def test_产物待签绑产物清单摘要(fresh_project, as_role, clean_queue):
@@ -83,16 +86,19 @@ def test_产物待签绑产物清单摘要(fresh_project, as_role, clean_queue):
     job = _submit(c, pid).json()
     assert worker.run_once(f"w-wb-{job['id']}") == job["id"]
     assert _row(c, pid)["review_artifacts"] == 1
+    assert c.get(f"/api/projects/{pid}/job-reviews").json()[0]["map_pending"] is True
 
     signed = c.post(f"/api/jobs/{job['id']}/review-sign",
                     json={"anchor": "artifact", "decision": "approved"})
     assert signed.status_code == 200
     assert _row(c, pid)["review_artifacts"] == 0
+    assert c.get(f"/api/projects/{pid}/job-reviews").json()[0]["map_pending"] is False
 
     # 产物文件被清理：清单摘要变了，旧签字不再算到当前这版头上
     rel = json.loads(job_repo.get(job["id"])["result_paths_json"])[0]
     (JOBS_DIR / rel).unlink()
     assert _row(c, pid)["review_artifacts"] == 1
+    assert c.get(f"/api/projects/{pid}/job-reviews").json()[0]["map_pending"] is True
 
 
 def test_失败与待核对分开计数(fresh_project, as_role, clean_queue):

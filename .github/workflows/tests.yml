@@ -411,6 +411,9 @@ jobs:
       - name: 模块导航、队列与运行监控
         working-directory: .
         run: |
+          python tools/map_handoff_browser_check.py --mutations
+          python tools/writing_review_flow_browser_check.py
+          python tools/writing_review_flow_browser_check.py --pilot
           python tools/nav_keyboard_browser_check.py
           python tools/workspace_navigation_browser_check.py
           python tools/run_monitor_browser_check.py

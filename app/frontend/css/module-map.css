@@ -112,7 +112,7 @@
 .map-pulse > button::after { content:"↗"; color:var(--ink-3); margin-left:auto; font-size:14px }
 .map-queue > div > div { display:flex; align-items:center; gap:3px; margin-inline:-4px; flex-wrap:wrap }
 .map-queue button[data-map-queue] { padding:3px 4px; margin-block:-3px; white-space:nowrap }
-.map-queue span { color:var(--ink-3) }
+.map-queue > div > div > span { color:var(--ink-3) }
 .map-pulse [data-map-jump]::after { content:"↓" }
 .prep-page.studio-map .gen-alerts { grid-template-columns:repeat(auto-fit,minmax(min(100%,530px),1fr)); gap:10px;
   max-height:154px; overflow:auto; margin-bottom:var(--prep-gap) }
@@ -247,3 +247,17 @@
   .map-list { max-height:132px }
   .map-pulse { padding-block:2px }
 }
+
+/* 经典地图的跨项目分组只在需要选择时出现。 */
+.studio-map .wb-card em { overflow-wrap:anywhere }
+.studio-map .wb-card[aria-expanded="true"] { border-color:var(--accent) }
+.summary-choices { margin-block:0 var(--gap,16px); padding:12px }
+.summary-choices strong { display:block; margin:0 8px 6px; font-size:var(--fs-aux); color:var(--ink-2) }
+.summary-choices button { display:grid; align-items:center; gap:12px; grid-template-columns:minmax(0,1fr) auto auto; width:100%; min-height:44px; padding:8px; border-radius:8px; text-align:left; color:var(--ink); background:none; border:0 }
+.summary-choices button:hover, .summary-choices button:focus-visible { background:var(--accent-tint) }
+.summary-choices button span:first-child { overflow-wrap:anywhere }
+.summary-choices button b { color:var(--accent); font-variant-numeric:tabular-nums }
+.studio-map .map-reference > summary { cursor:pointer; padding:14px 18px; color:var(--ink-2) }
+.studio-map .map-reference .mod-stack { display:block; margin:0; overflow-wrap:anywhere }
+.studio-map .wb-card[aria-disabled="true"] { cursor:default; transform:none }
+.studio-map .wb-card[aria-disabled="true"] svg { display:none }

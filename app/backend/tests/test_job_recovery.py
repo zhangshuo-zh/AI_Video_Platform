@@ -161,10 +161,54 @@ def test_无主筛选拒绝越权与混用范围(as_role, fresh_project):
     for key in ("project_id", "episode_id", "shot_id"):
         r = manager.get(f"/api/jobs?orphan_only=true&{key}={pid}")
         assert r.status_code == 422 and "X-Total-Count" not in r.headers
+    assert manager.get("/api/jobs?orphan_only=true&active_only=true").status_code == 422
     c = as_role("editor")
     r = c.get("/api/jobs?orphan_only=true")
     assert r.status_code == 403 and "X-Total-Count" not in r.headers
     assert c.get("/api/jobs?orphan_only=false").status_code == 200
+
+
+def test_在产累计失败与工作台同范围并保留重投原单(as_role, fresh_project, clean_queue):
+    manager, editor = as_role("admin"), as_role("editor")
+    # outsider 是整套权限测试中固定的无项目账号，不能给它留下任何可见作业。
+    pid, archived, private = fresh_project(), fresh_project(), fresh_project("admin")
+    tag = f"累计失败-{pid}-"
+
+    def costs(client, **params):
+        return client.get("/api/jobs/costs", params=dict(active_only=True, **params)).json()["total_jobs"]
+
+    def page(client, **params):
+        r = client.get("/api/jobs", params=dict(active_only=True, status="failed", q=tag, limit=1, **params))
+        assert r.status_code == 200, r.text
+        return [j["id"] for j in r.json()], int(r.headers["X-Total-Count"])
+
+    before = costs(manager), costs(editor)
+    old = _job(pid)
+    _job(pid, "succeeded", parent=old)
+    current = _job(pid)
+    hidden = _job(private)
+    _job(archived)
+    orphan = _job(pid)
+    with get_conn() as db:
+        db.execute("UPDATE job SET prompt_snapshot=? WHERE project_id IN (?,?,?)", (tag, pid, private, archived))
+        db.execute("UPDATE project SET status='archived' WHERE id=?", (archived,))
+        db.execute("UPDATE job SET project_id=NULL WHERE id=?", (orphan,))
+    try:
+        assert page(manager) == ([hidden], 3)
+        assert page(editor) == ([current], 2)
+        assert page(editor, before_id=current) == ([old], 2)
+        assert page(editor, recovery="failed") == ([current], 1)
+        assert page(editor, hide_superseded=True) == ([current], 1)
+        assert page(editor, project_id=archived) == ([], 0)
+        assert editor.get(f"/api/jobs?active_only=true&project_id={private}").status_code == 404
+        assert (costs(manager), costs(editor)) == (before[0] + 4, before[1] + 3)
+        assert costs(manager, project_id=archived) == 0
+        for client in (manager, editor):
+            r = client.get("/api/jobs?active_only=true&status=failed&limit=1")
+            assert int(r.headers["X-Total-Count"]) == client.get("/api/workbench").json()["counts"]["jobs_failed"]
+    finally:
+        with get_conn() as db:
+            db.execute("UPDATE job SET project_id=? WHERE id=?", (pid, orphan))
 
 
 def test_删项目后实时快照保留空归属且仅管理员可见(as_role, fresh_project, clean_queue):

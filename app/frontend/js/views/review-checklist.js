@@ -16,7 +16,8 @@ export function checklistHtml(cl, { compact = false, meter = false, review = fal
       <b>${escapeHtml(a.label)}</b>
       <span class="t-desc">${escapeHtml(a.detail || '')}</span></li>`;
   const STATE_BTN = [['pass', '合格'], ['issue', '不合格'], ['na', '不适用']];
-  const human = (cl.human || []).map((h, i) => `<li>
+  const human = (cl.human || []).map((h, i) => `<li${review && cl.missing?.includes(h.code)
+    ? ' data-rv-unchecked tabindex="-1"' : ''}>
       <div><b>${escapeHtml(h.label)}</b>${h.required ? ' <span class="chip red">必看</span>' : ''}
         <span class="chip ${h.state === 'pass' ? 'green' : h.state === 'issue' ? 'red'
           : h.state === 'na' ? 'gray' : 'amber'}">${escapeHtml(h.state_label)}</span></div>

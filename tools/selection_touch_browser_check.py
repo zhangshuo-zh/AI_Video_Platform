@@ -54,8 +54,8 @@ VIEWS = [(390, 844), (834, 1194), (1194, 834), (320, 568), (844, 390)]
 MUTATIONS = [
     (
         "js/views/review.js",
-        "if (!picked.size || picked.size < pickedBefore) pickedNote",
-        "if (!picked.size) pickedNote",
+        "if (!picked.size || picked.size < pickedBefore) draft.note",
+        "if (!picked.size) draft.note",
         "版本变更清空旧备注",
     ),
     (
@@ -67,8 +67,8 @@ MUTATIONS = [
     ("css/selection-touch.css", "position:sticky;", "position:static;", "批量栏必须就地可达"),
     (
         "js/views/review.js",
-        "pickedNote = event.target.value",
-        "pickedNote = ''",
+        "draft.note = event.target.value",
+        "draft.note = ''",
         "增选时保留本批备注",
     ),
     ("js/ui/selection-tools.js", "items.indexOf(cursor) + 1", "0", "循环定位已选项"),
@@ -226,14 +226,14 @@ def flow(c, token, eid, review, w, h, old, out, theme):
     if not old:
         tap(c, ".selection-toggle")
     to_list = reveal(c, a)
-    result = dict(
-        case=key,
-        list_height=list_height,
-        to_field=to_field,
-        to_list=to_list,
-        roundtrip=to_field + to_list,
-        net=abs(c.eval("scrollY") - start),
-    )
+    result = {
+        "case": key,
+        "list_height": list_height,
+        "to_field": to_field,
+        "to_list": to_list,
+        "roundtrip": to_field + to_list,
+        "net": abs(c.eval("scrollY") - start),
+    }
     reveal(c, b)
     select(b)
     result["retained"] = c.eval(f"q('{field}').value") == value
@@ -291,7 +291,7 @@ def flow(c, token, eid, review, w, h, old, out, theme):
         tap(c, "[data-batch=approved]")
         wait(c, f"batchResults.length==={previous + 1} && !q('[data-batch]')")
         actual = c.eval("batchResults.at(-1)")
-        assert actual["request"] == dict(items=expected, decision="approved", note=value), actual
+        assert actual["request"] == {"items": expected, "decision": "approved", "note": value}, actual
         assert actual["response"]["refused"] == 2 and not actual["response"]["signed"], actual
         assert c.eval("!!point('.selection-receipt summary')"), "刷新后就地查看批签结果"
         tap(c, ".selection-receipt summary")
@@ -354,6 +354,7 @@ def main():
                 target.write_text(source.replace(original, altered))
                 result = subprocess.run(
                     [sys.executable, __file__, "--frontend", str(copy)],
+                    check=False,
                     capture_output=True,
                     text=True,
                 )

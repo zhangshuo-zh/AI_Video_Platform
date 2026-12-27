@@ -7,11 +7,15 @@ export function directoryOrigin(button) {
   if (button.dataset.pcLink) {
     return { id: 'projects', user, section: button.closest('tr') ? 'row' : 'current', link: button.dataset.pcLink };
   }
-  const { mapJob, mapTask, mapStage, mapQueue, mapLink } = button.dataset;
+  const { mapJob, mapTask, mapStage, mapQueue, mapLink, mapAmount, jobStatus } = button.dataset;
+  const pending = ['documents', 'artifacts'].includes(mapTask) ? Number(mapAmount) : undefined;
+  if (jobStatus || !preparation()) {
+    return { id: 'overview', user, section: 'summary', task: mapTask, jobStatus, pending };
+  }
   const section = mapJob ? 'history' : mapTask ? 'tasks' : button.closest('[data-map-row]') ? 'portfolio'
     : mapQueue ? 'pulse' : 'project';
   const { urgent, today, scope } = localPosition('module-map');
-  return { id: 'overview', user, section, job: mapJob, task: mapTask, stage: mapStage, queue: mapQueue,
+  return { id: 'overview', user, section, job: mapJob, task: mapTask, pending, stage: mapStage, queue: mapQueue,
     link: mapLink, filters: { urgent, today, scope } };
 }
 
@@ -23,6 +27,17 @@ function findPoint(root, point) {
     case 'row': {
       const row = root.querySelector(`#proj-rows tr[data-id="${project}"]:not([hidden])`);
       return [row?.querySelector(`[data-pc-link="${CSS.escape(point.link)}"]`), row, root.querySelector('#proj-count')];
+    }
+    case 'summary': {
+      const status = point.jobStatus && root.querySelector(`[data-go="generate"][data-job-status="${CSS.escape(point.jobStatus)}"]`);
+      if (status?.closest('.map-more')) status.closest('.map-more').open = true;
+      const target = point.task && root.querySelector(`[data-map-owner="${project}"][data-map-task="${CSS.escape(point.task)}"]`);
+      const panel = target?.closest('[data-summary-group]');
+      if (panel) {
+        panel.hidden = false;
+        root.querySelector(`[aria-controls="${panel.id}"]`)?.setAttribute('aria-expanded', 'true');
+      }
+      return [status, target, find('summary-card', point.destination), root.querySelector('.mod-board')];
     }
     case 'tasks': return [root.querySelector(`[data-map-owner="${project}"][data-map-task="${CSS.escape(point.task)}"]`),
       root.querySelector('.map-tasks')];
@@ -67,12 +82,12 @@ export function directoryFocus(root, signal) {
 }
 
 export function mountDirectoryReturn(root, id, options, back) {
-  if (!preparation()) return;
   const saved = localPosition('directory-return');
-  saved.focus = options.backToDirectory?.id === id ? options.backToDirectory : null;
+  const returning = options.backToDirectory || (options.fromHash && saved.point?.id === 'overview' ? saved.point : null);
+  saved.focus = returning?.id === id ? returning : null;
   if (options.fromHash || options.taskOrigin || id !== saved.point?.destination) saved.point = null;
   const from = options.directoryOrigin;
-  if (from && from.user === store.user?.id && ['generate', 'production'].includes(id)) {
+  if (from && from.user === store.user?.id && (preparation() || from.section === 'summary')) {
     saved.point = { ...from, destination: id, project: store.currentId, scope: preparationScope() };
   }
   const point = saved.point;
@@ -99,7 +114,7 @@ export function mountDirectoryReturn(root, id, options, back) {
   nav.className = 'directory-return';
   nav.setAttribute('aria-label', '返回来源');
   nav.append(button);
-  if (store.current && point.section !== 'pulse') {
+  if (store.current && point.section !== 'pulse' && !point.jobStatus) {
     const label = document.createElement('span');
     label.textContent = `当前项目 · #${store.currentId} ${store.current.name}`;
     label.title = label.textContent;

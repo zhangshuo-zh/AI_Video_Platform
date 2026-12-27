@@ -40,6 +40,7 @@ from repositories.jobs import jobs, retry_reason
 from repositories.jobs_parts.recovery import RecoveryFilter
 from repositories.jobs_parts.common import JobStateConflict as RetryConflict
 from repositories.access_scope import user_project_ids
+from repositories.projects import projects
 
 from services.jobs_pkg.views import JobFilters as JobFilters
 from services.jobs_pkg import views
@@ -112,11 +113,15 @@ def create_job(payload: JobSubmitIn, response: Response,
     return JobOut.from_row(row)
 
 
-def _visible_ids(user, project_id: int | None) -> list[int] | None:
+def _visible_ids(user, project_id: int | None, active_only: bool = False) -> list[int] | None:
     """None＝管理员看全部；列表＝只看这些项目。看不见的项目回 404。"""
     if project_id is not None:
-        access.ensure(user, project_id, "read")
+        project = access.ensure(user, project_id, "read")
+        if active_only and project["status"] != "active":
+            return []
         return [project_id]
+    if active_only:
+        return projects.active_subset(None, user["id"], access.is_manager(user))
     if access.is_manager(user):
         return None
     # 队列、成本账和通知只需要授权项目 ID，无需重复聚合项目列表的资产、文档和费用。
@@ -143,6 +148,7 @@ def list_jobs(response: Response,
               offset: int = Query(0, ge=0),
               hide_superseded: bool = False,
               orphan_only: bool = False,
+              active_only: bool = False,
               recovery: RecoveryFilter | None = None,
               user=Depends(require_permission("job:read"))) -> list[JobOut]:
     """队列列表。episode_id／shot_id 是给创作中心分镜表用的窄筛选。
@@ -150,6 +156,8 @@ def list_jobs(response: Response,
     传了集或镜就先按它们绕回项目判可见性（看不见回 404，不泄露存在），
     再与 project_id 合并成同一个范围。前端一集只打一次，按 shot_id 分组，
     不为一镜一行各发一条请求。
+
+    active_only 仅列可见在产项目，与首页工作台同范围，排除已归档与无主作业。
 
     翻页（`before_id`）与总量（`X-Total-Count`）是为了解决一个**安静说谎**：
     队列原来写死 limit 100，作业一多，超出的部分不是「没显示」而是「压根没取」，
@@ -166,7 +174,7 @@ def list_jobs(response: Response,
     if orphan_only:
         if not access.is_manager(user):
             raise HTTPException(status_code=403, detail="仅管理员可查看无主作业")
-        if any(x is not None for x in (project_id, episode_id, shot_id)):
+        if active_only or any(x is not None for x in (project_id, episode_id, shot_id)):
             raise HTTPException(status_code=422, detail="无主作业不能与项目、分集或镜头同时筛选")
     scope = project_id
     if episode_id is not None:
@@ -180,7 +188,7 @@ def list_jobs(response: Response,
             raise HTTPException(status_code=404, detail="镜头不存在")
         scope = row["id"]
     wanted = _statuses(status)
-    ids = _visible_ids(user, scope)
+    ids = _visible_ids(user, scope, active_only)
     kw: JobFilters = dict(capability=capability, statuses=wanted, orphan_only=orphan_only,
               execution_mode=execution_mode,
               keyword=(q or "").strip()[:200] or None,
@@ -195,14 +203,14 @@ def list_jobs(response: Response,
 
 
 @router.get("/jobs/costs", response_model=CostSummaryOut)
-def job_costs(project_id: int | None = None,
+def job_costs(project_id: int | None = None, active_only: bool = False,
               user=Depends(require_permission("job:read"))) -> CostSummaryOut:
     """成本账：Job 的聚合，唯一的读法。多币种分桶，绝不跨币种相加。
 
     只汇总 known / pending_reconciliation；not_billable 是本地作业与
     "排队中取消、一次都没调用供应商"的作业。本地机时另算一块。
     """
-    return services.job_cost_summary(_visible_ids(user, project_id))
+    return services.job_cost_summary(_visible_ids(user, project_id, active_only))
 
 
 @router.get("/jobs/{job_id}", response_model=JobDetailOut)

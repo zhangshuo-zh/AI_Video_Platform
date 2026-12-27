@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { gotoEntry } from '../goto.js';
 import { takeAgentPrefill } from '../navstate.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { attemptFor } from '../studio/attempts.js';
 import { offerDraft, tabDraft, textDraft } from '../studio/drafts.js';
 import { bindModalDismiss, escapeHtml as esc, openModal } from '../util.js';
@@ -12,7 +13,7 @@ function createModal(episodes, policies, title) {
     aria-labelledby="ag-title">
     <div class="modal-box" tabindex="-1">
       <div class="modal-head neutral" id="ag-title">新建编排任务
-        <span>${esc([store.current?.name || '当前项目', title].filter(Boolean).join(' · '))}</span></div>
+        <span>${esc([projectLabel(store.current, store.projects) || '当前项目', title].filter(Boolean).join(' · '))}</span></div>
       <div class="modal-body">
         <div class="ae-label"><label class="field-required modal-label" for="ag-goal">任务目标</label>
           <span class="modal-meta" id="ag-count"></span></div>

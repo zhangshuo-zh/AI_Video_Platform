@@ -1,6 +1,7 @@
 /** 编排只呈现工作分工，配置由模型中心维护，签字由审核中心核验。 */
 import { api } from '../api.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { gotoEntry } from '../goto.js';
 import { getParam, currentSubTab, syncAgentRun } from '../navstate.js';
 import { bindSubChips, confirmDanger, escapeHtml, subChipRow } from '../util.js';
@@ -213,7 +214,7 @@ const scope = r => {
   const ep = r.project_id === store.currentId && store.episodes.find(e => e.id === r.episode_id);
   return ep ? `第 ${ep.seq} 集 · ${ep.title}` : `集 #${r.episode_id}`;
 };
-const project = s => store.projects.find(p => p.id === s.project_id)?.name || `项目 #${s.project_id}`;
+const project = s => projectLabel(store.projects.find(p => p.id === s.project_id), store.projects) || `项目 #${s.project_id}`;
 
 function status(s) {
   if (s.status === 'awaiting_approval') {
@@ -605,9 +606,9 @@ export default {
       <div class="page-head"><div class="page-title-wrap"><h1>智能体中心</h1></div>
       <div class="row u-gap-6">${subChipRow(SUBS,sub)}</div></div>
       ${allowed ? `<div class="ax-bar ax-line">
-        <b>${icon('agents')} ${esc(store.current.name)}</b><span data-ax-clock></span>
+        <b>${icon('agents')} ${esc(projectLabel(store.current, store.projects))}</b><span data-ax-clock></span>
         <div class="ax-push"><button class="btn sm" data-ax-refresh>${icon('retry')}刷新</button>
-        ${sub ? '' : `<button class="btn sm" data-agent-to="monitor">${icon('sub-pulse')}运行监控</button>
+        ${sub ? '' : `<button class="btn sm" data-agent-to="monitor">${icon('sub-pulse')}平台监控</button>
         ${store.can('job:submit') ? `<button class="btn primary sm" data-ag-new>${icon('add')}新建编排任务</button>` : ''}`}</div>
         </div><div role="status" data-ax-notice></div>` : ''}
       ${!store.current ? '<div class="card empty"><h2>还没有项目</h2>请先到项目中心创建作品。</div>' :

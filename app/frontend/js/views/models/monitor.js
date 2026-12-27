@@ -1,5 +1,5 @@
 /**
- * 模型中心 · 3 运行监控（队列、worker、成本、最近失败）。
+ * 模型中心 · 3 进程验证（队列、worker、成本、最近失败）。
  *
  * 本文件由 models.js（2277 行）按子页拆出。共享底座见 ./shared.js：
  * 缓存、常量、跨子页的纯函数都在那边，这里只管本子页的渲染与交互。
@@ -17,7 +17,7 @@ import { gotoEntry } from '../../goto.js';
 import { JOB_STATUS, VAL_KIND_LABEL } from '../../validation.js';
 import { cache, alertNotify, HISTORY_PAGE, showWorkerHistory, toggleWorkerHistory } from './shared.js';
 
-/* ================= 工作区 3 · 运行监控 ================= */
+/* ================= 工作区 3 · 进程验证 ================= */
 /**
  * 这一页复用队列、进程、守护、模型统计与验证记录接口。
  * 为什么不去新建一套"模型运行记录"表：
@@ -29,7 +29,7 @@ import { cache, alertNotify, HISTORY_PAGE, showWorkerHistory, toggleWorkerHistor
    模块级持有、mount 先清旧、alive() 判锚点还在不在——切走子页时路由替换
    #view-root，锚点 isConnected 变 false，计时器自己清掉，不会叠出第二条。
    为什么不用全站那条 20s 轮询：它只刷顶栏 chip（app.js paintWorker），
-   监控页的队列表与告警它一概不动——名为"运行监控"却是切页那一刻的快照。 */
+   监控页的队列表与告警它一概不动——名为"进程验证"却是切页那一刻的快照。 */
 let pollTimer = null;
 let daemonDebounceTimer = null;
 // 回前台补一拍的那个闭包。visibilitychange 只在 document 上派发、不冒泡，
@@ -762,8 +762,8 @@ function announceFreshness() {
   const key = monitorFreshness.error;
   if (key === lastAnnouncedFreshness) return;
   lastAnnouncedFreshness = key;
-  announce(key ? `运行监控读取异常：${key}，已保留上次数据。`
-               : '运行监控连接已恢复。');
+  announce(key ? `进程验证读取异常：${key}，已保留上次数据。`
+               : '进程验证连接已恢复。');
 }
 
 const monitorMarkup = new WeakMap();
@@ -1462,7 +1462,7 @@ export function mountMonitor(root, signal, validationTarget = {}) {
         if (!alive() || generation !== pollGeneration || version !== mutationVersion) return;
         // 旧后端或非运维账号仍可读取公开给登录用户的状态。不开启进程操作。
         if (err.status === 404 || err.status === 403) {
-          const status = await store.readWorker(options).catch(() => null);
+          const status = await store.loadWorker(options);
           if (!alive() || generation !== pollGeneration || version !== mutationVersion) return;
           if (status) {
             cache.worker = status;

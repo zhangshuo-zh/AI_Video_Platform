@@ -180,3 +180,5 @@ def test_artifact_window_is_per_visible_project(as_role, clean_queue):
                              [(pid, eid, sid)] * count)
     assert services._pending_artifacts_for(pids) == {pids[0]: 200, pids[1]: 3}
     assert services._pending_artifacts_for(pids[1:]) == {pids[1]: 3}
+    items = c.get(f"/api/projects/{pids[0]}/job-reviews").json()
+    assert [q["map_pending"] for q in items] == [True] * 200 + [False] * 5

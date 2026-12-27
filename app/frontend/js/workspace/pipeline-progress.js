@@ -24,7 +24,7 @@ function instruction(run, item, submit) {
     ? '等待当前版本的整份文稿签字。段落批注不会放行。'
     : '等待审核签字。签字通过后，满足依赖的分支会继续。';
   if (item.status === 'running') return '作业已交给生成中心。可查看执行日志，其他分支按依赖推进。';
-  return '已满足前置条件，等待调度。长时间没有进展时请核对运行监控。';
+  return '已满足前置条件，等待调度。长时间没有进展时请核对平台监控。';
 }
 
 export function checkpoint(run, submit) {

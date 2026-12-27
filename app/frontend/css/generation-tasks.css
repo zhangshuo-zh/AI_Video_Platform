@@ -5,6 +5,17 @@
 }
 .gen-view .gen-worker:hover { background:var(--take-tint) }
 .gen-view #gen-worker { font-size:12px;font-weight:500;color:var(--ink-2);border-right:1px solid var(--line);padding-right:9px }
+.gen-view .gen-target:not([hidden]) {
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px;padding:9px 12px;
+  background:var(--take-tint);color:var(--ink-2);border-radius:10px;font-size:13px;line-height:1.5
+}
+.gen-view #gen-target-label {display:flex;flex:1 1 180px;flex-wrap:wrap;gap:2px 18px;min-width:0;overflow-wrap:anywhere}
+.gen-view #gen-target-label strong {color:var(--take-signal);font-weight:600}
+.gen-view #gen-target-label strong:empty {display:none}
+.gen-view .gen-target button[hidden] {display:none}
+@media(max-width:760px),(pointer:coarse) {
+  .gen-view .gen-target .btn {min-height:44px}
+}
 .gen-view .gen-alerts { grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:9px }
 .gen-view .gen-alert {
   display:grid;grid-template-columns:auto 1fr auto;gap:7px 12px;

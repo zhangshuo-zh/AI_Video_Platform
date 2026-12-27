@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from .episode_progress import EpisodeProgress
-from .state import DOING, FAILED, NEEDS
+from .delivery import QUALITY_LABEL
+from .state import DOING, FAILED, NEEDS, PENDING
 
 
 def production_handoffs(progress: EpisodeProgress, stages: list[dict], delivery: dict,
-                        attention: dict[int, str], audio: dict) -> list[dict]:
+                        attention: dict[int, str], audio: dict, *, novel_only: bool = False) -> list[dict]:
     stage = {s["key"]: s for s in stages}
     mode = delivery["delivery_mode"]
     items = [{"kind": "attention", "job_id": jid, "attention_kind": reason,
@@ -16,6 +17,8 @@ def production_handoffs(progress: EpisodeProgress, stages: list[dict], delivery:
     parse = stage["parse"]
     if parse["status"] in (FAILED, NEEDS, DOING):
         items.append({"kind": "running" if parse["status"] == DOING else "parse", "note": parse["note"]})
+    elif novel_only and not progress.total and parse["status"] == PENDING:
+        items.append({"kind": "novel", "note": parse["note"]})
     elif not progress.total:
         items.append({"kind": "storyboard", "note": "从文稿拆解或手动添加第一镜"}
                      if stage["script"]["done"] else {"kind": "script", "note": "先导入原稿或新建文档"})
@@ -32,11 +35,15 @@ def production_handoffs(progress: EpisodeProgress, stages: list[dict], delivery:
     target = {"composition_id": delivery.get("composition_id"), "job_id": delivery.get("job_id"), "mode": mode}
     if delivery["latest_version"]:
         errors, warnings = delivery.get("quality_errors", 0), delivery.get("quality_warnings", 0)
-        if delivery["media_ok"] and (errors or warnings):
-            items.append({**target, "kind": "quality",
-                          "note": f"v{delivery['latest_version']} · {errors} 项异常，{warnings} 项提示待复核"})
+        quality = delivery["quality_status"]
+        if quality in ("stale", "failed", "pending") or (delivery["delivered"] and quality == "unchecked"):
+            note = f"v{delivery['latest_version']} · {QUALITY_LABEL[quality]}"
+            if quality in ("failed", "pending") and (errors or warnings):
+                note += f" · {errors} 项异常，{warnings} 项提示待复核"
+            items.append({**target, "kind": "quality", "note": note})
         if delivery["delivered"]:
             action = "delivered"
+            target["package_revision"] = delivery["package_revision"]
         elif delivery["media_ok"]:
             action = "returned" if delivery.get("returned") else "sign"
         elif stage["compose"]["status"] == DOING:

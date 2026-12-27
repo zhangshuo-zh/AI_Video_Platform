@@ -22,13 +22,13 @@ def seed(token):
 
     pid = bc.api("/api/projects", token, "POST", {"name": "恢复演练"})["id"]
     other = bc.api("/api/projects", token, "POST", {"name": "隔离对照"})["id"]
-    add(other, "failed")
+    foreign = add(other, "failed")
     old = add(pid, "failed")
     middle = add(pid, "failed", old)
     last = add(pid, "succeeded", middle)
     current = add(pid, "failed")
     cloud = add(pid, "needs_attention", mode="cloud")
-    return pid, old, middle, last, current, cloud
+    return pid, old, middle, last, current, cloud, other, foreign
 
 
 def open_project(c, token, pid):
@@ -50,10 +50,101 @@ def enter(c, scope, pid):
     return c.eval("qa('#gen-rows [data-job]').map(el=>Number(el.dataset.job))")
 
 
-def check_flow(c, token):
+def check_scope(c, token, screens, pid, old, middle, current, other, foreign):
+    from db import get_conn
+    from repositories.jobs import jobs
+    from repositories.projects import projects
+
+    # 顶栏与筛选同名，另放归档、无主各一单。工作台只计在产项目的四次失败。
+    projects.update(other, "恢复演练", "", [])
+    archived = bc.api("/api/projects", token, "POST", {"name": "归档对照"})["id"]
+    extras = [jobs.create({"project_id": archived, "capability": "image", "kind": "image",
+                           "model_code": "test", "provider_code": "mock", "execution_mode": "local"})["id"]
+              for _ in range(2)]
+    with get_conn() as db:
+        db.execute("UPDATE project SET status='archived' WHERE id=?", (archived,))
+        db.execute("UPDATE job SET status='failed' WHERE project_id=?", (archived,))
+        db.execute("UPDATE job SET project_id=NULL WHERE id=?", (extras[0],))
+    assert bc.api("/api/workbench", token)["counts"]["jobs_failed"] == 4
+    episode = bc.api(f"/api/projects/{pid}/episodes", token, "POST", {"title": "关联分镜"})["id"]
+    shot = bc.api(f"/api/episodes/{episode}/shots", token, "POST",
+                  {"summary": "镜头", "prompt": "原镜", "duration": 5, "asset_ids": []})
+    open_project(c, token, pid)
+    c.eval("""(async()=>{
+      window.st=(await import('/js/store.js')).store;
+      window.jump=(await import('/js/goto.js')).gotoEntry;
+      const {api}=await import('/js/api.js');
+      api.submitJob=async body=>{window.requested=body;throw Error('测试拦截');};
+      window.pickProject=value=>{
+        q('#gen-project').value=value;
+        q('#gen-project').dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      window.rowsAre=ids=>qa('#gen-rows tr:not(.row-leave)').map(tr=>tr.dataset.job).join()===ids.join();
+    })()""")
+    for width, height, preparation in [(390, 844, "false"), (1280, 780, "true")]:
+        bc.viewport(c, width, height)
+        c.eval(f"st.pilots.desktop_preparation={preparation}")
+        c.eval("jump({module:'generate',job_status:'failed',activeHistory:true})")
+        assert bc.wait_for(c, f"""q('#gen-project')?.value==='__active__' && q('#gen-show-superseded').checked
+            && !!q('.gen-desk')==={preparation} && rowsAre({[current, middle, old, foreign]})""") is True, "在产累计失败"
+        assert c.eval("""q('#gen-cost-scope').innerText.includes('在产项目') &&
+            q('#gen-target-label').innerText.includes('累计失败') && !visible(q('#gen-new-filtered')) &&
+            performance.getEntriesByType('resource').some(r=>r.name.includes('/api/jobs/costs?active_only=true'))""") is True
+        bc.capture(c, screens, f"累计失败-{width}")
+        c.eval("q('#gen-failure-scope').click()")
+        assert bc.wait_for(c, f"""q('#gen-status').value==='recovery-failed' &&
+            rowsAre({[current, foreign]})""") is True, "在产当前失败"
+        c.eval("q('#gen-failure-scope').click()")
+        assert bc.wait_for(c, f"rowsAre({[current, middle, old, foreign]})") is True
+        c.eval(f"pickProject({other})")
+        assert bc.wait_for(c, f"rowsAre([{foreign}]) && visible(q('#gen-new-filtered'))") is True
+        assert c.eval(f"""st.currentId==={pid} && visible(q('#gen-target-label')) &&
+            [{pid},{other}].every(id=>q('#gen-target-label').innerText.includes('#'+id)) &&
+            q('#gen-new-filtered').getBoundingClientRect().bottom < innerHeight &&
+            document.documentElement.scrollWidth<=innerWidth""") is True, "跨项目提示与同名项目"
+        bc.capture(c, screens, f"跨项目新建-{width}")
+        for button, destination in [("gen-new", pid), ("gen-new-filtered", other), ("gen-new", pid)]:
+            c.eval(f"q('#{button}').click()")
+            assert bc.wait_for(c, "visible(q('#jm-project'))") is True
+            assert c.eval(f"""q('#jm-project').value==='{destination}' &&
+                q('#jm-project').selectedOptions[0].textContent.includes('#{destination}') &&
+                st.currentId==={pid} && q('#gen-project').value==='{other}'""") is True, "独立作业归属"
+            c.eval("""window.requested=null;q('#jm-prompt').value='独立作业归属';q('#jm-submit').click()""")
+            assert bc.wait_for(c, f"""window.requested?.project_id==={destination} && !requested.shot_id
+                && q('#jm-error').textContent.includes('测试拦截')""") is True, "实际提交目标"
+            c.eval("q('#jm-cancel').click()")
+            assert bc.wait_for(c, "q('#job-modal').hidden") is True
+        c.eval(f"""jump({{module:'generate',jobPrefill:{{projectId:{pid},episodeId:{episode},
+            shotId:{shot['id']},prompt:'原镜',capability:'image',
+            shotSource:{{from:'writing',seq:1,revision:{shot['revision']}}}}}}})""")
+        assert bc.wait_for(c, f"""visible(q('#job-modal')) && q('#jm-project').disabled &&
+            q('#jm-project').value==='{pid}' && q('#jm-prompt').value==='原镜'""") is True, "分镜来源不被筛选覆盖"
+        c.eval("q('#jm-cancel').click()")
+        assert bc.wait_for(c, "q('#job-modal').hidden") is True
+        for value in [archived, "__orphan__", pid]:
+            c.eval(f"pickProject('{value}')")
+            assert not c.eval("visible(q('#gen-new-filtered'))")
+        assert not c.eval("window.__errs"), c.eval("window.__errs")
+    assert c.eval("""(async()=>{
+      st.readWorker=async()=>({online:true,queue:{queued:23,running:4}});
+      await st.loadWorker();
+      if(!q('#gen-worker').textContent.includes('在线'))return false;
+      st.readWorker=async()=>{throw Error('模拟中断')};
+      await st.loadWorker();
+      if(!q('#gen-worker').textContent.includes('失败') || q('#gen-stats').innerText.includes('23'))return false;
+      st.readWorker=async()=>({online:true,queue:{queued:0,running:0}});
+      await st.loadWorker();
+      return q('#gen-worker').textContent.includes('在线');
+    })()""") is True, "执行状态失效与恢复"
+    print("通过 在产累计与当前失败、手机与桌面目标提示、同名跨项目提交归属、分镜来源与状态恢复")
+    bc.viewport(c, 1280, 780)
+
+
+def check_flow(c, token, screens):
     from repositories.jobs import jobs
 
-    pid, old, middle, last, current, cloud = seed(token)
+    pid, old, middle, last, current, cloud, other, foreign = seed(token)
+    check_scope(c, token, screens, pid, old, middle, current, other, foreign)
     open_project(c, token, pid)
     assert c.eval("q('.job-recovery details').open === false && !q('[data-recovery-clear]')")
     assert enter(c, "history", pid) == [middle, old], "历史记录范围"
@@ -181,14 +272,18 @@ def run(snapshot=None, screens=None, theme="day", frontend=None):
         if snapshot:
             check_snapshot(c, token, screens)
         else:
-            check_flow(c, token)
+            check_flow(c, token, screens)
             check_batch(c, token)
         assert c.eval("document.documentElement.dataset.theme") == theme
 
 
 MUTATIONS = {
-    "last": ("const latest = chain.at(-1);", "const latest = chain[0];", "定位最终结果"),
-    "attention": ("job.status !== 'needs_attention'", "true", "先核对原单"),
+    "last": ("js/job-recovery.js", "const latest = chain.at(-1);", "const latest = chain[0];", "定位最终结果"),
+    "attention": ("js/job-recovery.js", "job.status !== 'needs_attention'", "true", "先核对原单"),
+    "project": ("js/views/generate.js", "prefill?.projectId || defaultProjectId",
+                "prefill?.projectId || state.projectId || defaultProjectId", "独立作业归属"),
+    "active": ("js/job-queue-scope.js", "active_only: active || undefined",
+               "active_only: undefined", "在产累计失败"),
 }
 
 
@@ -200,8 +295,8 @@ if __name__ == "__main__":
     parser.add_argument("--mutation", choices=MUTATIONS)
     args = parser.parse_args()
     if args.mutation:
-        original, change, failure = MUTATIONS[args.mutation]
-        with bc.mutated_frontend("js/job-recovery.js", original, change) as copy:
+        path, original, change, failure = MUTATIONS[args.mutation]
+        with bc.mutated_frontend(path, original, change) as copy:
             try:
                 run(frontend=copy)
             except AssertionError as exc:

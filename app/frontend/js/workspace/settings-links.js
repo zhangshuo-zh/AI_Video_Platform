@@ -6,7 +6,7 @@ const destinations = {
   engines: ['models', 1, 'models', '模型引擎'],
   agents: ['agents', 1, 'agents', '智能体配置'],
   storage: ['models', 5, 'sub-queue', '存储管理'],
-  monitor: ['monitor', undefined, 'sub-pulse', '运行监控'],
+  monitor: ['monitor', undefined, 'sub-pulse', '平台监控'],
 };
 const targets = { ...destinations,
   policies: ['models', 2],

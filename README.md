@@ -41,7 +41,9 @@ v0.123 起再补一条同级别的：**只有一个签字入口。** 人工签�
 
 ## 当前状态
 
-普通工作区已采用放映室 V3，系统管理、参数和长清单保留 V2 的紧凑布局。常用制作入口、选镜与签字目标见[生产工作台使用说明书](文档/生产工作台使用说明书.md#3-导航分成了五组)。桌面左栏常驻，窄屏使用模块抽屉。顶栏队列可查看作业和进程，独立的「运行监控」按权限展示本机趋势、全机队列、云端检查记录、分币种费用和告警，支持从异常跳到对应清单。
+普通工作区已采用放映室 V3，系统管理、参数和长清单保留 V2 的紧凑布局。常用制作入口、选镜与签字目标见[生产工作台使用说明书](文档/生产工作台使用说明书.md#3-导航分成了五组)。桌面左栏常驻，窄屏使用模块抽屉。顶栏队列可查看作业和进程，独立的「平台监控」按权限展示本机趋势、全机队列、云端检查记录、分币种费用和告警，支持从异常跳到对应清单。
+
+从模块地图进入审核时，按项目和类型查看待签项。项目进度里的「目标版已签」表示最新目标版本已通过整片签字，质检与出包另看当版记录。生成中心的普通新建跟随顶栏，筛选其他项目后可点「为筛选项目新建」。产线中心的「产线运行」查看具体运行，模型中心的「进程验证」管理进程及验证记录。
 
 W00—W18、评审阶段 0＋1、自动化漫剧产线阶段 A—E、综合优化轮与资产中心两轮增强
 全部走完；模型中心（v0.99 起独立成一级菜单）、项目与镜头工作台、统一预检、
@@ -66,7 +68,7 @@ W00—W18、评审阶段 0＋1、自动化漫剧产线阶段 A—E、综合优�
 
 [生成中心](文档/系统使用说明书.md#53-提交一条作业以视频为例)可以按同一集的选镜顺序编排任务、比较模型、套用项目预设并从资产库选图。底部汇总费用，云端逐镜确认。点已完成作业可并排看两个结果与参数差异。与创作准备共用桌面试点开关。
 
-在队列中点进度看执行日志，点失败原因查看建议和重试预览。上翻日志会暂停跟随。运行监控中的停滞告警可以直接定位作业日志，查看全机队列后点「返回原筛选」继续原来的检索。
+在队列中点进度看执行日志，点失败原因查看建议和重试预览。上翻日志会暂停跟随。平台监控中的停滞告警可以直接定位作业日志，查看全机队列后点「返回原筛选」继续原来的检索。
 
 [设定中心](文档/系统使用说明书.md#37-设定中心)在全项目范围内管理世界观、角色关系和剧情事件。按剧情或镜头顺序查看，核对关联稿件、分镜和资产参考图。迁移 0104 只增加设定表与索引。使用旧链接仍可打开画风词缀和矛盾审阅。
 
@@ -162,10 +164,10 @@ cd app
 ```
 
 上限是**每个进程**的；多个 worker 通过 SQLite 原子领取，同一条作业只会被一个进程拿走。
-「模型中心 · 运行监控」与「产线中心 · 整季」的 worker 面板默认只列在线进程，
+「模型中心 · 进程验证」与「产线中心 · 整季」的 worker 面板默认只列在线进程，
 离线历史点开才展开——一行＝一个进程，这是租约归属的要求，不是显示冗余。
 
-**也可以在网页上改**（模型中心 · 运行监控 · 并发设置）：那一页会拿这台机器
+**也可以在网页上改**（模型中心 · 进程验证 · 并发设置）：那一页会拿这台机器
 **自己历史作业的实测内存峰值**算出"这套上限要多少、本机还剩多少"，结论为
 「会溢出」时不许直接保存，要先勾一句「我知道有内存溢出风险」；判定为溢出还会
 进顶栏告警（`concurrency_over_memory`），因为设置页平时没人打开，而 OOM 是
@@ -175,7 +177,7 @@ cd app
 
 停止两者：`./run.sh stop`。
 
-在「模型中心 → 运行监控」管理网页受管 Worker。每个进程登记在 `data/run/workers/`，单独启动的命令行 Worker 登记在 `data/run/worker.pid`。若要在重启后继续开放内网，命令行用 `FASTVIDEO_HOST=0.0.0.0 ./run.sh restart`。不要把停止和启动用单个 `&` 并行执行。
+在「模型中心 → 进程验证」管理网页受管 Worker。每个进程登记在 `data/run/workers/`，单独启动的命令行 Worker 登记在 `data/run/worker.pid`。若要在重启后继续开放内网，命令行用 `FASTVIDEO_HOST=0.0.0.0 ./run.sh restart`。不要把停止和启动用单个 `&` 并行执行。
 
 首次启动时库里没有用户，会建超级用户 `superadmin`：
 
@@ -266,7 +268,7 @@ python tools/doc_structure_check.py
 | 审核中心 | `python tools/review_queue_browser_check.py --mutations`、`python tools/review_stage_browser_check.py --mutations`、`python tools/review_wall_browser_check.py --mutations`、`python tools/review_annotation_browser_check.py --mutations` | 临时库实测待审筛选、同镜选片、逐帧与版本对照、问题返工、签字和按件往返，见《黄金样例与故障演练》§2.98 |
 | 放映室跨页 | `python tools/studio_rollout_browser_check.py` 核对选镜、签字保护、参考图对照、子页和告警。反向验证见[故障演练](文档/黄金样例与故障演练.md#290-放映室全站与跨页操作2026-12-24) |
 | 导航与排版 | `python tools/test_navigation_contract.py` 核对入口名称、重复项和隐藏路由。导航与监控使用 `python tools/workspace_navigation_browser_check.py --mutations`、`python tools/run_monitor_browser_check.py --mutations` 和 `python tools/generation_tasks_browser_check.py --mutations`，键鼠使用 `python tools/nav_keyboard_browser_check.py --mutations`。实际页面使用 `python tools/view_density_browser_check.py --desktop --extra-widths --subpages`。分镜预填、按问题恢复草稿以及反向测试见[验收记录](文档/黄金样例与故障演练.md#280-导航分镜预填与返工草稿2026-12-23) |
-| 界面行为 | CI 按[工作流清单](.github/workflows/tests.yml)逐项检查，覆盖智能体、模型中心、产线、编辑状态、引擎设置与选择、运行监控、资产详情、写作与资产搜索。另跑 `python tools/generate_scene_check.py` 验证场景预填与云端计费确认。单独复跑示例为 `python tools/writing_assets_browser_check.py` |
+| 界面行为 | CI 按[工作流清单](.github/workflows/tests.yml)逐项检查，覆盖智能体、模型中心、产线、编辑状态、引擎设置与选择、平台监控、资产详情、写作与资产搜索。另跑 `python tools/generate_scene_check.py` 验证场景预填与云端计费确认。单独复跑示例为 `python tools/writing_assets_browser_check.py` |
 | 金额显示 | `python tools/money_format_check.py` 在浏览器直接调用页面使用的格式化函数，检查空值、小额、千分位与整季多币种显示 |
 | 文档 | `python3 tools/doc_structure_check.py`（目录、锚点、跨册引用、修订记录格式、历史不丢、留档头部、图） |
 | 清临时目录 | `python3 tools/_harness.py --prune`（收 `.pytest-tmp` 下历史残留的 `fv-*`／`fvtest-*`／`test_*` 等，`--dry-run` 先看、`--keep 前缀` 点名保留） |

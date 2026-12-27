@@ -36,14 +36,15 @@ export function reviewStage(target,queue,{signPanel,findings,canSign}) {
     <section class="rv-viewer${classic ? ' cr-preview' : ''}">
       ${mediaPicker(target)}
       ${good ? `${sourceTools(target,queue)}
-        <div data-rv-screen>
+        <div data-rv-screen tabindex="-1" aria-label="审核画面" role="group">
           <div data-issue-screen>${artifactPreview(target,true)}</div><div hidden data-rv-other></div>
           <span data-rv-divider aria-hidden="true" title="左右拖动分界线"></span>
         </div>
         <div class="rv-strip" hidden data-rv-wipe>
           <span>A</span><input type="range" min="0" max="100" value="50" aria-label="滑动分界线，对照 A 和 B"><span>B</span>
         </div>
-        <div class="rv-media-meta"><span data-rv-a-meta></span><span data-rv-b-meta></span></div>
+        <div class="rv-media-meta"><span data-rv-a-meta></span><span data-rv-b-meta></span>
+          <button type="button" class="btn sm" data-rv-to-check>核对 ↓</button></div>
         <div class="rv-retry" hidden role="alert">审核文件加载失败，请核对文件和浏览器支持的格式。
           <button type="button" class="btn sm" data-rv-retry>重新加载</button></div>
         ${target.capability==='video' ? transport(panel && canSign) : ''}
@@ -51,8 +52,9 @@ export function reviewStage(target,queue,{signPanel,findings,canSign}) {
         ${panel}` : '<p class="hint">请选择可用的审核文件。</p>'}
       <details class="rv-details"><summary>产物明细与单件签字 · ${target.artifacts.length} 件</summary>${findings}</details>
     </section>
-    <aside aria-label="审核清单与签字" class="rv-check">
-      <header><h2>核对与签字</h2><span>仅 A · #${target.job_id}</span></header>
+    <aside aria-label="审核清单与签字" class="rv-check" tabindex="-1">
+      <header><h2>核对与签字</h2><span>仅 A · #${target.job_id}</span>
+        ${good ? '<button type="button" class="btn sm" data-rv-to-screen>回画面 ↑</button>' : ''}</header>
       ${canSign ? '' : '<p class="hint">当前只读，不能更改清单或签字。</p>'}
       ${signPanel}
     </aside>
@@ -77,6 +79,17 @@ export function bindReviewStage(host,target,queue,{signal,initialId,updateQueue,
   const all = selector=>[...host.querySelectorAll(selector)];
   const player=q('[data-issue-screen] video');
   if (!q('[data-rv-screen]')) return bindReviewIssues(host,target,{signal});
+  // 只在同一详情里定位，保留来源、播放位置和意见。清单写回会替换条目，点击时再找。
+  function locate(node) {
+    node.focus({preventScroll:true});
+    node.scrollIntoView({block:'start',inline:'nearest'});
+  }
+  q('[data-rv-to-check]').addEventListener('click',()=>{
+    if (editing) return;
+    for (const media of all('[data-rv-screen] video')) media.pause();
+    locate(q('[data-rv-unchecked]') || q('.rv-check'));
+  },{signal});
+  q('[data-rv-to-screen]').addEventListener('click',()=>locate(q('[data-rv-screen]')),{signal});
   const index=reviewMediaIndex(target);
   const msg=q('[data-rv-message]');
   const message=text=>{msg.textContent=text;};

@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import navigation_contract
 import production_browser_check as bc
 
 FRONTEND = bc.mc.H.FRONTEND
@@ -43,6 +44,70 @@ def key(c, name, modifiers=0):
     c.cmd("Input.dispatchKeyEvent", type="keyUp", **fields)
 
 
+def check_context(c, test, await_true, pid, other, old_notice):
+    """通过真实入口核对模块名、访问记录与 Worker 读取失败后同屏的各个状态。"""
+    def search(text):
+        key(c, "k", 2)
+        c.cmd("Input.insertText", text=text)
+
+    search("山海卷")
+    test("sameName", f"""q('#cur-name').textContent==='#{pid} · 山海卷' &&
+        [{pid},{other}].every(id=>qa('#palette-list .pal-item').some(el=>el.textContent==='项目 · #'+id+' · 山海卷'))""")
+    key(c, "Escape")
+
+    search("运行监控")
+    test("monitorAliases", """JSON.stringify(qa('#palette-list .pal-item').map(el=>el.textContent))===
+         JSON.stringify(['平台监控','产线中心 / 产线运行','模型中心 / 进程验证'])""")
+    key(c, "ArrowDown")
+    key(c, "Enter")
+    await_true("document.body.dataset.view==='pipeline'")
+    test("pipelineRoute", "q('#nav [data-v=pipeline] + .nav-sub .sub.on')?.textContent==='产线运行'")
+
+    c.eval("q('#nav [data-v=assets]').click()")
+    await_true("!!q('[data-asset-worker]')")
+    search("最近")
+    test("sidebarRecent", """qa('#palette-list .pal-item').slice(0,3).map(el=>el.dataset.v).join(',')===
+         'assets,pipeline,overview'""")
+    key(c, "Escape")
+    c.eval("""(async()=>{
+      const {api}=await import('/js/api.js');
+      const {store}=await import('/js/store.js');
+      const read=api.workerStatus;
+      window.changeWorker=async online=>{
+        api.workerStatus=async()=>{
+          if(online===null) throw Error('临时中断');
+          return {online,queue:{running:0,queued:2},workers:[],alerts:[]};
+        };
+        await store.loadWorker();
+      };
+      window.restoreWorker=()=>{api.workerStatus=read};
+      await changeWorker(true);
+    })()""")
+    test("assetsOnline", """q('#worker-label').textContent==='Worker 在线' &&
+        q('[data-asset-worker]').textContent==='Worker 在线' && !q('[data-asset-queue]').hidden""")
+    c.eval("changeWorker(null)")
+    test("assetsFailure", """q('#worker-label').textContent==='状态待更新' && q('#queue-label').textContent==='—' &&
+        q('[data-asset-worker]').textContent==='状态待更新' && q('[data-asset-queue]').hidden""")
+    c.eval("changeWorker(false)")
+    test("assetsRecovery", """q('#worker-label').textContent==='Worker 离线' &&
+        q('[data-asset-worker]').textContent==='Worker 离线'""")
+
+    search("整季排产")
+    key(c, "Enter")
+    await_true("!!q('#sp-status-refresh')")
+    c.eval("q('#sp-status-refresh').focus();changeWorker(null)")
+    test("seasonFailure", """q('#worker-label').textContent==='状态待更新' &&
+        !!q('.season-workers[data-worker-state=unknown]') && focused('#sp-status-refresh')""")
+    c.eval("changeWorker(true)")
+    test("seasonRecovery", """q('#worker-label').textContent==='Worker 在线' &&
+        !!q('.season-workers[data-worker-state=online]') && focused('#sp-status-refresh')""")
+    c.eval("restoreWorker();q('#bell-btn').click()")
+    await_true(f"""!!q('.bell-item[data-id="{old_notice}"]')""")
+    c.eval(f"""q('.bell-item[data-id="{old_notice}"]').click()""")
+    await_true("document.body.dataset.view==='models'")
+    test("legacyNotice", """location.hash==='#models/3' && q('[data-ml-sub="3"] h1')?.textContent==='进程验证'""")
+
+
 def run(c, token, screens):
     results = {}
 
@@ -59,6 +124,11 @@ def run(c, token, screens):
             bc.capture(c, screens, name)
 
     pid = bc.api("/api/projects", token, "POST", {"name": "山海卷", "description": "", "tags": []})["id"]
+    other = bc.api("/api/projects", token, "POST", {"name": "山海卷", "description": "", "tags": []})["id"]
+    from notifications import emit
+
+    old_notice = emit(kind="worker_daemon", title="历史记录", audience="config_admins",
+                      link_page="models", link_params={"sub": "运行监控"})
     one, two, three = [
         bc.api(f"/api/projects/{pid}/episodes", token, "POST", {"title": title})["id"]
         for title in ("登临第一峰", "风雪故人来", "长夜与海上的船" * 8)
@@ -168,6 +238,10 @@ def run(c, token, screens):
         "palettePolicy",
         "qa('#palette-list .pal-item').length===16 && q('#palette-list [data-v=monitor]') && !q('#palette-list [data-v=shot]')",
     )
+    expected = json.dumps(navigation_contract.PRIMARY_LABELS, ensure_ascii=False)
+    test("moduleOrder", f"""[qa('#nav .nav-item').map(el=>el.dataset.label),
+          qa('#palette-list .pal-item').map(el=>el.textContent)].every(items=>
+          JSON.stringify(items)===JSON.stringify({expected}))""")
     key(c, "ArrowDown")
     test(
         "paletteOption",
@@ -196,6 +270,7 @@ def run(c, token, screens):
         "paletteGo",
         "document.body.dataset.view==='overview' && q('#palette').hidden && !q('.app').inert",
     )
+    check_context(c, test, await_true, pid, other, old_notice)
     key(c, "k", 2)
     c.eval("dispatchEvent(new CustomEvent('app:unauthorized'))")
     test(
@@ -268,6 +343,18 @@ MUTATIONS = [
         "paletteRestore",
     ),
     ("js/app.js", "  dismissPalette?.(false);", "  void dismissPalette;", "expiredCleanup"),
+    (
+        "js/views/asset-workspaces.js",
+        "  const w = store.confirmedWorker;",
+        "  const w = store.worker;",
+        "assetsFailure",
+    ),
+    (
+        "js/notifications.js",
+        "label === sub || entry.subAliases?.[label]?.includes(sub)",
+        "label === sub",
+        "legacyNotice",
+    ),
     (
         "css/app.css",
         "var(--page-art), var(--bg);overflow-y:auto;overscroll-behavior:contain;",

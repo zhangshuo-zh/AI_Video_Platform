@@ -1,5 +1,7 @@
 /** 制作记录是提交历史，保留重试前的原单。不会把旧失败计入紧急异常。 */
 import { api } from '../api.js';
+import { projectLabel } from '../project-label.js';
+import { store } from '../store.js';
 import { escapeHtml as esc } from '../util.js';
 import { statusChip } from '../views/generate-job-display.js';
 import { jobLocation } from './generation-desk.js';
@@ -29,13 +31,14 @@ function record(job, project, day) {
   const date = at.slice(0, 10);
   const time = date === day ? at.slice(11, 16) : date.slice(5).replace('-', '/');
   const location = jobLocation(job);
-  const title = [project.name, location, job.capability_label, '#' + job.id, at].filter(Boolean).join(' · ');
+  const name = projectLabel(project, store.projects);
+  const title = [name, location, job.capability_label, '#' + job.id, at].filter(Boolean).join(' · ');
   const state = job.superseded_by_job_id
     ? `<span class="chip gray" title="后续作业 #${job.superseded_by_job_id}">已重试</span>`
     : statusChip(job.status, job.status_label);
   return `<button type="button" data-map-job="${job.id}" data-map-link="${esc(JSON.stringify(entry))}" title="${esc(title)}">
     <time title="${esc(at)}">${esc(time || '—')}</time>
-    <span class="map-record-project"><b>${esc(project.name)}</b>${location ? ' · ' + esc(location) : ''}</span>
+    <span class="map-record-project"><b>${esc(name)}</b>${location ? ' · ' + esc(location) : ''}</span>
     <span class="map-record-id">${esc(job.capability_label)} <b>#${job.id}</b></span>${state}
   </button>`;
 }

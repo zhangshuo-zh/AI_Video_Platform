@@ -48,10 +48,10 @@ export function rowActions(p, manage) {
 export function directoryTools(pendingCount) {
   return `<div class="pc-narrow">
     <button class="btn sm" data-pc-expand aria-expanded="false">筛选</button>
-    <label data-pc-stage><select class="ctl sm" id="pc-phase" aria-label="项目交付进度">
+    <label data-pc-stage><select class="ctl sm" id="pc-phase" aria-label="项目目标版签字进度">
       <option value="">全部进度</option><option value="empty">待建集</option>
-      <option value="making">制作中</option><option value="partial">部分交付</option>
-      <option value="done">全部交付</option><option value="missing">进度未读</option>
+      <option value="making">制作中</option><option value="partial">部分已签</option>
+      <option value="done">全部已签</option><option value="missing">进度未读</option>
     </select></label>
     <button class="btn sm" id="pc-filter" aria-pressed="false" disabled>只看异常</button>
     <button class="btn sm" id="pc-retry" hidden></button>

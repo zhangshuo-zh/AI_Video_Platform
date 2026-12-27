@@ -24,7 +24,7 @@ function episodeRow(i, d, money) {
   const title = i.episode_title && i.episode_title !== `第 ${i.episode_seq} 集` ? i.episode_title : '';
   const hint = issue ? (i.error_message || '打开运行查看失败节点') :
     i.status === 'waiting_review' ? '打开运行定位待审节点' : i.status === 'attention' ? '打开运行核对作业结果' :
-    i.status === 'paused' ? '到单集运行恢复' : '';
+    i.status === 'paused' ? '到「产线运行」恢复本集' : '';
   const progress = i.progress;
   return `<li data-season-episode="${i.episode_id}">
     <div><b>第 ${i.episode_seq} 集</b><small>${esc(title)}</small></div>
@@ -54,7 +54,7 @@ function seasonDetail(d, position, money) {
     return `<button class="btn sm" data-season-filter="${key}" aria-pressed="${selected[0] === key}">${text} ${n}</button>`;
   });
   const summary = d.cancelled ? `已取消 · ${d.cancel_reason || '不再启动后续分集'}` :
-    d.finished ? (failedCount ? '已收尾，处理失败原因后可继续失败集。' : '批次已收尾，可打开单集运行查看记录。') :
+    d.finished ? (failedCount ? '已收尾，处理失败原因后可继续失败集。' : '批次已收尾，可到「产线运行」查看各集记录。') :
     d.paused ? '暂停期间不启动新集。已启动的单集仍按各自状态推进。' :
     `最多同时推进 ${d.max_active_runs} 集。单集待审或暂停时仍可能占用名额。`;
   return `<section class="card season-detail" data-season-id="${d.id}">

@@ -20,7 +20,7 @@ export function agentLinks(run) {
     ${link('production', 'board', episode ? '本集待办' : '生产工作台')}
     ${jobs && episode ? link('pipeline', 'pipeline', '本集产线') : ''}
     ${jobs ? link('generate', 'generate', '生成队列') : ''}
-    ${link('monitor', 'sub-pulse', '运行监控')}
+    ${link('monitor', 'sub-pulse', '平台监控')}
   </nav>`;
 }
 
@@ -37,7 +37,7 @@ export function bindAgentLinks(root, signal) {
     const episode = Number(data.episodeId) || undefined;
     const { agentTo, gotoReview, gotoJob, stepId } = button.dataset;
     const module = gotoReview === '2' ? 'review' : gotoJob ? 'generate' : agentTo;
-    // 运行监控自己记住来源页及其参数，含未展开运行时的工作台入口。
+    // 平台监控自己记住来源页及其参数，含未展开运行时的工作台入口。
     if (module === 'monitor') return gotoEntry({module});
     if (!valid(run) || !valid(project) || (module !== 'review' && project !== pid)) return;
     const job = gotoJob ? Number(gotoJob) : undefined;

@@ -4,6 +4,7 @@ import { get, send } from '../../api.js';
 import { gotoEntry } from '../../goto.js';
 import { getParam } from '../../navstate.js';
 import { store } from '../../store.js';
+import { projectLabel } from '../../project-label.js';
 import { confirmDanger, escapeHtml as esc } from '../../util.js';
 import { setAssetDetailSection } from '../asset-entry.js';
 import { mountGc } from './storage-gc.js';
@@ -15,9 +16,9 @@ const fileModes=[['','全部文件'],['eligible','可隔离'],['pin','手动保�
 const tabs=[['files','项目文件','projects'],['weights','模型权重','sub-box'],['cache','缓存清理','sub-grid'],['gc','废片清理','sub-film'],['archive','隔离恢复','retry']];
 
 function layout(pid){
-  return `<div class="sg-context"><strong>${esc(store.current?.name||'未选择项目')}</strong>
+  return `<div class="sg-context"><strong>${esc(projectLabel(store.current, store.projects)||'未选择项目')}</strong>
     <div class="sg-actions">${pid?action('assets','资产中心 ↗'):action('catalog','模型仓库 ↗')}
-    ${action('monitor','运行监控 ↗')}${action('refresh',icon('retry')+'刷新','title="刷新磁盘与项目文件"')}</div></div>
+    ${action('monitor','平台监控 ↗')}${action('refresh',icon('retry')+'刷新','title="刷新磁盘与项目文件"')}</div></div>
     <div class="sg-overview">
       <div class="sg-volume" data-space>正在读取存储卷…</div>
       <button type="button" class="sg-metric" data-jump="files">项目产物<strong data-files>—</strong><small data-eligible>—</small></button>

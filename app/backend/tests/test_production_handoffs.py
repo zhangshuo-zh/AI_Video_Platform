@@ -31,6 +31,30 @@ def sign(c, pid, job, decision):
                         decision=decision, note="", user_id=people_id(c))
 
 
+@pytest.mark.parametrize("kinds,sub,hint", [
+    ([], 0, "先导入小说或新建剧本"),
+    (["novel"], 0, "可从小说提取候选，也可先改编为剧本"),
+    (["script"], 1, "可从剧本提取分镜与资产"),
+    (["novel", "script"], 0, "可从小说或剧本提取候选"),
+])
+def test_原稿准备与解析入口跟随本集材料(episode, kinds, sub, hint):
+    c, pid, eid = episode
+    for kind in kinds:
+        services.create_document(pid, eid, kind, "夜航", "原稿", "editor")
+    data = c.get(f"/api/projects/{pid}/production?episode_id={eid}&include_project_stages=true").json()
+    source, parse = data["board"]["stages"][:2]
+    assert source["label"] == "原稿准备" and source["done"] == int(bool(kinds))
+    assert ("小说 1" in source["note"]) == ("novel" in kinds)
+    assert ("剧本 1" in source["note"]) == ("script" in kinds)
+    assert parse["note"] == hint
+    if kinds == ["novel"]:
+        first = board(*episode)["handoffs"][0]
+        assert first["kind"] == "novel" and first["note"] == hint
+    assert source["entry"] == parse["entry"] == {"module": "writing", "sub": sub}
+    for stage in data["project_stages"][:2]:
+        assert stage["per_episode"][0]["entry"] == source["entry"]
+
+
 def test_空集原稿分镜待审到预检不重建作业(episode):
     c, pid, eid = episode
     assert not board(*episode, detailed=False)["handoffs"]
@@ -100,6 +124,14 @@ def test_目标当版与新版预演分开并识别失效文件(episode, decisio
                 sign(c, pid, job, decision)
     latest = board(*episode)["handoffs"][-1]
     assert (latest["kind"], latest["composition_id"], latest["job_id"]) == (expected, cid, formal["id"])
+    current = c.get(f"/api/projects/{pid}/production?episode_id={eid}").json()["overview"]["current"]
+    assert current["target_version"] == 1 and current["target_composition_id"] == cid
+    assert current["quality_status"] == "unchecked" and current["package_revision"] is None
+    if expected == "delivered":
+        items = [item for item in board(*episode)["handoffs"] if item["composition_id"]]
+        assert [i["kind"] for i in items] == ["quality", "delivered"]
+        assert items[0]["composition_id"] == cid and "尚未质检" in items[0]["note"]
+        assert "暂无批次" in latest["note"] and "已签字" in latest["note"]
     jobfiles.artifact_at(formal["result_paths_json"], 0).unlink()
     assert board(*episode)["handoffs"][-1]["kind"] == "diagnose"
     assert c.put(f"/api/projects/{pid}", json={"name": "预演", "delivery_mode": "animatic"}).is_success

@@ -149,7 +149,7 @@ from .model_center import (
 from .pipeline import (
     PipelinePlan, PipelineRunIn, PipelineCancelIn, PipelineNodeOut, PipelineEventOut,
     PipelineProgressOut, PipelineRunOut, PipelineRunSummaryOut, PipelineTemplateNodeOut,
-    PipelineTemplateOut, JobReviewOut, PipelinePreflightOut
+    PipelineTemplateOut, JobReviewOut, JobReviewQueueItem, PipelinePreflightOut
 )
 
 from .keyframe_board import BoardImport, FrameTarget, KeyframeGuide
@@ -386,6 +386,7 @@ __all__ = [
     "JobRetryBatchIn",
     "JobRetryPreviewOut",
     "JobReviewOut",
+    "JobReviewQueueItem",
     "JobSubmitIn",
     "LocalCostOut",
     "ModelPolicyIn",

@@ -47,7 +47,13 @@ export function gotoEntry(entry, directoryOrigin) {
   }
   if ((prefill || agent) && !store.can('job:submit')) return reject('没有提交生成作业的权限。');
   const target = { project, episode, param: entry.param };
-  if (directoryOrigin && (id === 'generate' || id === 'production')) target.directoryOrigin = directoryOrigin;
+  if (directoryOrigin && ['generate', 'production', 'review', 'pipeline', 'composition'].includes(id)) {
+    target.directoryOrigin = directoryOrigin;
+  }
+  if (id === 'review') {
+    const pending = entry.reviewPending ?? directoryOrigin?.pending;
+    if (pending === 0 || valid(pending)) target.reviewPending = pending;
+  }
   if (entry.taskOrigin) {
     target.taskOrigin = entry.taskOrigin;
     target.productionTab = entry.productionTab ?? getParam('production');
@@ -84,7 +90,8 @@ export function gotoEntry(entry, directoryOrigin) {
   } else if (id === 'generate' && entry.projectJobs && valid(project)) {
     target.jobStatus = { projectId: project };
   } else if (id === 'generate' && entry.job_status) {
-    target.jobStatus = entry.job_status;
+    target.jobStatus = entry.activeHistory
+      ? { status: entry.job_status, activeHistory: true } : entry.job_status;
   }
   if (id === 'generate' && (entry.fromMonitor || entry.showLog)) {
     target.jobStatus = { monitor:!!entry.fromMonitor, status:entry.job_status,

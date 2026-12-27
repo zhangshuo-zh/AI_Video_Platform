@@ -3,6 +3,7 @@ import { compareCovers, comparisonItems } from '../cut-compare.js';
 import { mountAssetInspector } from '../workspace/asset-inspector.js';
 import { mediaThumb, modeSwitch, bindModes, scopeHint, observeSearch, pageSlice, pagination, retainVisible } from '../ui/collection.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { api } from '../api.js';
 import { bindSubChips, confirmDanger, escapeHtml, run, subChipRow, withBusy } from '../util.js';
 import { getParam } from '../navstate.js';
@@ -16,7 +17,7 @@ import { openSources, sourceButton } from './asset-sources.js';
 import { groupRequirements, assetReadiness, removableAssets } from './asset-readiness.js';
 import { catalogCard, bindCatalog } from '../workspace/asset-catalog.js';
 import { followTask, showChecklist } from '../workspace/asset-tasks.js';
-import { WS_LABELS, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
+import { WS_LABELS, bindWorkerChip, setWsIndex, workerChip, wsIndex } from './asset-workspaces.js';
 import { extractVisit, mountExtractReturn } from './extract-links.js';
 
 const detail = lazyModule(new URL('./asset-detail.js', import.meta.url));
@@ -577,7 +578,7 @@ export default {
     }) : [];
     if (!lastError && (!viewMode || layoutOwner!==project.id)) { viewMode = preferredMode(list); layoutOwner=project.id; }
     if (!viewMode) viewMode = preferredMode([]);
-    checklistScope = [project.name, scope === 'all' ? '项目与全局' : SCOPE_LABELS[scope],
+    checklistScope = [projectLabel(project, store.projects), scope === 'all' ? '项目与全局' : SCOPE_LABELS[scope],
       partial ? '本集分镜用途读取失败，仅统计资产库' :
         needs ? '已核对第 ' + store.currentEpisode?.seq + ' 集指定用途' : '仅统计资产库，未核对分镜用途',
       list.some(a => !a.library_forms) ? '形态摘要不可用' : ''].filter(Boolean).join(' · ');
@@ -625,7 +626,7 @@ export default {
     <section class="view on${desktop ? ' ac-page' : ' lib-assets'}">
       <div class="page-head">
         <h1>资产中心</h1>
-        <p>${desktop ? escapeHtml(checklistScope) : escapeHtml(project.name) + ' · 维护定妆图与提示词，供镜头引用'}</p>
+        <p>${desktop ? escapeHtml(checklistScope) : escapeHtml(projectLabel(project, store.projects)) + ' · 维护定妆图与提示词，供镜头引用'}</p>
         <div class="right">
           ${canWrite && store.can('job:submit') ? '<button type="button" class="btn" id="btn-batch-draw" title="一键批量随机抽卡并提交后台生图队列">批量抽卡</button>' : ''}
           <button type="button" class="btn" id="btn-character-qa" title="自动扫描当前项目角色图：检测表情撞脸、发冠贴顶裁切与视图缺失">形象质检</button>
@@ -704,6 +705,7 @@ export default {
   },
 
   mount(root, signal) {
+    bindWorkerChip(root, signal);
     const detailId = getParam('assets');
     mountExtractReturn(root, signal, detailId);
     const retry = root.querySelector('[data-asset-module-retry]');

@@ -126,7 +126,7 @@ def review_queue(project_id: int) -> list[dict]:
         except (OSError, UnicodeError, PathError) as exc:
             _audit_log.debug("review_queue_fallback error=%s", type(exc).__name__)
 
-    summaries = reviews.document_queue_summaries(versions)
+    summaries = reviews.document_queue_summaries(versions, WHOLE_DOC_ANCHOR)
     out = []
     for doc in documents:
         if doc["id"] not in versions:
@@ -151,6 +151,7 @@ def review_queue(project_id: int) -> list[dict]:
             "findings": int(summary.get("errors", 0)) + int(summary.get("warnings", 0)),
             "errors": summary.get("errors", 0),
             "warnings": summary.get("warnings", 0),
+            "map_pending": not gate["whole_signed"],
             "signed": gate["approved"] + gate["rejected"] + gate["returned"],
             "approved": gate["approved"],
             "rejected": gate["rejected"], "returned": gate["returned"],

@@ -3,7 +3,7 @@ import { mountSettingsReturn } from './workspace/settings-links.js';
 import { mountAgentReturn } from './workspace/agent-links.js';
 import { clearModelTarget } from './workspace/model-links.js';
 import { mountPipelineLinks } from './workspace/pipeline-links.js';
-import { mountPreparation, resetPreparation, preparation } from './workspace/preparation.js';
+import { mountPreparation, resetPreparation, preparation, localPosition } from './workspace/preparation.js';
 import { desktopRoute, commitDesktop, resetDesktop } from './workspace/session.js';
 import { takeNav } from './take.js';
 import { mountDirectoryReturn } from './workspace/directory-return.js';
@@ -21,6 +21,7 @@ import { mountRecordLists } from './ui/record-list.js';
 import { applyPicks } from './pick.js';
 
 let currentId = null;
+let mountedSub;
 let firstPaint = true;
 // 每一次渲染的序号。`view.render()` 是 async 的（十几个视图里都有 await），
 // 快速切页时先发出的那一次可能后回来，把已经不该显示的旧页面盖回屏幕上——
@@ -338,7 +339,12 @@ async function renderTarget(id, options, seq, project, signal, started) {
 
   // 同视图刷新（保存、轮询、app:refresh、切项目）保留焦点与滚动；换视图才归零。
   // **必须算在 cold 之前**：入场动画的判据要用到它（见下）。
-  const sameView = currentId === id;
+  const visibleSub = getSub(id) ?? (id === 'writing' ? 2 : 0);
+  const sameView = currentId === id && mountedSub === visibleSub;
+  // 地图范围只随本项目同一页签的刷新和显式列表操作保留，外部详情与普通入口走完整队列。
+  const reviewScope = localPosition('review-pending');
+  const reviewPending = id === 'review' ? options.reviewPending
+    ?? (sameView && !('param' in options) && !options.fromHash ? reviewScope.count : undefined) : undefined;
 
   // 入场动画只在"人主动换了一页"时播。三档写清：
   //   首屏（firstPaint）  不播——浏览器本身已有一次白→内容，叠加只会更慢；
@@ -389,7 +395,7 @@ async function renderTarget(id, options, seq, project, signal, started) {
     }
     if (!view) view = await loadView(viewId);
     if (signal.aborted) { dropMoveWatch(); return; }
-    html = await view.render({ signal, initialShot, initialCompositions, clearDetail, sourceDocument: options.sourceDocument });
+    html = await view.render({ signal, initialShot, initialCompositions, clearDetail, reviewPending, sourceDocument: options.sourceDocument });
   } catch (err) {
     dropMoveWatch();
     if (seq !== renderSeq) return;
@@ -424,6 +430,13 @@ async function renderTarget(id, options, seq, project, signal, started) {
   view.prepareSwap?.(root);
   disposeCurrent();
   root.innerHTML = html;
+  reviewScope.count = reviewPending;
+  mountedSub = visibleSub;
+  // 页面切换先归顶。留给挂载钩子最后定位详情、来源卡片或列表内的对象。
+  if (!sameView) {
+    window.scrollTo(0, 0);
+    root.scrollTop = root.scrollLeft = 0;
+  }
   mountPreparation(root, id, options, origin => origin
     ? renderView(origin.id, { sub: origin.sub, param: undefined, backToEvidence: true, onEnter: origin.onReturn })
     : renderView(id));
@@ -438,12 +451,10 @@ async function renderTarget(id, options, seq, project, signal, started) {
   // 首帧同步增强，异步表单由 watchPicks 增量处理。
   applyPicks(root);
 
-  // 从长审核页回到待办时，让当前建议出现在屏内。同页保存/刷新仍保持原位置。
-  if (!sameView && (id === 'production' || options.taskOrigin || options.directoryOrigin)) window.scrollTo(0, 0);
-  root.scrollTop = innerTop;
-  root.scrollLeft = innerLeft;
-  restoreFocus(root, focusSnap);
   if (sameView) {
+    root.scrollTop = innerTop;
+    root.scrollLeft = innerLeft;
+    restoreFocus(root, focusSnap);
     // 一次到位。原来这里是个 6 次 × 50ms 的重试循环：那时列表由 mount 异步
     // 填内容，页面先矮着，scrollTo 当场被浏览器钳到"当前最大滚动位置"，
     // 只能反复试到内容长够为止——最长拖 300ms，而且每一跳都落在肉眼可见的
@@ -488,6 +499,8 @@ async function renderTarget(id, options, seq, project, signal, started) {
   }
   if (options.exitDesktop) resetDesktop();
   syncAddress(id, commitDesktop(desktop), !!options.desktop || !!options.productionTab
+    || options.directoryOrigin?.id === 'overview'
     || (id === 'production' && options.param === 'tasks' && !options.fromHash));
+  window.dispatchEvent(new CustomEvent('app:visited', { detail: id }));
   return true;
 }

@@ -628,14 +628,13 @@ def check(c, token, novel, script, plan, media, output, return_note, batch_media
         visit("production")
         wait("!!q('[data-plan-delivery]') && !q('.pt-filters [role=status]').innerText.includes('正在')", "交付入口")
         assert not c.eval("q('[data-task-group=issues], [data-task-group=sign], [data-task-group=returned]')")
-        assert c.eval("""q('[data-lead]').dataset.lead==='delivered' &&
-             q('[data-plan-filter=action]').innerText.trim()==='待处理 0'"""), "已签交付版无重复催办"
+        assert c.eval("""q('[data-lead]').dataset.lead==='quality' &&
+             q('[data-plan-filter=action]').innerText.trim()==='待处理 1'"""), "已签版仍需进行质检"
         assert c.eval("q('[data-plan-stage=audio]').closest('tr').innerText.includes('4／4')")
         screen("todo-05-delivered")
-        click("[data-plan-delivery]")
-        wait(f"""!!q('[data-export-composition="{metrics["rework"]["composition"]["id"]}"]')""", "交付成片当版")
+        click("[data-plan-start]")
         current_id = metrics["rework"]["composition"]["id"]
-        click("[data-quality-open]")
+        wait(f"""!!q('[data-export-composition="{current_id}"]')""", "已签成片当版")
         wait("visible(q('[data-dq-run]'))", "只读取本版质检状态")
         assert api(f"/api/compositions/{current_id}/quality")["report"] is None
         double_click("[data-dq-run]")

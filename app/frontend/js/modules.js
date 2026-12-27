@@ -4,7 +4,7 @@
  * desc 按设计稿 §3.2 的职责矩阵写：只说这一模块自己写什么，别的一律写成"引用"。
  *
  * 0037 起每个模块多两个字段：`group` 与 `group_label`（任务书 §11 的分组导航）。
- * 分组**只改侧栏排布**：模块 id、顺序、二级页下标一个都没动，
+ * 按工作流调整展示顺序，保留模块 id 和二级页下标。
  * `#assets/1/a57` 这类深链照旧有效——为导航调整而删页面是任务书明确禁止的。
  * 侧栏高亮、命令面板、首页卡片仍读同一份 MODULES，不另建第二张导航表。
  */
@@ -45,17 +45,6 @@ export const MODULES = [
     ents: 'Project',
   },
   {
-    id: 'assets', label: '资产中心', icon: 'ic-assets',
-    // v0.98 起二级导航是**工作区**，类型（全部／角色／场景／道具）降为资产库页内的 chip。
-    // 和创作中心（小说／剧本／分镜）、产线中心（运行／模板／整季）同一套做法：
-    // 侧栏高亮与页内切换必须是同一个值，类型那种"筛选条件"不该占一级导航。
-    // 顺序必须与 views/assets.js 的 WORKSPACES 一字不差。
-    subs: ['资产总览', '资产创作', '文本提取'],
-    group: 'prepare', group_label: G.prepare,
-    desc: '整理角色、场景和道具，维护各形态的参考图。',
-    ents: 'Asset · AssetVariant',
-  },
-  {
     id: 'writing', label: '创作中心', icon: 'ic-writing',
     subs: ['小说原文', '剧本改编', '分镜脚本'],
     group: 'prepare', group_label: G.prepare,
@@ -73,6 +62,25 @@ export const MODULES = [
     ents: 'Shot · Job · Review',
   },
   {
+    id: 'assets', label: '资产中心', icon: 'ic-assets',
+    // v0.98 起二级导航是**工作区**，类型（全部／角色／场景／道具）降为资产库页内的 chip。
+    // 和创作中心（小说／剧本／分镜）、产线中心（运行／模板／整季）同一套做法：
+    // 侧栏高亮与页内切换必须是同一个值，类型那种"筛选条件"不该占一级导航。
+    // 顺序必须与 views/assets.js 的 WORKSPACES 一字不差。
+    subs: ['资产总览', '资产创作', '文本提取'],
+    group: 'prepare', group_label: G.prepare,
+    desc: '整理角色、场景和道具，维护各形态的参考图。',
+    ents: 'Asset · AssetVariant',
+  },
+  {
+    // 业务资料，不是运行时配置——两者曾叫 setting / settings，差一个字母
+    id: 'knowledge', label: '设定中心', icon: 'ic-knowledge',
+    subs: ['画风词缀', '矛盾审阅', '世界设定', '角色关系', '剧情时序'],
+    group: 'prepare', group_label: G.prepare,
+    desc: '整理世界观和角色关系，对照剧情时间线、参考图与设定矛盾。',
+    ents: 'Knowledge',
+  },
+  {
     id: 'generate', label: '生成中心', icon: 'ic-generate',
     // W08 起这一页就是"队列 + 成本账 + 详情抽屉 + 参数模板"一整页：
     // 原来的三个二级标签里只有"队列"有内容，另外两个点了什么都不变。
@@ -86,27 +94,12 @@ export const MODULES = [
     // v0.90 阶段 C：编排层，排在生成中心之后——它读的是生成中心的事实。
     // perms 是进入门槛：job:read 就够了（viewer 也能看进度，签字与发起另按点卡）
     id: 'pipeline', label: '产线中心', icon: 'ic-pipeline',
-    subs: ['运行监控', '产线模板', '整季排产'],
+    subs: ['产线运行', '产线模板', '整季排产'],
+    subAliases: { '产线运行': ['运行监控'] },
     perms: ['job:read'],
     group: 'produce', group_label: G.produce,
     desc: '安排单集或整季生产，跟踪各节点的运行情况。',
     ents: 'PipelineRun · PipelineNode · SeasonRun',
-  },
-  {
-    // v0.91 阶段 D：成片是产线的下游，读者先看"这一集什么时候能出片"。
-    // 它同样只读 Job 的事实：视频、sha256、时长都来自那条合成作业。
-    id: 'composition', label: '成片中心', icon: 'ic-composition',
-    subs: ['成片合成'],
-    perms: ['job:read'],
-    group: 'quality', group_label: G.quality,
-    desc: '编排已审核的镜头，预览时间线并导出成片。',
-    ents: 'Composition',
-  },
-  {
-    id: 'delivery', label: '交付中心', icon: 'ic-delivery', subs: [],
-    perms: ['job:read'], group: 'quality', group_label: G.quality,
-    desc: '核对成片签字和质检，导出多规格视频、字幕与音轨，追溯交付历史。',
-    ents: 'DeliveryPackage',
   },
   {
     id: 'audio', label: '音频中心', icon: 'ic-audio',
@@ -127,12 +120,20 @@ export const MODULES = [
     ents: 'Review',
   },
   {
-    // 业务资料，不是运行时配置——两者曾叫 setting / settings，差一个字母
-    id: 'knowledge', label: '设定中心', icon: 'ic-knowledge',
-    subs: ['画风词缀', '矛盾审阅', '世界设定', '角色关系', '剧情时序'],
-    group: 'prepare', group_label: G.prepare,
-    desc: '整理世界观和角色关系，对照剧情时间线、参考图与设定矛盾。',
-    ents: 'Knowledge',
+    // v0.91 阶段 D：成片是产线的下游，读者先看"这一集什么时候能出片"。
+    // 它同样只读 Job 的事实：视频、sha256、时长都来自那条合成作业。
+    id: 'composition', label: '成片中心', icon: 'ic-composition',
+    subs: ['成片合成'],
+    perms: ['job:read'],
+    group: 'quality', group_label: G.quality,
+    desc: '编排已审核的镜头，预览时间线并导出成片。',
+    ents: 'Composition',
+  },
+  {
+    id: 'delivery', label: '交付中心', icon: 'ic-delivery', subs: [],
+    perms: ['job:read'], group: 'quality', group_label: G.quality,
+    desc: '核对成片签字和质检，导出多规格视频、字幕与音轨，追溯交付历史。',
+    ents: 'DeliveryPackage',
   },
   {
     // v0.99 从系统设置里拆出来的一级菜单。放在 utility 分组、系统设置之前：
@@ -140,10 +141,11 @@ export const MODULES = [
     // subs 的顺序必须与 views/models.js 的 SUBS 一字不差（router 会按这个下标钳位）。
     // perms 沿用 system:config——不新增权限点，18 个权限点保持原样。
     id: 'models', label: '模型中心', icon: 'ic-models',
-    subs: ['模型仓库', '引擎管理', '调用策略', '运行监控', '训练中心', '存储管理'], utility: true,
+    subs: ['模型仓库', '引擎管理', '调用策略', '进程验证', '训练中心', '存储管理'], utility: true,
+    subAliases: { '进程验证': ['运行监控', '进程与日志', '进程与验证'] },
     perms: ['system:config'],
     group: 'platform', group_label: G.platform,
-    desc: '模型登记、引擎健康、任务调用策略与运行概览的统一入口。'
+    desc: '管理模型、引擎、调用策略和 Worker 进程，查看日志与验证记录。'
       + '规格仍以适配器清单为唯一来源；选路与排队仍归生成中心那一个队列，这里不开第二条路。',
     ents: 'ModelRegistration · ModelPolicy',
   },
@@ -165,7 +167,7 @@ export const MODULES = [
     ents: 'AgentRun · AgentStep · AgentEvent（配置与模型一律引用模型中心，不另存一份）',
   },
   {
-    id: 'monitor', label: '运行监控', short: '监控', icon: 'ic-sub-pulse', subs: [], utility: true,
+    id: 'monitor', label: '平台监控', aliases: ['运行监控'], short: '监控', icon: 'ic-sub-pulse', subs: [], utility: true,
     group: 'platform', group_label: G.platform,
     desc: '查看主机负载、执行进程、队列告警和作业费用。',
     ents: 'Worker · Job',
@@ -180,8 +182,7 @@ export const MODULES = [
     subs: ['用户管理', '角色管理', '参数管理', '备份恢复', '操作日志'], utility: true,
     perms: ['system:config', 'user:read'],
     group: 'platform', group_label: G.platform,
-    desc: '平台级配置：账号与权限（用户、角色与 18 个权限点矩阵），'
-      + '以及运行路径、密钥、备份校验和操作记录。模型与引擎本身的配置在「模型中心」。',
+    desc: '管理账号、角色权限、运行路径、密钥和备份。可查看操作记录，模型与引擎配置在「模型中心」。',
     ents: '系统',
   },
 ];
@@ -198,7 +199,8 @@ export const SUB_ICONS = {
   '剧本改编': 'ic-sub-script',
   '分镜脚本': 'ic-sub-storyboard',
   '队列成本': 'ic-sub-queue',
-  '运行监控': 'ic-sub-pulse',
+  '产线运行': 'ic-sub-pulse',
+  '进程验证': 'ic-sub-pulse',
   '产线模板': 'ic-sub-template',
   '整季排产': 'ic-sub-calendar',
   '成片合成': 'ic-sub-film',

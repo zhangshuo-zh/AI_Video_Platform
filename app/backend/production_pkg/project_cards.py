@@ -18,7 +18,7 @@ _log = get_logger(__name__)
 
 
 def focus_stage(stages: list[dict], deliveries: dict[int, dict]) -> tuple[str | None, dict[str, int]]:
-    """已交付集不再催办。优先处理失效、退回和已合成待签，再检查制作缺口。"""
+    """目标版已签的集不再催签。优先处理失效、退回和已合成待签，再检查制作缺口。"""
     if not stages:
         return None, {}
     open_ids = {eid for eid, delivery in deliveries.items() if not delivery["delivered"]}
@@ -63,7 +63,7 @@ def read_cards(ids: list[int], user, read_jobs: bool) -> list[ProjectCard]:
     for pid in active:
         try:
             eps = episodes.list_by_project(pid)
-            deliveries = episode_deliveries(pid)
+            deliveries = episode_deliveries(pid, with_evidence=False)
             _, stages = production_boards(pid, eps, deliveries, None, False,
                                           project_scope=True, audio_wired=wired)
             if set(deliveries) != {e["id"] for e in eps}:

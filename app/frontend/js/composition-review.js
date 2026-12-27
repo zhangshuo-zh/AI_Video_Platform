@@ -64,7 +64,7 @@ export function compositionActions(comp, review, { reviewing = false, badgeInHea
       ${done && store.can('job:read') ? '<button class="btn sm" data-quality-open aria-haspopup="dialog">交付质检</button>' : ''}
       ${done && comp.shot_count > 1 && store.can('job:read') ? continuityButton : ''}
       ${link}${downloads}
-      ${done && store.can('job:read') ? `<button class="btn sm" data-go-delivery="${comp.id}">最终交付 →</button>` : ''}
+      ${done && store.can('job:read') ? `<button class="btn sm" data-go-delivery="${comp.id}">交付中心 →</button>` : ''}
     </div>`;
 }
 

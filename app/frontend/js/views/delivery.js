@@ -114,7 +114,7 @@ export default {
       <div class="page-head episode-head"><h1>交付中心</h1><p><span title="${esc(project.name)}">${esc(project.name)}</span> · ${purpose(target)}</p>
         <div class="right">${episodePicker(episodes,eid)}
         ${selected && !missing?'<button class="btn" data-ship-jump="history" data-ship-archive>清单与下载</button>':''}
-        ${store.can('project:read')?'<button class="btn" data-progress>项目交付进度 →</button>':''}</div>
+        ${store.can('project:read')?'<button class="btn" data-progress>项目签字进度 →</button>':''}</div>
       </div>${body}</section>`;
   },
 

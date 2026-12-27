@@ -5,11 +5,34 @@ from repositories.production import production
 from .state import DOING, DONE, FAILED, NEEDS, PENDING, _stage
 
 
-def episode_deliveries(project_id: int, episode_id: int | None = None) -> dict[int, dict]:
+QUALITY_LABEL = {"unchecked": "尚未质检", "stale": "质检已失效", "failed": "质检异常或未完成",
+                 "pending": "质检待复核", "passed": "质检通过"}
+
+
+def _quality_status(row, usable: bool) -> str:
+    """核对数据库中的报告快照。打包时仍由交付中心检查原件、签字和未结问题。"""
+    if not usable:
+        return "unavailable"
+    if not row["quality_snapshot"]:
+        return "unchecked"
+    from composition.quality import report_matches
+
+    source = {**dict(row), "id": row["composition_id"], "params_json": row["source_params"]}
+    if not report_matches(source, row["quality_snapshot"], row["quality_source"]):
+        return "stale"
+    if row["quality_errors"] or row["truncated"] != 0 or row["decoded"] != 1:
+        return "failed"
+    if row["quality_warnings"] and not row["confirmed_at"]:
+        return "pending"
+    return "passed"
+
+
+def episode_deliveries(project_id: int, episode_id: int | None = None, *,
+                       with_evidence: bool = True) -> dict[int, dict]:
     from services.artifact_state import load_artifact_states
     from services.media_selection import matches_output
 
-    rows = production.delivery_candidates(project_id, episode_id)
+    rows = production.delivery_candidates(project_id, episode_id, with_evidence=with_evidence)
     states = load_artifact_states((r for r in rows if r["id"] is not None), project_id=project_id)
     out: dict[int, dict] = {}
     for row in rows:
@@ -17,7 +40,7 @@ def episode_deliveries(project_id: int, episode_id: int | None = None) -> dict[i
         entry = out.setdefault(row["episode_id"], {
             "versions": row["versions"], "delivery_mode": target,
             "preview_confirmed": False, "latest_version": 0, "latest_status": "",
-            "media_ok": False, "signed": False, "delivered": False,
+            "media_ok": False, "signed": False, "delivered": False, "quality_status": "unavailable",
         })
         state = states.get(row["id"])
         usable = bool(state and matches_output(state, row))
@@ -26,8 +49,10 @@ def episode_deliveries(project_id: int, episode_id: int | None = None) -> dict[i
             entry["preview_confirmed"] = usable and signed
         if row["mode"] == target:
             sign = state.whole_sign if state else None
-            entry.update(quality_errors=row["quality_errors"] or 0, quality_warnings=row["quality_warnings"] or 0,
-                         composition_id=row["composition_id"], job_id=row["id"],
+            if with_evidence:
+                entry.update(quality_status=_quality_status(row, usable), package_revision=row["package_revision"],
+                             quality_errors=row["quality_errors"] or 0, quality_warnings=row["quality_warnings"] or 0)
+            entry.update(composition_id=row["composition_id"], job_id=row["id"],
                          returned=bool(usable and sign and sign["decision"] in ("returned", "rejected")),
                          latest_version=row["version"] or 0, latest_status=row["status"] or "",
                          media_ok=usable, signed=signed, delivered=usable and signed)
@@ -70,6 +95,12 @@ def delivery_stages(comp: dict) -> list[dict]:
     delivery_note = (f"{target} v{version} 已签字" if delivered else
                      f"{target} v{version} 已退回，请查看审核意见" if comp.get("returned") else
                      f"{target} v{version} 等待当版签字" if comp["media_ok"] else note)
+    if comp["quality_status"] in QUALITY_LABEL:
+        delivery_note += " · " + QUALITY_LABEL[comp["quality_status"]]
+    if comp.get("package_revision"):
+        delivery_note += f" · 出包记录 D{comp['package_revision']:02d}"
+    elif delivered and "package_revision" in comp:
+        delivery_note += " · 暂无批次"
     return [
         _stage("compose", status=phase, done=int(phase == DONE), total=1,
                failed=int(phase == FAILED), note=note),

@@ -10,7 +10,8 @@ import { mountHelpTips } from './help-tips.js';
 import { guardEdit, resetUnloadChecks } from './edit-session.js';
 import { clearTemporary, hasTemporaryDrafts } from './studio/memory.js';
 import { commandSearch } from './studio/search.js';
-import { applyPreferences, preferences } from './studio/preferences.js';
+import { projectLabel } from './project-label.js';
+import { applyPreferences, preferences, rememberAction } from './studio/preferences.js';
 import { MODULES, subIcon } from './modules.js';
 import { store } from './store.js';
 import { api } from './api.js';
@@ -28,18 +29,18 @@ let workerSpoken = null;      // 上一次播报过的 worker/队列口径
 let workerOnlineSpoken = null;
 
 function paintWorker() {
-  const w = store.worker;
+  const w = store.confirmedWorker;
   const dot = document.getElementById('worker-dot');
   const label = document.getElementById('worker-label');
   const queue = document.getElementById('queue-label');
   const status = document.getElementById('worker-status');
   const trigger = document.getElementById('queue-toggle');
   const q = w?.queue;
-  const known = !store.workerError && w?.online != null;
+  const known = !!w;
   const online = known && w.online;
   const alerts = known ? w.alerts?.length || 0 : 0;
   label.textContent = !known ? '状态待更新' : alerts ? `${alerts} 条告警` : online ? 'Worker 在线' : 'Worker 离线';
-  status.title = `运行监控 · ${store.workerError || label.textContent}`;
+  status.title = `平台监控 · ${store.workerError || label.textContent}`;
   status.setAttribute('aria-label', status.title);
   dot.className = 'dot ' + (alerts ? 'warning' : online ? 'live' : 'idle');
   const counted = known && Number.isFinite(q?.queued) && Number.isFinite(q?.running);
@@ -65,7 +66,7 @@ function buildNav() {
   // 没权限的模块连入口都不给（真正的拦截在服务端，这里只是别让人白点）
   const visible = MODULES.filter((m) => !m.hidden && allowed(m));
   // 0037 分组：任务书 §11 要的是"按我在做什么"找入口，不是按模块名列表。
-  // 分组只影响侧栏的排布与一行小标题——**模块 id、顺序、二级页一个都没动**，
+  // 展示顺序按工作流排列，模块 id 与二级页下标不变。
   // 深链 #assets/1/a57 这类地址照旧有效（为导航调整而删页面是任务书明确禁止的）。
   const groups = [];
   visible.forEach((m) => {
@@ -177,16 +178,12 @@ function openProjMenu() {
   const list = store.activeProjects;
   if (!list.length) return;
   const menu = document.getElementById('proj-menu');
-  const seen = new Set(), duplicates = new Set();
-  for (const p of list) {
-    if (seen.has(p.name)) duplicates.add(p.name);
-    seen.add(p.name);
-  }
+  const projects = store.projects.slice();
   menu.innerHTML = list.map((p) => `
     <div class="pm-item" role="option" data-id="${p.id}"
          aria-selected="${p.id === store.currentId}">
       <span class="pm-tick">${p.id === store.currentId ? TICK : ''}</span>
-      <span class="pm-name" title="${escapeHtml(p.name)} · #${p.id}">${duplicates.has(p.name) ? `#${p.id} · ` : ''}${escapeHtml(p.name)}</span>
+      <span class="pm-name" title="${escapeHtml(p.name)} · #${p.id}">${escapeHtml(projectLabel(p, projects))}</span>
       <span class="pm-meta">${p.episode_count} 集 · ${p.shot_count} 镜 · ${p.asset_count} 资产</span>
     </div>`).join('');
   const items = pmItems();
@@ -266,7 +263,7 @@ function setupProjPick() {
 function syncChrome() {
   const cur = store.current;
   const btn = document.getElementById('proj-pick');
-  document.getElementById('cur-name').textContent = cur ? cur.name : '未选择项目';
+  document.getElementById('cur-name').textContent = cur ? projectLabel(cur, store.projects) : '未选择项目';
   // 判空看在产的：只剩归档项目时，下拉点开是空的，这里就该提示去项目中心
   const pickable = store.activeProjects.length;
   btn.disabled = pickable === 0;
@@ -1021,7 +1018,6 @@ async function startApp() {
   mountNotifications();
   await store.loadWorker();
   if (!appStarted) return;
-  paintWorker();
   // 0037：当前集是服务端上下文，不是浏览器缓存——启动时读一次，
   // 之后顶栏、工作台、成片都按它算
   await store.loadContext();
@@ -1035,7 +1031,7 @@ async function boot() {
   mountHelpTips();
   setupTheme();       // 要在问身份之前：未登录时能看见的只有闸门里那枚切换钮
   setupSidebar();
-  setupRightQueueDock({ isReady: () => appStarted, onNavigate: gotoEntry, paintWorker });
+  setupRightQueueDock({ isReady: () => appStarted, onNavigate: gotoEntry });
   // 通知铃铛（0049）：DOM 就绪就能挂；未登录时接口 401，refresh 内部 catch
   // 掉、不显示角标——所以不必等身份回来。
   mountNotifications();
@@ -1053,6 +1049,9 @@ async function boot() {
   // 就退回在产第一个）。所以渲染完要再同步一次顶栏——先同步的那次拿的是旧状态，
   // 会出现"列表里已经没有这个项目、顶栏还写着它"。
   window.addEventListener('app:context', syncChrome);
+  window.addEventListener('app:visited', ({ detail: id }) => {
+    if (appStarted && MODULES.some(m => m.id === id && !m.hidden && allowed(m))) rememberAction(id);
+  });
   window.addEventListener('app:worker', paintWorker);
   window.addEventListener('app:go', (e) => gotoEntry({ module: e.detail }));
   window.addEventListener('hashchange', (event) => {
@@ -1119,7 +1118,6 @@ async function boot() {
 async function refreshWorkerStatus(maxAge = 0) {
   if (!appStarted) return;
   await store.loadWorker({ maxAge });
-  if (appStarted) paintWorker();
 }
 
 // 在登录入口返回前注册一次，登录闸门关闭后由 appStarted 启用。

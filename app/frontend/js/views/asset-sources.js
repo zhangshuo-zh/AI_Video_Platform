@@ -2,6 +2,7 @@
 import { api } from '../api.js';
 import { gotoEntry } from '../goto.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { escapeHtml as esc } from '../util.js';
 import { frameUrl } from '../ui/media-url.js';
 import { localPosition, preparationScope } from '../workspace/preparation.js';
@@ -53,7 +54,7 @@ export function openSources(asset, opener, signal) {
   const dialog = document.createElement('dialog');
   dialog.className = 'asset-sources';
   dialog.setAttribute('aria-labelledby','asset-sources-title');
-  dialog.innerHTML = `<header><div><small>生成来源　/　${esc(store.current.name)}</small>
+  dialog.innerHTML = `<header><div><small>生成来源　/　${esc(projectLabel(store.current, store.projects))}</small>
     <h2 id="asset-sources-title">${esc(asset.name)}</h2></div>
     <button type="button" class="btn sm" autofocus data-source-close>关闭</button></header>
     <div class="source-scroll"><h3>当前参考图 · 已核实入库</h3>

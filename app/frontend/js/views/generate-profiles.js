@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { CAPS } from '../enums.js';
 import { loadComfyCheckpoints, checkpointOptionsMarkup } from '../comfyui.js';
 import { bindModalDismiss, confirmDanger, escapeHtml, run, skeleton, errorBox, withBusy } from '../util.js';
@@ -109,7 +110,8 @@ export function bindJobProfiles({
           <div class="pf-meta">
             <span class="chip plain">${escapeHtml(p.capability_label)}</span>
             <span class="chip ${p.project_id === null ? 'blue' : 'gray'}">${p.project_id === null
-              ? '全局' : escapeHtml(p.project_name || '本项目')}</span>
+              ? '全局' : escapeHtml(projectLabel(store.projects.find(x => x.id === p.project_id), store.projects)
+                || p.project_name || '本项目')}</span>
             ${p.is_default ? '<span class="chip green">默认</span>' : ''}
             <span class="t-dim">${p.provider_code
               ? `${escapeHtml(p.provider_code)} / ${escapeHtml(p.model_code)}`
@@ -158,12 +160,12 @@ export function bindJobProfiles({
     resetProfileForm();
     // 列表跟着这一轮打开时的项目走；保存/删除后也回到同一个项目，
     // 不拿"当前顶栏项目"去重拉——那会把刚建的模板从列表里洗掉。
-    profileProjectId = state.projectId || store.currentId || store.projects[0]?.id || null;
+    profileProjectId = store.currentId || store.activeProjects[0]?.id || null;
     const pid = profileProjectId || '';
     root.querySelector('#pf-capability').innerHTML = Object.entries(CAPS)
       .map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
     const scopes = store.projects.map((p) =>
-      `<option value="${p.id}" ${String(p.id) === String(pid) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`);
+      `<option value="${p.id}" ${String(p.id) === String(pid) ? 'selected' : ''}>${escapeHtml(projectLabel(p, store.projects))}</option>`);
     if (store.isManager) scopes.unshift('<option value="global">全局（所有项目可见）</option>');
     root.querySelector('#pf-scope').innerHTML = scopes.join('');
     refreshProfileRoute();

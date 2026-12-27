@@ -129,6 +129,9 @@ def project_production(request: Request, project_id: int, episode_id: int | None
     deliveries = episode_deliveries(project_id)
     overview = production.project_overview(project_id, current_episode_id=target,
                                            episode_rows=eps, deliveries=deliveries)
+    if "job:read" not in request.state.permissions:
+        for item in overview["per_episode"]:
+            item["target_composition_id"] = None  # current 与分集列表引用同一份摘要
     board, project_stages = production_boards(project_id, eps, deliveries, target, include_shot_tasks,
                                                project_scope=include_project_stages)
     if board.get("handoffs"):

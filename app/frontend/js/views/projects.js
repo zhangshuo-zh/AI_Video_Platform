@@ -203,7 +203,7 @@ function rowsFor(projects) {
 function deliverySelect(prefix) {
   return `<select id="${prefix}-delivery" class="ctl">
     <option value="standard">正式成片（预演只供确认）</option>
-    <option value="animatic">动态故事板（已签预演计入交付）</option>
+    <option value="animatic">动态故事板（按预演版统计签字）</option>
   </select>`;
 }
 
@@ -293,7 +293,7 @@ export default {
         <div class="table-wrap">
           <table${cards ? '' : ' data-records="projects"'}>
           <thead><tr>${pickable ? `<th class="c"><input type="checkbox" class="row-pick" id="pick-all"
-          aria-label="全选当前筛选结果" title="${scopeHint}"></th>` : ''}<th>项目</th><th>标签</th><th>${cards ? '制作与交付' : '内容'}</th><th>${cards ? '快捷操作与活动' : '最近活动'}</th><th class="r">操作</th></tr></thead>
+          aria-label="全选当前筛选结果" title="${scopeHint}"></th>` : ''}<th>项目</th><th>标签</th><th>${cards ? '制作与签字' : '内容'}</th><th>${cards ? '快捷操作与活动' : '最近活动'}</th><th class="r">操作</th></tr></thead>
           <tbody id="proj-rows">${rowsFor(projects)}</tbody>
           </table>
         </div>

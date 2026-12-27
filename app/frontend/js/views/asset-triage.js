@@ -3,6 +3,7 @@ import { openSource } from '../workspace/evidence.js';
 import { gotoEntry } from '../goto.js';
 import { referenceDialog } from './asset-reference-actions.js';
 import { store } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { api } from '../api.js';
 import { bindSubChips, confirmDanger, escapeHtml as esc, run, subChipRow, withBusy } from '../util.js';
 import { WS_LABELS, setWsIndex, wsIndex } from './asset-workspaces.js';
@@ -96,7 +97,7 @@ export default {
     if (!store.current) return `<section class="view on">${empty('先选一个项目','抽取候选按项目组织。','')}</section>`;
     return `<section class="view on as-triage">
       <div class="page-head"><h1>文本提取</h1>
-        <p>${esc(store.current.name)} · 核对候选与出处</p>
+        <p>${esc(projectLabel(store.current, store.projects))} · 核对候选与出处</p>
         <div class="right">${subChipRow(WS_LABELS, wsIndex())}${store.can('doc:read') ? `<span class="xc-wide">${sources}</span><button class="btn sm xc-mobile" data-start>去提取</button>` : ''}</div>
       </div>
       <div class="xc-desk" aria-busy="true"><p role="status">正在读取提取记录…</p></div>

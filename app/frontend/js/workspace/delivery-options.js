@@ -172,10 +172,12 @@ export function estimate(options, ms) {
 
 export function statusStrip(d) {
   const qa = d.quality;
+  const quality = d.quality_status === 'stale' ? '质检已失效' : qa?.errors ? qa.errors+' 项异常'
+    : d.quality_status === 'failed' ? '质检未完成' : !qa ? '尚未质检'
+    : qa.confirmed_at ? '提示已复核' : qa.warnings ? qa.warnings+' 项提示' : '质检通过';
   return [
     [d.signed, d.signed?'整片已签':'等待签字'],
     [d.pending===0, d.pending==null?'问题待核对':d.pending?d.pending+' 项待解决':'无未结问题'],
-    [qa && !qa.errors && (!qa.warnings || qa.confirmed_at), !qa?'尚未质检':qa.errors?qa.errors+' 项异常':
-      qa.confirmed_at?'提示已复核':qa.warnings?qa.warnings+' 项提示':'质检通过']
+    [qa && (d.quality_status ? d.quality_status === 'passed' : !qa.errors && (!qa.warnings || qa.confirmed_at)), quality]
   ].map(([ok,label])=>`<span class="chip ${ok?'green':'amber'}">${label}</span>`).join('');
 }

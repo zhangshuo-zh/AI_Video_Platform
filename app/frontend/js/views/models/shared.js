@@ -8,6 +8,7 @@
  *
  * **这里不放任何子页的渲染函数**：谁的东西回谁那儿，shared 只当公共层。
  */
+import { MODULES } from '../../modules.js';
 import { api } from '../../api.js';
 import { escapeHtml, skeleton, openModal } from '../../util.js';
 import { HEALTH, VAL_KIND_LABEL } from '../../validation.js';
@@ -39,7 +40,7 @@ export const HISTORY_PAGE = 50;
 
 export const norm = (s) => String(s || '').trim().toLowerCase();
 
-export const SUBS = ['模型仓库', '引擎管理', '调用策略', '运行监控', '训练中心', '存储管理'];
+export const SUBS = MODULES.find(m => m.id === 'models').subs;
 
 /* ---------------- 跨子页的可变状态 ----------------
  * 拆分之后这几份状态被两个以上的模块读写，所以必须住在 shared：
@@ -290,13 +291,13 @@ export function overviewCard(s, links = '') {
         <span class="hint">${s.engine_params_known || 0} 个参数已核验 ·
           ${(s.unintegrated_engines || []).length} 个未接入</span></span>
       <!-- 「任务」这一格兼差原来的页头按钮「查看运行异常」：那颗按钮做的事
-           其实就是去运行监控的跳转链接。跳转不该占页头一等位置，
+           其实就是去进程验证的跳转链接。跳转不该占页头一等位置，
            挂在这枚可点数字上，语义反而更紧（看到"跑 N"想追就点它）。 -->
-      <span class="st" data-stlink="tasks" title="与生成中心同一个口径：${escapeHtml(cal.queued || '')} · 点这里去运行监控">任务
+      <span class="st" data-stlink="tasks" title="与生成中心同一个口径：${escapeHtml(cal.queued || '')} · 点这里去进程验证">任务
         <b>${queued}</b>
         <span class="hint">跑 ${s.running || 0} · 等 ${s.queued || 0}</span>
         ${queued ? '<button type="button" class="mc-inline-link" id="mc-goto-monitor">看异常 →</button>'
-                  : '<button type="button" class="mc-inline-link" id="mc-goto-monitor">运行监控 →</button>'}</span>
+                  : '<button type="button" class="mc-inline-link" id="mc-goto-monitor">进程验证 →</button>'}</span>
       <!-- 口径说明原来是一整行 71 字的小字，横贯整张卡，和上面四个数抢注意力。
            收进一枚 ⓘ：默认不占版面，hover / 点开才读。内容一字未删。 -->
       <details class="mc-caliber">
@@ -586,7 +587,7 @@ export function setupValidationModal(root, hooks) {
       if (seq!==historySeq || !alive(t)) return undefined;
       const records = filterRecords(all, t);
       t.hasEarlier=total>all.length;
-      const more=t.hasEarlier ? `<p class="hint">共 ${Number(total)} 条。此处展示最近 ${records.length} 条，完整历史可在运行监控查看。</p>` : '';
+      const more=t.hasEarlier ? `<p class="hint">共 ${Number(total)} 条。此处展示最近 ${records.length} 条，完整历史可在进程验证查看。</p>` : '';
       root.querySelector('#val-list').innerHTML = more + valListHtml(records);
       return records;
     } catch (err) {

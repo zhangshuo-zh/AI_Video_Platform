@@ -5,7 +5,7 @@ import { escapeHtml, setInert } from './util.js';
 import { CAPS } from './enums.js';
 import { jobLabel, jobTone } from './validation.js';
 
-export function setupRightQueueDock({ isReady, onNavigate, paintWorker }) {
+export function setupRightQueueDock({ isReady, onNavigate }) {
   const edge = document.getElementById('queue-toggle');
   const dock = document.getElementById('right-dock');
   const listEl = document.getElementById('rd-list');
@@ -103,20 +103,22 @@ export function setupRightQueueDock({ isReady, onNavigate, paintWorker }) {
     setHtml(listEl, blocks.join(''));
   };
 
+  function syncWorker() {
+    if (dock.hidden || !isReady()) return;
+    const w = store.confirmedWorker;
+    if (!w?.queue) {
+      statsEl.textContent = '状态暂不可用，稍后自动重试';
+      renderProcesses(null);
+    } else if (activeTab === 'procs') renderProcesses(w);
+    else statsEl.textContent = `运行 ${w.queue.running} · 排队 ${w.queue.queued}　最近 6 条作业`;
+  }
+
   async function refresh() {
     if (dock.hidden || !isReady() || document.hidden || reading) return;
     const controller = new AbortController();
     reading = controller;
     const { signal } = controller;
-    const worker = store.loadWorker({ signal, maxAge: 1500 }).then(w => {
-      if (signal.aborted || !isReady()) return;
-      paintWorker();
-      if (store.workerError || !w?.queue) {
-        statsEl.textContent = '状态暂不可用，稍后自动重试';
-        if (activeTab === 'procs') renderProcesses(null);
-      } else if (activeTab === 'procs') renderProcesses(w);
-      else statsEl.textContent = `运行 ${w.queue.running} · 排队 ${w.queue.queued}　最近 6 条作业`;
-    });
+    const worker = store.loadWorker({ signal, maxAge: 1500 });
     try {
       if (activeTab === 'jobs') {
         if (store.can('job:read')) {
@@ -159,6 +161,7 @@ export function setupRightQueueDock({ isReady, onNavigate, paintWorker }) {
     const returnFocus = restore && dock.contains(document.activeElement);
     stopRead();
     clearInterval(timer);
+    window.removeEventListener('app:worker', syncWorker);
     document.removeEventListener('visibilitychange', visibility);
     dock.hidden = true;
     dock.classList.remove('open');
@@ -181,6 +184,7 @@ export function setupRightQueueDock({ isReady, onNavigate, paintWorker }) {
     dock.hidden = false;
     dock.classList.add('open');
     setInert(dock, 'right-dock', false);
+    window.addEventListener('app:worker', syncWorker);
     select('jobs');
     tabsEl.querySelector('.on').focus({ preventScroll: true });
     timer = setInterval(() => {

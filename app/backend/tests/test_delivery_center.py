@@ -28,6 +28,12 @@ def inspect(c, url):
     return r.json()
 
 
+def progress(c, pid, job):
+    data = c.get(f"/api/projects/{pid}/production?episode_id={job['episode_id']}&include_shot_tasks=true").json()
+    assert data["board"]["stages"][-1]["label"] == "目标版签字"
+    return data["overview"]["current"]
+
+
 def approve(c, url):
     report = c.post(url + "/quality").json()["report"]
     assert not report["errors"], report
@@ -71,10 +77,15 @@ def test_package_uses_whole_signature_and_current_report(cut, as_role):
     assert not state["signed"] and not state["quality"]
     assert c.post(url + "/deliveries", json={"proof": state["proof"]}).status_code == 409
     sign(c, pid, job, "approved")
+    before = progress(c, pid, job)
+    assert before["delivered"] and before["quality_status"] == state["quality_status"] == "unchecked"
+    assert before["package_revision"] is None
     report = c.post(url + "/quality").json()["report"]
     pending = inspect(c, url)
     assert pending["signed"] and pending["blockers"] and report["warnings"]
+    assert progress(c, pid, job)["quality_status"] == pending["quality_status"] == "pending"
     approve(c, url)
+    assert progress(c, pid, job)["quality_status"] == inspect(c, url)["quality_status"] == "passed"
     assert c.post(url + "/deliveries", json={"proof": pending["proof"]}).status_code == 409
     proof = inspect(c, url)["proof"]
     assert as_role("viewer").post(url + "/deliveries", json={"proof": proof}).status_code == 403
@@ -90,6 +101,7 @@ def test_media_manifest_reuse_and_audit(ready, as_role):
     assert res.status_code == 200, res.text
     first = res.json()
     assert first["revision"] == 1 and not first["reused"]
+    assert progress(c, pid, job)["package_revision"] == 1
     again = c.post(url + "/deliveries", json=dict(form, profiles=["review", "portrait"])).json()
     assert again["reused"] and again["id"] == first["id"]
     href = f"/api/deliveries/{first['id']}/package.zip"
@@ -111,7 +123,10 @@ def test_media_manifest_reuse_and_audit(ready, as_role):
     other = c.post(url + "/deliveries", json={"proof": form["proof"], "label": "母版"}).json()
     assert other["revision"] == 2 and c.get(href).content == raw.content
     assert [p["revision"] for p in inspect(c, url)["history"]] == [2, 1]
+    assert progress(c, pid, job)["package_revision"] == 2
     sign(c, pid, job, "returned")
+    returned = progress(c, pid, job)
+    assert not returned["delivered"] and returned["package_revision"] == 2
     assert c.get(href).status_code == c.post(url + "/deliveries", json=form).status_code == 409
 
 
@@ -150,10 +165,44 @@ def test_older_requires_conscious_choice_and_target(ready):
     assert c.post(url + "/deliveries", json=form).status_code == 409
     form["allow_older"] = True
     assert c.post(url + "/deliveries", json=form).status_code == 200
+    current = progress(c, pid, job)
+    assert current["target_composition_id"] != int(url.split("/")[-1])
+    assert not current["delivered"] and current["package_revision"] is None
+    assert current["quality_status"] == "unavailable"
     with get_conn() as db:
         db.execute("UPDATE project SET delivery_mode='animatic' WHERE id=?", (pid,))
     assert inspect(c, url)["blockers"]
+    assert progress(c, pid, job)["target_version"] == 0
     assert c.post(url + "/deliveries", json=form).status_code == 409
+
+
+def test_工作台质检匹配快照与同源批次(ready):
+    c, pid, job, url, _, form = ready
+    saved = c.post(url + "/deliveries", json=form).json()
+    with get_conn() as db:
+        db.execute("UPDATE composition SET params_json=params_json||' ' WHERE id=?", (saved["composition_id"],))
+        db.execute("UPDATE delivery_package SET manifest_json=json_set(manifest_json,'$.source_sha256','other') WHERE id=?",
+                   (saved["id"],))
+    summary = progress(c, pid, job)
+    assert summary["delivered"] and summary["quality_status"] == inspect(c, url)["quality_status"] == "stale"
+    assert summary["package_revision"] is None
+
+
+def test_无完整解码不显示通过且跨项目卡只读签字(ready, monkeypatch):
+    from composition import quality
+    from repositories.production import production
+
+    c, pid, job, url, _, _ = ready
+    with get_conn() as db:
+        db.execute("""UPDATE composition_quality SET report_json=json_set(report_json,'$.metrics.decoded',0)
+                      WHERE composition_id=?""", (int(url.split("/")[-1]),))
+    assert progress(c, pid, job)["quality_status"] == inspect(c, url)["quality_status"] == "failed"
+    assert inspect(c, url)["blockers"]
+    rows = production.delivery_candidates(pid, with_evidence=False)
+    assert rows and all("timeline_json" not in r.keys() and "quality_snapshot" not in r.keys() for r in rows)
+    monkeypatch.setattr(quality, "report_matches", lambda *_: pytest.fail("项目卡不查报告"))
+    card, = c.get("/api/project-cards", params={"ids": pid}).json()
+    assert card["label"] == "目标版签字" and card["delivered"] == card["episodes"] == 1
 
 
 def test_issue_on_current_media_and_limited_concurrency(ready):

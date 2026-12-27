@@ -43,6 +43,8 @@ function linkItem(t, can) {
   switch (kind) {
     case 'script': return { ...base, category: '开始创作', title: '准备原稿', rank: 25, stage: kind,
       action: can('doc:write') ? '导入原稿' : '查看文稿', entry: { module: 'writing', sub: 0 } };
+    case 'novel': return { ...base, category: '原稿准备', title: '核对小说原文', rank: 25, stage: 'parse',
+      action: '打开小说', entry: { module: 'writing', sub: 0 } };
     case 'parse': return { ...base, category: '内容解析', title: '核对提取结果', rank: 26, stage: kind,
       action: '查看提取', entry: { module: 'assets', sub: 2 } };
     case 'storyboard': return { ...base, category: '分镜制作', title: '建立分镜', rank: 27, stage: kind,
@@ -73,7 +75,9 @@ function linkItem(t, can) {
     case 'returned': return { ...delivery, title: '成片需返工', entry: review, rank: 16, action: '查看意见' };
     case 'sign': return { ...delivery, title: '成片待审', entry: review, rank: 24,
       action: can('review:sign') ? '审核成片' : '查看成片' };
-    case 'delivered': return { ...delivery, title: '已交付', lane: 'done', rank: 100, action: '查看交付版' };
+    case 'delivered': return { ...delivery, title: t.package_revision ? '核对出包记录' : '核对打包条件',
+      entry: { module: 'delivery', param: comp }, lane: 'done', rank: 100,
+      action: t.package_revision ? '查看出包记录' : '进入交付中心' };
   }
 }
 
@@ -116,7 +120,7 @@ export function productionPlan(board, { issues, changes, drafts, can, userId }) 
   return rows.sort((a, b) => a.rank - b.rank);
 }
 
-/** 待办与首页共用推荐顺序。交付后，可选补图不挤掉交付版。 */
+/** 待办与首页共用推荐顺序。签字后，可选补图不挤掉质检和打包入口。 */
 export function recommendedStep(selected, delivered) {
   return selected.find(row => row.lane !== 'optional') || delivered || selected[0];
 }
@@ -143,5 +147,5 @@ export function openPlanStep(row, projectId, episodeId, filter = 'all') {
 export function stageTarget(rows, stage) {
   if (stage === 'storyboard') return null;
   return rows.find(r => r.stage === stage) ||
-    (stage === 'compose' ? rows.find(r => r.stage === 'deliver') : null);
+    (stage === 'compose' ? rows.find(r => r.stage === 'deliver' && r.entry?.module !== 'delivery') : null);
 }

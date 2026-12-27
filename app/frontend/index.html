@@ -149,6 +149,7 @@
 <link rel="stylesheet" href="/css/agent-center.css">
 <link rel="stylesheet" href="/css/agent-editor.css">
 <link rel="stylesheet" href="/css/settings-center.css">
+<link rel="stylesheet" href="/css/page-rhythm.css">
 </head>
 <body>
 <!-- 侧栏图标集：24 视窗、1.7 描边、无填充，颜色跟 currentColor 走。
@@ -474,7 +475,7 @@
         </div>
         <button type="button" id="ws-palette" hidden aria-controls="palette">快速跳转　<kbd>⌘ / Ctrl K</kbd></button>
         <div class="top-right">
-          <button type="button" id="worker-status" title="运行监控">
+          <button type="button" id="worker-status" title="平台监控">
             <span class="dot idle" id="worker-dot"></span><span id="worker-label">状态待更新</span>
           </button>
           <button type="button" id="queue-toggle" aria-label="查看作业队列" aria-expanded="false" aria-controls="right-dock">
@@ -517,7 +518,7 @@
         <button type="button" class="rd-tab" data-rd-tab="procs" role="tab" aria-selected="false">进程</button>
       </div>
       <div class="rd-head-right">
-        <button class="btn sm" type="button" id="rd-monitor">运行监控</button>
+        <button class="btn sm" type="button" id="rd-monitor">平台监控</button>
         <button class="btn sm" type="button" id="rd-close">关闭</button>
       </div>
     </div>

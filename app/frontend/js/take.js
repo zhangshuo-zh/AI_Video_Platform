@@ -12,16 +12,43 @@ function studioDensity(id, sub) {
     (id === 'review' && sub !== 1) || (id === 'audio' && sub !== 2) ? 'compact' : 'creative';
 }
 
+// 二级入口原来散在操作区、标题旁和独立一行。移动原节点，
+// 保留路由下标、选中态和离页守卫；原操作区仍可接收上下文返回按钮。
+const sectionPages = new Set(['writing', 'assets', 'knowledge', 'audio', 'pipeline', 'review']);
+function groupSections(page, title, item) {
+  if (!title || !sectionPages.has(item?.id) || page.querySelector('.wr-path .wr-tabs')) return;
+  const head = title.parentElement;
+  if (!head.matches('.page-head:not(.ad-page-head,.section-head)')) return;
+  const audio = page.querySelector(':scope > nav.audio-tabs');
+  const existing = head.querySelector('nav.wr-tabs') || audio;
+  const chips = head.querySelectorAll('button.sub-chip[data-sub]');
+  if (!existing && !chips.length) return;
+  const nav = existing || document.createElement('nav');
+  if (!existing) {
+    nav.setAttribute('aria-label', item.label + '分区');
+    if (page.matches('[data-prep]')) nav.classList.add('wr-tabs');
+    nav.append(...chips);
+  }
+  if (audio) audio.classList.remove('u-mb-12', 'u-gap-8');
+  if (item.subs.includes(title.textContent.trim())) title.textContent = item.label;
+  title.after(nav);
+  head.classList.add('section-head');
+  nav.classList.add('section-tabs');
+}
+
 export function takeNav(root, signal, current) {
   const page = root.querySelector('.view.on');
   if (!page) return;
   const subpage = getSub(current) ?? 0;
   page.dataset.studioDensity = studioDensity(current, subpage);
-  // 两套可选桌面工作区已有各自工具栏与媒体布局，只共享色板，避免再占一列。
-  if (page.matches('.ws,[data-prep]')) return;
-  page.classList.add('take');
+  if (page.matches('.ws')) return;
   const title = page.querySelector(':scope > .page-head h1');
-  const icon = MODULES.find(item => item.id === current)?.icon;
+  const item = MODULES.find(entry => entry.id === current);
+  groupSections(page, title, item);
+  // 试点已有各自工具栏与媒体布局，不再叠加经典工作区的样式和入口。
+  if (page.matches('[data-prep]')) return;
+  page.classList.add('take');
+  const icon = item?.icon;
   if (title && icon && !title.querySelector('svg')) {
     title.insertAdjacentHTML('afterbegin', `<svg class="cut-icon" aria-hidden="true" width="24" height="24"><use href="#${icon}"/></svg>`);
   }

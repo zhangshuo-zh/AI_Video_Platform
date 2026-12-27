@@ -375,11 +375,15 @@ class TestOfflineNotice:
         assert worker_notice.notify_offline(online=0, queued_total=0) == []
 
     def test_掉线且有排队时按项目发(self, env, uniq):
+        import notifications
         import worker_notice
         _insert_project(uniq, owner_id=uniq)
         _insert_queued_job(uniq)
         sent = worker_notice.notify_offline(online=0, queued_total=1)
         assert uniq in sent
+        notice = notifications.inbox(_fake_user(id=uniq))["items"][0]
+        assert notice["link_page"] == "models" and notice["link_params"]["sub"] == "进程验证"
+        assert "进程验证" in notice["body"]
 
     def test_只数_queued_不数_running(self, env, uniq):
         """`running` 说明 worker 正在跑它，那条走"作业失败"通知，

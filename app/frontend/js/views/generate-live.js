@@ -1,9 +1,9 @@
 import { api } from '../api.js';
-import { ORPHAN } from '../job-queue-scope.js';
+import { ACTIVE_PROJECTS, ORPHAN } from '../job-queue-scope.js';
 import { pollWhileVisible } from '../ui/visible-poll.js';
 
 /** 推送提示队列有变化，作业与费用仍由同一轮 REST 刷新提供。
- * 接口只支持按项目或全部可见项目订阅，无主筛选留给队列查询。 */
+ * 接口只支持按项目或全部可见项目订阅，无主和在产筛选留给队列查询。 */
 export function bindQueueLive(badge, signal, canRefresh, refresh) {
   let source;
   let scope;
@@ -42,7 +42,7 @@ export function bindQueueLive(badge, signal, canRefresh, refresh) {
   function connect() {
     if (suspended || scope === undefined || signal.aborted) return;
     status(false, '实时待命');
-    const stream = new EventSource(api.eventsStreamUrl(scope === ORPHAN ? '' : scope));
+    const stream = new EventSource(api.eventsStreamUrl(scope === ORPHAN || scope === ACTIVE_PROJECTS ? '' : scope));
     source = stream;
     let last;
     stream.addEventListener('open', () => {

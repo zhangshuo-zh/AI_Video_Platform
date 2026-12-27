@@ -37,9 +37,9 @@ LEVELS = ("info", "warn", "bad")
 # 每种 kind 点进去该去哪一页。存的是**页面 id**（与 `modules.js` 一致），
 # 不是完整 URL——端口和域名会变，路径不会。
 DEFAULT_LINKS = {
-    "worker_offline": ("models", {"sub": "运行监控"}),
-    "worker_daemon": ("models", {"sub": "运行监控"}),
-    "concurrency_risk": ("models", {"sub": "运行监控"}),
+    "worker_offline": ("models", {"sub": "进程验证"}),
+    "worker_daemon": ("models", {"sub": "进程验证"}),
+    "concurrency_risk": ("models", {"sub": "进程验证"}),
     "job_failed": ("generate", {}),
 }
 

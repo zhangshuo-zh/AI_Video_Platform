@@ -1,8 +1,8 @@
-/** 项目中心与首页使用相同的交付、阶段异常和作业恢复口径。 */
+/** 项目中心与首页使用相同的目标版签字、阶段异常和作业恢复口径。 */
 import { api } from '../api.js';
 
 export const issues = {
-  compose: '合成异常', deliver: '交付退回', video: '视频异常',
+  compose: '合成异常', deliver: '目标版退回', video: '视频异常',
   audio: '音频异常', parse: '解析异常', assets: '资产受阻',
 };
 

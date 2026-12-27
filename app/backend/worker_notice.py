@@ -69,13 +69,11 @@ def notify_offline(*, online: int, queued_total: int) -> list[int]:
             kind="worker_offline",
             level="bad",
             title=f"项目 #{project_id} 的 Worker 离线",
-            body=f"首次发现时有 {count} 条作业等待领取。请有权限的成员检查运行监控。",
+            body=f"首次发现时有 {count} 条作业等待领取。请有权限的成员到模型中心的「进程验证」查看。",
             audience=f"project:{project_id}",
             # 同项目同一轮掉线只留一条；`resolve_offline` 在恢复时清掉，
             # 这样"再掉一次"还能发出来。
             dedupe_key=f"{DEDUPE_PREFIX}:{project_id}",
-            link_page="models",
-            link_params={"sub": "运行监控"},
         )
         if nid:
             sent.append(project_id)

@@ -418,12 +418,12 @@ def scenario_one(ctx=None):
     payload = must(f"/api/projects/{project['id']}/production")
     board, summary = payload["board"], payload["overview"]
     delivered = [e for e in summary["per_episode"] if e["episode_id"] == episode["id"]]
-    check("1.12 项目工作台把这一集认成已交付（镜头数、成片版本、交付标记一起改口）",
+    check("1.12 项目工作台把这一集认成目标版已签（镜头数、成片版本、签字标记一起改口）",
           bool(delivered) and delivered[0]["delivered"] is True
           and delivered[0]["shots"] == len(shots)
           and delivered[0]["composition_versions"] >= 1,
           f"第 {delivered[0]['seq'] if delivered else '?'} 集：镜头 {delivered[0]['shots']}"
-          f"｜成片 {delivered[0]['composition_versions']} 版｜已交付 {delivered[0]['delivered']}"
+          f"｜成片 {delivered[0]['composition_versions']} 版｜目标版已签 {delivered[0]['delivered']}"
           f"｜总进度 {summary['progress']}%")
     stages = {s["key"]: s for s in board["stages"]}
     check("1.13 九阶段一次列全，交付阶段计数跟着成片走",

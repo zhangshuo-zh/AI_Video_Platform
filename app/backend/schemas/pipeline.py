@@ -236,3 +236,8 @@ class PipelinePreflightOut(BaseModel):
     blocking: list[Any] = Field(default_factory=list)
     warnings: list[Any] = Field(default_factory=list)
     info: dict[str, Any] = Field(default_factory=dict)
+
+
+class JobReviewQueueItem(JobReviewOut):
+    """只有队列才知道当前作业是否落在地图的最近作业范围内。"""
+    map_pending: bool

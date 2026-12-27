@@ -23,7 +23,7 @@ PUBLIC_STATUSES = [PENDING, DOING, NEEDS, DONE, FAILED]
 # 展示顺序＝推荐顺序，不是强制顺序。entry 是"点这一阶段去哪个页面"，
 # 由 modules.js 的模块 id ＋二级页下标组成，前端直接用它拼 #module/sub。
 STAGES: list[dict] = [
-    {"key": "script", "label": "剧本创作", "entry": {"module": "writing", "sub": 0}},
+    {"key": "script", "label": "原稿准备", "entry": {"module": "writing", "sub": 0}},
     {"key": "parse", "label": "内容解析", "entry": {"module": "writing", "sub": 0}},
     {"key": "assets", "label": "资产准备", "entry": {"module": "assets", "sub": 0}},
     {"key": "storyboard", "label": "分镜制作", "entry": {"module": "writing", "sub": 2}},
@@ -31,7 +31,7 @@ STAGES: list[dict] = [
     {"key": "audio", "label": "音频制作", "entry": {"module": "audio", "sub": 0}},
     {"key": "review", "label": "审核验收", "entry": {"module": "review", "sub": 1}},
     {"key": "compose", "label": "成片合成", "entry": {"module": "composition", "sub": 0}},
-    {"key": "deliver", "label": "最终交付", "entry": {"module": "composition", "sub": 0}},
+    {"key": "deliver", "label": "目标版签字", "entry": {"module": "composition", "sub": 0}},
 ]
 
 

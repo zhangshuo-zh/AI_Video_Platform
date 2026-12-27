@@ -89,9 +89,9 @@ export function bindTaskNavigation(root) {
   }
 }
 
-function entryButton(row, { key, entry }) {
-  const target = key === 'deliver' ? {module:'delivery'} :
-    key === 'parse' && row.total ? { module: 'assets', sub: 2 } : entry;
+function entryButton(row, { key, entry }, episode) {
+  const target = key === 'deliver' ? { module: 'delivery', param: episode.target_composition_id || null } :
+    key === 'parse' && row.total ? { module: 'assets', sub: 2 } : row.entry || entry;
   if (!target || !canVisit(target.module) || (key === 'review' && !row.total)
       || !canOpenProductionEntry(target, code => store.can(code))) return '';
   const action = key === 'parse' && !row.total ? '查看原文' : labels[key][3];
@@ -130,7 +130,7 @@ function episodeRow(item, tab, chip, names, marked) {
   const id = e.episode_id;
   const row = rows[tab.key];
   const video = rows.video;
-  const status = e.delivered ? '已交付' : e.preview_confirmed ? '预演已确认' : '未交付';
+  const status = e.delivered ? '目标版已签' : e.preview_confirmed ? '预演已确认' : '目标版未签';
   const amount = row || video;
   const concerns = row ? (risk(row) ? [{ key: tab.key, row }] : []) : flags.filter(f => risk(f.row));
   const ready = video?.total && video.done === video.total;
@@ -159,7 +159,7 @@ function episodeRow(item, tab, chip, names, marked) {
       <button type="button" class="btn sm bridge" data-open-tasks="${id}" aria-label="查看第 ${e.seq} 集待办">查看待办</button>
       ${tab.key === 'all' && store.can('job:read') && canVisit('pipeline') ? `<button type="button" class="btn sm"
         data-project-pipeline="${id}" aria-label="查看第 ${e.seq} 集产线">查看产线</button>` : ''}
-      ${row ? entryButton(row, tab) : ''}
+      ${row ? entryButton(row, tab, e) : ''}
     </div></li>`;
 }
 
@@ -216,7 +216,7 @@ export function bindEpisodeList(desk, ov, stages, tabs, chip, valid) {
       all: ['全部', () => true],
       risk: ['异常 / 受阻', item => item.rows[key] ? risk(item.rows[key]) : item.flags.some(f => risk(f.row))],
       attention: ['需处理', item => item.rows[key] ? attention(item.rows[key]) : item.flags.length > 0],
-      done: [key === 'all' ? '已交付' : '已完成', item => item.rows[key] ? item.rows[key].status === '已完成' : item.e.delivered],
+      done: [key === 'all' ? '目标版已签' : '已完成', item => item.rows[key] ? item.rows[key].status === '已完成' : item.e.delivered],
     };
     state.mode ||= 'all';
     for (const [k, [title, matches]] of Object.entries(modes)) {

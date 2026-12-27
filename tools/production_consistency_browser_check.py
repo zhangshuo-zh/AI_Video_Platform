@@ -159,13 +159,72 @@ def check_project_target(c, token, pid, eid):
     current = bc.api(f"/api/projects/{pid}/production?episode_id={eid}", token)["overview"]["current"]
     assert current["delivery_mode"] == "animatic" and current["delivered"], current
     mc.go(c, mc.BASE + "/#production/0")
-    wait(c, "document.body.innerText.includes('故事板已交付')")
-    print("通过 · 正式目标默认，修改为动态故事板后按当版预演交付", flush=True)
+    wait(c, "q('[data-records=episodes]')?.innerText.includes('故事板 v2 已签字')")
+    print("通过 · 正式目标默认，修改为动态故事板后按当版预演签字", flush=True)
+
+
+def check_signed_cut(c, token):
+    import services
+    import worker
+    from tests.test_m3_features import _make_approved_video
+
+    def post(url, **fields):
+        return bc.api(url, token, "POST", fields)
+
+    pid = post("/api/projects", name="签字和出包")["id"]
+    eid = post(f"/api/projects/{pid}/episodes", title="风起")["id"]
+    bc.api("/api/context", token, "PUT", {"project_id": pid, "episode_id": eid})
+    services.create_document(pid, eid, "novel", "风起", "一阵风吹过。", "admin")
+    sid = post(f"/api/episodes/{eid}/shots", summary="风起", prompt="风起", duration=2)["id"]
+    _make_approved_video(pid, eid, sid, mc._admin_id(), "black", seconds=2)
+    comp = post(f"/api/projects/{pid}/compositions", episode_id=eid, width=640, height=360, fps=24)
+    assert worker.run_once("quality") == comp["job_id"]
+    post(f"/api/jobs/{comp['job_id']}/review-sign", decision="approved", anchor="artifact")
+    cid = comp["id"]
+    url = f"/api/compositions/{cid}"
+
+    def desk(quality, batch):
+        mc.go(c, mc.BASE + "/#production")
+        wait(c, "!!q('[data-plan-delivery]')")
+        assert c.eval(f"""['原稿准备','小说 1','从小说提取','正式片 v1 已签字','目标版已签','{quality}','{batch}']
+          .every(text=>document.body.innerText.includes(text)) && !document.body.innerText.includes('已交付')""")
+        assert c.eval(f"q('[data-episode-delivery]').dataset.targetId==='{cid}'")
+
+    desk("尚未质检", "暂无批次")
+    assert c.eval("!!q('[data-lead=quality]')")
+    c.eval("q('[data-plan-start]').click()")
+    wait(c, f"!!q('[data-composition-id=\"{cid}\"]') && !!q('.dq-dialog [data-dq-run]')")
+    report = post(url + "/quality")["report"]
+    assert not report["errors"] and report["warnings"]
+    desk("质检待复核", "暂无批次")
+    post(url + "/quality/confirm", token=report["token"], reason="测试画面保持黑场")
+    desk("质检通过", "暂无批次")
+    assert not c.eval("!!q('[data-task-group=quality]')")
+    c.eval("q('[data-plan-delivery]').click()")
+    wait(c, f"q('[data-ship]')?.dataset.ship==='{cid}' && q('[data-ship-build]')?.disabled===false")
+    post(url + "/deliveries", proof=bc.api(url + "/delivery", token)["proof"])
+    desk("质检通过", "出包记录 D01")
+    c.eval("q('[data-episode-delivery]').click()")
+    wait(c, f"q('[data-ship]')?.dataset.ship==='{cid}' && q('.ship-num')?.textContent==='D01'")
+    # 同一隔离会话内切换试点视图，检查工作台同版直达与窄屏。
+    c.eval("""(async()=>{
+      const {store}=await import('/js/store.js');
+      store.pilots={...store.pilots,desktop_preparation:true};
+      q('[data-progress]').click();
+    })()""")
+    wait(c, "q('#panel-deliver')?.innerText.includes('出包记录 D01')")
+    for width in (390, 1280):
+        bc.viewport(c, width, 810)
+        wait(c, "document.documentElement.scrollWidth<=innerWidth")
+    c.eval("q('[data-stage-action=deliver]').click()")
+    wait(c, f"q('[data-ship]')?.dataset.ship==='{cid}' && q('.ship-num')?.textContent==='D01'")
+    print("通过 · 原稿准备、目标版签字、质检提示与复核、同版批次 D01、两种工作台直达", flush=True)
 
 
 def main():
     os.environ.update(FASTVIDEO_FFMPEG="ffmpeg", FASTVIDEO_FFPROBE="ffprobe")
     with bc.isolated_browser("window.q=s=>document.querySelector(s);window.qa=s=>[...document.querySelectorAll(s)]") as (c, token):
+        check_signed_cut(c, token)
         still, mixed, job, empty, first, pid, eid = seed(token)
         check_drawers(c, job, empty)
         check_timeline(c, still, mixed, first)

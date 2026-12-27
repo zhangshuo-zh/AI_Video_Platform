@@ -21,7 +21,7 @@ export function shotActions(shot, canWrite, canSubmit) {
   const id = shot.id;
   return `<div class="shot-actions" role="group" aria-label="第 ${shot.seq} 镜操作">
     ${canWrite ? `<button type="button" class="btn sm" data-edit-shot="${id}">编辑</button>` : ''}
-    <button type="button" class="btn sm" data-shot-wb="${id}">工作台</button>
+    <button type="button" class="btn sm" data-shot-wb="${id}">镜头工作台</button>
     ${canSubmit ? `<button type="button" class="btn sm" data-gen-shot="${id}">生成</button>` : ''}
     ${canWrite ? `<button type="button" class="btn sm" id="shot-more-${id}" data-shot-more="${id}" ${popup}
       title="更多操作" aria-label="第 ${shot.seq} 镜更多操作"><svg class="action-icon" width="16" height="16" aria-hidden="true"><use href="#ic-more"/></svg></button>` : ''}

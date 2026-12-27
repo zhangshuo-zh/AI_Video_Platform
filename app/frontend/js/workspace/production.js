@@ -18,7 +18,7 @@ function metric(title, value, warn = false) {
 }
 
 function summary(stage, ov, stages) {
-  if (!stage) return metric('最终交付', ov.episodes ? ov.progress + '%' : '暂无分集')
+  if (!stage) return metric('目标版已签', ov.episodes ? ov.progress + '%' : '暂无分集')
     + metric('分镜总数', (stages.video?.total || 0) + ' 镜')
     + metric('可用视频', (stages.video?.done || 0) + ' 镜')
     + metric('待补资产', (stages.assets?.pending || 0) + ' 项', stages.assets?.pending);
@@ -35,7 +35,7 @@ function summary(stage, ov, stages) {
 
 function spotlight(board, lead) {
   if (!board?.episode_id || board.error) return '';
-  const status = { wait: '进行中', optional: '可选', done: '已交付' }[lead?.lane] || '建议先做';
+  const status = { wait: '进行中', optional: '可选', done: '目标版已签' }[lead?.lane] || '建议先做';
   const episode = `第 ${board.episode_seq} 集${board.episode_title ? ' · ' + esc(board.episode_title) : ''}`;
   return `<section class="desk-lead" aria-label="分集制作建议">
     <div class="desk-focus">
@@ -55,7 +55,8 @@ function panel(tab, active, ov, stages) {
   const stage = stages[key];
   const empty = '<ul><li class="project-empty"><span>还没有分集</span>' +
     (canVisit('writing') && store.can('doc:read') ? '<button type="button" class="btn sm" data-add-episode>打开分镜表</button>' : '') + '</li></ul>';
-  const note = key === 'deliver' ? '此处按项目目标的最新整片签字统计。进入交付中心核对质检、打包与历史清单。'
+  const note = key === 'deliver' ? '按项目目标对应最新版的整片签字统计。出包记录只列本版最近批次，打包和下载条件以交付中心核验为准。'
+    : key === 'script' ? '按已建立原稿的集数统计。小说可直接提取，也可先改编为剧本。'
     : key === 'assets' ? '同一资产跨集只计一次，任一集缺少所需参考图即列为待补。'
     : key === 'review' ? '按当版可用视频统计。核对项仅含关联分集的作业，可在各集待办处理。'
     : key === 'video' ? '按每镜当前版本统计。视频异常含失败、取消、待核对或产物不可读，与项目作业的当前失败数可能不同。' : '';
@@ -63,7 +64,7 @@ function panel(tab, active, ov, stages) {
       id="panel-${key}" aria-labelledby="tab-${key}" tabindex="0" ${active === key ? '' : 'hidden'}>
     ${ov.episodes ? '<div class="project-metrics">' + summary(stage, ov, stages) + '</div>' : ''}
     <div class="project-line"><h2>${key !== 'all' ? esc(label) + ' · 各集明细' : '各集进度'}</h2>
-      <span>共 ${ov.episodes} 集 · ${ov.delivered_episodes} 集已交付</span></div>
+      <span>共 ${ov.episodes} 集 · 目标版已签 ${ov.delivered_episodes} 集</span></div>
     ${note ? `<p class="project-note">${note}</p>` : ''}
     ${ov.episodes ? '' : empty}
   </section>`;

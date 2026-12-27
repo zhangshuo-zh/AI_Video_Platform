@@ -276,7 +276,7 @@ def worker_status(user=None, *, overview: bool = False, can_read_jobs: bool = Tr
         if assessment.get("verdict") == "over":
             alerts.append({"level": "bad", "code": "concurrency_over_memory",
                            "text": f"并发上限可能撑破本机内存：{assessment.get('sentence')}。"
-                                   f"调低：模型中心 · 运行监控 · 并发设置"})
+                                   f"调低：模型中心 · 进程验证 · 并发设置"})
         elif assessment.get("verdict") == "tight":
             alerts.append({"level": "warn", "code": "concurrency_tight_memory",
                            "text": f"并发上限余量偏薄：{assessment.get('sentence')}"})

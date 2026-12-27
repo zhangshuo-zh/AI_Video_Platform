@@ -130,12 +130,17 @@ def _check(row):
     except CompositionConflict:
         blocks.append("质检报告已失效，请重新检查")
     if report is None:
+        quality_status = "stale" if record else "unchecked"
         if not record:
             blocks.append("请先运行成片质检")
     elif report["errors"] or report["truncated"] or not report["metrics"].get("decoded"):
+        quality_status = "failed"
         blocks.append("请先处理质检异常或未完成的检查")
     elif report["warnings"] and not report.get("confirmed_at"):
+        quality_status = "pending"
         blocks.append("请逐项复核质检提示并填写理由")
+    else:
+        quality_status = "passed"
     info = None if not report else {k: report[k] for k in ("errors", "warnings", "checked_at", "confirmed_at")}
     cues, caption_source = media.captions(timeline)
     metrics = report["metrics"] if report else {}
@@ -155,7 +160,7 @@ def _check(row):
                   pending=pending, sign_id=sign["id"] if sign else None, signed_at=sign["signed_at"] if sign else None,
                   quality=info, profiles=media.PROFILES, stems=media.groups(timeline), caption_source=caption_source,
                   cue_count=len(cues), sound=metrics.get("has_audio", bool(timeline.get("audio"))),
-                  blockers=blocks, proof=proof)
+                  blockers=blocks, proof=proof, quality_status=quality_status)
     return status, source, timeline, params, metrics, state, before
 
 
@@ -164,7 +169,8 @@ def desk(row):
         status = _check(row)[0]
     except CompositionConflict as exc:
         status = dict(composition_id=row["id"], project_id=row["project_id"], episode_id=row["episode_id"],
-                      sha256=row["sha256"], blockers=[str(exc)], profiles=media.PROFILES, stems={})
+                      sha256=row["sha256"], blockers=[str(exc)], profiles=media.PROFILES, stems={},
+                      quality_status="unavailable")
     return {**status, "history": [_record(p) for p in deliveries.history(row["project_id"], row["episode_id"])]}
 
 

@@ -6,6 +6,7 @@ import { shotReference } from './writing-shot-jobs.js';
 // 阅读游标与批量勾选相互独立。只保存当前用户在当前集最后看过的镜头 ID。
 let bookmark;
 const code = n => String(n).padStart(2, '0');
+const shotCode = seq => String(seq).padStart(3, '0');
 const clock = ms => code(Math.floor(ms / 60000)) + ':' + code(Math.floor(ms / 1000) % 60)
   + '.' + String(ms % 1000).padStart(3, '0');
 
@@ -16,7 +17,7 @@ export function cutReader(shots) {
     <div class="cs-seek" data-fluid-picks>
       <button type="button" data-cs-step="-1" aria-label="定位上一镜">${arrow}</button>
       <select aria-label="跳到指定镜头" class="ctl cs-address">${shots.map(s =>
-        `<option value="${s.id}">${code(s.seq)} · ${esc(s.summary || '未命名')}</option>`).join('')}</select>
+        `<option value="${s.id}">${shotCode(s.seq)} · ${esc(s.summary || '未命名')}</option>`).join('')}</select>
       <button type="button" data-cs-step="1" aria-label="定位下一镜">${arrow}</button>
     </div>
     <div class="cs-cuts" role="group" aria-label="按脚本时长定位"></div>
@@ -62,7 +63,7 @@ export function bindCutReader(root, { shots, episodeId, project }, signal) {
       const ref = shotReference(shot);
       const details = [shot.shot_size, shot.camera_move, clipSeconds(shot.duration * 1000)];
       preview.innerHTML = `<div class="cs-still">
-        <span class="cs-mark">${code(shot.seq)} · ${ref.url ? ref.label + '参考' : '未设参考帧'}</span>
+        <span class="cs-mark">${shotCode(shot.seq)} · ${ref.url ? ref.label + '参考' : '未设参考帧'}</span>
         <strong>${esc(shot.summary || '未命名镜头')}</strong>
       </div>
       <div class="cs-data">
@@ -90,7 +91,7 @@ export function bindCutReader(root, { shots, episodeId, project }, signal) {
         cuts.innerHTML = slice.map(i => {
           const s = shots[i];
           const name = esc(`第 ${s.seq} 镜 · ${s.summary || '未命名'} · ${clock(starts[i])}`);
-          return `<button type="button" data-cs-index="${i}" title="${name}" aria-label="${name}">${code(s.seq)}</button>`;
+          return `<button type="button" data-cs-index="${i}" title="${name}" aria-label="${name}">${shotCode(s.seq)}</button>`;
         }).join('');
         Array.from(cuts.children).forEach((btn, j) => {
           const i = slice[j];

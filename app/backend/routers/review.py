@@ -13,7 +13,7 @@ import services
 from db import transaction
 from deps import require_permission
 from models import (AgentActionQueueOut, AgentStepReviewOut, JobChecklistOut,
-                    JobReviewBatchOut, JobReviewOut, ReviewBatchIn,
+                    JobReviewBatchOut, JobReviewOut, JobReviewQueueItem, ReviewBatchIn,
                     ReviewCheckIn, ReviewGateOut, ReviewQueueItem, ReviewSignIn,
                     ReviewIssueIn, ReviewIssueUpdate, ReviewIssuesOut, ReviewWorkOut)
 from repositories.agents import agent_runs
@@ -90,13 +90,13 @@ def _job(job_id: int, user, need: str = "read"):
     return row
 
 
-@router.get("/projects/{project_id}/job-reviews", response_model=list[JobReviewOut])
+@router.get("/projects/{project_id}/job-reviews", response_model=list[JobReviewQueueItem])
 def job_review_queue(project_id: int,
                      user=Depends(require_permission("review:read"))
-                     ) -> list[JobReviewOut]:
+                     ) -> list[JobReviewQueueItem]:
     """这个项目里可以被人审的产物：已成功的图像／视频作业，带最新签字。"""
     access.ensure(user, project_id, "read")
-    return [JobReviewOut(**row) for row in services.job_review_queue(project_id)]
+    return [JobReviewQueueItem(**row) for row in services.job_review_queue(project_id)]
 
 
 @router.get("/jobs/{job_id}/review", response_model=JobReviewOut)

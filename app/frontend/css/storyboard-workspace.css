@@ -1,4 +1,27 @@
 /* 分镜以可用栏宽为准。打开剧本时让出分集列，关闭后恢复原定位。 */
+.writing-start > .card { max-width:640px; margin:24px auto }
+.writing-start .card-body .row { max-width:430px; margin:8px auto; flex-wrap:wrap }
+.writing-start #ep-title { min-width:0; flex-basis:140px }
+.writing-start :is(#ep-title,#ep-create,#doc-import) { min-height:42px }
+.storyboard-view #shot-episodes [data-pick] { display:flex; flex-wrap:wrap; gap:5px; align-items:center }
+.storyboard-view .shot-episode-title { flex:1 1 100%; min-width:0; overflow-wrap:anywhere }
+.storyboard-view .shot-episode-tools { margin-inline-start:auto; white-space:nowrap }
+.storyboard-view #ep-title { min-width:0 }
+.storyboard-view .shot-copy .shot-prompt { white-space:normal; overflow-wrap:anywhere; max-width:100% }
+#shots-split .sb-view-toggle .btn[aria-pressed=true], #shots-split #shot-episodes .t.on {
+  background:var(--take-tint); color:var(--take-signal); border-color:transparent; box-shadow:inset 0 -2px currentColor;
+}
+@container shot-list (min-width:791px) {
+  .prep-page .shot-commands:has(.prep-watch) { min-width:216px }
+  .prep-page .shot-commands .shot-actions .btn.sm { padding-inline:7px }
+}
+@container shot-list (max-width:790px) {
+  .prep-page .shot-commands .prep-watch { float:none; margin-bottom:5px }
+}
+@media(max-width:480px) {
+  .writing-start #ep-create { flex:1 0 auto }
+  .writing-start .empty { padding:20px 16px }
+}
 @media (min-width:981px) {
   .storyboard-view #shots-split:has(#shot-work-wrap.has-ref) { grid-template-columns:minmax(0,1fr) }
   .storyboard-view #shots-split:has(#shot-work-wrap.has-ref) > :is(.cs-wing,#shot-episodes,.lib-fold) { display:none }

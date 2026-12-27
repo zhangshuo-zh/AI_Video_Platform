@@ -78,7 +78,7 @@ export function reviewNavigator() {
   </nav>`;
 }
 
-export function reviewDesk(queue, selected, bulk) {
+export function reviewDesk(queue, selected, bulk, mapOnly = false) {
   const current = queue.find(q => q.job_id === selected);
   const episode = current?.episode_id || store.currentEpisodeId;
 
@@ -95,12 +95,20 @@ export function reviewDesk(queue, selected, bulk) {
       <p class="hint" data-rv-empty hidden>没有匹配的产物</p>
     </aside>
     <div class="rv-work">
-      <div class="rv-context"><span>${current ? esc(reviewWhere(current)) + ' · ' : ''}项目共 ${queue.length} 条
+      <div class="rv-context"><span>${current ? esc(reviewWhere(current)) + ' · ' : ''}${mapOnly ? '地图待审' : '项目共'} ${queue.length} 条
         · ${queue.filter(needsSign).length} 待签 · <span data-rv-todo></span> 个问题未解决</span>
         ${issueWorkButton(episode, 'review-issue-work')}</div>
       ${selected ? `<div id="job-review-detail">${skeleton(3, 'text')}</div>` :
         '<div class="card card-body">还没有可审的产物。生成关键帧或视频后，在这里核对和签字。</div>'}
     </div></div>`;
+}
+
+// 入口重置先于空态与错误分支。「查看全部」不能恢复上一轮的搜索或仅本集限制。
+export function prepareReviewRail(mapOnly, opening) {
+  const position = localPosition('review');
+  if (mapOnly !== !!position.mapOnly || (mapOnly && opening)) {
+    Object.assign(position, {mapOnly, type:'', here:false, search:'', filter:0, job:null, top:null, page:0});
+  }
 }
 
 export function bindReviewRail(root, queue, picked, selected, badge) {

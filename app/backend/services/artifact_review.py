@@ -21,6 +21,7 @@ from .artifact_state import (
 from .errors import ARTIFACT_ANCHOR, JobInvalid, ReviewNotReviewable
 from .jobs import job_source_stale
 from .review import _review_signature_view
+from .workbench import WORKBENCH_ARTIFACT_WINDOW
 
 
 def job_review_state(job, can_sign: bool = False, *,
@@ -82,6 +83,9 @@ def job_review_queue(project_id: int) -> list[dict]:
     rows = reviews.job_queue(project_id)
     states = load_artifact_states(rows, project_id=project_id)
     views = {row["job_id"]: _review_view(row, states[row["job_id"]]) for row in rows}
+    # 与地图使用同一可审作业顺序。窗口外的历史留在完整队列，单件签字不等于整条已签。
+    for index, (job_id, view) in enumerate(views.items()):
+        view["map_pending"] = index < WORKBENCH_ARTIFACT_WINDOW and states[job_id].whole_sign is None
     if views and pilots.enabled("review_issues"):
         for item in review_issues.pending_by_media(project_id):
             v = views.get(item["job_id"])

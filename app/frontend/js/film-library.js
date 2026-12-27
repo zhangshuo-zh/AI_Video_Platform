@@ -114,7 +114,7 @@ export function releasePanel(d, review) {
       ${check ? '<button class="btn xs" type="button" data-fc-check>核对本版</button>' : ''}</header>
     <div role="status" data-fc-proof>${next}</div>
     <div class="fc-foot">${captions} · 下载不改变签字状态</div>
-    ${store.can('project:read') ? '<button class="btn xs ghost" data-project-delivery>查看项目交付进度</button>' : ''}
+    ${store.can('project:read') ? '<button class="btn xs ghost" data-project-delivery>查看项目签字进度</button>' : ''}
   </section>`;
 }
 

@@ -1,4 +1,7 @@
 /* 审核播放器由试点和经典入口共用。以播放器实际宽度排按钮，兼容左侧队列和右侧签字清单。 */
+.bar.review-map-scope { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:12px }
+.review-map-scope .btn { margin-inline-start:auto; min-height:38px }
+.rv-rail .rv-job[data-current] { background:var(--take-tint); color:var(--take-signal); border-color:var(--take-signal) }
 #job-review-detail .rv-stage [hidden] { display:none!important }
 #job-review-detail .rv-stage.cr-layout { gap:var(--prep-gap,16px); grid-template-columns:minmax(0,1fr) clamp(286px,22vw,395px) }
 #job-review-detail .rv-viewer.cr-preview { position:static }
@@ -45,8 +48,17 @@
 .rv-stage [data-rv-message]:empty, .rv-stage [data-rv-b-meta]:empty, .rv-stage [data-rv-range]:empty { display:none }
 .rv-stage.rv-editing [data-rv-other], .rv-stage.rv-editing [data-rv-b-meta], .rv-stage.rv-editing [data-rv-wipe], .rv-stage.rv-editing .rv-wipe::after { display:none }
 .rv-stage.rv-editing .rv-viewer .rv-pair { grid-template-columns:minmax(0,1fr) }
+#job-review-detail .rv-stage :is([data-rv-to-check],[data-rv-to-screen]) { display:none }
 @media(max-width:1130px) {
   #job-review-detail .rv-stage.cr-layout { grid-template-columns:minmax(0,1fr) }
+  #job-review-detail .rv-stage:not(.rv-editing) :is([data-rv-to-check],[data-rv-to-screen]) {
+    display:inline-flex; min-height:42px; color:var(--take-signal); background:var(--take-tint); margin-inline-start:auto;
+  }
+  #job-review-detail .rv-check { overflow:visible; scroll-margin-top:76px }
+  #job-review-detail .rv-check > header { position:sticky; top:62px; padding-block:4px; z-index:2; background:var(--panel) }
+  #job-review-detail .rv-check [data-rv-unchecked] { scroll-margin-top:162px }
+  #job-review-detail .rv-check [data-rv-unchecked]:focus { outline:2px solid var(--take-signal); outline-offset:2px }
+  .rv-stage [data-rv-screen] { scroll-margin-top:76px }
 }
 @container rv-viewer (max-width:520px) {
   .rv-stage .rv-frames { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,106px) minmax(0,77px) }

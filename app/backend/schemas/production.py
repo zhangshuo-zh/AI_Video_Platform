@@ -34,6 +34,10 @@ class ProductionEpisodeBrief(BaseModel):
     delivered: bool = False
     delivery_mode: Literal["standard", "animatic"] = "standard"
     preview_confirmed: bool = False
+    target_version: int = 0
+    target_composition_id: int | None = None
+    quality_status: Literal["unavailable", "unchecked", "stale", "failed", "pending", "passed"] = "unavailable"
+    package_revision: int | None = None
 
 
 
@@ -79,6 +83,7 @@ class EpisodeStageNumbers(StageNumbers):
     episode_id: int
     status: str
     note: str
+    entry: ProductionEntry
 
 
 class ProjectStage(StageNumbers):
@@ -129,7 +134,7 @@ class ProductionShotTask(BaseModel):
 
 class ProductionHandoff(BaseModel):
     """逐镜任务之外的具体落点。仅供导航，写入及预检仍在目标模块。"""
-    kind: Literal["script", "parse", "storyboard", "video", "running", "attention", "audio", "audio_running",
+    kind: Literal["script", "novel", "parse", "storyboard", "video", "running", "attention", "audio", "audio_running",
                   "compose", "composing", "diagnose", "quality", "sign", "returned", "delivered"]
     note: str
     attention_kind: Literal["billing", "result"] | None = None
@@ -137,6 +142,7 @@ class ProductionHandoff(BaseModel):
     seq: int | None = None
     job_id: int | None = None
     composition_id: int | None = None
+    package_revision: int | None = None
     mode: Literal["standard", "animatic"] | None = None
     audio_kind: Literal["dialogue", "narration", "music", "sfx"] | None = None
 

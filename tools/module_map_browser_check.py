@@ -208,7 +208,7 @@ def inspect(c, token, data, folder):
         "签字交付按集加总",
         f"""q('{row} .map-delivered').innerText.includes('2 / 3 集') &&
         Math.abs(parseFloat(q('{row} .pc-bar i').style.width)-200/3)<.01 &&
-        q('[data-map-delivered]').innerText.includes('2 / 16 集')""",
+        q('[data-map-delivered]').innerText.includes('目标版已签 2 / 16 集')""",
     )
     test(
         "交付与制作阶段独立",
@@ -218,7 +218,7 @@ def inspect(c, token, data, folder):
     test(
         "重试链去重和跨项目异常",
         f"""q('[data-map-critical] b').textContent==='3 组 · 2 个项目'&&
-        q('{failed} b')?.textContent==='1'&&q('{current} b')?.textContent==='2'&&
+        q('{failed} b')?.textContent==='1'&&q('{current} b')?.textContent==='2'&&q('{current}').dataset.mapAmount==='2'&&
         !q('[data-map-owner="{data["recovered"]}"][data-map-task=failed]') &&
         q('[data-map-task=attention]').closest('[data-map-priority]').dataset.mapPriority==='0'""",
     )
@@ -302,10 +302,10 @@ def inspect(c, token, data, folder):
     screen.size(c, 1440, 900)
     js("window.scrollTo(0,0)")
     click(".map-pulse [data-go=monitor]")
-    test("进入独立运行监控", "location.hash==='#monitor' && !!q('[data-total]')")
+    test("进入独立平台监控", "location.hash==='#monitor' && !!q('[data-total]')")
     home()
     click(".gen-alerts [data-monitor-target]")
-    test("离线告警打开运行监控", "location.hash==='#monitor' && !!q('[data-total]')")
+    test("离线告警打开平台监控", "location.hash==='#monitor' && !!q('[data-total]')")
     home()
     click("[data-map-queue]:not([data-map-queue=queued])")
     test(

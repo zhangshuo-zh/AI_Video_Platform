@@ -23,7 +23,9 @@ import { mountPipelineEditor, pipelineDialog } from '../workspace/pipeline-edito
 import { bindFlowMap, flowMap, revealMapSelection } from '../workspace/pipeline-map.js';
 import { bindSeasonBoard, seasonBoard, setupSeasonPicker } from '../workspace/pipeline-season.js';
 import { api } from '../api.js';
-import { store } from '../store.js';
+import { MODULES } from '../modules.js';
+import { store, watchWorker } from '../store.js';
+import { projectLabel } from '../project-label.js';
 import { currentSubTab } from '../navstate.js';
 import { openModelTarget } from '../workspace/model-links.js';
 import { agoText, bindModalDismiss, bindSubChips, confirmDanger, errorBox, escapeHtml, formatMoney, run, subChipRow } from '../util.js';
@@ -31,7 +33,7 @@ import { publicStatus } from '../validation.js';
 import { bindPreflightLinks, gotoEntry } from '../goto.js';
 import { diagnosisHtml } from './diagnosis.js';
 
-const TABS = ['运行监控', '产线模板', '整季排产'];
+const TABS = MODULES.find(m => m.id === 'pipeline').subs;
 // 与后端 pipeline.RUN_STATUS_LABELS／NODE_STATUS_LABELS 同一套词，这里只决定颜色
 const RUN_TONE = {
   running: 'blue', waiting_review: 'amber', attention: 'amber', paused: 'amber',
@@ -79,7 +81,7 @@ function eventLabel(eventType) {
 let openRunId = null;
 let notice = '';
 let noticeKey = '';
-// 整季页的 worker 表默认只列在线进程（与模型中心·运行监控同一档行为）。
+// 整季页的 worker 表默认只列在线进程（与模型中心·进程验证同一档行为）。
 // 视图状态、不进地址栏也不进库，但必须活过轮询重绘，否则刚点开就被折回去。
 let showWorkerHistory = false;
 
@@ -330,10 +332,8 @@ export function money(cost) {
   return codes.map((c) => formatMoney(by[c], c)).join(' + ');
 }
 
-function workerPanel() {
-  const w = store.worker;
-  const unknown = !w || !!store.workerError;
-  const state = unknown ? 'unknown' : w.online ? 'online' : 'offline';
+function workerContent(w) {
+  const unknown = !w;
   const workers = w?.workers || [];
   const byRes = w?.queue?.by_resource || {};
   const resChips = Object.keys(RES_LABEL).map((key) => {
@@ -368,8 +368,7 @@ function workerPanel() {
         : '<span class="t-desc">空闲</span>'}</td>
     </tr>`;
   }).join('');
-  return `<div class="card season-workers" data-worker-state="${state}">
-    <div class="card-head"><h2>${unknown ? '执行状态待确认' : w.online ? '执行器在线' : '队列等待执行器'}</h2>
+  return `<div class="card-head"><h2>${unknown ? '执行状态待确认' : w.online ? '执行器在线' : '队列等待执行器'}</h2>
       <span class="sub">${unknown ? '暂时无法确认本机 Worker 状态，请刷新重试。'
         : w.online ? '本机 Worker 可领取作业，实际并发受各类槽位和全局上限约束。'
         : '本机 Worker 离线，队列不会自动推进。数据同步只负责更新页面。'}</span>
@@ -388,8 +387,41 @@ function workerPanel() {
           <span class="t-desc">离线进程不领取任务，记录保留 7 天后自动清理。每行单独显示该进程的并发上限和当前任务。</span>
         </div>` : ''}` : ''}
       ${!w.online ? '<p class="hint">准备执行时，在项目终端运行 <code>./run.sh worker</code>，然后刷新状态。</p>' : ''}
-    </div>`}
-  </div>`;
+    </div>`}`;
+}
+
+function bindSeasonWorker(panel, signal) {
+  if (!panel) return;
+  let previous;
+  function sync() {
+    const w = store.confirmedWorker;
+    const html = workerContent(w);
+    if (html === previous) return;
+    previous = html;
+    const focus = panel.contains(document.activeElement) ? document.activeElement : null;
+    const left = panel.querySelector('.table-wrap')?.scrollLeft;
+    panel.dataset.workerState = !w ? 'unknown' : w.online ? 'online' : 'offline';
+    panel.innerHTML = html;
+    const table = panel.querySelector('.table-wrap');
+    if (table && left) table.scrollLeft = left;
+    if (focus) {
+      const target = [...panel.querySelectorAll('button')].find(btn =>
+        btn.id === focus.id && btn.dataset.goJob === focus.dataset.goJob);
+      (target || panel.querySelector('#sp-status-refresh')).focus({ preventScroll: true });
+    }
+  }
+  panel.addEventListener('click', event => {
+    const btn = event.target.closest('button');
+    if (!btn) return;
+    if (btn.id === 'sp-status-refresh') store.loadWorker({ signal });
+    if (btn.id === 'sp-worker-history') {
+      showWorkerHistory = !showWorkerHistory;
+      sync();
+    }
+    if (btn.dataset.goJob) gotoEntry({ module: 'generate', sub: 0, job_id: Number(btn.dataset.goJob) });
+  }, { signal });
+  watchWorker(signal, sync);
+  sync();
 }
 
 function seasonModal(templates, episodes) {
@@ -440,14 +472,8 @@ function bindSeasons(root, refresh, signal) {
   const pid = store.currentId, uid = store.user?.id;
   const board = root.querySelector('[data-season-board]');
   if (board) bindSeasonBoard(board, position, signal, money);
-  root.querySelectorAll('[data-go-job]').forEach((btn) => {
-    btn.addEventListener('click', () => gotoEntry({ module: 'generate', sub: 0, job_id: Number(btn.dataset.goJob) }));
-  });
+  bindSeasonWorker(root.querySelector('.season-workers'), signal);
   root.querySelector('[data-season-monitor]')?.addEventListener('click', () => gotoEntry({ module: 'monitor' }));
-  root.querySelector('#sp-worker-history')?.addEventListener('click', () => {
-    showWorkerHistory = !showWorkerHistory;
-    refresh();
-  });
   const modal = root.querySelector('#season-modal');
   if (!modal) return;
   const current = () => !signal?.aborted && modal.isConnected && store.currentId === pid && store.user?.id === uid;
@@ -536,22 +562,17 @@ export default {
     const tab = currentSubTab('pipeline', TABS);
     const key = `${project.id}:${tab}`;
     if (noticeKey !== key) { notice = ''; noticeKey = ''; }
-    const HEAD_DESC = [
-      '单集运行',
-      '产线模板',
-      '整季排产',
-    ];
     const modern = useDesk(), position = deskState();
     const switcher = tab === 2 ? '' : `<button type="button" class="btn sm" data-pl-layout>${modern ? '切回列表' : '流程工作区'}</button>`;
     let creationReady = store.can('job:submit') && store.can('doc:read');
     const heading = () => modern ? `<div class="page-head">
-        <h1>产线中心</h1><p>${escapeHtml(project.name)}</p>
+        <h1>产线中心</h1><p>${escapeHtml(projectLabel(project, store.projects))}</p>
         ${sectionTabs('产线视图', TABS, tab)}
         <div class="right">${switcher}<span class="sse-live-badge" id="pl-sse-badge"><span class="sse-dot"></span> 正在连接</span>
           ${tab === 0 && creationReady ? '<button class="btn primary" data-new-run>编排运行</button>' : ''}</div>
       </div>` : `<div class="page-head">
         <h1>产线中心</h1>
-        <p>${HEAD_DESC[tab] || HEAD_DESC[0]} · ${escapeHtml(project.name)}</p>
+        <p>${TABS[tab] || TABS[0]} · ${escapeHtml(projectLabel(project, store.projects))}</p>
         <div class="u-gap-6 row">${subChipRow(TABS, tab)}${switcher}
           <span class="sse-live-badge" id="pl-sse-badge"><span class="sse-dot"></span> 实时待命</span>
         </div>
@@ -587,7 +608,7 @@ export default {
           <div class="t-bad" data-season-stale role="status" hidden>同步暂时中断，保留上次读取结果。稍后将自动重试。</div>
           <div data-season-content>${seasonBoard(list, position, money)}</div>
         </div>`}
-        ${workerPanel()}
+        <div class="card season-workers"></div>
         ${!err && !setupError && canSubmit ? seasonModal(templates.filter((t) => t.enabled !== false), episodes) : ''}
       </section>`;
     }
@@ -755,7 +776,6 @@ export default {
       refresh();
     });
     bindSubChips(root, sub => gotoEntry({ module: 'pipeline', sub }));
-    root.querySelector('#sp-status-refresh')?.addEventListener('click', refresh);
     root.querySelector('[data-view-templates]')?.addEventListener('click', () => gotoEntry({ module: 'pipeline', sub: 1 }));
 
     const sseBadge = root.querySelector('#pl-sse-badge');

@@ -1,7 +1,7 @@
 /** 全站只读概况。使用现有鉴权接口，进入页面不会触发实例探测。 */
 import { openModelTarget, takeMonitorInstance } from '../workspace/model-links.js';
 import { api } from '../api.js';
-import { store } from '../store.js';
+import { store, watchWorker } from '../store.js';
 import { escapeHtml as esc } from '../util.js';
 import { showInstances } from './models/instances.js';
 import { gotoEntry } from '../goto.js';
@@ -76,10 +76,10 @@ export default {
     const training=origin?.id==='models' && this.back.sub===4;
     const queueLinks = jobs ? button('jobs','生成中心') + (store.currentId && !run ? button('pipeline','项目产线') : '') : '';
     return `<section class="view on run-page">
-      <div class="page-head"><h1>运行监控</h1><p>资源与队列每 5 秒${jobs || admin ? ' · 其余每 30 秒' : ''} · 资源采样 <span id="run-time">等待更新</span></p>
+      <div class="page-head"><h1>平台监控</h1><p>资源与队列每 5 秒${jobs || admin ? ' · 其余每 30 秒' : ''} · 资源采样 <span id="run-time">等待更新</span></p>
         <div class="right">${origin ? button('back', run ? '返回产线 #' + run.id : agent ? '返回智能体 #' + this.back.param
           : training?'返回训练中心':origin.id==='models'&&this.back.sub===5?'返回存储管理':'返回' + origin.label) : ''}
-          ${button('refresh','刷新')}${admin ? button('operations','进程与日志') : ''}</div></div>
+          ${button('refresh','刷新')}${admin ? button('operations','进程验证') : ''}</div></div>
       <div data-overview>${overview(null)}</div>
       <nav class="run-jumps" aria-label="监控分区">
         <button type="button" data-jump="hardware">资源</button>
@@ -118,7 +118,6 @@ export default {
       hardware: [opts => api.systemResources(opts), (_,data) => plot(data)],
       workers: [async (opts, manual) => {
         const w = await store.loadWorker({ ...opts, maxAge:manual ? 0 : 1500 });
-        if (active() && !opts.signal.aborted) window.dispatchEvent(new Event('app:worker'));
         if (store.workerError || !w) throw new Error('未取得进程状态');
         return w;
       }, (el,w) => {
@@ -156,6 +155,27 @@ export default {
         time.classList.toggle('t-warn',failed);
       }
     }
+    function showFailure(el) {
+      const key = el.dataset.sample;
+      el.dataset.error = 'true';
+      write(el, `<p>读取失败，将自动重试。</p>${button('retry','重试')}`);
+      if (key === 'hardware') host.querySelector('#run-time').textContent = '采样中断';
+      if (key === 'workers') {
+        write(summary, overview(null, permissions, true));
+        write(issues, '<p class="run-caution">暂时无法获取告警，请重试任务队列。</p>');
+      }
+      stamp(el,true);
+    }
+    // 顶栏或队列抽屉单独刷新时，同步使用最新结果；本页发起的读取仍由 read 完成。
+    watchWorker(signal, () => {
+      if (!active() || pending.has('workers')) return;
+      const el = host.querySelector('[data-sample=workers]');
+      const w = store.confirmedWorker;
+      if (!w) return showFailure(el);
+      readers.workers[1](el,w);
+      stamp(el);
+      delete el.dataset.error;
+    });
     async function read(el, manual) {
       const key = el.dataset.sample;
       if (pending.has(key)) return;
@@ -170,15 +190,7 @@ export default {
         stamp(el);
         delete el.dataset.error;
       } catch {
-        if (!valid()) return;
-        el.dataset.error = 'true';
-        write(el, `<p>读取失败，将自动重试。</p>${button('retry','重试')}`);
-        if (key === 'hardware') host.querySelector('#run-time').textContent = '采样中断';
-        if (key === 'workers') {
-          write(summary, overview(null, permissions, true));
-          write(issues, '<p class="run-caution">暂时无法获取告警，请重试任务队列。</p>');
-        }
-        stamp(el,true);
+        if (valid()) showFailure(el);
       } finally {
         if (pending.get(key) === controller) pending.delete(key);
         if (!pending.size && active()) refresh.removeAttribute('aria-busy');

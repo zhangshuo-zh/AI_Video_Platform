@@ -45,7 +45,7 @@ function view(rows, { cursor, filter, open, failures, loading, episode, showMine
   groups.get('assets')?.sort(bySeq);
   const resume = taskAtCursor(selected.filter(r => r.task).sort(bySeq).map(r => r.task), cursor);
   const next = resume && selected.find(r => r.task === resume);
-  const title = lead?.lane === 'done' ? '交付版' : lead?.lane === 'wait' ? '等待完成' : lead?.lane === 'optional' ? '可稍后完善' : '建议先做';
+  const title = lead?.lane === 'wait' ? '等待完成' : lead?.lane === 'optional' ? '可稍后完善' : '建议先做';
   const message = loading ? '正在汇总本集待办…' : failures.length ? '部分进度未能读取，请刷新。'
     : filter === 'all' ? '当前没有可见的待办。可查看各阶段进度或刷新待办。' : '这个筛选下暂无任务，请切换到全部。';
   return `<div class="pt-filters" role="group" aria-label="筛选制作待办">
@@ -58,11 +58,11 @@ function view(rows, { cursor, filter, open, failures, loading, episode, showMine
     <button type="button" class="btn xs" data-plan-refresh>刷新待办</button></div>
     ${failures.length ? `<p role="alert" class="bar warn">${esc(failures.join('、'))}未能读取，当前仅显示已核实的任务。请刷新待办。</p>` : ''}
     ${lead ? `<div class="pt-lead" data-lead="${lead.group}"><div class="pb-task-copy">
-        <span>${lead.lane === 'done' ? '本集交付' : title + ' · ' + esc(lead.category)}</span><b>${esc(lead.title)}</b><span>${esc(lead.note)}</span></div>
+        <span>${lead.lane === 'done' ? '目标版已签' : title + ' · ' + esc(lead.category)}</span><b>${esc(lead.title)}</b><span>${esc(lead.note)}</span></div>
         ${button(lead, lead.action, lead.lane === 'done' ? 'data-plan-start data-plan-delivery' : 'data-plan-start', true)}</div>` : `<p class="hint">${message}</p>`}
     ${next || (delivered && lead !== delivered) ? `<div class="pt-resume">
       ${next ? button(next, `继续${next.category} · 第 ${resume.seq} 镜`, 'data-task-resume') : ''}
-      ${delivered && lead !== delivered ? button(delivered, delivered.note + ' · 查看交付版', 'data-plan-delivery') : ''}</div>` : ''}
+      ${delivered && lead !== delivered ? button(delivered, delivered.note + ' · ' + delivered.action, 'data-plan-delivery') : ''}</div>` : ''}
     ${[...groups].map(([group, list]) => `<details class="pb-shot-task-group" data-task-group="${group}"
       ${open.has(group) ? 'open' : ''}><summary>${list.every(r => r.lane === 'optional') ? '可选补素材' : esc(list[0].category)} · ${list.length} ${list[0].task ? '镜' : '项'}</summary>
       <ul class="pb-tasks flush">${list.map(row => `<li>
