@@ -59,6 +59,10 @@ window.picked = () => qa('[data-bm-pick]:checked').map(r => +r.closest('article'
 """
 
 MUTATIONS = {
+    "pick-redraw": ("views/writing-batch-media.js", "if (picksOnly &&", "if (false &&",
+                    "仅勾选不重建缩略图"),
+    "pick-sync": ("views/writing-batch-media.js", "box.checked = ids.has(Number(box.dataset.bmPick));",
+                  "void ids;", "清空勾选同步可见项"),
     "auto": ("shot-media-plan.js", "entry.choice ?? !warnings.length", "entry.choice ?? true", "重号和偏差须确认"),
     "exclusive": ("shot-media-plan.js", "other.choice = false", "other.choice = true", "重号只能勾选一条"),
     "retry": ("views/writing-batch-media.js", "e.file, e.key,", "e.file, String(Date.now()),", "重试沿用原键"),
@@ -256,6 +260,10 @@ def check(frontend=None, screenshots=None):
         bc.choose_files(c, "#bm-dir", [many])
         wait("qa('.bm-row').length===12", "多页预览")
         click('[data-bm-tab="issues"]')
+        click('[data-seq="2"] [data-bm-pick]')
+        click("#bm-toggle")
+        assert c.eval("""q('#bm-toggle').hidden && document.activeElement===q('[data-bm-tab=issues]')
+            && q('#bm-submit').disabled"""), "仅有待核对项时清空后保留键盘焦点"
         click('[data-bm-page="1"]')
         assert c.eval("document.activeElement.dataset.bmPage==='-1' && qa('.bm-row').length===1")
         click("[data-bm-map]")
@@ -265,6 +273,14 @@ def check(frontend=None, screenshots=None):
                       q('[data-bm-tab=all]').ariaPressed==='true' &&
                       row('远景.mp4').querySelector('input').checked"""), "改派后跟随原文件"
         assert c.eval("picked()") == [1], "重号和偏差须确认"
+        click('[data-seq="2"] [data-bm-pick]')
+        assert c.eval("picked()") == [1, 2], "重号只能勾选一条"
+        click('[data-bm-page="1"]')
+        click('[data-seq="2"] [data-bm-pick]')
+        assert c.eval("picked()") == [2], "重号只能勾选一条"
+        click('[data-bm-page="-1"]')
+        assert c.eval("""q('#bm-submit').textContent==='确认导入 2 镜' &&
+            !q('[data-seq="2"] :checked') && !uploads.length"""), "重号只能勾选一条"
         click("#bm-close")
         click("#shot-batch-media")
         assert c.eval("!qa('.bm-row').length && !uploads.length")
@@ -289,8 +305,13 @@ def check(frontend=None, screenshots=None):
         click("[data-bm-play]")
         wait("q('#batch-media video')?.readyState>=2", "本机预览")
         click("#bm-close")
+        bc.viewport(c, 390, 760)
+        c.eval("""window.savedImages=qa('.bm-thumb img');window.savedBoxes=qa('[data-bm-pick]');
+            q('#bm-body').scrollTop=125;window.savedTop=q('#bm-body').scrollTop""")
+        assert c.eval("savedTop>0"), "移动端勾选保位须实际发生滚动"
         click("#bm-toggle")
-        assert not c.eval("picked()")
+        assert not c.eval("picked()"), "清空勾选同步可见项"
+        assert c.eval("q('#bm-submit').disabled && q('#bm-toggle').textContent.includes('勾选无异常项')")
         click("#bm-toggle")
         assert c.eval("picked()") == [1]
         pick("Shot002_v1.mp4")
@@ -299,6 +320,11 @@ def check(frontend=None, screenshots=None):
         assert c.eval("picked()") == [1, 2], "重号只能勾选一条"
         assert c.eval("row('Shot002_v2.mp4').querySelector('input').checked"), "重号只能勾选一条"
         pick("第3镜.mp4")
+        assert c.eval("""savedImages.length===5 && savedImages.every((img,i)=>img===qa('.bm-thumb img')[i])
+            && savedBoxes.every((box,i)=>box===qa('[data-bm-pick]')[i])"""), "仅勾选不重建缩略图"
+        assert c.eval("""document.activeElement===row('第3镜.mp4').querySelector('input') &&
+            q('#bm-body').scrollTop===savedTop && q('#bm-submit').textContent==='确认导入 3 镜'"""), "勾选保留焦点与列表位置"
+        bc.viewport(c, 1440, 960)
         c.eval("""row('晚风 & 远景.mp4').querySelector('[data-bm-map]').click();
           const sel = q('[data-bm-target]'); sel.value='4'; sel.dispatchEvent(new Event('change',{bubbles:true}))""")
         assert c.eval("picked()") == [1, 2, 3, 4]
@@ -352,6 +378,11 @@ def check(frontend=None, screenshots=None):
         bc.choose_files(c, "#bm-files", [folder / n for n in names[:2]])
         wait("qa('.bm-row').length===2", "多选已有视频")
         assert c.eval("!picked().length && qa('.bm-row').every(r=>r.innerText.includes('已有视频作业'))")
+        assert c.eval("!visible(q('#bm-toggle')) && q('#bm-submit').disabled")
+        pick(names[0])
+        assert c.eval("visible(q('#bm-toggle')) && q('#bm-submit').textContent==='确认导入 1 镜'")
+        click("#bm-toggle")
+        assert c.eval("!picked().length && !visible(q('#bm-toggle')) && q('#bm-submit').disabled")
         for name in names[:2]:
             pick(name)
         bc.api(f"/api/episodes/{eid}/shots/reorder", token, "PUT",

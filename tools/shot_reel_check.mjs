@@ -1,8 +1,11 @@
 // 直接从项目加载零构建模块。仅内存样例，不打开数据库，不访问接口。
 import assert from 'node:assert/strict';
-import { store } from '../app/frontend/js/store.js';
-import { rememberReel, shotReel } from '../app/frontend/js/shot-reel.js';
-import { checklistHtml } from '../app/frontend/js/views/review-checklist.js';
+
+// store 依赖的编辑会话在模块初始化时绑定 beforeunload。仅为 Node 提供事件目标。
+globalThis.window = new EventTarget();
+const { store } = await import('../app/frontend/js/store.js');
+const { rememberReel, shotReel } = await import('../app/frontend/js/shot-reel.js');
+const { checklistHtml } = await import('../app/frontend/js/views/review-checklist.js');
 
 const shots = Array.from({ length: 55 }, (_, i) => ({ id: 300 + i, seq: 1 + i, summary: '镜头' + i }));
 const entries = shots.map(({ seq }) => ({ seq, result: { job_id: 10 + seq, capability: 'video' },

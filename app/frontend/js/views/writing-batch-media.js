@@ -104,7 +104,7 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
     render();
   };
 
-  function render(note = '', follow = null) {
+  function render(note = '', follow = null, picksOnly = false) {
     const { rows, selected, issues, missing, duplicates, done } = planMedia(shots, entries);
     const failed = rows.filter(r => r.entry.failure).length;
     const reused = rows.filter(r => r.entry.result?.reused).length;
@@ -127,10 +127,23 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
     message.textContent = note || (stale ? '已停止，请核对提示并刷新分镜。' : attempted
       ? `新建 ${done.size - reused} · 复用 ${reused} · 失败 ${failed}，导入后仍须逐镜审核`
       : '确认前仅在本机预览，导入后仍须逐镜审核');
-    pages.hidden = true;
     overview.hidden = !hasFiles || !!player;
     body.inert = !!busy;
     overview.inert = !!busy;
+    const canToggle = !locked && (selected.length || rows.some(r => r.available && !r.entry.failure && !r.warnings.length));
+    const toggleLabel = selected.length ? '清空勾选' : '勾选无异常项';
+    // 勾选不改变分组、排序或分页。仍核对全批（同镜可跨页），原地更新可见项。
+    if (picksOnly && !body.querySelector('[data-bm-target]')) {
+      const ids = new Set(selected.map(r => r.entry.id));
+      for (const box of body.querySelectorAll('[data-bm-pick]')) {
+        box.checked = ids.has(Number(box.dataset.bmPick));
+      }
+      const toggle = q('#bm-toggle');
+      toggle.hidden = !canToggle;
+      toggle.textContent = toggleLabel;
+      return;
+    }
+    pages.hidden = true;
     if (player) return;
     if (!hasFiles) {
       body.innerHTML = `<div class="bm-empty"><strong>按镜号匹配本集视频</strong>
@@ -147,9 +160,7 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
       page = Math.floor(groups[tab].findIndex(r => r.entry === follow) / PAGE_SIZE);
     }
     const list = groups[tab];
-    const canToggle = selected.length || rows.some(r => r.available && !r.entry.failure && !r.warnings.length);
-    const toggle = !locked && canToggle ? `<button type="button" class="btn xs" id="bm-toggle">
-      ${selected.length ? '清空勾选' : '勾选无异常项'}</button>` : '';
+    const toggle = `<button type="button" class="btn xs" id="bm-toggle" ${canToggle ? '' : 'hidden'}>${toggleLabel}</button>`;
     overview.innerHTML = Object.entries(groups).map(([id, group]) =>
       `<button type="button" class="chip ${tab === id ? 'blue' : 'plain'}" data-bm-tab="${id}"
         aria-pressed="${tab === id}">${labels[id]} ${group.length}</button>`).join('') +
@@ -232,8 +243,8 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
       for (const r of rows) {
         if (r.available) r.entry.choice = selected.length || r.entry.failure ? false : null;
       }
-      render();
-      q('#bm-toggle')?.focus();
+      render('', null, true);
+      (q('#bm-toggle:not([hidden])') || q('[data-bm-tab][aria-pressed="true"]'))?.focus({ preventScroll: true });
     }
     if (bmTab || bmPage) {
       tab = bmTab || tab;
@@ -281,7 +292,7 @@ export function bindBatchMedia(root, { project, episode, shots }, refresh) {
     if (bmPick != null) pickMedia(entries, entries[bmPick], event.target.checked);
     else if (bmTarget != null) changeTarget(entries[bmTarget], Number(event.target.value) || null);
     else return;
-    render('', entries[bmTarget]);
+    render('', entries[bmTarget], bmPick != null);
     if (bmPick != null) q(`[data-bm-pick="${bmPick}"]`)?.focus({ preventScroll: true });
     else q(`[data-bm-map="${bmTarget}"]`)?.focus();
   };

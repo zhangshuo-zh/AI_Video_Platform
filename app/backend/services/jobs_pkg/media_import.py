@@ -1,6 +1,7 @@
 """登记镜头原件。上传与解码不占用 SQLite 写锁，发布前重查归属与镜头修订。"""
 import errno
 import hashlib
+import os
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -44,13 +45,17 @@ def _validate(path: Path, ext: str) -> dict:
     if ext == "mp4":
         if info["video_codec"] != "h264" or not 100 <= (info["duration_ms"] or 0) <= 120_000:
             raise HTTPException(422, "请使用 0.1 至 120 秒、H.264 编码的 MP4 视频")
+    # 仅对高清至 UHD 的 H.264 片段增加解码并行度。小片、图片、超大画面及低核设备仍限两线程。
+    pixels = info["width"] * info["height"]
+    threads = 4 if ext == "mp4" and 1280 * 720 <= pixels <= 3840 * 2160 and (os.cpu_count() or 0) >= 4 else 2
     # 仅检查容器不能发现只有头信息或途中损坏的画面。限制到已识别的本地格式，实际解码完整视频流。
+    # null 不输出帧数据。让 communicate 随管道 EOF 唤醒，避免 POSIX 上带超时 wait 的退避轮询。
     try:
         subprocess.run([
             FFMPEG_BIN, "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output",
-            "-protocol_whitelist", "file", "-threads", "2", "-f", demuxer, "-i", str(path),
+            "-protocol_whitelist", "file", "-threads", str(threads), "-f", demuxer, "-i", str(path),
             "-map", "0:v:0", "-f", "null", "-",
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=90)
+        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=90)
     except FileNotFoundError as exc:
         raise HTTPException(503, "服务端未安装 FFmpeg") from exc
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:

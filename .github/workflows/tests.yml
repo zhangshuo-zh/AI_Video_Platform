@@ -384,6 +384,8 @@ jobs:
           node tools/shot_reel_check.mjs
           node tools/shot_filename_check.mjs
           python tools/shot_batch_media_browser_check.py
+          python tools/shot_batch_media_browser_check.py --mutation pick-redraw
+          python tools/shot_batch_media_browser_check.py --mutation pick-sync
           python tools/continuity_browser_check.py
           python tools/stage4_browser_check.py
           python tools/stage4_director_browser_check.py
