@@ -158,9 +158,10 @@ def run(c, token, args):
         )
         reload_page = i > 0 and args.navigation == "reload"
         if reload_page:
-            c.cmd("Page.reload", ignoreCache=True)
+            bc.mc.reload_document(c, "#gen-new")
         else:
             c.cmd("Page.navigate", url=bc.BASE + f"/{search}#generate")
+            bc.mc.wait_document(c, "generate", "#gen-new", previous)
         wait(
             f"performance.timeOrigin>{previous} && location.search==='{search}' && location.hash==='#generate'"
             " && document.readyState==='complete' && qa('#gen-rows [data-job]').length===12 && visible(q('#gen-new'))"

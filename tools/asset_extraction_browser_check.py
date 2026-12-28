@@ -405,7 +405,7 @@ def exercise(frontend=None, old=False, shots=None):
         )
         # 等新文档挂载，旧页的草稿文案在 reload 刚发出时仍可见。
         js("window.previousDraftPage=true")
-        c.cmd("Page.reload", ignoreCache=True)
+        bc.mc.reload_document(c, "#as-item-9", timeout=7)
         test(
             "硬刷新草稿仍在",
             """!window.previousDraftPage && document.readyState==='complete' && window.q &&

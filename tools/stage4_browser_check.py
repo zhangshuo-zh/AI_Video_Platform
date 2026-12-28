@@ -78,8 +78,7 @@ def run(c, token, folder):
     def wait(expr, label, timeout=10):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            value = c.cmd("Runtime.evaluate", expression="Boolean(" + expr + ")", returnByValue=True)
-            if value.get("result", {}).get("value") is True:
+            if c.eval(f"Boolean({expr})") is True:
                 assert c.eval("window.__errs.length===0"), c.eval("window.__errs")
                 return
             time.sleep(.06)
@@ -109,10 +108,10 @@ def run(c, token, folder):
 
         wait("window.lastTrusted===true","真实点击 "+selector)
 
-    def reload():
+    def reload(ready):
         old = c.eval("window.docId")
-        assert old
-        c.cmd("Page.reload", ignoreCache=True)
+        assert old and c.eval("window.__errs.length===0"), c.eval("window.__errs")
+        bc.mc.reload_document(c, ready, timeout=10)
         wait(f"window.docId && docId !== '{old}' && document.readyState==='complete'", "新文档")
 
     def go(fragment):
@@ -182,7 +181,7 @@ def run(c, token, folder):
     wait("loaded()", "分镜两侧实帧")
     click("[data-ct-seen]")
     wait("loaded() && q('#ct-pair').selectedIndex===1", "保存下一组")
-    reload()
+    reload("button[data-continuity]")
     click("[data-continuity]")
     wait("loaded()", "刷新后重新取帧")
     require("刷新续接下一组", c.eval("q('#ct-pair').selectedIndex===1 && q('#ct-status').textContent.includes('1 / 2')"))
@@ -394,7 +393,7 @@ def run(c, token, folder):
     press(c, "ArrowRight")
     require("输入无提交", c.eval("!changes.length && !comparisons.length"))
     require("输入不换镜", c.eval("document.activeElement===q('#sw-review-note')"))
-    reload()
+    reload("#sw-review-note")
     wait("visible(q('#sw-review-note'))", "强制刷新回到待审核版本")
     require("强制刷新恢复意见", c.eval("q('#sw-review-note').value==='只在本标签页'"))
     require("无静默送签", c.eval("!changes.length && !window.__errs.length"))

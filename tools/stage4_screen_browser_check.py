@@ -69,11 +69,8 @@ def run(c, token, screenshots):
     def wait(test, label):
         deadline = time.monotonic() + 7
         while time.monotonic() < deadline:
-            r = c.cmd(
-                "Runtime.evaluate", expression=f"Boolean({test})", returnByValue=True
-            )
-            if r.get("result", {}).get("value") is True:
-                assert not c.eval("window.__errs"), c.eval("window.__errs")
+            if c.eval(f"Boolean({test})") is True:
+                assert c.eval("window.__errs.length===0"), c.eval("window.__errs")
                 print("通过", label, flush=True)
                 return
             time.sleep(0.05)
@@ -101,10 +98,11 @@ def run(c, token, screenshots):
                 nativeVirtualKeyCode=48 + n,
             )
 
-    def reload():
+    def reload(ready):
         instance = c.eval("window.instanceID")
-        assert instance and not c.eval("window.__errs")
-        c.cmd("Page.reload", ignoreCache=True)
+        assert instance and c.eval("window.__errs.length===0"), c.eval("window.__errs")
+        # 只在新文档及对应工作区挂载后检查实例和业务状态。
+        bc.mc.reload_document(c, ready, timeout=7)
         wait(
             f"window.instanceID && instanceID!=='{instance}' && document.readyState==='complete'",
             "文档更新",
@@ -319,7 +317,7 @@ def run(c, token, screenshots):
         "!reviewVideo().seeking && Math.abs(reviewVideo().currentTime-.54)<.01",
         "定位后强制刷新",
     )
-    reload()
+    reload("#sw-review-target video")
     wait(
         "isBlue(reviewVideo()) && q('#sw-review-note')?.value==='蓝片草稿' && Math.abs(reviewVideo().currentTime-.54)<.01 && reviewVideo().paused",
         "刷新还原作业、件号、时间、草稿和暂停状态",
@@ -327,21 +325,21 @@ def run(c, token, screenshots):
     c.cmd("Network.enable")
     c.cmd("Network.setBlockedURLs", urls=[f"*/api/jobs/{job}/artifacts/1*"])
     try:
-        reload()
+        reload("#sw-review-target video")
         wait(
             "reviewVideo()?.error && !reviewVideo().readyState && q('#sw-review-note')?.value==='蓝片草稿'",
             "模拟视频暂时不可用，审核意见仍保留",
         )
     finally:
         c.cmd("Network.setBlockedURLs", urls=[])
-    reload()
+    reload("#sw-review-target video")
     wait(
         "isBlue(reviewVideo()) && Math.abs(reviewVideo().currentTime-.54)<.01 && reviewVideo().paused",
         "网络恢复后继续上次有效位置",
     )
     c.eval("reviewVideo().currentTime=0")
     wait("!reviewVideo().seeking && reviewVideo().currentTime===0", "主动定位片头")
-    reload()
+    reload("#sw-review-target video")
     wait(
         "isBlue(reviewVideo()) && reviewVideo().currentTime===0 && reviewVideo().paused",
         "允许主动回到片头",
@@ -358,7 +356,7 @@ def run(c, token, screenshots):
         "q('#sw-stage-player').currentTime===.42 && !q('#sw-stage-player').seeking",
         "粗剪中断前定位",
     )
-    reload()
+    reload("#sw-stage-player")
     wait(
         "visible(q('#sw-stage-player')) && Math.abs(q('#sw-stage-player').currentTime-.42)<.01 && q('#sw-trim-in-num').value==='240'",
         "粗剪草稿与正式版位置还原",
@@ -418,7 +416,7 @@ def run(c, token, screenshots):
         "PATCH",
         {"trim_out_ms": 1200, "expected_revision": first["revision"]},
     )
-    reload()
+    reload("button[data-continuity]")
     click("[data-continuity]")
     wait(
         """framePair() && q('#ct-status').textContent.includes('素材已变') &&
@@ -449,7 +447,7 @@ def run(c, token, screenshots):
         "framePair() && q('#ct-pair').selectedIndex===1 && q('#ct-status').textContent.includes('请复核')",
         "尚有变化组未复核",
     )
-    reload()
+    reload("button[data-continuity]")
     click("[data-continuity]")
     wait(
         "framePair() && q('#ct-pair').selectedIndex===1 && q('#ct-status').textContent.includes('请复核') && q('#ct-status').textContent.includes('1 / 2')",

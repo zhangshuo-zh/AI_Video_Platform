@@ -257,8 +257,7 @@ def inspect_history(c, token, args, last, old, photos, case):
     click("[data-dh-log]")
     click("[data-dh-log]")
     test("打开记录同步同账号新操作", "q('[data-dh-log-count]').textContent==='1'")
-    old = js("performance.timeOrigin")
-    c.cmd("Page.reload", ignoreCache=True)
+    old = bc.mc.reload_document(c, "[data-dh-log-count]", timeout=12)
     test(
         "重载保留本浏览器记录",
         f"""performance.timeOrigin!=={old} && window.q && q('[data-dh-log-count]')?.textContent==='1'""",

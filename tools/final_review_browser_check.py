@@ -165,8 +165,10 @@ def check(c, token, out=None):
     c.eval("q('#job-review-detail video').currentTime=1.2")
     wait("!q('#job-review-detail video').seeking", "签字后定位")
     click('[data-return-composition]')
-    wait(f"""location.hash==='#composition/0/a{cid}' && !!q('[data-composition-id="{cid}"] [data-export-composition="{cid}"]')
-         && !!q('tr.sel [data-open-comp="{cid}"]')""", "回到原成片版本")
+    export = f'[data-composition-id="{cid}"] [data-export-composition="{cid}"]'
+    original = f"""location.hash==='#composition/0/a{cid}' && !!q('{export}')
+         && !!q('tr.sel [data-open-comp="{cid}"]')"""
+    wait(original, "回到原成片版本")
     wait("Math.abs(q('.cp-video')?.currentTime-1.2)<0.04", "回到原版恢复复核位置")
     data = bc.api(f"/api/compositions/{cid}", token)
     with tempfile.TemporaryDirectory(prefix="fv-final-download-") as folder:
@@ -186,8 +188,9 @@ def check(c, token, out=None):
         mp4, = [p for p in downloaded if p.suffix != ".zip"]
         assert hashlib.sha256(mp4.read_bytes()).hexdigest() == data["sha256"]
         print("通过 · 真浏览器下载工程包与当前版 MP4 字节校验", flush=True)
-    c.cmd("Page.reload", ignoreCache=True)
-    wait(f"""!!q('[data-composition-id="{cid}"] [data-export-composition]')""", "成片链接刷新仍是原版")
+    # 旧页已有同一导出按钮，须等新文档挂载再核对路由、选中行和导出版本。
+    bc.mc.reload_document(c, export, timeout=7)
+    wait(original, "成片链接刷新仍是原版")
     assert not c.eval("window.__errs")
 
 

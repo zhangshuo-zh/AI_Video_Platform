@@ -106,6 +106,16 @@ def ws_recv(s, buf=b""):
     return bytes(frames).decode("utf-8", "replace"), buf[head + ln:], (first_opcode or 1)
 
 
+class CDPError(RuntimeError):
+    """保留协议字段，调用方无需依赖字典的打印顺序来识别导航中断。"""
+
+    def __init__(self, method, error):
+        super().__init__(f"{method}: {error}")
+        self.method = method
+        self.code = error.get("code")
+        self.message = error.get("message")
+
+
 class CDP:
     def __init__(self, url):
         self.s, self.buf = ws_connect(url)
@@ -142,7 +152,7 @@ class CDP:
                 continue
             if msg.get("id") == mine:
                 if "error" in msg:
-                    raise RuntimeError(f"{method}: {msg['error']}")
+                    raise CDPError(method, msg["error"])
                 return msg.get("result", {})
 
     def eval(self, expr):
@@ -224,9 +234,13 @@ def click(cdp, sel):
 
 
 def eval_js(cdp, expr):
-    """把裸表达式包成"取不到就返回 null"的形式：
+    """页面内求值异常返回 ERR: 前缀的诊断串，调用者不能把它当作真值：
     上一轮就是因为在 about:blank 上对 null 取 .value，直接抛 TypeError 把整轮打断。"""
     return cdp.eval(f"(() => {{ try {{ return ({expr}); }} catch (e) {{ return 'ERR:' + e.message; }} }})()")
+
+
+def is_eval_error(value):
+    return isinstance(value, str) and value.startswith("ERR:")
 
 
 def has(cdp, sel):

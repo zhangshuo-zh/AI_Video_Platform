@@ -38,7 +38,7 @@ def exercise(pilot, screenshots, frontend=None):
         js = c.eval
 
         def wait(label, expr):
-            if not bc.wait_for(c, f"Boolean({expr})", timeout=6):
+            if bc.wait_for(c, f"Boolean({expr})", timeout=6) is not True:
                 snap("failure")
                 raise AssertionError((label, js(
                     """[location.hash,innerWidth,window.__errs,document.activeElement?.outerHTML.slice(0,110),
@@ -56,10 +56,16 @@ def exercise(pilot, screenshots, frontend=None):
         def snap(label):
             bc.capture(c, screenshots, ("pilot" if pilot else "classic") + "-" + label)
 
+        def open_project(pid, ready):
+            previous = js("performance.timeOrigin")
+            c.cmd("Page.navigate", url=f"{bc.BASE}/?p={pid}#writing/2")
+            bc.mc.wait_document(c, "writing/2", ready, previous, timeout=6)
+            assert js("location.search") == f"?p={pid}"
+
         def empty_project(title):
             pid = bc.api("/api/projects", token, "POST", {"name": title})["id"]
             bc.api("/api/context", token, "PUT", {"project_id": pid, "episode_id": None})
-            c.cmd("Page.navigate", url=f"{bc.BASE}/?p={pid}#writing/2")
+            open_project(pid, ".writing-start #ep-create")
             wait("空项目", "window.q && visible(q('.writing-start #ep-create'))")
             return f"/api/projects/{pid}"
 
@@ -115,7 +121,7 @@ def exercise(pilot, screenshots, frontend=None):
         review.seed(token, False)
         pid = bc.api("/api/context", token)["project_id"]
         lib.size(c, 1280, 800)
-        c.cmd("Page.navigate", url=f"{bc.BASE}/?p={pid}#writing/2")
+        open_project(pid, "[data-shot-wb]")
         wait("分镜操作与三位镜号", """window.q && q('[data-shot-wb]')?.innerText==='镜头工作台'
             && q('[data-shot-grip]')?.innerText.trim()==='001' && (!q('.cs-address') || q('.cs-address option').textContent.startsWith('001'))""")
         for width, height in [(1280, 800), (1024, 768), (375, 812), (320, 568)]:

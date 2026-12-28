@@ -88,7 +88,7 @@ def run(screens=None, frontend=None, before=False):
     with bc.isolated_browser(SCRIPT, frontend=frontend) as (c, token), closing(c.s):
 
         def verify(label, condition, timeout=2):
-            if not bc.wait_for(c, condition, timeout=timeout):
+            if bc.wait_for(c, f"Boolean({condition})", timeout=timeout) is not True:
                 details = c.eval("""[location.hash,innerWidth,window.__errs,
                   qa('[data-error]').map(el=>el.innerText),q('#view-root')?.innerText.slice(0,160),
                   [document.documentElement,...qa('.topbar-in,.run-page,#right-dock')].map(el=>[el.clientWidth,el.scrollWidth])]""")
@@ -132,12 +132,10 @@ def run(screens=None, frontend=None, before=False):
         verify("宽度偏好独立", "q('#sidebar').offsetWidth===76")
         click("#sidebar-toggle")
         touch.size(c, 1280, 800)
-        c.eval("window.beforeReload=true")
-        c.cmd("Page.reload", ignoreCache=True)
+        bc.mc.reload_document(c, "#doc-text")
         verify(
             "刷新恢复笔记本偏好",
-            """!window.beforeReload && visible(q('#doc-text'))
-          && q('#sidebar').offsetWidth>=196""",
+            "visible(q('#doc-text')) && q('#sidebar').offsetWidth>=196",
             8,
         )
         click("#sidebar-toggle")
@@ -260,11 +258,10 @@ def run(screens=None, frontend=None, before=False):
             path="/",
             httpOnly=True,
         )
-        c.eval("window.beforeReload=true")
-        c.cmd("Page.reload", ignoreCache=True)
+        bc.mc.reload_document(c, "[data-metric]")
         verify(
             "只读权限",
-            """!window.beforeReload && qa('[data-metric]').length===4
+            """qa('[data-metric]').length===4
              && !q('[data-run-link=storage],[data-run-link=operations],.run-engines')
              && !reads.some(([p])=>['/api/engines','/api/system/gc-preview'].includes(p))""",
             8,
@@ -279,11 +276,10 @@ def run(screens=None, frontend=None, before=False):
         users.set_role_permissions(
             role["id"], [p for p in role["permissions"] if p != "job:read"]
         )
-        c.eval("window.beforeReload=true")
-        c.cmd("Page.reload", ignoreCache=True)
+        bc.mc.reload_document(c, "[data-metric]")
         verify(
             "无作业权限仅见概况",
-            "!window.beforeReload && qa('[data-sample]').length===2 && " + READY,
+            "qa('[data-sample]').length===2 && " + READY,
             8,
         )
         click("#queue-toggle")

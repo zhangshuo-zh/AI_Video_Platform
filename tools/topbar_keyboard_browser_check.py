@@ -290,7 +290,7 @@ def run(c, token, screens):
     with get_conn() as conn:
         conn.execute("UPDATE app_user SET must_change_password=1 WHERE id=?", (admin,))
     c.eval("window.forceReloadCheck = true")
-    c.cmd("Page.reload", ignoreCache=True)
+    bc.mc.reload_document(c, "#gate-password:not([hidden]) #gate-old")
     await_true(
         "!window.forceReloadCheck && !document.querySelector('#gate-password')?.hidden && !!document.querySelector('#gate-old')"
     )
@@ -300,7 +300,7 @@ def run(c, token, screens):
     )
     c.cmd("Network.deleteCookies", name="fv_session", url=bc.BASE)
     c.eval("window.forceReloadCheck = true")
-    c.cmd("Page.reload", ignoreCache=True)
+    bc.mc.reload_document(c, "#gate-login:not([hidden]) #gate-user")
     await_true(
         "!window.forceReloadCheck && !!document.querySelector('#gate-user') && !q('#gate').hidden && !q('#gate-login').hidden"
     )

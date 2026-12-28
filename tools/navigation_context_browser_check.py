@@ -181,9 +181,7 @@ def run(c, token):
         && q('#cur-name').textContent==='空白新项目' && q('#cur-episode').textContent==='未选集'
         && q('#ep-pick').disabled && !nav.getParam('assets') && !nav.getShotEntry() && !nav.takeJobPrefill()""")
         and saved(new_pid, None))
-    c.cmd("Page.reload", ignoreCache=True)
-    time.sleep(1)
-    wait("!!q('#btn-new-project')")
+    bc.mc.reload_document(c, "#btn-new-project")
     c.eval("(async()=>{window.store=(await import('/js/store.js')).store;return true})()")
     check("重载仍在新项目且没有旧集", c.eval(f"""store.currentId==={new_pid} && !store.episodes.length
         && store.currentEpisodeId===null && q('#ep-pick').disabled""") and saved(new_pid, None))

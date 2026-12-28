@@ -26,7 +26,7 @@ def run(c, token, output, shell):
     js = c.eval
 
     def wait(expr):
-        assert bc.wait_for(c, expr), (
+        assert bc.wait_for(c, f"Boolean({expr})") is True, (
             expr,
             js("[location.hash,window.__errs,q('#view-root')?.innerText.slice(0,240)]"),
         )
@@ -58,7 +58,7 @@ def run(c, token, output, shell):
 
     bc.viewport(c, 1280, 720)
     c.cmd("Page.navigate", url=bc.BASE + "/#delivery/0")
-    wait(f"q('.ship-desk')?.dataset.episode==='{first}'")
+    wait(f"window.q && q('.ship-desk')?.dataset.episode==='{first}'")
     click("#ep-pick")
     choice = f'#ep-menu [data-id="{second}"]'
     wait("!!q('#ep-menu:not([hidden]) [data-id]')")
@@ -81,13 +81,11 @@ def run(c, token, output, shell):
     wait("!!q('#review-first')")
     address = f"#review/0/adoc-{doc}"
     assert js("location.hash") == address
-    js("window.beforeReload=true")
-    c.cmd("Page.reload")
-    wait("!window.beforeReload && !!q('[data-open-review]')")
+    bc.mc.reload_document(c, f'[data-open-review="{doc}"]', ignore_cache=False)
     opened = bc.wait_for(c, "!!q('#review-first') || location.hash==='#review/0'")
     check(
         "重载审核文档恢复原版",
-        opened
+        opened is True
         and js(f"""location.hash==='{address}' &&
       q('#review-detail h2')?.textContent==='远潮初稿' && q('tr.sel')?.dataset.reviewDoc==='{doc}'"""),
     )

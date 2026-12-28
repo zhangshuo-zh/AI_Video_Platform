@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _harness as H
+import proto_cdp_check as P
 
 
 def _ensure_backend_deps() -> None:
@@ -290,6 +291,8 @@ def main():
     results: list[tuple[str, bool, str]] = []
 
     def check(name, ok, detail=""):
+        if P.is_eval_error(ok):
+            ok, detail = False, ok
         results.append((name, bool(ok), detail))
         print(("  OK  " if ok else "  FAIL") + f" {name}" + (f"  · {detail}" if detail else ""),
               flush=True)
@@ -302,8 +305,6 @@ def main():
             [str(H.backend_python()), "worker.py", "--poll", "0.2"],
             cwd=str(BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         time.sleep(1.2)
-        import proto_cdp_check as P
-
         chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")
         cdp.cmd("Page.addScriptToEvaluateOnNewDocument", source=COLLECT_ERRORS + """
@@ -1485,29 +1486,42 @@ def go(cdp, url):
     cdp.cmd("Page.navigate", url=url)
     if first:
         wait_document(cdp, fragment, ready, 0)
-    previous = cdp.eval("performance.timeOrigin")
-    cdp.cmd("Page.reload", ignoreCache=True)
-    wait_document(cdp, fragment, ready, previous)
+    reload_document(cdp, ready)
+
+
+def reload_document(cdp, ready, *, timeout=8, ignore_cache=True):
+    """只发一次刷新，旧页上已经存在的同名控件不能满足等待。"""
+    fragment, previous = cdp.eval("[location.hash, performance.timeOrigin]")
+    cdp.cmd("Page.reload", ignoreCache=ignore_cache)
+    wait_document(cdp, fragment, ready, previous, timeout=timeout)
+    return previous
 
 
 def wait_document(cdp, fragment, ready, previous, *, timeout=8):
     deadline = time.monotonic() + timeout
+    interruptions = 0
     probe = f"""performance.timeOrigin!=={previous} && document.readyState==='complete'
                 && !!document.querySelector({json.dumps(ready)})"""
     while time.monotonic() < deadline:
         try:
             loaded = cdp.eval(probe)
-        except RuntimeError as exc:
+        except P.CDPError as exc:
             # 强刷切换文档时，旧文档的 Runtime.evaluate 可能被 Chromium 中止。
             # 只重试这一种导航中断，沿用原截止时间，仍须新文档完整通过同一检查。
-            if str(exc) != ("Runtime.evaluate: {'code': -32000, "
-                            "'message': 'Inspected target navigated or closed'}"):
+            if (exc.method, exc.code, exc.message) != (
+                "Runtime.evaluate", -32000, "Inspected target navigated or closed"
+            ):
                 raise
+            interruptions += 1
+            if interruptions == 1:
+                print(f"等待新文档 {fragment} {ready} 时导航中断了就绪探测，继续核验同一次导航", flush=True)
             loaded = False
         if loaded is True:
             return
         time.sleep(0.08)
-    raise AssertionError((fragment, ready, cdp.eval("[location.hash,window.__errs,window.routeLoadErrors,document.body.innerText.slice(0,200)]")))
+    context = cdp.eval("[location.hash,performance.timeOrigin,document.readyState,window.__errs,"
+                       "window.routeLoadErrors,document.body?.innerText.slice(0,200)]")
+    raise AssertionError(("新文档未就绪", fragment, ready, previous, interruptions, context))
 
 
 # 2026-11-12 弹窗语义断言的变异取证（在临时前端副本执行，不改工作区）：

@@ -75,6 +75,8 @@ def capture(c, folder, name, delay=360):
 
 
 def check(name, ok, detail=""):
+    if P.is_eval_error(ok):
+        ok, detail = False, ok
     results.append((name, bool(ok), detail))
     print(("  OK  " if ok else "  FAIL") + f" {name}"
           + (f"  · {detail}" if detail else ""), flush=True)
@@ -210,11 +212,19 @@ def seed(token):
 
 def wait_for(cdp, condition, timeout=5.0):
     deadline = time.monotonic() + timeout
+    error = None
     while time.monotonic() < deadline:
         result = P.eval_js(cdp, condition)
-        if result:
+        # DOM 尚未挂载时表达式可能暂时抛错。诊断串不能让等待提前成功。
+        if P.is_eval_error(result):
+            error = result
+        elif result:
             return result
+        else:
+            error = None
         time.sleep(0.1)
+    if error:
+        raise AssertionError(("页面等待条件求值失败", condition, error))
     return False
 
 
@@ -763,7 +773,7 @@ def main():
         mc.go(cdp, f"{BASE}/#composition")
         click_when_ready(cdp, "[data-new-comp]")
         assert wait_for(cdp, """document.querySelector('#cp-pre')?.textContent.includes('阻塞') &&
-          !document.querySelector('[data-cp-ok]')?.disabled"""), "未收到本集阻塞预检结果"
+          document.querySelector('[data-cp-ok]')?.disabled === false"""), "未收到本集阻塞预检结果"
         check("新建成片弹窗里有合成前检查",
               P.has(cdp, "#cp-pre") and P.eval_js(
                   cdp, "document.querySelector('#cp-pre').textContent.length") > 4,

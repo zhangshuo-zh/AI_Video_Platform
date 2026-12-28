@@ -313,8 +313,7 @@ def exercise(frontend=None, old=False, shots=None):
              sent.filter(([p])=>p==='/api/documents/1/content').length===1 && q('#doc-text').value==='保存时继续写'""",
         )
         test("切页前无异常", "!__errs.length")
-        old_origin = js("performance.timeOrigin")
-        c.cmd("Page.reload", ignoreCache=True)
+        old_origin = bc.mc.reload_document(c, "#doc-text", timeout=12)
         test(
             "刷新恢复草稿",
             f"performance.timeOrigin!=={old_origin} && window.q && q('#doc-text')?.value==='保存时继续写' && !q('#doc-conflict-refresh')",
