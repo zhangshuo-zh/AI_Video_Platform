@@ -166,6 +166,47 @@ def route(c, module, sub):
     time.sleep(0.32)
 
 
+def drag_horizontal(c, start, end, y):
+    # 模拟按住、平拖、停稳、抬手。瞬时发送大幅位移会被浏览器识别为甩动。
+    for i in range(6):
+        c.cmd(
+            "Input.dispatchTouchEvent",
+            type="touchStart" if i == 0 else "touchMove",
+            touchPoints=[{"x": start + (end - start) * i / 5, "y": y, "id": 1}],
+        )
+        time.sleep(.05)
+    time.sleep(.2)
+    c.cmd("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+
+
+def touch_control(c, selector):
+    """滚动结束后由 Chromium 发出一次触屏点按，同时核对真实事件和命中元素。"""
+    point = c.eval("""(async selector=>{
+        const el=q(selector);
+        if(!visible(el)) return null;
+        el.scrollIntoView({block:'nearest',behavior:'instant'});
+        const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+        await frame();
+        await frame();
+        const r=el.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
+        if(!el.contains(document.elementFromPoint(x,y))) return null;
+        window.tapLog=[];
+        for(const type of ['pointerdown','pointerup','click']) {
+            document.addEventListener(type,e=>tapLog.push([type,e.pointerType,e.isTrusted,
+                el.contains(e.target),e.target.tagName,e.clientX,e.clientY]),{once:true,capture:true});
+        }
+        return {x,y};
+    })(""" + json.dumps(selector) + ")")
+    assert point, ("触控不可达", selector)
+    c.cmd("Input.dispatchTouchEvent", type="touchStart", touchPoints=[dict(point, id=2)])
+    time.sleep(.09)
+    c.cmd("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+    assert bc.wait_for(c, """tapLog.map(e=>e[0]).join()==='pointerdown,pointerup,click' && tapLog.every(
+        ([,pointer,trusted,hit])=>pointer==='touch' && trusted && hit)""") is True, (
+        selector, point, c.eval("tapLog")
+    )
+
+
 def tap(c, selector):
     point = c.eval(
         """(async selector=>{

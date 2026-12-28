@@ -339,6 +339,11 @@ jobs:
       - *media
 
       - *display
+      - name: 剪辑入点拖动与还原（空库，含故障注入）
+        working-directory: .
+        shell: *xvfb
+        run: python tools/film_editing_browser_check.py --mutations
+
       - name: 放映台桌面与手机触控（空库，含故障注入）
         working-directory: .
         shell: *xvfb
@@ -357,7 +362,6 @@ jobs:
           python tools/review_batch_sign_browser_check.py
           python tools/review_wall_browser_check.py --mutations
           python tools/review_annotation_browser_check.py --mutations
-          python tools/film_editing_browser_check.py --mutations
           python tools/film_sync_browser_check.py --mutations
           python tools/film_sync_browser_check.py --classic
           python tools/film_preview_browser_check.py --mutations

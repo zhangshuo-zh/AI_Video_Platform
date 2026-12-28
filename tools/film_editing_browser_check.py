@@ -86,6 +86,8 @@ def exercise(frontend=None, old=False, shots=None):
         FASTVIDEO_PILOT_REVIEW_ISSUES="1",
     )
     with bc.isolated_browser(RECORD, frontend=frontend) as (c, token), closing(c.s):
+        c.cmd("Page.bringToFront")
+        c.cmd("Emulation.setFocusEmulationEnabled", enabled=True)
         pid, eid = seed(token, shots)
         js = c.eval
 
@@ -163,24 +165,12 @@ def exercise(frontend=None, old=False, shots=None):
                             x, y = js(
                                 "(()=>{const r=q('[data-edge=in]').getBoundingClientRect();return [r.left+11,r.y+r.height/2]})()"
                             )
-                            for action, dx in [
-                                ("touchStart", 0),
-                                ("touchMove", 32),
-                                ("touchMove", 80),
-                                ("touchEnd", None),
-                            ]:
-                                c.cmd(
-                                    "Input.dispatchTouchEvent",
-                                    type=action,
-                                    touchPoints=[]
-                                    if dx is None
-                                    else [{"x": x + dx, "y": y, "id": 1}],
-                                )
+                            lib.drag_horizontal(c, x, x + 80, y)
                             test(
                                 "触摸拖动入点",
                                 "q('[name=first]').valueAsNumber>200 && q('[name=first]').value===q('[data-edge=in]').value && !q('[data-pending]').hidden",
                             )
-                            lib.tap(c, "[data-revert]")
+                            lib.touch_control(c, "[data-revert]")
                             test(
                                 "触摸还原入点",
                                 "q('[name=first]').value==='0' && q('[data-pending]').hidden",
