@@ -71,22 +71,27 @@ TARGETS = {
 
 
 def load(c, name, token, folder):
+    # 两个设置场景共用定位控件，不能让上一个场景的节点提前满足断言。
+    previous = c.eval("performance.timeOrigin")
     if name in ("paths", "secret"):
         c.cmd("Page.navigate", url=bc.BASE + f"/?case={name}#system-config/2")
-        assert bc.wait_for(c, "document.readyState==='complete' && visible(q('[data-sv-edit]'))")
+        bc.mc.wait_document(c, "system-config/2", "[data-sv-edit]", previous)
+        assert bc.wait_for(c, "visible(q('[data-sv-edit]'))") is True
         if name == "secret":
             c.eval("q('[data-sv-edit]').click()")
             c.eval("Promise.all(q('.sv-dialog').getAnimations().map(a=>a.finished)).then(settle)")
     elif name == "shot":
         shots = desk.seed(token)
         c.cmd("Page.navigate", url=bc.BASE + f"/?case=shot#shot/0/a{shots[0][0]}")
-        assert bc.wait_for(c, "q('#sw-review-target video')?.readyState>=2"), c.eval(
+        bc.mc.wait_document(c, "shot", "#sw-review-target video", previous)
+        assert bc.wait_for(c, "q('#sw-review-target video')?.readyState>=2") is True, c.eval(
             "[location.hash,__errs,problem,document.body.innerText.slice(-330)]"
         )
     else:
         cost.seed(token, folder, None)
         c.cmd("Page.navigate", url=bc.BASE + "/?case=cost#production")
-        assert bc.wait_for(c, "visible(q('#pb-production-cost'))")
+        bc.mc.wait_document(c, "production", "#pb-production-cost", previous)
+        assert bc.wait_for(c, "visible(q('#pb-production-cost'))") is True
         c.eval("q('#pb-production-cost').click()")
     assert bc.wait_for(c, f"visible(q('{TARGETS[name]}'))"), (name, c.eval("window.__errs"))
     c.eval("document.fonts.ready.then(settle)")

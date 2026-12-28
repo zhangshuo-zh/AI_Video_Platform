@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -36,6 +37,8 @@ def run(frontend=None, old=False, shots=None, classic=False):
     )
     with bc.isolated_browser(RECORD, frontend=frontend) as (c, token), closing(c.s):
         takes.seed(token)
+        c.cmd("Page.bringToFront")
+        c.cmd("Emulation.setFocusEmulationEnabled", enabled=True)
         js = c.eval
 
         def test(name, cond, timeout=6):
@@ -101,15 +104,17 @@ def touch_control(c, selector):
         const r=el.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
         if(!el.contains(document.elementFromPoint(x,y))) return null;
         window.tapLog=[];
-        for(const type of ['pointerdown','click']) {
+        for(const type of ['pointerdown','pointerup','click']) {
             document.addEventListener(type,e=>tapLog.push([type,e.pointerType,e.isTrusted,
                 el.contains(e.target),e.target.tagName,e.clientX,e.clientY]),{once:true,capture:true});
         }
         return {x,y};
     })(""" + json.dumps(selector) + ")")
     assert point, ("触控不可达", selector)
-    c.cmd("Input.synthesizeTapGesture", **point, gestureSourceType="touch", duration=90)
-    assert bc.wait_for(c, """tapLog.length===2 && tapLog.every(
+    c.cmd("Input.dispatchTouchEvent", type="touchStart", touchPoints=[dict(point,id=2)])
+    time.sleep(.09)
+    c.cmd("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+    assert bc.wait_for(c, """tapLog.map(e=>e[0]).join()==='pointerdown,pointerup,click' && tapLog.every(
         ([,pointer,trusted,hit])=>pointer==='touch' && trusted && hit)""") is True, (
         selector, point, c.eval("tapLog")
     )
@@ -193,17 +198,18 @@ def checks(c, test, click, snap):
         el.scrollIntoView({block:'center',behavior:'instant'});
         const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
     })()""")
-    for event, fraction in [("touchStart", 0.57), ("touchMove", 0.4), ("touchMove", 0.27)]:
+    # 模拟按住、平拖、停稳、抬手。瞬时发送大幅位移会被浏览器识别为甩动。
+    for i, fraction in enumerate([.57, .51, .45, .39, .33, .27]):
         c.cmd(
             "Input.dispatchTouchEvent",
-            type=event,
+            type="touchStart" if i == 0 else "touchMove",
             touchPoints=[{"x": left + fraction * width, "y": top + height / 2, "id": 1}],
         )
+        time.sleep(.05)
+    time.sleep(.2)
     c.cmd("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
     # 最后一次移动即可到达 27%，须等拖动真正释放指针再发下一次触控。
     test("手机画面拖动分界线", "window.dividerReleased && Math.abs(q('[data-rv-wipe] input').valueAsNumber-27)<=1")
-    # 将快速横拖和下一次独立点按隔开，避免点按被当成停止惯性滑动。
-    js("new Promise(resolve=>setTimeout(resolve,400))")
     touch_control(c, '[data-rv-frame="-1"]')
     test("手机触控逐帧", "at(4.5/16)")
     touch_control(c, ".rv-frames .fv-pick:has([data-rv-fps]) button")

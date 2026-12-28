@@ -77,7 +77,7 @@ def scenario(c, width, height, theme, screens, baseline, natural):
     js = c.eval
 
     def wait(condition):
-        assert bc.wait_for(c, condition, timeout=8), (tag, condition, js("window.problem"))
+        assert bc.wait_for(c, condition, timeout=8) is True, (tag, condition, js("window.problem"))
 
     def screenshot(label):
         if screens:
@@ -129,11 +129,12 @@ def scenario(c, width, height, theme, screens, baseline, natural):
 
     c.cmd("Emulation.setTouchEmulationEnabled", enabled=touch, maxTouchPoints=5)
     bc.viewport(c, width, height)
-    js(f"window.oldDocument=true;localStorage.setItem('fv.theme','{theme}')")
+    previous = js(f"localStorage.setItem('fv.theme','{theme}');performance.timeOrigin")
     c.cmd("Page.reload", ignoreCache=True)
-    wait(
-        "!window.oldDocument && !!document.querySelector('#mc-runtime-paths') && !!document.querySelector('#mc-secret-values')"
-    )
+    # 等新文档就绪，避免在销毁中的执行上下文里读取上一档尺寸的控件。
+    bc.mc.wait_document(c, "system-config/2", "#mc-runtime-paths", previous)
+    wait("!!q('#mc-secret-values')")
+    assert js("document.documentElement.dataset.theme") == theme, tag
     js("document.fonts.ready.then(settle)")
     assert not js("document.documentElement.scrollWidth>innerWidth"), (tag, "page overflow")
     assert js("!!q('.parameter-locator')?.offsetWidth") == (touch and not baseline), (
@@ -334,8 +335,9 @@ def main():
     if args.alternate:
         cases = [(w, h, "night" if theme == "day" else "day") for w, h, theme in cases]
     with bc.isolated_browser(RECORDER, frontend=args.frontend.resolve()) as (c, _):
+        previous = c.eval("performance.timeOrigin")
         c.cmd("Page.navigate", url=bc.BASE + "/#system-config/2")
-        assert bc.wait_for(c, "!!document.querySelector('#mc-runtime-paths')", timeout=12)
+        bc.mc.wait_document(c, "system-config/2", "#mc-runtime-paths", previous, timeout=12)
         rows = []
         for case in cases[:1] if args.quick else cases:
             row = scenario(c, *case, args.screens, args.baseline, args.natural)

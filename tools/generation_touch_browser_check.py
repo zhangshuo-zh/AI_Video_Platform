@@ -127,7 +127,7 @@ def run(c, token, args):
     output = args.screenshots
 
     def wait(expr):
-        assert bc.wait_for(c, expr, timeout=8), (
+        assert bc.wait_for(c, expr, timeout=8) is True, (
             expr,
             js("[location.hash,window.__errs,document.body.innerText.slice(-180)]"),
         )
@@ -187,7 +187,9 @@ def run(c, token, args):
         theme = "night" if w in (390, 1194) else "day"
         if args.invert_theme:
             theme = "night" if theme == "day" else "day"
+        previous = js("performance.timeOrigin")
         c.cmd("Page.navigate", url=bc.BASE + f"/?touch={w}&theme={theme}#generate")
+        bc.mc.wait_document(c, "generate", "#gen-new", previous)
         wait("qa('#gen-rows [data-job]').length===12 && visible(q('#gen-new'))")
         assert js("document.documentElement.dataset.theme") == theme
         assert js("!!q('#jm-mode+.fv-pick-btn')") == (theme == "night")

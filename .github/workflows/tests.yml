@@ -338,7 +338,13 @@ jobs:
       - *install
       - *media
 
-      - name: 镜头工作台、审核放映与合成（空库，含故障注入）
+      - *display
+      - name: 放映台桌面与手机触控（空库，含故障注入）
+        working-directory: .
+        shell: *xvfb
+        run: python tools/review_stage_browser_check.py --mutations
+
+      - name: 镜头工作台、审核与合成（空库，含故障注入）
         working-directory: .
         run: |
           python tools/workbench_workspace_browser_check.py --mutations
@@ -349,7 +355,6 @@ jobs:
           python tools/review_selection_browser_check.py
           python tools/review_selection_browser_check.py --count 100 --desk
           python tools/review_batch_sign_browser_check.py
-          python tools/review_stage_browser_check.py --mutations
           python tools/review_wall_browser_check.py --mutations
           python tools/review_annotation_browser_check.py --mutations
           python tools/film_editing_browser_check.py --mutations

@@ -100,7 +100,7 @@ def exercise(c, token, args):
         output.mkdir(exist_ok=True, parents=True)
 
     def wait(expr):
-        assert bc.wait_for(c, expr, timeout=8), (expr, js("[location.hash,window.__errs]"))
+        assert bc.wait_for(c, expr, timeout=8) is True, (expr, js("[location.hash,window.__errs]"))
 
     def settle():
         js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
@@ -148,7 +148,9 @@ def exercise(c, token, args):
         layout(w, h)
         c.cmd("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
         theme = "day" if (w in (390, 1194)) != args.invert_theme else "night"
+        previous = js("performance.timeOrigin")
         c.cmd("Page.navigate", url=bc.BASE + f"/?area={w}&theme={theme}#generate")
+        bc.mc.wait_document(c, "generate", "#gen-new", previous)
         wait("qa('#gen-rows [data-job]').length===12 && visible(q('#gen-new'))")
         assert js("document.documentElement.dataset.theme") == theme
         js("q('#gen-new').scrollIntoView({block:'center'})")
