@@ -25,7 +25,7 @@ export function mountStoryboardSource(panel, options) {
   panel.classList.add('storyboard-source');
   const area = panel.querySelector('#ref-drawer-body');
   const position = options.state;
-  area.insertAdjacentHTML('beforebegin', `<div class="board-source-nav" hidden>
+  area.insertAdjacentHTML('beforebegin', `<div class="board-source-nav" data-fluid-picks hidden>
     <select class="ctl sm" aria-label="跳到剧本场次" data-source-scene></select>
     <button type="button" class="btn sm" data-source-line>选中本行</button>
   </div>`);

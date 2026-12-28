@@ -109,8 +109,14 @@ def serve_static(root: Path = FRONTEND, port: int | None = None
 def launch_chrome(debug_port: int, profile: Path | None = None,
                   window: str = "1440,1000") -> subprocess.Popen:
     profile = profile or temp_dir("fv-chrome-")
+    # Linux 桌面布局依赖鼠标与悬停能力。只在显式指定 Xvfb 的检查中使用窗口模式。
+    display = ["--headless=new"]
+    if os.environ.get("FASTVIDEO_CHECK_X11") == "1":
+        if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
+            raise RuntimeError("桌面检查需要 Linux X11 显示环境")
+        display = ["--ozone-platform=x11"]
     return subprocess.Popen(
-        [chrome_binary(), "--headless=new", "--disable-gpu", "--no-sandbox",
+        [chrome_binary(), *display, "--disable-gpu", "--no-sandbox",
          "--no-first-run", "--no-default-browser-check",
          f"--user-data-dir={profile}", f"--remote-debugging-port={debug_port}",
          f"--window-size={window}", "about:blank"],

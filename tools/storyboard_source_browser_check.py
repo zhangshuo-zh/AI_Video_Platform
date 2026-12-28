@@ -160,6 +160,7 @@ def exercise(pilot, frontend=None, screenshots=None, old=False):
         js("""window.useText=()=>q('[data-use-excerpt]');
            window.selectText=(from,to)=>{ref().setSelectionRange(from,to); ref().onselect?.()};
            window.scenes=()=>q('[data-source-scene]');
+           window.sceneControl=()=>scenes().dataset.fvPick ? q('[data-source-scene] + .fv-pick-btn') : scenes();
            window.scene=n=>{scenes().value=String(n);scenes().dispatchEvent(new Event('change',{bubbles:true}))};
            window.panel=()=>q('.storyboard-source');
            window.see=()=>panel().scrollIntoView({block:'start',behavior:'instant'});
@@ -200,7 +201,8 @@ def exercise(pilot, frontend=None, screenshots=None, old=False):
                 f"{w} 对照列可用",
                 """document.documentElement.scrollWidth<=innerWidth+1 && panel().scrollWidth<=panel().clientWidth+1 &&
                  inside(useText()) && inside(q('[data-open-manuscript]')) && useText().getBoundingClientRect().bottom<=innerHeight+1 &&
-                 [scenes(),useText(),ref(),q('[data-source-line]'),q('[data-source-next]'),q('[data-open-manuscript]')].every(el=>{
+                 visible(sceneControl()) && inside(sceneControl()) &&
+                 [useText(),ref(),q('[data-source-line]'),q('[data-source-next]'),q('[data-open-manuscript]')].every(el=>{
                     const r=el.getBoundingClientRect();
                     return r.width>1 && r.left>=0 && r.right<=innerWidth+1
                  }) &&

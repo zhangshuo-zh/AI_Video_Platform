@@ -157,6 +157,11 @@ def checks(c, test, click, snap):
             snap({1280: "小屏", 820: "平板", 390: "手机对照"}[w])
     test("区间标注定位至起点", "at(.344)")
     left, top, width, height = js("""(()=>{
+        const divider=q('[data-rv-divider]');
+        window.dividerReleased=false;
+        divider.addEventListener('lostpointercapture',()=>{
+            requestAnimationFrame(()=>window.dividerReleased=true);
+        },{once:true});
         const el=q('[data-rv-screen]');
         el.scrollIntoView({block:'center',behavior:'instant'});
         const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
@@ -168,7 +173,8 @@ def checks(c, test, click, snap):
             touchPoints=[{"x": left + fraction * width, "y": top + height / 2, "id": 1}],
         )
     c.cmd("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
-    test("手机画面拖动分界线", "Math.abs(q('[data-rv-wipe] input').valueAsNumber-27)<=1")
+    # 最后一次移动即可到达 27%，须等拖动真正释放指针再发下一次触控。
+    test("手机画面拖动分界线", "window.dividerReleased && Math.abs(q('[data-rv-wipe] input').valueAsNumber-27)<=1")
     lib.tap(c, '[data-rv-frame="-1"]')
     test("手机触控逐帧", "at(4.5/16)")
     lib.tap(c, ".rv-frames .fv-pick:has([data-rv-fps]) button")

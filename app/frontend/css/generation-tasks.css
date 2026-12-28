@@ -43,7 +43,6 @@
 .gen-view .gen-table .task-log-link .task-stage.stale{max-width:138px}
 #gen-drawer .drawer-panel {width:min(640px,100%)}
 #gen-drawer .drawer-head {align-items:center}
-#gen-drawer .drawer-head h2 {font-size:19px;font-weight:660}
 #gen-drawer-sub {display:flex;gap:5px 9px;align-items:center;flex-wrap:wrap}
 #gen-drawer-sub .t-dim {font-size:13px;font-weight:500;overflow-wrap:anywhere}
 #gen-drawer .drawer-body {scrollbar-width:thin;padding-top:14px;overflow-anchor:none}

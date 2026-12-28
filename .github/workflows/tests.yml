@@ -265,7 +265,7 @@ jobs:
           python tools/pipeline_links_browser_check.py --classic
           python tools/pipeline_season_browser_check.py --mutations
 
-      - name: 费用、作业恢复、平台布局与分镜桌面（空库）
+      - name: 费用、作业恢复与平台布局（空库）
         working-directory: .
         run: |
           python tools/production_money_browser_check.py
@@ -276,6 +276,16 @@ jobs:
           python tools/notifications_browser_check.py
           python tools/ui_panels_browser_check.py
           python tools/view_density_browser_check.py --desktop --extra-widths --subpages
+
+      # 这些检查测鼠标桌面布局。无头模式下的视口宽度不能保证有精细指针或悬停能力。
+      - &display
+        name: 安装虚拟桌面
+        run: sudo apt-get install -y --no-install-recommends xvfb xauth
+
+      - name: 桌面工作区与分镜（空库）
+        working-directory: .
+        shell: &xvfb xvfb-run -a env FASTVIDEO_CHECK_X11=1 bash -eo pipefail {0}
+        run: |
           python tools/desktop_workspace_browser_check.py
           python tools/board_desktop_browser_check.py
 
@@ -289,10 +299,15 @@ jobs:
       - *install
       - *media
 
+      - *display
+      - name: 资产桌面（空库）
+        working-directory: .
+        shell: *xvfb
+        run: python tools/asset_desktop_browser_check.py
+
       - name: 资产、原稿、剧本与分镜（空库，含故障注入）
         working-directory: .
         run: |
-          python tools/asset_desktop_browser_check.py
           python tools/asset_management_browser_check.py --mutations
           python tools/asset_creation_browser_check.py --mutations
           python tools/asset_creation_handoff_check.py
@@ -355,8 +370,10 @@ jobs:
       - *install
       - *media
 
+      - *display
       - name: 镜头、生成、制作与交付桌面（空库，含故障注入）
         working-directory: .
+        shell: *xvfb
         run: |
           python tools/shot_desktop_browser_check.py
           python tools/generation_desktop_browser_check.py
@@ -383,6 +400,10 @@ jobs:
           python tools/desktop_preparation_browser_check.py --composition-only
           python tools/desktop_delivery_browser_check.py
           python tools/desktop_delivery_browser_check.py --mutation
+
+      - name: 交付检查、规格和历史（空库，含故障注入）
+        working-directory: .
+        run: |
           python tools/delivery_workspace_browser_check.py --mutations
           python tools/delivery_workspace_browser_check.py --pilot
           python tools/delivery_inspection_browser_check.py --mutations

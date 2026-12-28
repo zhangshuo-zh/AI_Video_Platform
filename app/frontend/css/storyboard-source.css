@@ -8,7 +8,7 @@
 #shot-work-wrap .storyboard-source .wr-doc-choice > :is(select,.fv-pick) { flex:1 1 106px; min-width:0; max-width:100% }
 .storyboard-source .board-source-nav:not([hidden]) { display:flex; align-items:center; flex:none; gap:6px; padding:8px 12px }
 .storyboard-source .board-source-nav[hidden] { display:none }
-.storyboard-source .board-source-nav .ctl { min-width:0; text-overflow:ellipsis; flex:1 }
+.storyboard-source .board-source-nav > :is(.ctl,.fv-pick) { min-width:0; text-overflow:ellipsis; flex:1 }
 .storyboard-source .board-source-nav .btn { min-height:32px; padding:4px 9px }
 #shot-work-wrap .storyboard-source .ref-drawer-body {
   width:100%; height:clamp(210px,52dvh,1100px); min-height:120px; flex:1 1 auto; border-block:1px solid var(--line);

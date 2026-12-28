@@ -137,9 +137,14 @@ def check_list(c, token):
                   " && !!el.querySelector('[data-shot-wb]') && !!el.querySelector('[data-gen-shot]'))")
     focus(f"#shot-more-{a}")
     press(c, "Enter")
-    assert c.eval("!!document.activeElement.dataset.dupShot && q('[data-dir=up]').disabled")
+    assert c.eval("+document.activeElement.dataset.dupShot") == a
+    assert c.eval(f"""q('#shot-list-menu [data-move-shot="{a}"][data-dir=up]').disabled""")
     press(c, "ArrowDown")
-    assert c.eval("document.activeElement.dataset.dir") == "down", "键盘未跳过禁用项"
+    assert c.eval("+document.activeElement.dataset.shotAudio") == a, "键盘未到达本镜配音"
+    press(c, "ArrowDown")
+    assert c.eval("[+document.activeElement.dataset.moveShot, document.activeElement.dataset.dir]") == [
+        a, "down"
+    ], "键盘未跳过禁用项"
     press(c, "ArrowDown")
     assert c.eval("+document.activeElement.dataset.delShot") == a
     press(c, "Escape")

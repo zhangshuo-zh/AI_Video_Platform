@@ -78,7 +78,21 @@ def setup(c, token):
         )
     bc.viewport(c, 1280, 685)
     c.cmd("Page.navigate", url=f"{bc.BASE}/#shot/0/a{sid}")
-    assert bc.wait_for(c, "q('#sw-review-target video')?.readyState>=2 && !!q('[data-step=next]')")
+    # 深链首屏要等审核区挂载。wait_for 的脚本异常也可能返回非空字符串，显式要求布尔真。
+    assert bc.wait_for(
+        c,
+        f"""Number(document.querySelector('#sw-review-target')?.dataset.reviewJob)==={job} &&
+            document.querySelector('#sw-review-target video')?.readyState>=2""",
+    ) is True, "首镜待审版本"
+    # shot-desk.css 的短窗清单、选镜带与粗剪工具均依赖桌面精细指针。
+    desktop = c.eval("""({
+      viewport:[innerWidth,innerHeight],
+      pointer:['fine','coarse','none'].find(type=>matchMedia('(pointer:'+type+')').matches),
+      hover:matchMedia('(hover:hover)').matches,
+      short:matchMedia('(min-width:961px) and (max-height:790px) and (pointer:fine)').matches
+    })""")
+    print("短窗桌面环境", desktop, flush=True)
+    assert desktop["short"], "未匹配桌面短窗媒体查询"
     # 取色片真实帧，通过批量导入使用的缓存路径激活图文分镜带。
     c.eval(
         """(async ([pid,eid,shot,job])=>{
@@ -87,11 +101,27 @@ def setup(c, token):
       tile.getContext('2d').drawImage(q('#sw-review-target video'),0,0,160,90);
       rememberReel(pid,eid,[shot],[{seq:shot.seq,result:{job_id:job,capability:'video'},
         preview:{thumbnail:tile.toDataURL('image/jpeg'),duration:2}}]);
+      await document.fonts.ready;
+      await settled();
     })("""
         + json.dumps([data["project_id"], data["episode_id"], data["shot_index"][0], job])
         + ")"
     )
-    click(c, "[data-step=next]")
+    # 有画面不等于选镜带已经可点。仍要求短窗首屏完整命中，不能靠滚动或脚本点击绕过。
+    next_button = f'#sw-review-target .sd-rail [data-step=next][data-jump="{shots[1][0]}"]'
+    assert bc.wait_for(
+        c,
+        f"""(()=>{{
+          const next=q('{next_button}');
+          return !scrollY && !!next && !next.disabled && hit(next);
+        }})()""",
+    ) is True, c.eval("""(()=>{
+      const next=q('[data-step=next]'), r=next?.getBoundingClientRect();
+      const cover=r && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+      return {next:next?.dataset.jump,disabled:next?.disabled,rect:r?.toJSON(),
+        viewport:[innerWidth,innerHeight,scrollY],cover:cover?.outerHTML.slice(0,160)};
+    })()""")
+    click(c, next_button)
     assert bc.wait_for(
         c,
         "q('#sw-review-target video')?.readyState>=2 && qa('.sd-illustrated .sd-track button').length===10",

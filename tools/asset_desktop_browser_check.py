@@ -119,6 +119,13 @@ def run(frontend, out, baseline):
                 c,
                 f"document.documentElement.dataset.theme==='{theme}' && qa('.asset-row').length===36",
             )
+            # 两列列表与创作表单都依赖桌面输入能力，仅模拟大视口不会启用这组样式。
+            desktop = c.eval("""({
+                hover: matchMedia('(hover: hover)').matches,
+                fine: matchMedia('(pointer: fine)').matches
+            })""")
+            print(theme, "桌面输入", desktop, flush=True)
+            assert desktop["hover"] and desktop["fine"], ("资产桌面验收需要悬停和精确指针", desktop)
             for view in ("list", "studio"):
                 if view == "studio":
                     lib.route(c, "assets", 1)
