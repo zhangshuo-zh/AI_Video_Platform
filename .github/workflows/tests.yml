@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'test/dragon-integration-20261228']
   workflow_dispatch:
 
 # 只读仓库内容：测试不需要写权限，也不碰仓库里的密钥（测试自带假值）
