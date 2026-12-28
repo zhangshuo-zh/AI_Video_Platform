@@ -47,6 +47,12 @@ def check(c, token, folder, screens, rain):
         wait(f"visible(q('{sel}'))", sel)
         c.eval(f"q('{sel}').click()")
 
+    def reload_document(ready):
+        # 强刷返回时旧页面的同一任务仍可能可见，只让新文档满足后续进度断言。
+        fragment, previous = c.eval("[location.hash, performance.timeOrigin]")
+        c.cmd("Page.reload", ignoreCache=True)
+        bc.mc.wait_document(c, fragment, ready, previous, timeout=12)
+
     def enter(start):
         c.eval(f"""q('#sr-in').value={start};q('#sr-in').dispatchEvent(new Event('input')); true""")
 
@@ -59,7 +65,7 @@ def check(c, token, folder, screens, rain):
         task = c.eval("Number(q('.sw-splices [data-splice-id]').dataset.spliceId)")
         selector = f'.sw-splices [data-splice-id="{task}"]'
         if reload:
-            c.cmd("Page.reload", ignoreCache=True)
+            reload_document(selector)
             wait(f"visible(q('{selector} [data-stop]'))", "刷新恢复同一任务")
             assert "等待合成槽" in c.eval(f"q('{selector}').innerText"), "刷新恢复排队进度"
             c.eval(f"q('{selector}').scrollIntoView({{block:'center'}});true")
@@ -70,7 +76,7 @@ def check(c, token, folder, screens, rain):
             def observe_running(*args):
                 nonlocal focus_kept
                 # 在真正编码前同步刷新，保证快机器也能看到已经写入的处理中阶段。
-                c.cmd("Page.reload", ignoreCache=True)
+                reload_document(selector)
                 wait(f"q('{selector} progress')?.value===0.25 && q('{selector}').innerText.includes('拼接画面')",
                      "运行中重新载入恢复同一阶段")
                 assert jobs.get(task)["status"] == "running"
@@ -219,7 +225,7 @@ def check(c, token, folder, screens, rain):
     target = outputs / "patch.mp4"
     shutil.copyfile(patch, target)
     jobs.succeed(jid, "test-segment", "", [jobfiles.relative(target)], 1 if rain else 23500)
-    c.cmd("Page.reload", ignoreCache=True)
+    reload_document(f'[data-job="{jid}"]')
     click(f'[data-job="{jid}"]')
     wait("visible(q('[data-segment-return]'))", "重新读取已完成作业")
     click("[data-segment-return]")

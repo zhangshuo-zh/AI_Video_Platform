@@ -62,7 +62,7 @@ SIZES = [
 
 
 def wait(c, expression):
-    if not bc.wait_for(c, expression, timeout=8):
+    if bc.wait_for(c, expression, timeout=8) is not True:
         raise AssertionError(expression)
 
 
@@ -227,8 +227,16 @@ def drive(c, folder, data):
     c.cmd("Network.deleteCookies", name="fv_session", url=bc.BASE + "/")
     c.cmd("Page.bringToFront")
     c.cmd("Emulation.setFocusEmulationEnabled", enabled=True)
-    bc.mc.go(c, bc.BASE + "/#production")
-    wait(c, "visible(q('#gate-user'))")
+    # 清除会话后，冷启动与刷新都应停在登录闸门。通用 go 等待的是登录后的工作台标题。
+    for reload in (False, True):
+        previous = c.eval("performance.timeOrigin")
+        if reload:
+            c.cmd("Page.reload", ignoreCache=True)
+        else:
+            c.cmd("Page.navigate", url=bc.BASE + "/#production")
+        bc.mc.wait_document(c, "production", "#gate:not([hidden]) #gate-login:not([hidden]) #gate-user", previous)
+        wait(c, "location.hash==='#production' && visible(q('#gate-user')) && q('.app').inert")
+        assert not c.eval("window.__errs"), c.eval("window.__errs")
     matrix(c, folder, rows, "login")
     click(c, "#gate-submit")
     wait(c, "q('#gate-user').ariaInvalid==='true' && document.activeElement===q('#gate-user')")
@@ -247,7 +255,9 @@ def drive(c, folder, data):
     click(c, "#gate-submit")
     wait(c, "visible(q('#gate-new')) && !visible(q('#gate-old')) && !visible(q('#gate-pcancel'))")
     matrix(c, folder, rows, "forced")
+    previous = c.eval("performance.timeOrigin")
     c.cmd("Page.reload", ignoreCache=True)
+    bc.mc.wait_document(c, "production", "#gate:not([hidden]) #gate-old-wrap:not([hidden]) #gate-old", previous)
     wait(c, "visible(q('#gate-old')) && !visible(q('#gate-pcancel'))")
     matrix(c, folder, rows, "forced-old")
     data["inputChecks"] = input_checks(c, folder)

@@ -166,13 +166,9 @@ def check(c, base, w, h, theme):
 def execute(c, source, mutation):
     with tempfile.TemporaryDirectory(prefix='fv-pick-') as tmp:
         root = Path(tmp)
-        paths = ['js/pick.js', 'js/util.js', 'css/app.css']
-        if (source / 'js/ui/visual-area.js').exists():  # 保留使用旧版前端副本复现的能力
-            paths.append('js/ui/visual-area.js')
-        for path in paths:
-            target = root / path
-            target.parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(source / path, target)
+        # 直接沿用被测版本的依赖目录，避免 util.js 引入新模块后夹具漏拷贝。
+        for folder in ('js', 'css'):
+            shutil.copytree(source / folder, root / folder)
         (root / 'index.html').write_text(PAGE, encoding='utf-8')
         if mutation:
             file = root / 'js/pick.js'

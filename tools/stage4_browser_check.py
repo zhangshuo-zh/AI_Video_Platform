@@ -264,14 +264,22 @@ def run(c, token, folder):
         wait(f"q('.r4-film output').value.includes('{note}') && !q('.cp-video').seeking"
              f" && Math.abs(q('.cp-video').currentTime-{seconds})<.0005", "缩小后独立定位"+note)
     bc.capture(c, folder, "批注缩放")
-    c.eval("setFilmZoom(4)")
-    wait("issueButtons[0].offsetTop===issueButtons[2].offsetTop", "再次放大恢复紧凑批注")
+    # 对照栏会压缩时间线。两条相距 50 ms 的批注只有间隔达到 46 px 才能同层。
+    c.eval("""window.issueGap=()=>issueButtons[2].getBoundingClientRect().left
+        -issueButtons[0].getBoundingClientRect().left; setFilmZoom(4)""")
+    wait("(issueButtons[0].offsetTop===issueButtons[2].offsetTop)===(issueGap()>=46)",
+         "四倍缩放按实际间距分层")
+    print("四倍缩放批注间距", c.eval("issueGap()"), flush=True)
+    c.eval("setFilmZoom(6)")
+    compact = """issueGap()>=46 && issueButtons[0].offsetTop===issueButtons[2].offsetTop &&
+        issueButtons[0].offsetTop!==issueButtons[1].offsetTop"""
+    wait(compact, "再次放大恢复紧凑批注")
     bc.viewport(c, 390, 844)
-    wait("new Set(issueButtons.map(b=>b.offsetTop)).size===3 && issueButtons.every(b=>b.offsetWidth>=46)",
+    wait("issueGap()<46 && new Set(issueButtons.map(b=>b.offsetTop)).size===3 && issueButtons.every(b=>b.offsetWidth>=46)",
          "窄屏自动分层")
     print("窄屏批注位置", c.eval("issueButtons.map(b=>[b.offsetLeft,b.offsetTop,b.offsetWidth])"),flush=True)
     bc.viewport(c, 1440, 960)
-    wait("issueButtons[0].offsetTop===issueButtons[2].offsetTop", "宽屏恢复原分层")
+    wait(compact, "宽屏恢复原分层")
     c.eval("setFilmZoom(1)")
     click("[data-diff]")
     wait("q('[data-walk]')?.options.length===3", "单镜换片的两处切点")

@@ -1,6 +1,7 @@
 """审核放映台。隔离库中复用本地海岸视频，缺素材时使用 CI 色片。"""
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -38,7 +39,7 @@ def run(frontend=None, old=False, shots=None, classic=False):
         js = c.eval
 
         def test(name, cond, timeout=6):
-            if not bc.wait_for(c, f"Boolean({cond})", timeout=timeout):
+            if bc.wait_for(c, f"Boolean({cond})", timeout=timeout) is not True:
                 raise AssertionError(
                     (
                         name,
@@ -86,6 +87,32 @@ def run(frontend=None, old=False, shots=None, classic=False):
             snap("手机对照")
             return
         checks(c, test, click, snap)
+
+
+def touch_control(c, selector):
+    """滚动结束后由 Chromium 发出一次触屏点按，同时核对真实事件和命中元素。"""
+    point = c.eval("""(async selector=>{
+        const el=q(selector);
+        if(!visible(el)) return null;
+        el.scrollIntoView({block:'nearest',behavior:'instant'});
+        const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+        await frame();
+        await frame();
+        const r=el.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
+        if(!el.contains(document.elementFromPoint(x,y))) return null;
+        window.tapLog=[];
+        for(const type of ['pointerdown','click']) {
+            document.addEventListener(type,e=>tapLog.push([type,e.pointerType,e.isTrusted,
+                el.contains(e.target),e.target.tagName,e.clientX,e.clientY]),{once:true,capture:true});
+        }
+        return {x,y};
+    })(""" + json.dumps(selector) + ")")
+    assert point, ("触控不可达", selector)
+    c.cmd("Input.synthesizeTapGesture", **point, gestureSourceType="touch", duration=90)
+    assert bc.wait_for(c, """tapLog.length===2 && tapLog.every(
+        ([,pointer,trusted,hit])=>pointer==='touch' && trusted && hit)""") is True, (
+        selector, point, c.eval("tapLog")
+    )
 
 
 def checks(c, test, click, snap):
@@ -175,18 +202,20 @@ def checks(c, test, click, snap):
     c.cmd("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
     # 最后一次移动即可到达 27%，须等拖动真正释放指针再发下一次触控。
     test("手机画面拖动分界线", "window.dividerReleased && Math.abs(q('[data-rv-wipe] input').valueAsNumber-27)<=1")
-    lib.tap(c, '[data-rv-frame="-1"]')
+    # 将快速横拖和下一次独立点按隔开，避免点按被当成停止惯性滑动。
+    js("new Promise(resolve=>setTimeout(resolve,400))")
+    touch_control(c, '[data-rv-frame="-1"]')
     test("手机触控逐帧", "at(4.5/16)")
-    lib.tap(c, ".rv-frames .fv-pick:has([data-rv-fps]) button")
+    touch_control(c, ".rv-frames .fv-pick:has([data-rv-fps]) button")
     test("手机帧率菜单可达", "visible(q('.fv-pick-list:not([hidden])'))")
     option = js("[...q('[data-rv-fps]').options].findIndex(o=>o.value==='25')")
-    lib.tap(c, f'.fv-pick-list:not([hidden]) [data-i="{option}"]')
+    touch_control(c, f'.fv-pick-list:not([hidden]) [data-i="{option}"]')
     test(
         "手动帧率不改变当前时间",
         "at(4.5/16)&&q('[data-rv-fps]').dataset.base==='25'&&!q('.fv-pick-list:not([hidden])')",
     )
     js("change('[data-rv-fps]','16')")
-    lib.tap(c, "[data-rv-split]")
+    touch_control(c, "[data-rv-split]")
     test("并排恢复", "!visible(q('[data-rv-wipe]'))&&A().controls")
     if js("A().duration<=B().duration"):
         js("Object.defineProperty(B(),'duration',{value:.5,configurable:true})")

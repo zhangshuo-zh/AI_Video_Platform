@@ -107,11 +107,16 @@ def exercise(pilot):
               visible(q('#doc-extract')) && q('#doc-text')?.value.includes({json.dumps(phrase)})""",
             )
             check("普通进入无提取返回键", "!q('.prep-back')")
+            # 连续切稿会填满浏览器的资源记录。只核对本次打开弹窗后的请求，
+            # 防止重复进入同一文稿时，历史查询和旧的候选明细让断言误通过。
+            js("performance.clearResourceTimings(); window.gets=[]")
             click("#doc-extract")
             check(
                 "仅续用当前文稿离线抽取",
                 f"""visible(q('#ex-resume')) &&
-              performance.getEntriesByType('resource').some(r=>r.name.includes('/extract/runs?doc_id={batch}'))""",
+              gets.includes('/api/projects/1/extract/runs') &&
+              performance.getEntriesByType('resource').some(
+                r=>r.name===location.origin+'/api/projects/1/extract/runs?doc_id={batch}')""",
             )
             click("#ex-resume")
             check(

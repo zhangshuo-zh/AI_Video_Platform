@@ -9,10 +9,11 @@ from desktop_workspace_browser_check import seed
 
 PROBE = """
 (() => {
+ const root=document.documentElement;
  const box=e=>e.getBoundingClientRect();
  const hit=e=>{
    const r=box(e);
-   return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth &&
+   return r.width>0 && r.height>0 && r.left>=0 && r.right<=root.clientWidth &&
      r.top>=box(q('.topbar')).bottom && r.bottom<=innerHeight &&
      e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
  };
@@ -30,7 +31,8 @@ PROBE = """
    costs:!!line && hit(line) && hit(q('#pcost-open')) && box(aside).left>box(q('#pcost-overview')).right,
    wide:qa('.studio-progress .table-wrap, .pcost-item, .pcost-dialog .modal-body').filter(
      e=>e.clientWidth && e.scrollWidth>e.clientWidth+1).map(e=>e.className),
-   spill:document.documentElement.scrollWidth-document.documentElement.clientWidth,
+   // 弹窗锁定滚动时，预留的滚动条槽可能让内容更窄。只统计超出可用宽度的像素。
+   spill:Math.max(0,root.scrollWidth-root.clientWidth),
    errors:window.__errs
  };
 })()

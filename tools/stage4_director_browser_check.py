@@ -229,7 +229,9 @@ def check(frontend, screenshots):
         wait("visible(q('[data-director]'))")
         palette()
         search("最近")
-        verify("最近入口跟随本项目", "results().length===1 && q('.pal-item').dataset.v==='production'")
+        # 从导演台打开成片也计入最近访问。返回工作台后应按新到旧排序，同页去重。
+        verify("最近入口跟随本项目",
+               "qa('.pal-item').map(el=>el.dataset.v).join(',')==='production,composition'")
         key(c, "Escape")
         click("[data-director]")
         wait("reel()==='1,2'")
