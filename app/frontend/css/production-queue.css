@@ -2,7 +2,7 @@
   display:flex;align-items:center;flex-wrap:wrap;gap:8px;
 }
 .pt-queue .card-head .sub,.pt-filters .hint {margin-right:auto}
-.pt-filters [aria-pressed="true"] {color:var(--accent);border-color:currentColor;background:var(--panel-2)}
+.pt-filters [aria-pressed="true"] {color:var(--selected-ink);border-color:currentColor;background:var(--panel-2)}
 .pt-lead {
   display:flex;align-items:center;justify-content:space-between;gap:16px;
   margin-top:12px;padding:14px 16px;border-radius:var(--r-ctl);background:var(--panel-2);

@@ -238,6 +238,13 @@ def inspect(c, token, fixture, old, shots, run):
         """!q('[data-ship-refresh]').disabled && q('[data-ship-build]').disabled && q('[data-quality-open]').disabled && q('[data-ship-review]').disabled && !q('[data-ship-download]') && !q('[data-ship-checks]').children.length && q('[data-ship-next]').textContent.includes('请重新核对')""",
     )
     setval("[data-sv-search]", "D03", "input")
+    test(
+        "三个禁用操作关联可见的断网原因",
+        """qa('#ship-gate-note').length===1 && visible(q('#ship-gate-note'))
+        && q('#ship-gate-note').innerText.includes('请重新核对')
+        && ['[data-ship-build]','[data-quality-open]','[data-ship-review]'].every(s=>
+          q(s).disabled && q(s).getAttribute('aria-describedby')==='ship-gate-note')""",
+    )
     test("离线批次不误报等待", "q('[data-sv-count]').innerText.includes('请重新核对')")
     js("window.offline=''")
     click("[data-ship-refresh]")
@@ -389,6 +396,12 @@ MUTATIONS = [
         "localPosition('film-transfer').from=back.position",
         "localPosition('film-transfer').from=null",
         "返回历史交付保留时刻重新确认",
+    ),
+    (
+        "js/views/delivery.js",
+        'data-ship-review aria-describedby="ship-gate-note"',
+        'data-ship-review aria-describedby="missing-note"',
+        "三个禁用操作关联可见的断网原因",
     ),
 ]
 

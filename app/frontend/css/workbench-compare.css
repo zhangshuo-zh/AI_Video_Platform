@@ -85,7 +85,7 @@
 #sw-ab-modal .take-info div {padding:6px 0}
 #sw-ab-modal .wb-ab-pane video {object-fit:contain;max-height:40dvh}
 #sw-ab-modal [data-take-retry], #sw-still-compare [data-still-retry] {color:var(--bad)}
-#sw-still-compare [aria-pressed=true] {color:var(--accent);background:var(--accent-tint);border-color:var(--accent)}
+#sw-still-compare [aria-pressed=true] {color:var(--selected-ink);background:var(--selected-bg);border-color:var(--selected-line)}
 #sw-still-compare [data-still-swap] {margin-left:auto}
 #sw-still-compare .still-grid {
   display:grid;

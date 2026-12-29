@@ -35,7 +35,7 @@
 .ss-page :is(.ss-filter,.ss-stats,.ss-services) strong {color:var(--ink);font-size:19px;font-weight:650}
 .ss-page :is(.ss-filter,.ss-services) button:is(:hover,:focus-visible) {border-color:var(--take-signal)}
 .ss-page :is(.ss-filter,.ss-sources,.ss-tools) button[aria-pressed=true] {
-  background:var(--accent-soft);color:var(--accent);border-color:var(--accent)
+  background:var(--selected-bg);color:var(--selected-ink);border-color:var(--selected-line)
 }
 .ss-page .ss-filter button[aria-pressed=true] strong {color:inherit}
 .ss-page .ss-dot::before {

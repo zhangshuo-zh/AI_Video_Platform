@@ -8,8 +8,8 @@
 .dh-tools .ctl { min-width:140px; flex:1 1 204px; max-width:450px }
 .ship-desk .dh-tools :is(.ctl,.btn.sm) { min-height:36px }
 .dh-tools [data-dh-log] { margin-left:auto }
-.dh-root .btn[aria-pressed=true],.dh-root .btn[aria-expanded=true],.dh-root .dh-download {
-  color:var(--accent); background:var(--accent-soft); border-color:var(--accent)
+.dh-root .btn[aria-pressed=true],.dh-root .btn[aria-expanded=true] {
+  color:var(--selected-ink); background:var(--selected-bg); border-color:var(--selected-line)
 }
 .dh-root .dh-download { justify-content:center; text-decoration:none }
 .dh-root .ship-batch { scroll-margin-top:64px; padding:14px 16px; min-width:0 }

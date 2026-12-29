@@ -12,7 +12,7 @@
 }
 .ml-center .er-routes button:hover {border-color:var(--accent)}
 .ml-center .er-routes button[aria-pressed=true] {
-  border-color:var(--accent);color:var(--accent);background:var(--accent-soft)
+  border-color:var(--selected-line);color:var(--selected-ink);background:var(--selected-bg)
 }
 .ml-center .er-routes b {display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:650}
 .ml-center .er-routes b span,.ml-center .er-routes small {font-size:12px;font-weight:500;color:var(--ink-2)}

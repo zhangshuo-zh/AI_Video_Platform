@@ -97,7 +97,7 @@ function buildNav() {
 
 function goHashView(event) {
   if (event && event.newURL !== location.href) return;
-  const fallback = !preparation() && store.can('project:read') ? 'production' : 'overview';
+  const fallback = !preparation() && store.current && store.can('project:read') ? 'production' : 'overview';
   const [rawView, rawSub, deep] = (location.hash.replace('#', '') || fallback).split('/');
   const entry = MODULES.find((m) => m.id === rawView);
   const view = (entry && !allowed(entry)) ? 'overview' : rawView;
@@ -1004,7 +1004,14 @@ async function startApp() {
   try {
     await store.load();
   } catch (err) {
-    renderBackendDown(err);
+    const denied = err.status === 403;
+    const root = document.getElementById('view-root');
+    root.innerHTML = `<section class="view on"><div class="card"><div class="empty" role="alert">
+      <h2>${denied ? '没有读取项目列表的权限' : '暂时无法读取项目列表'}</h2>
+      <p>${denied ? '请联系管理员确认项目访问权限。' : '请检查服务连接，恢复后重新加载。'}</p>
+      <button type="button" class="btn" data-project-retry>重新加载</button>
+    </div></div></section>`;
+    root.querySelector('[data-project-retry]').onclick = () => location.reload();
     return;
   }
 

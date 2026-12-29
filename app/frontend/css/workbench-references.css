@@ -29,7 +29,7 @@
 #sw-refs-modal :is(.swr-filters,.swr-switch,.swr-tabs) .btn { flex:1; min-width:0; padding-inline:4px }
 #sw-refs-modal .swr-tabs { display:none }
 #sw-refs-modal .btn[aria-pressed=true] {
-  background:var(--accent-soft); color:var(--accent); border-color:var(--accent-line); font-weight:600;
+  background:var(--selected-bg); color:var(--selected-ink); border-color:var(--selected-line); font-weight:600;
 }
 #swr-q { flex:none; width:100%; min-width:0 }
 #swr-assets, #swr-variants, #swr-needs {
@@ -43,7 +43,7 @@
   display:flex; align-items:stretch; min-width:0; padding:5px; gap:6px;
   background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:10px;
 }
-.swr-card:has([aria-pressed=true]) { border-color:var(--accent-line); background:var(--accent-soft) }
+.swr-card:has([aria-pressed=true]) { border-color:var(--selected-line); background:var(--selected-bg) }
 .swr-card button { font:var(--ui-dense); text-align:left; min-width:0; color:inherit; border:0; padding:0; background:none }
 .swr-card .swr-cover {
   display:grid; place-items:center; flex:none; width:54px; min-height:54px; overflow:hidden; border-radius:6px;
@@ -53,7 +53,7 @@
 .swr-cover:enabled { cursor:zoom-in }
 .swr-cover:enabled:hover { outline:2px solid var(--accent) }
 .swr-card [data-swr-asset] { position:relative; flex:1; padding:4px 24px 4px 2px; overflow-wrap:anywhere; cursor:pointer }
-.swr-card [data-swr-asset]:is(:hover,[aria-pressed=true]) { color:var(--accent) }
+.swr-card [data-swr-asset]:is(:hover,[aria-pressed=true]) { color:var(--selected-ink) }
 .swr-card [data-swr-asset]::after {
   content:'+'; position:absolute; right:2px; top:50%; transform:translateY(-50%); font-size:17px;
 }

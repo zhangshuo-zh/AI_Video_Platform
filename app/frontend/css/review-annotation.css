@@ -119,7 +119,7 @@
 .iw-steps li + li { margin-left: 8px; }
 .iw-steps li:last-child { flex: none; }
 .iw-steps li:not(:last-child)::after { content: ''; height: 1px; flex: 1; background: var(--line); }
-.iw-steps li[aria-current] { color: var(--accent); font-weight: 700; }
+.iw-steps li[aria-current] { color: var(--selected-ink); font-weight: 700; }
 .iw-steps li[aria-current]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 @media(max-width: 680px) {
   .iw-find .ctl { flex-basis: 100%; max-width: none; order: 2; }

@@ -360,7 +360,7 @@ function syncBatchBar(root) {
     pair.disabled = n !== 2 || pictured !== 2;
     pair.textContent = pair.disabled ? '对照所选 · 选两项有图资产' : '对照所选';
   }
-  if (countEl) countEl.textContent = `已选 ${n} 项`;
+  if (countEl) countEl.textContent = n ? `已选 ${n} 项` : '已选 0 项 · 请先勾选资产';
   if (countEl && removedFromSelection) countEl.textContent += ` · 已取消 ${removedFromSelection} 项勾选`;
   removedFromSelection = 0;
   if (delBtn) {
@@ -689,11 +689,11 @@ export default {
           <button type="button" class="btn xs" id="asset-batch-select-shown">${preparation() ? '全选本页' : '全选当前筛出'}</button>
           <small class="hint">${scopeHint}${preparation() ? '翻页仅保留本页内的选择。' : ''}</small>
           <button type="button" class="btn xs" id="asset-pick-missing">只选待补</button>
-            <button type="button" class="btn xs primary" id="asset-checklist">核对与导出清单</button>
+          <button type="button" class="btn xs primary" id="asset-checklist" aria-describedby="asset-batch-selected-count">核对与导出清单</button>
           <button type="button" class="btn xs" id="asset-pair" disabled>对照所选</button>
           <button type="button" class="btn xs" id="asset-batch-clear-sel">清空选择</button>
-          <button type="button" class="btn xs danger" id="asset-batch-delete-btn"${selectedAssetIds.size ? '' : ' disabled'}>${selectedAssetIds.size ? `删除所选 (${selectedAssetIds.size})` : '删除所选'}</button>
-          <span class="t-dim" style="font-size:var(--ui-size-aux)">提示：已被分镜引用的资产会自动跳过保护，不会强制删除。</span>
+          <button type="button" class="btn xs danger" id="asset-batch-delete-btn" aria-describedby="asset-batch-selected-count asset-delete-rules"${selectedAssetIds.size ? '' : ' disabled'}>${selectedAssetIds.size ? `删除所选 (${selectedAssetIds.size})` : '删除所选'}</button>
+          <span class="t-dim" id="asset-delete-rules" style="font-size:var(--ui-size-aux)">只能删除有修改权限且未被分镜引用的资产，受保护项会自动跳过。</span>
         </div>` : ''}
         ${preparation() ? '<div class="prep-catalog">' : ''}
         <div class="card-body" id="asset-grid-box">

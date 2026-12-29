@@ -10,6 +10,7 @@ window.q = s => document.querySelector(s);
 window.all = s => [...document.querySelectorAll(s)];
 window.streams = [];
 window.EventSource = class extends EventTarget {
+  static CLOSED = 2;
   constructor(url) { super(); this.url=url; streams.push(this); }
   close() { this.closed=true; }
   push(id) { this.dispatchEvent(new MessageEvent('snapshot',{data:JSON.stringify({jobs:[id],active_jobs:id})})); }
@@ -271,12 +272,40 @@ def run(c, token):
       const el=q('#gen-project');
       const select=id=>{el.value=id;el.dispatchEvent(new Event('change',{bubbles:true}))};
       const old=streams.at(-1);select(projects[0]);select(projects[1]);
-      const next=streams.at(-1);next.push(2);old.push(5);
-      const valid=old.closed && new URL(next.url,location.href).searchParams.get('project_id')===String(projects[1])
-        && q('#gen-sse-badge').innerText.includes('2 活跃');
+      const next=streams.at(-1), label=()=>q('#gen-sse-badge').innerText.trim();
+      next.dispatchEvent(new Event('error'));
+      old.push(5);
+      const ignored=label()==='列表重连中';
+      next.push(2);
+      const valid=ignored && old.closed && new URL(next.url,location.href).searchParams.get('project_id')===String(projects[1])
+        && label()==='列表实时更新';
       select('');await wait(250);
       const active=streams.filter(s=>!s.closed);
       return [valid && active.length===1 && !active[0].url.includes('project_id'),streams.map(s=>s.url)];
+    """)
+    test('执行器暂停与列表推送、读取独立', """
+      const {store}=await import('/js/store.js');
+      const stream=streams.at(-1), realRead=store.readWorker, jobs=api.jobs;
+      const feed=()=>q('#gen-sse-badge').innerText, worker=()=>q('#gen-worker').innerText;
+      const update=()=>q('#gen-refresh').click();
+      try {
+        store.readWorker=async()=>({online:true,queue:{queued:8,running:1},concurrency:{effective:{global:0}}});
+        stream.push(9);update();
+        await eventually(()=>worker().includes('在线') && q('[data-page-activity]'));
+        const paused=worker().includes('暂停领取') && feed()==='列表实时更新'
+          && q('[data-page-activity]').innerText.includes('活跃 0');
+        stream.dispatchEvent(new Event('error'));
+        const retrying=feed()==='列表重连中' && worker().includes('暂停领取');
+        api.jobs=async()=>{throw Error('模拟列表失败')};
+        update();await eventually(()=>q('[data-retry-load]'));
+        stream.push(9);
+        const failed=feed()==='列表读取失败' && !q('[data-page-activity]') && !q('[data-page-costs]')
+          && q('#gen-stats .gen-stat:nth-child(3) b').innerText==='—';
+        api.jobs=jobs;
+        q('[data-retry-load]').click();
+        await eventually(()=>q('[data-page-activity]'));
+        return [paused && retrying && failed && feed()==='列表实时更新',paused,retrying,failed,feed()];
+      } finally { store.readWorker=realRead;api.jobs=jobs; }
     """)
     test('登录过期停止队列与旧刷新', """
       const before=reads;
@@ -300,6 +329,8 @@ def run(c, token):
 
 
 MUTATIONS = {
+    'feed': ('js/views/generate-live.js', "listFailed ? '列表读取失败' : label", "label",
+             '执行器暂停与列表推送、读取独立'),
     'risk': ('js/views/models/monitor.js',
              "      if (el.id.startsWith('mc-conc-')) invalidateRisk(root);", '', '并发配置改值后不能确认旧风险'),
     'members': ('js/views/project-members.js',

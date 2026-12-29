@@ -27,7 +27,7 @@
 button.pc-alert:hover { border-color:currentColor }
 .pc-page .prep-projects-grid tbody { grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr)); padding-top:3px }
 .pc-page .prep-projects-grid #proj-rows > tr { gap:7px; padding:14px; background:var(--panel) }
-.pc-page .prep-projects-grid #proj-rows > tr.sel { box-shadow:inset 0 0 0 1px var(--accent) }
+.pc-page .prep-projects-grid #proj-rows > tr.sel { box-shadow:inset 0 0 0 1px var(--selected-line) }
 .pc-page .prep-projects-grid #proj-rows > tr > td.proj-main { min-height:0; padding:0 }
 .pc-page .prep-projects-grid .pc-art { float:none; width:auto; margin:-13px -13px 11px; position:relative; border-radius:9px 9px 0 0 }
 .pc-page .prep-projects-grid .pc-art .prep-mark { height:auto; aspect-ratio:2.35/1; max-height:198px;
@@ -61,8 +61,8 @@ button.pc-alert:hover { border-color:currentColor }
 .pc-page .pc-options { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(144px,100%),1fr)); gap:9px; padding:4px }
 .pc-options button { display:grid; align-content:start; gap:8px; padding:6px; border:1px solid var(--line); border-radius:9px;
   cursor:pointer; background:var(--panel); font:inherit; color:var(--ink); overflow-wrap:anywhere }
-.pc-options button:hover,.pc-options button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
-.pc-options button[aria-pressed=true] { box-shadow:inset 0 0 0 1px var(--accent); background:var(--accent-soft) }
+.pc-options button:hover,.pc-options button[aria-pressed=true] { border-color:var(--selected-line); color:var(--selected-ink) }
+.pc-options button[aria-pressed=true] { box-shadow:inset 0 0 0 1px var(--selected-line); background:var(--selected-bg) }
 .pc-options img,.pc-auto { width:100%; height:106px; object-fit:contain; background:var(--bg); border-radius:5px }
 .pc-auto { display:grid; place-items:center; color:var(--accent); font-size:18px; font-weight:600 }
 @media (max-width:680px) {
@@ -72,8 +72,8 @@ button.pc-alert:hover { border-color:currentColor }
 /* 当前项目与列表筛选独立，任何结果下都能继续制作。 */
 .pc-page .pc-current {
   display:flex; align-items:center; flex-wrap:wrap; gap:5px 16px; margin-bottom:12px;
-  background:linear-gradient(105deg,var(--accent-soft),var(--panel) 80%);
-  border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));
+  background:linear-gradient(105deg,var(--selected-bg),var(--panel) 80%);
+  border:1px solid color-mix(in srgb,var(--selected-line) 26%,var(--line));
   border-radius:12px; padding:8px 14px;
 }
 .pc-current [data-pc-locate] {
@@ -81,9 +81,9 @@ button.pc-alert:hover { border-color:currentColor }
   font:inherit; font-size:13px; min-width:0; padding:4px 0; white-space:nowrap;
   cursor:pointer; background:transparent; border:0; text-align:left;
 }
-.pc-current svg {width:18px; height:18px; flex:none; color:var(--accent); fill:none; stroke:currentColor}
+.pc-current svg {width:18px; height:18px; flex:none; color:var(--selected-ink); fill:none; stroke:currentColor}
 .pc-current b {color:var(--ink); font-size:16px; overflow:hidden; text-overflow:ellipsis}
-.pc-current .pc-locate-label {color:var(--accent)}
+.pc-current .pc-locate-label {color:var(--selected-ink)}
 .pc-current [data-pc-locate]:hover b {text-decoration:underline; text-underline-offset:4px}
 .pc-routes {display:flex; gap:5px; flex-wrap:wrap; align-items:center}
 .pc-routes button {
@@ -101,7 +101,7 @@ button.pc-alert:hover { border-color:currentColor }
 .pc-page .proj-filter-group :is(.note,.chip) {flex:none}
 .pc-page .proj-filter-group button b {margin-inline-start:4px; font-variant-numeric:tabular-nums}
 .pc-page .pc-narrow {display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0}
-.pc-page .pc-narrow [aria-pressed=true] {background:var(--accent-soft); color:var(--accent); border-color:var(--accent)}
+.pc-page .pc-narrow [aria-pressed=true] {background:var(--selected-bg); color:var(--selected-ink); border-color:var(--selected-line)}
 .pc-page #proj-msg button {margin-inline-start:8px}
 .pc-page .proj-activity .pc-routes {margin-bottom:5px}
 .pc-page .proj-activity .pc-routes button {padding-inline:7px}
@@ -127,7 +127,7 @@ button.pc-alert:hover { border-color:currentColor }
 .projects-view .pc-create .pf-ctl {min-width:0}
 .projects-view #np-members {display:grid; gap:2px; max-height:120px; overflow:auto}
 .projects-view #np-members label {min-height:32px; padding:3px 6px; overflow-wrap:anywhere; margin:0}
-.projects-view #np-members label:has(:checked) {background:var(--accent-soft); border-radius:6px}
+.projects-view #np-members label:has(:checked) {background:var(--selected-bg); border-radius:6px}
 .projects-view #np-chosen:not([hidden]) {display:flex; flex-wrap:wrap; gap:5px; max-height:112px; overflow:auto; padding:3px}
 .projects-view #np-chosen button {
   max-width:100%; border:1px solid var(--line); background:var(--accent-soft); color:var(--ink);

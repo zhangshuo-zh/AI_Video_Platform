@@ -16,7 +16,7 @@
 .ops-settings .perm-matrix :is(th,td):not(:first-child) {width:20%;text-align:center}
 .ops-settings .perm-matrix .perm-toggle {display:grid;place-items:center;cursor:pointer;min-height:34px}
 .ops-settings .perm-matrix .perm-toggle:has(:disabled) {cursor:default}
-.ops-settings .perm-matrix input {width:18px;height:18px;accent-color:var(--accent)}
+.ops-settings .perm-matrix input {width:18px;height:18px;accent-color:var(--selected-ink)}
 .ops-settings .perm-matrix :is(th,td) {white-space:normal;overflow-wrap:anywhere;padding-block:5px}
 .ops-settings .perm-matrix :is(th,td):first-child span {white-space:normal}
 .ops-settings .perm-matrix tr:focus-within {background:var(--accent-tint)}

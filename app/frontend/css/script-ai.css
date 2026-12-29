@@ -22,9 +22,9 @@
   white-space: normal;
 }
 .sp-view #ai-modal .ai-presets [aria-pressed=true] {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-tint);
+  color: var(--selected-ink);
+  border-color: var(--selected-line);
+  background: var(--selected-bg);
 }
 .script-ai-more { margin: 0 0 8px; }
 .script-ai-more summary {
@@ -33,7 +33,7 @@
   font-size: 13px;
   line-height: 2;
 }
-.script-ai-more:has([aria-pressed=true]) summary { color: var(--accent); }
+.script-ai-more:has([aria-pressed=true]) summary { color: var(--selected-ink); }
 .sp-view #ai-modal .script-ai-ref {
   flex-basis: 100%;
   min-height: 32px;

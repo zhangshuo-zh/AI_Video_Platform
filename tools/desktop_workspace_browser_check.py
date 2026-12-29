@@ -129,7 +129,7 @@ def seed(token, tide=None):
 MUTATIONS = {
     "contrast": (
         "css/app.css",
-        "--ink-2:#425c60;",
+        "--ink-2:#3c5559;",
         "--ink-2:#eff2ef;",
         "辅助文字对比度",
     ),
@@ -301,7 +301,8 @@ def contrast(c):
     values = c.eval("""({
         primary:ratio('--accent-fg','--accent'), secondary:ratio('--ink-2','--bg'),
         focus:ratio('--accent','--panel'), body:ratio('--ink','--panel'),
-        selected:ratio('--accent','--accent-soft'), warning:ratio('--warn','--panel'),
+        accent:ratio('--accent','--accent-soft'), selected:ratio('--selected-ink','--selected-bg'),
+        warning:ratio('--warn','--panel'),
         error:ratio('--bad','--panel'), boundary:ratio('--line-strong','--panel')
     })""")
     for key, value in values.items():

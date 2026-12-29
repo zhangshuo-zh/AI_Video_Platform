@@ -41,7 +41,7 @@
 .ax-center .ax-find input {flex:1;min-width:0;width:0;min-height:34px;font-size:14px;border:0;outline:0;color:var(--ink);background:transparent}
 .ax-queue .ax-filters {padding:0 var(--ax-gap) 10px;gap:4px}
 .ax-center .ax-filters button {padding:5px 9px;border-radius:7px;font-size:13px}
-.ax-center .ax-filters [aria-pressed=true],.ax-center .ax-filters button:hover,.ax-center button.ax-metric:hover {color:var(--accent);background:var(--accent-soft)}
+.ax-center .ax-filters [aria-pressed=true],.ax-center .ax-filters button:hover,.ax-center button.ax-metric:hover {color:var(--selected-ink);background:var(--selected-bg)}
 .ax-center .ax-filters [aria-pressed=true] {font-weight:650}
 .ax-center :is(.ax-runs,.ax-steps) {width:100%;table-layout:fixed;border-spacing:0;min-width:0}
 .ax-center .ax-runs>tbody>tr>td {border:0;border-top:1px solid var(--line);padding:0;white-space:normal;text-align:left}

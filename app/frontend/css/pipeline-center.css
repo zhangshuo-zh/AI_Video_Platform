@@ -24,7 +24,7 @@
 .flow-welcome { font-size:15px; font-weight:600; margin-bottom:8px }
 .flow-desk :is(.flow-list button,.flow-step,.flow-shot button):hover { border-color:var(--accent) }
 .flow-desk :is(.flow-list,.flow-stages,.flow-edit,.flow-peers,.flow-alerts,.flow-filters) button[aria-pressed=true] {
-  color:var(--accent); background:var(--accent-soft); border-color:var(--accent); box-shadow:none }
+  color:var(--selected-ink); background:var(--selected-bg); border-color:var(--selected-line); box-shadow:none }
 .flow-map { display:grid; margin-block:14px 8px; gap:12px; min-width:0 }
 .flow-map>* { min-width:0 }
 .flow-stages,.flow-edit,.flow-budget { display:grid; gap:10px; min-width:0 }

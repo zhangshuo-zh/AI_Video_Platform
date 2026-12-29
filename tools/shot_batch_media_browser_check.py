@@ -15,6 +15,16 @@ window.faults = ['disconnect', 'partial', 'empty'];
 const originalFetch = window.fetch;
 window.fetch = async (input, init) => {
   const endpoint = new URL(input.url || input, location.href).pathname;
+  if (endpoint.endsWith('/review-checklist') && init?.method === 'POST') {
+    window.checkWrites = (window.checkWrites || 0) + 1;
+    if (window.dropChecklist) {
+      window.dropChecklist = false;
+      const saved = await originalFetch(input, init);
+      if (!saved.ok) throw new Error('未能写入测试清单');
+      await saved.text();
+      throw new TypeError('模拟清单已入库但回执丢失');
+    }
+  }
   if (endpoint.endsWith('/review-sign')) {
     signs.push({path:endpoint, body:JSON.parse(init.body)});
     if (window.signFault==='conflict') return Response.json({detail:'原件已变更'}, {status:409});
@@ -151,9 +161,30 @@ def check_advance(c, token, shots, ids, wait, click, screenshots):
         const {store}=await import('/js/store.js');
         const saved=store.permissions;
         store.permissions=saved.filter(p=>p!=='review:sign');
-        try {q('#sw-approve-next').click();q('#sw-return-next').click()} finally {store.permissions=saved}
+        window.writesBefore = checkWrites;
+        try {
+          q('#sw-approve-next').click(); q('#sw-return-next').click();
+          qa('[data-jsign]').forEach(b=>b.click());
+          q('#sw-checks [data-state=issue]').click();
+        } finally {store.permissions=saved}
     })()""")
-    assert c.eval("signs.length===0"), "无签字权限不提交"
+    assert c.eval("signs.length===0 && checkWrites===writesBefore"), "无签字权限不提交"
+    c.eval("""window.dropChecklist=true;window.keepPlayer=q('#sw-review-target video')""")
+    click("#sw-checks [data-state=issue]")
+    wait("!!q('#sw-check-retry')", "写入回执丢失只能重读")
+    assert c.eval("""q('[data-jsign=approved]').disabled && q('#sw-approve-next').disabled &&
+        q('#sw-return-next').disabled && !q('[data-jsign=returned]').disabled &&
+        !q('[data-jsign=rejected]').disabled && !q('.sd-check-title')"""), "失联后撤销放行"
+    click("#sw-check-retry")
+    wait("!!q('#sw-checks [data-state=issue].primary')", "重读实际写入")
+    updated = bc.api(f"/api/jobs/{ids[1]}/review-checklist", token)
+    assert updated["issues"] and updated["can_approve"] == c.eval("!q('[data-jsign=approved]').disabled")
+    assert c.eval("""checkWrites===writesBefore+1 && !signs.length &&
+        keepPlayer===q('#sw-review-target video') && q('#sw-review-note').value==='第二镜观察记录'""")
+    click("#sw-checks [data-state=pass]")
+    wait("""!q('#sw-checks [data-state=issue].primary') && !q('#sw-checks[aria-busy]') &&
+        !q('#sw-approve-next').disabled && !q('#sw-return-next').disabled""", "恢复清单后再连审")
+    print("通过 · 清单回执丢失后暂停放行，重读不重复写入，保留播放与意见", flush=True)
     c.eval("window.oldHost=q('#sw-review-target')")
     click("#sw-approve-next")
     wait("signs.length===1 && !oldHost.isConnected && visible(q('#sw-approve-next'))", "冲突停留本镜")

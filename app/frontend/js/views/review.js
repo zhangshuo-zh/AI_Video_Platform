@@ -1,6 +1,7 @@
 import { reviewWallButton, bindReviewWall } from '../review-wall.js';
 import { localPosition, preparation } from '../workspace/preparation.js';
 import { batchCandidate, bindReviewRail, flags, needsSign, preferredJob, prepareReviewRail, queueFilters, reviewDesk, reviewNavigator, reviewWhere, REVIEW_BATCH_LIMIT } from '../workspace/review-desk.js';
+import { confirmBatchScope } from '../workspace/review-batch-scope.js';
 import { bindReviewStage, reviewStage } from '../workspace/review-stage.js';
 import { sectionTabs } from '../ui/section-tabs.js';
 import { bindSelectionTools, selectionTools } from '../ui/selection-tools.js';
@@ -75,6 +76,22 @@ function mapScope(expected, size, jobs = false) {
     ${jobs ? '<span>按整条作业统计，含仅签单件的作业。</span>' : '<span>仅列出整篇未签的文档。</span>'}
     ${saved}<button class="btn sm" type="button" data-review-all>查看全部</button>
   </div>`;
+}
+
+// 空响应、缺项、重复项都不能当作成功回执，否则会误清待核对的草稿。
+function completeBatchReceipt(out, items, action) {
+  if (out?.decision !== action || out.total !== items.length ||
+      !Array.isArray(out.results) || out.results.length !== items.length) return false;
+  const remaining = new Set(items.map(item => item.job_id));
+  let signed = 0;
+  for (const row of out.results) {
+    if (typeof row?.ok !== 'boolean' || !remaining.delete(row.job_id)) return false;
+    if (row.ok) {
+      if (row.decision !== action) return false;
+      signed++;
+    } else if (typeof row.reason !== 'string' || !row.reason) return false;
+  }
+  return out.signed === signed && out.refused === items.length - signed;
 }
 
 // 签字后要重新拉队列。回执跟随这次刷新展示，不能写到即将卸载的列表里。
@@ -482,11 +499,13 @@ export default {
     // 旧页面仍在展示时，允许用户改选本项目的导航目标，写操作仍须等切项目结束。
     const samePage = () => !signal.aborted && store.user === owner && project === store.currentId;
     const current = () => samePage() && !store.switchingProject;
-    const maySign = () => current() && store.can('review:sign');
     const desktop = !!root.querySelector('.rv-desk');
     // 只补充当前集的分镜信息。审核和签字始终使用原作业与版本，不等待读取摘要。
     const episode = store.currentEpisodeId;
     const generation = store.contextGeneration;
+    // 切集写回前旧队列仍然可见。打开核对框和真正提交时都要核对挂载上下文。
+    const maySign = () => current() && !store.pendingEpisodeWrite && episode === store.currentEpisodeId &&
+      generation === store.contextGeneration && store.can('review:sign');
     const identities = root.querySelectorAll(`.finish-identity[data-episode-key="${episode}"]:not([data-shot-key=""])`);
     if (episode && identities.length && store.can('doc:read')) {
       api.shots(episode, { signal }).then(shots => {
@@ -630,15 +649,46 @@ export default {
         const items = [...picked].map(([job_id, item]) => ({
           job_id, base_version: item.version, ...(item.pendingOnly ? { pending_only: true } : {}),
         }));
-        if (!items.length || items.length>REVIEW_BATCH_LIMIT) return;
+        if (!items.length || items.length>REVIEW_BATCH_LIMIT || !btn.isConnected) return;
+        const scope = updateQueue?.selection();
+        if (!scope || scope.matched.length + scope.outside.length !== items.length) {
+          return warnSelection('待签范围已变化，请刷新后重新核对。');
+        }
+        const note = batchBar.querySelector('#batch-review-note').value;
+        if (scope.outside.length) {
+          batchSigning = true;
+          let choice;
+          try {
+            choice = await confirmBatchScope(scope, action, note, signal);
+          } finally {
+            batchSigning = false;
+          }
+          if (!maySign() || !btn.isConnected || choice === 'cancel') return;
+          if (scope !== updateQueue.selection() ||
+              issues?.hasDraft() || saving() || note !== batchBar.querySelector('#batch-review-note').value) {
+            return warnSelection('待签范围或备注已变化，请重新核对。');
+          }
+          if (choice === 'only' && scope.matched.length) {
+            for (const row of scope.outside) picked.delete(row.job_id);
+            draft.note = '';
+            syncSelection();
+            const toggle = batchBar.querySelector('.selection-toggle');
+            (toggle?.offsetWidth ? toggle : batchBar.querySelector('#batch-review-note')).focus({preventScroll:true});
+            return;
+          }
+          if (choice !== 'all') return;
+        }
         batchSigning = true;
         const batchControls = root.querySelectorAll('[data-batch], [data-pick], #batch-review-note, .selection-toggle, .selection-jump');
         const enabled = [...batchControls].filter(el => !el.disabled);
         enabled.forEach(el => { el.disabled = true; });
         let out = null, err = null;
         try {
-          const note = root.querySelector('#batch-review-note')?.value || '';
           out = await api.jobReviewBatch({ items, decision: action, note });
+          if (!completeBatchReceipt(out, items, action)) {
+            err = new Error('签字回执不完整，请先核对作业结果，避免重复提交。');
+            err.outcomeUnknown = true;
+          }
         } catch (e) { err = e; }
         finally {
           batchSigning = false;
@@ -889,11 +939,12 @@ export default {
     filePicker?.addEventListener('change', () => changeFile(Number(filePicker.value)));
     detail.querySelectorAll('[data-switch-review]').forEach(btn =>
       btn.addEventListener('click', () => changeFile(Number(btn.dataset.switchReview))));
-    const syncExplanations = bindChecklistNotes(checks);
+    const syncExplanations = bindChecklistNotes(checks, signal);
     const jump = detail.querySelector('[data-rv-to-check]');
     const updateApproval = () => {
       if (jump) {
-        jump.textContent = cl?.missing ? `核对 ↓ · 还剩 ${cl.missing.length} 项` : '核对 ↓';
+        const action = cl?.missing?.length ? '定位未看' : '核对';
+        jump.textContent = cl?.missing ? `${action} ↓ · 还剩 ${cl.missing.length} 项` : '核对 ↓';
       }
       if (!canSign || !store.can('review:sign')) for (const btn of checks.querySelectorAll('[data-check]')) btn.disabled=true;
       for (const button of detail.querySelectorAll('[data-jsign=approved]')) {
@@ -945,7 +996,8 @@ export default {
     }
     detail.querySelectorAll('[data-jsign]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (saving() || !active() || !canSign || !maySign()) return;
+        if (saving() || !active() || !canSign || !maySign() || btn.disabled
+            || (btn.dataset.jsign === 'approved' && !cl?.can_approve)) return;
         signing = true;
         const wholeJob = target.multi && btn.dataset.anchor === 'artifact';
         const body = {

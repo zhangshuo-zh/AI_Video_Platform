@@ -5,7 +5,7 @@
 .spec-sheet :is(.spec-quick,[data-resume-spec])[hidden] { display:none }
 .spec-sheet .spec-quick { display:grid; grid-template-columns:1fr 1.2fr 1.2fr 1fr; gap:5px; margin-bottom:9px }
 .spec-sheet .spec-quick .btn { min-width:0; padding-inline:2px; justify-content:center; min-height:32px; font-size:13px }
-.spec-sheet .spec-quick .btn[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent) }
+.spec-sheet .spec-quick .btn[aria-pressed=true] { background:var(--selected-bg); border-color:var(--selected-line); color:var(--selected-ink) }
 .spec-sheet [data-resume-spec] { width:100%; justify-content:center; color:var(--accent); margin-bottom:8px }
 .ship-form .spec-sheet fieldset { margin:0 0 10px }
 .ship-form .spec-sheet legend { width:100%; margin-bottom:5px; display:flex; align-items:center; flex-wrap:wrap; gap:3px 8px }
@@ -18,12 +18,12 @@
 .spec-sheet .ship-grid small { grid-column:2/-1; white-space:nowrap }
 .spec-sheet .spec-frame { display:grid; place-items:center; background:var(--ink-2); border-radius:2px; overflow:hidden }
 .spec-sheet .spec-frame i { display:block; background:var(--panel); outline:1px solid var(--ink-2); outline-offset:-1px }
-.spec-sheet label:has(:checked) .spec-frame i { background:var(--accent); outline-color:var(--accent) }
+.spec-sheet label:has(:checked) .spec-frame i { background:var(--selected-line); outline-color:var(--selected-line) }
 .spec-sheet [data-scale-note] { display:block; color:var(--ink-2); line-height:1.5 }
 .spec-sheet .ship-row { display:grid; gap:5px; margin:0; grid-template-columns:repeat(2,minmax(0,1fr)) }
 .spec-sheet .ship-row.ship-audio { grid-template-columns:repeat(3,minmax(0,1fr)) }
 .spec-sheet .ship-row label { border:1px solid var(--line); border-radius:var(--r-ctl); min-height:33px; padding:3px 7px; font-size:13px }
-.spec-sheet label:has(input:checked) { border-color:var(--accent); background:var(--accent-soft); color:var(--ink) }
+.spec-sheet label:has(input:checked) { border-color:var(--selected-line); background:var(--selected-bg); color:var(--ink) }
 .spec-sheet label:has(input:disabled) { cursor:default }
 .spec-sheet label:has(input:enabled):hover { border-color:var(--accent) }
 .spec-sheet .spec-preview { margin-block:6px 10px; background:var(--panel-2); border-radius:var(--r-ctl) }

@@ -14,7 +14,7 @@
 /* 图库滚动区已有 2px 焦点留白，搜索框与左侧目录保持同一基线。 */
 .st-images { gap:10px }
 .st-images [data-lib-filters] input.ctl { margin-bottom:12px }
-.st-index [aria-pressed="true"] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent) }
+.st-index [aria-pressed="true"] { color:var(--selected-ink); background:var(--selected-bg); border-color:var(--selected-line) }
 .st-head { display:flex; gap:8px; justify-content:space-between; align-items:center; flex-wrap:wrap }
 .st-head span,.st-detail footer,.st-tile small { font-size:13px; color:var(--ink-2); font-weight:500 }
 .st-desk h2,.st-desk h3,[data-prep="knowledge"] .prep-proof h3 { margin:0; font-size:16px; line-height:1.5; font-weight:650 }

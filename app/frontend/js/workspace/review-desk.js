@@ -128,6 +128,7 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
   const pinned = rail.querySelector('[data-rv-pinned]');
   const mark = rail.querySelector('[data-rq-mark]');
   let candidates = [];
+  let selection;
   const canSign = store.can('review:sign');
   const order = new Map(queue.map((q,i)=>[q,i]));
   const match = queue.map(q => [reviewWhere(q), q.episode_title, '#' + q.job_id, q.shot_seq + '镜',
@@ -212,16 +213,25 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
       box?.focus({ preventScroll:true });
       box?.scrollIntoView({ block:'center', inline:'nearest' });
     };
+    // 先按筛选划分，翻页不改变签字范围。显示出来的保留行仍可能在筛选外。
+    const matched = picked.size ? rows.filter(q => picked.has(q.job_id)) : [];
+    const matches = new Set(matched);
+    const outside = keep.filter(q => !matches.has(q));
+    selection = { matched, outside };
     const summary = root.querySelector('[data-rq-scope]');
     if (summary) {
-      const matches = list && keep.length ? new Set(rows) : null;
-      const offPage = matches ? keep.filter(q => matches.has(q)).length : 0;
-      const outside = keep.length - offPage;
-      const counts = [outside && `筛选外 ${outside} 条`, offPage && `其他页 ${offPage} 条`].filter(Boolean);
+      const offPage = keep.length - outside.length;
+      const counts = [outside.length && `筛选外 ${outside.length} 条`, offPage && `其他页 ${offPage} 条`].filter(Boolean);
       const ids = keep.slice(0, 4).map(q => '#' + q.job_id).join('、');
       summary.hidden = !keep.length;
       summary.textContent = keep.length
-        ? `本批含${counts.join('、')}（${ids}${keep.length > 4 ? ' 等' : ''}），请核对保留项。` : '';
+        ? `已选中匹配项 ${matched.length} 条 · ${counts.join('、')}（${ids}${keep.length > 4 ? ' 等' : ''}）` : '';
+      for (const btn of root.querySelectorAll('[data-batch=approved],[data-batch=rejected]')) {
+        const decision = btn.dataset.batch === 'approved' ? '通过' : '驳回';
+        btn.textContent = outside.length ? `核对后${decision} ${picked.size} 条` : `批量${decision}`;
+        if (outside.length) btn.setAttribute('aria-haspopup', 'dialog');
+        else btn.removeAttribute('aria-haspopup');
+      }
     }
     if (table) {
       const shown = new Set([...keep,...visible].map(q=>q.job_id));
@@ -278,5 +288,6 @@ export function bindReviewRail(root, queue, picked, selected, badge) {
   }
   update.sync = () => apply(position.page);
   update.candidates = () => candidates;
+  update.selection = () => selection;
   return update;
 }

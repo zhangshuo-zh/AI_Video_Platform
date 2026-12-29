@@ -33,7 +33,7 @@ export function taskBanner(job, worker, diag) {
   let title, body, meter = '';
   if (job.status === 'queued') {
     title = '等待领取';
-    body = !worker ? '暂时无法获取执行器状态。' : !worker.online ? 'Worker 离线，任务仍在队列中。'
+    body = !worker ? '暂时无法获取执行器状态。' : !worker.online ? '执行器离线，任务仍在队列中。'
       : worker.concurrency?.effective?.global === 0 ? '全机暂停领取新作业。'
       : `全机 ${worker.queue.running} 条运行，${worker.queue.queued} 条等待。领取顺序取决于任务类型和并发限制。`;
   } else if (['starting','running','cancel_requested'].includes(job.status)) {

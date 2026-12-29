@@ -9,12 +9,12 @@ const statuses = new Map([
   ['needs_attention', ['needs_attention', '核对原单']],
 ]);
 
-function actionFor(a, { readJobs, monitor, inMonitor, monitorTarget, jobDetail }) {
+function actionFor(a, { readJobs, monitor, inMonitor, monitorTarget, jobDetail, waiting }) {
   if (a.code === 'worker_offline' || a.code?.startsWith('concurrency_')) {
     if (!monitor) return '';
     const process = a.code === 'worker_offline';
     const target = process ? 'mc-process-card' : 'mc-concurrency-card';
-    const label = process ? '查看 Worker 进程' : '查看并发设置';
+    const label = process ? (waiting != null ? '查看执行器进程' : '查看 Worker 进程') : '查看并发设置';
     return `<button type="button" class="btn xs" data-monitor-target="${target}">${inMonitor || monitorTarget ? label : '打开平台监控'}</button>`;
   }
   if (!readJobs) return '';
@@ -51,8 +51,13 @@ export function workerAlerts(items = [], permissions) {
     const bad = a.level === 'bad';
     const scope = a.job_id == null ? '全机 · ' : '';
     const hint = a.code === 'log_silent' ? ' 暂无新日志不代表作业已停止。' : '';
-    const content = `<span class="chip ${bad ? 'red' : 'amber'}">${scope}${escapeHtml(alertLabel(a.code))}</span>
-      <span>${escapeHtml(a.text || '')}${hint}</span>${actionFor(a, permissions)}`;
+    // 首页和生成中心说明排队影响。启动命令和进程诊断仍由监控页展示。
+    const offline = a.code === 'worker_offline' && Number.isSafeInteger(permissions.waiting);
+    const label = offline ? '执行器离线' : alertLabel(a.code);
+    const message = !offline ? a.text : permissions.waiting === 0
+      ? '执行器恢复前，新作业会先排队。' : `${permissions.waiting} 条作业正在排队，无需重复提交。`;
+    const content = `<span class="chip ${bad ? 'red' : 'amber'}">${scope}${escapeHtml(label)}</span>
+      <span>${escapeHtml(message || '')}${hint}</span>${actionFor(a, permissions)}`;
     const tag = permissions.inMonitor ? 'li' : 'div';
     const cls = permissions.inMonitor ? 'mc-alert-item' : 'gen-alert ' + (bad ? 'bad' : 'warn');
     result.push(`<${tag} class="${cls}" data-alert-key="${escapeHtml(key)}">${content}</${tag}>`);

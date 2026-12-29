@@ -23,6 +23,7 @@ export function syncBatchBar(root) {
   const toggleBtn = root.querySelector('#gen-batch-toggle');
   if (toggleBtn) {
     toggleBtn.classList.toggle('primary', batchSelectMode);
+    toggleBtn.setAttribute('aria-pressed', String(batchSelectMode));
     toggleBtn.textContent = batchSelectMode ? '退出批量' : '批量重试';
   }
   const batchBar = root.querySelector('#gen-batch-bar');

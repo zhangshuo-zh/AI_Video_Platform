@@ -28,6 +28,10 @@ export function localPosition(name) {
 
 export function mountPreparation(root, id, options, refresh) {
   const page = root.querySelector('.view:not(.ws)');
+  // 只记录已经到达的制作模块，不保存草稿、对象或作业参数。切换账号、项目或集会丢弃。
+  if (preparation() && store.currentId && store.currentEpisodeId && pages.has(id) && !['overview', 'projects', 'models', 'shot'].includes(id)) {
+    localPosition('home-resume').last = { id, sub: getSub(id) };
+  }
   const origin = options.evidenceOrigin;
   const source = localPosition('origin');
   if (options.backToEvidence || origin || id !== source.value?.destination || !page) source.value = null;

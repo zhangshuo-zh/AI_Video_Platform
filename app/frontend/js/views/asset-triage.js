@@ -81,8 +81,8 @@ function frame(desk) {
     <div class="xc-grid"><section>
       <div class="xc-tools">
         <span data-count aria-live="polite"></span>
-        ${canEdit() && desk.fresh ? `<label><input type="checkbox" data-pick-all><span data-select-label></span></label>
-          <button class="btn sm primary" data-batch disabled>批量入库</button>` : ''}
+        ${canEdit() && desk.fresh ? `<label><input type="checkbox" data-pick-all><span id="xc-pick-label" data-select-label></span></label>
+          <button class="btn sm primary" data-batch aria-describedby="xc-pick-label" disabled>批量入库</button>` : ''}
       </div>
       <div id="as-items"></div>
       ${shots ? `<div class="xc-shots xc-ops"><a class="btn sm" id="as-shots-md" href="/api/extract/runs/${batch.id}/shots.md" download>导出 Markdown</a>
@@ -236,7 +236,7 @@ function mountDesk(host, signal) {
     all.checked = size > 0 && size === desk.safe.length;
     all.indeterminate = size > 0 && !all.checked;
     all.disabled = !desk.safe.length;
-    q('[data-select-label]').textContent = `全选可入库 ${desk.safe.length} 条`;
+    q('[data-select-label]').textContent = desk.safe.length ? `全选可入库 ${desk.safe.length} 条` : '当前无可批量入库项';
     q('[data-batch]').disabled = !size;
     q('[data-batch]').textContent = size ? `批量入库 · ${size}` : '批量入库';
     host.querySelectorAll('[data-pick]').forEach(b => { b.checked = desk.picks.has(Number(b.dataset.pick)); });
