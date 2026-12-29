@@ -77,7 +77,7 @@
   #job-modal .param .btn { min-height:40px; margin-block:2px; font-size:13px }
   #job-modal .param { align-content:start; font:var(--ui-dense); color:var(--ink-2) }
   #job-modal .param i { font:var(--ui-meta); color:var(--ink-2); opacity:1 }
-  #job-modal .param:focus-within > span { color:var(--accent); font-weight:650 }
+  #job-modal .param:focus-within > span { color:var(--accent) }
   #job-modal .param :is(.fv-pick,.fv-pick-btn) { min-width:0; max-width:100% }
   #job-modal .cost-inputs label { font:var(--ui-meta); color:var(--ink-2) }
   #job-modal .cost-confirm { min-height:40px; font:var(--ui-dense) }

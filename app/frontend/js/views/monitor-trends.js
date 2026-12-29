@@ -60,7 +60,7 @@ export function mountTrends(host) {
     const row = sample || points.at(-1);
     const readout = box.querySelector('[data-inspect]');
     readout.textContent = (sample ? '回看 ' : '最新 ') + clock(row.observed_at);
-    box.querySelector('[data-latest]').hidden = !sample;
+    box.querySelector('[data-latest]').disabled = !sample;
     for (const [key, label] of entries) {
       const tile = box.querySelector(`[data-metric="${key}"]`);
       const value = reading(row, key);
@@ -106,7 +106,7 @@ export function mountTrends(host) {
     const os = latest.platform === 'Darwin' ? 'macOS' : latest.platform;
     const cache = latest.cache;
     box.innerHTML = `<div class="run-metrics">${cards}</div>
-      <div class="run-legend"><span data-inspect></span><button type="button" data-latest hidden>返回最新</button>
+      <div class="run-legend"><span data-inspect></span><button type="button" data-latest disabled>返回最新</button>
         <span>${esc(os)} · ${duration ? elapsed(duration) + '内 ' + points.length + ' 次采样' : '等待下次采样'}</span>
         <span>产物缓存 ${fmtBytes(cache.total_bytes)} · 可回收 ${fmtBytes(cache.reclaimable_bytes)}</span></div>`;
     inspect(selected);

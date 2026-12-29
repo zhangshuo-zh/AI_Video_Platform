@@ -207,6 +207,51 @@ def touch_control(c, selector):
     )
 
 
+def hover(c, selector):
+    point = c.eval("""(selector=>{
+        const el=q(selector), r=el.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
+        return el.contains(document.elementFromPoint(x,y)) ? [x,y] : null;
+    })(""" + json.dumps(selector) + ")")
+    assert point, ("鼠标无法命中", selector)
+    c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=point[0], y=point[1])
+    wait(c, f"q({json.dumps(selector)}).matches(':hover')")
+
+
+def check_directory_actions(c):
+    # 两个工作区均从首集第一份稿件开始，同集第二份用来检查后续条目的位移。
+    layout = """(()=> {
+        const row=q('.doc-tree-row.on'), group=row.closest('.doc-group-wrap').querySelector('.doc-group');
+        return [group, group.querySelector('.doc-group-title'), row, row.querySelector('.doc-tree-title'),
+            row.nextElementSibling].map(el=>[el.offsetLeft,el.offsetTop,el.offsetWidth,el.offsetHeight]);
+    })()"""
+    c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+    hidden = """!matchMedia('(hover:hover) and (pointer:fine)').matches ||
+        qa('.doc-tree-row.on button,.np-current .doc-group-del').every(el=>
+            getComputedStyle(el).opacity==='0' && getComputedStyle(el).pointerEvents==='none')"""
+    assert c.eval(hidden)
+    initial = c.eval(layout)
+    assert initial[2][3] > 0 and c.eval("q('.doc-tree-row.on').nextElementSibling.matches('[data-doc]')")
+    buttons = """(selector=>qa(selector).every(el=>visible(el) &&
+        getComputedStyle(el).opacity==='1' && getComputedStyle(el).pointerEvents!=='none'))"""
+    for target, actions in [
+        ('.doc-tree-row.on .doc-tree-title', '.doc-tree-row.on button'),
+        ('.np-current .doc-group-title', '.np-current .doc-group-del'),
+    ]:
+        hover(c, target)
+        assert c.eval(layout) == initial, ("目录悬停位置稳定", target, initial, c.eval(layout))
+        assert c.eval(f"q('{actions}') && {buttons}('{actions}')"), actions
+    c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+    c.eval("q('.doc-tree-row.on').focus()")
+    key(c, "Tab", 9)
+    assert c.eval("document.activeElement===q('.doc-tree-row.on .doc-row-rename')") and c.eval(
+        f"{buttons}('.doc-tree-row.on button')"
+    )
+    assert c.eval(layout) == initial, ("目录聚焦位置稳定", initial, c.eval(layout))
+    c.eval("document.activeElement.blur()")
+    assert c.eval(hidden) and c.eval(layout) == initial
+    print("通过 目录悬停、Tab 编辑与离开不挤动标题和下一行", flush=True)
+
+
 def tap(c, selector):
     point = c.eval(
         """(async selector=>{
@@ -462,6 +507,10 @@ def check_manuscripts(c, check, record):
        window.beforeText=editorBefore.value; void 0""")
     tap(c, docs_button)
     wait(c, "visible(q('#doc-directory'))")
+    wait(c, """['.doc-row-rename','[data-del-doc]'].every(s=>{
+        const el=q('#doc-directory '+s);
+        return visible(el) && getComputedStyle(el).opacity==='1' && getComputedStyle(el).pointerEvents!=='none';
+    })""")
     check("novel-directory", [320, 390, 834, 920, 921, 1080, 1280, 1440])
     tap(c, docs_button)
     wait(c, "!visible(q('#doc-directory'))")

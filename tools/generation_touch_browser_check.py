@@ -11,6 +11,12 @@ from pathlib import Path
 import production_browser_check as bc
 
 MUTATIONS = {
+    "label": (
+        "css/generation-touch.css",
+        ".param:focus-within > span { color:var(--accent) }",
+        ".param:focus-within > span { color:var(--accent); font-weight:650 }",
+        "聚焦改变参数标签排版",
+    ),
     "locator": (
         "js/ui/generation-jumps.js",
         "key.slice(6)",
@@ -209,6 +215,18 @@ def run(c, token, args):
             "q('#job-modal .modal-body').scrollWidth<=q('#job-modal .modal-body').clientWidth+1"
         ), "表单横向溢出"
         if not baseline:
+            # 不同系统字体换行的临界宽度不同，核对实际标签的字重和输入框位置。
+            assert js("""(()=>{
+                const input=q('#jm-params [data-param=output_node]');
+                const label=input.closest('.param').querySelector('span');
+                const layout=()=>[getComputedStyle(label).fontWeight,label.offsetHeight,input.offsetTop].join();
+                input.blur();
+                const before=layout();
+                input.focus({preventScroll:true});
+                const stable=input===document.activeElement && before===layout();
+                input.blur();
+                return stable;
+            })()""") is True, "聚焦改变参数标签排版"
             assert (
                 point(".jm-locator select")
                 and point("[data-jump=prompt]")
