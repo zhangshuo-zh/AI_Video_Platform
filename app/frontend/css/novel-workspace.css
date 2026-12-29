@@ -108,6 +108,9 @@
   .np-view :is(.np-group,.np-templates summary,[data-np-index] button) { min-height:40px }
 }
 @media(max-width:660px) {
+  .np-view.prep-page .wr-path .ctl { padding-inline:6px }
+  .np-view.prep-page .np-tools { row-gap:0 }
+  .np-view.prep-page #doc-dirty { padding-inline:5px }
   .np-view .np-tools { flex-direction:column; align-items:stretch; gap:4px }
   .np-view .np-reading,.np-view .np-actions { justify-content:space-between; gap:4px }
   .np-view .np-tools .btn { flex:auto; padding-inline:3px; letter-spacing:0; font-size:13px }
@@ -120,6 +123,9 @@
   .np-view #doc-updated { margin-left:0; overflow-wrap:anywhere }
 }
 
+@media (max-width:640px) {
+  .np-view.prep-page .doc-status-roller { width:56px }
+}
 @media (max-width:640px), (pointer:coarse) {
   .np-view #doc-work-wrap .np-tools .btn,
   .np-view #doc-work-wrap .np-find .btn { min-height:var(--ui-hit) }
@@ -128,6 +134,26 @@
   .np-view #doc-work-wrap .card-head .doc-save-group { gap:5px }
 }
 @media(max-width:920px) {
+  /* 试点目录入口和分集同排，正文不再被整棵目录推到首屏下方。 */
+  .np-view.prep-page #doc-split { grid-template-columns:minmax(0,1fr); align-content:start; gap:8px }
+  .np-view.prep-page .wr-path { gap:6px; margin-bottom:8px }
+  .np-view.prep-page .wr-path > :is(select,.fv-pick) { flex:1 1 80px; min-width:0; text-overflow:ellipsis }
+  .np-view.prep-page .wr-path > strong { flex:1 1 80px; min-width:0 }
+  .np-view.prep-page .wr-tools { gap:6px }
+  .np-view.prep-page .wr-path .btn { padding-inline:7px; min-height:var(--ui-hit) }
+  .np-view.prep-page .wr-path .lib-fold { display:inline-flex; gap:2px; align-self:center }
+  .np-view.prep-page:has(#doc-split.prep-writing,#doc-work-wrap.has-ref) .lib-fold,
+  .np-view.prep-page:has(.lib-fold[aria-expanded=false]) #doc-directory { display:none }
+  .np-view.prep-page #doc-directory { overflow:auto }
+  .np-view.prep-page[data-prep=writing] .page-head { margin-bottom:6px }
+  /* 共用稿在标题栏保留标记。长标题可以独占整行，避免被保存按钮挤成窄列。 */
+  .np-view.prep-page:has(#doc-editor-title[data-doc-ep=""]) .wr-path > .chip.plain { display:none }
+  .np-view.prep-page #doc-work-wrap > .card > .card-head { gap:2px 6px; padding:4px 8px }
+  .np-view.prep-page #doc-work-wrap > .card > .card-head > .chip.blue { padding-inline:3px }
+  .np-view.prep-page #doc-work-wrap #doc-editor-title { order:-1; flex:1 1 auto; text-wrap:balance }
+  .np-view.prep-page #doc-work-wrap .card-head .right { width:auto; flex:none; margin-left:auto }
+  .np-view.prep-page #doc-work-wrap .prep-reading { padding:3px 8px }
+  .np-view.prep-page .np-tools { padding-block:3px }
   .np-view.lib-docs #doc-split { grid-template-rows:auto minmax(0,1fr); align-content:start }
   .np-view.lib-docs #doc-split:has(.lib-fold[aria-expanded=true]) { grid-template-rows:auto auto minmax(0,1fr) }
   .np-view.lib-docs #doc-split.np-focus { grid-template-rows:minmax(0,1fr) }
@@ -138,6 +164,8 @@
   .np-view #doc-work-wrap #doc-editor-title { flex:1 1 145px }
 }
 @media(max-width:360px) {
+  .np-view.prep-page .wr-path .btn { padding-inline:5px }
+  .np-view.prep-page #doc-work-wrap #doc-editor-title { font-size:15px }
   .np-view #doc-work-wrap .card-head .right { gap:3px }
   .np-view #doc-work-wrap .card-head #doc-save { min-width:44px; padding-inline:5px }
   .np-view .np-find :is(select,.fv-pick) { width:92px }
