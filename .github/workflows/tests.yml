@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [labeled]
     branches: [main]
   workflow_dispatch:
 
@@ -13,7 +14,7 @@ permissions:
 
 # 同一条分支连续推送时，旧的那次没必要再跑完
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'pull_request' || (github.event.label.name == 'run-ci' && github.actor == 'zhangshuo-zh')) && 'test' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -25,6 +26,15 @@ jobs:
       run:
         working-directory: app/backend
     steps:
+      - name: 核对测试入口
+        working-directory: .
+        env:
+          ALLOWED: ${{ github.event_name != 'pull_request' || (github.event.label.name == 'run-ci' && github.actor == 'zhangshuo-zh') }}
+        run: |
+          if [ "$ALLOWED" != true ]; then
+            echo '::error::请由审核账号添加 run-ci 标签，本次未执行回归。'
+            exit 1
+          fi
       - &checkout
         name: 检出
         uses: actions/checkout@v6
@@ -122,6 +132,7 @@ jobs:
           python tools/make_release_baseline.py --check --pytest-log /tmp/pytest.log
 
   platform:
+    if: &manual_ci github.event_name != 'pull_request' || (github.event.label.name == 'run-ci' && github.actor == 'zhangshuo-zh')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -247,6 +258,7 @@ jobs:
           python tools/agent_links_browser_check.py --classic
 
   pipeline:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -300,6 +312,7 @@ jobs:
           python tools/board_desktop_browser_check.py
 
   writing:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -335,6 +348,7 @@ jobs:
           python tools/novel_script_browser_check.py --mutations
 
   storyboard:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -362,6 +376,7 @@ jobs:
           python tools/storyboard_batch_browser_check.py --mutations
 
   workbench:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -389,6 +404,7 @@ jobs:
           python tools/review_batch_sign_browser_check.py
 
   review:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -426,6 +442,7 @@ jobs:
           python tools/composition_poll_browser_check.py
 
   desktop:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -476,6 +493,7 @@ jobs:
           python tools/delivery_history_browser_check.py --mutations
 
   interaction:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
@@ -537,6 +555,7 @@ jobs:
           python tools/shot_job_summary_browser_check.py
 
   media:
+    if: *manual_ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults: *defaults
