@@ -4,7 +4,7 @@ import { canVisit, refreshView } from '../router.js';
 import { directoryOrigin } from './directory-return.js';
 import { gotoEntry } from '../goto.js';
 import { escapeHtml as esc } from '../util.js';
-import { openPlanStep, boardLead } from '../production-plan.js';
+import { openPlanStep, boardLead, canOpenProductionEntry } from '../production-plan.js';
 import { projectStages, fraction, labels, progressPercent } from './stage-progress.js';
 import { localPosition } from './preparation.js';
 import { recoveryActions } from './recovery-actions.js';
@@ -12,6 +12,7 @@ import { projectLabel } from '../project-label.js';
 import { projectMark, bindProjectArt } from './project-strip.js';
 import { bindPortfolio, portfolio } from './map-portfolio.js';
 import { bindActivity, calendarDay, recentActivity } from './map-activity.js';
+import { MODULES } from '../modules.js';
 import { RUNNING_STATUS } from '../job-alerts.js';
 
 const can = code => store.can(code);
@@ -21,16 +22,21 @@ const link = (entry, label, style = 'sm') => `<button type="button" class="btn $
 function progress(data, pid) {
   const stages = projectStages(data);
   const keys = ['storyboard', 'video', 'review', 'deliver'];
-  if (!data.overview.episodes) return '';
-  if (!keys.every(key => stages[key])) return '<p class="note">全项目进度暂不可用，请刷新。</p>';
-  return `<div class="map-progress" role="group" aria-label="全项目制作进度，点击查看阶段明细">
+  if (data.overview.episodes === 0) return '';
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  if (!valid(data.overview.episodes) || !keys.every(key => valid(stages[key]?.done) && valid(stages[key]?.total))) {
+    return '<p class="note">全项目进度暂不可用。<button type="button" class="btn sm" data-reload-board>重试</button></p>';
+  }
+  return `<section class="card home-stages">
+    <div><h2>全项目制作进度</h2><small>共 ${data.overview.episodes} 集 · 点击查看明细</small></div>
+    <div class="map-progress" role="group" aria-label="全项目制作进度，点击查看阶段明细">
     ${keys.map(key => {
       const stage = stages[key];
       const width = progressPercent(stage);
       return `<button type="button" data-map-stage="${key}" data-map-link="${encode({ module: 'production', project_id: pid, param: key })}">
         <span>${labels[key][1]}</span><strong>${fraction(stage, key)}</strong>
         <i aria-hidden="true"><i style="width:${width}%"></i></i></button>`;
-    }).join('')}</div>`;
+    }).join('')}</div></section>`;
 }
 
 function suggestion(board, pid) {
@@ -40,9 +46,8 @@ function suggestion(board, pid) {
     ${can('doc:read') ? link({ module: 'writing', sub: 0, project_id: pid }, '打开创作中心', 'primary') : ''}</div>`;
   const lead = boardLead(board, pid, can);
   const status = { wait: '进行中', optional: '可选', done: '目标版已签' }[lead?.lane] || '建议先做';
-  const episode = `第 ${board.episode_seq} 集${board.episode_title ? ' · ' + board.episode_title : ''}`;
   return `<div class="map-next"><div>
-    <span>${esc(episode)}${lead ? '　/　' + esc(lead.category) : ''}</span>
+    <span>${lead ? esc(lead.category) : '本集制作'}</span>
     <strong>${lead ? `${status} · ${esc(lead.title)}` : '查看本集制作待办'}</strong>
     ${lead?.note ? `<p title="${esc(lead.note)}">${esc(lead.note)}</p>` : ''}
     </div><div class="map-actions">
@@ -51,17 +56,43 @@ function suggestion(board, pid) {
     </div></div>`;
 }
 
+// 只恢复模块和可见的二级页。取回时重新校验权限，不把入口当成业务操作。
+function resumeTarget() {
+  const last = localPosition('home-resume').last;
+  const mod = last && MODULES.find(m => m.id === last.id && !m.hidden);
+  if (!mod || !canVisit(mod)) return null;
+  const sub = mod.subs[last.sub] ? last.sub : undefined;
+  const entry = { module: mod.id, sub, project_id: store.currentId };
+  if (!canOpenProductionEntry(entry, can)) return null;
+  if (mod.id === 'review' && sub !== 2 && !can(sub === 1 ? 'job:read' : 'doc:read')) return null;
+  if (mod.id === 'knowledge' && !can(sub < 2 ? 'project:read' : 'doc:read')) return null;
+  return { entry, label: mod.label };
+}
+
 function currentProject(project, data) {
   if (!project || !canVisit('production')) return `<section class="card map-project"><div class="map-empty">
     <h2>${project ? '项目中心' : '从第一个项目开始'}</h2>
     <button class="btn primary" data-go="projects">${!project && can('project:write') ? '去项目中心新建' : '打开项目中心'}</button></div></section>`;
+  const board = data?.board;
+  const chosen = store.currentEpisodeId;
+  const episode = data?.overview.current;
+  const same = board?.episode_id && board.episode_id === episode?.episode_id &&
+    (!chosen || chosen === board.episode_id) && board.episode_seq != null;
+  const empty = data?.overview.episodes === 0 && !chosen && !board?.episode_id;
+  const unit = same ? `${chosen ? '' : '推荐 · '}第 ${episode.seq} 集${episode.title ? ' · ' + episode.title : ''}`
+    : empty ? '暂无分集' : '分集待确认';
+  const resume = same && chosen ? resumeTarget() : null;
+  const workbench = resume?.entry.module === 'production';
+  const name = esc(projectLabel(project, store.projects));
   return `<section class="card map-project" data-map-project="${project.id}">
-    <div class="map-project-head">${projectMark(project)}
-      <div><small>当前项目${data ? '　共 ' + data.overview.episodes + ' 集' : ''}</small><h2 title="${esc(projectLabel(project, store.projects))}">${esc(projectLabel(project, store.projects))}</h2></div>
-      <button class="btn sm" data-recent="${project.id}">项目工作台 →</button>
+    <div class="map-project-head" data-home-context>${projectMark(project)}
+      <div><small>当前项目</small><h2 title="${name}">${name}</h2>
+        <span class="home-unit" title="${esc(unit)}">${esc(unit)}</span></div>
+      <button type="button" class="btn sm" data-recent="${project.id}"${workbench ? ' data-home-resume' : ''}>${workbench ? '继续 · ' : ''}项目工作台 →</button>
     </div>
-    ${data ? suggestion(data.board, project.id) + progress(data, project.id)
-      : '<p class="map-empty">项目进度暂时无法读取，请刷新重试。</p>'}
+    ${resume && !workbench ? `<button type="button" class="home-back" data-home-resume data-map-link="${encode(resume.entry)}">上次工作 · 继续${esc(resume.label)} →</button>` : ''}
+    ${same || empty ? suggestion(board, project.id)
+      : '<p class="map-empty">项目进度暂时无法读取，请刷新核对当前集。<button class="btn sm" data-reload-board>重试</button></p>'}
     </section>`;
 }
 
@@ -75,18 +106,26 @@ function task(p, row, current) {
 
 function tasks(todo, projects, recovery, day) {
   if (!can('project:read')) return '';
+  if (!can('job:read') && !(can('review:read') && can('doc:read'))) {
+    return '<section class="card map-tasks" tabindex="-1"><h2>今日待办</h2><p class="map-empty">当前账号没有读取待办的权限。</p></section>';
+  }
   const urgent = [[], [], []];
   const queue = [];
   const current = store.currentId;
-  const rows = new Map(todo?.projects?.map(p => [p.id, p]));
+  const rows = new Map(Array.isArray(todo?.projects) ? todo.projects.filter(Boolean).map(p => [p.id, p]) : []);
+  const required = can('job:read') ? ['needs_attention', 'runs_active', 'signed_ready'] : [];
+  if (can('review:read') && can('doc:read')) required.push('review_documents');
+  if (can('review:read') && can('job:read')) required.push('review_artifacts');
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  const incomplete = projects.some(p => required.some(key => !valid(rows.get(p.id)?.[key])));
   for (const p of [...projects].sort((a, b) => Number(b.id === current) - Number(a.id === current))) {
     const r = rows.get(p.id);
     const here = p.id === current;
     const add = (priority, key, label, count, entry) => {
-      if (count > 0 && canVisit(entry.module)) queue.push({ priority, here, html: task(p, { key, label, count, entry }, here) });
+      if (valid(count) && count > 0 && canVisit(entry.module)) queue.push({ priority, here, html: task(p, { key, label, count, entry }, here) });
     };
     if (can('job:read')) {
-      for (const row of recoveryActions(here && recovery ? recovery : { attention: r?.needs_attention })) {
+      for (const row of recoveryActions(here && recovery ? recovery : { attention: valid(r?.needs_attention) ? r.needs_attention : null })) {
         urgent[row.priority].push(task(p, row, here));
       }
       add(3, 'runs', '产线运行中', r?.runs_active, { module: 'pipeline', sub: 0 });
@@ -104,7 +143,7 @@ function tasks(todo, projects, recovery, day) {
   return `<section class="card map-tasks" tabindex="-1"><div class="prep-line"><h2>今日待办</h2>${filter}</div>
     <div class="map-tools"><small>${Number(day.slice(5, 7))} 月 ${Number(day.slice(8))} 日 · 含往日未结</small>
       ${can('job:read') ? '<button type="button" data-map-urgent aria-pressed="false">只看作业异常</button>' : ''}</div>
-    ${!todo ? '<div class="map-unread">审核、合成与产线未能读取 <button class="btn sm" data-reload-board>重试</button></div>' : ''}
+    ${!todo || incomplete ? '<div class="map-unread" role="status">部分待办未能读取 <button class="btn sm" data-reload-board>重试</button></div>' : ''}
     <div class="map-list">
       ${urgent.map((html, i) => `<div data-map-priority="${i}">${html.join('')}</div>`).join('')}
       ${queue.map(r => r.html).join('')}
@@ -152,10 +191,13 @@ export function moduleMap(todo, data, worker, alerts) {
   const projects = canVisit('production') ? store.activeProjects : [];
   const day = calendarDay(new Date());
   const history = can('job:read') && projects.length;
+  // 归属不一致时不展示旧项目的建议、异常和进度。
+  if (!store.current || data?.overview?.project_id !== store.currentId || !canVisit('production')) data = null;
   return `${pulse(worker, projects.length)}${alerts || ''}
   <div class="map-lead">${currentProject(store.current, data)}
     ${tasks(todo, projects, data?.stats?.recovery?.counts, day)}</div>
-  <div class="map-lower">${portfolio(projects, store.currentId)}${history ? recentActivity(day) : ''}</div>`;
+  ${data ? progress(data, store.currentId) : ''}
+  <div class="map-lower">${history ? recentActivity(day) : ''}${portfolio(projects, store.currentId)}</div>`;
 }
 
 function bindTasks(root, projects, signal) {
@@ -207,7 +249,7 @@ function bindTasks(root, projects, signal) {
     }
     empty.hidden = !!n;
     empty.textContent = partial && errors ? (loaded ? '异常信息不完整，请重试未读项目' : '正在核对作业异常…')
-      : urgent ? '当前范围暂无作业异常' : root.querySelector('.map-unread') ? '已读取的项目中暂无待办' : '当前范围暂无待办';
+      : urgent ? '当前范围暂无作业异常' : root.querySelector('.map-unread') ? '待办信息不完整，请重试' : '当前范围暂无待办';
     hint = [n ? `${n} 组` : '', partial && errors ? checking : ''].filter(Boolean).join(' · ');
     if (reset) list.scrollTop = 0;
     updateHint();
@@ -276,7 +318,7 @@ export function bindModuleMap(root, signal, restoreDirectory) {
   const alertCount = root.querySelectorAll('.gen-alerts .gen-alert').length;
   if (alertCount) root.querySelector('[data-map-alert-count]').textContent = ` · ${alertCount} 条告警`;
   const projects = canVisit('production') ? store.activeProjects : [];
-  const update = bindTasks(root, projects, signal);
+  const update = bindTasks(root, projects, signal) || (() => {});
   const cards = bindPortfolio(root, projects, signal, active, update);
   const history = bindActivity(root, projects, signal, active);
   restoreDirectory?.(cards, history);
@@ -284,6 +326,11 @@ export function bindModuleMap(root, signal, restoreDirectory) {
     if (!active()) return;
     const button = event.target.closest('[data-map-link],[data-map-jump]');
     if (!button) return;
+    if (button.hasAttribute('data-home-resume')) {
+      const current = resumeTarget();
+      if (current && JSON.stringify(current.entry) === button.dataset.mapLink) gotoEntry(current.entry);
+      return;
+    }
     if (button.dataset.mapLink) return gotoEntry(JSON.parse(button.dataset.mapLink), directoryOrigin(button));
     const target = root.querySelector(button.dataset.mapJump);
     target?.focus({ preventScroll: true });

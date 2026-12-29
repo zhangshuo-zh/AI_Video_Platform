@@ -34,7 +34,7 @@
 #sm-links { padding-left:var(--panel-side); border-left:1px solid var(--line) }
 #sm-picker .sm-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px }
 #sm-picker .sm-filters [aria-pressed=true] {
-  background:var(--accent-soft); color:var(--accent); border-color:var(--accent-line); font-weight:600;
+  background:var(--selected-bg); color:var(--selected-ink); border-color:var(--selected-line); font-weight:600;
 }
 #sm-assets { max-height:none; overflow:visible; min-width:0 }
 #sm-assets .pick-list { max-height:clamp(148px,21dvh,245px); overflow:auto; padding:3px }

@@ -26,7 +26,7 @@
 .iw-choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(198px,100%),1fr)); gap: 8px; margin-bottom: 14px; }
 .iw-choices label { display: flex; align-items: start; gap: 8px; min-width: 0; border: 1px solid var(--line); border-radius: 8px;
   cursor: pointer; padding: 10px; font-size: 13px; }
-.iw-choices label:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.iw-choices label:has(:checked) { border-color: var(--selected-line); background: var(--selected-bg); }
 .iw-choices label:has(:disabled) { opacity: .6; cursor: default; }
 .iw-choices small { color: var(--ink-2); padding-left: 3px; }
 .iw-choices label > span { min-width: 0; }

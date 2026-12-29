@@ -3,6 +3,10 @@ const text = value => typeof value === 'string' ? value : '';
 const list = values => Array.isArray(values) ? values.filter(text) : [];
 const assetKinds = new Set(['character', 'scene', 'prop']);
 
+// 创作中心和资产校对共用候选状态，抽取任务自身的 pending 表示运行中。
+const tones = { pending: 'amber', accepted: 'green', merged: 'green', rejected: 'red' };
+export const candidateTone = status => Object.hasOwn(tones, status) ? tones[status] : 'gray';
+
 // 与 extract_candidates._candidate_fields / extraction_merge 对齐。合并已有资产时
 // 角色不追加戏份，场景不追加时间和天气。早期候选可能只有 summary 和 consistency_prompt。
 function description(kind, p, merging) {

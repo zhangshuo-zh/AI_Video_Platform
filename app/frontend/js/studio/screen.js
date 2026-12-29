@@ -107,6 +107,19 @@ export function bindScreening(page, d, target, entry, signal, { choose, busy, to
   bar.className = 'sd-work-tools';
   modesBar.before(bar);
   bar.append(modesBar, tools);
+  // 窄屏审片先看当前画面。工具沿用原节点，换面板和转屏时不重载播放器。
+  const phone = matchMedia('(max-width: 729px)');
+  const screen = q('#sw-review-target .sd-screen');
+  function placeTools() {
+    const host = phone.matches && panel() === 'review' && screen ? screen : bar;
+    if (tools.parentElement === host) return;
+    const focus = tools.contains(document.activeElement) && document.activeElement;
+    host.append(tools);
+    if (focus) focus.focus({preventScroll:true});
+  }
+  phone.addEventListener('change', placeTools, {signal});
+  page.querySelectorAll('[data-panel]').forEach(b => b.addEventListener('click', placeTools, {signal}));
+  placeTools();
   const settings = modes.read();
   const toggle = q('[data-screen]'), row = q('[data-screen-tools]'), fps = row.querySelector('select');
   fps.value = String(settings?.fps || 24);
@@ -116,7 +129,7 @@ export function bindScreening(page, d, target, entry, signal, { choose, busy, to
     const theater = q('[data-theater]');
     if (panel() === 'review' && theater && value !== (theater.getAttribute('aria-pressed') === 'true')) theater.click();
     q('[data-focus]').setAttribute('aria-pressed', String(value));
-    if (value) tools.scrollIntoView({block:'start'});
+    if (value) (tools.parentElement === screen ? screen : tools).scrollIntoView({block:'start'});
   }
   function enable(value) {
     toggle.setAttribute('aria-pressed', String(value));

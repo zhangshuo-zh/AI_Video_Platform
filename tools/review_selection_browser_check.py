@@ -23,6 +23,19 @@ window.fetch=async(input,opts={})=>{
   if((opts.method||'GET')!=='GET') {
     if (path!=='/api/jobs/review-batch') throw Error('非预期请求 '+path);
     writes.push(JSON.parse(opts.body));
+    if(window.blockBatch)return Response.json({detail:'未经确认'},{status:409});
+    if(['empty','duplicate','lost'].includes(window.simulate)){
+      window.blockBatch=true; // 重发仍计数，但不允许第二笔落库。
+      if(simulate==='empty')return new Response(null,{status:200});
+      if(simulate==='duplicate'){
+        const item={job_id:3,ok:true,decision:'rejected',signed:false,reason:''};
+        return Response.json({total:2,signed:2,refused:0,decision:'rejected',results:[item,item]});
+      }
+      const response=await originalFetch(input,opts);
+      window.lostStatus=response.status;
+      response.text=async()=>{throw new TypeError('模拟批签回执中断')};
+      return response;
+    }
   }
   if(path.endsWith('/review')) details++;
   if(!path.endsWith('/job-reviews'))return originalFetch(input,opts);
@@ -241,7 +254,7 @@ def exercise(args, frontend):
         print(json.dumps(result, ensure_ascii=False), flush=True)
         if not old and not args.time_only:
             try:
-                verify(c, count)
+                verify(c, count, token)
             except Exception:
                 print(
                     js("""(()=>{
@@ -256,7 +269,7 @@ def exercise(args, frontend):
                 raise
 
 
-def verify(c, count):
+def verify(c, count, token):
     js = c.eval
 
     def search(text):
@@ -306,32 +319,244 @@ def verify(c, count):
     ), "版本变化取消且清备注"
     js("hit('[data-rq-mark]')")
     check(c, "ready() && checked().length===2", "重新核对才可增选")
-    expected = js(
-        """qa('[data-pick]:checked').map(b=>({job_id:+b.dataset.pick,base_version:b.dataset.version,pending_only:true})).sort((a,b)=>b.job_id-a.job_id)"""
-    )
-    js("hit('[data-batch=approved]')")
-    check(
-        c,
-        "ready() && q('.selection-receipt summary') && !q('[data-batch]')",
-        "等同版回执",
-    )
-    assert js("writes") == [{"items": expected, "decision": "approved", "note": ""}]
-    assert js(
-        "qa('.selection-receipt li').length===2 && qa('.selection-receipt li').every(x=>x.textContent.includes('还差'))"
-    ), "未核对清单逐条拒绝"
+    expected_writes = verify_scope(c, count, token, search)
+    search("#4")
     js("""(async()=>{const {store}=await import('/js/store.js');
         window.release=null;window.simulate='pending';hit('[data-rq-mark]');
         store.permissions=store.permissions.filter(p=>p!=='review:sign')})()""")
     check(c, "!!window.release", "撤权在途")
     js("window.simulate='';release()")
     check(c, "ready()", "撤权解锁")
-    assert js(
-        "!q('[data-batch]') && !checked().length && writes.length===1 && !__errs.length"
+    assert js("writes") == expected_writes and js(
+        "!q('[data-batch]') && !checked().length && !__errs.length"
     ), "撤权不恢复勾选"
-    print("通过 · 未核验不允许批签，筛选外保留、版本变化、清单未完成、互斥和撤权保护")
+    print(
+        "通过 · 批签范围核对、版本变化、清单未完成、互斥、切集与撤权保护、空回执、重复项及回执中断不重发"
+    )
+
+
+def verify_scope(c, count, token, search):
+    import jobfiles
+
+    js = c.eval
+    pid = bc.api("/api/context", token)["project_id"]
+    queue = f"/api/projects/{pid}/job-reviews"
+    rows = bc.api(queue, token)
+    writes = []
+
+    def pending_items(ids):
+        return [
+            {
+                "job_id": r["job_id"],
+                "base_version": r["base_version"],
+                "pending_only": True,
+            }
+            for r in rows
+            if r["job_id"] in ids
+        ]
+
+    ids = [count, 1]
+    items = pending_items(ids)
+    assert [i["job_id"] for i in items] == js("checked()") == ids
+    js("""window.blockBatch=true;
+        window.scope=()=>q('dialog[data-batch-scope][open]');
+        window.note=text=>{const field=q('#batch-review-note');field.value=text;
+          field.dispatchEvent(new Event('input'))};
+        note('原范围意见')""")
+
+    def open_scope(action, matched):
+        js(f"hit('[data-batch={action}]')")
+        assert js(
+            "visible(scope()) && qa('dialog[data-batch-scope][open]').length===1"
+        ), "筛选外签字须先确认"
+        assert js("writes") == writes, "确认前禁止批签"
+        assert "长镜头审核" in js("scope().innerText")
+        assert ("通过" if action == "approved" else "驳回") in js("scope().innerText")
+        assert js("qa('[data-scope-job]').length") == 2
+        for item in items:
+            jid = item["job_id"]
+            group = "matched" if jid == matched else "outside"
+            selector = f'[data-scope-group="{group}"] [data-scope-job="{jid}"]'
+            text = js(f"q('{selector}')?.innerText")
+            labels = (f"#{jid}", "第 1 集", f"第 {jid} 镜", item["base_version"][:6])
+            assert text and all(part in text for part in labels), (
+                "核对每组原作业和勾选版本",
+                selector,
+                text,
+            )
+
+    def unchanged(reason):
+        check(c, "!scope()", reason)
+        assert js("checked()") == ids and js(
+            "q('#batch-review-note').value==='原范围意见' && !writes.length"
+        ), reason
+
+    def receipt(decision, note, reason):
+        check(
+            c,
+            "ready() && q('.selection-receipt summary') && !q('[data-batch]')",
+            reason,
+        )
+        writes.append({"items": items, "decision": decision, "note": note})
+        assert js("writes") == writes, reason
+
+    search("#999")
+    open_scope("rejected", None)
+    assert js("q('[data-scope-only]').disabled"), "零匹配不能只留匹配项"
+    for event in ("keyDown", "keyUp"):
+        c.cmd(
+            "Input.dispatchKeyEvent",
+            type=event,
+            key="Escape",
+            code="Escape",
+            windowsVirtualKeyCode=27,
+        )
+    unchanged("Esc 关闭核对")
+    search("#1")
+    open_scope("approved", 1)
+    js("hit('[data-scope-cancel]')")
+    unchanged("取消核对")
+
+    # 模拟顶栏已切到下一集但写回仍悬挂。旧页尚未卸载，contextGeneration 尚未变化。
+    open_scope("approved", 1)
+    assert js("""(async()=>{
+        const {store}=await import('/js/store.js'),{api}=await import('/js/api.js');
+        const save=api.setContext, old=store.currentEpisodeId, generation=store.contextGeneration;
+        api.setContext=()=>new Promise((_,reject)=>window.rollbackEpisode=async()=>{
+          api.setContext=save;reject(Error('模拟切集失败'));await store.pendingEpisodeWrite;
+          return !store.pendingEpisodeWrite && store.currentEpisodeId===old;
+        });
+        store.commitEpisode(old+1,{optimistic:true});
+        await Promise.resolve();
+        return !!store.pendingEpisodeWrite && store.currentEpisodeId===old+1 &&
+          generation===store.contextGeneration && !!window.rollbackEpisode;
+    })()"""), "乐观切集在途"
+    js("hit('[data-scope-sign]')")
+    unchanged("乐观切集在途不能确认旧批签")
+    js("hit('[data-batch=rejected]')")
+    assert js("!scope() && !writes.length"), "乐观切集在途不能打开旧批签"
+    assert js("rollbackEpisode()"), "模拟切集回退"
+
+    # 模拟弹窗打开时队列的匹配集发生变化，旧确认不能继续签字。
+    open_scope("approved", 1)
+    search(f"#{count}")
+    js("q('[data-scope-sign]')?.click()")
+    unchanged("核对范围变动后不提交旧确认")
+    open_scope("rejected", count)
+    js("hit('[data-scope-only]')")
+    check(c, "!scope()", "缩小范围后关闭核对")
+    assert (
+        js("checked()") == [count]
+        and js("""!writes.length && !q('#batch-review-note').value &&
+        q('[data-rq-scope]').hidden && !document.activeElement.matches('[data-batch]')""")
+    ), "只留匹配项并清旧备注，焦点不落在批签按钮"
+
+    def add(jid, size):
+        search(f"#{jid}")
+        js("hit('[data-rq-mark]')")
+        check(c, f"ready() && checked().length==={size}", "重选待签作业")
+
+    add(1, 2)
+    assert js("!q('#batch-review-note').value"), "增选不恢复旧备注"
+    js("note('两条共同核对')")
+    open_scope("approved", 1)
+    js("""window.blockBatch=false;window.confirmButton=q('[data-scope-sign]');
+          hit('[data-scope-sign]');confirmButton.click()""")
+    receipt("approved", "两条共同核对", "双击只签一次原批次")
+    assert js(
+        "qa('.selection-receipt li').length===2 && qa('.selection-receipt li').every(x=>x.textContent.includes('还差'))"
+    ), "未核对清单逐条拒绝"
+
+    # 桌面队列每页 40 条，清除搜索后 #1 在其他页，仍在匹配范围内。
+    add(1, 1)
+    add(count, 2)
+    search("")
+    assert js(
+        "!q('.rv-desk') || q('[data-rq-scope]').innerText.includes('其他页 1 条')"
+    )
+    js("hit('[data-batch=approved]')")
+    assert js("!scope() && writes.length===2"), "跨页但全匹配直接签字"
+    receipt("approved", "", "跨页回执")
+
+    # #1 手选，另一条快捷增选。批签请求仍需分别保留两种勾选的约束。
+    search("#1")
+    js("""hit('[data-pick="1"]')""")
+    check(c, "ready() && checked().length===1", "手选作业")
+    add(count, 2)
+    items = [items[0], {"job_id": 1, "base_version": items[1]["base_version"]}]
+    js("window.blockBatch=true;note('驳回原版')")
+    open_scope("rejected", count)
+    js("""(async()=>{const {store}=await import('/js/store.js');window.restore=store.permissions;
+        store.permissions=store.permissions.filter(p=>p!=='review:sign');hit('[data-scope-sign]')})()""")
+    check(c, "!scope()", "撤权关闭核对")
+    assert js("writes") == writes, "核对期间撤权禁止签字"
+    js("import('/js/store.js').then(({store})=>{store.permissions=restore})")
+    open_scope("rejected", count)
+    # 只改隔离种子里的筛选外副本，大小不变。确认仍应送出原勾选版本，由服务逐条核对。
+    clip = jobfiles.ensure_dirs(1)[1] / "1.mp4"
+    raw = clip.read_bytes()
+    clip.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    js("window.blockBatch=false;hit('[data-scope-sign]')")
+    receipt("rejected", "驳回原版", "按勾选版本驳回原批次")
+    assert js("""q('.selection-receipt summary').innerText.includes('驳回 · 1 条已签、1 条未签') &&
+        q('.selection-receipt li').textContent.includes('#1：产物版本已变化')"""), (
+        "换版项单独拒签"
+    )
+    rows = bc.api(queue, token)
+    assert [
+        (r["job_id"], s["decision"], s["note"]) for r in rows for s in r["signatures"]
+    ] == [(count, "rejected", "驳回原版")], "只写入同版的作业"
+
+    # 前两次只在浏览器中伪造 HTTP 200。最后一次在服务完成落签后中断正文读取。
+    ids = [3, 2]
+    items = pending_items(ids)
+    for mode, label in (
+        ("empty", "空正文"),
+        ("duplicate", "重复作业号"),
+        ("lost", "回执中断"),
+    ):
+        add(2, 1)
+        add(3, 2)
+        js("window.blockBatch=true;note('中断前的意见')")
+        open_scope("rejected", 3)
+        js(f"window.blockBatch=false;window.simulate='{mode}';hit('[data-scope-sign]')")
+        check(
+            c,
+            "q('[data-selection-error]')?.innerText.includes('批量签字结果待确认')",
+            f"{label}提示核对",
+        )
+        assert (
+            js(
+                "!scope() && !q('.selection-receipt') && q('#batch-review-note').value==='中断前的意见'"
+            )
+            and js("checked()") == ids
+        ), f"{label}保留选择和意见"
+        writes.append({"items": items, "decision": "rejected", "note": "中断前的意见"})
+        assert js("writes") == writes, f"{label}不自动重发"
+        rows = bc.api(queue, token)
+        actual = [
+            (r["job_id"], s["decision"], s["note"])
+            for r in rows
+            if r["job_id"] in ids
+            for s in r["signatures"]
+        ]
+        if mode == "lost":
+            assert js("lostStatus===200") and actual == [
+                (jid, "rejected", "中断前的意见") for jid in ids
+            ], "回读确认两项已经落签"
+        else:
+            assert not actual, "模拟回执不落签"
+        js("window.simulate='';hit('[data-batch=clear]')")
+    return writes
 
 
 MUTATIONS = {
+    "episode": (
+        "current() && !store.pendingEpisodeWrite && episode === store.currentEpisodeId &&",
+        "current() &&",
+        "乐观切集在途不能确认旧批签",
+    ),
+    "scope": ("if (scope.outside.length) {", "if (false) {", "筛选外签字须先确认"),
     "limit": ("if (next.size>REVIEW_BATCH_LIMIT)", "if (false)", "第五十一项拦截"),
     "fresh": (
         "item.version !== q.base_version",

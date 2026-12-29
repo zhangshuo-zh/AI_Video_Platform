@@ -15,7 +15,7 @@
   font:inherit;font-size:13px;cursor:pointer;text-align:left
 }
 .mc-routes button.mc-route:hover, .mc-evidence-kinds button:is(:hover,[aria-pressed="true"]) {
-  border-color:var(--accent);background:var(--accent-soft)
+  border-color:var(--selected-line);background:var(--selected-bg)
 }
 .mc-routes div.mc-route {cursor:default}
 .mc-route > span, .mc-evidence-kinds button {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px}

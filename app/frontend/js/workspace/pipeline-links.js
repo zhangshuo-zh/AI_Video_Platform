@@ -127,7 +127,10 @@ export function mountPipelineLinks(root, id) {
   if (id !== 'production' || !store.can('job:read')) return;
   const back = pipelineBack(id);
   const button = root.querySelector('#pb-pipeline');
-  if (button && back) button.textContent = '返回产线 #' + back.id;
+  if (button && back) {
+    button.dataset.returnPipeline = back.id;
+    button.textContent = '返回产线 #' + back.id;
+  }
   // 跨集的逐行入口由工作台列表委托处理，筛选或换阶段后不再沿用旧按钮。
   button?.addEventListener('click', () => {
     if (!button.isConnected || state !== links() || button.closest('[hidden]')) return;

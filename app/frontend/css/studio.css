@@ -114,7 +114,7 @@ body:has(#module-sheet[open]){overflow:hidden}
 .studio-progress .pt-lead .btn{min-height:40px;padding-inline:16px}
 .studio-progress .pt-filters .btn[aria-pressed]{border-color:transparent;background:none}
 .studio-progress .pt-filters .btn:is(:hover,[aria-pressed=true]){background:var(--panel-2);color:var(--ink)}
-.studio-progress .pt-filters .btn[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
+.studio-progress .pt-filters .btn[aria-pressed=true]{color:var(--selected-ink);background:var(--selected-bg);border-color:var(--selected-line)}
 .studio-progress .mc-strip{gap:12px;flex-wrap:wrap;align-items:center}
 .studio-progress .pb-shot-task-group summary{min-height:40px;line-height:24px;overflow-wrap:anywhere}
 .studio-progress .pb-shot-task-group{border-color:var(--line)}
@@ -214,7 +214,7 @@ body:has(#module-sheet[open]){overflow:hidden}
   .view table[data-records] tr > td .btn{min-height:40px}
   .view table[data-records] tr > td audio{width:100%;min-width:0}
   .view table[data-records] tr > td:empty:not([hidden]){display:none}
-  .view table[data-records] > tbody > tr.sel{box-shadow:inset 3px 0 var(--accent);background:var(--accent-soft)}
+  .view table[data-records] > tbody > tr.sel{box-shadow:inset 3px 0 var(--selected-line);background:var(--selected-bg)}
   .view table[data-records=stages] > tbody > tr:not([hidden]){
     grid-template-columns:repeat(4,minmax(0,1fr))
   }
@@ -311,16 +311,18 @@ body:has(#module-sheet[open]){overflow:hidden}
   .view.ship-desk .ship-form{max-width:none}
 }
 
-/* 手机横放时把选集与工作区入口排成一行，给下一步留出可操作的高度。 */
+/* 手机页头保留选集和来源返回按钮，其他操作从制作工具展开。 */
+@media(max-width:600px) {
+  .studio-production .page-head .right { grid-template-columns:minmax(0,1fr); }
+}
 @media (min-width:560px) and (max-width:960px) and (max-height:480px) {
   .view.studio-production { padding-block-start:6px; }
   .studio-production .page-head { margin-bottom:8px; row-gap:5px; }
   .studio-production .page-head .right {
-    display:grid; grid-template-columns:minmax(0,1fr) repeat(3,auto); gap:6px; width:100%; margin:0;
+    display:grid; grid-template-columns:minmax(0,1fr); gap:6px; width:100%; margin:0;
   }
   .studio-production .page-head .right :is(.fv-pick,select) { grid-column:auto; min-width:0; width:100%; }
   .studio-progress .pt-queue .card-head { padding-block:5px; }
-  .studio-progress .pt-queue .card-head .row { flex-basis:auto; }
   .studio-progress .pt-queue .card-body { padding:6px 10px; }
   .studio-progress .pt-filters .hint { flex-basis:auto; }
   .studio-progress .pt-lead { margin-top:6px; padding:8px 10px; flex-wrap:nowrap; gap:8px; }

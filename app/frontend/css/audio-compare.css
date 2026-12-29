@@ -21,7 +21,7 @@
 .au-compare .au-check { cursor:pointer; min-height:24px }
 .au-desk .au-compare .au-listen [data-audio-message] { color:var(--warn); overflow-wrap:anywhere }
 .au-desk .au-compare .au-version [aria-pressed=true],.au-desk [data-solo][aria-pressed=true] {
-  color:var(--accent-fg); background:var(--accent); border-color:var(--accent)
+  color:var(--selected-ink); background:var(--selected-bg); border-color:var(--selected-line)
 }
 @media(max-width:900px),(pointer:coarse) {
   .au-compare :is(.au-choice .btn,.au-version [data-hear],.au-now .btn,.au-version select,.au-version .fv-pick-btn) { min-height:40px }

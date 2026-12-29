@@ -14,7 +14,7 @@
 .flow-dialog .flow-edit .flow-shot[hidden],.flow-dialog .flow-edit [data-empty-rail][hidden] { display:none }
 .flow-dialog .flow-edit .flow-shot { flex-wrap:nowrap; gap:2px }
 .flow-dialog .flow-shot button { min-width:55px; font-variant-numeric:tabular-nums; padding:4px 6px }
-.flow-dialog .flow-shot button[aria-pressed=true] { box-shadow:inset 0 -2px 0 var(--accent); font-weight:600 }
+.flow-dialog .flow-shot button[aria-pressed=true] { box-shadow:inset 0 -2px 0 var(--selected-line); font-weight:600 }
 .flow-dialog .flow-shot input { cursor:pointer; accent-color:var(--accent) }
 .flow-dialog .flow-focus,.flow-dialog .flow-facts {
   display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; font-size:13px; min-width:0;
@@ -39,7 +39,7 @@
 .flow-dialog .flow-facts small { display:block; margin-top:2px }
 .flow-dialog .flow-map { margin:0; gap:10px }
 .flow-dialog .flow-line { padding:8px; margin-inline:-8px; border-radius:6px; gap:6px }
-.flow-dialog .flow-line[data-current-unit] { border-color:transparent; background:var(--accent-soft) }
+.flow-dialog .flow-line[data-current-unit] { border-color:transparent; background:var(--selected-bg) }
 .flow-dialog .flow-line:focus-within { box-shadow:inset 0 0 0 1px var(--accent) }
 .flow-dialog .flow-budget { gap:8px }
 .flow-dialog .flow-budget details { font-size:13px }

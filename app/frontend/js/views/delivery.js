@@ -43,11 +43,11 @@ function workspace(row, list, target) {
         ${playable?'<button type="button" class="btn xs" hidden data-ship-sub aria-pressed="true">预览字幕</button>':''}
         <small title="${esc(row.sha256)}">SHA-256 · ${esc(row.sha256?.slice(0,12)||'—')}</small></div>
       <div class="ship-gate"><div class="ship-line" data-ship-checks aria-live="polite"></div>
-        <p data-ship-next role="status">正在核对签字、报告和文件…</p>
+        <p data-ship-next id="ship-gate-note" role="status">正在核对签字、报告和文件…</p>
         <button type="button" data-ship-reopen hidden>重新打开本版</button>
         <div class="ship-line">
-          ${playable?'<button class="btn sm" data-quality-open aria-haspopup="dialog" disabled>交付质检</button>':''}
-          ${row.job_id && store.can('review:read')?'<button class="btn sm" data-ship-review disabled>审核与返工</button>':''}
+          ${playable?'<button class="btn sm" data-quality-open aria-haspopup="dialog" disabled aria-describedby="ship-gate-note">交付质检</button>':''}
+          ${row.job_id && store.can('review:read')?'<button class="btn sm" data-ship-review aria-describedby="ship-gate-note" disabled>审核与返工</button>':''}
           <button class="btn sm" data-ship-refresh>重新核对</button></div>
         <div data-ship-inspection></div>
       </div>
@@ -58,7 +58,7 @@ function workspace(row, list, target) {
       <footer><small data-ship-estimate></small>
         <div data-ship-reason hidden></div>
         <button type="button" class="btn sm" data-sv-recover hidden>清除筛选，找回 v${row.version}</button>
-        <button class="btn" type="submit" data-ship-build disabled>正在核对…</button></footer>
+        <button class="btn" type="submit" data-ship-build aria-describedby="ship-gate-note" disabled>正在核对…</button></footer>
     </form>
   </div>
   <p role="status" aria-live="polite" data-ship-status></p>

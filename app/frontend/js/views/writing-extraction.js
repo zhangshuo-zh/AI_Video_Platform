@@ -15,6 +15,7 @@ import { extractionPriceHtml } from './writing-pricing.js';
 import { renderPresetRowHtml, EX_PRESETS, loadCustomPresets, bindPresetRow } from './writing-presets.js';
 import { ASSET_KIND_LABELS } from '../enums.js';
 import { bindMergePicker } from './writing-merge.js';
+import { candidateTone } from './extract-review.js';
 
 // 文本抽取（W13）。和 AI 改写分开：抽取的产物是候选，不是一份新正文，
 // 因此它有自己的弹窗、自己的轮询与自己的"确认入库"动作。
@@ -535,7 +536,7 @@ function exCard(item) {
           : ''}<span class="chip ${item.kind === 'shot' ? 'amber' : 'blue'}">${escapeHtml(item.kind_label)}</span>
           <b>${escapeHtml(title)}</b>${selectable ? '</label>' : ''}
           ${item.confidence != null ? `<span class="t-desc">把握 ${item.confidence}</span>` : ''}</div>
-        <span class="chip ${item.status === 'pending' ? 'gray' : 'green'}">${escapeHtml(item.status_label)}</span>
+        <span class="chip ${candidateTone(item.status)}">${escapeHtml(item.status_label || '状态未知')}</span>
       </div>
       <div class="ex-fields">${fields}</div>
       ${evidence.quote ? `<blockquote class="ex-quote">${escapeHtml(evidence.quote)}

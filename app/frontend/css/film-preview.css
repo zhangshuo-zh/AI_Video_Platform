@@ -29,7 +29,10 @@
 .fp-inspect [role=status] { flex:1 1 165px }
 .fp-inspect [hidden],.fp-console [hidden],.cut-compare [data-fp-compare][hidden],.cut-compare [data-fp-info]:empty { display:none }
 .cp-detail :is(.fp-inspect,.fp-console) button.btn { padding:5px 9px;min-height:33px;font-size:13px;white-space:nowrap }
-.cp-detail .fp-inspect .btn[aria-pressed=true],.cp-detail .fp-console [data-fp-play],
+.cp-detail .fp-inspect .btn[aria-pressed=true] {
+  color:var(--selected-ink);background:var(--selected-bg);border-color:var(--selected-line)
+}
+.cp-detail .fp-console [data-fp-play],
 .cp-detail .cut-compare [data-fp-compare] {
   color:var(--accent);background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 35%,transparent)
 }
@@ -41,7 +44,7 @@
 .fp-scrub i { position:absolute;bottom:4px;width:2px;height:6px;background:var(--ink-2);opacity:.7;border-radius:1px }
 .fp-now { gap:3px 10px;color:var(--ink);font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums }
 .fp-now strong { flex:1 1 9em;min-width:0;text-overflow:ellipsis;white-space:nowrap;overflow:hidden }
-.cp-detail .cp-track-seg[aria-current=true] { box-shadow:inset 0 0 0 2px var(--accent) }
+.cp-detail .cp-track-seg[aria-current=true] { box-shadow:inset 0 0 0 2px var(--selected-line) }
 .cp-detail .cp-track-seg[data-jump-shot] { min-width:0;padding-inline:1px }
 .cp-detail .cut-compare { grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere }
 .cp-detail .cut-compare [data-cut-origin] { flex-basis:100% }

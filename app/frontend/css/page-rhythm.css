@@ -59,13 +59,21 @@
 .view :is(.page-head,.wr-path) .wr-tabs button[aria-current],
 .view.prep-page[data-prep=models] > .page-head .sub-chip[aria-current],
 .view .gd-tabs button[aria-current],
-.view :is(.asset-view-toggle,.section-head) .btn.primary[aria-pressed=true],
+/* 弹窗也可挂在 body 下。保留原有 primary 状态标记，选中的控制项仍按选中态绘制。 */
+button.btn.primary:is([aria-pressed=true],[aria-expanded=true],[data-check]):enabled,
+.view.take .btn.primary:is([aria-pressed=true],[aria-expanded=true],[data-check]):enabled,
 .view.prep-page :is(.prep-modes,.asset-filters,.ac-forms,.rv-filters,.st-index,.ref-library) button[aria-pressed=true],
 .view.prep-page button:is([data-cat],[data-proof-for],[data-read-mode])[aria-pressed=true] {
-  color:var(--take-signal);
-  background:var(--take-tint);
-  border-color:transparent;
+  color:var(--selected-ink);
+  background:var(--selected-bg);
+  border-color:var(--selected-line);
   box-shadow:inset 0 -2px currentColor;
+}
+
+/* 不合格仍以警示色标出。按钮文字与状态标签同时保留。 */
+.view.take .btn.primary[data-check][data-state=issue]:enabled,
+button.btn.primary[data-check][data-state=issue]:enabled {
+  color:var(--bad); background:var(--bad-soft); border-color:var(--bad-line);
 }
 
 /* 试点表单未使用 .ctl，保留原生选择器与现有焦点样式。 */

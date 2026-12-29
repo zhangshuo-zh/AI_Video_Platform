@@ -19,13 +19,27 @@ PROBE = r"""
  },.05);
  const field=document.getElementById('note'),placeholder=getComputedStyle(field,'::placeholder');
  const textRatio=lum(placeholder.color)/lum(getComputedStyle(field).backgroundColor);
+ const selected=getComputedStyle(q('tbody button[aria-pressed=true]'));
+ const preview=q('#preview'), primary=getComputedStyle(preview);
  const ratios=pairs.flatMap(e=>{
    const s=getComputedStyle(e);
    const backgrounds=s.backgroundImage==='none'?[s.backgroundColor]:s.backgroundImage.match(/rgb\([^)]+\)/g);
    return backgrounds.map(bg=>{const r=lum(s.color)/lum(bg);return Math.max(r,1/r)});
  });
+ // 先保留禁用按钮的对比度，再经真实输入事件激活预览，避免把已选项当作主操作。
+ const input=value=>{field.value=value;field.dispatchEvent(new Event('input'));};
+ const disabled=preview.disabled;
+ input('校样');
+ const ratio=lum(primary.webkitTextFillColor)/lum(primary.backgroundColor);
+ const enabled=!preview.disabled && primary.backgroundImage==='none';
+ const actual=Math.max(ratio,1/ratio);
+ const accent=getComputedStyle(document.querySelectorAll('#palette i')[2]).backgroundColor;
+ const solid=primary.backgroundColor===accent && selected.backgroundColor===getComputedStyle(q('tbody tr.sel')).backgroundColor
+   && selected.backgroundColor!==primary.backgroundColor && selected.borderColor===selected.color;
+ input('');
  return {
-   trial:document.documentElement.dataset.theme, colors, minimum:Math.min(...ratios),
+   disabled,enabled,solid,actual,
+   trial:document.documentElement.dataset.theme, colors, minimum:Math.min(...ratios,actual),
    placeholder:Math.max(textRatio,1/textRatio),opacity:placeholder.opacity,
    spill:document.documentElement.scrollWidth-document.documentElement.clientWidth,
    lost:nodes.filter(n=>rect(n).left < -1 || rect(n).right>innerWidth+1 || !rect(n).width).map(n=>n.textContent),
@@ -41,6 +55,8 @@ def main():
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("需要开启断言")
     proc, c = browser.launch_browser()
     try:
         c.cmd("Page.enable")
@@ -72,8 +88,9 @@ def main():
                 assert data["trial"] == theme and data["spill"] == 0 and not data["lost"], (w, data)
                 assert data["mode"] == ("grid" if w <= 860 else "table-row"), (w, data)
                 assert data["h"] >= (44 if w <= 640 else 36), (w, data)
+                assert data["disabled"] and data["enabled"] and data["solid"], data
                 if args.mutation:
-                    assert data["minimum"] < 1.01, data
+                    assert data["actual"] < 1.01 and data["minimum"] < 1.01, data
                     print("主操作前景与背景同色，反向验证命中")
                     return
                 assert data["minimum"] >= 4.5 and data["colors"][2] == accent, data
@@ -83,7 +100,11 @@ def main():
                     png = c.cmd("Page.captureScreenshot", format="png")["data"]
                     (args.screenshots / f"{theme}-{w}.png").write_bytes(base64.b64decode(png))
             print(theme, "10 组，状态与主操作最低对比度", round(data["minimum"], 2))
-            js("q('#switch').click()")
+            js("""(async()=>{
+              q('#switch').click();
+              const selected=q('tbody button[aria-pressed=true]');
+              await Promise.allSettled(selected.getAnimations().map(a=>a.finished));
+            })()""")
         assert js("q('#preview').disabled")
         js(
             "q('#note').value='核对';q('#note').dispatchEvent(new Event('input'));q('tbody tr:nth-child(2) button').click()"

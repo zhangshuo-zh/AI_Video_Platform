@@ -1,12 +1,11 @@
 /* 放映室的通用控件和创作区基础布局。品牌色与主题统一由 cut.css 提供。 */
 .take.view>.page-head h1{letter-spacing:.018em}
 .take.view>.page-head h1::before{content:"";display:inline-block;width:4px;height:.85em;margin-right:10px;border-radius:2px;background:var(--accent);vertical-align:-.02em}
-.take.view .btn:not(.primary,.danger,.bad,.bridge,.ghost,[aria-pressed=true],:disabled,:hover){border-color:var(--take-border);background:var(--field)}
-.take.view .btn:not(:disabled):hover{border-color:var(--accent)}
-.take.view .btn.primary:not(:disabled){color:var(--accent-fg);background:var(--accent-grad)}
+.take.view .btn:not(.primary,.danger,.danger-solid,.bad,.bridge,.ghost,[aria-pressed=true],:disabled,:hover){border-color:var(--take-border);background:var(--field)}
+.take.view .btn:not(:disabled,.primary,.danger,.danger-solid,[aria-pressed=true]):hover{border-color:var(--line-strong)}
+.take.view .btn.primary:not(:disabled){color:var(--accent-fg);background:var(--accent)}
 .take .card{box-shadow:0 2px 8px #05191c05}
 .take.view .card-head h2{font-weight:650;letter-spacing:.025em}
-.take.view .chip.green{color:var(--take-signal);border-color:transparent;background:var(--take-tint)}
 .take.view .chip.plain{background:var(--take-muted);border-color:var(--line)}
 .take.view .ctl:focus-visible,.take.view button:focus-visible{outline:2px solid var(--accent)}
 .take.view table thead th{background:var(--take-muted);color:var(--ink-2);font-weight:580}
@@ -53,7 +52,10 @@
  .take.lib-assets .asset-grid:has(.asset-card:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 .take.lib-assets .asset-grid .asset-card{display:flex;flex-flow:column;min-width:0;border:1px solid var(--line);box-shadow:none;background:var(--panel);border-radius:12px;overflow:hidden}
-.take.lib-assets .asset-grid .asset-card:hover,.take.lib-assets .asset-grid .asset-card.is-selected{border-color:var(--accent)}
+.take.lib-assets .asset-grid .asset-card:hover{border-color:var(--line-strong)}
+.take.lib-assets .asset-grid .asset-card.is-selected{
+  border-color:var(--selected-line);background:var(--selected-bg);box-shadow:inset 3px 0 var(--selected-line)
+}
 .take.lib-assets .asset-card .asset-cover{aspect-ratio:1.78;background:var(--take-muted);height:auto;width:100%}
 .take.lib-assets .asset-card .asset-cover img{width:100%;height:100%;object-fit:contain;background:var(--take-muted)}
 .take.lib-assets .asset-card .asset-body{display:flex;align-items:center;flex-wrap:wrap;padding:15px 16px 13px;gap:8px 10px}
@@ -89,7 +91,7 @@
 .take.lib-shots .lib-still{border-radius:8px}
 .take.lib-shots .shot-jobs [data-shot-history]:not(:hover){color:var(--ink-2);background:transparent;border-color:transparent}
 .take.lib-shots .shot-list-panel .sb-view-toggle{padding:3px;border-radius:9px;background:var(--bg);gap:2px}
-.take.lib-shots .sb-view-toggle .btn[aria-pressed=true]{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.take.lib-shots .sb-view-toggle .btn[aria-pressed=true]{color:var(--selected-ink);background:var(--selected-bg);border-color:var(--selected-line)}
 .take.lib-shots .sb-view-toggle .btn[aria-pressed=false]{color:var(--ink-2);background:none;border-color:transparent}
 .take.lib-shots #shot-extra-tools .btn:not(:hover){color:var(--ink-2);border-color:transparent;background:none}
 .take.lib-shots .shot-order-hint{padding-block:5px}
@@ -154,18 +156,17 @@
 .take.shot-desk .sd-inspector{background:var(--panel);border-radius:14px}
 .take.shot-desk .sd-check-title strong{font-size:15px}
 .take.shot-desk .take-meter{margin:9px 0 10px;height:5px}
-.take.shot-desk .sd-mode button[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.take.shot-desk .sd-mode button[aria-pressed=true]{background:var(--selected-bg);border-color:var(--selected-line);color:var(--selected-ink)}
 .take.shot-desk .sd-checks #sd-human li:has([aria-pressed=true]){border-inline-start:3px solid var(--take-signal);padding-inline-start:6px}
 .take.shot-desk .sd-checks #sd-human li:has([data-state=issue][aria-pressed=true]){border-color:var(--bad)}
-.take.shot-desk .sd-checks .chip.amber{color:var(--warn);background:transparent;border-color:transparent}
 .take.shot-desk .sd-checks #sd-human [data-check]:not(:hover,:focus-visible,[aria-pressed=true]){background:var(--take-muted);border-color:var(--line)}
 .take.shot-desk .sd-checks #sd-human [data-state=issue][aria-pressed=true]{color:var(--bad);background:var(--bad-soft);border-color:var(--bad-line)}
 .take.shot-desk .sd-track .sd-caption{font-weight:550}
 .take.shot-desk .sd-track .sd-cell{justify-content:start;align-items:start}
 .take.shot-desk .take-frames .sd-cell{height:clamp(52px,7dvh,100px)}
 .take.shot-desk .sd-rail{background:var(--panel);border-radius:12px;padding-inline:12px;border:1px solid var(--line)}
-.take.shot-desk .sd-track [aria-current] .sd-cell{border-color:var(--accent)}
-.take.shot-desk .sd-track [aria-current] .sd-cell b{background:var(--accent);color:var(--accent-fg)}
+.take.shot-desk .sd-track [aria-current] .sd-cell{border-color:var(--selected-line)}
+.take.shot-desk .sd-track [aria-current] .sd-cell b{background:var(--selected-bg);color:var(--selected-ink)}
 .take.shot-desk .sd-step{border-radius:50%;height:34px;width:34px}
 @media(max-height:760px){
  .take.shot-desk .take-frames .sd-cell{height:40px}

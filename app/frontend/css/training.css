@@ -46,7 +46,7 @@
 .wb-fill summary { font-weight:600 }
 .wb-targets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,148px),1fr)); gap:8px; margin:12px 0 }
 .wb-targets label,.wb-fill>label { display:block; line-height:1.65 }
-.wb-targets label:has(:checked) { color:var(--accent,inherit); font-weight:600 }
+.wb-targets label:has(:checked) { color:var(--selected-ink); font-weight:600 }
 .wb-fill textarea,.wb-candidate textarea,.wb-fill select { display:block; width:100%; min-width:0; padding:7px; margin:6px 0; color:inherit; background:transparent; border:1px solid #8898ae66; border-radius:7px; box-sizing:border-box }
 .wb-fill input[type=file] { max-width:100% }
 .wb-candidate .wb-pair img { height:clamp(128px,18vw,252px); width:100%; object-fit:contain }

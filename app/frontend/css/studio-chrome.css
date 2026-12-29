@@ -8,7 +8,6 @@
 .gate {background:radial-gradient(ellipse 78% 65% at 50% 15%,var(--cut-glow),transparent),var(--bg)}
 .gate-card {border-color:var(--take-border);background:var(--panel)}
 .gate-brand .brand-mark {color:var(--take-signal)}
-.gate-card .btn.primary:not(:disabled) {background:var(--accent-grad);color:var(--accent-fg)}
 .gate-brand span {font-size:12px}
 .gate .gate-theme {width:40px;height:40px;border-radius:50%}
 :is(.proj-menu,.gate-card,.modal,.palette) :is(button,input,textarea,select):focus-visible {
@@ -73,7 +72,7 @@
   cursor:pointer;border-radius:8px;justify-content:center;
 }
 .take :is(.page-head,.audio-tabs) button.chip.sub-chip[aria-current] {
-  color:var(--take-signal);background:var(--take-tint);border-color:transparent;font-weight:650;
+  color:var(--selected-ink);background:var(--selected-bg);border-color:var(--selected-line);font-weight:650;
   box-shadow:inset 0 -2px currentColor;
 }
 @media (hover:hover) {

@@ -14,9 +14,9 @@ MUTATIONS = {
         "更多图标",
     ),
     "current": (
-        "css/cut.css",
-        "inset:auto 30% 1px;height:2px",
-        "inset:auto 30% 1px;height:0",
+        "css/navigation.css",
+        "top:24%;height:52%;width:3px",
+        "top:24%;height:0;width:3px",
         "当前页标记",
     ),
     "busy": (
@@ -28,7 +28,7 @@ MUTATIONS = {
     "disabled": (
         "css/studio.css",
         ".view .btn.primary:not(:disabled){border-color:transparent}",
-        ".view .btn.primary{border-color:transparent}",
+        ".view .btn.primary:not(:disabled){border-color:transparent} #btn-new-project:disabled:hover{border-color:var(--accent)}",
         "禁用悬停",
     ),
     "restore": (

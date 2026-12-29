@@ -38,7 +38,7 @@
 }
 .pl-batch-rail button>strong { color:var(--warn); font:var(--ui-dense) }
 .pl-batch :is(.pl-batch-rail,.pl-batch-filters) button[aria-pressed=true] {
-  color:var(--accent); background:var(--accent-soft); border-color:var(--accent);
+  color:var(--selected-ink); background:var(--selected-bg); border-color:var(--selected-line);
 }
 .pl-batch .season-detail { padding:var(--season-pad) }
 .pl-batch-head { justify-content:space-between }
@@ -80,7 +80,7 @@
 #season-modal #season-search { width:min(200px,100%) }
 #season-modal .season-eps { padding:5px; gap:3px; max-height:clamp(164px,36dvh,420px); overscroll-behavior:contain }
 #season-modal .season-ep { padding:7px; border-radius:7px; cursor:pointer; font:var(--ui-body) }
-#season-modal .season-ep:has(:checked) { background:var(--accent-soft) }
+#season-modal .season-ep:has(:checked) { background:var(--selected-bg) }
 #season-modal .season-ep:focus-within { outline:2px solid var(--accent) }
 #season-modal .season-ep input[type=checkbox] {
   appearance:auto; width:18px; height:18px; flex:none; border-radius:3px; accent-color:var(--accent);

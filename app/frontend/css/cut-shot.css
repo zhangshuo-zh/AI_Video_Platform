@@ -142,8 +142,9 @@
   .take.shot-desk .sc-deck .sc-steps { gap:1px; margin:0; }
   .take.shot-desk .sc-deck .sc-now { font-size:12px; }
   .take.shot-desk .sd-check-title .sc-find { min-height:40px; padding-inline:3px; }
-  .take.shot-desk .sd-check-title .sc-find span { display:none; }
-  .take.shot-desk .sd-check-title .sc-find svg { width:16px; }
+  .take.shot-desk .sd-check-title .sc-find svg { display:none; }
+  .take.shot-desk .sd-check-title .sc-find strong { margin:0; }
+  .take.shot-desk .sd-check-title .sc-find { gap:4px; }
 }
 @media (min-width:730px) and (max-width:960px) {
   .take.shot-desk .sc-deck [data-theater] span { display:none; }
@@ -170,19 +171,20 @@
   .take.shot-desk.sd-screen-first .sd-head h1 { margin-right:0; }
 }
 @media (max-width:729px) {
-  .take.shot-desk .sd-check-title .sc-find strong { margin:0; }
   .take.shot-desk .sd-head { margin-bottom:4px; }
   .take.shot-desk .sd-tools { margin-top:4px; }
 }
 @media (max-width:360px) {
-  .take.shot-desk #sw-review-target .sd-check-title { display:grid; grid-template-columns:1fr auto auto; }
+  .take.shot-desk #sw-review-target .sd-check-title { display:grid; grid-template-columns:minmax(0,1fr) auto auto; }
+  .take.shot-desk #sw-review-target .sd-check-title .sc-find { flex-wrap:wrap; gap:0 4px; }
+  .take.shot-desk #sw-review-target .sd-check-title strong { font-size:13px; }
   .take.shot-desk #sw-review-target .sd-check-title span[role=status] { grid-column:1/-1; }
 }
 /* 短窗在片带左侧显示标题，导入、首帧参考和普通分镜采用相同的可见范围。 */
 @media (min-width:1190px) and (min-height:655px) and (max-height:820px) {
  .view.take.shot-desk.sd-screen-first {padding-inline:clamp(8px,calc(50vw - 632px),34px)}
  @media (pointer:fine) {
-  .take.shot-desk .sd-checks #sd-human li {column-gap:3px;padding-inline:0}
+  .take.shot-desk .sd-checks #sd-human li {column-gap:3px;padding-inline:6px 0}
   .take.shot-desk .sd-checks #sd-human .btn {padding-inline:5px}
  }
  .take.shot-desk #sw-review-target:not(.sc-wide) { grid-template-columns:minmax(0,1fr) clamp(452px,34vw,510px);column-gap:10px }

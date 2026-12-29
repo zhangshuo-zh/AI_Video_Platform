@@ -65,7 +65,7 @@
   }
   .selection-tools:not([hidden]) ~ :is([data-shot-list],.table-wrap) :is(button,input,a,select) { scroll-margin-top:56px }
   .view :is([data-shot-list],[data-records=jobs]) input[type=checkbox] { min-width:24px; min-height:24px }
-  .view [data-records=jobs] tr:has([data-pick]:checked) { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent) }
+  .view [data-records=jobs] tr:has([data-pick]:checked) { background:var(--selected-bg); box-shadow:inset 3px 0 var(--selected-line) }
 }
 
 /* 队列仍按原表头顺序读。手机并排看结论、数量和勾选，平板再省一行。 */

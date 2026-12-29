@@ -19,7 +19,7 @@
   #gen-batch-bar:not([hidden]) ~ .table-wrap :is(input,button) { scroll-margin-top:98px }
   .gen-view [data-select-job] { min-width:24px; min-height:24px }
   .gen-view [data-select-job]:disabled { opacity:.45; cursor:not-allowed }
-  #gen-rows tr.is-selected { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent) }
+  #gen-rows tr.is-selected { background:var(--selected-bg); box-shadow:inset 3px 0 var(--selected-line) }
   #gen-rows tr.is-selected > td { background:transparent }
   #gen-rows tr.is-selected > .gen-sel-col::before { display:none }
 
@@ -132,7 +132,7 @@
     background:var(--panel-2); box-shadow:var(--sh-1)
   }
   #gen-batch-bar:not([hidden]) ~ .table-wrap :is(input,button) { scroll-margin-top:110px }
-  #gen-rows tr.is-selected > td { background:var(--accent-soft) }
+  #gen-rows tr.is-selected > td { background:var(--selected-bg) }
   #job-modal .modal-head {
     display:flex; align-items:center; justify-content:space-between; padding-block:10px
   }

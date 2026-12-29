@@ -395,7 +395,8 @@ async function renderTarget(id, options, seq, project, signal, started) {
     }
     if (!view) view = await loadView(viewId);
     if (signal.aborted) { dropMoveWatch(); return; }
-    html = await view.render({ signal, initialShot, initialCompositions, clearDetail, reviewPending, sourceDocument: options.sourceDocument });
+    html = await view.render({ signal, initialShot, initialCompositions, clearDetail, reviewPending,
+      firstProject: id === 'projects' && options.firstProject === true, sourceDocument: options.sourceDocument });
   } catch (err) {
     dropMoveWatch();
     if (seq !== renderSeq) return;

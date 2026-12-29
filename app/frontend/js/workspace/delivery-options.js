@@ -170,14 +170,24 @@ export function estimate(options, ms) {
   return `${total} 份媒体 + 2 份清单${wav?' · WAV 约 '+fmtBytes(ms * 288 * wav):''}`;
 }
 
+function qualityBadge({quality:qa, quality_status:status}) {
+  if (status === 'stale') return ['amber', '质检已失效'];
+  if (status === 'unavailable') return ['gray', '质检状态未知'];
+  if (qa?.errors) return ['red', qa.errors + ' 项异常'];
+  if (status === 'failed') return ['red', '质检未完成'];
+  if (status === 'unchecked') return ['amber', '尚未质检'];
+  if (status === 'pending' || (!status && qa?.warnings && !qa.confirmed_at)) {
+    return ['amber', qa?.warnings ? qa.warnings + ' 项提示' : '质检待复核'];
+  }
+  const legacy = !status && qa?.errors === 0 && (qa.warnings === 0 || qa.confirmed_at);
+  if (qa && (legacy || status === 'passed')) return ['green', qa.confirmed_at ? '提示已复核' : '质检通过'];
+  return ['gray', '质检状态未知'];
+}
+
 export function statusStrip(d) {
-  const qa = d.quality;
-  const quality = d.quality_status === 'stale' ? '质检已失效' : qa?.errors ? qa.errors+' 项异常'
-    : d.quality_status === 'failed' ? '质检未完成' : !qa ? '尚未质检'
-    : qa.confirmed_at ? '提示已复核' : qa.warnings ? qa.warnings+' 项提示' : '质检通过';
   return [
-    [d.signed, d.signed?'整片已签':'等待签字'],
-    [d.pending===0, d.pending==null?'问题待核对':d.pending?d.pending+' 项待解决':'无未结问题'],
-    [qa && (d.quality_status ? d.quality_status === 'passed' : !qa.errors && (!qa.warnings || qa.confirmed_at)), quality]
-  ].map(([ok,label])=>`<span class="chip ${ok?'green':'amber'}">${label}</span>`).join('');
+    typeof d.signed !== 'boolean' ? ['gray', '签字状态未知'] : d.signed ? ['green', '整片已签'] : ['amber', '等待签字'],
+    !Number.isInteger(d.pending) || d.pending < 0 ? ['gray', '问题数未知'] : d.pending ? ['amber', d.pending + ' 项待解决'] : ['green', '无未结问题'],
+    qualityBadge(d)
+  ].map(([tone,label]) => `<span class="chip ${tone}">${esc(label)}</span>`).join('');
 }

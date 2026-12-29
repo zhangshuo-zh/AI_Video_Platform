@@ -28,9 +28,9 @@
 #ai-modal .ai-form-row { margin-top: 14px; gap: 6px; }
 #ai-modal .ai-ops .chip { min-height: 32px; }
 #ai-modal .ai-ops [aria-pressed=true] {
-  background: var(--accent-tint);
-  color: var(--accent);
-  border-color: var(--accent-line);
+  background: var(--selected-bg);
+  color: var(--selected-ink);
+  border-color: var(--selected-line);
 }
 #ai-modal #ai-instruction { flex: 1; min-height: 112px; line-height: 1.75; resize: vertical; }
 #ai-modal .ai-ctx-box { margin-top: 0; margin-bottom: 14px; }

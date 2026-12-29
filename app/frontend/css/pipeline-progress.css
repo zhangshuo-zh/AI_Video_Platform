@@ -36,7 +36,7 @@
 .pl-node-tools input.ctl { flex:1 1 180px; width:auto; min-width:0; max-width:340px }
 .pl-node-tools [role=status],.pl-sync-error { font-size:13px; color:var(--ink-2) }
 .pl-sync-error { color:var(--bad) }
-#pl-detail :is([data-event-issues],[data-node-filter])[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent) }
+#pl-detail :is([data-event-issues],[data-node-filter])[aria-pressed=true] { background:var(--selected-bg); color:var(--selected-ink); border-color:var(--selected-line) }
 #pl-detail [data-event-issues] { margin:10px 0 }
 [data-event-issues][aria-pressed=true] ~ .pl-events [data-event-kind=normal] { display:none }
 #pl-detail .pl-events li { align-items:center; padding:7px 0; font-size:13px; border-bottom:1px solid var(--line) }
@@ -54,7 +54,7 @@
 .flow-runs [data-flow-outside],.flow-runs .pl-limit { padding:4px 12px 10px; margin:0; font-size:13px }
 .flow-desk .flow-runs .flow-list { grid-template-columns:minmax(0,1fr) }
 .flow-runs:has([data-run-query]) .flow-list { max-height:max(215px,calc(100dvh - 415px)) }
-.flow-desk .flow-list button[aria-pressed=true] { box-shadow:inset 3px 0 var(--accent) }
+.flow-desk .flow-list button[aria-pressed=true] { box-shadow:inset 3px 0 var(--selected-line) }
 .flow-desk .flow-map .flow-step::after { content:none }
 .flow-desk .flow-stages>div>div { gap:6px }
 .flow-desk .flow-stages .flow-step { padding:8px 6px }

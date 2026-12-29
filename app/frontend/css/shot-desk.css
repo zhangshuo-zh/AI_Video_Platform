@@ -55,15 +55,15 @@
 .sd-cell img ~ * { color: #fff; background: #000b; padding: 1px 5px; border-radius: 4px; }
 .sd-caption { font-size: 12px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .sd-track button:hover,.sd-mode button:hover { color: var(--accent); }
-.sd-track [aria-current] .sd-cell,.sd-track button:hover .sd-cell { border-color: var(--accent); }
-.sd-track [aria-current] .sd-caption { color: var(--accent); font-weight: 650; }
-.sd-track [aria-current] b { background: var(--accent); color: var(--accent-fg); padding: 1px 5px; border-radius: 4px; }
+.sd-track [aria-current] .sd-cell,.sd-track button:hover .sd-cell { border-color: var(--selected-line); }
+.sd-track [aria-current] .sd-caption { color: var(--selected-ink); font-weight: 650; }
+.sd-track [aria-current] b { background: var(--selected-bg); color: var(--selected-ink); padding: 1px 5px; border-radius: 4px; }
 .sd-track button:focus-visible { outline-offset: -2px; }
 .sd-meta { font-size: 12px; color: var(--ink-2); padding-inline: 6px; overflow-wrap: anywhere; }
 .sd-tools,.sd-check-title { justify-content: space-between; flex-wrap: wrap; }
 .sd-tools { margin-block: 8px; }
 .sd-mode { gap: 3px; background: var(--panel-2); padding: 3px; border-radius: var(--r-card); border: 1px solid var(--line); }
-.sd-mode [aria-pressed=true] { background: var(--panel); color: var(--accent); border-color: var(--accent-line); box-shadow: var(--sh-1); }
+.sd-mode [aria-pressed=true] { background: var(--selected-bg); color: var(--selected-ink); border-color: var(--selected-line); box-shadow: var(--sh-1); }
 .sd-columns { display: grid; grid-template-columns: minmax(0, 1fr) clamp(376px, 33vw, 520px); gap: var(--sd-gap); align-items: start; }
 .sd-columns > *, .shot-desk .card, .shot-desk .card-body { min-width: 0; overflow-wrap: anywhere; }
 #sw-panel-review > .card, #sw-panel-preview > .card:first-child { background: none; border: 0; box-shadow: none; overflow: visible; }
@@ -122,8 +122,12 @@
 .sd-checks details .chip { justify-self: start; }
 .sd-checks .sd-passed summary { color: var(--ink-2); font-size: 12px; }
 .sd-checks > ul > li .chip { font-size: 11px; padding-inline: 6px; }
-.sd-checks > ul > li .chip.red:first-of-type { color: var(--ink-2); background: transparent; border: 0; padding: 0 3px 0 0; }
-.sd-checks > ul > li .chip.red:first-of-type::before { display: none; }
+.rev-checklist .sd-requirement { color:var(--ink-2); font-size:12px; font-weight:550; white-space:nowrap; }
+.shot-desk.sd-unsigned #sw-next-task { background:transparent; color:var(--ink); border-color:var(--line-strong); box-shadow:none; }
+.shot-desk.sd-unsigned #sw-next-task:hover { background:var(--panel-2); }
+:is(#sw-review-target, #job-review-detail) [data-jsign=approved]:disabled {
+  color:var(--ink-2); border-color:var(--line); background:var(--panel-2); box-shadow:none;
+}
 
 .sd-checks > ul > li .row { flex-wrap: wrap; }
 .sd-checks > ul > li .btn { min-height: 30px; }
@@ -156,7 +160,7 @@
   .sd-checks > ul > li:has(.t-dim) > .t-desc { grid-column-end: -1; }
 }
 .sd-inspector [data-check].primary {
-  background: var(--accent-soft); color: var(--accent); border-color: var(--accent); box-shadow: none;
+  background: var(--selected-bg); color: var(--selected-ink); border-color: var(--selected-line); box-shadow: none;
 }
 @media (max-height: 820px) {
   #sw-review-target { grid-template-columns: minmax(0,1fr) clamp(390px,36.5vw,510px); }
@@ -267,7 +271,7 @@
 .wf-steps button[data-stage] { display: grid; grid-template-columns: minmax(0,1fr); white-space: normal; text-align: left; gap: 5px; cursor: pointer; min-width: 0;
   max-width: 100%; overflow-wrap: anywhere; padding: 10px 16px; font: inherit; font-size: 13px;
   background: var(--panel-2); border-radius: var(--r-ctl); border: 1px solid var(--line); color: var(--ink); }
-.wf-steps [data-stage][aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--panel); }
+.wf-steps [data-stage][aria-pressed=true] { color: var(--selected-ink); border-color: var(--selected-line); background: var(--selected-bg); }
 .wf-columns { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit,minmax(min(100%,420px),1fr));
   padding-block: 14px; border-block: 1px solid var(--line); margin-block: 14px; }
 .wf-columns > div { min-width: 0; }
@@ -294,7 +298,7 @@
 .wf-contact { overflow: hidden; position: relative; border-radius: var(--r-ctl); }
 .wf-contact .wf-guide { position: absolute; inset: 0; opacity: .45; }
 .wf-zoom .wf-contact img { transform: scale(2); transform-origin: 42% 48%; }
-.wf-flute [aria-pressed=true] { color: var(--accent); background: var(--accent-tint); }
+.wf-flute [aria-pressed=true] { color: var(--selected-ink); background: var(--selected-bg); }
 .wf-state-grid img,.wf-state-grid label>span { width: 100%; aspect-ratio: 4/3; object-fit: contain;
   display: grid; place-items: center; background: var(--panel-2); border-radius: var(--r-ctl); }
 .wf-state-grid .fv-pick { min-width: 0; max-width: 100%; }
@@ -354,10 +358,18 @@
 @media (max-width:729px) {
   .shot-desk .sd-tools:has([data-panel=review][aria-pressed=true]) .sd-check-jump,
   #sw-checks .sd-check-title .sd-to-picture {
-    display:inline-flex; justify-content:center; min-height:36px;
-    padding-inline:7px; font-size:13px; color:var(--accent);
+    display:inline-flex; justify-content:center; min-height:42px;
+    padding-inline:7px; font-size:13px;
   }
-  .sd-check-jump { order:4; margin-left:auto; }
+  .sd-check-jump { margin-left:auto; }
+  .shot-desk > #sw-create .sd-meta { grid-column:1/-1; }
+  .shot-desk #sw-review-target .sd-screen > .r4-toolbar { margin:0; }
+  .shot-desk.r4-focused #sw-review-target .sd-screen > .r4-toolbar { position:static; }
+  .shot-desk #sw-checks .sd-to-picture { color:var(--accent); background:var(--accent-soft); border-color:var(--accent-line); }
+  .shot-desk:not(.r4-focused) #sw-checks .sd-check-title {
+    position:sticky; top:58px; z-index:1; padding-block:3px; background:var(--panel);
+  }
+  .shot-desk #sw-review-target #sd-human .sc-pending { scroll-margin-block-start:120px; }
   .shot-desk .sd-tools .sd-meta { flex-basis:50%; }
   #sw-checks .sd-check-title strong { margin-right:auto; }
   #sw-checks .sd-check-title .sd-explain { margin:0; }
@@ -377,7 +389,7 @@
 }
 
 /* 末镜下方可能没有足够内容可滚动，仅在编辑审核意见时给键盘留出余量。 */
-.shot-desk:has(#sw-review-note:focus)::after { content:""; display:block; height:var(--note-space,0px); }
+.shot-desk:has(#sw-review-note:focus)::after, #job-review-detail:has(:is(#job-review-note,#job-whole-note,[data-item-note]):focus)::after { content:""; display:block; height:var(--note-space,0px); }
 
 /* 矮窗保留播放器和整条选镜带，复用逐项说明开关。核对人、阻塞与提醒仍按原清单显示。 */
 @media (min-width:961px) and (max-height:820px) and (pointer:fine) {

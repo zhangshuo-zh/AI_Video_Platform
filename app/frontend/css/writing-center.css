@@ -13,7 +13,7 @@
 .prep-page .tree .doc-group-wrap { padding:4px 0; border-top:1px solid var(--line) }
 .prep-page .tree .doc-group { color:var(--ink-2); letter-spacing:normal }
 .prep-page .tree .doc-tree-row { border-radius:7px }
-.prep-page .tree .doc-tree-row.on,.prep-page #shots-split .tree .t.on { color:var(--accent); background:var(--accent-soft) }
+.prep-page .tree .doc-tree-row.on,.prep-page #shots-split .tree .t.on { color:var(--selected-ink); background:var(--selected-bg) }
 .prep-page .doc-shared-presets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px }
 .prep-page .doc-shared-preset-btn { height:29px; font-size:12px; padding:0 4px; justify-content:center }
 .wr-hit > .doc-matched-item { flex:1; min-width:0 }

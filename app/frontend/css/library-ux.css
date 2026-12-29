@@ -36,10 +36,10 @@
 .lib-assets .asset-gap-list .btn { box-shadow: none; color: var(--ink-2); border-style: dashed }
 .lib-assets .asset-gap-list .btn:hover { color: var(--accent); border-color: currentColor }
 .lib-assets :is(.asset-row,.asset-card).is-selected,.lib-shots [data-sid].prep-picked {
-  background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent);
+  background: var(--selected-bg); box-shadow: inset 3px 0 var(--selected-line);
 }
 .lib-assets .asset-select-box input,.lib-shots input[type=checkbox] {
-  cursor: pointer; width: 18px; height: 18px; accent-color: var(--accent);
+  cursor: pointer; width: 18px; height: 18px; accent-color: var(--selected-ink);
 }
 .lib-assets .asset-grid { grid-template-columns: repeat(auto-fill,minmax(min(265px,100%),1fr)) }
 .lib-assets .asset-cover { aspect-ratio: 1.58 }
@@ -104,7 +104,7 @@
 
 /* 稿件目录和正文均保留真实节点。宽屏控制阅读行长，窄屏把目录放在正文上方。 */
 .lib-docs .doc-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
-.lib-docs .doc-tree-row.on { box-shadow: inset 3px 0 var(--accent); background: var(--accent-soft) }
+.lib-docs .doc-tree-row.on { box-shadow: inset 3px 0 var(--selected-line); background: var(--selected-bg) }
 .lib-docs #doc-editor-title { overflow-wrap: anywhere }
 .lib-docs #doc-text {
   font: inherit; font-size: clamp(16px,1vw,19px); line-height: 1.95; color: var(--ink); background-color: var(--panel);
@@ -192,8 +192,8 @@
 .kn-collection .kn-search .ctl { min-width:0;flex:1 1 200px;scroll-margin-top:84px }
 .kn-panel .kn-form { scroll-margin-top:80px }
 .kn-collection .kn-check { display:flex;align-items:center;gap:6px;cursor:pointer }
-.kn-collection .kn-check input { width:16px;height:16px;accent-color:var(--accent) }
-.kn-collection [data-cat][aria-pressed="true"] { background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent) }
+.kn-collection .kn-check input { width:16px;height:16px;accent-color:var(--selected-ink) }
+.kn-collection [data-cat][aria-pressed="true"] { background:var(--selected-bg);border-color:var(--selected-line);color:var(--selected-ink) }
 .kn-affix-total { justify-content:space-between;color:var(--ink-2);font-size:var(--fs-aux);line-height:1.6 }
 .kn-affix-total summary { cursor:pointer;color:var(--accent);font-weight:600 }
 .kn-affix-total details[open] { flex-basis:100% }
