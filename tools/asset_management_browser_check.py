@@ -176,6 +176,26 @@ def exercise(frontend=None, shots=None, tide=None, before=False):
             "qa('.asset-card').length===5 && q('.asset-cover img')?.naturalWidth>0",
             10,
         )
+        if not before:
+            # 相对于卡片测量，保留 Chromium 的 1/64 CSS 像素精度，排除上浮动画的浮点误差。
+            layout = """(()=>{const b=q('.cut-print [data-gap-asset]'),card=b.closest('.asset-card');
+                const origin=card.getBoundingClientRect();
+                return [...b.parentElement.children,card.querySelector('.asset-foot')].map(el=>{
+                    const r=el.getBoundingClientRect();
+                    return [r.x-origin.x,r.y-origin.y,r.width,r.height].map(n=>Math.round(64*n));
+                });
+            })()"""
+            for width, height in [(1440, 900), (1024, 768)]:
+                lib.size(c, width, height)
+                c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+                js("q('.cut-print [data-gap-asset]').scrollIntoView({block:'center',behavior:'instant'})")
+                initial = js(layout)
+                assert len(initial) >= 3
+                lib.hover(c, ".cut-print [data-gap-asset]")
+                assert js(layout) == initial, ("缺图按钮位置稳定", height, initial, js(layout))
+                c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+                assert js(layout) == initial, ("移开缺图按钮位置稳定", height, initial, js(layout))
+                print("通过 缺图按钮位置稳定", height, flush=True)
         for w, h, theme in [
             (1440, 900, "day"),
             (1280, 800, "night"),
@@ -450,6 +470,12 @@ def exercise(frontend=None, shots=None, tide=None, before=False):
 
 
 MUTATIONS = [
+    (
+        "css/cut-assets.css",
+        ".asset-gap-list button{padding:6px 10px}",
+        ".asset-gap-list button:not(:hover){padding:6px 10px}",
+        "缺图按钮位置稳定",
+    ),
     (
         "js/views/assets.js",
         "if (!terms.every(term => a.searchText.includes(term)))",

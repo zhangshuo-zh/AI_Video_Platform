@@ -104,6 +104,12 @@ window.tickSample=async (n,mode='active',faultAt='')=>{
 )
 
 MUTATIONS = (
+    (
+        "monitor-trends.js",
+        "box.querySelector('[data-latest]').disabled = !sample;",
+        "box.querySelector('[data-latest]').hidden = !sample;",
+        "回看位置稳定",
+    ),
     ("monitor.js", "if (el.dataset.mhInstance)", "if (false)", "刷新保留原实例焦点"),
     (
         "monitor-trends.js",
@@ -181,6 +187,27 @@ def run(frontend=None, screens=None, before=False):
             if(n>23&&n<28)continue;
             if(!await tickSample(n))return false;
             }return true})()""")
+        if not before:
+            layout = """qa('.run-plot,.run-legend,.run-legend span,.run-workers').map(el=>
+                [el.offsetLeft,el.offsetTop,el.offsetWidth,el.offsetHeight])"""
+            for w, h in [(1440, 900), (1024, 768), (390, 844)]:
+                touch.size(c, w, h)
+                initial = c.eval(layout)
+                if w > 860:
+                    touch.hover(c, "[data-plot=cpu]")
+                else:
+                    touch.tap(c, "[data-plot=cpu]")
+                assert c.eval("q('[data-inspect]').innerText.includes('回看')")
+                assert c.eval(layout) == initial, ("回看位置稳定", w, initial, c.eval(layout))
+                assert c.eval("visible(q('[data-latest]')) && getComputedStyle(q('[data-latest]')).visibility==='visible'")
+                if w > 860:
+                    c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+                else:
+                    touch.tap(c, "[data-latest]")
+                test("回看结束", """q('[data-inspect]').innerText.includes('最新') &&
+                     q('[data-latest]').disabled && getComputedStyle(q('[data-latest]')).visibility==='hidden'""")
+                assert c.eval(layout) == initial
+                print("通过 回看位置稳定", w, flush=True)
         for width, height, theme in [
             (1440, 900, "day"),
             (1280, 800, "night"),

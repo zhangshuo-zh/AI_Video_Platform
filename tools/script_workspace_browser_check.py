@@ -201,6 +201,8 @@ def exercise(frontend=None, old=False, shots=None):
             12,
         )
         assert run["id"] == 1
+        if not old:
+            lib.check_directory_actions(c)
         for w, h, theme in [
             (1440, 900, "day"),
             (1280, 800, "night"),

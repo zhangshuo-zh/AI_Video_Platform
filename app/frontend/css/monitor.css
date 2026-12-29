@@ -82,6 +82,8 @@
 .run-legend{margin-top:12px;gap:5px 14px}
 .run-legend [data-inspect]{color:var(--take-signal);font-weight:600}
 .run-legend [data-latest]{background:var(--take-tint);color:var(--take-signal);border:none;padding:4px 9px;border-radius:6px;font-size:13px}
+/* 回看时保留曲线和图例的位置。禁用的返回按钮不参与点击或键盘导航。 */
+.run-legend [data-latest]:disabled{visibility:hidden}
 .run-legend span:last-child{margin-left:auto}
 .run-panel{scroll-margin-top:14px}
 .run-panel:focus{outline:2px solid var(--take-signal);outline-offset:2px}

@@ -1913,20 +1913,18 @@ button.chip:focus-visible{outline:none;box-shadow:0 0 0 3px var(--ring)}
 }
 .tree .t:hover{background:var(--hover-soft)}
 .tree .t.on{background:var(--field);color:var(--accent);font-weight:600;box-shadow:var(--sh-1)}
-.tree .doc-tree-row{display:flex;align-items:center;gap:7px;min-height:36px;padding:5px 8px;font-size:13.5px;box-sizing:border-box}
+.tree .doc-tree-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 7px;min-height:40px;padding:5px 8px;font-size:13.5px;box-sizing:border-box}
 .tree .doc-tree-row[draggable="true"]{cursor:grab}
 .tree .doc-tree-row.is-dragging{opacity:.45;cursor:grabbing}
-.tree .doc-tree-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tree .doc-tree-actions{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.tree .doc-tree-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree .doc-tree-actions{display:inline-flex;align-items:center;gap:4px}
+.tree .doc-tree-lock{grid-column:2/-1;justify-self:start;max-width:100%;min-width:0}
+.tree .doc-tree-lock span{overflow:hidden;text-overflow:ellipsis}
 .tree .doc-tree-actions .btn.xs{height:24px;padding:0 7px;line-height:1;box-sizing:border-box}
-/* 桌面端把次要操作收起来，鼠标悬停或键盘聚焦时再显现（当前选中行平时也保持标题完整）；锁提示芯片不参与隐藏 */
-@media (hover:hover){
-  .doc-tree-row .doc-row-rename,.doc-tree-row [data-del-doc]{display:none}
-  .doc-tree-row:hover .doc-row-rename,.doc-tree-row:focus-within .doc-row-rename,
-  .doc-tree-row:hover [data-del-doc],.doc-tree-row:focus-within [data-del-doc]{display:inline-flex}
-}
-@media (hover:none),(max-width:820px){
-  .doc-tree-row .doc-row-rename,.doc-tree-row [data-del-doc]{display:inline-flex}
+/* 按钮始终占位，Tab 进入时由 :focus-within 显示。触屏和窄窗常显，锁提示始终保留。 */
+@media (hover:hover) and (pointer:fine) and (width > 820px){
+  .doc-tree-row:not(:hover,:focus-within) :is(.doc-row-rename,[data-del-doc]),
+  .doc-group:not(:hover,:focus-within) .doc-group-del{opacity:0;pointer-events:none}
 }
 /* 文档行状态圆点：放在标题前，替代原来的文字胶囊，7px~8px，深浅主题下都要清晰 */
 .doc-status-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block}
@@ -2668,13 +2666,6 @@ tr{view-transition-name:none}
 .doc-group-add{display:inline-flex;align-items:center;justify-content:center;width:26px;height:24px;padding:0;font-size:14px;font-weight:600;border-radius:6px}
 .doc-group-rename:hover,.doc-group-add:hover,.doc-row-rename:hover{background:var(--hover-soft);color:var(--accent);border-color:var(--line)}
 .doc-group-del{padding:0 7px}
-@media (hover:hover){
-  .doc-group .doc-group-del{display:none}
-  .doc-group:hover .doc-group-del,.doc-group:focus-within .doc-group-del{display:inline-flex}
-}
-@media (hover:none),(max-width:820px){
-  .doc-group .doc-group-del{display:inline-flex}
-}
 .doc-group-empty{padding:0 8px 6px;font-size:12px;letter-spacing:0}
 .doc-shared-presets{display:flex;flex-direction:column;gap:4px;padding:2px 0 4px}
 .doc-shared-preset-btn,.nd-title-preset-btn{background:var(--panel-2);border-color:var(--line);color:var(--ink-2);box-shadow:none;font-weight:500}

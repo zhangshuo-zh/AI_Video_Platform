@@ -30,7 +30,8 @@
 .take.lib-assets .asset-grid .cut-print [data-studio]{padding-inline:18px}
 .take.lib-assets .asset-grid .cut-print [data-studio]:after{content:' ↗';margin-left:4px}
 .take.lib-assets .asset-grid .cut-print .asset-gap-list:empty{display:none}
-.take.lib-assets .asset-grid .cut-print .asset-gap-list button:not(:hover){background:var(--take-muted);color:var(--ink-2);border-color:var(--line);padding:6px 10px}
+.take.lib-assets .asset-grid .cut-print .asset-gap-list button{padding:6px 10px}
+.take.lib-assets .asset-grid .cut-print .asset-gap-list button:not(:hover){background:var(--take-muted);color:var(--ink-2);border-color:var(--line)}
 @media(min-width:1190px) and (min-height:800px){
  .take.lib-assets .asset-filters{gap:12px 24px;padding:12px 18px}
  .take.lib-assets #asset-grid-box:has(.cut-print){padding:22px}
@@ -40,7 +41,7 @@
  .take.lib-assets .asset-stats{margin-block:4px 8px}
  .take.lib-assets .asset-grid .cut-print .asset-body,.take.lib-assets .asset-grid .cut-print .asset-foot{padding:8px 12px;gap:6px}
  .take.lib-assets .asset-grid .cut-print .asset-cover{aspect-ratio:1.95}
- .take.lib-assets .asset-grid .cut-print .asset-gap-list button:not(:hover){padding:4px 7px}
+ .take.lib-assets .asset-grid .cut-print .asset-gap-list button{padding:4px 7px}
 }
 @media(max-width:860px){
  .take.lib-assets .asset-row .asset-row-thumb {border-radius:9px}

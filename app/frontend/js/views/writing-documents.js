@@ -165,15 +165,14 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
         <span class="doc-status-dot tone-${tone}" title="状态：${escapeHtml(label)}" aria-label="状态：${escapeHtml(label)}"></span>
         <span class="doc-tree-title" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</span>
         <span class="doc-tree-actions">
-          ${d.lock_holder_name && d.lock_holder_id !== store.user?.id
-            ? `<span class="chip amber" title="锁到 ${escapeHtml(d.lock_expires_at)}，超时自己松开">
-                 ${escapeHtml(d.lock_holder_name)} 在改</span>` : ''}
           ${canWrite ? `<button type="button" class="btn xs doc-row-rename"
                 data-tree-doc-rename="${d.id}" data-doc-title="${escapeHtml(d.title)}" data-doc-ep="${d.episode_id ?? ''}"
-                title="修改标题或移动分集">编辑</button>` : ''}
-          <button type="button" class="btn xs danger" data-del-doc="${d.id}" data-title="${escapeHtml(d.title)}"
-                  ${canWrite ? '' : 'disabled'}>删</button>
+                title="修改标题或移动分集">编辑</button>
+            <button type="button" class="btn xs danger" data-del-doc="${d.id}" data-title="${escapeHtml(d.title)}">删</button>` : ''}
         </span>
+        ${d.lock_holder_name && d.lock_holder_id !== store.user?.id
+          ? `<span class="chip amber doc-tree-lock" title="${escapeHtml(d.lock_holder_name)} 在改，锁到 ${escapeHtml(d.lock_expires_at)}，超时自己松开">
+               <span>${escapeHtml(d.lock_holder_name)}</span> 在改</span>` : ''}
       </div>`;
   };
 
