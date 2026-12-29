@@ -104,6 +104,52 @@ def seed(token):
     )
 
 
+def check_reader_directory(c, admin):
+    """在同一隔离项目中让编辑持锁、只读成员打开目录。"""
+    from operations_browser_check import session
+    from repositories.users import users
+
+    editor, reader = session("novel.editor", "editor"), session("novel.reader", "viewer")
+    name = "海上来信项目工作室 · 文稿联合编导与校对小组"
+    for member in (editor, reader):
+        uid = bc.api("/api/auth/me", member)["user"]["id"]
+        bc.api("/api/projects/1/members", admin, "POST", {"user_id": uid})
+        if member == editor:
+            users.set_display_name(uid, name)
+    # 编号 3 的稿件位于第二集，未在前面的暂存和移集测试中改写。
+    lock = bc.api("/api/documents/3/lock", editor, "POST", {})
+    assert lock["state"] == "acquired" and lock["holder_name"] == name
+    bc.api("/api/context", reader, "PUT", {"project_id": 1, "episode_id": 2})
+    lib.size(c, 1440, 900)
+    c.cmd("Network.setCookie", name="fv_session", value=reader, url=bc.BASE, path="/", httpOnly=True)
+    try:
+        previous = c.eval("performance.timeOrigin")
+        c.cmd("Page.navigate", url=bc.BASE + "/?case=reader#writing/0/a3")
+        bc.mc.wait_document(c, "#writing/0/a3", '#doc-directory [data-doc="3"]', previous)
+        selector = '#doc-directory [data-doc="3"] .doc-tree-title'
+        c.eval(f"q({json.dumps(selector)}).scrollIntoView({{block:'center',behavior:'instant'}})")
+        c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+        layout = """(() => {
+            const row = q('#doc-directory [data-doc="3"]'), title = row.querySelector('.doc-tree-title');
+            const lock = row.querySelector('.doc-tree-lock'), label = lock?.querySelector('span');
+            if (!label || !visible(lock) || !lock.title.includes(label.textContent) ||
+                !lock.innerText.includes('在改') || !label.clientWidth || !title.clientWidth ||
+                lock.getBoundingClientRect().top < title.getBoundingClientRect().bottom ||
+                lock.scrollWidth > lock.clientWidth + 1 || row.scrollWidth > row.clientWidth + 1) return null;
+            return [label.textContent, ...[row,title,lock].map(el =>
+                [el.offsetLeft,el.offsetTop,el.offsetWidth,el.offsetHeight])];
+        })()"""
+        initial = c.eval(layout)
+        assert initial and initial[0] == name, ("长姓名锁提示保留在标题下方", initial)
+        lib.hover(c, selector)
+        actions = '#doc-directory :is([data-del-doc],[data-tree-doc-rename],[data-tree-ep-del])'
+        assert c.eval(f"!q({json.dumps(actions)})") is True, ("只读成员不显示写操作",)
+        assert c.eval(layout) == initial, ("悬停不挤动长姓名锁提示", initial, c.eval(layout))
+        print("通过 只读成员悬停无写操作，锁提示保留姓名与在改状态", flush=True)
+    finally:
+        c.cmd("Network.setCookie", name="fv_session", value=admin, url=bc.BASE, path="/", httpOnly=True)
+
+
 def exercise(frontend=None, old=False, shots=None):
     with bc.isolated_browser(RECORD, frontend=frontend) as (c, token), closing(c.s):
         run = seed(token)
@@ -380,6 +426,7 @@ def exercise(frontend=None, old=False, shots=None):
             "第一项目无异常",
             "!__errs.length && !sent.some(([p])=>p.startsWith('/api/jobs')||p.endsWith('/extract/runs'))",
         )
+        check_reader_directory(c, token)
         pid = bc.api("/api/projects", token, "POST", {"name": "只有共用稿"})["id"]
         eid = bc.api(f"/api/projects/{pid}/episodes", token, "POST", {"title": "薄雾"})["id"]
         did = bc.api(
@@ -458,6 +505,18 @@ MUTATIONS = [
         "const episode = store.currentEpisodeId;",
         "if (!preparation()) return docs[0]; const episode = store.currentEpisodeId;",
         "顶栏选集回到该集",
+    ),
+    (
+        "js/views/writing-documents.js",
+        '<span class="doc-tree-actions">',
+        '<span class="doc-tree-actions">${canWrite ? "" : "<button data-del-doc disabled>删</button>"}',
+        "只读成员不显示写操作",
+    ),
+    (
+        "css/app.css",
+        ".tree .doc-tree-lock{grid-column:2/-1;",
+        ".tree .doc-tree-lock{grid-column:2/-1;grid-row:1;",
+        "长姓名锁提示保留在标题下方",
     ),
 ]
 
