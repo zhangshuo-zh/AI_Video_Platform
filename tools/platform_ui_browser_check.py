@@ -165,8 +165,8 @@ def seed_jobs(token):
     from repositories.jobs import jobs
 
     pid = bc.api("/api/projects", token, "POST", {"name": "队列测试"})["id"]
-    ids = [jobs.create(dict(project_id=pid, capability="image", kind="image",
-                            provider_code="mock", execution_mode="local", model_code="test"))["id"]
+    ids = [jobs.create({"project_id": pid, "capability": "image", "kind": "image",
+                            "provider_code": "mock", "execution_mode": "local", "model_code": "test"})["id"]
            for _ in range(22)]
     with get_conn() as db:
         db.execute("UPDATE job SET status='succeeded',prompt_snapshot='队列测试' WHERE project_id=?", (pid,))
@@ -183,6 +183,20 @@ def orphan(c, ids, screens):
     bc.viewport(c, 1280, 720)
     bc.mc.go(c, bc.BASE + "/#generate")
     wait(c, "qa('#gen-rows [data-job]').length===20 && !!q('.gen-pager-info')", "隔离队列首页")
+    wait(c, "q('#gen-sse-badge').textContent==='列表实时更新'", "已收到队列快照")
+    assert c.eval("""q('#gen-worker').innerText.includes('执行器离线') &&
+      q('#gen-worker').innerText.includes('新作业将排队') && !q('#gen-new').disabled"""), "离线仍可提交排队"
+    for w in (320, 360, 390):
+        bc.viewport(c, w, 740)
+        assert c.eval("""(()=>{
+          const r=s=>q(s).getBoundingClientRect();
+          return document.documentElement.scrollWidth<=innerWidth+1 &&
+            r('#gen-worker').right<=r('#gen-sse-badge').left && r('#gen-worker').top<r('#gen-sse-badge').bottom &&
+            r('#gen-worker').bottom>r('#gen-sse-badge').top &&
+            r('#gen-profiles').top===r('#gen-new').top &&
+            r('[data-page-activity]').right<=r('[data-machine-time]').left;
+        })()"""), "窄屏状态与提交入口分两排"
+    bc.viewport(c, 1280, 720)
     c.eval("window.prevMoney=moneyReads")
     select(c, "project", "__orphan__")
     wait(c, "qa('#gen-rows [data-job]').length===2", "无主作业先筛后分页")
@@ -197,7 +211,7 @@ def orphan(c, ids, screens):
       await renderView('generate');
     })()""")
     wait(c, """q('#gen-project')?.value === '__orphan__' &&
-        q('#gen-sse-badge')?.innerText.includes('实时同步') &&
+        q('#gen-sse-badge')?.innerText.includes('列表实时更新') &&
         qa('#gen-rows [data-job]').length === 2""", "返回无主筛选后收到实时快照")
     assert c.eval("qa('#gen-rows [data-job]').map(r=>Number(r.dataset.job))") == ids[:2][::-1]
     print("返回无主筛选后实时推送与作业编号通过", flush=True)
@@ -242,7 +256,9 @@ def alerts(c, pid, ids, screens):
       q('#gen-refresh').click();
     })()""".replace("JOB_ID", str(ids[-1])))
     wait(c, "qa('#gen-alerts [data-alert-key]').length===6", "六类告警不重复")
-    assert c.eval("q('#gen-stats').innerText.includes('全机等待') && q('#gen-alerts').innerText.includes('全机')")
+    assert c.eval("""q('#gen-stats').innerText.includes('全机等待') &&
+        q('[data-alert-key^=worker_offline]').innerText.includes('全机') &&
+        q('[data-alert-key^=worker_offline]').innerText.includes('123 条作业正在排队')""")
     bc.capture(c, screens, "告警定位")
     c.eval("q('[data-alert-key^=log_silent] button').click()")
     wait(c, "!!q('#gen-drawer-body .log-block') && !q('#gen-drawer').hidden", "能打开作业日志")
@@ -322,6 +338,7 @@ def restricted(c):
 
 
 MUTATIONS = {
+    "offline": ("js/views/generate.js", "新作业将排队", "提交后立即执行", "离线仍可提交排队"),
     "orphan": ("js/job-queue-scope.js", "orphan_only: orphan || undefined,", "orphan_only: undefined,", "无主作业先筛后分页"),
     "alert": ("js/job-alerts.js", "['queue_stalled', ['queued',", "['queue_stalled', ['failed',", "告警跳转范围"),
     # 只去掉项目弹窗对桌面第二列提示的覆盖，保留面板自己的单列规则。
@@ -339,7 +356,7 @@ def run(only=None, screens=None, frontend=None):
             layout(c, screens)
         if not only:
             form(c, token)
-        if only in (None, "orphan", "alert", "queue"):
+        if only in (None, "orphan", "alert", "queue", "offline"):
             pid, ids = seed_jobs(token)
             orphan(c, ids, screens)
             alerts(c, pid, ids, screens)

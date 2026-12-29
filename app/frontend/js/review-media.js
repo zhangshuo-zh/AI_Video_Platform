@@ -107,12 +107,44 @@ export function mediaNotice(job) {
     ? `<p class="${reason ? 'bar warn' : 'hint'}" data-review-reason>${escapeHtml(reason || selected)}</p>` : '';
 }
 
+// 只核对回执是否自洽。通过资格仍由服务端给出，不用前端的进度代替。
+function validChecklist(cl, check, state) {
+  const { human, auto, counts, missing, can_approve: allowed } = cl;
+  if (typeof allowed !== 'boolean' || !Array.isArray(human) || !Array.isArray(auto)
+      || !Array.isArray(missing) || !counts || !auto.every(a => typeof a?.level === 'string')) return false;
+  const seen = new Set();
+  const pending = new Set();
+  let required = 0;
+  for (const item of human) {
+    if (typeof item?.code !== 'string' || !item.code || seen.has(item.code)
+        || typeof item.required !== 'boolean' || ![null, 'pass', 'issue', 'na'].includes(item.state)) return false;
+    seen.add(item.code);
+    if (item.required) {
+      required++;
+      if (item.state === null) pending.add(item.code);
+    }
+  }
+  if (['image', 'video'].includes(cl.capability) && !required) return false;
+  // 同一版也可能被另一位审核人更新。回执里没有本次结论时，让用户重读确认。
+  if (check && !human.some(item => item.code === check && item.state === state)) return false;
+  const blocked = auto.filter(a => a.level === 'block').length;
+  return counts.human_required === required && counts.human_done === required - pending.size
+    && counts.human_missing === pending.size && counts.auto_total === auto.length && counts.auto_blocking === blocked
+    && missing.length === pending.size && missing.every(code => pending.delete(code))
+    && (!allowed || (!blocked && !missing.length));
+}
+
 export async function reviewChecklist(target, signal, check, state) {
   const version = target.artifact_version || target.base_version;
   const checklist = await (check
     ? api.saveJobChecklist(target.job_id, { base_version: version, items: [{ code: check, state, note: '' }] }, target.itemIndex)
     : api.jobChecklist(target.job_id, { signal, artifactIndex: target.itemIndex }));
-  if (checklist.version && version !== checklist.version) throw new Error('文件已变化，请重新打开该作业后核对。');
+  // 读取和保存共用回执。整条审核的件号是 null，不能拿某一件的结果代替。
+  if (!version || checklist?.version !== version || checklist.job_id !== target.job_id
+      || checklist.artifact_index !== (target.itemIndex ?? null) || checklist.capability !== target.capability) {
+    throw new Error('清单与当前作业或文件不符，请重新打开该作业后核对。');
+  }
+  if (!validChecklist(checklist, check, state)) throw new Error('清单状态未确认，请重新读取后核对。');
   return checklist;
 }
 

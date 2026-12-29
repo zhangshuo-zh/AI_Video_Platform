@@ -122,6 +122,8 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
   // 只有编辑器真的渲染出来时才收目录：空态与正文读取失败时卡片里没有
   // 「目录」这个展开入口，收了就再也打不开（偏好本身仍保留，下次有正文时生效）
   const treeCollapsedNow = Boolean(!pilot && selection.docTreeCollapsed && current && !loadErr);
+  const mobileDirectory = `<button class="btn sm lib-fold" type="button" aria-controls="doc-directory"
+    aria-expanded="${!current || !!loadErr}">${pilot ? '目录' : '文稿目录 · ' + docs.length + ' 份'}</button>`;
 
   // 分组 = 文档自带的分组 ∪ store.episodes 的全部分集。
   // 顺序自己定：全项目共用在最前，分集按 seq 升序。
@@ -219,10 +221,10 @@ async function renderDocs(tab, subRow, { signal, clearDetail }) {
         ${store.episodes.length ? '' : '<button class="btn sm" type="button" data-first-episode>先建空白集</button>'}` : ''}${subRow}</div>
     </div>
 
-    ${writingPath(tab, { shared:current && current.episode_id == null, empty:!docs.some(d => d.episode_id === store.currentEpisodeId) })}
+    ${writingPath(tab, { shared:current && current.episode_id == null,
+      empty:!docs.some(d => d.episode_id === store.currentEpisodeId), episodeTools:mobileDirectory })}
     <div class="as-split doc-split${treeCollapsedNow ? ' is-tree-collapsed' : ''}" id="doc-split">
-      ${pilot ? '' : `<button class="btn sm lib-fold" type="button" aria-controls="doc-directory"
-        aria-expanded="${!current || !!loadErr}">文稿目录 · ${docs.length} 份</button>`}
+      ${pilot ? '' : mobileDirectory}
       <div class="card tree" id="doc-directory">
         <div class="grp u-grp-split doc-tree-head">
           <span>${tab === 0 ? '章节' : '剧本'}目录 <small>${docs.length} 份</small></span>
@@ -300,7 +302,7 @@ function mountDocs(root, tab, signal) {
   const splitEl = root.querySelector('#doc-split');
   const toggleBtn = root.querySelector('#doc-tree-toggle');
   // 手机目录独立于桌面侧栏偏好。折叠时保留同一个正文控件与输入选区。
-  splitEl?.querySelector('.lib-fold')?.addEventListener('click', ({ currentTarget: button }) => {
+  root.querySelector('.lib-fold[aria-controls="doc-directory"]')?.addEventListener('click', ({ currentTarget: button }) => {
     button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
   });
   const applyTreeCollapsed = () => {

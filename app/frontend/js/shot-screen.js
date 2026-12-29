@@ -70,12 +70,18 @@ export function bindScreen(target, signal) {
 
 // 只定位清单，完整进度、必看标志和能否通过都沿用服务端。只读、空清单或读取失败时不显示。
 export function locateUnchecked(host, checklist) {
-  const title = host?.querySelector('.sd-check-title strong');
-  if (!title || !checklist?.human?.length) return;
-  const pending = checklist.human.findIndex(h => h.required && !['issue', 'pass', 'na'].includes(h.state));
+  if (!host) return;
+  const title = host.querySelector('.sd-check-title strong');
+  const pending = checklist?.human?.findIndex(h => h.required && checklist.missing?.includes(h.code));
   const row = host.querySelector('#sd-human')?.children[pending];
-  if (!row || !row.querySelector('[data-check]')) return;
+  const mobile = host.closest('.shot-desk')?.querySelector('.sd-check-jump');
+  if (mobile) {
+    mobile.textContent = row ? '定位未看 ↓' : '核对 ↓';
+    mobile.classList.toggle('primary', !!row);
+  }
+  if (!title || !row?.querySelector('[data-check]')) return;
   row.classList.add('sc-pending');
+  row.tabIndex = -1;
   const jump = document.createElement('button');
   jump.className = 'sc-find';
   jump.type = 'button';
@@ -83,7 +89,6 @@ export function locateUnchecked(host, checklist) {
   jump.title = '定位首项未看的必看项';
   jump.setAttribute('aria-controls', 'sd-human');
   jump.addEventListener('click', () => {
-    row.tabIndex = -1;
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: 'nearest' });
   });

@@ -24,9 +24,9 @@
   grid-template-columns: 18px 96px minmax(0,1fr) minmax(0,1.25fr) minmax(150px,.82fr);
 }
 .bm-row + .bm-row, .bm-missing + .bm-missing { border-top: 1px solid var(--line); }
-.bm-row:has(input:checked) { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.bm-row:has(input:checked) { background: color-mix(in srgb, var(--selected-line) 4%, transparent); }
 .bm-row:hover, .bm-row:focus-within { background: var(--panel-2); }
-.bm-row input { width: 16px; height: 16px; accent-color: var(--accent); }
+.bm-row input { width: 16px; height: 16px; accent-color: var(--selected-ink); }
 .bm-thumb {
   padding: 0; border: 0; border-radius: 6px; overflow: hidden; position: relative;
   display: grid; place-items: center; aspect-ratio: 16/9; font-size: 12px; color: var(--ink-2); background: var(--field);

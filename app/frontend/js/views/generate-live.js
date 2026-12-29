@@ -29,42 +29,46 @@ export function bindQueueLive(badge, signal, canRefresh, refresh) {
     if (canRefresh()) return refresh({ poll: true });
   }, 3000, signal);
 
-  function status(online, label) {
+  let listFailed = false;
+  let connection = '列表连接中';
+  function status(label = connection) {
+    connection = label;
     if (!badge) return;
-    badge.classList.toggle('on', online);
-    if (badge.textContent.trim() !== label) {
-      const dot = document.createElement('span');
-      dot.className = 'sse-dot';
-      badge.replaceChildren(dot, ' ' + label);
-    }
+    const text = listFailed ? '列表读取失败' : label;
+    badge.classList.toggle('on', !listFailed && label === '列表实时更新');
+    if (badge.textContent !== text) badge.textContent = text;
   }
 
   function connect() {
     if (suspended || scope === undefined || signal.aborted) return;
-    status(false, '实时待命');
+    if (typeof EventSource === 'undefined') return status('列表定时刷新');
+    status('列表连接中');
     const stream = new EventSource(api.eventsStreamUrl(scope === ORPHAN || scope === ACTIVE_PROJECTS ? '' : scope));
     source = stream;
     let last;
     stream.addEventListener('open', () => {
-      if (stream === source) status(true, '实时推流已连接');
+      if (stream === source) status('列表推送已连接');
     });
     stream.addEventListener('error', () => {
-      if (stream === source) status(false, '实时推流重连中');
+      if (stream === source) status(stream.readyState === EventSource.CLOSED ? '列表定时刷新' : '列表重连中');
     });
     stream.addEventListener('snapshot', event => {
       if (stream !== source) return;
       let snap;
       try { snap = JSON.parse(event.data); } catch { return; }
       if (!snap || typeof snap !== 'object') return;
-      status(true, `实时同步 (${snap.active_jobs ?? 0} 活跃)`);
+      // 快照只覆盖订阅范围最近至多 24 条，不能据此展示当前筛选或全机的活跃数。
+      status('列表实时更新');
       const key = JSON.stringify([snap.jobs || [], snap.pipeline_runs || []]);
       if (last !== undefined && key !== last && !document.hidden && canRefresh()) refresh();
       last = key;
     });
   }
 
-  return project => {
-    if (signal.aborted || typeof EventSource === 'undefined' || scope === project) return;
+  return (project, failed) => {
+    if (signal.aborted) return;
+    listFailed = failed;
+    if (scope === project) return status();
     close();
     scope = project;
     connect();

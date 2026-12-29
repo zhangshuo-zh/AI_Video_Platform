@@ -125,12 +125,23 @@ function signal({ key, row }, title) {
   return title + '待处理';
 }
 
+// 只有原件可用的目标版才有这些质检状态。无片和未知状态不提示待签。
+const targetQuality = { unchecked: '尚未质检', stale: '质检已失效', failed: '质检异常或未完成',
+  pending: '质检待复核', passed: '质检通过' };
+export const targetQualityLabel = status => Object.hasOwn(targetQuality, status) ? targetQuality[status] : '';
+
+export function targetSignTone(e) {
+  if (e.delivered === true) return 'green';
+  if (!e.target_version && e.preview_confirmed === true) return 'amber';
+  return e.delivered === false && e.target_version && targetQualityLabel(e.quality_status) ? 'amber' : 'gray';
+}
+
 function episodeRow(item, tab, chip, names, marked) {
   const { e, rows, flags } = item;
   const id = e.episode_id;
   const row = rows[tab.key];
   const video = rows.video;
-  const status = e.delivered ? '目标版已签' : e.preview_confirmed ? '预演已确认' : '目标版未签';
+  const status = e.delivered ? '目标版已签' : !e.target_version && e.preview_confirmed ? '预演已确认' : '目标版未签';
   const amount = row || video;
   const concerns = row ? (risk(row) ? [{ key: tab.key, row }] : []) : flags.filter(f => risk(f.row));
   const ready = video?.total && video.done === video.total;
@@ -148,7 +159,7 @@ function episodeRow(item, tab, chip, names, marked) {
     <div class="project-episode">
       <label class="desk-pick"><input type="checkbox" aria-label="选择第 ${e.seq} 集" data-pick-episode="${id}" ${marked ? 'checked' : ''}>
         <strong>第 ${e.seq} 集${e.title ? ' · ' + esc(e.title) : ''}</strong></label>
-      ${row ? chip(row.status) : `<span class="chip ${e.delivered ? 'green' : 'gray'}">${status}</span>`}
+      ${row ? chip(row.status) : `<span class="chip ${targetSignTone(e)}">${status}</span>`}
     </div>
     <div class="project-detail">
       <b>${row ? fraction(row, tab.key) : video?.total ? '可用视频 ' + fraction(video, 'video') : '暂无分镜'}

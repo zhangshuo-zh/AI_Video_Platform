@@ -8,9 +8,9 @@
 #ex-modal.script-review #ex-kinds { flex-wrap: wrap; gap: 6px; }
 #ex-modal.script-review #ex-kinds .chip { min-height: 32px; cursor: pointer; }
 #ex-modal.script-review [data-ex-kind][aria-pressed=true] {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-tint);
+  color: var(--selected-ink);
+  border-color: var(--selected-line);
+  background: var(--selected-bg);
 }
 #ex-modal.script-review #ex-actions #ex-close { margin-right: auto; }
 #ex-modal.script-review #ex-body .modal-meta { margin-block: 6px; }
@@ -66,7 +66,7 @@
 .ss-search input { flex: 1 1 15em; min-width: 0; max-width: 100%; }
 .ss-candidates .ex-list { grid-template-columns: minmax(0,1fr); min-height: 0; max-height: none; }
 .ss-row.ex-card { background: var(--panel); border-radius: 10px; padding: 12px 14px; }
-.ss-row:has(input:checked) { border-color: var(--accent-line); }
+.ss-row:has(input:checked) { border-color: var(--selected-line); }
 .ss-row:focus-within { outline: 2px solid var(--accent); }
 .ss-label { display: flex; align-items: baseline; gap: 10px; font-size: 15px; line-height: 1.6; }
 .ss-label:has(input) { cursor: pointer; }

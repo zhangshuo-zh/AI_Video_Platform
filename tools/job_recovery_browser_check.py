@@ -105,7 +105,13 @@ def check_scope(c, token, screens, pid, old, middle, current, other, foreign):
         bc.capture(c, screens, f"跨项目新建-{width}")
         for button, destination in [("gen-new", pid), ("gen-new-filtered", other), ("gen-new", pid)]:
             c.eval(f"q('#{button}').click()")
-            assert bc.wait_for(c, "visible(q('#jm-project'))") is True
+            # 夜间主题显示增强下拉框。可见的项目名称也必须和实际提交的原生选项一致。
+            assert bc.wait_for(c, """(() => {
+                const select = q('#jm-project'), button = q('#jm-project + .fv-pick-btn');
+                return visible(q('#job-modal')) && !select.disabled && (button
+                    ? visible(button) && button.innerText.trim() === select.selectedOptions[0]?.textContent.trim()
+                    : visible(select));
+            })()""") is True, "可见的归属项目与原生选项一致"
             assert c.eval(f"""q('#jm-project').value==='{destination}' &&
                 q('#jm-project').selectedOptions[0].textContent.includes('#{destination}') &&
                 st.currentId==={pid} && q('#gen-project').value==='{other}'""") is True, "独立作业归属"

@@ -61,3 +61,17 @@ assert.ok(html.includes('不能通过') && html.includes('请逐帧看') && !htm
 assert.equal((html.match(/data-check="human.check"/g)||[]).length,3);
 assert.ok(html.includes('data-state="issue" aria-pressed="true"'));
 console.log('通过 · 提醒、阻塞、未知等级、人工必看、未授权通过、转义和辅助状态');
+
+for (const required of [false, true]) {
+  const cl = {
+    human:[{label:'台词能对上', code:'content.dialogue_sync', required, state_label:'未看'}],
+    counts:{human_required:required ? 5 : 4, human_done:0},
+  };
+  for (const options of [{}, {compact:true, review:true}, {compact:true, meter:true}]) {
+    const markup = checklistHtml(cl, options);
+    assert.ok(markup.includes(required ? '必看 0/5' : '必看 0/4'));
+    assert.ok(markup.includes(`class="sd-requirement">${required ? '必看' : '选查'}</span>`));
+    assert.match(markup, /class="chip sd-state amber">未看<\/span>/);
+  }
+}
+console.log('通过 · 同一台词项跟随服务端切换必看与选查，三种视图分母一致');

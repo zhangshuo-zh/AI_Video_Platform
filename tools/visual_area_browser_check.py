@@ -66,6 +66,7 @@ TARGETS = {
     "secret": "[data-sv-input]",
     "paths": '[data-rp-input="FASTVIDEO_RIFE_WEIGHTS"]',
     "shot": "#sw-review-note",
+    "review": "#job-review-note",
     "cost": "#pcost-rate",
 }
 
@@ -80,6 +81,11 @@ def load(c, name, token, folder):
         if name == "secret":
             c.eval("q('[data-sv-edit]').click()")
             c.eval("Promise.all(q('.sv-dialog').getAnimations().map(a=>a.finished)).then(settle)")
+    elif name == "review":
+        job = desk.seed(token)[0][1]
+        c.cmd("Page.navigate", url=bc.BASE + f"/?case=review#review/1/a{job}")
+        bc.mc.wait_document(c, "review", "#job-review-note", previous)
+        assert bc.wait_for(c, "q('[data-rv-screen] video')?.readyState>=2") is True
     elif name == "shot":
         shots = desk.seed(token)
         c.cmd("Page.navigate", url=bc.BASE + f"/?case=shot#shot/0/a{shots[0][0]}")
@@ -91,6 +97,8 @@ def load(c, name, token, folder):
         cost.seed(token, folder, None)
         c.cmd("Page.navigate", url=bc.BASE + "/?case=cost#production")
         bc.mc.wait_document(c, "production", "#pb-production-cost", previous)
+        assert bc.wait_for(c, "visible(q('#pb-tools-toggle'))")
+        c.eval("q('#pb-tools-toggle').click()")
         assert bc.wait_for(c, "visible(q('#pb-production-cost'))") is True
         c.eval("q('#pb-production-cost').click()")
     assert bc.wait_for(c, f"visible(q('{TARGETS[name]}'))"), (name, c.eval("window.__errs"))
@@ -120,6 +128,7 @@ def check(c, name, size, out):
         "secret": "qa-local-sample",
         "paths": "/draft/path",
         "shot": "逐镜核对",
+        "review": "审核意见",
         "cost": "12.8",
     }[name]
     c.cmd("Input.insertText", text=text)
@@ -143,9 +152,9 @@ def check(c, name, size, out):
     for h in ((height + short) // 2, short):
         js(f"geometry({h},0)")
     sample("small")
-    if name in ("shot", "secret"):
+    if name in ("shot", "secret", "review"):
         record["action"] = js(
-            """metrics(q('.sv-dialog [data-act=cancel], .sd-decisions [data-jsign=returned]'))"""
+            """metrics(q('.sv-dialog [data-act=cancel], .sd-decisions [data-jsign=returned], .rv-check [data-jsign=returned]'))"""
         )
     js(f"geometry({short},{offset},'scroll')")
     sample("pan")
@@ -159,7 +168,7 @@ def check(c, name, size, out):
     sample("stable")
     js("geometry(0,0)")
     sample("return")
-    if name in ("shot", "paths"):
+    if name in ("shot", "paths", "review"):
         js(f"geometry({short},0)")
         js("window.scrollTo(0,0); settle()")
         assert js("field.getBoundingClientRect().top>vv.height"), (
@@ -187,8 +196,8 @@ MUTATIONS = (
         "",
         "paths shift",
     ),
-    ("shot", "js/shot-desk.js", "if (follow) revealField", "if (false) revealField", "shot small"),
-    ("shot", "js/shot-desk.js", "if (follow) revealField", "if (true) revealField", "shot manual"),
+    ("shot", "js/views/review-checklist.js", "if (follow) revealField", "if (false) revealField", "shot small"),
+    ("shot", "js/views/review-checklist.js", "if (follow) revealField", "if (true) revealField", "shot manual"),
     ("cost", "js/production-cost.js", "fitDialogArea(modal, area);", "", "cost shift"),
     ("secret", "js/ui/parameter-locator.js", "fitDialogArea(host, area);", "", "secret small"),
     (
@@ -219,7 +228,7 @@ def reverse():
             assert old not in (front / path).read_text()
             proc = subprocess.run(
                 [sys.executable, "-B", __file__, "--frontend", str(front), "--module", name],
-                capture_output=True,
+                check=False, capture_output=True,
                 text=True,
                 timeout=130,
             )

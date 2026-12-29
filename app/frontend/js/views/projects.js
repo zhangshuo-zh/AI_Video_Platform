@@ -208,7 +208,7 @@ function deliverySelect(prefix) {
 }
 
 export default {
-  async render() {
+  async render({ firstProject = false } = {}) {
     // 每次进项目中心都重拉一次：集/镜/资产的计数和成本累计都会变，
     // 只靠启动那一份快照，生成中心跑完几条作业再回到这里，看到的还是旧账。
     let loadError = '';
@@ -245,7 +245,7 @@ export default {
       .filter((p) => (p.costs || []).some((c) => (c.pending || 0) > 0)).length;
 
     return `
-    <section class="view on projects-view${cards ? ' pc-page' : ''}">
+    <section class="view on projects-view${cards ? ' pc-page' : ''}"${firstProject && canWrite && !projects.length && !loadError ? ' data-first-project' : ''}>
       <div class="page-head">
         <h1>项目中心</h1>
         ${cards ? '<button class="btn sm" data-pc-map>模块地图 ↗</button>' : '<p>点项目切换，去创作中心继续制作。</p>'}
@@ -405,12 +405,12 @@ export default {
           <div class="modal-body">
             <p class="modal-warn">此操作不可撤销，删掉的内容恢复不了。</p>
             <p id="del-summary">正在清点……</p>
-            <label class="modal-label" for="del-confirm">输入项目名以确认</label>
+            <label class="modal-label" id="del-confirm-label" for="del-confirm">输入项目名以确认</label>
             <input id="del-confirm" class="ctl" autocomplete="off" placeholder="">
           </div>
           <div class="modal-actions">
             <button class="btn" id="del-cancel">取消</button>
-            <button class="btn danger-solid" id="del-ok" disabled>永久删除</button>
+            <button class="btn danger-solid" id="del-ok" aria-describedby="del-summary del-confirm-label" disabled>永久删除</button>
           </div>
         </div>
       </div>
@@ -437,14 +437,14 @@ export default {
           <div class="modal-body">
             <p class="modal-warn">此操作不可撤销，删掉的内容恢复不了。</p>
             <p id="bd-list">正在清点……</p>
-            <label class="modal-label" for="bd-confirm">输入「${BATCH_DELETE_WORD}」以确认</label>
+            <label class="modal-label" id="bd-confirm-label" for="bd-confirm">输入「${BATCH_DELETE_WORD}」以确认</label>
             <input id="bd-confirm" class="ctl" autocomplete="off" placeholder="${BATCH_DELETE_WORD}">
             <p class="modal-meta">单个删除要输项目名；一次删十几个没法逐个输，
               所以换成一句固定的确认词。不是你名下的项目会被跳过并列出原因。</p>
           </div>
           <div class="modal-actions">
             <button class="btn" id="bd-cancel">取消</button>
-            <button class="btn danger-solid" id="bd-ok" disabled>永久删除</button>
+            <button class="btn danger-solid" id="bd-ok" aria-describedby="bd-confirm-label" disabled>永久删除</button>
           </div>
         </div>
       </div>` : ''}
@@ -1151,6 +1151,7 @@ export default {
       // Escape 统一走 util 里那一个实现：绑在弹窗元素上时，打开弹窗后没把焦点
       // 送进去就永远收不到 keydown（另外四个弹窗最早都是这么漏的）
       bindModalDismiss(newModal, closeNew);
+      if (root.querySelector('[data-first-project]') && store.can('project:write')) newBtn.click();
       // 手机的“下一项”和输入法确认不应直接邀请成员。桌面保留显式的组合键提交。
       for (const [el, next] of [[npName, npTags], [npTags, npDesc]]) {
         el.addEventListener('keydown', e => {

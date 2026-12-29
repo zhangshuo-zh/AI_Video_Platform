@@ -24,8 +24,11 @@ MUTATIONS = {
     "target": ("shot-media.js", "selectVersion(result.job_id);", "selectVersion(result.job_id + 1);", "定位新导入版本"),
     "leak": ("media-preview.js", "if (url) URL.revokeObjectURL(url);", "", "取消和重选回收所有文件"),
     "frame": ("media-preview.js", "media.currentTime = duration / 2;", "media.currentTime = 0.1;", "中间帧应为蓝色"),
+    "blank": ("video-frames.js", "if (!data[i + 3]) continue;", "if (!data[i + 3]) return ready(canvas, data);",
+              "首绘异常须原位恢复"),
+    "black": ("video-frames.js", "if (painted) {", "if (false) {", "真实黑场不可跳过"),
     "cut": ("video-frames.js", "const pad = Math.min(80, span / 4);", "const pad = 0;", "切点前后应分别为红蓝帧"),
-    "luma": ("video-frames.js", "const luma = meanLuma(canvas);", "const luma = 120;", "亮度须取自画面"),
+    "luma": ("video-frames.js", "const luma = meanLuma(data);", "const luma = 120;", "亮度须取自画面"),
     "release": ("video-frames.js", "releaseMedia(media);", "", "采样后须解除解码器和事件"),
 }
 
@@ -160,6 +163,90 @@ def check_frames(c, image_id):
     print("通过 · 成片切点两侧、短片段、相对位置、明暗、静帧、错误、越界和取消清理", flush=True)
 
 
+def check_frame_recovery(c):
+    """只干扰离屏视频的画布写入。播放器、定位、解码、JPEG 及亮度计算都走实际路径。"""
+    data = c.eval("""(async () => {
+      const {sampleVideoFrame} = await import('/js/video-frames.js');
+      const {videoThumbnail} = await import('/js/media-preview.js');
+      const player = q('#sw-review-target video'), url = player.src, position = player.currentTime;
+      const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, timer = window.setTimeout;
+      async function probe(mode, atMs=420) {
+        const ctrl = new AbortController(), times = [];
+        const cancel = window.clearTimeout;
+        let source, expire, pending;
+        proto.drawImage = function(media, ...args) {
+          if (!(media instanceof HTMLVideoElement) || media.isConnected) return draw.call(this,media,...args);
+          source = media;
+          times.push(Math.round(media.currentTime*1000));
+          if (mode==='lost' || (mode==='late' && times.length<=5)) return;
+          if (mode==='opaque' && times.length<=3) return this.fillRect(0,0,this.canvas.width,this.canvas.height);
+          if (times.length===1) {
+            if (mode==='abort' || mode==='thumbAbort') queueMicrotask(()=>ctrl.abort());
+            if (mode==='timeout') queueMicrotask(()=>expire());
+            if (mode==='invalid') throw new DOMException('未就绪','InvalidStateError');
+            if (mode!=='real') return;
+          }
+          return draw.call(this,media,...args);
+        };
+        if (['abort','timeout','thumbAbort'].includes(mode)) {
+          window.setTimeout = (fn,ms,...args) => {
+            if (ms===15000) expire=fn;
+            const id = timer(fn,ms,...args);
+            if (source) pending=id;
+            return id;
+          };
+          window.clearTimeout = id => {
+            if (pending===id) pending=undefined;
+            cancel(id);
+          };
+        }
+        try {
+          const result = mode.startsWith('thumb') ? await videoThumbnail(selectedFile,ctrl.signal)
+            : await sampleVideoFrame(url,{atMs,signal:ctrl.signal});
+          const img = new Image();
+          img.src = result.thumbnail;
+          await img.decode();
+          const ctx = document.createElement('canvas').getContext('2d');
+          ctx.drawImage(img,0,0);
+          return {times,pixel:Array.from(ctx.getImageData(4,4,1,1).data),luma:result.luma,time:result.timeMs};
+        } catch(e) {
+          return {times,error:e.name==='AbortError'?e.name:e.message};
+        } finally {
+          window.setTimeout = timer;
+          window.clearTimeout = cancel;
+          proto.drawImage = draw;
+          if (pending!==undefined) throw Error('重试计时器未回收 '+mode);
+          if (!source || source.hasAttribute('src') || source.onseeked || !source.paused)
+            throw Error('离屏视频未回收 '+mode);
+        }
+      }
+      const empty=await probe('empty'), opaque=await probe('opaque'), thumb=await probe('thumb');
+      const black=await probe('real',1750), zero=await probe('real',0), lost=await probe('lost');
+      const abort=await probe('abort'), timeout=await probe('timeout');
+      const invalid=await probe('invalid'), late=await probe('late',1750), thumbAbort=await probe('thumbAbort');
+      return {empty,opaque,thumb,black,zero,lost,abort,timeout,invalid,late,thumbAbort,
+        stable:player.isConnected && player.paused && player.src===url && player.currentTime===position && !liveFiles.size};
+    })()""")
+    for key in ("empty", "opaque", "invalid"):
+        sample = data[key]
+        assert (sample.get("time") == 420 and sample["pixel"][0] > 220 and 50 <= sample["luma"] <= 58
+                and len(sample["times"]) >= 2 and set(sample["times"]) == {420}), ("首绘异常须原位恢复", key, data)
+    thumb = data["thumb"]
+    assert (thumb.get("pixel", [0, 0, 0])[2] > 220 and len(thumb["times"]) >= 2
+            and set(thumb["times"]) == {1000}), ("缩略图须原位恢复", data)
+    for key in ("black", "late"):
+        black = data[key]
+        assert (black.get("time") == 1750 and max(black["pixel"][:3]) < 8 and black["luma"] < 4
+                and set(black["times"]) == {1750}), ("真实黑场不可跳过", key, data)
+    assert data["zero"]["time"] == 0 and data["zero"]["pixel"][0] > 220, data
+    assert ("无法提取" in data["lost"].get("error", "") and 1 < len(data["lost"]["times"]) <= 8
+            and set(data["lost"]["times"]) == {420}), ("持续未绘制应在原位有限失败", data)
+    assert data["abort"].get("error") == "AbortError" and "超时" in data["timeout"].get("error", ""), data
+    assert data["thumbAbort"].get("error") == "AbortError" and data["thumbAbort"]["times"] == [1000], data
+    assert data["abort"]["times"] == data["timeout"]["times"] == [420] and data["stable"], data
+    print("通过 · 首绘无像素或短暂黑帧时原位恢复，保留真实黑场，持续未绘制、取消和超时均释放", flush=True)
+
+
 def check(frontend=None, screenshots=None):
     with bc.isolated_browser(RECORDER, frontend=frontend) as (c, token), TemporaryDirectory() as tmp:
         from repositories.jobs import jobs
@@ -175,7 +262,8 @@ def check(frontend=None, screenshots=None):
         wrong.write_bytes(b"not a picture")
         # 首帧红色，中段蓝色，避免只读第一帧的错误实现也能通过。
         for target, opts in [(image, ["-frames:v", "1"]),
-                             (video, ["-vf", "drawbox=c=blue:t=fill:enable='gte(t,0.5)'",
+                             (video, ["-vf", "drawbox=c=blue:t=fill:enable='gte(t,0.5)',"
+                                      "drawbox=c=black:t=fill:enable='gte(t,1.5)'",
                                       "-c:v", "libx264", "-pix_fmt", "yuv420p"])]:
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=640x360:d=2:r=24",
                             *opts, str(target)], check=True)
@@ -236,6 +324,7 @@ def check(frontend=None, screenshots=None):
             assert row["shot_id"] == sid and row["provider_code"] == "local-import"
             if media == "video":
                 check_frames(c, previous)
+                check_frame_recovery(c)
             assert c.eval("q('[data-jsign=approved]').disabled")
             assert not bc.api(f"/api/jobs/{job_id}/review", token)["signatures"]
             for code in c.eval("Array.from(document.querySelectorAll('#sw-checks [data-state=pass]'),e=>e.dataset.check)"):

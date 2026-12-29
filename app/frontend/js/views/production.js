@@ -1,6 +1,6 @@
 import { directorEntry } from '../studio/director.js';
 import { localPosition, preparation } from '../workspace/preparation.js';
-import { taskNavigation, taskProgress, bindTaskNavigation } from '../workspace/production-episodes.js';
+import { taskNavigation, taskProgress, bindTaskNavigation, targetSignTone, targetQualityLabel } from '../workspace/production-episodes.js';
 import { retryBtn, retryOutput, bindRetry } from '../production-batch.js';
 import { bindProjectDesk, productionTab, deskModel, projectDesk } from '../workspace/production.js';
 import { getParam } from '../navstate.js';
@@ -26,11 +26,11 @@ import { DECISION_LABEL, DECISION_TONE } from '../validation.js';
  */
 
 const TONE = {
-  已完成: 'green', 进行中: 'blue', 需要处理: 'amber', 失败: 'red', 待处理: 'gray',
+  已完成: 'green', 进行中: 'blue', 需要处理: 'amber', 失败: 'red', 待处理: 'amber',
 };
 
 function stageChip(status) {
-  return `<span class="chip ${TONE[status] || 'gray'}">${escapeHtml(status)}</span>`;
+  return `<span class="chip ${Object.hasOwn(TONE, status) ? TONE[status] : 'gray'}">${escapeHtml(status || '状态未知')}</span>`;
 }
 
 function headCard(ov, board) {
@@ -95,13 +95,11 @@ function bindShipmentReturn(root) {
 
 function targetSummary(e) {
   const type = e.delivery_mode === 'animatic' ? '故事板' : '正式片';
-  if (!e.target_version) return e.preview_confirmed ? '<span class="chip amber">预演已确认</span>'
-    : '<span class="chip gray">在产</span>';
+  if (!e.target_version) return `<span class="chip ${targetSignTone(e)}">${e.preview_confirmed ? '预演已确认' : '在产'}</span>`;
   const state = e.delivered ? '已签字' : e.quality_status === 'unavailable' ? '暂无可用成片' : '未签字';
-  const quality = { unchecked: '尚未质检', stale: '质检已失效', failed: '质检异常或未完成',
-    pending: '质检待复核', passed: '质检通过' }[e.quality_status];
+  const quality = targetQualityLabel(e.quality_status);
   const batch = e.package_revision ? '出包记录 D' + String(e.package_revision).padStart(2, '0') : '暂无批次';
-  return `<span class="chip ${e.delivered ? 'green' : 'gray'}">${type} v${Number(e.target_version)} ${state}</span>
+  return `<span class="chip ${targetSignTone(e)}">${type} v${Number(e.target_version)} ${state}</span>
     <small class="t-desc">${escapeHtml([quality, batch].filter(Boolean).join(' · '))}</small>`;
 }
 

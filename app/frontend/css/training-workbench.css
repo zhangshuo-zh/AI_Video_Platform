@@ -16,7 +16,7 @@
 .ls-studio .ls-tabs button {display:flex;align-items:center;gap:6px;border:0;padding:7px 12px;font-weight:550;border-radius:8px;cursor:pointer}
 .ls-studio .ls-tabs button:hover {background:var(--panel-2)}
 .ls-studio .ls-tabs button small {margin:0;font-size:13px;font-variant-numeric:tabular-nums}
-.ls-studio .ls-tabs button[aria-pressed=true] {color:var(--panel);background:var(--accent)}
+.ls-studio .ls-tabs button[aria-pressed=true] {color:var(--selected-ink);background:var(--selected-bg)}
 .ls-studio .ls-tabs button[aria-pressed=true] small {color:inherit}
 .ls-studio [data-counter]:not(:empty) {border:1px solid currentColor;border-radius:6px;min-width:21px;font-size:13px;line-height:1.35}
 .ls-studio .ls-tabs :is([data-next],[data-stage-tip]) {padding:0 10px}
@@ -69,7 +69,7 @@
 .ls-studio .ts-tabbar [role=group] {gap:4px}
 .ts-tabbar button {font:inherit;font-size:13px;border-radius:8px;background:var(--panel-2);border:1px solid transparent;
   color:var(--ink-2);padding:6px 10px;min-height:34px}
-.ts-tabbar button[aria-pressed=true] {color:var(--accent);border-color:currentColor;background:var(--accent-soft)}
+.ts-tabbar button[aria-pressed=true] {color:var(--selected-ink);border-color:currentColor;background:var(--selected-bg)}
 .ts-tabbar b {margin-left:3px;font-weight:650}
 .ts-tabbar input {flex:1 1 218px;max-width:420px}
 .ls-studio .ts-console>.ts-inline {margin-top:9px}

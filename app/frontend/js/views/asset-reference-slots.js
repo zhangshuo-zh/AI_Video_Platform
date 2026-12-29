@@ -145,7 +145,7 @@ function askInteractiveCrop(file, dims, slot) {
 
     const titleText = slot ? `裁剪并上传到「${slot.label}」` : '上传参考图（可选区域裁剪）';
     const ratioBtnsHtml = presets.map((p, i) => (
-      `<button type="button" class="btn xs${i === 0 ? ' primary' : ''}" data-ratio-id="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`
+      `<button type="button" class="btn xs${i === 0 ? ' primary' : ''}" data-ratio-id="${escapeHtml(p.id)}" aria-pressed="${i === 0}">${escapeHtml(p.label)}</button>`
     )).join('');
 
     dlg.innerHTML = `<div class="stack">
@@ -403,7 +403,10 @@ function askInteractiveCrop(file, dims, slot) {
         if (!found) return;
         activePreset = found;
         lockedRatio = found.ratio;
-        dlg.querySelectorAll('[data-ratio-id]').forEach((b) => b.classList.toggle('primary', b === btn));
+        dlg.querySelectorAll('[data-ratio-id]').forEach((b) => {
+          b.classList.toggle('primary', b === btn);
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
         box = computeCropBox(dims.width, dims.height, lockedRatio);
         paint();
       });
@@ -587,9 +590,9 @@ export async function askFixReferenceImage(imageUrl, slot) {
       </div>
       <div class="ad-crop-ratios">
         <span class="t-dim" style="font-size:var(--ui-size-aux)">补边底色：</span>
-        <button type="button" class="btn xs primary" data-bg="${escapeHtml(autoColor)}"><span class="ad-color-dot" style="background:${escapeHtml(autoColor)}"></span>自动采样</button>
-        <button type="button" class="btn xs" data-bg="#ffffff"><span class="ad-color-dot" style="background:var(--asset-white)"></span>纯白</button>
-        <button type="button" class="btn xs" data-bg="#111111"><span class="ad-color-dot" style="background:var(--asset-black)"></span>纯黑</button>
+        <button type="button" class="btn xs primary" data-bg="${escapeHtml(autoColor)}" aria-pressed="true"><span class="ad-color-dot" style="background:${escapeHtml(autoColor)}"></span>自动采样</button>
+        <button type="button" class="btn xs" data-bg="#ffffff" aria-pressed="false"><span class="ad-color-dot" style="background:var(--asset-white)"></span>纯白</button>
+        <button type="button" class="btn xs" data-bg="#111111" aria-pressed="false"><span class="ad-color-dot" style="background:var(--asset-black)"></span>纯黑</button>
       </div>
       <div class="ad-fix-preview-wrap">
         <canvas class="ad-fix-canvas" data-fix-canvas></canvas>
@@ -620,7 +623,10 @@ export async function askFixReferenceImage(imageUrl, slot) {
     dlg.querySelectorAll('[data-bg]').forEach((btn) => {
       btn.addEventListener('click', () => {
         bgColor = btn.dataset.bg;
-        dlg.querySelectorAll('[data-bg]').forEach((b) => b.classList.toggle('primary', b === btn));
+        dlg.querySelectorAll('[data-bg]').forEach((b) => {
+          b.classList.toggle('primary', b === btn);
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
         paintPreview();
       });
     });

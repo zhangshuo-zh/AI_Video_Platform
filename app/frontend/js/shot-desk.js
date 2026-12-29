@@ -5,7 +5,6 @@ import { escapeHtml } from './util.js';
 import { takeFrame } from './take.js';
 import { frameUrl } from './ui/media-url.js';
 import { shotReel } from './shot-reel.js';
-import { followsField, revealField, watchVisualArea } from './ui/visual-area.js';
 
 export { shotDraft } from './studio/memory.js';
 
@@ -27,21 +26,6 @@ export function deskHtml(d, { review, preview, ready, reviewing, pending }) {
 }
 
 export function mountDesk(page, d, signal, onSelect) {
-  page.addEventListener('focusout', event => {
-    if (event.target.id === 'sw-review-note') page.style.removeProperty('--note-space');
-  }, { signal });
-  watchVisualArea((area, previous) => {
-    const field = document.activeElement;
-    if (!page.contains(field) || field.id !== 'sw-review-note' || area.scale !== 1) return;
-    const follow = followsField(field, previous, area);
-    const covered = Math.max(0, innerHeight - area.bottom);
-    if (covered) page.style.setProperty('--note-space', covered + 'px');
-    else page.style.removeProperty('--note-space');
-    if (follow) revealField(field, area, {
-      header: document.querySelector('.topbar')?.getBoundingClientRect().bottom,
-      actions: covered ? field.nextElementSibling : null,
-    });
-  }, signal);
   const summary = page.querySelector('.sd-summary');
   if (summary) {
     const text = summary.firstElementChild;
@@ -102,7 +86,11 @@ export function mountDesk(page, d, signal, onSelect) {
     jump.type = 'button';
     jump.textContent = '核对 ↓';
     jump.setAttribute('aria-controls', 'sw-checks');
-    jump.addEventListener('click', () => seek(form));
+    jump.addEventListener('click', () => {
+      // 每次写回应以刚换上的清单为准，找不到待看行时保留清单和重试入口。
+      review.querySelector('.sw-review-preview video')?.pause();
+      seek(form.querySelector('.sc-pending') || form);
+    });
     tools.append(jump);
     form.addEventListener('click', event => {
       if (event.target.closest('.sd-to-picture')) seek(tools);
@@ -111,6 +99,8 @@ export function mountDesk(page, d, signal, onSelect) {
   if (version && page.classList.contains('sd-screen-first')) {
     tools.querySelector('.sd-mode').after(version);
   }
+  const stacked = matchMedia('(max-width: 729px)');
+  const context = [...tools.querySelectorAll('.sd-meta, #sw-episode-audio')];
   const header = page.querySelector('.sd-head');
   const actions = header.querySelector('#sw-create');
   const box = ready.querySelector('.swi-box');
@@ -125,10 +115,15 @@ export function mountDesk(page, d, signal, onSelect) {
   const arrange = () => {
     const mobile = narrow.matches;
     const docked = !mobile && review.hidden;
+    const unsigned = page.classList.contains('sd-unsigned') && !review.hidden;
+    actions.querySelector('#sw-generate')?.classList.toggle('primary', !unsigned);
     jump.hidden = docked;
     if (docked) expanded = false;
     jump.textContent = expanded ? '收起配置 ↑' : '本镜配置 ↓';
     jump.setAttribute('aria-expanded', String(expanded));
+    // 手机审片把说明和本集声音放到本镜配置区，切回预览或转横屏时归位。
+    const contextHost = stacked.matches && !review.hidden && form ? actions : tools;
+    if (context[0]?.parentElement !== contextHost) contextHost.append(...context);
     if (mobile && !expanded) review.after(actions);
     else if (mobile) header.after(actions);
     else header.insertBefore(actions, jump);
@@ -146,7 +141,6 @@ export function mountDesk(page, d, signal, onSelect) {
   });
   narrow.addEventListener('change', arrange, { signal });
   // 两个面板共享同一条选镜带。播放器不搬动，保留时间、音量与草稿。
-  const stacked = matchMedia('(max-width: 729px)');
   const positionRail = () => {
     if (version) version.hidden = review.hidden;
     arrange();
@@ -170,8 +164,8 @@ export function mountDesk(page, d, signal, onSelect) {
   }));
 
   positionRail();
-  if (!rail) return;
   stacked.addEventListener('change', positionRail, { signal });
+  if (!rail) return;
   const shots = d.shot_index;
   const index = shots?.findIndex((s) => s.id === d.shot_id) ?? -1;
   if (index < 0) {

@@ -24,7 +24,7 @@
 .ship-versions small { grid-column:1/-1; overflow-wrap:anywhere }
 .ship-versions .sv-list button b,.ship-num { color:var(--accent); font-weight:700; font-size:16px }
 .ship-versions .sv-list button:hover { background:var(--panel-2) }
-.ship-versions .sv-list button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft) }
+.ship-versions .sv-list button[aria-pressed=true] { color:var(--selected-ink); border-color:var(--selected-line); background:var(--selected-bg) }
 .ship-screen { display:grid; grid-template-rows:auto minmax(clamp(225px,min(23vw,40dvh),700px),1fr) auto auto }
 .ship-caption { padding:9px 16px; border-bottom:1px solid var(--line) }
 .ship-gate { padding:14px 16px }
@@ -46,7 +46,7 @@
 .ship-form label { cursor:pointer; font-size:14px; color:var(--ink) }
 .ship-grid label { display:grid; grid-template-columns:auto 1fr; align-items:center; column-gap:8px; padding:7px;
   border:1px solid var(--line); border-radius:var(--r-ctl) }
-.ship-grid label:has(input:checked) { border-color:var(--accent); background:var(--accent-soft) }
+.ship-grid label:has(input:checked) { border-color:var(--selected-line); background:var(--selected-bg) }
 .ship-grid small { grid-column:2; font-size:12px }
 .ship-form input[type=checkbox] { margin:0; accent-color:var(--accent); width:16px; height:16px }
 .ship-row { gap:4px 12px; margin-bottom:6px }
@@ -107,10 +107,10 @@
 .ship-desk .sv-filter { display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 9px;border-bottom:1px solid var(--line) }
 .sv-filter .ctl { min-width:0;width:100%;font-size:13px;height:34px;padding:6px 8px }
 .sv-filter .btn { min-height:29px;justify-content:center;font-size:12px;padding-inline:6px }
-.ship-desk :is([data-sv-target],[data-ship-sub])[aria-pressed=true] { color:var(--accent);background:var(--accent-soft);border-color:var(--accent) }
+.ship-desk :is([data-sv-target],[data-ship-sub])[aria-pressed=true] { color:var(--selected-ink);background:var(--selected-bg);border-color:var(--selected-line) }
 .ship-versions .sv-list button span { min-width:0;overflow-wrap:anywhere }
 .ship-versions .sv-list button em { color:var(--ink-2);font-size:12px;font-style:normal;margin-left:7px }
-.ship-versions .sv-list button[aria-pressed=true] em { color:var(--accent) }
+.ship-versions .sv-list button[aria-pressed=true] em { color:var(--selected-ink) }
 .ship-versions .sv-list button { font-size:13px;gap:4px 7px }
 .ship-versions .sv-list button b { line-height:1.35 }
 .ship-desk .sv-caption { padding:11px 12px;margin:0;font-size:12px;color:var(--ink-2);border-top:1px solid var(--line) }

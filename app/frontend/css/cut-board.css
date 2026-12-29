@@ -20,8 +20,8 @@
 .cut-reel button img{width:100%;height:100%;object-fit:cover;opacity:.75;transition:opacity var(--fast)}
 .cut-reel button:is(:hover,[aria-pressed=true]) img{opacity:1}
 .cut-reel button span{position:absolute;left:3px;bottom:3px;min-width:23px;text-align:center;font:600 12px/20px var(--mono);border-radius:4px;background:#051318cf}
-.cut-reel button[aria-pressed=true]{border-color:var(--accent)}
-.cut-reel button[aria-pressed=true] span{background:var(--accent);color:var(--accent-fg)}
+.cut-reel button[aria-pressed=true]{border-color:var(--selected-line)}
+.cut-reel button[aria-pressed=true] span{background:var(--selected-bg);color:var(--selected-ink)}
 .take.studio-production .studio-stages .mc-strip{padding-block:18px}
 .take.studio-production .mc-strip .st b{color:var(--ink);font-variant-numeric:tabular-nums}
 .take.studio-production .studio-stages .mc-strip .st:last-of-type b{color:var(--cut-mint)}
@@ -88,7 +88,7 @@
  .take.studio-production .studio-progress .pt-queue .cut-reel{margin-top:5px}
  .take.studio-production .studio-progress .cut-reel button{aspect-ratio:2}
 }
-@media(min-width:700px) and (max-width:860px){
+@media(min-width:700px) and (max-width:860px) and (min-height:481px){
  .take.studio-production .page-head .right{grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px}
  .take.studio-production .page-head .right :is(.fv-pick,select){grid-column:auto}
  .take.studio-production .page-head .right>.btn{padding-inline:14px}
@@ -100,7 +100,7 @@
 @media(min-width:560px) and (max-width:960px) and (max-height:480px) {
  .take.studio-production .studio-progress .pt-queue .card-head{padding-block:5px}
  .take.studio-production .pt-queue .pt-lead.take-hero{
-   padding:6px 10px;min-height:0;align-items:center;margin-top:6px;gap:8px;flex-wrap:nowrap;
+   padding:6px 10px;min-height:0;align-items:center;margin-top:6px;gap:8px;flex-flow:row nowrap;
  }
  .take.studio-production .pt-lead.take-hero .pb-task-copy{gap:0;max-width:none;width:auto;flex:1}
  .take.studio-production .pt-lead.take-hero .pb-task-copy span:first-child{
@@ -110,13 +110,27 @@
  .take.studio-production .pt-lead.take-hero .pb-task-copy span:last-child{font-size:12px}
  .take.studio-production .take-photo{inset:0}
  .take.studio-production .take-photo:after{background:#041319d9}
- .take.studio-production .take-photo span{position:absolute;top:4px;right:6px;bottom:auto;padding:0 4px}
+ .take.studio-production .take-photo span{position:absolute;top:2px;right:6px;bottom:auto;padding:0 4px;line-height:1.35}
  .take.studio-production .pt-lead.take-hero .btn.primary{margin-top:14px}
 }
 
+/* 手机在待办标题旁展开原有工具，切到桌面后仍沿用两处原布局。 */
+#pb-tools-toggle{min-height:40px}
+#pb-tools-toggle::after{
+ content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+ transform:translateY(-2px) rotate(45deg)
+}
+#pb-tools-toggle[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+#pb-tools-toggle:not([hidden]) + #pb-tools{
+ gap:6px;flex:1 0 100%;
+}
+#pb-tools-toggle:not([hidden]) + #pb-tools .btn{
+ flex:1 1 116px;min-height:44px;white-space:normal;overflow-wrap:anywhere;padding-inline:6px
+}
+@media(max-width:540px) and (max-height:620px){
+ .take.studio-production .pt-queue .pt-lead.take-hero{min-height:150px}
+}
 @media(max-width:540px){
- .take.studio-production .pt-queue .card-head > .row:not(:empty){flex:1 0 100%}
- .take.studio-production .pt-queue .card-head > .row .btn{flex:1 1 auto;padding-inline:6px;white-space:normal}
  .take.studio-production .pt-queue .pt-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
  .take.studio-production .pt-queue .pt-filters .btn{min-height:40px;white-space:normal}
  .take.studio-production .pt-queue .pt-filters .hint{order:0;line-height:1.4}

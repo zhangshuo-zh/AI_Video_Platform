@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -871,22 +872,21 @@ def main():
               "媒体读得出来" in detail and "产物文件在盘上" in detail, "")
         check("人工项三枚按钮齐（合格／不合格／不适用）",
               all(k in detail for k in ("合格", "不合格", "不适用")), "")
-        before_missing = P.eval_js(cdp, "(() => { const m = (document.querySelector("
-                        "'#job-review-detail')?.textContent || '').match(/已看 (\\d+) 项/);"
-                        " return m ? Number(m[1]) : -1; })()")
+        progress = re.compile(r"必看 (\d+)/(\d+)")
+        before = progress.search(detail)
         P.eval_js(cdp, """(() => { const seen = new Set();
           [...document.querySelectorAll('#job-review-detail [data-check]')]
             .forEach(b => { if (!seen.has(b.dataset.check)) { seen.add(b.dataset.check); b.click(); } });
         })()""")
-        time.sleep(2.2)
+        check("全部人工项写回后清单可继续操作", wait_for(cdp, """
+          !!document.querySelector('#job-review-detail [data-review-checks]:not([aria-busy])')
+          && document.querySelectorAll('#job-review-detail [data-check][aria-pressed=true]').length > 0"""))
         detail2 = P.text_of(cdp, "#job-review-detail") or ""
-        after_missing = P.eval_js(cdp, "(() => { const m = (document.querySelector("
-                         "'#job-review-detail')?.textContent || '').match(/已看 (\\d+) 项/);"
-                         " return m ? Number(m[1]) : -1; })()")
-        check("勾完人工项后「已看」计数真涨上去（断言能变红：靠实测两个数比）",
-              isinstance(before_missing, int) and isinstance(after_missing, int)
-              and after_missing > before_missing,
-              f"已看 {before_missing} → {after_missing}")
+        after = progress.search(detail2)
+        check("必看进度增加并达到原分母",
+              before is not None and after is not None and int(before[1]) < int(after[1])
+              and after[1] == after[2] == before[2],
+              f"{before[0] if before else '未显示'} → {after[0] if after else '未显示'}")
         check("清单看齐后结论改成可签字", "可签字" in detail2, detail2[:80])
 
         # 批量：勾上这一行 → 工具条出现 → 批量通过 → 队列结论变已通过

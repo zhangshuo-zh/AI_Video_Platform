@@ -50,7 +50,7 @@
 .fc-filters :is(select,.fv-pick) { width:auto;min-width:0 }
 .fc-filters :is(.ctl,.btn) { min-height:35px }
 .fc-filters [data-fc-count] { margin-left:auto }
-.fc-filters [aria-pressed=true] { background:var(--accent-soft);color:var(--accent);border-color:var(--accent) }
+.fc-filters [aria-pressed=true] { background:var(--selected-bg);color:var(--selected-ink);border-color:var(--selected-line) }
 @media(min-width:1071px) {
   .fc-desk [data-fc-actions],.fc-desk [data-fc-preview] { display:none }
 }

@@ -73,7 +73,7 @@ def check_resume(js, wait):
     wait("""queueStreams.length===2 && queueStreams[0].readyState===EventSource.CLOSED
         && queueStreams[1].readyState===EventSource.OPEN
         && new URL(queueStreams[1].url).searchParams.get('project_id')===q('#gen-project').value
-        && q('#gen-sse-badge').textContent.includes('实时同步')""")
+        && q('#gen-sse-badge').textContent.includes('列表实时更新')""")
     js("dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))")
     assert js("queueClosed()"), MUTATIONS["release"][3]
     js("""for (let i=0;i<2;i++)
@@ -82,10 +82,10 @@ def check_resume(js, wait):
         "resume"
     ][3]
     wait(
-        "queueStreams[2].readyState===EventSource.OPEN && q('#gen-sse-badge').textContent.includes('实时同步')"
+        "queueStreams[2].readyState===EventSource.OPEN && q('#gen-sse-badge').textContent.includes('列表实时更新')"
     )
     js("queueStreams[1].dispatchEvent(new Event('error'))")
-    assert js("q('#gen-sse-badge').textContent.includes('实时同步')"), "旧流覆盖新流状态"
+    assert js("q('#gen-sse-badge').textContent.includes('列表实时更新')"), "旧流覆盖新流状态"
 
 
 def run(c, token, args):
@@ -189,7 +189,7 @@ def run(c, token, args):
             wait("""performance.getEntriesByType('resource').some(r=>
                 new URL(r.name).pathname==='/api/model-policies/scenes' && r.responseStatus===200)""")
             wait(
-                "queueStreams.length===1 && queueStreams[0].readyState===EventSource.OPEN && q('#gen-sse-badge').textContent.includes('实时同步')"
+                "queueStreams.length===1 && queueStreams[0].readyState===EventSource.OPEN && q('#gen-sse-badge').textContent.includes('列表实时更新')"
             )
         wait(
             "q('#job-modal').getAnimations({subtree:true}).every(a=>a.playState!=='running'||a.effect.getTiming().iterations===Infinity)"

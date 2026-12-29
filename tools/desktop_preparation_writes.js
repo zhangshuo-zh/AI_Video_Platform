@@ -477,9 +477,17 @@ window.prepWriteCheck = async (sample,part) => {
       await route('writing',1,doc);
       reveal();
       const ta=q('#doc-text'), saved=ta.value;
-      const see='[data-peek-asset="'+aid+'"]';
-      await until(()=>visible(q(see)));
-      click(see);
+      const peek=async()=>{
+        // 窄编辑区会收起场次资料，切换剧本后按当前面板状态重新判断。
+        if(q('#np-notes')?.hidden) {
+          check(q('[data-np-notes]')?.getAttribute('aria-expanded')==='false','资料折叠状态一致');
+          click('[data-np-notes]');
+        }
+        const see='[data-peek-asset="'+aid+'"]';
+        await until(()=>visible(q(see)));
+        click(see);
+      };
+      await peek();
       await until(()=>visible(q('[data-lib-image]')));
       check(calls===1&&q('#doc-text')===ta,'命中列表和图库共用一次资产读取');
       click('#doc-ref-toggle');
@@ -542,8 +550,7 @@ window.prepWriteCheck = async (sample,part) => {
       check(q('#ref-drawer-body').value==='共用稿\n','迟到稿件不得覆盖最新对照');
       api.docContent=original.docContent;
       click('#ref-drawer-close');
-      await until(()=>visible(q(see)));
-      click(see);
+      await peek();
       click('[data-lib-visit]');
       await until(()=>q('[data-ad-snap]')&&q('.prep-back'));
       click('.prep-back');

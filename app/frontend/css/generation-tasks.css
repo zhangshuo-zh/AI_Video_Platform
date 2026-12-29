@@ -4,6 +4,15 @@
   border-color:var(--line);background:var(--panel);font:var(--ui-dense);font-weight:600;min-height:34px
 }
 .gen-view .gen-worker:hover { background:var(--take-tint) }
+.gen-view .gen-worker:has([data-state=offline],[data-state=paused]) {background:var(--warn-soft);border-color:var(--warn-line,var(--line))}
+.gen-view .gen-worker:has([data-state=offline],[data-state=paused]):hover {border-color:var(--warn)}
+.gen-view #gen-worker:is([data-state=offline],[data-state=paused]){color:var(--warn);font-weight:650;border-color:currentColor}
+.gen-view #gen-worker[data-state=unknown]{color:var(--bad)}
+.gen-view #gen-worker[data-state=online]{color:var(--ok)}
+.gen-view #gen-worker::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:currentColor;vertical-align:1px}
+/* 推送只代表列表更新通道。成功连接时保持中性，避免与执行器状态争色。 */
+.gen-view #gen-sse-badge{font-size:12px;font-weight:500;color:var(--ink-2);background:none;border:none;padding-inline:4px;white-space:nowrap}
+.gen-view #gen-sse-badge.on::before{content:"";width:12px;height:12px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M2 7a6 6 0 0 1 10-3l2 2m0-5v5H9M14 9A6 6 0 0 1 4 12l-2-2m0 5v-5h5'/%3E%3C/svg%3E") center/contain no-repeat}
 .gen-view #gen-worker { font-size:12px;font-weight:500;color:var(--ink-2);border-right:1px solid var(--line);padding-right:9px }
 .gen-view .gen-target:not([hidden]) {
   display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px;padding:9px 12px;
@@ -125,7 +134,7 @@
   .take.gen-view.view>.page-head{gap:8px;margin-bottom:10px;align-items:center}
   .take.gen-view.view>.page-head p{font-size:12px;margin:0}
   .take.gen-view .cq-layout .gen-filters{padding:7px}
-  .gen-view .page-head .right #gen-worker .dot{display:none}
+  .gen-view .page-head .right #gen-worker::before{display:none}
   .gen-view .page-head .right .gen-worker {font-size:12px;gap:4px;padding-inline:6px}
   .gen-view .page-head .right .sse-live-badge {padding-inline:6px}
   .gen-view .page-head .right #gen-worker{padding-right:4px}
@@ -133,7 +142,48 @@
   .gen-view .gen-alert>span:nth-child(2){font-size:12px;line-height:1.5}
 }
 @media(max-width:360px){
-  .gen-view .page-head .right .sse-live-badge .sse-dot{display:none}
+  .gen-view .page-head .right #gen-sse-badge.on::before{display:none}
   .gen-view .page-head .right .sse-live-badge{font-size:12px}
   .gen-view .page-head .right #gen-worker{border:none}
+}
+
+/* 当前筛选、本页和全机分别取数，机时与下方成本账共用项目范围。 */
+.gen-view [data-page-activity]{color:var(--ink);font:var(--ui-dense);font-weight:600;font-variant-numeric:tabular-nums}
+.gen-view .gen-cross-page{font-size:12px;font-weight:500;color:var(--ink-2)}
+.gen-view #gen-stats [data-machine-time]{white-space:normal;line-height:1.55}
+.gen-view #gen-stats [data-machine-time] b{white-space:nowrap}
+.gen-view .gen-ledger .card-head{flex-wrap:wrap;gap:8px 12px}
+.gen-view .gen-ledger #gen-cost-scope{
+  min-width:0;overflow-wrap:anywhere;padding:4px 10px;border-radius:7px;
+  background:var(--cq-wash,var(--panel-2));color:var(--ink);font:var(--ui-dense);font-weight:600
+}
+.gen-view .gen-ledger .card-head [data-cost-basis]{white-space:normal;font-size:13px;color:var(--ink-2);line-height:1.6}
+.gen-view #gen-cost [data-ledger-counts]{display:flex;flex-wrap:wrap;gap:3px 14px;color:var(--ink-2);line-height:1.7}
+.gen-view #gen-cost [data-ledger-counts] strong{color:var(--ink)}
+@media(max-width:360px){
+  .gen-view .gen-monitor-label{display:none}
+  .gen-view .page-head .right #gen-sse-badge{padding-inline:0}
+}
+@media(min-width:1210px){
+  .take.gen-view .cq-rail #gen-stats [data-page-activity]{order:-1}
+  .take.gen-view .cq-rail #gen-stats [data-page-costs]{order:-1;padding:0 0 9px;border-top:0;border-bottom:1px solid var(--line);text-wrap:pretty}
+  .take.gen-view .cq-rail #gen-stats [data-machine-time]{padding-top:7px;border-top:1px solid var(--line);border-radius:0}
+  .take.gen-view .cq-rail #gen-stats [data-machine-time] b{font-size:14px}
+}
+@media(max-width:680px){
+  .gen-view .gen-ledger .card-head [data-cost-basis]{flex-basis:100%;font-size:12px}
+  .take.gen-view .cq-rail #gen-stats:not(:empty),.gen-view.gen-desk #gen-stats:not(:empty){
+    display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px 5px;align-items:center
+  }
+  .take.gen-view .cq-rail #gen-stats .gen-stat,.gen-view.gen-desk #gen-stats .gen-stat{
+    display:flex;flex-direction:row;align-items:baseline;justify-content:center;flex-wrap:wrap;
+    grid-column:span 4;column-gap:4px;font-size:12px;white-space:normal
+  }
+  .gen-view #gen-stats .gen-cross-page{display:none}
+  .gen-view #gen-stats [data-page-activity]{grid-column:1/6;grid-row:2;text-align:left;font-size:12px}
+  .take.gen-view .cq-rail #gen-stats [data-machine-time],.gen-view.gen-desk #gen-stats [data-machine-time]{
+    grid-column:6/-1;grid-row:2;justify-self:end;flex-direction:row-reverse;gap:0 5px;justify-content:flex-start
+  }
+  .take.gen-view .cq-rail #gen-stats [data-machine-time] b,.gen-view.gen-desk #gen-stats [data-machine-time] b{font-size:12px}
+  .gen-view #gen-stats [data-page-costs]{grid-column:1/-1;text-align:left}
 }

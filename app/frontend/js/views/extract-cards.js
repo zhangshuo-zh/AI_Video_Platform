@@ -3,13 +3,12 @@ import { ASSET_KIND_LABELS } from '../enums.js';
 import { store } from '../store.js';
 import { canChangeAsset } from './asset-readiness.js';
 import { excerpt } from '../ui/text-evidence.js';
-import { itemsOf, mergePlan } from './extract-review.js';
+import { candidateTone, itemsOf, mergePlan } from './extract-review.js';
 
 export const kinds = ['character', 'scene', 'prop', 'shot'];
 export const label = kind => kind === 'shot' ? '镜头' : ASSET_KIND_LABELS[kind];
 export const scopeName = asset => (asset.project_id === null ? '全局' : '本项目') + ' #' + asset.id;
 const statuses = { pending: '待校对', accepted: '已入库', merged: '已合并', rejected: '已驳回' };
-const tones = { pending: 'plain', accepted: 'green', merged: 'blue', rejected: 'gray' };
 const line = (title, value) => value ? `<p><span>${title}</span>${esc(value)}</p>` : '';
 
 export function targets(assets, selected, showScope = true) {
@@ -35,7 +34,8 @@ function actions(row, info, desk) {
     <select data-merge-sel="${id}" aria-label="${esc(itemsOf(row).name)}的合并目标">${targets(
       writable.length > 50 ? writable.filter(a => matches.some(hit => hit.asset.id === a.id)) : writable,
       selected, matches.length > 1 || desk.ambiguous[row.kind])}</select>
-    <button class="btn sm" data-merge="${id}" ${selected ? '' : 'disabled'}>预览合并</button></div>` : '';
+    <span class="sr-only" id="xc-merge-rule-${id}">选择目标资产后可预览合并。</span>
+    <button class="btn sm" data-merge="${id}" aria-describedby="xc-merge-rule-${id}" ${selected ? '' : 'disabled'}>预览合并</button></div>` : '';
   return `<div class="xc-ops">${matches.length ? merge : ''}
     ${usable ? `<button class="btn sm ${info.duplicate ? '' : 'primary'}" data-accept="${id}">${info.draft && !info.draft.variantMode ? '继续校对' : '校对入库'}</button>
       ${row.kind === 'character' && writable.length ? `<button class="btn sm" data-accept-variant="${id}">${info.draft?.variantMode ? '继续存形态' : '存为形态'}</button>` : ''}` : ''}
@@ -51,11 +51,13 @@ export function candidateCard(row, desk) {
   const choice = matches[0];
   const reason = choice ? `像是已有的「${esc(choice.asset.name)}」 · ${choice.reason}${matches.length > 1 ? ' · 共 ' + matches.length + ' 个目标' : ''}` : '';
   const hint = [reason, related.length ? `同批关联 · ${esc(itemsOf(related[0]).name)}${related.length > 1 ? ' 等 ' + related.length + ' 条' : ''}` : ''].filter(Boolean);
-  const state = shot ? (done ? '已导入分镜' : '分镜候选') : info.draft ? '有草稿' : !done && info.duplicate ? '疑似重复' : statuses[row.status];
+  const state = !Object.hasOwn(statuses, row.status) ? '状态未知'
+    : shot && !done ? '分镜候选' : shot && row.status === 'accepted' ? '已导入分镜'
+    : info.draft ? '有草稿' : !done && info.duplicate ? '疑似重复' : statuses[row.status];
   return `<article id="as-item-${id}" data-item="${id}" class="as-item xc-item${done ? ' is-decided' : ''}">
     <div class="as-item-head">
       ${info.safe ? `<input type="checkbox" aria-label="选中${esc(f.name)}" data-pick="${id}" ${desk.picks.has(id) ? 'checked' : ''}>` : ''}
-      <b>${esc(f.name)}</b><span class="chip ${info.duplicate ? 'amber' : tones[row.status]}">${state}</span>
+      <b>${esc(f.name)}</b><span class="chip ${candidateTone(row.status)}">${state}</span>
       ${Number.isFinite(row.confidence) ? `<span class="xc-rate" title="提取置信度">${Math.round(row.confidence * 100)}%</span>` : ''}
       ${f.aliases.length ? `<span class="xc-alias">别名 · ${esc(f.aliases.join('、'))}</span>` : ''}
       ${row.status === 'rejected' ? '' : `<button class="btn xs" data-proof-for="${id}" aria-pressed="${id === desk.active}">核对原文</button>`}

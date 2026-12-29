@@ -21,7 +21,7 @@
 .ml-layout .fv-pick{min-width:0;max-width:100%}
 .ml-caps,.ml-nodes{padding:12px 16px 0;gap:6px}
 .ml-caps .btn,.ml-nodes .btn{font-size:13px;border-color:transparent;box-shadow:none;background:transparent}
-.ml-center .btn[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+.ml-center .btn[aria-pressed=true]{background:var(--selected-bg);color:var(--selected-ink);border-color:var(--selected-line)}
 .ml-library .card-body{padding:10px 16px 0}
 .ml-library .filters{align-items:center}
 .ml-library .filters #repo-search{flex:1 1 152px}
@@ -48,7 +48,7 @@
 .ml-scroll #repo-rows .ml-name{font:inherit;color:var(--ink);display:block;border:0;
   cursor:pointer;background:none;text-align:left;padding:0;overflow-wrap:anywhere;white-space:normal}
 .ml-scroll #repo-rows .ml-name b{font-size:15px;line-height:1.45}
-.ml-scroll #repo-rows .ml-name:is(:hover,[aria-pressed=true]){color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.ml-scroll #repo-rows .ml-name:is(:hover,[aria-pressed=true]){color:var(--selected-ink);text-decoration:underline;text-underline-offset:3px}
 .ml-scroll #repo-rows tr[data-choice]:not([data-choice=""]) .ml-name:before{
   content:var(--slot);display:inline-block;font-weight:700;margin-right:7px;color:var(--accent)}
 .ml-scroll tr[data-choice="A"]{--slot:"A"}

@@ -24,8 +24,8 @@
 .rv-flags:empty,.rv-desk [role=status]:empty { display:none }
 .rv-job footer { gap:4px }
 .rv-job footer label { display:flex; align-items:center; gap:4px; cursor:pointer; margin-left:auto }
-.rv-job input { accent-color:var(--accent); margin:0 }
-.rv-desk [aria-pressed=true],.rv-job[data-current] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent); box-shadow:none }
+.rv-job input { accent-color:var(--selected-ink); margin:0 }
+.rv-desk [aria-pressed=true],.rv-job[data-current] { background:var(--selected-bg); color:var(--selected-ink); border-color:var(--selected-line); box-shadow:none }
 .rv-context { padding:0 0 10px 2px; min-height:40px }
 .rv-work { padding:0 0 24px }
 .rv-work #job-review-detail { border:1px solid var(--line); border-radius:var(--r-card); background:var(--panel) }

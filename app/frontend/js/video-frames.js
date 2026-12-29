@@ -18,7 +18,7 @@ export function frameCanvas(media, maxWidth, maxHeight) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
-  canvas.getContext('2d', { alpha: false }).drawImage(media, 0, 0, canvas.width, canvas.height);
+  canvas.getContext('2d', { alpha: Boolean(media.videoWidth) }).drawImage(media, 0, 0, canvas.width, canvas.height);
   return canvas;
 }
 
@@ -31,9 +31,54 @@ export function releaseMedia(media) {
   media.remove();
 }
 
-function meanLuma(canvas) {
+function pixels(canvas) {
+  return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+}
+
+/** seeked 后解码器仍可能暂时没有可画的帧。仅重画同一个暂停位置，不向前后借帧。 */
+export function captureOnSeek(media, width, height, ready, failed) {
+  const delays = [16, 32, 64, 128, 256];
+  let stopped = false, timer, retries = 0, black;
+  function draw() {
+    if (stopped) return;
+    if (!media.seeking && media.readyState >= media.HAVE_CURRENT_DATA) {
+      let canvas, data;
+      try {
+        canvas = frameCanvas(media, width, height);
+        data = pixels(canvas);
+      } catch (e) {
+        if (e.name !== 'InvalidStateError') return failed();
+      }
+      if (data) {
+        // 新画布的透明底能区分未绘制与不透明黑场。保留黑场，给暂时画黑的解码器留出恢复时间。
+        let painted = false;
+        for (let i = 0; i < data.length; i += 4) {
+          if (!data[i + 3]) continue;
+          painted = true;
+          if (data[i] || data[i + 1] || data[i + 2]) return ready(canvas, data);
+        }
+        if (painted) {
+          if (black && retries >= 3) return ready(canvas, data);
+          black = { canvas, data };
+        }
+      }
+    }
+    // 暂停的离屏视频不一定再送新帧。重试仍受调用方的总超时和取消信号约束。
+    if (retries === delays.length) return black ? ready(black.canvas, black.data) : failed();
+    timer = setTimeout(draw, delays[retries++]);
+  }
+  media.onseeked = () => {
+    media.onseeked = null;
+    draw();
+  };
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+function meanLuma(data) {
   // 全帧按 Rec.709 加权。只反映明暗，不能判定场景、角色或道具一致。
-  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
   let sum = 0;
   for (let i = 0; i < data.length; i += 4) {
     sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
@@ -56,10 +101,11 @@ function sampleFrame(url, video, { signal, startMs = 0, endMs = 0, position = 0.
     }
 
     const media = document.createElement(video ? 'video' : 'img');
-    let durationMs = 0, timeMs = 0;
+    let durationMs = 0, timeMs = 0, stopCapture;
     const timer = setTimeout(() => fail(new Error('读取画面超时，请重试。')), 15000);
     function clear() {
       clearTimeout(timer);
+      stopCapture?.();
       signal?.removeEventListener('abort', abort);
       releaseMedia(media);
     }
@@ -68,14 +114,14 @@ function sampleFrame(url, video, { signal, startMs = 0, endMs = 0, position = 0.
       reject(error);
     }
     function abort() { fail(cancelled()); }
-    function capture() {
+    function unreadable() { fail(new Error('无法提取该画面，请核对素材。')); }
+    function capture(canvas, data) {
       try {
-        const canvas = frameCanvas(media, 720, 420);
-        const luma = meanLuma(canvas);
+        const luma = meanLuma(data);
         const thumbnail = canvas.toDataURL('image/jpeg', 0.9);
         clear();
         resolve({ thumbnail, timeMs, durationMs, luma });
-      } catch { fail(new Error('无法提取该画面，请核对素材。')); }
+      } catch { unreadable(); }
     }
     signal?.addEventListener('abort', abort, { once: true });
     media.onerror = () => fail(new Error('无法读取画面，素材可能已失效。'));
@@ -96,11 +142,16 @@ function sampleFrame(url, video, { signal, startMs = 0, endMs = 0, position = 0.
           return fail(new Error('取帧时间已超出范围。'));
         }
         timeMs = atMs ?? Math.min(end - pad, Math.max(startMs + pad, startMs + span * position));
-        media.onseeked = capture;
+        stopCapture = captureOnSeek(media, 720, 420, capture, unreadable);
         try { media.currentTime = timeMs / 1000; }
         catch { fail(new Error('无法定位剪辑区间。')); }
       };
-    } else media.onload = capture;
+    } else media.onload = () => {
+      try {
+        const canvas = frameCanvas(media, 720, 420);
+        capture(canvas, pixels(canvas));
+      } catch { unreadable(); }
+    };
     try { media.src = source.href; }
     catch { fail(new Error('无法打开画面地址。')); }
   });

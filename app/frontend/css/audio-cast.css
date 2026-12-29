@@ -2,7 +2,7 @@
 .au-desk .au-cast header { gap:6px; padding-inline:12px; justify-content:flex-start }
 .au-desk .au-cast [data-cast-bound] { margin-left:auto }
 .au-desk .au-cast [data-cast-bound][aria-pressed=true] {
-  color:var(--accent); background:var(--accent-soft); border-color:var(--accent)
+  color:var(--selected-ink); background:var(--selected-bg); border-color:var(--selected-line)
 }
 .au-desk .au-cast [data-cast-search] { width:calc(100% - 20px); max-width:none; margin:0 10px 6px }
 .au-desk .au-cast .au-voices { grid-template-columns:minmax(0,1fr); align-content:start }

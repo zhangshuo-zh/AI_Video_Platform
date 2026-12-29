@@ -29,7 +29,7 @@
 .sg-tabs button {display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:38px;color:var(--ink-2);
   background:none;border:none;font-weight:580;font-size:14px;border-radius:10px;padding:6px 2px;cursor:pointer}
 .sg-tabs button:hover,.sg-metric:hover,.sg-kind {background:var(--panel-2);color:var(--accent)}
-.sg-tabs button[aria-pressed=true] {background:var(--accent);color:var(--panel)}
+.sg-tabs button[aria-pressed=true] {background:var(--selected-bg);color:var(--selected-ink)}
 .sg-metric:focus-visible {outline-offset:-4px}
 .sg-panel,.ops-settings #mc-gc-cleaner {padding:clamp(12px,1.3vw,24px);min-width:0}
 .sg-title {margin-bottom:14px}
@@ -66,7 +66,7 @@
 .sg-gc .sg-check {grid-template-columns:24px minmax(0,1fr) max-content;padding-inline:12px;cursor:pointer}
 .sg-selection label,.sg-gc .sg-check {color:var(--ink);font-size:14px}
 .sg-gc input[type=checkbox] {width:18px;height:18px;min-height:18px;accent-color:var(--accent);margin:0;cursor:pointer}
-.sg-gc .sg-check:has(:checked) {background:var(--accent-soft)}
+.sg-gc .sg-check:has(:checked) {background:var(--selected-bg)}
 .sg-pager {justify-content:center;margin:12px 0 2px}
 .sg-empty {text-align:center;padding:36px 8px;color:var(--ink-2);border-top:1px solid var(--line)}
 .sg-foot {border-top:1px solid var(--line);padding-top:12px}

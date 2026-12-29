@@ -381,6 +381,8 @@ function nextBatchVideo(batch, d, target) {
 }
 
 /** ⑦ 审核这一段：待签作业、就地签字、以及共用的质量清单面板。 */
+const checklistUnavailable = '<p class="bar warn" role="alert">清单状态未确认，暂时无法通过。<button type="button" class="btn xs" id="sw-check-retry">重新读取</button></p>';
+
 function reviewBlock(d, target, checklist, missing, comparisons) {
   const batch = getShotEntry()?.batchReview;
   const next = nextBatchVideo(batch, d, target);
@@ -427,7 +429,7 @@ function reviewBlock(d, target, checklist, missing, comparisons) {
       ${canSign ? `${target.multi ? `<strong>仅签第 ${target.itemIndex + 1} 件</strong>
           <span class="hint">同一作业共用人工清单。请核对当前画面，只保留一件通过。</span>` : ''}
         <div id="sw-checks">${checklist ? checklistHtml(checklist, { compact: true, meter: true })
-          : '<p class="bar warn">清单读取失败，暂时无法通过。<button class="btn xs" id="sw-check-retry">重试</button></p>'}</div>
+          : checklistUnavailable}</div>
         <div class="actions sd-note-tools">
           <label for="sw-review-note">审核意见<span class="hint" data-note-state>${note ? ' · 已恢复本标签页草稿' : ''}</span></label>
           ${playable ? `<button class="btn xs" type="button" id="sw-note-time">插入当前播放时间</button>
@@ -619,6 +621,9 @@ export default {
     if (signal?.aborted) return '';
     pendingShotData = { d, reviewTarget, cl };
     const screenFirst = !directed && Boolean(reviewTarget?.anchor || d.preview.formal_video || d.preview.formal_keyframe);
+    // 只对当前待签的审核目标降权。其他待办、已签版本和只读账号保留原有入口。
+    const unsigned = !directed && (!work || work.group === 'review') && reviewTarget?.anchor
+      && !reviewTarget.sign && store.can('review:sign');
     const head = `<div class="page-head sd-head">
       <button class="btn sm" id="sw-back">‹ ${queue ? '返回生成中心' : work ? '返回本集待办' : entry?.reviewReturn?.origin === 'issue'
         ? '返回问题返工' : entry?.reviewReturn?.origin === 'film-work'
@@ -654,11 +659,11 @@ export default {
         stillCandidates(d, reviewTarget).length)}<div class="swi-ready">
           <div class="card-head"><h2>生产完成条件</h2></div>${readyBlock(d)}</div></div>`,
     });
-    return `<section class="view on shot-desk${screenFirst ? ' sd-screen-first' : ''}" data-shot-project="${d.project_id}" data-shot-episode="${d.episode_id}">${head}
+    return `<section class="view on shot-desk${screenFirst ? ' sd-screen-first' : ''}${unsigned ? ' sd-unsigned' : ''}" data-shot-project="${d.project_id}" data-shot-episode="${d.episode_id}">${head}
       ${entry?.reviewReturn?.origin === 'issue' ? '<div id="sw-issue-work" class="card u-mb-12"></div>' : ''}
       ${work ? `<div class="actions sw-task-actions">
         <strong>${SHOT_TASK_GROUPS[work.group]} · 第 ${work.seq} 镜</strong>
-        <button type="button" class="btn primary" id="sw-next-task">继续下一镜</button>
+        <button type="button" class="btn${unsigned ? '' : ' primary'}" id="sw-next-task">${unsigned ? '暂不签字，下一镜' : '继续下一镜'}</button>
         <span role="status" id="sw-task-status"></span></div>` : ''}
       ${directed ? productionTools : ''}
       ${currentJob ? section('当前作业', `<p>#${currentJob.job_id} · ${jobChip(currentJob)}</p>
@@ -922,10 +927,15 @@ export default {
     syncReturn();
     bindScreen(reviewHost, signal);
     locateUnchecked(checks, cl);
-    const syncExplanations = bindChecklistNotes(checks);
+    const syncExplanations = bindChecklistNotes(checks, signal);
+    const mayReview = () => {
+      if (store.can('review:sign')) return true;
+      shotToast('签字权限已变更，请刷新后再试。');
+      return false;
+    };
     checks?.addEventListener('click', async (event) => {
       const btn = event.target.closest('[data-check], #sw-check-retry');
-      if (!btn || saving || !current()) return;
+      if (!btn || saving || !current() || !mayReview()) return;
       const { check, state } = btn.dataset;
       let next;
       saving = true;
@@ -935,8 +945,18 @@ export default {
       }, { btn });
       saving = false;
       checks.removeAttribute('aria-busy');
-      if (!ok || !current()) return;
+      if (!current()) return;
       const focus = document.activeElement === btn || document.activeElement === document.body;
+      // 写入可能已落库。撤销旧放行状态，只允许重读，不自动重发，也不重建播放器和意见框。
+      if (!ok || !Array.isArray(next?.human) || typeof next.can_approve !== 'boolean') {
+        reviewHost.querySelector('[data-jsign=approved]').disabled = true;
+        if (advance) advance.disabled = true;
+        syncReturn();
+        checks.innerHTML = checklistUnavailable;
+        locateUnchecked(checks, null);
+        if (focus) checks.querySelector('#sw-check-retry').focus({ preventScroll: true });
+        return;
+      }
       const expanded = checks.querySelector('details')?.open;
       const passedOpen = checks.querySelector('.sd-passed')?.open;
       checks.innerHTML = checklistHtml(next, { compact: true, meter: true });
@@ -999,7 +1019,7 @@ export default {
     advance?.addEventListener('click', () => signAndContinue(advance, 'approved'));
     returnNext?.addEventListener('click', () => signAndContinue(returnNext, 'returned'));
     reviewHost?.querySelectorAll('[data-jsign]').forEach((b) => b.addEventListener('click', async () => {
-      if (!current() || !canLeaveReview()) return;
+      if (!current() || !mayReview() || b.disabled || !canLeaveReview()) return;
       saving = true;
       reviewHost.inert = true;
       const signingNote = note?.value;

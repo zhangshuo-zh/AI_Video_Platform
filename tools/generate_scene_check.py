@@ -129,10 +129,17 @@ def mint_admin_session() -> str:
     return token
 
 def go(cdp, url):
-    cdp.cmd("Page.navigate", url=url)
-    time.sleep(0.5)
-    cdp.cmd("Page.reload", ignoreCache=True)
-    time.sleep(1.8)
+    # 仍验证直达和整页刷新，不能用上一份文档的同名按钮提前放行。
+    import model_center_browser_check as mc
+
+    mc.go(cdp, url)
+
+
+def open_submit_dialog(cdp):
+    import model_center_browser_check as mc
+
+    cdp.eval("document.querySelector('#gen-new').click()")
+    mc.wait_document(cdp, "generate", "#job-modal:not([hidden]) #jm-scene option", 0)
 
 def point_engine_at_fake(ollama_url: str):
     """从空库登记两档文本模型，服务发现仅访问本机假实例。"""
@@ -194,8 +201,7 @@ def main(frontend=None):
         check("九个场景都在", n == 9, f"{n} 个")
 
         # ② 提交框里有「任务场景」这一格
-        cdp.eval("document.querySelector('#gen-new').click()")
-        time.sleep(0.8)
+        open_submit_dialog(cdp)
         check("提交框有「任务场景」下拉", P.has(cdp, "#jm-scene") == 1 or bool(P.has(cdp, "#jm-scene")))
 
         # ③ 按能力过滤：视频只有镜头视频一个场景
@@ -379,8 +385,7 @@ def main(frontend=None):
           });
         })""")
         go(cdp, f"{BASE}/#generate")
-        P.click(cdp, "#gen-new")
-        time.sleep(0.5)
+        open_submit_dialog(cdp)
         P.eval_js(cdp, """(() => {
           const c = document.querySelector('#jm-capability');
           c.value = 'text'; c.dispatchEvent(new Event('change',{bubbles:true}));
@@ -502,7 +507,9 @@ def main(frontend=None):
           };
           el('jm-cancel').click();
           el('gen-profiles').click();
-          await wait(() => el('pf-list').querySelector('.hint, .pf-row'));
+          if (!await wait(() => el('pf-list').querySelector('.hint, .pf-row'))) {
+            return {error:'初始模板列表未就绪'};
+          }
           for (const [name, index] of [['通用模板', ''], ['第一档模板', '0']]) {
             el('pf-capability').value = 'text';
             el('pf-capability').dispatchEvent(new Event('change', {bubbles:true}));
@@ -511,8 +518,11 @@ def main(frontend=None):
             route.value = index;
             el('pf-name').value = name;
             el('pf-save').click();
-            if (!await wait(() => el('pf-list').innerText.includes(name))) {
-              break;
+            // 保存回执也含模板名。列表重新加载且保存按钮解锁后才能创建下一条。
+            if (!await wait(() => !el('pf-save').disabled &&
+                [...el('pf-list').querySelectorAll('.pf-row .pf-main b')]
+                  .some(title => title.textContent === name))) {
+              return {error:'保存后未等到模板行或按钮解锁', name};
             }
           }
           const rows = await (await fetch('/api/generation-profiles')).json();

@@ -19,7 +19,7 @@
 .rv-stage :is(.rv-versions,.rv-frames) .fv-pick-btn { display:block; text-overflow:ellipsis }
 .rv-stage .rv-versions [data-rv-quick] { border-color:var(--accent); color:var(--accent); background:var(--accent-soft) }
 .rv-stage .rv-monitor { gap:6px; padding:6px 8px }
-.rv-stage .rv-monitor [aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--accent-soft) }
+.rv-stage .rv-monitor [aria-pressed=true] { border-color:var(--selected-line); color:var(--selected-ink); background:var(--selected-bg) }
 .rv-stage .rv-viewer [data-rv-screen] { gap:4px; overflow:hidden; border-radius:var(--r-ctl); isolation:isolate; background:var(--media-bg) }
 .rv-stage .rv-viewer [data-rv-screen]>div { border-radius:0; min-height:0 }
 .rv-stage .rv-viewer .rv-pair>[data-rv-other]::after { left:auto; right:8px }
@@ -56,9 +56,14 @@
   }
   #job-review-detail .rv-check { overflow:visible; scroll-margin-top:76px }
   #job-review-detail .rv-check > header { position:sticky; top:62px; padding-block:4px; z-index:2; background:var(--panel) }
+  #job-review-detail .rv-check:has(.cr-sign input:focus) > header { position:static }
   #job-review-detail .rv-check [data-rv-unchecked] { scroll-margin-top:162px }
   #job-review-detail .rv-check [data-rv-unchecked]:focus { outline:2px solid var(--take-signal); outline-offset:2px }
   .rv-stage [data-rv-screen] { scroll-margin-top:76px }
+}
+@media(max-width:1130px), (pointer:coarse) {
+  #job-review-detail .rv-check .cr-sign input { font-size:16px; min-height:42px }
+  #job-review-detail .rv-check .cr-sign button { min-height:42px }
 }
 @container rv-viewer (max-width:520px) {
   .rv-stage .rv-frames { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,106px) minmax(0,77px) }

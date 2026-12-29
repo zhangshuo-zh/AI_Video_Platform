@@ -121,8 +121,8 @@ function projectOptions(selected) {
 }
 
 function costScopeLabel() {
-  if (state.projectId === ACTIVE_PROJECTS) return '在产项目';
-  return state.projectId ? '所选项目' : '全部可见作业';
+  if (state.projectId === ACTIVE_PROJECTS) return '在产项目累计';
+  return state.projectId ? '所选项目累计' : '全部可见作业累计';
 }
 
 function rowHtml(job, live) {
@@ -261,17 +261,23 @@ function pagerHtml() {
 function statsHtml() {
   const q = store.confirmedWorker?.queue;
   const costs = state.costs;
+  // 机时只跟随成本账的项目范围。活跃数取本页原始作业，包含折叠项，不使用推送快照的抽样数。
+  const scope = state.projectId ? costScopeLabel() : '全部可见累计';
   const extra = state.projectId === ORPHAN || !costs ? '' : `
-    <span class="gen-stat"><b>${machineTime(costs.local?.elapsed_ms)}</b> 本地机时</span>`;
+    <span class="gen-stat" data-machine-time title="本地机时按成本账范围累计，不随列表筛选或翻页变化">
+      <b>${machineTime(costs.local?.elapsed_ms)}</b> ${scope}机时</span>`;
+  const active = state.jobs.filter(job => JOB_ACTIVE.includes(job.status)).length;
+  const folded = !showOrphanJobs && state.projectId !== ORPHAN && state.jobs.some(j => j.project_id == null);
   const summary = state.jobs.length ? countText(pageCounts(state.jobs)) : '暂无作业';
-  const current = state.error || (preparation() && !state.jobs.length) ? '' :
-    `<span class="note" data-page-costs>当前页 · ${escapeHtml(summary)}</span>`;
+  const current = state.error ? '' : `
+    <span data-page-activity title="活跃包括等待、启动、运行和请求取消的作业">本页 ${state.jobs.length} 条 · 活跃 ${active}${folded ? '（含折叠项）' : ''}</span>
+    <span class="note" data-page-costs>当前页 · ${escapeHtml(summary)}</span>`;
   return `
-    <button type="button" class="gen-stat" data-queue-filter="queued" title="打开有权查看的等待作业">
+    <button type="button" class="gen-stat" data-queue-filter="queued" title="全机等待数量可能包含不可见作业。点击查看有权访问的等待作业">
       <b>${q?.queued ?? '—'}</b> 全机等待</button>
-    <button type="button" class="gen-stat" data-queue-filter="${RUNNING_STATUS}" title="打开有权查看的进行中作业">
+    <button type="button" class="gen-stat" data-queue-filter="${RUNNING_STATUS}" title="全机运行包括启动、运行和请求取消。点击只列出有权访问的作业">
       <b>${q?.running ?? '—'}</b> 全机运行</button>
-    <span class="gen-stat" title="符合当前筛选条件的作业总数"><b>${state.error ? '—' : state.total}</b> 当前匹配</span>${extra}
+    <span class="gen-stat" title="符合当前筛选条件的跨页作业总数"><b>${state.error ? '—' : state.total}</b> 当前匹配<span class="gen-cross-page"> · 跨页</span></span>${extra}
     ${state.error || preparation() ? '' : cutBreakdown(state.jobs)}${current}`;
 }
 
@@ -279,12 +285,13 @@ function alertsHtml() {
   const feed = [...(store.confirmedWorker?.alerts || [])].sort((a,b) => Number(b.level === 'bad') - Number(a.level === 'bad'));
   const alerts = workerAlerts(feed, {
     readJobs: store.can('job:read'), monitor: canVisit('models'), monitorTarget: true,
+    waiting: store.confirmedWorker?.queue?.queued,
   });
   return alerts.length ? `<div class="gen-alerts">${alerts.join('')}</div>` : '';
 }
 
 function costHtml() {
-  if (state.projectId === ORPHAN) return '<p class="note">无主作业不汇总项目费用。可打开单条作业查看原始成本记录。</p>';
+  if (state.projectId === ORPHAN) return '<p class="note cost-caliber">无主作业不汇总项目费用。打开单条作业可查看原始成本记录。</p>';
   const costs = state.costs;
   if (!costs) return skeleton(2, 'card');
   const local = costs.local || { jobs: 0 };
@@ -314,9 +321,10 @@ function costHtml() {
         <span class="cost-cap"><span>CPU</span><b>${duration(local.cpu_ms)}</b></span>
         <span class="cost-cap"><span>峰值内存</span><b>${Math.round(Number(local.max_rss_kb || 0) / 1024)} MB</b></span>
       </div>
-      <p class="cost-note">数字来自 worker 的 getrusage；峰值内存是进程生命周期峰值，不是单条作业独占。</p>
+      <p class="cost-note">机时按本地作业耗时累加。峰值内存取执行器进程的历史峰值。</p>
     </div>` : '';
-  return `<p class="note cost-caliber" data-ledger-counts>${costScopeLabel()} · ${escapeHtml(countText(costs))}</p>
+  return `<p class="note cost-caliber" data-ledger-counts><strong>${costScopeLabel()} ${costs.total_jobs ?? '—'} 条</strong>
+      <span>${escapeHtml(countText(costs))}</span></p>
     ${tiles || localTile ? `<div class="cost-grid">${tiles}${localTile}</div>` : '<p class="note cost-caliber">没有可汇总金额，请查看原单。</p>'}
     <p class="note cost-caliber">同币种优先计入实付，其余采用已登记的报价。不计费和未定价的作业不计入合计。
       结果、费用和缺价分别统计，同一笔可以同时出现。本地作业只统计机时。</p>`;
@@ -393,11 +401,11 @@ export default {
         <p>${preparation() ? '任务队列 · 结果对比' : '本地优先 · 云端逐条确认费用'}</p>
         <div class="right">
           <button type="button" class="gen-worker" data-task-monitor>
-            <span id="gen-worker"><span class="dot idle"></span> 正在读取</span>
-            <span>平台监控 ↗</span></button>
-          <span class="sse-live-badge" id="gen-sse-badge"><span class="sse-dot"></span> 实时待命</span>
+            <span id="gen-worker" role="status">正在读取执行器状态</span>
+            <span><span class="gen-monitor-label">平台</span>监控 ↗</span></button>
+          <span class="sse-live-badge" id="gen-sse-badge" title="列表推送与执行器分别连接，推送只用于提醒刷新">列表连接中</span>
           <button class="btn" id="gen-profiles">参数模板</button>
-          ${canSubmit ? `<button class="btn${batchSelectMode ? ' primary' : ''}" id="gen-batch-toggle">${batchSelectMode ? '退出批量' : '批量重试'}</button>` : ''}
+          ${canSubmit ? `<button class="btn${batchSelectMode ? ' primary' : ''}" id="gen-batch-toggle" aria-pressed="${batchSelectMode}">${batchSelectMode ? '退出批量' : '批量重试'}</button>` : ''}
           ${canSubmit ? `<button class="btn primary" id="gen-new" aria-describedby="gen-target-label">${preparation() ? '编排任务' : '提交作业'}</button>` : ''}
         </div>
       </div>
@@ -432,9 +440,9 @@ export default {
           <b id="gen-batch-selected-count" role="status">已选 ${selectedJobIds.size} 项</b>
           <button type="button" class="btn xs" id="gen-batch-select-shown" aria-label="全选本页可重试作业">全选<span class="gen-wide">当前页可重试</span><span class="gen-touch">本页</span></button>
           <button type="button" class="btn xs" id="gen-batch-clear-sel" aria-label="清空选择">清空<span class="gen-wide">选择</span></button>
-          <button type="button" class="btn xs primary" id="gen-batch-retry-btn" aria-describedby="gen-batch-selected-count"${selectedJobIds.size ? '' : ' disabled'}><svg class="action-icon gen-wide" width="16" height="16" aria-hidden="true"><use href="#ic-retry"/></svg><span class="gen-wide">${selectedJobIds.size ? `批量重试所选 (${selectedJobIds.size})` : '批量重试所选'}</span><span class="gen-touch">重试</span></button>
+          <button type="button" class="btn xs primary" id="gen-batch-retry-btn" aria-describedby="gen-batch-selected-count gen-batch-rules"${selectedJobIds.size ? '' : ' disabled'}><svg class="action-icon gen-wide" width="16" height="16" aria-hidden="true"><use href="#ic-retry"/></svg><span class="gen-wide">${selectedJobIds.size ? `批量重试所选 (${selectedJobIds.size})` : '批量重试所选'}</span><span class="gen-touch">重试</span></button>
           <button type="button" class="btn xs gen-touch" id="gen-batch-exit" aria-label="退出批量并清空选择">退出</button>
-          <span class="t-dim" style="font-size:var(--ui-size-aux)"><span class="gen-wide">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span><span class="gen-touch">仅限未重投的本地失败作业，云端逐条确认。</span></span>
+          <span class="t-dim" id="gen-batch-rules" style="font-size:var(--ui-size-aux)"><span class="gen-wide">仅可勾选尚未重投过的本地失败作业（云端计费作业请逐条确认）。</span><span class="gen-touch">仅限未重投的本地失败作业，云端逐条确认。</span></span>
         </div>` : ''}
         <div id="gen-batch-receipt" role="alert" hidden></div>
         <div id="gen-error"></div>
@@ -459,9 +467,10 @@ export default {
       ${preparation() ? '<aside class="card gd-inspector" aria-label="作业预览" data-job-inspector></aside>' : ''}
 
       </div>
-      <div class="card mt-card" >
+      <div class="card mt-card gen-ledger">
         <div class="card-head"><h2>成本账</h2>
-          <span class="sub" id="gen-cost-scope"></span></div>
+          <span id="gen-cost-scope"></span>
+          <span class="sub" data-cost-basis>只按项目范围汇总，其他筛选和翻页不影响累计</span></div>
         <div id="gen-cost">${skeleton(2, 'card')}</div>
       </div>
 
@@ -652,8 +661,12 @@ export default {
     }
 
     function showCostScope() {
-      costScope.textContent = state.projectId === ORPHAN ? '单条查阅'
-        : costScopeLabel() + ' · 不随状态、搜索或分页变化';
+      const orphan = state.projectId === ORPHAN;
+      const specific = state.projectId && !orphan && state.projectId !== ACTIVE_PROJECTS;
+      const label = orphan ? '无主作业 · 仅查原单'
+        : costScopeLabel() + (specific ? ' · ' + projectName(Number(state.projectId)) : '');
+      if (costScope.textContent !== label) costScope.textContent = label;
+      root.querySelector('[data-cost-basis]').hidden = orphan;
     }
     showCostScope();
     const errorHost = root.querySelector('#gen-error');
@@ -806,12 +819,21 @@ export default {
       const el = root.querySelector('#gen-worker');
       if (!el) return;
       const worker = store.confirmedWorker;
-      const online = !!worker?.online;
-      setHtmlIfChanged(el, `<span class="dot ${online ? 'live' : 'idle'}"></span>
-        ${!worker ? 'Worker 状态读取失败' : online ? 'Worker 在线' : 'Worker 离线'}`);
+      let status = store.workerError ? 'unknown' : 'loading';
+      if (worker) {
+        status = worker.online ? 'online' : 'offline';
+        if (worker.online && worker.concurrency?.effective?.global === 0) status = 'paused';
+      }
+      if (el.dataset.state === status) return;
+      el.dataset.state = status;
+      el.textContent = {
+        loading: '正在读取执行器状态', unknown: '执行器状态读取失败',
+        online: '执行器在线', paused: '执行器在线 · 暂停领取', offline: '执行器离线 · 新作业将排队',
+      }[status];
     }
 
     function paintError() {
+      syncStream(state.projectId, !!state.error);
       if (!state.error) { setHtmlIfChanged(errorHost, ''); return; }
       setHtmlIfChanged(errorHost, `<div class="gen-inline-err" role="status">暂时读不到作业队列：${escapeHtml(state.error)}
         <button class="btn xs" data-retry-load>重试</button></div>`);
@@ -832,9 +854,11 @@ export default {
     }
     watchWorker(signal, paintSignals);
 
+    // 参数目录可能先于队列返回。首轮或切换筛选时，不能把空缓存当成匹配 0 条。
+    let queueReady = false;
     function paint() {
       syncFilter();
-      if (!alive()) return;
+      if (!alive() || !queueReady) return;
       paintSignals();
       stats.style.removeProperty('min-height');
       stats.removeAttribute('aria-busy');
@@ -963,10 +987,14 @@ export default {
       state.page = 1;
       state.anchorId = null;
       state.paging = false;
+      queueReady = false;
       state.total = 0;
       state.jobs = [];
       state.costs = null;
+      state.error = null;
       costError = '';
+      setHtmlIfChanged(orphanBar, '');
+      setHtmlIfChanged(errorHost, '');
       clearTimeout(searchTimer);
       syncBatchBar(root);
       // 不能在新条件下短暂显示上一范围的数据，尤其是切换无主作业时。
@@ -981,7 +1009,7 @@ export default {
     async function refresh({ poll = false } = {}) {
       if (!alive()) return;
       showQueueTarget();
-      syncStream(state.projectId);
+      syncStream(state.projectId, !!state.error);
       // 例行轮询与现有读取重叠时等下一拍；手动操作、筛选和新推送仍要补读。
       if (refreshing) {
         if (!poll) pendingRefresh = true;
@@ -1027,6 +1055,7 @@ export default {
         state.paging = false;
         pagingError = '';
         state.error = null;
+        queueReady = true;
         paint();
         if (openJobId && !drawer.hidden && jobModal.hidden && profileModal.hidden
             && reconcileModal.hidden) {
@@ -1039,6 +1068,7 @@ export default {
         // 而且 alert 会阻塞主线程，连"重试"按钮都点不到。
         if (!alive() || revision !== filterRevision) return;
         state.error = err?.message || '队列读取失败';
+        queueReady = true;
         paint();
         if (openJobId && !drawer.hidden && jobModal.hidden && profileModal.hidden && reconcileModal.hidden) {
           void loadDrawer(openJobId, true);
