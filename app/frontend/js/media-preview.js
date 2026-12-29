@@ -1,5 +1,5 @@
 /** 单镜预览和目录扫描共用浏览器本地解码。实际编码、时长与画面完整性由服务端复核。 */
-import { frameCanvas, releaseMedia } from './video-frames.js';
+import { captureOnSeek, releaseMedia } from './video-frames.js';
 
 export function mediaKind(file) {
   const type = file?.type?.toLowerCase();
@@ -25,10 +25,11 @@ export function previewMedia(file, signal, { host, ready, fail }) {
   if (file.size > limit * 1024 ** 2) return fail(new Error(`文件过大，最大 ${limit} MiB。`));
 
   const media = document.createElement(video ? 'video' : 'img');
-  let url;
+  let url, stopCapture;
   const timer = setTimeout(() => failed('读取画面超时，请检查文件后重试。'), 15000);
   function release() {
     clearTimeout(timer);
+    stopCapture?.();
     signal?.removeEventListener('abort', abort);
     releaseMedia(media);
     if (url) URL.revokeObjectURL(url);
@@ -54,13 +55,14 @@ export function previewMedia(file, signal, { host, ready, fail }) {
       ready({ kind, width, height, duration });
       return;
     }
-    media.onseeked = () => {
+    const unreadable = () => failed('无法读取视频缩略图，请检查文件后重试。');
+    stopCapture = captureOnSeek(media, 240, 144, canvas => {
       let thumbnail;
-      try { thumbnail = frameCanvas(media, 240, 144).toDataURL('image/jpeg', 0.82); }
-      catch { return failed('无法读取视频缩略图，请检查文件后重试。'); }
+      try { thumbnail = canvas.toDataURL('image/jpeg', 0.82); }
+      catch { return unreadable(); }
       release();
       ready({ width, height, duration, thumbnail });
-    };
+    }, unreadable);
     try { media.currentTime = duration / 2; }
     catch { failed('无法定位视频中间帧，请检查文件后重试。'); }
   }

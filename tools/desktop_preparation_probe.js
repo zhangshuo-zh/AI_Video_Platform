@@ -617,6 +617,8 @@ window.probePreparation = async (sample, name, mode, classic=false) => {
       await route('writing',0,sample.novel);
       if (q('[data-read-mode]')?.getAttribute('aria-pressed')==='true') click('[data-read-mode]');
       check(q('#doc-text').value.includes('潮音')&&q('.wr-tabs [aria-current]').dataset.sub==='0','同集原文');
+      if (visible(q('.wr-path .lib-fold')) && !visible(q('#doc-directory'))) click('.wr-path .lib-fold');
+      check(visible(q('.doc-tree-row.on')),'筛选前当前稿件可见');
       setValue('[data-manuscript-search]','不存在的标题');
       check(!visible(q('.doc-tree-row')),'筛选目录不影响当前正文');
       setValue('[data-manuscript-search]','');

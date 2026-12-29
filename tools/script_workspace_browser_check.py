@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from contextlib import closing
@@ -151,6 +152,87 @@ INT. LIGHTHOUSE - NIGHT
             ),
         ),
     )
+
+
+def mobile(frontend=None):
+    """同一项目的小说和剧本都在试点布局里用真触控事件开合目录。"""
+    os.environ["FASTVIDEO_PILOT_DESKTOP_PREPARATION"] = "1"
+    fold = '.lib-fold[aria-controls="doc-directory"]'
+    with bc.isolated_browser(RECORD, frontend=frontend) as (c, token), closing(c.s):
+        seed(token)
+        js = c.eval
+        for tab, doc in [(0, 12), (1, 1)]:
+            lib.size(c, 390, 844)
+            bc.mc.go(c, f"{bc.BASE}/#writing/{tab}/a{doc}")
+            loaded = f"visible(q('.prep-page #doc-text[data-focus-key=\"{doc}\"]')) && q('#doc-text').value.includes('逆流')"
+            lib.wait(c, loaded)
+            assert js("!!q('.prep-page.sp-view')") == bool(tab)
+            js("document.fonts.ready.then(()=>true)")
+            for w, h in [(390, 844), (320, 568), (375, 667), (820, 1180), (821, 1050), (920, 940)]:
+                lib.size(c, w, h)
+                js("window.scrollTo(0,0)")
+                shown = js("""(()=>{const r=q('#doc-text').getBoundingClientRect();
+                    return Math.max(0, Math.min(r.bottom,innerHeight)-Math.max(r.top,0))})()""")
+                assert shown >= min(340, h / 4) and not js("visible(q('#doc-directory'))"), (
+                    "窄屏正文首屏可读", tab, w, shown,
+                )
+                assert js(f"""visible(q('{fold}')) && q('{fold}').getAttribute('aria-expanded')==='false'
+                    && document.documentElement.scrollWidth<=innerWidth && visible(q('#doc-save'))""") is True
+                print("通过 试点首屏", tab, w, round(shown), flush=True)
+            lib.size(c, 390, 844)
+            expanded = f"visible(q('#doc-directory')) && q('{fold}').getAttribute('aria-expanded')==='true'"
+            js(f"""window.offline='/api/documents/{doc}/content';
+                   window.dispatchEvent(new CustomEvent('app:refresh'))""")
+            lib.wait(c, expanded + " && !q('#doc-text') && q('#doc-work-wrap').innerText.includes('这份正文')")
+            js("""window.offline='';window.dispatchEvent(new CustomEvent('app:refresh'))""")
+            lib.wait(c, loaded + " && !visible(q('#doc-directory'))")
+            js("import('/js/store.js').then(({store})=>store.selectEpisode(11))")
+            lib.wait(c, expanded + " && visible(q('[data-create-here]')) && !q('#doc-text')")
+            lib.tap(c, f'[data-doc="{doc}"] .doc-tree-title')
+            lib.wait(c, loaded + " && !visible(q('#doc-directory'))")
+            print("通过 空集、读取失败时目录展开，重读和点选正文后收起", flush=True)
+            if tab:
+                lib.size(c, 320, 568)
+                lib.tap(c, fold)
+                lib.tap(c, '[data-doc="11"] .doc-tree-title')
+                lib.wait(c, "q('#doc-text')?.dataset.focusKey==='11' && !visible(q('#doc-directory'))")
+                assert js("visible(q('.card-head .chip.blue')) && !visible(q('.wr-path > .chip.plain'))") is True
+                js("window.scrollTo(0,0);q('#doc-editor-title').textContent='海边'.repeat(40)")
+                assert js("""q('#doc-text').getBoundingClientRect().top<=innerHeight-48 &&
+                    q('#doc-editor-title').scrollHeight<=q('#doc-editor-title').clientHeight &&
+                    document.documentElement.scrollWidth<=innerWidth""") is True, "共用稿长标题须保留正文开头"
+                lib.tap(c, fold)
+                lib.tap(c, f'[data-doc="{doc}"] .doc-tree-title')
+                lib.wait(c, loaded)
+                lib.size(c, 390, 844)
+                print("通过 共用稿标记与 80 字长标题", flush=True)
+            lib.tap(c, "#doc-ref-toggle")
+            lib.wait(c, f"visible(q('#ref-drawer-panel')) && !visible(q('{fold}'))")
+            lib.tap(c, "#ref-drawer-close")
+            lib.tap(c, "[data-read-mode]")
+            lib.wait(c, f"!!q('#doc-split.prep-writing') && !visible(q('{fold}'))")
+            lib.tap(c, "[data-read-mode]")
+            lib.wait(c, f"visible(q('{fold}'))")
+            if tab:
+                lib.type_text(c, "#doc-text", "未保存内容")
+            js("""window.area=q('#doc-text'); window.savedText=area.value;
+                  area.setSelectionRange(2,5); area.scrollTop=60; window.savedTop=area.scrollTop""")
+            lib.tap(c, fold)
+            lib.wait(c, f"visible(q('#doc-directory')) && q('{fold}').getAttribute('aria-expanded')==='true'")
+            assert js("""(()=>{const tree=q('#doc-directory'), active=tree.querySelector('.doc-tree-row.on');
+                const r=active.getBoundingClientRect(), box=tree.getBoundingClientRect();
+                return r.top>=box.top && r.bottom<=box.bottom && active.contains(
+                  document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()""") is True
+            lib.tap(c, fold)
+            lib.wait(c, "!visible(q('#doc-directory'))")
+            lib.size(c, 921, 940)
+            assert js(f"visible(q('#doc-directory')) && !visible(q('{fold}'))") is True
+            lib.size(c, 390, 844)
+            assert js("""!visible(q('#doc-directory')) && area===q('#doc-text') && savedText===area.value
+                && area.selectionStart===2 && area.selectionEnd===5 && area.scrollTop===savedTop""") is True
+            assert not js("window.__errs")
+        assert js("area.value.includes('未保存内容') && q('#doc-dirty').textContent==='未保存'") is True
+        print("通过 试点目录开合、专注、对照和跨断点保持正文与选区", flush=True)
 
 
 def exercise(frontend=None, old=False, shots=None):
@@ -448,19 +530,25 @@ def exercise(frontend=None, old=False, shots=None):
 
 
 MUTATIONS = [
-    ("js/views/script-format.js", ".trimEnd().length;", ".length;", "选段保留场间空行"),
-    ("js/views/script-reader.js", "from + line.textContent.length", "from + 1", "点按回原行"),
+    (exercise, "js/views/script-format.js", ".trimEnd().length;", ".length;", "选段保留场间空行"),
+    (exercise, "js/views/script-reader.js", "from + line.textContent.length", "from + 1", "点按回原行"),
     (
-        "js/workspace/writing-path.js",
+        exercise, "js/workspace/writing-path.js",
         "  const candidates = docs.filter",
         "  if (kind==='script') return docs[0]; const candidates = docs.filter",
         "顶栏选集与剧本同步",
     ),
     (
-        "js/views/novel-versions.js",
+        exercise, "js/views/novel-versions.js",
         "sceneAt(scriptChanges.scenes, group.offset + start)",
         "sceneAt(scriptChanges.scenes, 0)",
         "标注改动所在场",
+    ),
+    (
+        mobile, "css/novel-workspace.css",
+        ".np-view.prep-page:has(.lib-fold[aria-expanded=false]) #doc-directory { display:none }",
+        ".np-view.prep-page:has(.lib-fold[aria-expanded=false]) #doc-directory { display:flex }",
+        "窄屏正文首屏可读",
     ),
 ]
 
@@ -470,13 +558,16 @@ if __name__ == "__main__":
     parser.add_argument("--before", type=Path)
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--mutations", action="store_true")
+    parser.add_argument("--mobile", action="store_true", help="只复验试点小说和剧本窄屏目录")
     parser.add_argument("--case", type=int)
     args = parser.parse_args()
-    if args.case is not None:
-        file, src, bad, name = MUTATIONS[args.case]
+    if args.mobile:
+        mobile(args.before)
+    elif args.case is not None:
+        run, file, src, bad, name = MUTATIONS[args.case]
         with bc.mutated_frontend(file, src, bad) as front:
             try:
-                exercise(front)
+                run(front)
             except AssertionError as e:
                 if not e.args or e.args[0][0] != name:
                     raise
@@ -485,6 +576,7 @@ if __name__ == "__main__":
                 raise AssertionError("漏拦 " + name)
     else:
         if args.mutations:
+            subprocess.run([sys.executable, "-u", __file__, "--mobile"], check=True)
             for i in range(len(MUTATIONS)):
                 subprocess.run([sys.executable, "-u", __file__, "--case", str(i)], check=True)
         exercise(args.before, bool(args.before), args.screenshots)
