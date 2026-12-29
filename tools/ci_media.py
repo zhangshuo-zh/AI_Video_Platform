@@ -8,7 +8,6 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import unquote
 
 
 def sources():
@@ -83,43 +82,44 @@ def retry_download(*args, seconds):
             time.sleep(3)
 
 
-def candidate_hashes(names):
-    # 只接受本次由 APT 解析出的文件名及当前软件源提供的 SHA256。
-    packages = sorted({n.split("_", 1)[0] for n in names})
-    if not packages:
-        return {}
-    paragraphs = output("apt-cache", *sources(), "show", *packages).split("\n\n")
-    result = {}
-    for paragraph in paragraphs:
-        fields = dict(re.findall(r"^(Package|Architecture|Version|SHA256): (\S+)$", paragraph, re.M))
-        if len(fields) == 4 and re.fullmatch("[a-f0-9]{64}", fields["SHA256"]):
-            key = "{Package}_{Version}_{Architecture}.deb".format(**fields)
-            result[key] = fields["SHA256"]
-    return result
+def planned_files(plan):
+    # APT 会为同一架构选择不同变体（例如 amd64v3），也会转义版本号中的冒号。
+    # 直接采用本次下载计划的目标文件名，禁止按包元数据猜测文件名。
+    entries = {}
+    for line in plan.splitlines():
+        row = line.split()
+        if len(row) < 2 or not re.fullmatch(r"'[^']+'", row[0]):
+            continue
+        name = row[1]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]*_[A-Za-z0-9+.~:%-]+_[a-z0-9-]+\.deb", name):
+            continue
+        expected = None
+        if (
+            len(row) == 4
+            and re.fullmatch(r"[1-9][0-9]{0,8}", row[2])
+            and int(row[2]) <= 256 * 1024**2
+            and re.fullmatch(r"SHA256:[0-9A-Fa-f]{64}", row[3])
+        ):
+            expected = (int(row[2]), row[3].split(":")[1].lower())
+        # 缺字段或同名记录不一致时，后续重复行也不能恢复其资格。
+        if name in entries and entries[name] != expected:
+            expected = None
+        entries[name] = expected
+    return {name: value for name, value in entries.items() if value is not None}
 
 
 def restore(cache, archives, plan):
-    names = set()
-    for line in plan.splitlines():
-        row = line.split()
-        if (
-            len(row) == 4
-            and row[0].startswith("'")
-            and re.fullmatch(r"[a-z0-9][a-z0-9+.-]*_[A-Za-z0-9+.~:%-]+_[a-z0-9-]+\.deb", row[1])
-        ):
-            names.add(row[1])
-    found = [n for n in names if (cache / n).is_file() and not (cache / n).is_symlink()]
-    digests = candidate_hashes(found)
     hits = 0
-    for name in sorted(found):
+    for name, (size, digest) in planned_files(plan).items():
         src = cache / name
         dst = archives / name
-        if src.stat().st_size > 256 * 1024**2:
+        if src.is_symlink() or not src.is_file() or src.stat().st_size != size:
             continue
-        shutil.copyfile(src, dst)
+        with src.open("rb") as stream, dst.open("xb") as out:
+            shutil.copyfileobj(stream, out)
         with dst.open("rb") as stream:
             actual = hashlib.file_digest(stream, "sha256").hexdigest()
-        if actual != digests.get(unquote(name)):
+        if dst.stat().st_size != size or actual != digest:
             dst.unlink()
             continue
         hits += 1
@@ -136,17 +136,26 @@ def install(packages, cache):
     (archives / "partial").mkdir()
     opts = [*sources(), "-o", f"Dir::Cache::archives={archives}/", "--no-install-recommends", "-y"]
     hits = 0
-    if cache.is_dir() and cache.resolve() == cache and not cache.is_symlink():
-        try:
+    try:
+        if not cache.is_symlink() and cache.is_dir() and cache.resolve() == cache:
+            # 仅查询计划时要求打印 SHA256。复用包由本脚本校验，新下载的包由 APT 验证。
             plan = output(
-                "sudo", "apt-get", *opts, "--print-uris", "--download-only", "install", *packages
+                "sudo",
+                "apt-get",
+                *opts,
+                "-o",
+                "Acquire::ForceHash=SHA256",
+                "--print-uris",
+                "--download-only",
+                "install",
+                *packages,
             )
             hits = restore(cache, archives, plan)
-        except (OSError, subprocess.SubprocessError) as exc:
-            print("::warning::跳过安装包缓存", type(exc).__name__)
-            # 可能只有部分文件写入过，全部交由 APT 重新取回。
-            for file in archives.glob("*.deb"):
-                file.unlink()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        print("::warning::跳过安装包缓存", type(exc).__name__)
+        # 可能只有部分文件写入过，全部交由 APT 重新取回。
+        for file in archives.glob("*.deb"):
+            file.unlink()
     print(f"已核验并复用 {hits} 个安装包", flush=True)
     retry_download(*opts, "--download-only", "install", *packages, seconds=100)
     if os.environ["GITHUB_JOB"] == "backend":
@@ -154,11 +163,12 @@ def install(packages, cache):
             cache.mkdir(exist_ok=True)
             if cache.resolve() != cache or cache.is_symlink():
                 raise RuntimeError("缓存路径不安全")
-            for file in archives.glob("*.deb"):
-                dest = cache / file.name
-                if not dest.exists() and not dest.is_symlink():
-                    with file.open("rb") as src, dest.open("xb") as out:
-                        shutil.copyfileobj(src, out)
+            # 回退到旧键后也要用已核验或重新下载的包替换同名坏包。
+            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                for file in archives.glob("*.deb"):
+                    staged = Path(tmp) / file.name
+                    shutil.copyfile(file, staged)
+                    staged.replace(cache / file.name)
         except (OSError, RuntimeError) as exc:
             print("::warning::安装包缓存写入失败，使用已下载的包继续安装", type(exc).__name__)
     # 不在 dpkg 写入阶段做进程级重试或强制超时。

@@ -83,6 +83,8 @@ jobs:
         with: &media-cache
           path: ${{ runner.temp }}/avp-media-debs
           key: media-v1-${{ runner.arch }}-${{ steps.deps.outputs.image }}-${{ hashFiles('tools/ci_media.py') }}
+          # 仅回读同镜像同架构的上一版缓存。每个包仍须通过当前 APT 计划校验。
+          restore-keys: media-v1-${{ runner.arch }}-${{ steps.deps.outputs.image }}-e6899f1b9b12eefa84dd91a720d768437ea02f5442e7fe8fb9c5083cd2fdf395
 
       - &media
         name: FFmpeg
