@@ -111,6 +111,9 @@ def launch_chrome(debug_port: int, profile: Path | None = None,
     profile = profile or temp_dir("fv-chrome-")
     # Linux 桌面布局依赖鼠标与悬停能力。只在显式指定 Xvfb 的检查中使用窗口模式。
     display = ["--headless=new"]
+    # 仅限本进程创建的临时验收配置，不让无头实例反复请求 macOS 登录钥匙串。
+    if sys.platform == "darwin" and any(run.path == profile for run in _TEMP_DIRS):
+        display.append("--use-mock-keychain")
     if os.environ.get("FASTVIDEO_CHECK_X11") == "1":
         if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
             raise RuntimeError("桌面检查需要 Linux X11 显示环境")

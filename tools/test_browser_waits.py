@@ -14,6 +14,23 @@ def interrupted(method="Runtime.evaluate", code=-32000, message="Inspected targe
 
 
 class BrowserWaitTest(unittest.TestCase):
+    def test_only_managed_mac_profiles_use_mock_keychain(self):
+        harness = bc.mc.H
+        profile = harness.temp_dir("fv-mock-")
+        for system, folder, expected in (
+            ("darwin", profile, True),
+            ("darwin", profile / "unmanaged", False),
+            ("linux", profile, False),
+        ):
+            with self.subTest(system=system, folder=folder), patch.object(harness.sys, "platform", system), \
+                    patch.object(harness, "chrome_binary", return_value="chrome"), \
+                    patch.object(harness.subprocess, "Popen") as spawn, \
+                    patch.dict(harness.os.environ, {"FASTVIDEO_CHECK_X11": "0"}):
+                harness.launch_chrome(0, folder)
+                flags = spawn.call_args.args[0]
+                self.assertEqual("--use-mock-keychain" in flags, expected)
+                self.assertIn(f"--user-data-dir={folder}", flags)
+
     def test_old_document_or_missing_control_never_passes(self):
         # 真实 Chrome 的空白页有 body。分别只满足“有控件”和“文档已换”。
         proc, cdp = bc.P.launch_browser()

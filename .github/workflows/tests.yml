@@ -121,6 +121,18 @@ jobs:
           python tools/test_stage4_trial.py
           python tools/make_release_baseline.py --check --pytest-log /tmp/pytest.log
 
+      # 键盘输入经 CDP 触发，宽度切换、监控权限与草稿回跳使用隔离库。
+      - name: 模块导航、队列与运行监控
+        working-directory: .
+        run: |
+          python tools/map_handoff_browser_check.py --mutations
+          python tools/writing_review_flow_browser_check.py
+          python tools/writing_review_flow_browser_check.py --pilot
+          python tools/nav_keyboard_browser_check.py
+          python tools/workspace_navigation_browser_check.py
+          python tools/run_monitor_browser_check.py
+          python tools/generation_tasks_browser_check.py
+
   platform:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -236,10 +248,6 @@ jobs:
         working-directory: .
         run: python tools/desktop_models_browser_check.py --training
 
-      - name: 真浏览器验收（产线／生成／工作台）
-        working-directory: .
-        run: python tools/production_browser_check.py
-
       - name: 智能体跨中心往返、审批定位与签字版本核对
         working-directory: .
         run: |
@@ -257,18 +265,6 @@ jobs:
       - *media-restore
       - *media
 
-      - name: 分镜写入、真实截帧与音频定位（空库）
-        working-directory: .
-        run: |
-          python tools/shot_edit_browser_check.py
-          python tools/audio_target_browser_check.py
-          python tools/audio_file_browser_check.py --mutations
-          python tools/audio_workspace_browser_check.py --mutations
-          python tools/audio_workspace_browser_check.py --classic
-          python tools/audio_cast_browser_check.py --mutations
-          python tools/audio_compare_browser_check.py --mutations
-          python tools/audio_mix_browser_check.py --mutations
-
       - name: 产线编排、异常恢复、整季排产与跨页联动（空库）
         working-directory: .
         run: |
@@ -279,18 +275,6 @@ jobs:
           python tools/pipeline_links_browser_check.py --classic
           python tools/pipeline_season_browser_check.py --mutations
 
-      - name: 费用、作业恢复与平台布局（空库）
-        working-directory: .
-        run: |
-          python tools/production_money_browser_check.py
-          python tools/job_billing_browser_check.py
-          python tools/job_recovery_browser_check.py
-          python tools/platform_ui_browser_check.py
-          python tools/platform_ui_browser_check.py --mutation grid
-          python tools/notifications_browser_check.py
-          python tools/ui_panels_browser_check.py
-          python tools/view_density_browser_check.py --desktop --extra-widths --subpages
-
       # 这些检查测鼠标桌面布局。无头模式下的视口宽度不能保证有精细指针或悬停能力。
       - name: 桌面工作区与分镜（空库）
         working-directory: .
@@ -298,6 +282,18 @@ jobs:
         run: |
           python tools/desktop_workspace_browser_check.py
           python tools/board_desktop_browser_check.py
+
+      - name: 真浏览器验收（产线／生成／工作台）
+        working-directory: .
+        run: python tools/production_browser_check.py
+
+      - name: 剧本、原章定位与拆镜（空库，含故障注入）
+        working-directory: .
+        run: |
+          python tools/script_workspace_browser_check.py --mutations
+          python tools/script_source_browser_check.py --mutations
+          python tools/script_ai_browser_check.py --mutations
+          python tools/script_shots_browser_check.py --mutations
 
   writing:
     runs-on: ubuntu-latest
@@ -325,14 +321,15 @@ jobs:
           python tools/asset_extraction_browser_check.py --mutations
           python tools/extraction_source_browser_check.py
 
-      - name: 原稿、版本与改编（空库，含故障注入）
+      - name: 声画同步、预览与合成（空库，含故障注入）
         working-directory: .
         run: |
-          python tools/novel_workspace_browser_check.py --mutations
-          python tools/novel_versions_browser_check.py --mutations
-          python tools/novel_versions_browser_check.py --pilot
-          python tools/novel_ai_browser_check.py --mutations
-          python tools/novel_script_browser_check.py --mutations
+          python tools/film_sync_browser_check.py --mutations
+          python tools/film_sync_browser_check.py --classic
+          python tools/film_preview_browser_check.py --mutations
+          python tools/film_preview_browser_check.py --classic
+          python tools/composition_workspace_browser_check.py --mutations
+          python tools/composition_poll_browser_check.py
 
   storyboard:
     runs-on: ubuntu-latest
@@ -345,14 +342,6 @@ jobs:
       - *media-restore
       - *media
 
-      - name: 剧本、原章定位与拆镜（空库，含故障注入）
-        working-directory: .
-        run: |
-          python tools/script_workspace_browser_check.py --mutations
-          python tools/script_source_browser_check.py --mutations
-          python tools/script_ai_browser_check.py --mutations
-          python tools/script_shots_browser_check.py --mutations
-
       - name: 分镜编辑、来源与批量操作（空库，含故障注入）
         working-directory: .
         run: |
@@ -360,6 +349,15 @@ jobs:
           python tools/storyboard_source_browser_check.py --mutations
           python tools/storyboard_editor_browser_check.py --mutations
           python tools/storyboard_batch_browser_check.py --mutations
+
+      - name: 原稿、版本与改编（空库，含故障注入）
+        working-directory: .
+        run: |
+          python tools/novel_workspace_browser_check.py --mutations
+          python tools/novel_versions_browser_check.py --mutations
+          python tools/novel_versions_browser_check.py --pilot
+          python tools/novel_ai_browser_check.py --mutations
+          python tools/novel_script_browser_check.py --mutations
 
   workbench:
     runs-on: ubuntu-latest
@@ -415,15 +413,17 @@ jobs:
           python tools/review_wall_browser_check.py --mutations
           python tools/review_annotation_browser_check.py --mutations
 
-      - name: 声画同步、预览与合成（空库，含故障注入）
+      - name: 分镜写入、真实截帧与音频定位（空库）
         working-directory: .
         run: |
-          python tools/film_sync_browser_check.py --mutations
-          python tools/film_sync_browser_check.py --classic
-          python tools/film_preview_browser_check.py --mutations
-          python tools/film_preview_browser_check.py --classic
-          python tools/composition_workspace_browser_check.py --mutations
-          python tools/composition_poll_browser_check.py
+          python tools/shot_edit_browser_check.py
+          python tools/audio_target_browser_check.py
+          python tools/audio_file_browser_check.py --mutations
+          python tools/audio_workspace_browser_check.py --mutations
+          python tools/audio_workspace_browser_check.py --classic
+          python tools/audio_cast_browser_check.py --mutations
+          python tools/audio_compare_browser_check.py --mutations
+          python tools/audio_mix_browser_check.py --mutations
 
   desktop:
     runs-on: ubuntu-latest
@@ -466,14 +466,17 @@ jobs:
           python tools/desktop_delivery_browser_check.py
           python tools/desktop_delivery_browser_check.py --mutation
 
-      - name: 交付检查、规格和历史（空库，含故障注入）
+      - name: 费用、作业恢复与平台布局（空库）
         working-directory: .
         run: |
-          python tools/delivery_workspace_browser_check.py --mutations
-          python tools/delivery_workspace_browser_check.py --pilot
-          python tools/delivery_inspection_browser_check.py --mutations
-          python tools/delivery_specs_browser_check.py --mutations
-          python tools/delivery_history_browser_check.py --mutations
+          python tools/production_money_browser_check.py
+          python tools/job_billing_browser_check.py
+          python tools/job_recovery_browser_check.py
+          python tools/platform_ui_browser_check.py
+          python tools/platform_ui_browser_check.py --mutation grid
+          python tools/notifications_browser_check.py
+          python tools/ui_panels_browser_check.py
+          python tools/view_density_browser_check.py --desktop --extra-widths --subpages
 
   interaction:
     runs-on: ubuntu-latest
@@ -605,23 +608,20 @@ jobs:
           python tools/episode_cut_browser_check.py
           python tools/change_impact_browser_check.py
 
-      # 键盘输入经 CDP 触发，宽度切换、监控权限与草稿回跳使用隔离库。
-      - name: 模块导航、队列与运行监控
-        working-directory: .
-        run: |
-          python tools/map_handoff_browser_check.py --mutations
-          python tools/writing_review_flow_browser_check.py
-          python tools/writing_review_flow_browser_check.py --pilot
-          python tools/nav_keyboard_browser_check.py
-          python tools/workspace_navigation_browser_check.py
-          python tools/run_monitor_browser_check.py
-          python tools/generation_tasks_browser_check.py
-
       # 第五道门：文档自己的结构。目录、锚点、修订速览、跨册引用、历史不丢、图有没有孤儿，
       # 全是"写完没人回头对"的那类账——规矩只有挂在 CI 上才算立住（《写作与引用规范》§11）。
       - name: 文档结构门禁
         working-directory: .
         run: python tools/doc_structure_check.py
+
+      - name: 交付检查、规格和历史（空库，含故障注入）
+        working-directory: .
+        run: |
+          python tools/delivery_workspace_browser_check.py --mutations
+          python tools/delivery_workspace_browser_check.py --pilot
+          python tools/delivery_inspection_browser_check.py --mutations
+          python tools/delivery_specs_browser_check.py --mutations
+          python tools/delivery_history_browser_check.py --mutations
 
   # 保留原有的 pytest 检查名，只有所有分组都成功才放行。
   pytest:
