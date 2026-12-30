@@ -11,6 +11,7 @@
   （editor 没有 `user:*` / `system:config`），能看见的列表类必须 200。
 """
 import re
+from unittest.mock import patch
 
 import pytest
 
@@ -621,6 +622,13 @@ def _sub(v, ids):
 
 def _send(client, method, path, body, ids):
     url = _fill(path, ids)
+    if path == "/api/engines/comfyui/checkpoints":
+        # 共享测试库可能有已启用的实例。保留真实路由、权限及实例选择，隔离上游查询。
+        with patch("engines._comfyui_loader_models", return_value=[]) as lookup:
+            response = client.request(method, url)
+            if response.status_code == 401:
+                lookup.assert_not_called()
+            return response
     if body == "HAND":
         return client.request(method, url, data={"title": "质检"}, files={"file": ("x.png", b"x")})
     if body == "STEMS":

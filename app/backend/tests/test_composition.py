@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 from array import array
+from hashlib import sha256
 import json
+import shutil
 import subprocess
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -27,17 +30,44 @@ from db import get_conn
 from repositories.reviews import reviews
 
 WID = "compose-test-worker"
+_CLIP_FFMPEG = shutil.which(FFMPEG_BIN) or FFMPEG_BIN
+_CLIP_BYTES: dict[tuple[str, ...], bytes] = {}
+
+
+def _ffmpeg_version() -> str | None:
+    try:
+        return subprocess.run([_CLIP_FFMPEG, "-version"], capture_output=True,
+                              check=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+_CLIP_VERSION = _ffmpeg_version()
 
 
 def _has_ffmpeg() -> bool:
-    try:
-        subprocess.run([FFMPEG_BIN, "-version"], capture_output=True, check=True)
-        return True
-    except (OSError, subprocess.CalledProcessError):
-        return False
+    return _CLIP_VERSION is not None
 
 
 pytestmark = pytest.mark.skipif(not _has_ffmpeg(), reason="本机没有 ffmpeg")
+
+
+def _write_clip(target: Path, color: str, seconds: float) -> None:
+    assert _CLIP_VERSION is not None
+    args = (
+        _CLIP_FFMPEG, "-hide_banner", "-y", "-f", "lavfi",
+        "-i", f"color=c={color}:s=640x360:d={seconds}",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24",
+    )
+    # 仅在当前进程复用两段标准输入。路径会随作业变化，后缀决定封装格式。
+    reuse = color in ("red", "blue") and seconds == 1.0
+    key = (_CLIP_VERSION, *args, target.suffix)
+    if reuse and key in _CLIP_BYTES:
+        target.write_bytes(_CLIP_BYTES[key])
+        return
+    subprocess.run([*args, str(target)], check=True, capture_output=True)
+    if reuse:
+        _CLIP_BYTES[key] = target.read_bytes()
 
 
 def _clip(project_id: int, episode_id: int, shot_id: int,
@@ -54,11 +84,7 @@ def _clip(project_id: int, episode_id: int, shot_id: int,
     assert claimed is not None and claimed["id"] == job["id"]
     _, outputs = jobfiles.ensure_dirs(job["id"])
     target = outputs / f"{job['id']}-{color}.mp4"
-    subprocess.run([
-        FFMPEG_BIN, "-hide_banner", "-y", "-f", "lavfi",
-        "-i", f"color=c={color}:s=640x360:d={seconds}",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24", str(target),
-    ], check=True, capture_output=True)
+    _write_clip(target, color, seconds)
     job_repo.succeed(job["id"], WID, "", [jobfiles.relative(target)], 10)
     return job_repo.get(job["id"])
 
@@ -81,6 +107,33 @@ def stage(fresh_project, people, clean_queue):
     return {"project_id": project_id, "episode_id": eid,
             "shot_ids": [s1, s2], "jobs": [job1, job2],
             "user_id": people["editor"]["id"]}
+
+
+def test_红蓝输入仅编码一次且副本相互隔离(tmp_path):
+    digests = set()
+    with patch.dict(_CLIP_BYTES, clear=True):
+        for color in ("red", "blue"):
+            first = tmp_path / f"{color}.mp4"
+            second = tmp_path / f"{color}-copy.mp4"
+            _write_clip(first, color, 1.0)
+            digest = sha256(first.read_bytes()).digest()
+            digests.add(digest)
+            info = validators.inspect(first, timings=True)
+            assert (info["video_codec"], info["width"], info["height"]) == ("h264", 640, 360)
+            assert info["fps"] == 24 and not info["has_audio"]
+            # lavfi 默认每秒 25 帧，转 24 fps 后按本机实际输出逐项对照。
+            assert info["frames"] in (24, 25)
+            with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+                _write_clip(second, color, 1.0)
+                assert not first.samefile(second)
+                first.write_bytes(b"broken")
+                assert sha256(second.read_bytes()).digest() == digest
+                second.unlink()
+                _write_clip(second, color, 1.0)
+                run.assert_not_called()
+            assert sha256(second.read_bytes()).digest() == digest
+            assert validators.inspect(second, timings=True) == info
+    assert len(digests) == 2
 
 
 def test_两镜合成出真实可播放文件(stage):

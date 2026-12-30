@@ -27,6 +27,12 @@ _LOCAL = None
 
 def pytest_configure(config):
     global _LOCAL
+    # 本地和 CI 的默认全量命令共用检查。显式选例和仅收集清单不产生全量结论。
+    options = config.option
+    if not (options.collectonly or config.getoption("file_or_dir", default=[]) or options.keyword
+            or options.markexpr or config.getoption("lf", default=False)):
+        from full_run_audit import FullRunAudit
+        config.pluginmanager.register(FullRunAudit())
     root = Path(__file__).resolve().parents[3] / ".pytest-tmp"
     if root.is_dir() and not root.is_symlink():
         reap(root)
@@ -39,8 +45,8 @@ def pytest_configure(config):
 
 def pytest_sessionfinish(session, exitstatus):
     if _LOCAL is not None:
-        _LOCAL.finish(failed=bool(exitstatus))
-    _RUN.finish(failed=bool(exitstatus))
+        _LOCAL.finish(failed=bool(session.exitstatus))
+    _RUN.finish(failed=bool(session.exitstatus))
 
 
 os.environ["FASTVIDEO_DB"] = str(_TMP / "test.db")

@@ -22,6 +22,7 @@ import json
 import socket
 import ssl
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from unittest.mock import Mock
 
@@ -686,14 +687,24 @@ def test_ComfyUI模型列表无启用实例(as_role, comfyui_instance, monkeypat
     (b"{}", "缺少 ckpt_name"),
 ], ids=["offline", "timeout", "invalid-json", "invalid-structure"])
 def test_ComfyUI模型列表查询失败(as_role, comfyui_instance, monkeypatch, upstream, error):
+    attempts = []
+    delays = []
+
     def open_checkpoints(req, *, timeout):
+        attempts.append((req.get_method(), req.full_url, timeout))
         if isinstance(upstream, Exception):
             raise upstream
         return io.BytesIO(upstream)
 
     monkeypatch.setattr(safenet, "safe_urlopen", open_checkpoints)
+    # 只替换读取模块自己的 time 引用，记录真实重试分支请求的退避，不影响其他线程。
+    monkeypatch.setattr(engine_http_run, "time", SimpleNamespace(sleep=delays.append))
     response = as_role("editor").get("/api/engines/comfyui/checkpoints")
     assert response.status_code == 200
+    request = ("GET", f"{comfyui_instance['endpoint']}/object_info/CheckpointLoaderSimple", 5)
+    retryable = isinstance(upstream, Exception)
+    assert attempts == [request] * (3 if retryable else 1)
+    assert delays == ([0.6, 1.2] if retryable else [])
     body = response.json()
     assert body["ok"] is False
     assert body["endpoint"] == ""
@@ -1323,12 +1334,12 @@ def test_job_detail_gpu_rental_cost(as_role, fresh_project, comfyui_instance):
 
 
 def test_comfyui_resume_allows_resubmit_when_old_instance_gone(as_role, fresh_project):
-    from db import get_conn
+    from db import transaction
     from repositories.jobs import jobs
     from runners_pkg.image import _comfyui_resume
 
     project_id = fresh_project()
-    with get_conn() as conn:
+    with transaction() as conn:
         conn.execute(
             "INSERT INTO engine_instance (id, engine_code, display_name, connection_type, endpoint, enabled) "
             "VALUES (911, 'comfyui', '旧节点', 'local_http', 'https://old.example', 1)"
@@ -1351,7 +1362,9 @@ def test_comfyui_resume_allows_resubmit_when_old_instance_gone(as_role, fresh_pr
             (project_id, as_role.id("editor"), p),
         ).lastrowid
 
-    assert _comfyui_resume(jobs.get(c), "https://new.example") == {}
+        assert _comfyui_resume(jobs.get(c), "https://new.example") == {}
+        # 事务内仓储共用同一连接，不把启用的测试节点和排队作业留给后续用例。
+        conn.rollback()
 
 
 def test_comfy_roles_and_upstream_redaction(as_role, comfyui_instance, monkeypatch):

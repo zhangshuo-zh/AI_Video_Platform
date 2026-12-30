@@ -5,11 +5,12 @@
 一次调用记在 `盘点/W10_CLOUD.md`，不塞进 pytest（会花钱、也要联网）。
 """
 import json
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+
+from loopback_server import serving
 
 import adapters
 import cloud_run
@@ -170,13 +171,8 @@ def mock_api():
     server.scenario = "deepseek_ok"
     server.calls = []
     server.polls = 0
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with serving(server):
         yield server
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def _base(server) -> str:

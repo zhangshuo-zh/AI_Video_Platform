@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from loopback_server import serving
+
 import extraction
 import services
 import worker
@@ -84,25 +86,20 @@ class _Chat(BaseHTTPRequestHandler):
 def text_ai(monkeypatch, provider_state):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Chat)
     server.reply = json.dumps(REPLY, ensure_ascii=False)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
-    monkeypatch.setenv("DEEPSEEK_BASE_URL",
-                       f"http://127.0.0.1:{server.server_address[1]}")
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    with get_conn() as conn:
-        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
-        conn.execute(
-            """UPDATE provider_config
-                  SET provider = 'deepseek', model = 'deepseek-flash',
-                      enabled = 1, is_default = 1, key_env = 'DEEPSEEK_API_KEY'
-                WHERE capability = 'text' AND backend = 'cloud'""")
-    try:
+    with serving(server):
+        monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
+        monkeypatch.setenv("DEEPSEEK_BASE_URL",
+                           f"http://127.0.0.1:{server.server_address[1]}")
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        with get_conn() as conn:
+            conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+            conn.execute(
+                """UPDATE provider_config
+                      SET provider = 'deepseek', model = 'deepseek-flash',
+                          enabled = 1, is_default = 1, key_env = 'DEEPSEEK_API_KEY'
+                    WHERE capability = 'text' AND backend = 'cloud'""")
         yield server
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def _make_doc(fresh_project, content=CONTENT, title="W13 抽取稿"):
@@ -659,89 +656,84 @@ def test_本地Ollama走通文本抽取并启用JSON模式(
     server = ThreadingHTTPServer(("127.0.0.1", 0), _OllamaExtractMock)
     server.reply = json.dumps(REPLY, ensure_ascii=False)
     server.calls = []
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    endpoint = f"http://127.0.0.1:{server.server_address[1]}"
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    with get_conn() as conn:
-        saved_instances = [dict(r) for r in conn.execute("SELECT * FROM engine_instance WHERE engine_code = 'ollama'")]
-        conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
-        conn.execute(
-            """INSERT INTO engine_instance(engine_code, display_name, connection_type, endpoint, enabled)
-               VALUES ('ollama', '测试Ollama', 'local_http', ?, 1)""",
-            (endpoint,),
-        )
-        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
-        conn.execute(
-            """UPDATE provider_config
-                  SET provider = 'ollama', model = 'qwen3:8b',
-                      enabled = 1, is_default = 1
-                WHERE capability = 'text' AND backend = 'local'"""
-        )
-    engines._cache.clear() if hasattr(engines, "_cache") else None
-    try:
-        doc, _data, pid = _make_doc(fresh_project)
-        c = as_role("editor")
-        opt_resp = c.get(f"/api/projects/{pid}/extract/options", params={"doc_id": doc["id"]})
-        assert opt_resp.status_code == 200, opt_resp.text
-        opt = opt_resp.json()
-        assert opt["execution_mode"] == "local"
-        assert opt["provider"] == "ollama"
-        assert opt["unit_price_micros"] == 0
-        assert opt["health_state"] == "ok"
-
-        sub = c.post(f"/api/projects/{pid}/extract/runs", json={
-            "project_id": pid,
-            "doc_id": doc["id"],
-            "instruction": "",
-            "estimate": None,
-            "user_confirmed_cloud": False,
-        })
-        assert sub.status_code == 202, sub.text
-        run = sub.json()
-        job = job_repo.get(run["job_id"])
-        assert job["execution_mode"] == "local"
-        assert job["cost_micros"] == 0
-        _drain(run["job_id"])
-        assert server.calls and server.calls[0].get("format") == "json"
-        assert server.calls[0].get("think") is False
-        view = c.get(f"/api/extract/runs/{run['id']}").json()
-        assert view["status"] == "done" and view["counts"]["pending"] == 4
-    finally:
+    with serving(server):
+        endpoint = f"http://127.0.0.1:{server.server_address[1]}"
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         with get_conn() as conn:
+            saved_instances = [dict(r) for r in conn.execute("SELECT * FROM engine_instance WHERE engine_code = 'ollama'")]
             conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
-            for row in saved_instances:
-                conn.execute(
-                    """INSERT INTO engine_instance(id, engine_code, display_name, connection_type, endpoint, shared_secret_env, enabled, note)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (row["id"], row["engine_code"], row["display_name"], row["connection_type"],
-                     row["endpoint"], row["shared_secret_env"], row["enabled"], row["note"]),
-                )
+            conn.execute(
+                """INSERT INTO engine_instance(engine_code, display_name, connection_type, endpoint, enabled)
+                   VALUES ('ollama', '测试Ollama', 'local_http', ?, 1)""",
+                (endpoint,),
+            )
+            conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+            conn.execute(
+                """UPDATE provider_config
+                      SET provider = 'ollama', model = 'qwen3:8b',
+                          enabled = 1, is_default = 1
+                    WHERE capability = 'text' AND backend = 'local'"""
+            )
         engines._cache.clear() if hasattr(engines, "_cache") else None
-        server.shutdown()
-        server.server_close()
+        try:
+            doc, _data, pid = _make_doc(fresh_project)
+            c = as_role("editor")
+            opt_resp = c.get(f"/api/projects/{pid}/extract/options", params={"doc_id": doc["id"]})
+            assert opt_resp.status_code == 200, opt_resp.text
+            opt = opt_resp.json()
+            assert opt["execution_mode"] == "local"
+            assert opt["provider"] == "ollama"
+            assert opt["unit_price_micros"] == 0
+            assert opt["health_state"] == "ok"
+
+            sub = c.post(f"/api/projects/{pid}/extract/runs", json={
+                "project_id": pid,
+                "doc_id": doc["id"],
+                "instruction": "",
+                "estimate": None,
+                "user_confirmed_cloud": False,
+            })
+            assert sub.status_code == 202, sub.text
+            run = sub.json()
+            job = job_repo.get(run["job_id"])
+            assert job["execution_mode"] == "local"
+            assert job["cost_micros"] == 0
+            _drain(run["job_id"])
+            assert server.calls and server.calls[0].get("format") == "json"
+            assert server.calls[0].get("think") is False
+            view = c.get(f"/api/extract/runs/{run['id']}").json()
+            assert view["status"] == "done" and view["counts"]["pending"] == 4
+        finally:
+            with get_conn() as conn:
+                conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
+                for row in saved_instances:
+                    conn.execute(
+                        """INSERT INTO engine_instance(id, engine_code, display_name, connection_type, endpoint, shared_secret_env, enabled, note)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (row["id"], row["engine_code"], row["display_name"], row["connection_type"],
+                         row["endpoint"], row["shared_secret_env"], row["enabled"], row["note"]),
+                    )
+            engines._cache.clear() if hasattr(engines, "_cache") else None
 
 
 def test_AutoDL文本模型可正常提交文本抽取(
         as_role, provider_state, fresh_project, clean_queue, monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Chat)
     server.reply = json.dumps(REPLY, ensure_ascii=False)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
-    monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    with get_conn() as conn:
-        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
-        conn.execute(
-            """UPDATE provider_config
-                  SET provider = 'autodl', model = 'Kimi-K3',
-                      enabled = 1, is_default = 1, key_env = 'AUTODL_API_KEY'
-                WHERE capability = 'text' AND backend = 'cloud'"""
-        )
-    try:
+    with serving(server):
+        monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+        monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        with get_conn() as conn:
+            conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+            conn.execute(
+                """UPDATE provider_config
+                      SET provider = 'autodl', model = 'Kimi-K3',
+                          enabled = 1, is_default = 1, key_env = 'AUTODL_API_KEY'
+                    WHERE capability = 'text' AND backend = 'cloud'"""
+            )
         doc, _data, pid = _make_doc(fresh_project)
         c = as_role("editor")
         opt = c.get(f"/api/projects/{pid}/extract/options", params={"doc_id": doc["id"]}).json()
@@ -764,9 +756,6 @@ def test_AutoDL文本模型可正常提交文本抽取(
         _drain(run["job_id"])
         view = c.get(f"/api/extract/runs/{run['id']}").json()
         assert view["status"] == "done" and view["counts"]["pending"] == 4
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 # ---------- 按次选型：模型清单与 provider/model 覆盖 ----------

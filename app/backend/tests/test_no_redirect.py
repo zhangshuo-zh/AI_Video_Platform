@@ -36,11 +36,13 @@
 且 `Authorization` 头在里面）。六个调用点各自的用例都做了这个反向跑。
 """
 import sys
-import threading
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+
+from loopback_server import serving
 
 import safenet
 
@@ -77,44 +79,39 @@ class _Sink(BaseHTTPRequestHandler):
         pass
 
 
+@contextmanager
 def _serve(handler):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     srv.hits = []
     srv.port = srv.server_address[1]
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv
+    with serving(srv):
+        yield srv
 
 
 @pytest.fixture
 def redirect_pair():
     """一台回 302 指向另一台。返回 (重定向端, 目标端, 目标端端口)。"""
-    sink = _serve(_Sink)
+    with _serve(_Sink) as sink:
+        class _Redirector(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{sink.port}/stolen")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
-    class _Redirector(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(302)
-            self.send_header("Location", f"http://127.0.0.1:{sink.port}/stolen")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length) if length else None
+                self.send_response(307)          # 307 会保留方法与正文
+                self.send_header("Location", f"http://127.0.0.1:{sink.port}/stolen")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length") or 0)
-            self.rfile.read(length) if length else None
-            self.send_response(307)          # 307 会保留方法与正文
-            self.send_header("Location", f"http://127.0.0.1:{sink.port}/stolen")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+            def log_message(self, *args):
+                pass
 
-        def log_message(self, *args):
-            pass
-
-    origin = _serve(_Redirector)
-    try:
-        yield origin, sink
-    finally:
-        for srv in (origin, sink):
-            srv.shutdown()
-            srv.server_close()
+        with _serve(_Redirector) as origin:
+            yield origin, sink
 
 
 # ---------- 第一层：工具本身 ----------

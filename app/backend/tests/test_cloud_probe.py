@@ -6,10 +6,11 @@
 盘点文档，不塞进 pytest。
 """
 import json
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+
+from loopback_server import serving
 
 import cloud_probe
 import engines
@@ -69,12 +70,8 @@ def server():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     srv.calls = []
     srv.scenario = "ok"
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
-    thread.start()
-    yield srv
-    srv.shutdown()
-    thread.join(timeout=5)
-    srv.server_close()
+    with serving(srv):
+        yield srv
 
 
 @pytest.fixture(autouse=True)

@@ -10,10 +10,11 @@
 一次润色闭环记在 `盘点/W11_DOC_AI.md`，不塞进 pytest。
 """
 import json
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+
+from loopback_server import serving
 
 import docai
 import gitrepo
@@ -93,18 +94,13 @@ def text_ai(monkeypatch, text_route):
     server.reply = "润色后的第二段。"
     server.status = 200
     server.calls = []
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    with serving(server):
 
-    monkeypatch.setenv("DEEPSEEK_BASE_URL",
-                       f"http://127.0.0.1:{server.server_address[1]}")
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    try:
+        monkeypatch.setenv("DEEPSEEK_BASE_URL",
+                           f"http://127.0.0.1:{server.server_address[1]}")
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         yield server
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 BASE_TEXT = "第一段，已经很好。\n第二段要润色。\n"
@@ -541,43 +537,40 @@ def local_ollama_ai(monkeypatch, provider_state):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _OllamaMock)
     server.reply = "本地模型润色后的第二段。"
     server.calls = []
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    endpoint = f"http://127.0.0.1:{server.server_address[1]}"
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with serving(server):
+        endpoint = f"http://127.0.0.1:{server.server_address[1]}"
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
 
-    with get_conn() as conn:
-        saved_instances = [dict(r) for r in conn.execute("SELECT * FROM engine_instance WHERE engine_code = 'ollama'")]
-        conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
-        conn.execute(
-            """INSERT INTO engine_instance(engine_code, display_name, connection_type, endpoint, enabled)
-               VALUES ('ollama', '测试Ollama', 'local_http', ?, 1)""",
-            (endpoint,),
-        )
-        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
-        conn.execute(
-            """UPDATE provider_config
-                  SET provider = 'ollama', model = 'qwen3:8b',
-                      enabled = 1, is_default = 1
-                WHERE capability = 'text' AND backend = 'local'"""
-        )
-    engines._cache.clear() if hasattr(engines, "_cache") else None
-    try:
-        yield server
-    finally:
         with get_conn() as conn:
+            saved_instances = [dict(r) for r in conn.execute("SELECT * FROM engine_instance WHERE engine_code = 'ollama'")]
             conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
-            for row in saved_instances:
-                conn.execute(
-                    """INSERT INTO engine_instance(id, engine_code, display_name, connection_type, endpoint, shared_secret_env, enabled, note)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (row["id"], row["engine_code"], row["display_name"], row["connection_type"],
-                     row["endpoint"], row["shared_secret_env"], row["enabled"], row["note"]),
-                )
+            conn.execute(
+                """INSERT INTO engine_instance(engine_code, display_name, connection_type, endpoint, enabled)
+                   VALUES ('ollama', '测试Ollama', 'local_http', ?, 1)""",
+                (endpoint,),
+            )
+            conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+            conn.execute(
+                """UPDATE provider_config
+                      SET provider = 'ollama', model = 'qwen3:8b',
+                          enabled = 1, is_default = 1
+                    WHERE capability = 'text' AND backend = 'local'"""
+            )
         engines._cache.clear() if hasattr(engines, "_cache") else None
-        server.shutdown()
-        server.server_close()
+        try:
+            yield server
+        finally:
+            with get_conn() as conn:
+                conn.execute("DELETE FROM engine_instance WHERE engine_code = 'ollama'")
+                for row in saved_instances:
+                    conn.execute(
+                        """INSERT INTO engine_instance(id, engine_code, display_name, connection_type, endpoint, shared_secret_env, enabled, note)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (row["id"], row["engine_code"], row["display_name"], row["connection_type"],
+                         row["endpoint"], row["shared_secret_env"], row["enabled"], row["note"]),
+                    )
+            engines._cache.clear() if hasattr(engines, "_cache") else None
 
 
 def test_本地Ollama走通文档AI路由与闭环(
@@ -628,21 +621,19 @@ def test_AutoDL文本模型不再因thinking参数报422(
     server.reply = "AutoDL 润色结果。"
     server.status = 200
     server.calls = []
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    monkeypatch.setenv("AUTODL_API_KEY", SECRET)
-    monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    with get_conn() as conn:
-        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
-        conn.execute(
-            """UPDATE provider_config
-                  SET provider = 'autodl', model = 'DeepSeek-V4.1-Flash',
-                      enabled = 1, is_default = 1, key_env = 'AUTODL_API_KEY'
-                WHERE capability = 'text' AND backend = 'cloud'"""
-        )
-    try:
+    with serving(server):
+        monkeypatch.setenv("AUTODL_API_KEY", SECRET)
+        monkeypatch.setenv("AUTODL_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        with get_conn() as conn:
+            conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+            conn.execute(
+                """UPDATE provider_config
+                      SET provider = 'autodl', model = 'DeepSeek-V4.1-Flash',
+                          enabled = 1, is_default = 1, key_env = 'AUTODL_API_KEY'
+                    WHERE capability = 'text' AND backend = 'cloud'"""
+            )
         row, content = _make_doc(fresh_project)
         client = as_role("editor")
         opt = client.get(f"/api/documents/{row['id']}/ai-options",
@@ -666,9 +657,6 @@ def test_AutoDL文本模型不再因thinking参数报422(
         assert "thinking" not in json.loads(job["params_json"])
         assert _drain() == job_id
         assert job_repo.get(job_id)["status"] == "succeeded"
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_剧本化另存为新剧本_保留原小说并继承分集(

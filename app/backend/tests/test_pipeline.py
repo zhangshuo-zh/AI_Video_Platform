@@ -14,6 +14,7 @@ Job 的十种耦合情形。
 """
 import json
 import uuid
+from copy import deepcopy
 
 import pytest
 
@@ -1546,6 +1547,14 @@ def test_dispatch_rolls_back_unlinked_jobs(mock_route, people, monkeypatch, kind
 
 
 # ---------- 桌面编排：预演和实际调度必须是同一张图 ----------
+def _fast_image_preview():
+    """只给真实跑 mock 作业的预演副本加短等待，保留取消检查、续租和产物写入。"""
+    definition = deepcopy(pipeline.IMAGE_PREVIEW)
+    keyframe = next(node for node in definition["nodes"] if node["key"] == "keyframe")
+    keyframe.setdefault("params", {}).update(FAST)
+    return _template(definition)
+
+
 def test_预演整集区分未知和零且不建单(as_role, mock_route, people):
     setup = _project(people, n_shots=4)
     url = f"/api/projects/{setup['project_id']}/pipeline/preview"
@@ -1577,7 +1586,7 @@ def test_首镜签字前不派下游且禁止串素材(as_role, mock_route, peop
     setup = _project(people, n_shots=3)
     first, skipped, last = setup["shot_ids"]
     url = f"/api/projects/{setup['project_id']}/pipeline"
-    body = {"episode_id": setup["episode_id"], "template_id": _template(pipeline.IMAGE_PREVIEW),
+    body = {"episode_id": setup["episode_id"], "template_id": _fast_image_preview(),
             "idempotency_key": str(uuid.uuid4()),
             "plan": {"shot_ids": [last, first], "shot_dependencies": {str(last): [first]}}}
     c = as_role("editor")
@@ -1646,7 +1655,7 @@ def test_编排不接受无效依赖或改写参数(as_role, mock_route, people)
 def test_只取同项目成功模型的历史中位数(mock_route, people, clean_queue):
     setup = _project(people, n_shots=4)
     pid, eid = setup["project_id"], setup["episode_id"]
-    tid = _template(pipeline.IMAGE_PREVIEW)
+    tid = _fast_image_preview()
     run = pipeline.create_run(pid, eid, tid, people["editor"]["id"])
     ids = [n["job_id"] for n in _pump(run["id"])["nodes"] if n["job_id"]]
     assert len(ids) == 4
@@ -1687,7 +1696,7 @@ def test_跨镜等待中失败恢复不抢跑也不重做独立镜头(mock_route
     setup = _project(people, n_shots=3)
     pid, eid = setup["project_id"], setup["episode_id"]
     a, b, independent = setup["shot_ids"]
-    tid = _template(pipeline.IMAGE_PREVIEW)
+    tid = _fast_image_preview()
     plan = {"shot_dependencies": {str(b): [a]}}
     version = pipeline.preflight(pid, eid, tid, plan=plan)["info"]["preview_version"]
     run = pipeline.create_run(pid, eid, tid, people["editor"]["id"], plan=plan, preview_version=version)

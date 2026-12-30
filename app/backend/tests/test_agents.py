@@ -21,6 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from loopback_server import serving
+
 import agents
 import agent_tools
 import engines
@@ -87,24 +89,20 @@ def plan_server(monkeypatch, provider_state):
     server.reply = PLAN_READ
     server.status = 200
     server.calls = []
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
-    monkeypatch.setenv("DEEPSEEK_BASE_URL",
-                       f"http://127.0.0.1:{server.server_address[1]}")
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    with get_conn() as conn:
-        conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
-        conn.execute(
-            """UPDATE provider_config
-                  SET provider = 'deepseek', model = 'deepseek-flash',
-                      enabled = 1, is_default = 1, key_env = 'DEEPSEEK_API_KEY'
-                WHERE capability = 'text' AND backend = 'cloud'""")
-    try:
+    with serving(server):
+        monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
+        monkeypatch.setenv("DEEPSEEK_BASE_URL",
+                           f"http://127.0.0.1:{server.server_address[1]}")
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        with get_conn() as conn:
+            conn.execute("UPDATE provider_config SET is_default = 0 WHERE capability = 'text'")
+            conn.execute(
+                """UPDATE provider_config
+                      SET provider = 'deepseek', model = 'deepseek-flash',
+                          enabled = 1, is_default = 1, key_env = 'DEEPSEEK_API_KEY'
+                    WHERE capability = 'text' AND backend = 'cloud'""")
         yield server
-    finally:
-        server.shutdown()
 
 
 @pytest.fixture(autouse=True)
