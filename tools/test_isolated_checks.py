@@ -16,6 +16,101 @@ else:
     import make_release_baseline as baseline
 
 
+if __package__:
+    from . import space_budget as budget
+else:
+    import space_budget as budget
+
+
+class SpaceBudgetTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.root, self.outside, self.state = base / "app", base / "other", base / "state"
+        for k in budget.LIMITS:
+            if k != "evidence":
+                (self.root / k).mkdir(parents=True)
+        (self.root / "app/backend/backup.py").touch()
+        self.out = self.root / ".out"
+
+    def record(self, notify=False):
+        return budget.record(self.root, self.outside, self.state, notify)
+
+    def test_link_and_inode(self):
+        src = self.out / "a"
+        src.write_bytes(os.urandom(9000))
+        os.link(src, self.out / "b")
+        self.outside.mkdir()
+        (self.outside / "c").write_bytes(os.urandom(9000))
+        (self.out / "external").symlink_to(self.outside)
+        row, _ = self.record()
+        self.assertEqual(row["total"], src.stat().st_blocks * 512)
+        self.assertGreater(row["allocated"]["evidence"], 0)
+
+    def test_missing_category_preserves_history(self):
+        self.record()
+        file = self.state / "budget.json"
+        old = file.read_bytes()
+        self.out.rmdir()
+        with self.assertRaises(OSError):
+            self.record()
+        self.assertEqual(old, file.read_bytes())
+
+    def test_private_paths(self):
+        self.state.symlink_to(self.out)
+        with self.assertRaises(ValueError):
+            self.record()
+        self.assertFalse(list(self.out.iterdir()))
+        self.state.unlink()
+        self.state.mkdir(mode=0o700)
+        (self.state / "lock").symlink_to(self.out / "x")
+        with self.assertRaises(OSError):
+            self.record()
+        self.assertFalse((self.out / "x").exists())
+
+    def test_reject_link_and_corruption(self):
+        self.outside.symlink_to(self.out)
+        with self.assertRaises(ValueError):
+            self.record()
+        self.outside.unlink()
+        file = self.state / "budget.json"
+        file.write_text("broken")
+        with self.assertRaises(ValueError):
+            self.record()
+        self.assertEqual(file.read_text(), "broken")
+
+    def test_thresholds_and_trend(self):
+        row = budget.sample(self.root, self.outside)
+        row["free"] = 100 * budget.GB
+        row["total"] = 39 * budget.GB
+        row["allocated"]["deliverables"] = 25 * budget.GB
+        self.assertEqual(len(budget.assess(row, {})), 1)
+        day = budget.dt.date.fromisoformat(row["date"])
+        days = {str(day - budget.dt.timedelta(days=i)): {"total": (39 - i) * budget.GB}
+                for i in range(14)}
+        self.assertEqual(len(budget.assess(row, days)), 2)
+        row.update(total=40 * budget.GB, free=49 * budget.GB)
+        self.assertEqual(len(budget.assess(row, {})), 3)
+
+    def test_same_day_and_notification_retry(self):
+        with patch.object(budget, "assess", return_value=["test"]), patch.object(
+                budget.subprocess, "run", side_effect=[OSError(), None]) as send:
+            for _ in range(3):
+                self.record(True)
+        self.assertEqual(send.call_count, 2)
+        data = budget.json.loads((self.state / "budget.json").read_text())
+        self.assertEqual(len(data["history"]), 1)
+        self.assertNotIn("notification_failed", data)
+
+    def test_lock(self):
+        self.record()
+        with (self.state / "lock").open() as lock:
+            budget.fcntl.flock(lock, budget.fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                self.record()
+
+
 class IsolatedChecksTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

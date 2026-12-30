@@ -252,6 +252,8 @@ python tools/doc_structure_check.py
 回调和浏览器测试需要本机临时端口。测试数据库、文件、稿件工作区和作业目录均使用临时目录，`tests/conftest.py` 在导入应用前设置隔离路径。
 假适配器只在测试里开启（`FASTVIDEO_ALLOW_MOCK=1`）。
 
+本机空间监测与历史整理请按[空间预算与维护边界](文档/开发专项与批量验收.md#本机空间预算与维护边界)执行。超预算只预警，清理须另核对保留范围和授权。
+
 平台使用主账号在独立工作树开发。本地验收和复审通过后，经明确授权将任务提交快进到主仓 `main`，自动运行一轮完整回归。详见[主线发布与回归](文档/主线发布与回归.md)。
 
 以下工具从仓库根目录运行。[CI 工作流](.github/workflows/tests.yml) 使用 [checkout v6](https://github.com/actions/checkout/blob/v6/action.yml) 和 [setup-python v6](https://github.com/actions/setup-python/blob/v6/action.yml)。这两个步骤由 GitHub 运行器提供 Node.js 24，本机无需为此安装 Node.js。临时目录清理仅供本机维护。
