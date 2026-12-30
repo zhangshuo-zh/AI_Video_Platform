@@ -10,6 +10,7 @@ macOS 的 `.app`（CI 的 ubuntu runner 直接跑不了）、临时目录写死
 """
 from __future__ import annotations
 
+import argparse
 import atexit
 import json
 import os
@@ -19,6 +20,7 @@ from contextlib import closing
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -84,7 +86,7 @@ def temp_dir(prefix: str = "fv-check-") -> Path:
 
 def prune_temp_dirs(base: Path | str | None = None, *, keep_prefix: str = "",
                     dry_run: bool = False) -> tuple[int, int]:
-    root = base or os.environ.get("FASTVIDEO_CHECK_TMP", ROOT / ".pytest-tmp")
+    root = base or os.environ.get("FASTVIDEO_CHECK_TMP") or tempfile.gettempdir()
     if not Path(root).is_dir():
         return 0, 0
     return managed_storage.reap(root, keep_prefix=keep_prefix, dry_run=dry_run)
@@ -244,33 +246,95 @@ def stop(proc, grace: float = 5.0) -> None:
         proc.kill()
 
 
-def _main(argv: list[str]) -> int:
-    """`python tools/_harness.py --prune [--dry-run] [--keep PREFIX]`
+def _output_arg(arg: str, token: str, directory: Path) -> str:
+    if arg == token:
+        return str(directory)
+    if arg.startswith(token + "/"):
+        child = arg[len(token) + 1:]
+        if not child or Path(child).name != child or child in (".", ".."):
+            raise ValueError("占位符仅允许一个子文件名")
+        return str(directory / child)
+    return arg
 
-    为什么收在这里：这些目录是这个模块建的，清理逻辑也该与它同住。
-    另起一个 `clean_tmp.py` 会让"谁负责回收"变成两个人都不管的事。
-    """
-    if "--prune" not in argv:
-        print("用法：python tools/_harness.py --prune [--dry-run] [--keep 前缀]")
-        print("  仅回收 .pytest-tmp 下有归属记录、已过保留期且空闲的测试目录。")
-        print("  当前进程建的目录由 atexit 自动删；这条只收历史遗留。")
-        return 2
-    dry = "--dry-run" in argv
-    keep = ""
-    if "--keep" in argv:
-        idx = argv.index("--keep")
-        if idx + 1 < len(argv):
-            keep = argv[idx + 1]
-    root = Path(os.environ.get("FASTVIDEO_CHECK_TMP", ROOT / ".pytest-tmp"))
-    if not dry:
-        # 先把自己这一轮会建的也登记上，免得 prune 时正连着别的东西
-        _cleanup_temp_dirs()
-    removed, freed = prune_temp_dirs(root, keep_prefix=keep, dry_run=dry)
-    verb = "将删除" if dry else "已删除"
+
+def _run_check(script: str, args: list[str]) -> int:
+    """父进程能拿到真实退出码，包括 atexit 无法区分的 SystemExit(1)。"""
+    candidate = ROOT / script
+    if (candidate.parent != ROOT / "tools" or candidate.resolve() != candidate or candidate.suffix != ".py"
+            or candidate.is_symlink() or not candidate.is_file() or candidate == Path(__file__).resolve()):
+        raise SystemExit("请指定本工作树 tools 目录中的验收脚本")
+    maintenance = {"archive_catalog.py", "rotation_preview.py", "space_budget.py",
+                   "site_recovery.py", "backup_portable.py", "backup_service.py",
+                   "backup_vault.py", "backup_patrol.py", "deploy_cleanup.py", "deploy_preview.py"}
+    if candidate.name.casefold() in maintenance or candidate.stat().st_nlink != 1:
+        raise SystemExit("维护命令须单独运行，不能将归档和预演放入验收回收区")
+    base = os.environ.get("FASTVIDEO_CHECK_TMP") or tempfile.gettempdir()
+    # 一次性中间文件与长期交付分开。只有显式传入占位符才创建归档。
+    archive = None
+    if any(a.split("/", 1)[0] == "@evidence" for a in args):
+        import evidence_index
+        dest = Path(os.environ.get("FASTVIDEO_EVIDENCE_HOME") or Path.home() / ".local/state/avp-evidence")
+        if not dest.is_absolute() or dest.resolve() != dest or dest.is_relative_to(ROOT):
+            raise SystemExit("成果目录必须是工作树外的独立绝对路径，不能包含链接")
+        for parent in (dest, *dest.parents):
+            registry = parent.parent / f".fv-owned-{os.getuid()}"
+            if parent.name == registry.name or os.path.lexists(registry / managed_storage._token(parent)):
+                raise SystemExit("不能把交付成果放入已登记的临时目录")
+        dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if dest.stat().st_uid != os.getuid() or dest.stat().st_mode & 0o077:
+            raise SystemExit("成果目录须为本人私有目录（0700）")
+        archive = Path(tempfile.mkdtemp(prefix=candidate.stem + "-", dir=dest))
+        (archive / "KEEP").touch(mode=0o600, exist_ok=False)
+        evidence = archive / "deliverables" / candidate.stem
+        evidence.mkdir(parents=True)
+        args = [_output_arg(a, "@evidence", evidence) for a in args]
+        print(f"独立验收成果 {evidence}", file=sys.stderr, flush=True)
+    session = managed_storage.TestRun("fv-check-", base)
+    # 子脚本不要单独清理临时库或 Chrome 配置，待父进程按整轮结果处理。
+    env = dict(os.environ, FASTVIDEO_CHECK_TMP=str(session.path), FASTVIDEO_KEEP_TMP="1",
+               FASTVIDEO_CHECK_GROUP=session.data["nonce"], FASTVIDEO_PYTEST_TMPDIR=str(session.path))
+    failed = True
+    try:
+        if any(a.split("/", 1)[0] == "@scratch" for a in args):
+            scratch = session.path / ".out"
+            scratch.mkdir()
+            args = [_output_arg(a, "@scratch", scratch) for a in args]
+        # 只接管本次新生成的工具缓存，保留调用者原缓存及所有外部成果。
+        for key, name in (("MYPY_CACHE_DIR", "mypy"), ("RUFF_CACHE_DIR", "ruff"),
+                          ("PYTHONPYCACHEPREFIX", "bytecode")):
+            env[key] = str(session.path / "cache" / name)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        result = subprocess.run([sys.executable, "-B", str(candidate), *args], cwd=ROOT, env=env)
+        if archive is not None:
+            report, identities = evidence_index.inventory([archive / "deliverables"], {}, 1)
+            report["exit_code"] = result.returncode
+            evidence_index.write_report(archive / "index.json", report, identities)
+        failed = result.returncode != 0
+        return result.returncode if result.returncode >= 0 else 128 - result.returncode
+    finally:
+        session.finish(failed=failed)
+        if session.path.is_dir():
+            print(f"已保留验收临时目录 {session.path}", file=sys.stderr)
+
+
+def _main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(allow_abbrev=False,
+                                     description="隔离运行验收脚本，或回收同一工作树和会话已过期且空闲的目录。")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--run", nargs=argparse.REMAINDER, help="tools/验收脚本.py [脚本参数...]")
+    action.add_argument("--prune", action="store_true", help="回收已登记的临时目录")
+    parser.add_argument("--dry-run", action="store_true", help="只预览回收范围")
+    parser.add_argument("--keep", default="", help="保留指定前缀")
+    options = parser.parse_args(argv)
+    if options.run is not None:
+        if not options.run or options.dry_run or options.keep:
+            parser.error("--run 后应指定验收脚本，不能和清理参数混用")
+        return _run_check(options.run[0], options.run[1:])
+    root = Path(os.environ.get("FASTVIDEO_CHECK_TMP") or tempfile.gettempdir())
+    removed, freed = prune_temp_dirs(root, keep_prefix=options.keep, dry_run=options.dry_run)
+    verb = "将删除" if options.dry_run else "已删除"
     print(f"{verb} {removed} 个临时目录，约 {freed} MB（{root}）"
-          + (f"；保留前缀 {keep}*" if keep else ""))
-    if dry:
-        print("（--dry-run：什么都没动）")
+          + (f"；保留前缀 {options.keep}*" if options.keep else ""))
     return 0
 
 

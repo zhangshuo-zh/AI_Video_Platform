@@ -16,6 +16,172 @@ else:
     import make_release_baseline as baseline
 
 
+if __package__:
+    from . import space_budget as budget
+else:
+    import space_budget as budget
+
+
+class SpaceBudgetTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.root, self.outside, self.state = base / "app", base / "other", base / "state"
+        for k in budget.LIMITS:
+            if k != "evidence":
+                (self.root / k).mkdir(parents=True)
+        (self.root / "app/backend/backup.py").touch()
+        self.out = self.root / ".out"
+
+    def record(self, notify=False):
+        return budget.record(self.root, self.outside, self.state, notify)
+
+    def test_review_groups_are_advisory_and_keep_nested(self):
+        for name in ("old", "pinned", "git", "fresh"):
+            group = self.out / name
+            group.mkdir()
+            child = group / {"pinned": ".KEEP", "git": ".git"}.get(name, "sample")
+            child.write_bytes(b"unchanged")
+            if name != "fresh":
+                os.utime(child, (1, 1))
+            os.utime(group, (1, 1))
+        row, _ = self.record()
+        self.assertEqual(row["maintenance"][".out"]["review_groups"], ["old"])
+        self.assertEqual(row["maintenance"][".out"]["protected"], 2)
+        self.assertEqual((self.out / "old/sample").read_bytes(), b"unchanged")
+        self.assertIn("old", (self.state / "latest.md").read_text())
+
+    def test_archive_separate_integrity(self):
+        archive = self.outside.parent / "avp-archives/one"
+        archive.mkdir(parents=True)
+        payload = archive / "catalog.json.gz"
+        payload.write_bytes(b"original")
+        marker = archive / "COMPLETE"
+        marker.write_text(budget.hashlib.sha256(payload.read_bytes()).hexdigest())
+        for p in (payload, marker):
+            p.chmod(0o600)
+        row, _ = self.record()
+        self.assertEqual(row["total"], 0)
+        self.assertEqual(row["maintenance"]["archive"]["complete"], 1)
+        payload.write_bytes(b"changed")
+        self.assertIn("归档清单需复核", self.record()[1])
+        marker.unlink()
+        marker.symlink_to(payload)
+        self.assertEqual(self.record()[0]["maintenance"]["archive"]["incomplete"], 1)
+
+    def test_preview_invalidated_on_new_snapshot_or_failure(self):
+        vault = self.root / "app/backend/data/backups/.automatic-v1"
+        snaps = vault / "repository/snapshots"
+        snaps.mkdir(parents=True)
+        a, b = "a" * 64, "b" * 64
+        for key in (a, b):
+            (snaps / key).touch()
+        now = budget.dt.datetime.now(budget.dt.timezone.utc)
+        state = {k: {"state": "ok", "success": {"at": now.isoformat(), "id": a}}
+                 for k in ("backup", "audit", "drill")}
+        budget.atomic_text(vault / "state.json", budget.json.dumps(state))
+        self.record()
+        report = dict(kept=[a], protected=[a], policy_candidates=[b], review_only=[b])
+        budget.save_preview(report, now.date(), self.state)
+        row = self.record()[0]
+        self.assertIn("1 个待人工复核", row["maintenance"]["preview"])
+        self.assertNotIn(a, (self.state / "preview.json").read_text())
+        (snaps / ("c" * 64)).touch()
+        self.assertIn("重新预演", self.record()[0]["maintenance"]["preview"])
+        state["drill"]["state"] = "failed"
+        budget.atomic_text(vault / "state.json", budget.json.dumps(state))
+        self.assertIn("演练需复核", self.record()[1])
+        with self.assertRaises(ValueError):
+            budget.save_preview(dict(report, protected=[b]), now.date(), self.state)
+
+    def test_daily_job_stays_read_only_on_invalid_state(self):
+        vault = self.root / "app/backend/data/backups/.automatic-v1"
+        vault.mkdir()
+        target = vault / "state.json"
+        target.symlink_to(self.out / "missing")
+        with patch.object(budget.subprocess, "run") as call:
+            row, warnings = self.record()
+            call.assert_not_called()
+        self.assertIn("备份状态不可确认", warnings)
+        self.assertIsNone(row["maintenance"]["backup"]["snapshots"])
+        self.assertTrue(target.is_symlink())
+        self.assertFalse((self.out / "missing").exists())
+
+    def test_link_and_inode(self):
+        src = self.out / "a"
+        src.write_bytes(os.urandom(9000))
+        os.link(src, self.out / "b")
+        self.outside.mkdir()
+        (self.outside / "c").write_bytes(os.urandom(9000))
+        (self.out / "external").symlink_to(self.outside)
+        row, _ = self.record()
+        self.assertEqual(row["total"], src.stat().st_blocks * 512)
+        self.assertGreater(row["allocated"]["evidence"], 0)
+
+    def test_missing_category_preserves_history(self):
+        self.record()
+        file = self.state / "budget.json"
+        old = file.read_bytes()
+        self.out.rmdir()
+        with self.assertRaises(OSError):
+            self.record()
+        self.assertEqual(old, file.read_bytes())
+
+    def test_private_paths(self):
+        self.state.symlink_to(self.out)
+        with self.assertRaises(ValueError):
+            self.record()
+        self.assertFalse(list(self.out.iterdir()))
+        self.state.unlink()
+        self.state.mkdir(mode=0o700)
+        (self.state / "lock").symlink_to(self.out / "x")
+        with self.assertRaises(OSError):
+            self.record()
+        self.assertFalse((self.out / "x").exists())
+
+    def test_reject_link_and_corruption(self):
+        self.outside.symlink_to(self.out)
+        with self.assertRaises(ValueError):
+            self.record()
+        self.outside.unlink()
+        file = self.state / "budget.json"
+        file.write_text("broken")
+        with self.assertRaises(ValueError):
+            self.record()
+        self.assertEqual(file.read_text(), "broken")
+
+    def test_thresholds_and_trend(self):
+        row = budget.sample(self.root, self.outside)
+        row["free"] = 100 * budget.GB
+        row["total"] = 39 * budget.GB
+        row["allocated"]["deliverables"] = 25 * budget.GB
+        self.assertEqual(len(budget.assess(row, {})), 1)
+        day = budget.dt.date.fromisoformat(row["date"])
+        days = {str(day - budget.dt.timedelta(days=i)): {"total": (39 - i) * budget.GB}
+                for i in range(14)}
+        self.assertEqual(len(budget.assess(row, days)), 2)
+        row.update(total=40 * budget.GB, free=49 * budget.GB)
+        self.assertEqual(len(budget.assess(row, {})), 3)
+
+    def test_same_day_and_notification_retry(self):
+        with patch.object(budget, "assess", return_value=["test"]), patch.object(
+                budget.subprocess, "run", side_effect=[OSError(), None]) as send:
+            for _ in range(3):
+                self.record(True)
+        self.assertEqual(send.call_count, 2)
+        data = budget.json.loads((self.state / "budget.json").read_text())
+        self.assertEqual(len(data["history"]), 1)
+        self.assertNotIn("notification_failed", data)
+
+    def test_lock(self):
+        self.record()
+        with (self.state / "lock").open() as lock:
+            budget.fcntl.flock(lock, budget.fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                self.record()
+
+
 class IsolatedChecksTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -75,6 +241,164 @@ class IsolatedChecksTest(unittest.TestCase):
             harness.prepare_backend_db(self.dst, snapshot=source)
         with self.assertRaises(FileNotFoundError):
             harness.prepare_backend_db(self.root / "out.db", snapshot=self.root / "missing.db")
+
+
+if __package__:
+    from . import archive_catalog as catalog, rotation_preview as rotate
+else:
+    import archive_catalog as catalog
+    import rotation_preview as rotate
+
+
+class ArchivePolicyTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name).resolve()
+        self.root = home / "src"
+        self.dest = home / "archive"
+        self.media = self.root / "deliverables" / "group"
+        self.media.mkdir(parents=True)
+        (self.root / ".git").mkdir()
+        (self.root / ".out").mkdir()
+        (self.media / "report.md").write_text("![sample](a%20b.jpg)")
+        self.img = self.media / "a b.jpg"
+        self.img.write_bytes(b"sample")
+        self.enterContext(patch.object(catalog.subprocess, "check_output", return_value=b""))
+
+        def clone_file(source, target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+
+        self.enterContext(patch.object(catalog, "clone", side_effect=clone_file))
+
+    def build(self):
+        catalog.build(self.root, self.dest, True)
+        with catalog.gzip.open(self.dest / "catalog.json.gz") as f:
+            return catalog.json.load(f)
+
+    def test_reference_and_independent_copy(self):
+        index = self.build()
+        self.assertTrue(index["files"]["deliverables/group/a b.jpg"]["referenced"])
+        catalog.verify(self.root, self.dest)
+        (self.dest / "deliverables/group/a b.jpg").write_bytes(b"bad")
+        with self.assertRaises(ValueError):
+            catalog.verify(self.root, self.dest)
+        self.assertEqual(self.img.read_bytes(), b"sample")
+
+    def test_relative_paths_css_and_srcset(self):
+        text = """url("../a.png?v=1") <img srcset="a%20b.jpg 1x, a2.jpg 2x">"""
+        result = set(catalog.targets("deliverables/group/example.html", text, self.root))
+        self.assertEqual(result, {"deliverables/a.png", "deliverables/group/a b.jpg",
+                                  "deliverables/group/a2.jpg"})
+
+    def test_explicit_query_redaction(self):
+        paths = list(catalog.targets("README.md", ".out/a.png?token=secret", self.root))
+        self.assertEqual(paths, [".out/a.png"])
+
+    def test_keep_and_unresolved_are_protected(self):
+        (self.media / "KEEP").touch()
+        data = self.build()
+        self.assertEqual(data["policy"], "retain-all")
+        self.assertFalse(any(v["copy"] for v in data["files"].values()))
+
+    def test_broken_link_and_existing_archive(self):
+        (self.media / "link").symlink_to(self.dest / "missing")
+        self.assertFalse(self.build()["files"]["deliverables/group/link"]["copy"])
+        with self.assertRaises(FileExistsError):
+            self.build()
+
+    def test_nested_output_rejected(self):
+        with self.assertRaises(ValueError):
+            catalog.build(self.root, self.root / ".out/new")
+
+    def test_source_changed(self):
+        self.build()
+        self.img.write_text("changed")
+        with self.assertRaises(ValueError):
+            catalog.verify(self.root, self.dest)
+
+    def test_catalog_tampering(self):
+        self.build()
+        (self.dest / "catalog.json.gz").write_bytes(b"x")
+        with self.assertRaises(ValueError):
+            catalog.verify(self.root, self.dest)
+
+
+class RotationPolicyTest(unittest.TestCase):
+    def setUp(self):
+        self.a, self.b, self.digest = "a" * 64, "b" * 64, "c" * 64
+        self.state = {key: {"state": "ok", "success": {"id": self.a, "sha256": self.digest}}
+                      for key in ("audit", "backup", "drill")}
+        self.snaps = [{"id": key, "hostname": "fastvideo", "tags": [rotate.v.TAG, self.digest]}
+                      for key in (self.a, self.b)]
+
+    def test_protect_export(self):
+        receipt = {"snapshot": self.b, "manifest_sha256": self.digest}
+        _, pins = rotate.bindings(self.snaps, self.state, [receipt], None)
+        self.assertEqual(pins, {self.a, self.b})
+        receipt["manifest_sha256"] = self.b
+        with self.assertRaises(rotate.v.Failure):
+            rotate.bindings(self.snaps, self.state, [receipt], None)
+
+    def test_local_receipt_conflict(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            (base / "drive-x").mkdir()
+            rotate.v.write_json(base / "drive-x/local.json", {"n": 1})
+            self.assertEqual(rotate.exports(base), [{"n": 1}])
+            rotate.v.write_json(base / "drive-x.json", {"n": 2})
+            with self.assertRaises(rotate.v.Failure):
+                rotate.exports(base)
+
+    def test_missing_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            (base / "drive-unknown").mkdir()
+            with self.assertRaises(rotate.v.Failure):
+                rotate.exports(base)
+
+    def test_missing_source_receipt_stops_before_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+            base = home / "data/backups/.automatic-v1"
+            work = home / "scratch"
+            work.mkdir(mode=0o700)
+            base.mkdir(mode=0o700, parents=True)
+            (base / "repository/locks").mkdir(parents=True)
+            (base / "drive-unconfirmed").mkdir()
+            (base / "operation.lock").touch(mode=0o600)
+            rotate.v.write_json(base / "vault.json", {"format": 1})
+            with patch.object(rotate.v, "preflight"), patch.object(rotate.subprocess, "run") as run:
+                with self.assertRaises(rotate.v.Failure):
+                    rotate.rehearse(base, work)
+                run.assert_not_called()
+            self.assertFalse(list(work.iterdir()))
+
+    def test_isolated_cli(self):
+        result = rotate.subprocess.run([sys.executable, "-IB", rotate.__file__, "--help"],
+                                       check=True, capture_output=True)
+        self.assertIn(b"scratch", result.stdout)
+
+    def test_stale_success(self):
+        self.state["drill"]["state"] = "failed"
+        with self.assertRaises(rotate.v.Failure):
+            rotate.bindings(self.snaps, self.state, [], None)
+
+    def test_preview_cannot_remove_pin(self):
+        vault = Mock()
+        vault.run.return_value = rotate.json.dumps([{"keep": [], "remove": self.snaps}])
+        report = rotate.propose(vault, {self.a, self.b}, {self.a})
+        self.assertEqual(report["review_only"], [self.b])
+        self.assertIn("--dry-run", vault.run.call_args.args)
+        self.assertNotIn("--prune", vault.run.call_args.args)
+
+    def test_unverified_or_partial_set(self):
+        vault = Mock()
+        vault.run.return_value = rotate.json.dumps([{"keep": self.snaps, "remove": None}])
+        for ids in ({self.a}, {self.a, self.b, self.digest}):
+            with self.assertRaises(rotate.v.Failure):
+                rotate.propose(vault, ids, {self.a})
 
 
 class ReleaseEvidenceTest(unittest.TestCase):
@@ -210,6 +534,18 @@ class ReleaseEvidenceTest(unittest.TestCase):
                        row.replace("是", "已通过"), row.replace("是", "否") + "\n" + row):
             with self.subTest(broken=broken):
                 self.assertTrue(self.check_evidence(row=broken))
+
+
+def load_tests(loader, tests, pattern):
+    """Keep the retention checks in the existing isolation gate."""
+    if __package__:
+        from . import test_evidence_index, test_temp_retention
+    else:
+        import test_evidence_index
+        import test_temp_retention
+    for module in (test_evidence_index, test_temp_retention):
+        tests.addTests(loader.loadTestsFromModule(module))
+    return tests
 
 
 if __name__ == "__main__":
