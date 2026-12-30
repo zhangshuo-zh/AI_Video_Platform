@@ -77,6 +77,164 @@ class IsolatedChecksTest(unittest.TestCase):
             harness.prepare_backend_db(self.root / "out.db", snapshot=self.root / "missing.db")
 
 
+if __package__:
+    from . import archive_catalog as catalog, rotation_preview as rotate
+else:
+    import archive_catalog as catalog
+    import rotation_preview as rotate
+
+
+class ArchivePolicyTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name).resolve()
+        self.root = home / "src"
+        self.dest = home / "archive"
+        self.media = self.root / "deliverables" / "group"
+        self.media.mkdir(parents=True)
+        (self.root / ".git").mkdir()
+        (self.root / ".out").mkdir()
+        (self.media / "report.md").write_text("![sample](a%20b.jpg)")
+        self.img = self.media / "a b.jpg"
+        self.img.write_bytes(b"sample")
+        self.enterContext(patch.object(catalog.subprocess, "check_output", return_value=b""))
+
+        def clone_file(source, target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+
+        self.enterContext(patch.object(catalog, "clone", side_effect=clone_file))
+
+    def build(self):
+        catalog.build(self.root, self.dest, True)
+        with catalog.gzip.open(self.dest / "catalog.json.gz") as f:
+            return catalog.json.load(f)
+
+    def test_reference_and_independent_copy(self):
+        index = self.build()
+        self.assertTrue(index["files"]["deliverables/group/a b.jpg"]["referenced"])
+        catalog.verify(self.root, self.dest)
+        (self.dest / "deliverables/group/a b.jpg").write_bytes(b"bad")
+        with self.assertRaises(ValueError):
+            catalog.verify(self.root, self.dest)
+        self.assertEqual(self.img.read_bytes(), b"sample")
+
+    def test_relative_paths_css_and_srcset(self):
+        text = """url("../a.png?v=1") <img srcset="a%20b.jpg 1x, a2.jpg 2x">"""
+        result = set(catalog.targets("deliverables/group/example.html", text, self.root))
+        self.assertEqual(result, {"deliverables/a.png", "deliverables/group/a b.jpg",
+                                  "deliverables/group/a2.jpg"})
+
+    def test_explicit_query_redaction(self):
+        paths = list(catalog.targets("README.md", ".out/a.png?token=secret", self.root))
+        self.assertEqual(paths, [".out/a.png"])
+
+    def test_keep_and_unresolved_are_protected(self):
+        (self.media / "KEEP").touch()
+        data = self.build()
+        self.assertEqual(data["policy"], "retain-all")
+        self.assertFalse(any(v["copy"] for v in data["files"].values()))
+
+    def test_broken_link_and_existing_archive(self):
+        (self.media / "link").symlink_to(self.dest / "missing")
+        self.assertFalse(self.build()["files"]["deliverables/group/link"]["copy"])
+        with self.assertRaises(FileExistsError):
+            self.build()
+
+    def test_nested_output_rejected(self):
+        with self.assertRaises(ValueError):
+            catalog.build(self.root, self.root / ".out/new")
+
+    def test_source_changed(self):
+        self.build()
+        self.img.write_text("changed")
+        with self.assertRaises(ValueError):
+            catalog.verify(self.root, self.dest)
+
+    def test_catalog_tampering(self):
+        self.build()
+        (self.dest / "catalog.json.gz").write_bytes(b"x")
+        with self.assertRaises(ValueError):
+            catalog.verify(self.root, self.dest)
+
+
+class RotationPolicyTest(unittest.TestCase):
+    def setUp(self):
+        self.a, self.b, self.digest = "a" * 64, "b" * 64, "c" * 64
+        self.state = {key: {"state": "ok", "success": {"id": self.a, "sha256": self.digest}}
+                      for key in ("audit", "backup", "drill")}
+        self.snaps = [{"id": key, "hostname": "fastvideo", "tags": [rotate.v.TAG, self.digest]}
+                      for key in (self.a, self.b)]
+
+    def test_protect_export(self):
+        receipt = {"snapshot": self.b, "manifest_sha256": self.digest}
+        _, pins = rotate.bindings(self.snaps, self.state, [receipt], None)
+        self.assertEqual(pins, {self.a, self.b})
+        receipt["manifest_sha256"] = self.b
+        with self.assertRaises(rotate.v.Failure):
+            rotate.bindings(self.snaps, self.state, [receipt], None)
+
+    def test_local_receipt_conflict(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            (base / "drive-x").mkdir()
+            rotate.v.write_json(base / "drive-x/local.json", {"n": 1})
+            self.assertEqual(rotate.exports(base), [{"n": 1}])
+            rotate.v.write_json(base / "drive-x.json", {"n": 2})
+            with self.assertRaises(rotate.v.Failure):
+                rotate.exports(base)
+
+    def test_missing_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            (base / "drive-unknown").mkdir()
+            with self.assertRaises(rotate.v.Failure):
+                rotate.exports(base)
+
+    def test_missing_source_receipt_stops_before_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+            base = home / "data/backups/.automatic-v1"
+            work = home / "scratch"
+            work.mkdir(mode=0o700)
+            base.mkdir(mode=0o700, parents=True)
+            (base / "repository/locks").mkdir(parents=True)
+            (base / "drive-unconfirmed").mkdir()
+            (base / "operation.lock").touch(mode=0o600)
+            rotate.v.write_json(base / "vault.json", {"format": 1})
+            with patch.object(rotate.v, "preflight"), patch.object(rotate.subprocess, "run") as run:
+                with self.assertRaises(rotate.v.Failure):
+                    rotate.rehearse(base, work)
+                run.assert_not_called()
+            self.assertFalse(list(work.iterdir()))
+
+    def test_isolated_cli(self):
+        result = rotate.subprocess.run([sys.executable, "-IB", rotate.__file__, "--help"],
+                                       check=True, capture_output=True)
+        self.assertIn(b"scratch", result.stdout)
+
+    def test_stale_success(self):
+        self.state["drill"]["state"] = "failed"
+        with self.assertRaises(rotate.v.Failure):
+            rotate.bindings(self.snaps, self.state, [], None)
+
+    def test_preview_cannot_remove_pin(self):
+        vault = Mock()
+        vault.run.return_value = rotate.json.dumps([{"keep": [], "remove": self.snaps}])
+        report = rotate.propose(vault, {self.a, self.b}, {self.a})
+        self.assertEqual(report["review_only"], [self.b])
+        self.assertIn("--dry-run", vault.run.call_args.args)
+        self.assertNotIn("--prune", vault.run.call_args.args)
+
+    def test_unverified_or_partial_set(self):
+        vault = Mock()
+        vault.run.return_value = rotate.json.dumps([{"keep": self.snaps, "remove": None}])
+        for ids in ({self.a}, {self.a, self.b, self.digest}):
+            with self.assertRaises(rotate.v.Failure):
+                rotate.propose(vault, ids, {self.a})
+
+
 class ReleaseEvidenceTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
