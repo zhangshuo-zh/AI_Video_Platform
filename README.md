@@ -273,13 +273,11 @@ python tools/doc_structure_check.py
 | 界面行为 | CI 按[工作流清单](.github/workflows/tests.yml)逐项检查，覆盖智能体、模型中心、产线、编辑状态、引擎设置与选择、平台监控、资产详情、写作与资产搜索。另跑 `python tools/generate_scene_check.py` 验证场景预填与云端计费确认。单独复跑示例为 `python tools/writing_assets_browser_check.py` |
 | 金额显示 | `python tools/money_format_check.py` 在浏览器直接调用页面使用的格式化函数，检查空值、小额、千分位与整季多币种显示 |
 | 文档 | `python3 tools/doc_structure_check.py`（目录、锚点、跨册引用、修订记录格式、历史不丢、留档头部、图） |
-| 清临时目录 | `python3 tools/_harness.py --prune`（收 `.pytest-tmp` 下历史残留的 `fv-*`／`fvtest-*`／`test_*` 等，`--dry-run` 先看、`--keep 前缀` 点名保留） |
+| 清临时目录 | `python3 tools/_harness.py --prune --dry-run` 预览，核对后去掉 `--dry-run`。仅处理 FASTVIDEO_CHECK_TMP 或系统临时根中同范围、已登记、到期且空闲的目录。可用 `--keep 前缀` 额外保留。 |
 
 **工具维护**。公共底座为 `tools/_harness.py`。长期维护的脚本放在 `tools/` 顶层，提交时同步检查 CI 入口。一次性取证、截图和源码替换脚本放入本机忽略目录 `tools/local/`。旧脚本已移出工具清单，可从 Git 历史查阅。需要模型权重、外部服务、真实作业或会修改业务数据的工具仅按需人工执行。
 
-浏览器验收各建一个 50–110MB 的 Chromium profile，跑完由 `tools/_harness.py`
-的退出清理自动删掉（`FASTVIDEO_KEEP_TMP=1` 可留着排查）。**历史遗留的那一堆**用
-`--prune` 收一次——2026-11-07 实测收掉 1.6G／242 项。
+本机专项默认从独立任务根用开发环境的 Python 执行 `python -B tools/_harness.py --run tools/验收脚本.py`，选用已有的受信任脚本。父进程按退出码回收自建临时目录或保留失败现场。输出参数用 `@scratch` 放一次性文件，用 `@evidence` 单独保存成果和索引。禁止将正式成果放入临时区。详见[开发专项与批量验收](文档/开发专项与批量验收.md)。
 
 真模型跑没跑过，界面上「生产可用」那一列与《发布基线》§2 的矩阵说话；
 mock 只证明代码路径，不作为真实模型生产验证证据。

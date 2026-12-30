@@ -5,6 +5,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -46,16 +47,22 @@ def occupied(path, *, tree=False):
                                 capture_output=True, timeout=15)
         if result.returncode not in (0, 1) or result.stderr:
             return True
-        return any(line != str(os.getpid()).encode() for line in result.stdout.splitlines())
+        return any(tree or line != str(os.getpid()).encode() for line in result.stdout.splitlines())
     if not Path('/proc/self/fd').is_dir():
         return True
     target = path.resolve()
     for proc in Path('/proc').glob('[0-9]*'):
         try:
-            if proc.stat().st_uid != os.getuid() or proc.name == str(os.getpid()):
+            if proc.stat().st_uid != os.getuid() or (not tree and proc.name == str(os.getpid())):
                 continue
-            for fd in (proc / 'fd').iterdir():
-                link = Path(os.readlink(fd))
+            handles = list((proc / 'fd').iterdir())
+            if tree:
+                handles.append(proc / 'cwd')
+            for fd in handles:
+                try:
+                    link = Path(os.readlink(fd))
+                except FileNotFoundError:
+                    continue
                 if link == target or (tree and target in link.parents):
                     return True
         except FileNotFoundError:
@@ -122,10 +129,21 @@ def audit(root, action, **details):
         os.fsync(fd)
 
 
-def _registry(base):
+def _scope():
+    # 系统临时目录由多个工作树、会话共享。不要保存原始路径或会话 ID。
+    root = Path(__file__).resolve().parents[2]
+    st = root.stat()
+    key = f'{root}\0{st.st_dev}:{st.st_ino}\0' + os.environ.get('CODEX_THREAD_ID', '')
+    return hashlib.sha256(os.fsencode(key)).hexdigest()
+
+
+def _registry(base, *, create=True):
     root = Path(base or tempfile.gettempdir()).resolve()
     folder = root / ('.fv-owned-' + str(os.getuid()))
-    folder.mkdir(mode=0o700, exist_ok=True, parents=True)
+    if create:
+        folder.mkdir(mode=0o700, exist_ok=True, parents=True)
+    elif not folder.exists():
+        return folder
     if (folder.is_symlink() or folder.stat().st_uid != os.getuid()
             or folder.stat().st_mode & 0o077):
         raise ValueError('测试登记目录不安全')
@@ -136,49 +154,119 @@ def _token(path):
     return hashlib.sha256(path.name.encode()).hexdigest() + '.run'
 
 
-def _retire(record, data, dry=False):
+def _registered(record, data):
+    if (not isinstance(data, dict) or data.get('owner') != 'fv-test-v2'
+            or data.get('scope') != _scope() or type(data.get('keep')) is not bool
+            or not isinstance(data.get('name'), str)
+            or not re.fullmatch('[0-9a-f]{32}', data['nonce'])
+            or not all(type(data[k]) in (int, float) and math.isfinite(data[k]) for k in ('at', 'hours'))
+            or data['at'] <= 0 or data['hours'] < 0
+            or not all(isinstance(data[k], list) and all(type(n) is int for n in data[k])
+                       for k in ('identity', 'marker'))):
+        return False
+    name = data['name']
+    path = record.parent.parent / name
+    if Path(name).name != name or name in ('', '.', '..') or record.name != _token(path):
+        return False
+    st = path.lstat()
+    return (stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
+            and [st.st_dev, st.st_ino] == data['identity']
+            and identity(path / ('.fv-run-' + data['nonce'])) == data['marker'])
+
+
+def _retire(record, data, verify, dry=False):
+    if not _registered(record, data) or data['keep'] or os.getenv('FASTVIDEO_KEEP_TMP') == '1':
+        return None
     base = record.parent.parent
     name = data['name']
     path = base / name
-    if (Path(name).name != name or name in ('', '.', '..') or record.name != _token(path)
-            or path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid()
-            or [path.stat().st_dev, path.stat().st_ino] != data['identity']):
+    marker = path / ('.fv-run-' + data['nonce'])
+    before = path.lstat()
+
+    def unchanged():
+        verify()
+        return (identity(marker) == data['marker'] and stamp(path.lstat()) == stamp(before) and not os.path.lexists(path / 'KEEP')
+                and not os.path.lexists(base / 'KEEP'))
+
+    if not unchanged():
         return None
-    size = 0
-    for f in path.rglob('*'):
-        st = f.lstat()
-        if st.st_dev != data['identity'][0]:
-            return None
-        if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
-            size += st.st_size
-    if occupied(path, tree=True):
+
+    def inventory():
+        # Path.rglob can silently ignore inaccessible subdirectories. Fail closed.
+        pending = [path]
+        snapshot = {}
+        owned = {marker}
+        markers = set()
+        size = 0
+        while pending:
+            current = pending.pop()
+            with os.scandir(current) as entries:
+                for item in entries:
+                    st = item.stat(follow_symlinks=False)
+                    if st.st_dev != before.st_dev or item.name == 'KEEP' or st.st_uid != os.getuid():
+                        return None
+                    if item.name.startswith('.fv-run-'):
+                        markers.add(Path(item.path))
+                    if item.name.startswith('.fv-owned-'):
+                        if item.name != '.fv-owned-' + str(os.getuid()) or not stat.S_ISDIR(st.st_mode):
+                            return None
+                        # A parent may only retire child runs explicitly delegated by --run.
+                        with os.scandir(item.path) as children:
+                            for entry in children:
+                                if not entry.name.endswith('.run'):
+                                    continue
+                                with locked(Path(item.path), entry.name, exclusive=False) as (_, stream, check):
+                                    child = json.load(stream, object_pairs_hook=_unique_keys)
+                                    if (not _registered(Path(entry.path), child)
+                                            or child.get('group') != data['nonce']):
+                                        return None
+                                    owned.add(Path(current) / child['name'] / ('.fv-run-' + child['nonce']))
+                                    check()
+                    snapshot[item.path] = stamp(st)
+                    if stat.S_ISDIR(st.st_mode):
+                        pending.append(item.path)
+                    elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+                        size += st.st_size
+        return (snapshot, size) if markers == owned else None
+
+    initial = inventory()
+    if initial is None or occupied(path, tree=True) or not unchanged() or initial != inventory():
         return None
+    size = initial[1]
     if not dry:
-        if [path.lstat().st_dev, path.lstat().st_ino] != data['identity']:
+        audit(record.parent, 'reap-intent', name=name, bytes=size)
+        if not unchanged() or initial != inventory() or not unchanged():
             return None
-        audit(record.parent, 'reap', name=name, bytes=size)
         shutil.rmtree(path)
         record.unlink()
+        audit(record.parent, 'reap', name=name, bytes=size)
     return size
+
+
+def _unique_keys(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('登记字段重复')
+    return fields
 
 
 def reap(base=None, *, dry_run=False, keep_prefix=''):
     count = total = 0
-    for record in _registry(base).glob('*.run'):
+    for record in _registry(base, create=False).glob('*.run'):
         try:
             with locked(record.parent, record.name, exclusive=False) as (_, fp, verify):
+                if os.fstat(fp.fileno()).st_uid != os.getuid():
+                    continue
                 fcntl.flock(fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                data = json.load(fp)
-                if data.get('owner') != 'fv-test-v1' or (keep_prefix and data['name'].startswith(keep_prefix)):
+                data = json.load(fp, object_pairs_hook=_unique_keys)
+                if (not _registered(record, data) or (keep_prefix and data['name'].startswith(keep_prefix))
+                        or not expired(data['at'], data['hours'])):
                     continue
-                if data.get('keep') or not expired(data['at'], data['hours']):
-                    continue
-                verify()
-                size = _retire(record, data, dry_run)
+                size = _retire(record, data, verify, dry_run)
                 if size is not None:
                     count += 1
                     total += size
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, OverflowError, subprocess.TimeoutExpired):
             continue
     return count, total // 1048576
 
@@ -189,6 +277,9 @@ class TestRun:
     def __init__(self, prefix='fvtest-', base=None):
         if not prefix or Path(prefix).name != prefix:
             raise ValueError('临时目录前缀无效')
+        hours = float(os.getenv('FASTVIDEO_TEST_KEEP_HOURS', '168'))
+        if not math.isfinite(hours) or hours < 0:
+            raise ValueError('测试保留时长无效')
         registry = _registry(base)
         reap(base)
         self.path = Path(tempfile.mkdtemp(prefix=prefix, dir=registry.parent))
@@ -196,8 +287,11 @@ class TestRun:
         self.file = self.record.open('xb')
         fcntl.flock(self.file, fcntl.LOCK_EX)
         st = self.path.stat()
-        self.data = dict(owner='fv-test-v1', identity=[st.st_dev, st.st_ino], name=self.path.name,
-                         at=time.time(), hours=max(0, float(os.getenv('FASTVIDEO_TEST_KEEP_HOURS', '24'))),
+        nonce = os.urandom(16).hex()
+        marker = self.path / ('.fv-run-' + nonce)
+        marker.touch(mode=0o600, exist_ok=False)
+        self.data = dict(group=os.getenv('FASTVIDEO_CHECK_GROUP'), nonce=nonce, marker=identity(marker), owner='fv-test-v2', scope=_scope(), identity=[st.st_dev, st.st_ino],
+                         name=self.path.name, at=time.time(), hours=hours,
                          keep=os.getenv('FASTVIDEO_KEEP_TMP') == '1')
         self._save()
 
@@ -206,16 +300,24 @@ class TestRun:
         self.file.truncate()
         self.file.write(json.dumps(self.data).encode())
         self.file.flush()
+        self._stamp = stamp(os.fstat(self.file.fileno()))
+
+    def _verify(self):
+        if identity(checked(self.record.parent, self.record.name)) != self._stamp:
+            raise ValueError('临时目录登记已变化')
 
     def finish(self, failed=False):
         if self.file.closed:
             return
         try:
+            self._verify()
             self.data['at'] = time.time()
+            if not failed:
+                self.data['hours'] = 0  # 暂时占用时，下次空闲即重试。
             self._save()
-            if not failed and not self.data['keep']:
-                _retire(self.record, self.data)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+            if not failed:
+                _retire(self.record, self.data, self._verify)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, subprocess.TimeoutExpired):
             pass  # Leave the marker for a later recovery pass.
         finally:
             self.file.close()

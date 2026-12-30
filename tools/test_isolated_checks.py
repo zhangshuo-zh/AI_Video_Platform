@@ -212,5 +212,17 @@ class ReleaseEvidenceTest(unittest.TestCase):
                 self.assertTrue(self.check_evidence(row=broken))
 
 
+def load_tests(loader, tests, pattern):
+    """Keep the retention checks in the existing isolation gate."""
+    if __package__:
+        from . import test_evidence_index, test_temp_retention
+    else:
+        import test_evidence_index
+        import test_temp_retention
+    for module in (test_evidence_index, test_temp_retention):
+        tests.addTests(loader.loadTestsFromModule(module))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main()

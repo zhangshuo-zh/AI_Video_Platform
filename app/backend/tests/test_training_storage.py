@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +21,13 @@ from services.training_pkg import lora_compare as compare, lora_training as trai
 
 
 def test_temporary_ownership(tmp_path, monkeypatch):
+    monkeypatch.delenv("FASTVIDEO_KEEP_TMP", raising=False)
+    # Deliberate stale records belong to this fixture, not to the outer test run.
+    with tempfile.TemporaryDirectory(dir=tmp_path) as base:
+        _check_ownership(Path(base), monkeypatch)
+
+
+def _check_ownership(tmp_path, monkeypatch):
     foreign = tmp_path / 'fv-unknown'
     foreign.mkdir()
     sentinel = foreign / 'data'
