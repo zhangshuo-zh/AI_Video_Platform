@@ -12,7 +12,7 @@
 
 ## 3. 开发边界
 
-先读同目录 [AGENTS.md](AGENTS.md) 和[主线发布与回归](文档/主线发布与回归.md)。以专用工具的完整验收和当轮授权为准。优先维护已有说明，不为凑数量新增文档。Antigravity 的任务、复核和预检操作仅限官方桌面顶层会话使用 `agy-task`。默认只读，修改前核实授权和归属。禁止借用 Codex 身份或直接转交工作树。登记本身不授予提交或发布权限。
+先读同目录 [AGENTS.md](AGENTS.md) 和[主线发布与回归](文档/主线发布与回归.md)。以专用工具的完整验收和当轮授权为准。优先维护已有说明，不为凑数量新增文档。Antigravity 的任务、复核、预检、发布和云端核验操作仅限官方桌面顶层会话使用 `agy-task`。默认只读，修改前核实授权和归属。禁止借用 Codex 身份或直接转交工作树。登记本身不授予提交或发布权限。
 
 保持默认沙箱。只认带有 `client`、`project`、`identity` 和对应 `operation` 的最终登记回执。仅有中间确认、超时或错误时停止，先核对任务现场，不重放参数、不补绑、不改权限。
 
@@ -22,7 +22,7 @@
 
 用 `~/.local/bin/agy-task preview-status feat/example` 查询，`~/.local/bin/agy-task preview-stop feat/example` 停止。确认已停止且用户确认数据可丢弃后，才可用 `~/.local/bin/agy-task preview-clean feat/example 012345abcdef` 仅清理该实例及临时浏览器数据。示例号须换成状态回执中的 `preview.id`（12 位小写十六进制）。状态不明、占用或有 KEEP 时保留现场。代码变化后须先停止、确认并清理旧实例，再重新启动。预览不替代全量验收，不授权清理任务或发布。
 
-启动测试、复核申请、获取计划、批准、提交和提交后预检限官方 Antigravity 桌面顶层会话。保持默认沙箱，通过 `run_command` 逐条单独执行，均须用户明确授权并在桌面逐次确认。
+启动测试、复核申请、获取计划、批准、提交、提交后预检、发布计划和推送限官方 Antigravity 桌面顶层会话。保持默认沙箱，通过 `run_command` 逐条单独执行，均须用户明确授权并在桌面逐次确认。
 
 作者用 `~/.local/bin/agy-task show feat/example` 核对归属、基线和全部变更，获准后用 `~/.local/bin/agy-task test feat/example` 在隔离副本运行全量测试，再用 `~/.local/bin/agy-task result feat/example` 查询。身份、项目、分支、轮次和快照一致且 `local.status=passed` 才算该快照通过。运行中只查询，失效或不明时停止，不重复启动。测试不替代专项、独立复核或发布验收。
 
@@ -32,7 +32,15 @@
 
 作者原会话再用 `show` 和 `result` 核实同轮快照通过。核对独立复核的批准回执，另获提交授权后单独执行 `~/.local/bin/agy-task commit feat/example`。仅由宿主精确暂存已审核文件，通过现有钩子提交到本人本地任务分支。禁止直接运行 `git add`、`git commit` 或绕过钩子。提交后用 `show` 核对新提交和剩余变更。证据缺失、快照变化或回执不明时停止写入，先核查现场，不重复提交。追加提交须重新测试、复核和授权。禁止只提交部分变更或改写历史。
 
-作者确认工作树干净，另获授权后用 `~/.local/bin/agy-task preflight feat/example` 对已提交版本重跑全量，单独记录结果并保留原移交证据。用 `~/.local/bin/agy-task preflight-result feat/example` 只查询本轮。预检核对完整提交历史和复核证据，只读核对远端基线。仅 `preflight.status=passed` 且 `preflight.baseline=remote` 才算已核验远端基线。无远端模板的 `local-only` 仅代表本地。反重力不得推送、触发 CI、更新本机、部署或清理任务。发布仍须 Codex 按原流程接收、重新验收、复核并另获授权。
+作者用 `show` 核对当前提交，确认工作树干净，另获授权后用 `~/.local/bin/agy-task preflight feat/example` 对已提交版本重跑全量，单独记录结果并保留原移交证据。用 `~/.local/bin/agy-task preflight-result feat/example` 只查询本轮。预检核对完整提交历史和复核证据，只读核对远端基线。仅 `preflight.status=passed` 且 `preflight.baseline=remote` 才算已核验远端基线。
+
+默认只保留本地提交。仅作者原桌面顶层会话可从本人登记的干净任务树发布到用户已授权绑定的唯一主仓。无远端或 `local-only` 时禁止发布，反重力不得建仓或执行 `connect`。预检、复核和移交均不授权推送。按项目要求完成文档、专项验收和高风险变更的独立复审及恢复方案。代码、工具、依赖、证据或基线变化时停止，重新验收和复核。
+
+仅当本轮预检通过且远端基线已核验，才可另获用户授权后单独执行 `~/.local/bin/agy-task publish-plan feat/example` 并在桌面确认。核对 `repo`、`branch`、`head`、`base`、`remote_base`、`run`、`snapshot`、完整提交清单和文件范围。计划不授权推送。
+
+核对计划后，须另获用户当轮对主仓 `main`、`head` 和 `remote_base` 的明确推送授权，在桌面逐次确认，单独执行 `~/.local/bin/agy-task push feat/example <head> <remote_base>` 一次。用计划中的两个完整 SHA 按顺序替换占位符，各为 40 位小写十六进制值。只允许快进主仓 `main`。禁止手工 `git push`、强推、推送任务分支、删除主线、绕过钩子、使用 PR 或 Fork、另行触发 CI。
+
+回读 `publication.status=confirmed` 后，原作者单独执行 `~/.local/bin/agy-task verify feat/example <head>`，使用同一完整提交号主动跟踪。推送失败或回执不明时只允许原作者用 `verify` 只读回查，绝不重发。`pending` 时只等待再查。核对同仓 `main` 的 `push`、完整 SHA、工作流、`run_id` 和 `attempt=1`。核对 `tests` 的 10 个分组及 `pytest` 汇总。只有首轮全部作业和步骤成功且 `ci.status=passed` 才算通过。失败、取消、漏跑、跳过、重跑或结果不明时停止，不自行重跑。Codex 沿用原发布流程，双方不得混用身份、工具或凭据。反重力不得更新本机、启停正式服务、部署或清理任务。
 
 跨客户端快照移交仅限同一受管项目、同一最新本地基线的 Codex 与 Antigravity。源任务须由本人提交、通过验收和独立复核且工作树干净。Codex 在本人任务根用 `~/.local/bin/task-bridge`，反重力在原桌面顶层会话中通过 `run_command` 调用 `~/.local/bin/agy-task`，保持默认沙箱，逐条原样执行。除只读的 `inspect` 外，四项写操作均须逐次明确授权，反重力还须逐次在桌面确认。
 
