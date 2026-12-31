@@ -6,8 +6,9 @@ Codex 与 Antigravity 共用本规则。先读[开发与发布说明](文档/主
 
 - Codex 方案 B 在同一项目内以 `01-正式项目` 为主目录、项目总目录为辅助目录。正式目录保留已验证的 main，仅用于查看、管理工作树及已授权的维护。禁止直接开发、提交、推送或切换分支。
 - 仅主账号单仓。受支持的 Codex 会话在正式管理根执行 `avp-flow check`，核对最新主仓基线、工作树和分支。依次执行 `dev-review prepare avp <分支>`、`avp-flow start <分支>`，核对路径与完整起点，再由原会话在首次编辑前执行 `dev-review bind`。仅在 `02-开发任务` 下本会话登记的工作树开发。续作只用 `dev-review show`，按实际任务目录临时关联变更面板。
-- Antigravity 默认只读分析与草案。仅桌面端顶层会话在本机官方钩子核验身份后，可用 `~/.local/bin/agy-task whoami` 核对项目，按明确授权用 `~/.local/bin/agy-task start feat/example` 新建并登记自己的独立任务。首次修改前及续作均用 `~/.local/bin/agy-task show feat/example` 核实路径和分支，示例分支换成本次任务名。只在本人新建且已核实的任务根按授权编辑，不接管旧任务。不得借用 CODEX_THREAD_ID、移交任务、预览、执行验收、暂存、提交、推送、部署或清理。身份缺失、冲突或规则不明时停止写入。
+- Antigravity 默认只读分析与草案。仅桌面端顶层会话在本机官方钩子核验身份后，可用 `~/.local/bin/agy-task whoami` 核对项目，按明确授权用 `~/.local/bin/agy-task start feat/example` 新建并登记自己的独立任务。首次修改前及续作均用 `~/.local/bin/agy-task show feat/example` 核实路径和分支，示例分支换成本次任务名。只在本人新建且已核实的任务根按授权编辑，不接管旧任务。不得借用 CODEX_THREAD_ID、移交任务、预览、暂存、提交、推送、部署或清理。身份缺失、冲突或规则不明时停止写入。
 - 保持默认沙箱。只认带有 `client`、`project`、`identity` 和对应 `operation` 的最终登记回执。仅有中间确认、超时或错误时停止，先核对任务现场，不重放参数、不补绑、不改权限。
+- 按本轮明确授权，先核对本人任务的 show 回执，再单独执行 `~/.local/bin/agy-task test feat/example` 并逐次确认。在隔离副本运行项目全量本地测试，用 `~/.local/bin/agy-task result feat/example` 查询同一轮结果。示例分支替换为实际分支。仅当回执的身份、项目、分支、快照及轮次一致且 status 为 passed 才算该快照本地验收通过。运行中、失效或不明均不得报通过，不重复启动。本地结果不替代专项、独立复审或发布验收。
 
 ## Codex 验收和发布
 
