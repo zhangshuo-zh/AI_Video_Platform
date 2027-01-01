@@ -7,7 +7,7 @@
 内存采样要落到那条作业自己的读数上、音频中心那张能力表要跟着改口。
 任何一环没接上，界面上就会出现"能跑但点不动"或"点了但没说清"。
 
-跑法与凭据：库副本＋独立端口＋真 worker＋真权重（`~/.local/bin/mlx_audio.*`），
+跑法与凭据：独立空库＋独立端口＋真 worker＋真权重（`~/.local/bin/mlx_audio.*`），
 开发库一字未动；两条作业都必须是真 provider，出现 mock 就算失败。
 
 用法：python3 tools/audio_leg_check.py
@@ -17,13 +17,14 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-import production_scenario_check as S      # noqa: E402  同一套壳（副本库、服务、worker）
+import production_scenario_check as S      # noqa: E402  共用空库、服务、worker
 
 results: list[tuple[str, bool, str]] = []
 
@@ -53,30 +54,6 @@ def probe(path: Path) -> dict:
             "error": "" if out.returncode == 0 else out.stderr.strip()[:120]}
 
 
-def set_local_track(capability: str, provider: str, model: str) -> bool:
-    """把某一能力的本地默认轨配成指定档——走真用户路径（GET + PUT /api/providers）。
-
-    副本库里 tts/music 那两行的 provider 与 model 是空的（与当年 image/local 一样）。
-    不配就解析不出路线；这里配的是"人怎么修的"那一步，不偷偷 UPDATE 一行假装它本来就好。
-    """
-    rows = S.must("/api/providers")
-    hit = any(r["capability"] == capability and r["backend"] == "local" for r in rows)
-    if not hit:
-        return False
-    body = []
-    for r in rows:
-        item = {k: r[k] for k in ("id", "provider", "model", "enabled", "is_default")}
-        item["key_env"] = r.get("key_env_custom", "")
-        item["notes"] = r.get("notes", "")
-        if r["capability"] == capability and r["backend"] == "local":
-            item.update(provider=provider, model=model, enabled=1, is_default=1)
-        elif r["capability"] == capability:
-            item["is_default"] = 0
-        body.append(item)
-    S.must("/api/providers", "PUT", body)
-    return True
-
-
 def local_slot(capability: str):
     """从清单里读这一能力的本地档（provider, model），不在脚本里写死。
 
@@ -94,12 +71,11 @@ def local_slot(capability: str):
 
 
 def main() -> int:
-    S.prepare_env()
-    S.start_server()
-    S.TOKEN = S.mint_token()
-    S.start_worker()
-
+    S.prepare_env(evidence_parent=Path(tempfile.gettempdir()))
     try:
+        S.start_server()
+        S.TOKEN = S.mint_token()
+        S.start_worker()
         slots = {cap: local_slot(cap) for cap in ("tts", "music")}
         check("0.1 清单里有配音与音乐的本地档",
               all(slots.values()), str(slots))
@@ -107,9 +83,9 @@ def main() -> int:
             return 1
 
         check("1.1 配音本地默认轨配上（走真接口）",
-              set_local_track("tts", *slots["tts"]), str(slots["tts"]))
+              S.set_local_track("tts", *slots["tts"]), str(slots["tts"]))
         check("1.2 音乐本地默认轨配上（走真接口）",
-              set_local_track("music", *slots["music"]), str(slots["music"]))
+              S.set_local_track("music", *slots["music"]), str(slots["music"]))
 
         health = {(r["capability"] + "/" + r["provider"]): (r.get("health") or {})
                   for r in S.must("/api/providers")
@@ -200,7 +176,7 @@ def main() -> int:
               all(p for _j, p in peaks), str(peaks))
 
         print(f"\n墙钟：配音 {tts_wall:.1f}s（含模型加载）｜音乐：提交前拒绝，未起子进程"
-              f"｜副本库 {S.TMP}/platform.db（开发库未动）")
+              f"｜隔离库 {S.TMP}/platform.db（开发库未动）")
         passed = sum(1 for _n, ok, _d in results if ok)
         print(f"{passed}/{len(results)} 通过")
         for name, ok, detail in results:
@@ -209,8 +185,7 @@ def main() -> int:
         return 0 if passed == len(results) else 1
     finally:
         S.stop_worker()
-        if S.SERVER and S.SERVER.poll() is None:
-            S.SERVER.terminate()
+        S.H.stop(S.SERVER)
 
 
 if __name__ == "__main__":

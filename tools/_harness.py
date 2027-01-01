@@ -2,7 +2,7 @@
 
 为什么要有它：`tools/` 下十几个脚本各自抄过同一段「起临时库 + 起端口 +
 起无头 Chrome + 等它 ready」。抄的代价不是多几行，而是三处会各自漂：
-端口写死（8012 与 `production_scenario_check.py` 撞车）、Chrome 路径写死
+端口写死（并行验收时会撞车）、Chrome 路径写死
 macOS 的 `.app`（CI 的 ubuntu runner 直接跑不了）、临时目录写死
 `/tmp/<name>`（容器里可能删不掉，本机重启后还留着上一轮的库）。
 
@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import sqlite3
+from collections.abc import MutableMapping
 from contextlib import closing
 import socket
 import subprocess
@@ -60,6 +61,10 @@ def chrome_binary() -> str:
             return found
     raise SystemExit("找不到 Chrome/Chromium；装一个，或用 CHROME_BIN 指向可执行文件")
 
+
+# 包装器本身也要在导入后端模块前禁写，不能等到 --run 的子进程才隔离。
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 # 共用归属登记与进程锁，永不凭名称猜测旧目录是否可删。
 sys.path.insert(0, str(BACKEND))
@@ -157,20 +162,44 @@ def wait_cdp(debug_port: int, timeout: float = 30.0) -> str:
 
 
 def backend_python(backend: Path = BACKEND) -> Path:
-    """后端该用哪个解释器：有 venv 用 venv，CI 的干净 runner 退回当前解释器。
-
-    2026-11-09 体检：`start_service()` 里这段回退当初就是为了"写死 .venv/bin/python
-    的脚本在 CI 里 FileNotFoundError"加的，但另有六个脚本（model_center_browser_check、
-    production_browser_check、generate_scene_check、model_center_shots、
-    production_scenario_check、production_shots）各自拼字符串起 uvicorn/worker，
-    回退漏了它们。凡是要起后端进程的，都从这里取解释器，不要再拼 `.venv`。
-    """
+    """后端有 venv 用 venv，CI 的干净 runner 退回当前解释器。"""
     venv = backend / ".venv" / "bin" / "python"
     return venv if venv.exists() else Path(sys.executable)
 
 
+def _default_bytecode_policy(env: MutableMapping[str, str]) -> None:
+    # Python 的 -B 不传给下一层。保留显式缓存前缀和已有禁写设置。
+    if not env.get("PYTHONPYCACHEPREFIX") and not env.get("PYTHONDONTWRITEBYTECODE"):
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+
+def check_python_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """只给验收子进程设置默认值。传入裁剪过的环境时不混入父进程的其他变量。"""
+    child = dict(os.environ if env is None else env)
+    _default_bytecode_policy(child)
+    return child
+
+
+def ensure_browser_backend(fallback: str) -> None:
+    """浏览器验收入口。解释器切换、分案重跑和后续子进程都要继承缓存隔离。"""
+    _default_bytecode_policy(os.environ)
+    try:
+        import pydantic  # noqa: F401
+        return
+    except ModuleNotFoundError:
+        pass
+    target = backend_python()
+    # venv 的 python 常是软链，resolve() 会误判已经切换过解释器。
+    if Path(sys.executable) == target:
+        raise SystemExit("后端 venv 缺少 pydantic，请先按 requirements.txt 安装依赖")
+    # 被其他脚本导入时必须重跑最外层入口。
+    entry = sys.argv[0] if str(sys.argv[0]).endswith(".py") else fallback
+    os.execv(str(target), [str(target), str(Path(entry).resolve()), *sys.argv[1:]])
+
+
 def start_service(port: int, python: Path | None = None,
-                  backend: Path = BACKEND, *, frontend: Path | None = None) -> subprocess.Popen:
+                  backend: Path = BACKEND, *, frontend: Path | None = None,
+                  stdout=subprocess.DEVNULL) -> subprocess.Popen:
     """用后端自己的 venv 起 uvicorn；没有 venv（CI 的干净 runner）就退回当前解释器。
 
     原来写死 `.venv/bin/python`，CI 里 `pip install -r requirements.txt` 装的是
@@ -188,8 +217,15 @@ def start_service(port: int, python: Path | None = None,
             "uvicorn.run('main:app', host='127.0.0.1', port=int(sys.argv[2]), log_level='warning')"
         ), str(frontend.resolve(strict=True)), str(port)]
     return subprocess.Popen(
-        [str(python), *args],
-        cwd=str(backend), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        [str(python), *args], env=check_python_env(),
+        cwd=str(backend), stdout=stdout, stderr=subprocess.STDOUT)
+
+
+def start_worker(backend: Path = BACKEND, *, env: dict[str, str] | None = None) -> subprocess.Popen:
+    """浏览器与场景验收共用的轮询 Worker，沿用调用方的隔离库和运行参数。"""
+    return subprocess.Popen(
+        [str(backend_python(backend)), "worker.py", "--poll", "0.2"],
+        cwd=str(backend), env=check_python_env(env), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
 def isolated_worker_env(root: Path) -> dict[str, str]:

@@ -2,9 +2,11 @@
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -182,6 +184,97 @@ class SpaceBudgetTest(unittest.TestCase):
                 self.record()
 
 
+class CheckBytecodeTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.backend = self.root / "app/backend"
+        self.backend.mkdir(parents=True)
+        # 验收套件本身默认禁写。去掉外层保护才能发现子进程漏传。
+        self.enterContext(patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True))
+
+    def test_service_frontend_override_and_worker_pass_policy_to_grandchildren(self):
+        (self.backend / "config.py").touch()
+        (self.backend / "probe.py").write_text(
+            "import config, subprocess, sys\n"
+            "subprocess.run([sys.executable, '-c', 'import config'], check=True, timeout=10)\n"
+        )
+        (self.backend / "uvicorn.py").write_text(
+            "import config, probe, sys\n"
+            "def run(app, host, port, log_level):\n"
+            "    print(config.FRONTEND_DIR, app, host, port, log_level)\n"
+            "if __name__ == '__main__': print(*sys.argv[1:])\n"
+        )
+        (self.backend / "worker.py").write_text(
+            "import os, probe, sys\n"
+            "assert sys.argv[1:] == ['--poll', '0.2']\n"
+            "assert os.environ['FASTVIDEO_WORKER_MAX_RUNTIME'] == '5'\n"
+        )
+        log = self.root / "server.log"
+        with log.open("wb") as out:
+            for frontend in (None, self.root):
+                with harness.start_service(8012, backend=self.backend, frontend=frontend, stdout=out) as child:
+                    self.assertEqual(child.wait(timeout=20), 0)
+        self.assertEqual(log.read_text().splitlines(), [
+            "main:app --host 127.0.0.1 --port 8012 --log-level warning",
+            f"{self.root} main:app 127.0.0.1 8012 warning",
+        ])
+        env = {"FASTVIDEO_WORKER_MAX_RUNTIME": "5"}
+        with harness.start_worker(self.backend, env=env) as child:
+            self.assertEqual(child.wait(timeout=20), 0)
+        self.assertEqual(env, {"FASTVIDEO_WORKER_MAX_RUNTIME": "5"})
+        self.assertNotIn("PYTHONDONTWRITEBYTECODE", os.environ)
+        self.assertFalse(list(self.root.rglob("__pycache__")))
+
+    def test_explicit_cache_environment_is_kept_without_merging_parent(self):
+        for env in ({"PYTHONPYCACHEPREFIX": str(self.root / "cache")}, {"PYTHONDONTWRITEBYTECODE": "yes"}):
+            self.assertEqual(harness.check_python_env(env.copy()), env)
+        self.assertEqual(harness.check_python_env({"PYTHONDONTWRITEBYTECODE": ""}),
+                         {"PYTHONDONTWRITEBYTECODE": "1"})
+
+    def test_worker_runner_restricts_cache_policy_to_a_boolean(self):
+        # Worker 到请求脚本还有一层白名单。去掉外层环境，实测下一级 Python 导入。
+        (self.root / "probe.py").write_text("ok = True\n")
+        env = dict(os.environ, HOME=str(self.root), TMPDIR=str(self.root),
+                   FASTVIDEO_DB=str(self.root / "test.db"),
+                   FASTVIDEO_TEST_SKIP_ENV="1", **harness.isolated_worker_env(self.root))
+        subprocess.run([sys.executable, "-B", "-c", """
+import os, subprocess, sys
+from types import SimpleNamespace
+from worker_pkg.helpers import _child_env
+os.environ.update(PYTHONPYCACHEPREFIX="private-path", PYTHONDONTWRITEBYTECODE="private-value",
+                  FASTVIDEO_ADMIN_PASSWORD="private-value")
+for no_write, prefix in [(True, None), (False, "private-path"), (False, None)]:
+    sys.dont_write_bytecode, sys.pycache_prefix = no_write, prefix
+    env = _child_env(None)
+    assert env == _child_env(SimpleNamespace(pass_env=("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE")))
+    assert "PYTHONPYCACHEPREFIX" not in env and "FASTVIDEO_ADMIN_PASSWORD" not in env
+    if no_write or prefix:
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+        subprocess.run([sys.executable, "-c", "import probe"], cwd=sys.argv[1],
+                       env=env, check=True, timeout=10)
+    else:
+        assert "PYTHONDONTWRITEBYTECODE" not in env
+""", str(self.root)], cwd=harness.BACKEND, env=env, check=True, timeout=30)
+        self.assertFalse(list(self.root.rglob("*.pyc")))
+
+    def test_browser_reexec_preserves_entry_args_and_case_environment(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        shutil.copy(harness.__file__, tools)
+        (self.backend / "managed_storage.py").touch()
+        venv.EnvBuilder(symlinks=True, with_pip=False).create(self.backend / ".venv")
+        (tools / "entry.py").write_text(
+            "import _harness as h, subprocess, sys\n"
+            "switched = sys.executable == str(h.backend_python())\n"
+            "sys.modules['pydantic'] = object() if switched else None\n"
+            "h.ensure_browser_backend('not-the-entry.py')\n"
+            "assert switched and sys.argv[1:] == ['--case', '3'] and sys.dont_write_bytecode\n"
+            "subprocess.run([sys.executable, '-c', 'import _harness'], check=True, timeout=10)\n"
+        )
+        subprocess.run([sys.executable, "-B", "entry.py", "--case", "3"], cwd=tools, check=True, timeout=20)
+        self.assertFalse(list(self.root.rglob("__pycache__")))
+
+
 class IsolatedChecksTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -212,6 +305,32 @@ class IsolatedChecksTest(unittest.TestCase):
         sys.modules["migrate"].migrate.side_effect = lambda **kw: self.assert_isolated(os.environ, self.dst.parent)
         harness.prepare_backend_db(self.dst, copy_live=False)
         sys.modules["migrate"].migrate.assert_called_once()
+
+    def test_production_scenarios_never_reuse_another_run(self):
+        with patch.dict(sys.modules, _harness=harness):
+            if __package__:
+                from . import production_scenario_check as scenario
+            else:
+                import production_scenario_check as scenario
+        first = self.root / "run-a"
+        second = self.root / "run-b"
+        for directory in (first, second):
+            directory.mkdir()
+        with (patch.object(scenario, "TMP", first, create=True),
+              patch.object(harness, "temp_dir", side_effect=[first, second]),
+              patch.object(harness, "free_port", side_effect=[41001, 41002])):
+            for directory, port in ((first, 41001), (second, 41002)):
+                scenario.prepare_env()
+                self.assertEqual(scenario.BASE, f"http://127.0.0.1:{port}")
+                self.assertEqual(Path(os.environ["FASTVIDEO_DB"]), directory / "platform.db")
+                self.assert_isolated(os.environ, directory)
+                (directory / "KEEP").write_text(directory.name)
+        self.assertEqual((first / "KEEP").read_text(), first.name)
+        self.assertEqual(sys.modules["bootstrap"].ensure_admin.call_count, 2)
+        with patch.object(harness, "temp_dir", side_effect=AssertionError("成果不能随临时缓存回收")):
+            scenario.prepare_env(evidence_parent=first)
+            self.assertEqual(scenario.TMP.parent, first.resolve())
+            self.assertEqual((first / "KEEP").read_text(), first.name)
 
     def test_sqlite_snapshot_includes_committed_wal_only(self):
         source = self.root / "live.db"

@@ -46,30 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _harness as H
 
-
-def _ensure_backend_deps() -> None:
-    """本脚本要在进程内直插仓储造种子，一路 import 到 pydantic。
-
-    服务用 `H.backend_python()` 起，那只管子进程；本机依赖只在
-    `app/backend/.venv` 里，而 CI 装进系统解释器。缺依赖时用 venv 那只
-    重执行自己一次，`python3 tools/...` 在哪都能直接跑。
-    """
-    try:
-        import pydantic  # noqa: F401
-        return
-    except ModuleNotFoundError:
-        pass
-    target = Path(H.backend_python())
-    # 比字符串而不是 resolve()：venv 的 bin/python 是软链，resolve() 后两个
-    # 解释器会变成同一个真实文件，"已经在 venv 里"就永远判不出来。
-    if Path(sys.executable) == target:
-        raise SystemExit("这个解释器连 pydantic 都没有，后端 venv 里那份也一样："
-                         "先按 requirements.txt 装依赖再跑")
-    entry = sys.argv[0] if str(sys.argv[0]).endswith(".py") else __file__
-    os.execv(str(target), [str(target), str(Path(entry).resolve()), *sys.argv[1:]])
-
-
-_ensure_backend_deps()
+H.ensure_browser_backend(__file__)
 
 BACKEND = H.BACKEND
 TMP = H.temp_dir("fv-ad-")

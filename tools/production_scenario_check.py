@@ -9,12 +9,13 @@ pytest 的用例按"一块逻辑"切（一个断言盯一个判定），这一�
 `文档/开发/生产工作台改造/03-业务验收记录.md`，所以每一步都带场景号与实测值。
 
 四条纪律：
-1. **不碰开发库**：先把 `data/platform.db` 复制进 `/tmp/scenario_check`，
-   所有写入都发生在副本上。
-2. **mock 只证明代码路径**：S1—S5 的图像/视频用平台自带的假适配器轨
+1. 每轮使用受管临时目录、空库、独立 Worker 状态和回环端口。
+   不读取工作树已有数据库，不清空其他轮次的目录。
+2. **mock 只证明代码路径**：S1—S5 的常规图像/视频用平台自带的假适配器轨
    （`FASTVIDEO_ALLOW_MOCK=1` 才存在），但它产出的是**真 mp4／真 png**，
    所以"签字 → 时间线取片 → FFmpeg 合成 → 交付"这条链是真跑的；
-   `model_validation` 不会因此新增，生产可用徽章也不亮。
+   `model_validation` 不会因此新增，生产可用徽章也不亮。S4 的故障注入另走
+   本地 FastMetal 适配器，超时测试会启动其子进程，`--no-real` 仅排除 S6。
 3. **S6 用真实模型**：产线派发生成的那一腿走 FastMetal 1.3B（本机已装并实测），
    这是本轮唯一的"真实模型跑通平台 Job"证据。缺权重时用 `--no-real` 跳过。
 4. **不花钱**：文本抽取走真代码路径，但把 `DEEPSEEK_BASE_URL` 指到本机一个假
@@ -22,9 +23,9 @@ pytest 的用例按"一块逻辑"切（一个断言盯一个判定），这一�
    供应商那边一次请求都没发出。
 
 用法：
-    python3 tools/production_scenario_check.py            # 六个场景全跑
-    python3 tools/production_scenario_check.py --only 2   # 只跑场景二
-    python3 tools/production_scenario_check.py --no-real  # 跳过场景六的真实模型腿
+    python -B tools/_harness.py --run tools/production_scenario_check.py           # 六个场景全跑
+    python -B tools/_harness.py --run tools/production_scenario_check.py --only 1  # 单跑场景一
+    python -B tools/_harness.py --run tools/production_scenario_check.py --no-real # 不跑场景六
 """
 from __future__ import annotations
 
@@ -32,22 +33,25 @@ import argparse
 import glob
 import json
 import os
-import shutil
+import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPConnection
+from http.cookies import SimpleCookie
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent / "app" / "backend"
-TMP = Path("/tmp/scenario_check")
-PORT = 8012
-BASE = f"http://127.0.0.1:{PORT}"
+TMP: Path
+PORT: int
+BASE: str
 STUB_SECRET = "sk-scenario-stub-not-a-real-key"      # 假值：只用于本机假端点对撞
 started_at = time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -75,20 +79,24 @@ def step(title):
 
 
 # ---------------------------------------------------------------- 环境准备
-def prepare_env():
+def prepare_env(*, evidence_parent: Path | None = None):
     """必须在 import 后端模块之前设好：config.py 在导入时就把环境变量读成常量。"""
-    if TMP.exists():
-        shutil.rmtree(TMP)
-    TMP.mkdir(parents=True)
-    shutil.copy(BACKEND / "data" / "platform.db", TMP / "platform.db")
-    for suffix in ("-wal", "-shm"):
-        src = BACKEND / "data" / f"platform.db{suffix}"
-        if src.exists():
-            shutil.copy(src, TMP / f"platform.db{suffix}")
+    global TMP, PORT, BASE
+    if evidence_parent is None:
+        TMP = H.temp_dir("fv-scenario-")
+    else:
+        # 真模型取证的文件要保留。只建新目录，不复用或清空上次输出。
+        evidence_parent.mkdir(parents=True, exist_ok=True)
+        TMP = Path(tempfile.mkdtemp(prefix="fv-evidence-", dir=evidence_parent)).resolve()
+    PORT = H.free_port()
+    BASE = f"http://127.0.0.1:{PORT}"
+    os.environ["no_proxy"] = os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     os.environ["FASTVIDEO_DB"] = str(TMP / "platform.db")
     os.environ["FASTVIDEO_FILES"] = str(TMP / "files")
     os.environ["FASTVIDEO_JOBS"] = str(TMP / "jobs")
     os.environ["FASTVIDEO_WORKSPACE"] = str(TMP / "workspace")
+    os.environ.update(FASTVIDEO_TEST_SKIP_ENV="1", FASTVIDEO_ADMIN_USER="scenario",
+                      FASTVIDEO_ADMIN_PASSWORD=secrets.token_urlsafe(24))
     # 假适配器轨：S1—S5 的图像/视频靠它把"队列→产物→签字→合成"跑穿
     os.environ["FASTVIDEO_ALLOW_MOCK"] = "1"
     # 真实模型轨需要的运行时：与 run.sh 同一套推导，不另写一份路径
@@ -98,8 +106,7 @@ def prepare_env():
             Path.home() / ".local/bin/mflux-generate").exists():
         os.environ["FASTVIDEO_MFLUX_BIN"] = str(Path.home() / ".local/bin/mflux-generate")
 
-    from migrate import migrate
-    migrate(verbose=False)
+    H.prepare_backend_db(TMP / "platform.db", copy_live=False)
 
 
 def point_text_track_at_stub(port: int):
@@ -115,8 +122,6 @@ def point_text_track_at_stub(port: int):
         conn.commit()
     os.environ["DEEPSEEK_API_KEY"] = STUB_SECRET
     os.environ["DEEPSEEK_BASE_URL"] = f"http://127.0.0.1:{port}"
-    os.environ["no_proxy"] = "127.0.0.1,localhost"
-    os.environ["NO_PROXY"] = "127.0.0.1,localhost"
 
 
 SCRIPT_TEXT = (
@@ -570,10 +575,15 @@ def scenario_four(ctx):
           and failed.get("error_code") == "adapter_unavailable",
           f"{failed.get('error_code')}｜{str(failed.get('error_message'))[:90]}")
     retried = must(f"/api/jobs/{dead['id']}/retry", "POST", {}, expect=(200, 202))
+    # 缺运行时的 Worker 必须先处理完重试，不能把任务留给后续的正常 Worker。
+    retry_result = wait_job(retried["id"], timeout=60, label="缺运行时重试")
+    if retry_result["status"] != "failed" or retry_result.get("error_code") != "adapter_unavailable":
+        raise AssertionError("重试未由故障 Worker 按预期终结")
     old = must(f"/api/jobs/{dead['id']}")
     check("4.2 重试新建一行，原行的错误与耗时一个字段没动",
           retried["id"] != dead["id"] and old["status"] == "failed"
-          and old.get("error_code") == "adapter_unavailable",
+          and old.get("error_code") == "adapter_unavailable"
+          and old["elapsed_ms"] == failed["elapsed_ms"],
           f"原 #{dead['id']} 仍是 {old['status']}／新 #{retried['id']}")
 
     stop_worker()
@@ -678,22 +688,36 @@ def set_image_default_track():
     slot = _find_image_local_slot(must("/api/providers/manifest"))
     if slot is None:
         return False
-    provider, model = slot
+    return set_local_track("image", *slot)
+
+
+def set_local_track(capability, provider, model):
+    # 空库没有手工登记。显式指定型号的任务同时要求模型登记和本地轨。
+    key = dict(capability=capability, backend="local", provider=provider, model_code=model)
+    items = must("/api/models")["items"]
+    if not any(row["registered"] and all(row.get(k) == v for k, v in key.items()) for row in items):
+        must("/api/models", "POST", key, expect=(201,))
     body = []
     for r in must("/api/providers"):
         item = {k: r[k] for k in ("id", "provider", "model", "enabled", "is_default")}
+        item["seen_version"] = r["version"]
         item["key_env"] = r.get("key_env_custom", "")
         item["notes"] = r.get("notes", "")
-        if r["capability"] == "image" and r["backend"] == "local":
+        if r["capability"] == capability and r["backend"] == "local":
             item.update(provider=provider, model=model, enabled=1, is_default=1)
-        elif r["capability"] == "image":
+        elif r["capability"] == capability:
             item["is_default"] = 0
         body.append(item)
     status, data = api("/api/providers", "PUT", body)
     if status not in (200, 201):
-        print(f"     （图像默认轨没配上：HTTP {status} {str(data)[:140]}）", flush=True)
+        print(f"     （{capability} 默认轨没配上：HTTP {status} {str(data)[:140]}）", flush=True)
         return False
     return True
+
+
+def prepare_video_track():
+    if not set_local_track("video", "fastmetal", "fastmetal-1.3b-qad"):
+        raise RuntimeError("隔离库未配置视频本地轨")
 
 
 # ====================================================================== 场景五
@@ -782,10 +806,6 @@ def scenario_five(ctx=None):
 # ====================================================================== 场景六
 def scenario_six(ctx=None):
     step("场景六 产线自动生产：模板→依赖检查→执行（真实模型）→暂停/继续→人工审核后继续→节点重试→不重复生成")
-
-    if os.environ.get("SCENARIO_NO_REAL") == "1":
-        check("6.0 真实模型腿按 --no-real 跳过", True, "本轮未跑真模型")
-        return
 
     project, episode = new_project("场景六")
     add_shot(episode["id"], "掌灯人举灯等在灯柱下", duration=5)
@@ -921,13 +941,12 @@ def start_server():
     """起服务。stderr 落进日志文件：接口 500 时人要能看到 traceback，
     而不是只看到 `Internal Server Error` 这一句——验收工具不留案底就没法定责。"""
     global SERVER
-    log = open(TMP / "server.log", "ab")
-    SERVER = subprocess.Popen(
-        [str(H.backend_python()), "-m", "uvicorn", "main:app",
-         "--host", "127.0.0.1", "--port", str(PORT), "--log-level", "warning"],
-        cwd=str(BACKEND), stdout=log, stderr=subprocess.STDOUT)
+    with open(TMP / "server.log", "ab") as log:
+        SERVER = H.start_service(PORT, backend=BACKEND, stdout=log)
     for _ in range(80):
-        if api("/api/health")[0] == 200:
+        if SERVER.poll() is not None:
+            raise SystemExit("本轮服务启动失败，请检查独立服务日志")
+        if api("/api/health")[0] == 200 and SERVER.poll() is None:
             return
         time.sleep(0.5)
     raise SystemExit("服务没起来（端口 " + str(PORT) + "）")
@@ -942,9 +961,7 @@ def start_worker(max_runtime=None, extra_env=None):
         env["FASTVIDEO_WORKER_MAX_RUNTIME"] = str(max_runtime)
     if extra_env:
         env.update(extra_env)
-    WORKER = subprocess.Popen(
-        [str(H.backend_python()), "worker.py", "--poll", "0.2"],
-        cwd=str(BACKEND), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    WORKER = H.start_worker(BACKEND, env=env)
     time.sleep(1.5)
 
 
@@ -961,25 +978,27 @@ def stop_worker():
 
 
 def mint_token():
-    import sqlite3
-    from datetime import datetime, timedelta
-    from repositories.users import sessions
-    from security import new_session_token
+    """在本轮新库走完首次登录、改密、重新登录，不直接写会话或解除改密要求。"""
+    def post(action, data, cookie=""):
+        conn = HTTPConnection("127.0.0.1", PORT, timeout=15)
+        try:
+            conn.request("POST", "/api/auth/" + action, json.dumps(data),
+                         {"Content-Type": "application/json", "Cookie": cookie})
+            response = conn.getresponse()
+            response.read()
+            if response.status != 200:
+                raise RuntimeError(f"隔离库 {action} 失败 HTTP {response.status}")
+            return SimpleCookie(response.getheader("Set-Cookie", ""))
+        finally:
+            conn.close()
 
-    with sqlite3.connect(TMP / "platform.db") as conn:
-        conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            """SELECT u.id FROM app_user u
-                     JOIN user_role ur ON ur.user_id = u.id
-                     JOIN role r ON r.id = ur.role_id
-                    WHERE r.code = 'admin' AND u.is_active = 1
-                   ORDER BY u.is_superuser DESC, u.id LIMIT 1""").fetchone()
-        if row is None:
-            raise SystemExit("副本库里没有 admin 账号")
-    token, token_hash = new_session_token()
-    expires = (datetime.now() + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
-    sessions.create(token_hash, row["id"], expires)
-    return token
+    initial = os.environ.pop("FASTVIDEO_ADMIN_PASSWORD")
+    final = secrets.token_urlsafe(24)
+    user = os.environ["FASTVIDEO_ADMIN_USER"]
+    current = post("login", dict(username=user, password=initial))
+    post("password", dict(old_password=initial, new_password=final),
+         current["fv_session"].OutputString(attrs=[]))
+    return post("login", dict(username=user, password=final))["fv_session"].value
 
 
 SCENARIOS = [("场景一", scenario_one), ("场景二", scenario_two), ("场景三", scenario_three),
@@ -988,25 +1007,33 @@ SCENARIOS = [("场景一", scenario_one), ("场景二", scenario_two), ("场景�
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", type=int, help="只跑第 N 个场景（1—6）")
+    parser.add_argument("--only", type=int, choices=range(1, 7), help="只跑指定场景及其必要前置")
     parser.add_argument("--no-real", action="store_true",
-                        help="跳过场景六的真实模型腿（没装权重时用）")
+                        help="仅排除场景六，场景四仍使用本地运行时做超时测试")
     args = parser.parse_args()
-    if args.no_real:
-        os.environ["SCENARIO_NO_REAL"] = "1"
+    omit_real = args.no_real or os.environ.get("SCENARIO_NO_REAL") == "1"
+    if omit_real and args.only == 6:
+        parser.error("场景六需要真实模型")
+    prerequisites = {2: (1,), 3: (1, 2), 4: (1, 2)}.get(args.only, ())
+    if prerequisites:
+        print("本轮空库先运行必要前置场景", *prerequisites, flush=True)
 
     global TOKEN
-    prepare_env()
+    keep_outputs = not omit_real and args.only in (None, 6)
+    prepare_env(evidence_parent=Path(tempfile.gettempdir()) if keep_outputs else None)
     start_stub()
-    point_text_track_at_stub(STUB.server_address[1])
-    start_server()
-    TOKEN = mint_token()
-    start_worker()
-
-    ctx: dict = {}
     try:
+        point_text_track_at_stub(STUB.server_address[1])
+        start_server()
+        TOKEN = mint_token()
+        prepare_video_track()
+        start_worker()
+        ctx: dict = {}
         for index, (name, fn) in enumerate(SCENARIOS, start=1):
-            if args.only and args.only != index:
+            if args.only and args.only != index and index not in prerequisites:
+                continue
+            if index == 6 and omit_real:
+                print("场景六未运行真实模型，不计入通过数", flush=True)
                 continue
             print(f"\n===== {name} =====", flush=True)
             try:
@@ -1019,13 +1046,13 @@ def main():
                 check(f"{name} 抛异常", False, f"{type(exc).__name__}: {exc}")
     finally:
         stop_worker()
-        if SERVER and SERVER.poll() is None:
-            SERVER.terminate()
+        H.stop(SERVER)
         STUB.shutdown()
+        STUB.server_close()
 
     passed = sum(1 for _n, ok, _d in results if ok)
     print(f"\n开始 {started_at}｜结束 {time.strftime('%Y-%m-%d %H:%M:%S')}"
-          f"｜副本库 {TMP}/platform.db（开发库未动）")
+          f"｜隔离库 {TMP}/platform.db")
     print(f"{passed}/{len(results)} 通过")
     for name, ok, detail in results:
         if not ok:

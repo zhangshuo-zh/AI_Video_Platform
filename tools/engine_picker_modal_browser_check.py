@@ -22,21 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _harness as H
 
-
-def _ensure_backend_deps() -> None:
-    try:
-        import pydantic  # noqa: F401
-        return
-    except ModuleNotFoundError:
-        pass
-    target = Path(H.backend_python())
-    if Path(sys.executable) == target:
-        raise SystemExit("后端 venv 缺少依赖，请先按 requirements.txt 安装")
-    entry = sys.argv[0] if str(sys.argv[0]).endswith(".py") else __file__
-    os.execv(str(target), [str(target), str(Path(entry).resolve()), *sys.argv[1:]])
-
-
-_ensure_backend_deps()
+H.ensure_browser_backend(__file__)
 
 BACKEND = H.BACKEND
 TMP = H.temp_dir("fv-emp-")

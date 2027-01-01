@@ -5,11 +5,13 @@ discovery by ancestry, and no access to the publisher's code as executable code.
 """
 
 from contextlib import contextmanager
+import base64
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import stat
 import subprocess
@@ -55,7 +57,103 @@ def idle(path):
     )
 
 
-def exact(path, listing):
+# Only ordinary CPython import caches can accompany a published source file.
+# Narrower than Git's ignore rules. Never load a .pyc or import a task module.
+CACHE = re.compile(
+    r"((?:app/backend|tools)/(?:[a-zA-Z_]\w*/)*)__pycache__/([a-zA-Z_]\w*)\.cpython-[0-9]+\.pyc",
+    re.ASCII,
+)
+
+
+def cache_inventory(path, rows):
+    result = {}
+    checked = set()
+    total = 0
+    for row in rows:
+        name = row[3:]
+        if not row.startswith("!! ") or not CACHE.fullmatch(name):
+            continue
+        file = path / name
+        directory = file.parent
+        check(len(result) < 2048 and "__pycache__" not in Path(name).parts[:-2],
+              "缓存数量或层级异常")
+        check(file.resolve(strict=True) == file, "缓存路径含链接")
+        for node in (directory, file):
+            info = node.lstat()
+            check(
+                info.st_uid == os.getuid() and info.st_dev == path.stat().st_dev
+                and not info.st_mode & 0o022,
+                "缓存归属或权限异常",
+            )
+            checked.add(str(node))
+        st = file.lstat()
+        total += st.st_size
+        check(
+            stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not st.st_mode & 0o111
+            and 16 < st.st_size <= 8 * 1024**2 and total <= 64 * 1024**2,
+            "缓存类型或大小异常",
+        )
+        with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+            check(os.path.samestat(st, os.fstat(src.fileno())), "缓存文件已变化")
+            buf = src.read(st.st_size + 1)
+        check(len(buf) == st.st_size, "缓存长度变化")
+        result[name] = [
+            stamp(directory), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns,
+            st.st_size, hashlib.sha256(buf).hexdigest(),
+        ]
+    # The macOS system Python lacks os.listxattr. Only the OS provenance
+    # marker is routine. Preserve tags, resource forks and other extra data.
+    nodes = sorted(checked)
+    for i in range(0, len(nodes), 128):
+        group = nodes[i:i + 128]
+        attrs = subprocess.run(
+            ["/usr/bin/xattr", "-v", "-s", *group], capture_output=True, text=True, timeout=10,
+        )
+        check(
+            attrs.returncode == 0 and not attrs.stderr
+            and set(attrs.stdout.splitlines()) <= {p + ": com.apple.provenance" for p in group},
+            "缓存含附加数据或无法核验",
+        )
+    return result
+
+
+# Runs only in the verified interpreter, with no task or site imports.
+# Compile the published bytes using their pre-move filename, but never execute them.
+_REBUILD = """
+import base64, hashlib, importlib.util, json, sys
+from importlib._bootstrap_external import _code_to_timestamp_pyc
+
+def rebuild(filename, payload, mtime):
+    raw = base64.b64decode(payload, validate=True)
+    code = compile(raw, filename, 'exec', dont_inherit=True)
+    content = _code_to_timestamp_pyc(code, mtime, len(raw))
+    return [importlib.util.cache_from_source(filename), hashlib.sha256(content).hexdigest()]
+
+print(json.dumps([rebuild(*item) for item in json.load(sys.stdin)]))
+"""
+
+
+def verify_bytecode(python, original, sources, inventory):
+    inputs, expected = [], []
+    for name, entry in sorted(inventory.items()):
+        folder, stem = CACHE.fullmatch(name).groups()
+        source = folder + stem + ".py"
+        check(source in sources, "缓存无对应的已发布源码")
+        payload, mtime = sources[source]
+        inputs.append([str(original / source), payload, mtime])
+        expected.append([str(original / name), entry[-1]])
+    proc = subprocess.run(
+        [str(python), "-ISB", "-c", _REBUILD], cwd=python.parent,
+        env={"PATH": "/usr/bin:/bin"}, input=json.dumps(inputs), text=True,
+        capture_output=True, timeout=45,
+    )
+    check(
+        proc.returncode == 0 and json.loads(proc.stdout) == expected,
+        "无法按已发布源码逐字节复现 Python 缓存",
+    )
+
+
+def exact(path, listing, inventory):
     """Compare real disk contents, independent of timestamps and Git filters."""
     pending = {}
     for item in listing.split("\0"):
@@ -68,6 +166,16 @@ def exact(path, listing):
             "不自动处理特殊文件或子模块",
         )
         pending[name] = (mode, digest)
+
+    check(not pending.keys() & inventory.keys(), "缓存与已跟踪文件冲突")
+    required = {
+        folder + stem + ".py"
+        for folder, stem in (CACHE.fullmatch(name).groups() for name in inventory)
+    }
+    check(len(required) == len(inventory), "同一源码对应多个缓存")
+    source_bytes = 0
+    sources = {}
+    remaining = set(inventory)
 
     def fail(err):
         raise err
@@ -85,6 +193,17 @@ def exact(path, listing):
                 continue
             rel = f.relative_to(path).as_posix()
             st = f.lstat()
+            if rel in remaining:
+                check(
+                    stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+                    and inventory[rel][:-1] == [
+                        stamp(folder), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns,
+                        st.st_size,
+                    ],
+                    "缓存文件已变化",
+                )
+                remaining.remove(rel)
+                continue
             check(
                 rel in pending and stat.S_ISREG(st.st_mode) and st.st_nlink == 1,
                 "存在未登记文件、链接或特殊文件",
@@ -92,14 +211,24 @@ def exact(path, listing):
             mode, expected = pending.pop(rel)
             digest = hashlib.sha1(f"blob {st.st_size}\0".encode())
             with f.open("rb") as src:
-                for part in iter(lambda: src.read(1024 * 1024), b""):
-                    digest.update(part)
+                if rel in required:
+                    source_bytes += st.st_size
+                    check(st.st_size <= 8 * 1024**2 and source_bytes <= 64 * 1024**2,
+                          "待核验源码过大")
+                    content = src.read(st.st_size + 1)
+                    check(len(content) == st.st_size, "源码长度变化")
+                    digest.update(content)
+                    sources[rel] = (base64.b64encode(content).decode("ascii"), int(st.st_mtime))
+                else:
+                    for part in iter(lambda: src.read(1024 * 1024), b""):
+                        digest.update(part)
             check(
                 digest.hexdigest() == expected
                 and bool(st.st_mode & stat.S_IXUSR) == (mode == "100755"),
                 "工作树实际内容与目标提交不同",
             )
-    check(not pending, "工作树文件不完整")
+    check(not pending and not remaining, "工作树文件不完整")
+    return sources
 
 
 @contextmanager
@@ -162,6 +291,12 @@ class Task:
         check(data["tested"]["key"]["base"] == base, "发布基线不一致")
         check(self.folder.resolve() == self.folder, "发布记录目录异常")
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+        try:
+            data["bytecode"] = cache_inventory(path, self.status(path))
+        except Exception:
+            # A failed inventory must never erase the original publisher binding.
+            data["bytecode"] = None
+            print("登记时缓存未通过核验，保留本次任务")
         self.flow["write_json"](self.folder / "receipt.json", data)
         print("已登记本次发布任务", branch, self.head)
 
@@ -196,7 +331,20 @@ class Task:
                 return
         raise Hold("缺少匹配的本机复验记录")
 
-    def inspected(self, path, branch, meta):
+    def status(self, path):
+        status = self.git(
+            "status", "--porcelain", "-z", "--ignored", "--untracked-files=all",
+            "--ignore-submodules=none", cwd=path,
+        )
+        return [row for row in status.split("\0") if row]
+
+    def check_status(self, path, inventory):
+        rows = self.status(path)
+        check(sorted(rows) == sorted("!! " + name for name in inventory),
+              "存在未提交、未跟踪或未登记的忽略文件")
+        check(cache_inventory(path, rows) == inventory, "缓存清单或内容变化")
+
+    def inspected(self, path, branch, meta, inventory, tested):
         ref = "refs/heads/" + branch
         rows = self.git("worktree", "list", "--porcelain", "-z").split("\0\0")
         matches = [
@@ -268,18 +416,7 @@ class Task:
             and self.git("rev-parse", "HEAD", cwd=path) == self.head,
             "工作树登记已变化",
         )
-        check(
-            not self.git(
-                "status",
-                "--porcelain",
-                "-z",
-                "--ignored",
-                "--untracked-files=all",
-                "--ignore-submodules=none",
-                cwd=path,
-            ),
-            "存在未提交、未跟踪或忽略文件",
-        )
+        self.check_status(path, inventory)
         check(
             all(
                 row.startswith("H ")
@@ -292,11 +429,20 @@ class Task:
             not self.git("diff", "--cached", "--name-only", "-z", self.head, cwd=path),
             "暂存区发生变化",
         )
-        exact(path, self.git("ls-tree", "-rz", self.head))
+        listing = self.git("ls-tree", "-rz", self.head)
+        sources = exact(path, listing, inventory)
+        if inventory:
+            python = self.flow["SUITE"]["PY"].resolve(strict=True)
+            check(str(python) == tested["key"]["python"], "验收解释器已变化")
+            verify_bytecode(python, self.flow["TASKS"] / branch.replace("/", "--"), sources, inventory)
+            self.check_status(path, inventory)
+            exact(path, listing, inventory)
         idle(path)
 
     def finish(self, previous):
         data = private(self.folder / "receipt.json")
+        inventory = data.pop("bytecode", {})
+        check(isinstance(inventory, dict), "登记时缓存核验失败")
         branch = data["branch"]
         self.flow["topic"](branch)
         path = self.flow["TASKS"] / branch.replace("/", "--")
@@ -313,18 +459,18 @@ class Task:
         preview = runpy.run_path(str(self.lib / "deploy_preview.py"))
         with lock(meta / "avp-test.lock"), lock(base / "lock"):
             self.synced(previous)
-            self.inspected(path, branch, meta)
+            self.inspected(path, branch, meta, inventory, data["tested"])
             with preview["guard"](
                 base / data["preview"], branch, self.manager
             ) as cleanup:
                 self.synced(previous)
                 check(self.identity(path, branch)[0] == data, "发布任务登记已变")
-                self.inspected(path, branch, meta)
+                self.inspected(path, branch, meta, inventory, data["tested"])
                 self.remove(
-                    path, branch, meta, record, key, include, data, cleanup, previous
+                    path, branch, meta, record, key, include, data, cleanup, previous, inventory
                 )
 
-    def remove(self, path, branch, meta, record, key, include, data, cleanup, previous):
+    def remove(self, path, branch, meta, record, key, include, data, cleanup, previous, inventory):
         # Move first into a private directory. Recheck after the move to catch
         # changes during preflight, including files that Git itself ignores.
         ref = "refs/heads/" + branch
@@ -353,7 +499,7 @@ class Task:
                 stamp(moved) == data["directory"] and stamp(meta) == data["metadata"],
                 "实例变化",
             )
-            self.inspected(moved, branch, meta)
+            self.inspected(moved, branch, meta, inventory, data["tested"])
             check(
                 self.git("rev-parse", "HEAD") == self.head
                 and not os.path.lexists(path),
@@ -395,6 +541,8 @@ class Task:
                 branch=branch,
                 head=self.head,
                 root=str(path),
+                bytecode_files=len(inventory),
+                bytecode_bytes=sum(item[-2] for item in inventory.values()),
                 browser=str(retained) if retained else None,
             ),
         )

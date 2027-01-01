@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import sys
 import time
 import urllib.request
@@ -18,25 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _harness as H
 
-
-def _ensure_backend_deps() -> None:
-    """进程内要 import 仓储造会话／种子，一路到 pydantic。缺了就换 venv 解释器重跑。"""
-    try:
-        import pydantic  # noqa: F401
-        return
-    except ModuleNotFoundError:
-        pass
-    target = Path(H.backend_python())
-    # 比字符串而不是 resolve()：venv 的 bin/python 是软链，resolve() 后两边会变成
-    # 同一个真实文件，"已经在 venv 里"永远判不出来，于是无限重执行。
-    if Path(sys.executable) == target:
-        raise SystemExit("这个解释器连 pydantic 都没有，后端 venv 里那份也一样："
-                         "先按 requirements.txt 装依赖再跑")
-    entry = sys.argv[0] if str(sys.argv[0]).endswith(".py") else __file__
-    os.execv(str(target), [str(target), str(Path(entry).resolve()), *sys.argv[1:]])
-
-
-_ensure_backend_deps()
+H.ensure_browser_backend(__file__)
 
 TMP = H.temp_dir("fv-nav-")
 FRONTEND = TMP / "frontend"
@@ -94,12 +75,7 @@ def mint_admin_session(token_hash: str) -> None:
 
 def start_service():
     """起服务，并把静态目录指到临时副本（变异只发生在副本上）。"""
-    setup = (
-        f"from pathlib import Path; import config; config.FRONTEND_DIR=Path({str(FRONTEND)!r}); "
-        f"import uvicorn; uvicorn.run('main:app', host='127.0.0.1', port={PORT}, log_level='warning')"
-    )
-    return subprocess.Popen([str(H.backend_python()), "-c", setup], cwd=str(H.BACKEND),
-                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    return H.start_service(PORT, frontend=FRONTEND)
 
 
 def wait_server() -> None:

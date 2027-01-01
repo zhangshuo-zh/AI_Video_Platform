@@ -6,6 +6,7 @@ import os
 import socket
 import sqlite3
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime
@@ -81,12 +82,12 @@ _CHILD_ENV_EXACT = (
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
     "http_proxy", "https_proxy", "no_proxy", "all_proxy",
 )
-# 这些名字虽然前缀匹配，但**是密钥**，必须单独挡掉。
-# `HF_TOKEN` 与 `HF_*` 同前缀，不单独处理就会被放行。
+# 密钥及缓存控制变量都不能按前缀或通过 pass_env 直接透传。
 _CHILD_ENV_DENY = (
     "HF_TOKEN", "HF_HUB_TOKEN", "HUGGING_FACE_HUB_TOKEN",
     "FASTVIDEO_ADMIN_PASSWORD", "FASTVIDEO_SECRET_KEY",
     "FASTVIDEO_CLOUD_KEY",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX",
 )
 
 
@@ -103,6 +104,9 @@ def _child_env(spec) -> dict:
         if name in _CHILD_ENV_EXACT or name.startswith(_CHILD_ENV_PREFIXES):
             env[name] = value
     env.setdefault("PYTHONUNBUFFERED", "1")
+    # 只传解释器生效的禁写意图，不把父进程的缓存路径或任意变量值交给运行器。
+    if sys.dont_write_bytecode or sys.pycache_prefix is not None:
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
     # 云端 runner 需要**一个**指定名字的密钥变量（`key_env` 是请求里给的变量名）。
     # 这是唯一按需放行的通道：只给它点名的那一个，其余一律不给。
     for extra in (getattr(spec, "pass_env", None) or ()):

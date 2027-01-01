@@ -248,15 +248,22 @@ class TempRetentionTest(unittest.TestCase):
             "sys.exit(int(sys.argv[1]))\n"
         )
 
+        # 即使调用者漏写 -B，包装器自己的 managed_storage 导入也不能污染源码目录。
+        env = dict(os.environ)
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        env.pop("PYTHONPYCACHEPREFIX", None)
+
         def invoke(*args):
-            return subprocess.run([sys.executable, "-B", "tools/_harness.py", *args],
-                                  cwd=self.root, capture_output=True, text=True, timeout=30)
+            return subprocess.run([sys.executable, "tools/_harness.py", *args],
+                                  cwd=self.root, env=env, capture_output=True, text=True, timeout=30)
 
         for arg, code in (("0", 0), ("2", 2), ("exception", 1), ("abort", 3)):
             result = invoke("--run", "tools/probe.py", arg)
             self.assertEqual(result.returncode, code, result.stderr)
             if code == 0:
                 self.assertFalse(list(self.base.glob("fv-check-*")), result.stderr)
+        self.assertFalse((backend / "__pycache__").exists())
+        self.assertFalse((tools / "__pycache__").exists())
         self.assertEqual(len(list(self.base.rglob("evidence"))), 3)
         records = list(self.base.glob(".fv-owned-*/*.run"))
         self.assertEqual(len(records), 3)
@@ -266,6 +273,8 @@ class TempRetentionTest(unittest.TestCase):
             record.write_text(json.dumps(dict(data, at=1)))
         self.assertNotEqual(invoke("--prune", "--keep").returncode, 0)
         self.assertEqual(invoke("--prune", "--dry-run").returncode, 0)
+        self.assertFalse((backend / "__pycache__").exists())
+        self.assertFalse((tools / "__pycache__").exists())
         self.assertEqual(len(list(self.base.rglob("evidence"))), 3)
         self.assertEqual(invoke("--prune").returncode, 0)
         self.assertFalse(list(self.base.glob("fv-check-*")))

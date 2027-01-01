@@ -503,19 +503,12 @@ def main():
     # "认不出的码必须承认认不出"这条纪律在真界面上成不成立。
     os.environ["FASTVIDEO_ALLOW_MOCK"] = "1"
 
-    import subprocess
-
-    proc = subprocess.Popen(
-        [str(mc.H.backend_python(mc.BACKEND)), "-m", "uvicorn", "main:app",
-         "--host", "127.0.0.1", "--port", str(mc.PORT), "--log-level", "warning"],
-        cwd=str(mc.BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = mc.H.start_service(mc.PORT, backend=mc.BACKEND)
     data = None
     worker = chrome = None
     try:
         mc.wait_server()
-        worker = subprocess.Popen(
-            [str(mc.H.backend_python(mc.BACKEND)), "worker.py", "--poll", "0.2"],
-            cwd=str(mc.BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        worker = mc.H.start_worker(mc.BACKEND)
         time.sleep(1.2)
         # 建数据必须在服务起来之后：走的是真接口，不是直插 sqlite——
         # 那样验的才是"这条路真能走通"，而不是"我造的数据能被读出来"

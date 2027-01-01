@@ -15,6 +15,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+if __package__:
+    from ._harness import check_python_env
+else:
+    from _harness import check_python_env
+
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "app/backend"
 
@@ -69,7 +74,7 @@ def main() -> None:
             proc = subprocess.Popen(
                 [sys.executable, "worker.py", "--once"],
                 cwd=BACKEND,
-                env=dict(os.environ),
+                env=check_python_env(),
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,

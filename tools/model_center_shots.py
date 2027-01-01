@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -68,10 +67,7 @@ def main() -> int:
 
     mc.prepare_env()
     token = mc.mint_admin_session()
-    proc = subprocess.Popen(
-        [str(mc.H.backend_python(mc.BACKEND)), "-m", "uvicorn", "main:app",
-         "--host", "127.0.0.1", "--port", str(mc.PORT), "--log-level", "warning"],
-        cwd=str(mc.BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = mc.H.start_service(mc.PORT, backend=mc.BACKEND)
     chrome = None
     try:
         mc.wait_server()

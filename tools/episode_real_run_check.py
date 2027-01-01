@@ -8,7 +8,7 @@ N 条真实视频作业排队、逐条签字、再让成片中心按时间线把
 中间任何一处按「单镜」写死的假设（队列串行、取片规则、时长累加、内存余量）都会在这里露头。
 
 跑法与凭据：
-* 在**库副本**上跑（默认 `/tmp/episode_run`，可用 `EPISODE_TMP` 换），开发库一字不动；
+* 使用独立空库，在 `EPISODE_TMP` 或系统临时目录下创建专属取证目录，保留成片；
 * 模型轨是 `adapters` 里登记的 FastMetal 1.3B-QAD（真权重、真子进程、真产物），不是 mock；
 * 所有尺寸、时长、字节数都由 `ffprobe` 现量；对不上的数字就该让检查变红，不引推算值。
 
@@ -22,6 +22,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -29,10 +30,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import production_scenario_check as S     # noqa: E402  复用同一套壳（副本库、服务、worker）
+import production_scenario_check as S     # noqa: E402  共用空库、服务、worker
 
 SHOTS = int(os.environ.get("EPISODE_SHOTS", "6"))
-S.TMP = Path(os.environ.get("EPISODE_TMP", "/tmp/episode_run"))
 
 results: list[tuple[str, bool, str]] = []
 started_at = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -439,14 +439,15 @@ def full_chain(shots_n: int) -> None:
 
 
 def main() -> int:
-    S.prepare_env()
+    S.prepare_env(evidence_parent=Path(os.environ.get("EPISODE_TMP") or tempfile.gettempdir()))
     S.start_server()
     S.TOKEN = S.mint_token()
+    S.prepare_video_track()
     S.start_worker()
     sampler = Sampler(S.WORKER.pid if S.WORKER else None)
 
     print(f"\n===== 整集真实模型连跑：{SHOTS} 镜 =====", flush=True)
-    check("0.1 跑的是库副本，开发库没被碰",
+    check("0.1 跑的是隔离库，开发库没被碰",
           str(S.TMP) in os.environ["FASTVIDEO_DB"], f"DB={os.environ['FASTVIDEO_DB']}")
 
     if os.environ.get("EPISODE_FULL_CHAIN") == "1":
@@ -569,7 +570,7 @@ def main() -> int:
           f"两次都指回 composition #{second['id']}")
 
     print(f"\n开始 {started_at}｜结束 {time.strftime('%Y-%m-%d %H:%M:%S')}"
-          f"｜成片文件 {path}｜副本库 {S.TMP}/platform.db（开发库未动）")
+          f"｜成片文件 {path}｜隔离库 {S.TMP}/platform.db（开发库未动）")
     passed = sum(1 for _n, ok, _d in results if ok)
     print(f"{passed}/{len(results)} 通过")
     for name, ok, detail in results:

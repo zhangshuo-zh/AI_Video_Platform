@@ -25,7 +25,6 @@ import argparse
 import base64
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -163,17 +162,12 @@ def main() -> int:
 
     mc.prepare_env()
     token = mc.mint_admin_session()
-    proc = subprocess.Popen(
-        [str(mc.H.backend_python(mc.BACKEND)), "-m", "uvicorn", "main:app",
-         "--host", "127.0.0.1", "--port", str(mc.PORT), "--log-level", "warning"],
-        cwd=str(mc.BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = mc.H.start_service(mc.PORT, backend=mc.BACKEND)
     worker = None
     chrome = None
     try:
         mc.wait_server()
-        worker = subprocess.Popen(
-            [str(mc.H.backend_python(mc.BACKEND)), "worker.py", "--poll", "0.2"],
-            cwd=str(mc.BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        worker = mc.H.start_worker(mc.BACKEND)
         time.sleep(1.2)
         data = bc.seed(token)      # 真接口建数据：与真浏览器验收同一批，形状变了这里先响
         # 镜头工作台要带具体 id（地址是三段式 #shot/0/a<id>）：

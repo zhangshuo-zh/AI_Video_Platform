@@ -78,7 +78,7 @@ def main() -> int:
     service = chrome = None
     try:
         service = subprocess.Popen([str(M.H.backend_python()), '-c', setup], cwd=M.BACKEND,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+                                   env=M.H.check_python_env(), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         M.wait_server()
         chrome, cdp = P.launch_browser()
         for domain in ('Page', 'Runtime', 'Network'):

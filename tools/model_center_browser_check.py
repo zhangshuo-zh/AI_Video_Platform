@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,34 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _harness as H
 import proto_cdp_check as P
 
-
-def _ensure_backend_deps() -> None:
-    """脚本自己的进程也要能 import 后端：种子直插仓储会一路拉到 pydantic。
-
-    服务与 worker 一直由 `H.backend_python()` 起，但那只管子进程；CI 把依赖
-    装进系统解释器，本机却只在 `app/backend/.venv` 里。缺依赖时用 venv 那只
-    解释器**重执行自己一次**，于是 `python3 tools/...` 在哪都能直接跑。
-    重执行后还缺就直说，不在这里无休止地重入。
-    """
-    try:
-        import pydantic  # noqa: F401
-        return
-    except ModuleNotFoundError:
-        pass
-    target = Path(H.backend_python())
-    # 比字符串而不是 resolve()：venv 的 bin/python 是软链，resolve() 后两个
-    # 解释器会变成同一个真实文件，"已经在 venv 里"就永远判不出来。
-    if Path(sys.executable) == target:
-        raise SystemExit("这个解释器连 pydantic 都没有，后端 venv 里那份也一样："
-                         "先按 requirements.txt 装依赖再跑")
-    entry = sys.argv[0] if str(sys.argv[0]).endswith(".py") else __file__
-    os.execv(str(target), [str(target), str(Path(entry).resolve()), *sys.argv[1:]])
-
-
-# 模块导入时切：production_browser_check 也是 import 本模块复用壳的，
-# 在入口脚本里写这一行会漏掉那条路径。入口取 sys.argv[0] 而不是 __file__——
-# 被 import 时 __file__ 是本文件，重执行会跑错脚本。
-_ensure_backend_deps()
+H.ensure_browser_backend(__file__)
 
 BACKEND = H.BACKEND
 TMP = H.temp_dir("fv-mc-")
@@ -283,10 +255,7 @@ def main():
     # 数据摆在起服务之前：直插仓储要的是"库里的历史"，不是 HTTP 写路径。
     seed_db(gateway_url)
 
-    proc = subprocess.Popen(
-        [str(H.backend_python()), "-m", "uvicorn", "main:app",
-         "--host", "127.0.0.1", "--port", str(PORT), "--log-level", "warning"],
-        cwd=str(BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = H.start_service(PORT, backend=BACKEND)
     worker = None
     results: list[tuple[str, bool, str]] = []
 
@@ -301,9 +270,7 @@ def main():
         wait_server()
         # 在线那一行必须由真进程持续续租：种子写下的心跳 20 秒就过期，
         # 而这一轮要跑几分钟。它与产线验收拉起的是同一个 worker。
-        worker = subprocess.Popen(
-            [str(H.backend_python()), "worker.py", "--poll", "0.2"],
-            cwd=str(BACKEND), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        worker = H.start_worker(BACKEND)
         time.sleep(1.2)
         chrome, cdp = P.launch_browser()
         cdp.cmd("Page.enable")

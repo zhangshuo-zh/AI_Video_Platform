@@ -23,6 +23,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -30,9 +31,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import production_scenario_check as S     # noqa: E402  同一套壳：库副本、服务、真 worker
+import production_scenario_check as S     # noqa: E402  共用空库、服务、真 worker
 
-S.TMP = Path(os.environ.get("FOOTPRINT_TMP", "/tmp/footprint_check"))
 IMAGE_SIZE = os.environ.get("IMAGE_SIZE", "1024x1024")
 
 started_at = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -173,14 +173,15 @@ def main() -> int:
     parser.add_argument("--only", choices=["video", "image"], help="只量一条腿")
     args = parser.parse_args()
 
-    S.prepare_env()
+    S.prepare_env(evidence_parent=Path(os.environ.get("FOOTPRINT_TMP") or tempfile.gettempdir()))
     S.start_server()
     S.TOKEN = S.mint_token()
+    S.prepare_video_track()
     S.start_worker()
 
     total_gb = machine_total_gb()
     print(f"\n===== 本机模型占用实测（物理内存 {total_gb} GB，"
-          f"库副本 {S.TMP}，开发库未动）=====", flush=True)
+          f"隔离库 {S.TMP}，开发库未动）=====", flush=True)
     w, h = (int(x) for x in IMAGE_SIZE.lower().split("x"))
     if args.only != "image":
         rows.append(measure("视频 640×352×81（预览档）", "video",
