@@ -24,6 +24,16 @@ window.loaded = async (bg,w,h) => {
   await img.decode();
   return img.naturalWidth===w && img.naturalHeight===h;
 };
+window.fullColorWall = async () => {
+  const url = new URL(wall().slice(5,-2));
+  if (url.origin!==location.origin) return false;
+  const bytes = await (await fetch(url,{cache:'force-cache'})).arrayBuffer();
+  const header = new Uint8Array(bytes,0,26);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  const version = Array.from(digest.slice(0,6),b=>b.toString(16).padStart(2,'0')).join('');
+  // PNG IHDR 的位深与颜色类型：每通道 8 位 RGB，拒绝索引色压缩图。
+  return header[24]===8 && header[25]===2 && url.searchParams.get('v')===version;
+};
 window.settle = () => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 """
 )
@@ -130,7 +140,9 @@ def login(c, folder):
         c.cmd("Page.removeScriptToEvaluateOnNewDocument", identifier=script["identifier"])
         assert c.eval("q('#gate').dataset.scene") == scene, "场景抽取"
         wait(c, "images().length>0")
-        assert c.eval("images().map(url=>url.split('/').pop())") == [scene + "-day.png"], "按需加载"
+        assert c.eval("images().map(url=>new URL(url).pathname.split('/').pop())") == [
+            scene + "-day.png"
+        ], "按需加载"
         for theme in ("day", "night"):
             if theme == "night":
                 click(c, ".gate-theme")
@@ -140,11 +152,17 @@ def login(c, folder):
             assert c.eval("loaded(wall(),1672,941)") and c.eval(
                 "loaded(art(q('.gate .brand-mark')),160,160)"
             )
+            assert c.eval("fullColorWall()") is True, "全彩原图与缓存版本"
             for width, height in ((1440, 900), (390, 844), (320, 568)):
                 bc.viewport(c, width, height)
                 c.eval(
                     "Promise.all(q('#gate').getAnimations({subtree:true}).map(a=>a.finished)).then(settle)"
                 )
+                assert c.eval("getComputedStyle(q('#gate'),'::before').filter==='none'"), "背景无虚化"
+                assert c.eval("""(()=>{
+                  const card=getComputedStyle(q('#gate-form'));
+                  return card.opacity==='1' && card.backgroundColor.startsWith('rgb(');
+                })()"""), "登录框不透明"
                 bc.capture(c, folder, f"{scene}-{theme}-{width}")
                 layout = c.eval("""[q('#gate').scrollWidth, q('#gate').clientWidth, q('.app').inert,
                   q('#gate-submit').getBoundingClientRect().bottom, q('#gate-form').getBoundingClientRect().top,
@@ -198,6 +216,14 @@ def run(folder=None, frontend=None):
 
 MUTATIONS = (
     ("css/app.css", "bay-night.png", "bay-day.png", "昼夜配对"),
+    ("css/app.css", "bay-day.png?v=", "bay-day.png?old=", "全彩原图与缓存版本"),
+    ("css/app.css", "opacity:.91;", "filter:blur(1.5px);opacity:.91;", "背景无虚化"),
+    (
+        "css/studio-chrome.css",
+        ".gate-card {border-color:var(--take-border);background:var(--panel)}",
+        ".gate-card {background:transparent}",
+        "登录框不透明",
+    ),
     (
         "css/navigation.css",
         ".sidebar-seal {order:1;",

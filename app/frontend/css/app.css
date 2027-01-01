@@ -2102,21 +2102,25 @@ p.modal-meta{margin:16px 0 0;font-size:var(--fs-aux);line-height:1.7;
 html:has(.gate[data-scene]:not([hidden])){overflow:hidden;scrollbar-gutter:auto}
 /* 只有登录态带场景。图片缺失时仍由不透明的闸门遮住工作区。 */
 .gate[data-scene=bay]{
-  --day-art:url("/img/dragon/bay-day.png");--night-art:url("/img/dragon/bay-night.png");
+  --day-art:url("/img/dragon/bay-day.png?v=26a2c2ada6b6");
+  --night-art:url("/img/dragon/bay-night.png?v=db406ff5077a");
 }
 .gate[data-scene=studio]{
-  --day-art:url("/img/dragon/studio-day.png");--night-art:url("/img/dragon/studio-night.png");
+  --day-art:url("/img/dragon/studio-day.png?v=91ada463d658");
+  --night-art:url("/img/dragon/studio-night.png?v=83581887ae61");
 }
 .gate[data-scene=palace]{
-  --day-art:url("/img/dragon/palace-day.png");--night-art:url("/img/dragon/palace-night.png");
+  --day-art:url("/img/dragon/palace-day.png?v=5b7eaea55b26");
+  --night-art:url("/img/dragon/palace-night.png?v=330aa9c8bccc");
 }
 .gate[data-scene=loft]{
-  --day-art:url("/img/dragon/loft-day.png");--night-art:url("/img/dragon/loft-night.png");
+  --day-art:url("/img/dragon/loft-day.png?v=7dd0d2a115cb");
+  --night-art:url("/img/dragon/loft-night.png?v=23dc3db8b582");
 }
 .gate[data-scene]::before{
   content:"";position:fixed;inset:0;pointer-events:none;
   background:var(--day-art) 60% top / cover no-repeat;
-  filter:blur(1.5px);opacity:.91;
+  opacity:.91;
 }
 [data-theme=night] .gate[data-scene]::before{background-image:var(--night-art)}
 
