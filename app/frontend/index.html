@@ -37,8 +37,7 @@
 </script>
 <!-- 标签页与收藏栏的图标。不声明这两行，Safari 会去请求 /favicon.ico，404 之后
      就用标题首字母画一个灰块——收藏栏那个空位是这么来的，不是图坏了。
-     指向侧栏在用的那张抠过底的（透明背景，小尺寸下不会带一圈白边），
-     不另存副本，免得两处换图换不到一起。 -->
+     书签仍使用原平台图标，页面内的头像随昼夜切换。 -->
 <link rel="icon" type="image/png" href="/img/brand-user-alpha.png">
 <link rel="apple-touch-icon" href="/img/brand-user-alpha.png">
 <link rel="stylesheet" href="/css/app.css">
@@ -442,6 +441,7 @@
     <!-- 项目切换器挪到顶栏了（v0.33）：这里原来挂一个常驻 <select>，
          而项目名顶栏面包屑本来就显示一遍，等于同一件事摆两处。 -->
     <nav class="nav" id="nav" aria-label="模块导航"></nav>
+    <div class="sidebar-seal" aria-hidden="true"><span class="brand-mark"></span></div>
   </aside>
 
   <main>

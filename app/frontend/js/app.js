@@ -539,6 +539,17 @@ function toast(text, kind = 'info') {
 let lastLoginPassword = '';   // 强制改密时拿它当"原密码"，省得再输一遍
 let appStarted = false;
 
+// 只在新一轮登录时抽取场景。同一屏切换主题时保留构图，刷新尽量不连抽同一组。
+const LOGIN_SCENES = ['bay', 'studio', 'palace', 'loft'];
+function chooseLoginScene() {
+  let previous;
+  try { previous = sessionStorage.getItem('fv.loginScene'); } catch { /* 禁用存储时独立抽取 */ }
+  const choices = LOGIN_SCENES.filter(name => name !== previous);
+  const scene = choices[Math.floor(Math.random() * choices.length)];
+  try { sessionStorage.setItem('fv.loginScene', scene); } catch { /* 不影响登录 */ }
+  return scene;
+}
+
 let dismissPalette;
 function showGate(mode, note = '') {
   clearFieldError(document.getElementById('gate-form'));
@@ -561,6 +572,8 @@ function showGate(mode, note = '') {
   loginNote.hidden = !(mode === 'login' && note);
   if (loginNote.hidden) loginNote.textContent = ''; else loginNote.textContent = note;
   document.getElementById('gate-note').textContent = mode === 'login' ? '' : note;
+  if (mode !== 'login') delete gate.dataset.scene;
+  else if (!gate.dataset.scene) gate.dataset.scene = chooseLoginScene();
   gate.hidden = false;
   // 闸门是不透明的整屏盖层：底下那一屏虽然看不见，按钮却还在 Tab 序列里。
   // 导航项改成真按钮之后这条路更容易撞上（键盘用户从登录框按 Tab 会走进背后的
@@ -572,7 +585,9 @@ function showGate(mode, note = '') {
 
 function hideGate() {
   clearFieldError(document.getElementById('gate-form'));
-  document.getElementById('gate').hidden = true;
+  const gate = document.getElementById('gate');
+  gate.hidden = true;
+  delete gate.dataset.scene;
   setInert(document.querySelector('.app'), 'gate', false);
   ['gate-pass', 'gate-old', 'gate-new', 'gate-new2']
     .forEach((id) => { document.getElementById(id).value = ''; });

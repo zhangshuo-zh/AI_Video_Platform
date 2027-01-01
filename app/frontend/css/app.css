@@ -144,14 +144,11 @@ body{
   display:flex;align-items:center;gap:10px;flex:none;
 }
 .brand-mark{
-  width:40px;height:40px;flex:none;
-  /* 图是用户自己提供的，抠透明后另存 brand-user-alpha.png，原来那张白底没动。
-     抠法是从四边往里漫填，只去和外框连成一片的白——全局去白会把白围裙、
-     白蕾丝头饰一起打穿。
-     底下那行 #fff 铺底、inset 描边和蓝色投影都是为"白底图接白底方块"配的，
-     图一透明就得全部撤掉，否则等于又糊回一层白。 */
-  background:url("/img/brand-user-alpha.png") center / contain no-repeat;
+  width:40px;height:40px;flex:none;border-radius:24%;
+  background:var(--panel-2) url("/img/dragon/avatar-day.png") center / cover no-repeat;
+  box-shadow:inset 0 0 0 1px var(--line);
 }
+[data-theme=night] .brand-mark{background-image:url("/img/dragon/avatar-night.png")}
 .brand-text{min-width:0;flex:1}
 .brand b,.gate-brand b{display:block;font-size:16px;line-height:1.35;letter-spacing:-.01em;font-weight:650;white-space:nowrap}
 .sidebar-toggle{
@@ -634,7 +631,7 @@ main{min-width:0;display:flex;flex-direction:column}
 .theme-btn:active{transform:scale(.96)}
 .theme-btn svg{width:18px;height:18px;display:block;color:currentColor}
 [data-theme=night] .theme-btn{color:var(--accent)}
-/* 闸门里那枚要压过卡片与网格，也得离窗口边角留点距离 */
+/* 闸门主题按钮与登录卡分开 */
 .gate-theme{position:absolute;top:20px;right:22px;z-index:var(--z-sticky);width:32px;height:32px}
 .gate-theme svg{width:18px;height:18px}
 /* 主题切换三态图标：跟随系统 (auto) / 锁定浅色 (day) / 锁定深色 (night)
@@ -2101,19 +2098,27 @@ p.modal-meta{margin:16px 0 0;font-size:var(--fs-aux);line-height:1.7;
   position:fixed;inset:0;z-index:var(--z-top);display:flex;align-items:flex-start;justify-content:center;padding:24px;background:var(--page-art), var(--bg);overflow-y:auto;overscroll-behavior:contain;
 }
 .gate[hidden]{display:none}
-/* 背景改成仪表面：极淡的 1px 网格，用 mask 从中心往外淡掉，
-   只在卡片周围隐约可见——不是铺满的方格纸。
-   原来这里还有一条每 9 秒纵向扫过的亮线，v0.52 按反馈删了：一条永远在走的线
-   在"等着输密码"这一屏上是纯噪音，弹窗那种一次性扫过就消失的才立得住。 */
-.gate::before{
-  content:"";position:absolute;inset:0;pointer-events:none;
-  background-image:
-    linear-gradient(to right,var(--grid-line) 1px,transparent 1px),
-    linear-gradient(to bottom,var(--grid-line) 1px,transparent 1px);
-  background-size:46px 46px;
-  -webkit-mask-image:radial-gradient(circle at 50% 42%,var(--media-bg) 0%,transparent 70%);
-  mask-image:radial-gradient(circle at 50% 42%,var(--media-bg) 0%,transparent 70%);
+/* 登录时仅闸门自身滚动，取消工作区的常驻滚动条槽，背景贴到窗口边缘。 */
+html:has(.gate[data-scene]:not([hidden])){overflow:hidden;scrollbar-gutter:auto}
+/* 只有登录态带场景。图片缺失时仍由不透明的闸门遮住工作区。 */
+.gate[data-scene=bay]{
+  --day-art:url("/img/dragon/bay-day.png");--night-art:url("/img/dragon/bay-night.png");
 }
+.gate[data-scene=studio]{
+  --day-art:url("/img/dragon/studio-day.png");--night-art:url("/img/dragon/studio-night.png");
+}
+.gate[data-scene=palace]{
+  --day-art:url("/img/dragon/palace-day.png");--night-art:url("/img/dragon/palace-night.png");
+}
+.gate[data-scene=loft]{
+  --day-art:url("/img/dragon/loft-day.png");--night-art:url("/img/dragon/loft-night.png");
+}
+.gate[data-scene]::before{
+  content:"";position:fixed;inset:0;pointer-events:none;
+  background:var(--day-art) 60% top / cover no-repeat;
+  filter:blur(1.5px);opacity:.91;
+}
+[data-theme=night] .gate[data-scene]::before{background-image:var(--night-art)}
 
 .gate-card{
   /* 高度足够时居中。内容比可用空间高时从顶部起排，保留首末控件。 */
@@ -2466,9 +2471,7 @@ table.tbl-fixed.modal-tbl-4 > thead > tr > th:nth-child(4){width:18%}
 }
 @media (max-width:860px){
   .app{grid-template-columns:64px minmax(0,1fr)}
-  /* 窄屏收成图标栏时猫头留着当品牌锚点，只收文字。
-     必须限定在 .sidebar 里：登录卡复用了 .brand-text，跟着收会把标题一起弄没
-     （720px 宽时闸门里就只剩一枚猫头，实测 display:none）。 */
+  /* 登录卡也复用了 .brand-text，只收起侧栏的文字。 */
   .sidebar .brand-text,.sidebar .nav-section-t,.sidebar-toggle,.nav-lbl{display:none}
   .brand{padding:16px 8px;justify-content:center}
   /* 二级导航在窄屏收起。这条之所以敢收，是因为有 subs 且真有内容的三个模块

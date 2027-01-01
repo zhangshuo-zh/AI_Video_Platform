@@ -43,7 +43,7 @@ export function followOverlayArea() {
   const layout = (area, previous) => {
     const limited = area.scale === 1 && (area.top > 0 || area.height < innerHeight - 1);
     const field = document.activeElement;
-    const scroller = field?.closest('.modal-body,.ui-panel-body,.drawer-body');
+    const scroller = field?.closest('.modal-body,.ui-panel-body,.drawer-body,.gate[data-scene]');
     const follow = limited && scroller && !field.closest('#job-modal,.pcost-dialog')
       && field.matches('input,textarea,[contenteditable=true]') && followsField(field, previous, area);
     if (limited) {
@@ -59,7 +59,8 @@ export function followOverlayArea() {
     if (follow) {
       const box = scroller.closest('.modal-box,.bd-form');
       const scrollBox = box && getComputedStyle(box).overflowY === 'auto' ? box : scroller;
-      revealField(field, area, { scroller:scrollBox });
+      const actions = scroller.querySelector('#gate-submit');
+      revealField(field, area, { scroller:scrollBox, actions });
     }
   };
   layout(visualArea());

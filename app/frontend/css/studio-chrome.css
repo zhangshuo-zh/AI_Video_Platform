@@ -9,7 +9,32 @@
 .gate-card {border-color:var(--take-border);background:var(--panel)}
 .gate-brand .brand-mark {color:var(--take-signal)}
 .gate-brand span {font-size:12px}
-.gate .gate-theme {width:40px;height:40px;border-radius:50%}
+.gate .gate-theme {width:40px;height:40px;border-radius:50%;background:var(--panel)}
+/* 横屏避开右侧人物，竖屏让出上半屏。短窗和软键盘状态优先保证输入与滚动。 */
+.gate[data-scene] {
+  --gate-height:var(--layer-height,100dvh);
+  padding-block:calc(var(--layer-top,0px) + 24px) calc(var(--layer-bottom,0px) + 24px);
+}
+.gate[data-scene] .gate-theme {top:calc(var(--layer-top,0px) + 20px)}
+.gate[data-scene] .gate-card {margin-right:clamp(0px,424px - 28vw,25vw)}
+@media (max-aspect-ratio:1/1), (max-width:540px) {
+  .gate[data-scene]::before {background-position:90% top}
+  .gate[data-scene=studio]::before {background-position:86% top}
+  .gate[data-scene] .gate-theme {left:16px;right:auto;top:calc(var(--layer-top,0px) + 14px)}
+  .gate[data-scene] .gate-card {margin-right:0;padding:18px 22px}
+  .gate[data-scene] .gate-brand {margin-bottom:10px;padding-bottom:10px}
+  .gate[data-scene] .gate-btn {margin-top:16px}
+  .gate[data-scene] {
+    padding-block:calc(var(--layer-top,0px) + clamp(64px,var(--gate-height) - 368px,var(--gate-height) * .52))
+                  calc(var(--layer-bottom,0px) + 20px);
+  }
+}
+@media (max-aspect-ratio:1/1) and (max-height:730px) {
+  .gate[data-scene]::before {
+    height:max(60dvh,200dvh - 730px);
+    mask-image:linear-gradient(black 62%,transparent);
+  }
+}
 :is(.proj-menu,.gate-card,.modal,.palette) :is(button,input,textarea,select):focus-visible {
   outline:2px solid var(--take-signal);
   outline-offset:1px;

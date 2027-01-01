@@ -3,6 +3,14 @@
 .sidebar .brand {height:52px;padding:0 10px;gap:7px}
 .sidebar .brand-mark {height:31px;width:31px}
 .sidebar .brand b {font-size:15px}
+/* 导航从移动端抽屉移回时会被追加到末尾。印记固定排在可滚动导航之后。 */
+.sidebar-seal {order:1;flex:none;display:flex;align-items:center;justify-content:center;gap:10px;padding:8px 0 12px}
+.sidebar-seal::before,.sidebar-seal::after {content:"";width:22%;height:1px;background:var(--line)}
+.sidebar-seal .brand-mark {width:40px;height:40px;border-radius:50%}
+@media (max-height:600px) {
+  .sidebar-seal {padding:4px 0}
+  .sidebar-seal .brand-mark {width:28px;height:28px}
+}
 .sidebar-toggle {width:36px;height:36px}
 .sidebar .nav {padding:6px 9px 12px;overscroll-behavior:contain;scroll-padding-block:10px}
 .sidebar .nav-section {margin-bottom:4px}
@@ -19,8 +27,10 @@
 @media (min-width:861px) {
   .app {grid-template-columns:clamp(196px,12vw,216px) minmax(0,1fr)}
   html[data-sidebar=compact] .app {grid-template-columns:76px minmax(0,1fr)}
-  [data-sidebar=compact] .sidebar :is(.brand-text,.brand-mark,.nav-section-t,.nav-lbl,.nav-sub) {display:none}
-  [data-sidebar=compact] .sidebar .brand {justify-content:center}
+  [data-sidebar=compact] .sidebar :is(.brand-text,.nav-section-t,.nav-lbl,.nav-sub) {display:none}
+  [data-sidebar=compact] .sidebar .brand {justify-content:center;padding-inline:3px;gap:4px}
+  [data-sidebar=compact] .sidebar .brand .brand-mark {width:26px;height:26px}
+  [data-sidebar=compact] .sidebar-seal::before,[data-sidebar=compact] .sidebar-seal::after {display:none}
   [data-sidebar=compact] .sidebar-toggle {background:var(--take-tint);color:var(--take-signal)}
   [data-sidebar=compact] .sidebar-toggle svg {transform:rotate(180deg)}
   [data-sidebar=compact] .sidebar .nav {padding:5px;overflow-x:hidden}
